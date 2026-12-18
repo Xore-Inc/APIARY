@@ -69,6 +69,9 @@ pub const TYPES: &[TokenType] = &[
     TokenType { id: "web_image", label: "Custom web image", description: "A web bug behind your own image; fires on load.", download_fmt: "", content_type: "", filename_suffix: "", requires_upload: true, supports_snippet: false },
     TokenType { id: "windows_dir", label: "Windows Folder token", description: "A desktop.ini + icon bundle that fires when the folder is opened in Explorer.", download_fmt: "zip", content_type: "application/zip", filename_suffix: ".zip", requires_upload: false, supports_snippet: false },
     TokenType { id: "qr_code", label: "QR code", description: "A PNG QR code that fires when scanned and opened.", download_fmt: "qr_code", content_type: "image/png", filename_suffix: ".png", requires_upload: false, supports_snippet: false },
+    // APIARY#4522: the URL and hostname themselves are the bait (no file to download).
+    TokenType { id: "web", label: "Web bug (URL)", description: "A URL that fires when anything fetches it: a browser, a link in a document or a mail, a script.", download_fmt: "", content_type: "", filename_suffix: "", requires_upload: false, supports_snippet: false },
+    TokenType { id: "dns", label: "DNS hostname", description: "A hostname that fires when it is resolved, even when nothing connects to it.", download_fmt: "", content_type: "", filename_suffix: "", requires_upload: false, supports_snippet: false },
 ];
 
 fn base_url() -> Option<String> {
@@ -136,6 +139,35 @@ pub struct CreateBody {
     pub file_name: String,
     #[serde(default)]
     pub file_content_type: String,
+    /// APIARY#4522: a benchmark token. Its memo gets [`SELF_TEST_MEMO_PREFIX`],
+    /// which the adapter turns into a self-test fire routed to its own index
+    /// family, never `honeypot-v2-*` (no alert, no statistic).
+    #[serde(default)]
+    pub self_test: bool,
+}
+
+/// APIARY#4522: the memo marker of a self-test (benchmark) token. The adapter
+/// (`canarytokens-adapter/main.go`, `selfTestMemoPrefix`) recognises it on a
+/// fire, and Filebeat routes such fires to `canary-selftest-v1-*`. The memo is
+/// fixed at mint time, so whoever trips a token cannot set it; a normal mint
+/// may not use the marker.
+pub const SELF_TEST_MEMO_PREFIX: &str = "[apiary self-test] ";
+/// The index family self-test fires land in (Filebeat's indices rule).
+pub const SELF_TEST_INDEX_PATTERN: &str = "canary-selftest-v1-*";
+
+/// The memo sent upstream and stored, or why the request is refused.
+fn minted_memo(memo: &str, self_test: bool) -> Result<String, &'static str> {
+    let memo = memo.trim();
+    if memo.is_empty() {
+        return Err("memo is required");
+    }
+    let marked = memo.to_ascii_lowercase().starts_with(SELF_TEST_MEMO_PREFIX.trim_end());
+    match (self_test, marked) {
+        (false, true) => Err("the memo prefix is reserved for self-test tokens"),
+        (true, true) => Ok(memo.to_string()),
+        (true, false) => Ok(format!("{SELF_TEST_MEMO_PREFIX}{memo}")),
+        (false, false) => Ok(memo.to_string()),
+    }
 }
 
 /// The image types a web-image token may carry.
@@ -181,6 +213,7 @@ pub struct CreatedToken {
     pub hostname: String,
     pub created_by: String,
     pub created_at: String,
+    pub self_test: bool,
 }
 
 /// Marks a stored credential as sealed. Documents from before #3979 carry the
@@ -323,10 +356,7 @@ pub async fn create(
         ))?;
     let info = type_info(&body.token_type)
         .ok_or((StatusCode::BAD_REQUEST, "unsupported token_type".to_string()))?;
-    let memo = body.memo.trim().to_string();
-    if memo.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "memo is required".into()));
-    }
+    let memo = minted_memo(&body.memo, body.self_test).map_err(|problem| (StatusCode::BAD_REQUEST, problem.to_string()))?;
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
@@ -409,6 +439,7 @@ pub async fn create(
         "auth_token": sealed_auth,
         "created_by": body.created_by,
         "created_at": created_at,
+        "self_test": body.self_test,
     });
     state
         .es
@@ -424,7 +455,153 @@ pub async fn create(
         hostname: result["hostname"].as_str().unwrap_or("").to_string(),
         created_by: body.created_by,
         created_at,
+        self_test: body.self_test,
     }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/canarytokens/{id}/retire",
+    summary = "Retire a self-test canarytoken at its upstream authority (APIARY#4522); the record and its fires are kept.",
+    params(
+        ("id" = inline(String), Path, description = "Canarytoken id."),
+    ),
+    responses(
+        (status = 200, description = "Retired (or already retired): the record as stored, credential redacted.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
+        (status = 409, description = "Not a self-test token: retiring real tokens is APIARY#4475.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A dependency this route needs is not configured or not reachable.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+/// APIARY#4522: a benchmark run retires its tokens when it ends. Only
+/// self-test tokens: retiring a real token needs #4475's lifecycle (pending,
+/// reconciliation, blocked downloads). Upstream `POST /delete` with the
+/// sealed management credential, then `retired_at`/`retired_by` on the
+/// record; a repeat answers the stored record.
+pub async fn retire(
+    State(state): State<AppState>,
+    binding: crate::trust::ActorBinding,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let retired_by = binding.bind("retired_by", crate::trust::ActorField::Username, "")?;
+    let record = state
+        .es
+        .get_doc(CANARY_INDEX, &id)
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?
+        .ok_or((StatusCode::NOT_FOUND, "no such token".to_string()))?;
+    if record["self_test"].as_bool() != Some(true) {
+        return Err((StatusCode::CONFLICT, "only self-test tokens are retired here; retiring real tokens is #4475".into()));
+    }
+    if record["retired_at"].as_str().is_some_and(|at| !at.is_empty()) {
+        return Ok(Json(redact_record(record)));
+    }
+    let base = base_url().ok_or((StatusCode::SERVICE_UNAVAILABLE, "not configured".to_string()))?;
+    let auth = open_secret(record["auth_token"].as_str().unwrap_or("")).ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "canary credential could not be read on this host".to_string(),
+    ))?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let upstream = client
+        .post(format!("{base}/delete"))
+        .json(&json!({"token": id, "auth": auth}))
+        .send()
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, format!("canarytokens: {error}")))?;
+    if !upstream.status().is_success() {
+        return Err((StatusCode::BAD_GATEWAY, format!("canarytokens: delete failed with status {}", upstream.status())));
+    }
+    let retired = json!({"retired_at": chrono::Utc::now().to_rfc3339(), "retired_by": retired_by});
+    state
+        .es
+        .update_doc(CANARY_INDEX, &id, retired.clone())
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let mut record = record;
+    if let (Some(object), Some(update)) = (record.as_object_mut(), retired.as_object()) {
+        object.extend(update.clone());
+    }
+    Ok(Json(redact_record(record)))
+}
+
+#[derive(Deserialize)]
+pub struct SelfTestQuery {
+    /// Only this token's fires.
+    #[serde(default)]
+    pub token: String,
+    /// Newest first; at most 500.
+    #[serde(default)]
+    pub size: Option<u64>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/canarytokens/self-tests",
+    summary = "Self-test (benchmark) canarytoken fires, newest first (APIARY#4522); they never enter honeypot-v2-*.",
+    params(
+        ("token" = inline(Option<String>), Query, description = "Only this token's fires."),
+        ("size" = inline(Option<u64>), Query, description = "Rows, newest first; default 100, at most 500."),
+    ),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn self_tests(
+    State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<SelfTestQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let result = state
+        .es
+        .search_index(&[SELF_TEST_INDEX_PATTERN], self_test_body(&query))
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let rows: Vec<Value> = result["hits"]["hits"].as_array().into_iter().flatten().map(self_test_row).collect();
+    Ok(Json(json!({"total": result["hits"]["total"]["value"].as_u64().unwrap_or(rows.len() as u64), "rows": rows})))
+}
+
+fn self_test_body(query: &SelfTestQuery) -> Value {
+    let size = query.size.unwrap_or(100).clamp(1, 500);
+    let mut filter = vec![json!({"exists": {"field": "honeypot.self_test"}})];
+    let token = query.token.trim();
+    if !token.is_empty() {
+        filter.push(json!({"term": {"honeypot.token": token}}));
+    }
+    json!({
+        "size": size,
+        "track_total_hits": true,
+        "sort": [{"@timestamp": {"order": "desc", "unmapped_type": "date"}}],
+        "query": {"bool": {"filter": filter}},
+    })
+}
+
+/// One self-test fire, in the adapter's words (the line Filebeat nested
+/// under `honeypot.*`): `time` is when the token fired (upstream's alert
+/// time), `shipped_at` when Filebeat read the line (`@timestamp`; the family
+/// has no ingest pipeline to overwrite it), so the two give the delay.
+fn self_test_row(hit: &Value) -> Value {
+    let source = &hit["_source"];
+    let h = &source["honeypot"];
+    json!({
+        "id": hit["_id"],
+        "index": hit["_index"],
+        "time": h["timestamp"].as_str().unwrap_or(""),
+        "shipped_at": source["@timestamp"].as_str().unwrap_or(""),
+        "token": h["token"],
+        "token_type": h["token_type"],
+        "channel": h["channel"],
+        "src_ip": h["src_ip"],
+        "memo": h["memo"],
+        "src_data": h["src_data"],
+        "additional_data": h["additional_data"],
+    })
 }
 
 /// One history record's browser-facing shape: auth_token stripped,
@@ -484,6 +661,200 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, (StatusC
         b.cmp(a)
     });
     Ok(Json(json!({"tokens": records})))
+}
+
+// --- The canarytokens page (apiary-dashboard#578) ---
+
+fn text(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_string()
+}
+
+/// A mintable type as the page offers it.
+pub fn page_type(entry: &Value) -> Value {
+    json!({
+        "type": entry["token_type"],
+        "label": entry["label"],
+        "description": entry["description"],
+        "requiresUpload": entry["requires_upload"],
+        "supportsSnippet": entry["supports_snippet"],
+    })
+}
+
+/// A canarytoken as the page lists it; its artifact's file name only when
+/// the record names one.
+pub fn page_token(record: &Value) -> Value {
+    let mut out = json!({
+        "id": text(record, "id"),
+        "type": text(record, "token_type"),
+        "memo": text(record, "memo"),
+        "url": text(record, "token_url"),
+        "hostname": text(record, "hostname"),
+        "createdAt": text(record, "created_at"),
+        "createdBy": text(record, "created_by"),
+    });
+    let hint = text(record, "filename_hint");
+    if !hint.is_empty() {
+        out["artifact"] = json!(hint);
+    }
+    // APIARY#4522: a benchmark token says so, and when it was retired.
+    if record["self_test"].as_bool() == Some(true) {
+        out["selfTest"] = json!(true);
+    }
+    let retired = text(record, "retired_at");
+    if !retired.is_empty() {
+        out["retiredAt"] = json!(retired);
+    }
+    out
+}
+
+/// A token firing, from its canarytokens event row. The token id and the
+/// user agent come from the adapter's record (`honeypot.token`,
+/// `honeypot.src_data.useragent`) when it names them (APIARY#4522: the
+/// token page counts a token's firings by its id).
+pub fn page_trigger(row: &Value) -> Value {
+    let honeypot = &row["record"]["honeypot"];
+    let first = |keys: &[&str]| keys.iter().map(|key| text(honeypot, key)).find(|value| !value.is_empty());
+    let mut out = json!({
+        "id": text(row, "id"),
+        "tokenId": text(honeypot, "token"),
+        "memo": first(&["memo"]).unwrap_or_else(|| text(row, "detail")),
+        "type": first(&["token_type", "channel"]).unwrap_or_default(),
+        "triggeredAt": text(row, "time"),
+        "srcIp": text(row, "src_ip"),
+        "userAgent": text(&honeypot["src_data"], "useragent"),
+        "location": text(row, "country"),
+    });
+    let manage = text(honeypot, "manage_url");
+    if !manage.is_empty() {
+        out["manageUrl"] = json!(manage);
+    }
+    out
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/canarytokens/page",
+    summary = "The canarytokens page in one answer: the mintable types, the newest tokens and the last year's firings.",
+    description = "apiary-dashboard#578: the page made three reads and reshaped them itself. The tokens are the store's default page (25, newest first); the firings the newest 50 canarytokens events of the last 365 days, with the newest 50 benchmark (self-test) firings beside them, marked `selfTest` (APIARY#4522). Every firing names its token (`tokenId`).",
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed a query.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn page(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, String)> {
+    let store: crate::stores::StoreQuery =
+        serde_json::from_value(json!({"offset": 0, "size": 25})).expect("a store query");
+    let fired: crate::events::EventsQuery =
+        serde_json::from_value(json!({"sensor": "canarytokens", "size": 50, "since": "365d"})).expect("an events query");
+    let benchmark = SelfTestQuery { token: String::new(), size: Some(50) };
+    let (Json(types), Json(tokens), Json(fired), benchmark) = tokio::try_join!(
+        async { Ok(types().await) },
+        crate::stores::generic(State(state.clone()), Path("canarytokens".to_string()), axum::extract::Query(store)),
+        crate::events::list(State(state.clone()), axum::extract::Query(fired)),
+        async {
+            state
+                .es
+                .search_index(&[SELF_TEST_INDEX_PATTERN], self_test_body(&benchmark))
+                .await
+                .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))
+        },
+    )?;
+    let fired = serde_json::to_value(fired).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let rows = |value: &Value, key: &str, map: fn(&Value) -> Value| -> Vec<Value> {
+        value[key].as_array().into_iter().flatten().map(map).collect()
+    };
+    let mut triggers = rows(&fired, "rows", page_trigger);
+    triggers.extend(benchmark["hits"]["hits"].as_array().into_iter().flatten().map(page_self_test));
+    triggers.sort_by_key(|a| std::cmp::Reverse(text(a, "triggeredAt")));
+    Ok(Json(json!({
+        "types": types.as_array().into_iter().flatten().map(page_type).collect::<Vec<_>>(),
+        "tokens": rows(&tokens, "rows", page_token),
+        "triggers": triggers,
+    })))
+}
+
+/// APIARY#4522: a benchmark (self-test) firing as the page lists it, beside
+/// the real ones: its memo carries the self-test mark and `selfTest` says so,
+/// so the token page counts it on its token. It never enters `honeypot-v2-*`,
+/// so no alert or statistic sees it.
+pub fn page_self_test(hit: &Value) -> Value {
+    let h = &hit["_source"]["honeypot"];
+    let kind = [text(h, "token_type"), text(h, "channel")].into_iter().find(|v| !v.is_empty()).unwrap_or_default();
+    json!({
+        "id": text(hit, "_id"),
+        "tokenId": text(h, "token"),
+        "memo": text(h, "memo"),
+        "type": kind,
+        "triggeredAt": text(h, "timestamp"),
+        "srcIp": text(h, "src_ip"),
+        "userAgent": text(&h["src_data"], "useragent"),
+        "location": "",
+        "selfTest": true,
+    })
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn a_firing_names_its_token_and_a_benchmark_firing_says_it_is_one() {
+        let row = json!({"id": "e2", "time": "2026-12-14T05:20:37Z", "record": {"honeypot": {"token": "tok-e2", "memo": "m", "token_type": "ms_word", "src_data": {"useragent": "ms-office"}}}});
+        assert_eq!(page_trigger(&row)["tokenId"], "tok-e2");
+        assert_eq!(page_trigger(&row)["userAgent"], "ms-office");
+        let hit = json!({"_id": "f1", "_source": {"honeypot": {"token": "tok-e2", "memo": "[apiary self-test] x", "token_type": "ms_word", "channel": "HTTP", "timestamp": "2026-12-14T05:20:37Z", "src_ip": "192.0.2.7"}}});
+        let page = page_self_test(&hit);
+        assert_eq!(page["tokenId"], "tok-e2");
+        assert_eq!(page["selfTest"], true);
+        assert_eq!(page["type"], "ms_word");
+        assert_eq!(page["triggeredAt"], "2026-12-14T05:20:37Z");
+    }
+
+    #[test]
+    fn a_firing_falls_back_to_the_row_detail_and_the_channel() {
+        let row = json!({"id": "e1", "time": "t", "src_ip": "192.0.2.1", "country": "DE", "detail": "dns lookup",
+            "record": {"honeypot": {"channel": "DNS", "memo": ""}}});
+        let page = page_trigger(&row);
+        assert_eq!(page["memo"], "dns lookup");
+        assert_eq!(page["type"], "DNS");
+        assert_eq!(page["tokenId"], "");
+        assert!(page.get("manageUrl").is_none());
+        let mut managed = row.clone();
+        managed["record"]["honeypot"]["manage_url"] = json!("https://canary.example.test/manage");
+        managed["record"]["honeypot"]["token_type"] = json!("aws_keys");
+        assert_eq!(page_trigger(&managed)["type"], "aws_keys");
+        assert_eq!(page_trigger(&managed)["manageUrl"], "https://canary.example.test/manage");
+    }
+
+    #[test]
+    fn a_url_or_hostname_token_has_no_artifact_to_download() {
+        for id in ["web", "dns"] {
+            let info = type_info(id).expect("offered");
+            assert!(info.download_fmt.is_empty() && !info.requires_upload);
+        }
+    }
+
+    #[test]
+    fn every_mintable_type_is_offered() {
+        let Json(types) = tokio_test_block(types());
+        let offered: Vec<Value> = types.as_array().unwrap().iter().map(page_type).collect();
+        assert_eq!(offered.len(), TYPES.len());
+        assert!(offered.iter().all(|t| t["type"].is_string() && t["requiresUpload"].is_boolean()));
+    }
+
+    fn tokio_test_block<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread().build().expect("a runtime").block_on(future)
+    }
+
+    #[test]
+    fn a_token_names_its_artifact_only_when_it_has_one() {
+        let record = json!({"id": "t1", "token_type": "aws_keys", "token_url": "u", "created_by": "admin"});
+        assert!(page_token(&record).get("artifact").is_none());
+        let mut named = record.clone();
+        named["filename_hint"] = json!("payroll.docx");
+        assert_eq!(page_token(&named)["artifact"], "payroll.docx");
+    }
 }
 
 #[utoipa::path(
@@ -574,6 +945,7 @@ mod tests {
             file_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
             file_name: name.into(),
             file_content_type: kind.into(),
+            self_test: false,
         }
     }
 
@@ -619,6 +991,31 @@ mod tests {
         ] {
             assert!(adapter_webhook_url(value).is_none(), "accepted {value}");
         }
+    }
+
+    #[test]
+    fn a_self_test_memo_is_marked_and_the_marker_is_reserved() {
+        assert_eq!(minted_memo("  bench pdf ", true).as_deref(), Ok("[apiary self-test] bench pdf"));
+        assert_eq!(minted_memo("[apiary self-test] bench", true).as_deref(), Ok("[apiary self-test] bench"));
+        assert_eq!(minted_memo("payroll", false).as_deref(), Ok("payroll"));
+        assert_eq!(minted_memo("[APIARY self-test] fake", false), Err("the memo prefix is reserved for self-test tokens"));
+        assert_eq!(minted_memo("  ", true), Err("memo is required"));
+    }
+
+    #[test]
+    fn self_test_fires_are_read_from_their_own_family_only() {
+        assert!(!SELF_TEST_INDEX_PATTERN.starts_with("honeypot-"));
+        let body = self_test_body(&SelfTestQuery { token: " abc ".into(), size: Some(9999) });
+        assert_eq!(body["size"], 500);
+        assert_eq!(body["query"]["bool"]["filter"][1]["term"]["honeypot.token"], "abc");
+        let row = self_test_row(&json!({"_id": "e1", "_index": "canary-selftest-v1-2026.12",
+            "_source": {"@timestamp": "t2",
+                "honeypot": {"timestamp": "t1", "token": "abc", "token_type": "adobe_pdf", "channel": "DNS",
+                    "src_ip": "192.0.2.7", "memo": "[apiary self-test] x", "self_test": "canary-benchmark"}}}));
+        assert_eq!(row["time"], "t1");
+        assert_eq!(row["shipped_at"], "t2");
+        assert_eq!(row["channel"], "DNS");
+        assert_eq!(row["token_type"], "adobe_pdf");
     }
 
     #[test]
@@ -732,6 +1129,7 @@ mod tests {
             hostname: record["hostname"].as_str().unwrap().to_string(),
             created_by: record["created_by"].as_str().unwrap().to_string(),
             created_at: record["created_at"].as_str().unwrap().to_string(),
+            self_test: false,
         };
         let wire = serde_json::to_string(&created).unwrap();
         assert_no_credential(&wire);

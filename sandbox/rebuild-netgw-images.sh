@@ -44,6 +44,16 @@ set -euo pipefail
 [[ ${EUID} -eq 0 ]] || {
   echo "Run as root (a root login shell: sudo -i)" >&2; exit 1
 }
+# #4597: from a confined context (a systemd-run transient unit, a service) SELinux denies
+# docker's nnp_transition and bash's sys_admin, and every gateway probe reads "blocked": the
+# verdicts would be the policy's, not the ruleset's. Refuse instead of producing them.
+if [[ -r /sys/fs/selinux/enforce && $(cat /sys/fs/selinux/enforce) == 1 ]]; then
+  context=$(tr -d '\0' </proc/self/attr/current)
+  [[ $context == *:unconfined_t:* ]] || {
+    echo "SELinux is enforcing and this runs as $context, not unconfined_t; the probes would be denied by policy and read as blocked. Run it from a root login shell (sudo -i), not systemd-run or a service." >&2
+    exit 1
+  }
+fi
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 libexec=/usr/local/libexec/honeypot-sandbox
 lock=${KVM_DETONATION_LOCK:-/run/lock/honeypot-kvm-detonation.lock}
@@ -54,10 +64,14 @@ worker_lock=${LINUX_WORKER_LOCK:-/run/lock/honeypot-sandbox-worker.lock}
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 evidence=/var/lib/apiary-winsbx-build/netgw-rebuild-$stamp
 windows_guests="win11 win10"
-# #4182: the Linux route's guests that are proven per mode (the Android guest runs
-# isolated only and is proven by verify-linux-isolation.sh --guest-image android14).
+# #4182: the Linux route's guests that are proven per mode (the Android guest is added below
+# when its AVD and probe APK exist; its isolated mode is proven by verify-linux-isolation.sh).
 linux_guests="default"
 [[ -r /var/lib/honeypot-sandbox/base/debian-arm64.qcow2 ]] && linux_guests+=" debian-arm64"
+# The Android guest: proven per mode with the benign proof APK as its probe (verify-netgw.py), once the
+# AVD is built and the APK is installed. (Its isolated gate below always runs when the AVD exists.)
+[[ -e /var/lib/honeypot-sandbox/android/golden/android14.avd/SHA256SUMS && ! -e /var/lib/honeypot-sandbox/android/UNAVAILABLE &&
+  -r ${NETGW_ANDROID_PROBE_APK:-/var/lib/honeypot-sandbox/proof/apiary-test.apk} ]] && linux_guests+=" android14"
 routes="windows linux cape ghosts"
 promote=1
 build=1
@@ -283,7 +297,9 @@ for route in $routes; do
       ;;
     linux)
       # #4182: every Linux guest image, the Android guest included (isolated is its only mode).
-      for guest in $linux_guests $([[ -e /var/lib/honeypot-sandbox/android/golden/android14.avd/SHA256SUMS && ! -e /var/lib/honeypot-sandbox/android/UNAVAILABLE ]] && echo android14); do
+      iso_guests=$linux_guests
+      [[ $iso_guests == *android14* || ! -e /var/lib/honeypot-sandbox/android/golden/android14.avd/SHA256SUMS || -e /var/lib/honeypot-sandbox/android/UNAVAILABLE ]] || iso_guests+=" android14"
+      for guest in $iso_guests; do
         dir="$evidence/linux-$guest-isolated"
         mkdir -p "$dir"
         log "gate linux/$guest/isolated"

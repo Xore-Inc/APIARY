@@ -725,6 +725,81 @@ def test_control_modes_live_feeds_and_the_live_suricata_pass():
         )
 
 
+def test_clicker_labels_and_cursor_path():
+    """#4182: the CAPE guest's clicker answers the same buttons as the Windows
+    guests' watcher and moves the cursor in small steps, never a jump."""
+    import sys
+    import types
+
+    abstracts = types.ModuleType("lib.common.abstracts")
+    abstracts.Auxiliary = type("Auxiliary", (), {"__init__": lambda self, o=None, c=None: None})
+    for name in ("lib", "lib.common"):
+        sys.modules.setdefault(name, types.ModuleType(name))
+    sys.modules["lib.common.abstracts"] = abstracts
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "capev2-overrides/analyzer/windows/modules/auxiliary/apiary_clicker.py"
+    )
+    spec = importlib.util.spec_from_file_location("apiary_clicker", path)
+    clicker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(clicker)
+    check(
+        clicker.wanted("&OK") and clicker.wanted(" Yes ") and clicker.wanted("Next >"),
+        "clicker answers OK/Yes/Next",
+    )
+    check(
+        not clicker.wanted("Cancel") and not clicker.wanted("No"), "clicker never presses Cancel/No"
+    )
+    steps = clicker.path((0, 0), (600, 300), 8, lambda a, b: 0)
+    check(len(steps) == 8 and steps[-1] == (600, 300), "the cursor path ends on the button")
+    check(
+        all(abs(b[0] - a[0]) <= 80 for a, b in zip([(0, 0), *steps[:-1]], steps, strict=True)),
+        "the cursor never jumps",
+    )
+    check(
+        not clicker.ApiaryClicker({"nohuman": "1"}).enabled,
+        "clicker is off when nobody drives (nohuman)",
+    )
+    check(
+        not clicker.ApiaryClicker({"apiary_clicker": "0"}).enabled,
+        "clicker is off with apiary_clicker=0",
+    )
+    check(clicker.ApiaryClicker({}).enabled, "clicker is on by default")
+    hostkeys = types.ModuleType(clicker.HOSTKEYS)
+    import threading
+
+    hostkeys.PAUSED = threading.Event()
+    sys.modules[clicker.HOSTKEYS] = hostkeys
+    check(not clicker.analyst_drives(), "the clicker runs while the automation drives")
+    hostkeys.PAUSED.set()
+    check(clicker.analyst_drives(), "the clicker holds still while the analyst drives")
+    del sys.modules[clicker.HOSTKEYS]
+
+
+def test_collect_replay_grants_the_backend_and_returns_the_facts():
+    """#4429: the live unit's replay files become readable by the backend and
+    their facts go into the result; the meta file is consumed."""
+    with tempfile.TemporaryDirectory() as tmp:
+        req, res = Path(tmp) / "req", Path(tmp) / "res"
+        req.mkdir()
+        res.mkdir()
+        mod = load_worker(req, res)
+        granted = []
+        mod.grant_backend = lambda path, spec: granted.append(path.name)
+        job = "cape-20261213T000000Z-abc"
+        (res / f"{job}.feed.jsonl").write_text("{}\n")
+        (res / f"{job}.stream-tcp-1.jsonl").write_text("{}\n")
+        (res / f"{job}.replay.meta").write_text(json.dumps({"recorded": True, "events": 3}))
+        facts = mod.collect_replay(job)
+        check(facts == {"recorded": True, "events": 3}, "collect_replay returns the recorded facts")
+        check(
+            sorted(granted) == sorted([f"{job}.feed.jsonl", f"{job}.stream-tcp-1.jsonl"]),
+            "collect_replay grants the backend the feed and every stream",
+        )
+        check(not (res / f"{job}.replay.meta").exists(), "collect_replay consumes the meta file")
+        check(mod.collect_replay(job) is None, "collect_replay without a recorded replay is None")
+
+
 def main():
     test_drain_refuses_to_submit_when_isolation_fails()
     test_missing_gate_is_a_problem_not_a_pass()
@@ -741,6 +816,8 @@ def main():
     test_a_huge_report_is_bounded_before_it_is_stored()
     test_live_video_options_and_marker_meta()
     test_control_modes_live_feeds_and_the_live_suricata_pass()
+    test_clicker_labels_and_cursor_path()
+    test_collect_replay_grants_the_backend_and_returns_the_facts()
     if fails:
         print(f"\n{len(fails)} FAILURE(S):")
         for f in fails:

@@ -23,6 +23,17 @@ pub struct PayloadClassification {
     pub truncated: bool,
 }
 
+/// #4522: what the Windows sandbox guest can run. Besides Windows-native
+/// programs and scripts, the guest opens documents by shell association:
+/// Office Open XML and legacy OLE files in Office, PDFs in Acrobat Reader
+/// (the runner names the sample with the extension the type needs). These
+/// stay non-dynamic or cross-platform for the other routes; only the Windows
+/// sandbox takes them. CAPE's guest has no Office, so its route keeps the
+/// narrower rule.
+pub fn opens_in_windows_guest(c: &PayloadClassification) -> bool {
+    (c.dynamic && c.platform == "Windows") || (!c.truncated && matches!(c.code.as_str(), "ooxml" | "ole" | "pdf"))
+}
+
 /// `classify_payload` for a capture whose total length is known. A truncated
 /// ELF is not dynamic: the loader faults on the missing bytes, so no
 /// detonation route applies (the same gate sandbox submission uses).
@@ -653,6 +664,27 @@ mod tests {
         let plain = zip_entry("readme.txt", b"hello");
         let c = classify_payload(&plain);
         assert_eq!((c.code.as_str(), c.dynamic), ("zip", false));
+    }
+
+    /// #4522: the Windows sandbox opens Office and PDF documents; archives,
+    /// text and Linux programs stay off its route.
+    #[test]
+    fn the_windows_guest_opens_office_and_pdf_documents() {
+        let mut docx = zip_entry("[Content_Types].xml", b"<Types/>");
+        docx.extend(zip_entry("word/document.xml", b"<w:document/>"));
+        let ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 legacy office".to_vec();
+        for (bytes, opens) in [
+            (docx, true),
+            (b"%PDF-1.7\n1 0 obj".to_vec(), true),
+            (ole, true),
+            (b"MZ\x90\x00".to_vec(), true),
+            (zip_entry("readme.txt", b"hello"), false),
+            (b"just some notes\n".to_vec(), false),
+            (b"\x7fELF\x02\x01\x01\x00".to_vec(), false),
+        ] {
+            let c = classify_payload(&bytes);
+            assert_eq!(opens_in_windows_guest(&c), opens, "{}", c.code);
+        }
     }
 
     #[test]

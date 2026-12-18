@@ -170,9 +170,34 @@ If the settings subsystem itself misbehaves:
   panes and endpoints are gated server-side on live introspection, so access
   ends on the next request. `Xore/auth-backend` was the pre-Keycloak home
   for those roles and is retired.
-- **Orphan retention:** `DASHBOARD_USER_RETENTION_DAYS` (default 90) controls
-  the sweep; it cannot fully disable live-introspection revocation, which is
-  always immediate.
+
+### User projection retention
+
+The hourly `user-retention-sweep` removes inactive entries from the
+`dashboard-users-v1/users` roster, including their preferences and cached
+username and role. Keycloak accounts, access revocation, reports, audit
+records and other stores have separate lifecycles.
+
+`DASHBOARD_USER_RETENTION_DAYS` defaults to 90. A nonpositive value disables
+the sweep. Only a valid RFC 3339 `last_seen_at` strictly before the cutoff
+qualifies. Missing or malformed times stay until a direct preference load,
+save or reset records activity. A timestamp exactly at the cutoff stays.
+
+The first preference load creates a projection. Subsequent explicit
+`GET /api/v1/preferences` calls refresh activity at most once per 12 hours
+to bound writes to the shared document. Saves and resets immediately update
+both `last_seen_at` and `preferences_updated_at`. Only edits advance the
+user's preference revision. Display helpers, background health reads and
+roster listings do not count as activity. The activity timestamp records
+observed use of preferences and makes no claim about the last identity
+provider login.
+
+The sweep reads the current singleton by ID. On a version conflict it
+rereads the document and rechecks eligibility against the original cutoff,
+up to five attempts in total. An absent document or empty removal set
+requires no write. After the last conflict the next hourly sweep can retry.
+Only a successful write triggers best-effort `users.retention` audit events,
+one per removed projection.
 
 ## Staged rollout sequence
 

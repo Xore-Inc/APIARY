@@ -750,13 +750,11 @@ step_render_traefik_dynamic() {
     echo "deploy a Traefik config with placeholder domains." >&2
     return 1
   }
-  sed "s/honeypot\.example/${DOMAIN}/g" "${REPO_DIR}/vps/traefik/dynamic.yml" \
-    >/tmp/dynamic.yml.deployable
-  python3 -c "import yaml; yaml.safe_load(open('/tmp/dynamic.yml.deployable'))"
-  if grep -q "honeypot.example" /tmp/dynamic.yml.deployable; then
-    echo "generated dynamic.yml still contains placeholder domains after substitution" >&2
-    return 1
-  fi
+  # The renderer substitutes the placeholder in both its plain and its
+  # regex-escaped form and refuses any leftover (#4613: a sed render left the
+  # canarytokens HostRegexp on the placeholder, and the check missed it).
+  python3 "${REPO_DIR}/scripts/render-traefik-dynamic.py" "$DOMAIN" \
+    "${REPO_DIR}/vps/traefik/dynamic.yml" /tmp/dynamic.yml.deployable || return 1
   cat /tmp/dynamic.yml.deployable >/root/vps/traefik/dynamic.yml
   rm -f /tmp/dynamic.yml.deployable
 }

@@ -228,6 +228,13 @@ previous image to `/var/dockge/sandbox/rollback/win11-cape.<ts>.<sha12>.qcow2`
 root 0444 and `virt_content_t`, remounts read-only and recreates the overlay.
 Nothing else in the CAPE stack is touched.
 
+The install date and USB plug-in history (#4182) are written into a copy of the
+activated image offline, before this step:
+`sudo HISTORY_ONLY=1 sandbox/windows/packer/patch-golden.sh <golden> <out>` (only the
+registry history; the orchestrator and Edge parts of that script are for the
+Windows sandbox guests). Install `<out>` as above, with the `--eval-expires` of the
+image it was made from.
+
 ## 8. Prove isolation from inside the guest, before any sample
 
 ```bash

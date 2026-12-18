@@ -135,7 +135,9 @@ target_browser=
 if [[ -r $run_config ]] && jq -e '.version == 1' "$run_config" >/dev/null 2>&1; then
   has_run_config=true
   window=$(jq -r '.duration_seconds // 120' "$run_config")
-  [[ $window =~ ^[0-9]+$ ]] && ((window >= 30 && window <= 200)) || window=120
+  # run-linux-sample.sh already bounds it (200 s, 360 s for the netgw gate's probe, #4543):
+  # a lower cap here silently turned the gate's 300 s window into 120 s.
+  [[ $window =~ ^[0-9]+$ ]] && ((window >= 30 && window <= 360)) || window=120
   start_location=$(jq -r '.start_location // "home"' "$run_config")
   change_extension=$(jq -r '.change_extension // false' "$run_config")
   hide_source=$(jq -r '.hide_source // false' "$run_config")
@@ -460,6 +462,9 @@ if ((${#runner[@]})); then
   # trace keeps processes, network and the file calls that change things.
   strace_filter=()
   ${gui_app:-false} && strace_filter=(-e 'trace=%process,%network,openat,creat,unlink,unlinkat,rename,renameat,renameat2,chmod,fchmodat,mkdir,mkdirat,symlink,symlinkat')
+  # #4568: the moment the sample (or the URL's browser) starts, the t0 of every
+  # offset the run view shows.
+  date -u +%FT%T.%3NZ >"$result/payload-started-at.txt"
   # #4338: in the background with its pid published, so the monitor can end
   # the window early on the host's stop key; the exit status is the same.
   timeout --signal=TERM --kill-after=10s "${window:-120}s" \

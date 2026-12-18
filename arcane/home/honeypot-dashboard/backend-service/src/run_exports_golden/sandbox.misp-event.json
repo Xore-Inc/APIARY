@@ -1,0 +1,168 @@
+{
+  "Event": {
+    "Attribute": [
+      {
+        "category": "Payload delivery",
+        "comment": "sample",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": true,
+        "type": "sha256",
+        "uuid": "883da957-0ca3-57cc-97dd-25ec24915ee6",
+        "value": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      {
+        "category": "Payload delivery",
+        "comment": "sample",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": true,
+        "type": "sha1",
+        "uuid": "40cc46f2-e684-5044-9fe2-529bcf516acb",
+        "value": "0123456789abcdef0123456789abcdef01234567"
+      },
+      {
+        "category": "Payload delivery",
+        "comment": "sample",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": true,
+        "type": "md5",
+        "uuid": "f3e65372-aaf9-505a-b3c5-967d76704d07",
+        "value": "0123456789abcdef0123456789abcdef"
+      },
+      {
+        "category": "Network activity",
+        "comment": "static",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": false,
+        "type": "ip-dst",
+        "uuid": "e5c73823-c119-5084-820a-3d1496b7bcd6",
+        "value": "192.0.2.55"
+      },
+      {
+        "category": "Network activity",
+        "comment": "contacted",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": true,
+        "type": "ip-dst",
+        "uuid": "80ec471a-c4fa-5636-9b8e-ff88fa97e482",
+        "value": "198.51.100.20"
+      },
+      {
+        "category": "Network activity",
+        "comment": "contacted",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": true,
+        "type": "ip-dst",
+        "uuid": "35d661da-8345-518e-8d33-9dbc6477c213",
+        "value": "203.0.113.10"
+      },
+      {
+        "category": "Network activity",
+        "comment": "resolved",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": true,
+        "type": "domain",
+        "uuid": "eeabf238-4caf-5721-85ae-3fcc129b0f97",
+        "value": "c2.example.net"
+      },
+      {
+        "category": "Network activity",
+        "comment": "static",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": false,
+        "type": "domain",
+        "uuid": "6e818e1c-e840-50aa-bad0-da912ded64d8",
+        "value": "fallback.example.com"
+      },
+      {
+        "category": "Network activity",
+        "comment": "resolved",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": true,
+        "type": "domain",
+        "uuid": "b7690b12-b64b-51c8-8ef8-4ed291855a25",
+        "value": "update.example.org"
+      },
+      {
+        "category": "Network activity",
+        "comment": "requested",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": true,
+        "type": "url",
+        "uuid": "4afb89b0-c16a-5019-8be7-bfd5fff14654",
+        "value": "http://c2.example.net/stage2.bin"
+      },
+      {
+        "category": "Network activity",
+        "comment": "static",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": false,
+        "type": "url",
+        "uuid": "8f1c9368-a77c-53cb-b6f1-4a3f6d31d503",
+        "value": "https://fallback.example.com/p?id='1'"
+      },
+      {
+        "category": "Artifacts dropped",
+        "comment": "written",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": false,
+        "type": "filename",
+        "uuid": "26fe7d51-2f24-5af5-ae52-644a1a17a9f2",
+        "value": "=cmd.txt"
+      },
+      {
+        "category": "Artifacts dropped",
+        "comment": "written",
+        "disable_correlation": false,
+        "distribution": "5",
+        "timestamp": "1797123870",
+        "to_ids": false,
+        "type": "filename",
+        "uuid": "04880326-9d1c-5893-938b-09241dbafd6c",
+        "value": "C:\\Users\\analyst\\AppData\\Roaming\\upd,ate.exe"
+      }
+    ],
+    "Tag": [
+      {
+        "name": "tlp:amber"
+      },
+      {
+        "name": "mitre-attack:T1059.001"
+      },
+      {
+        "name": "mitre-attack:T1547.001"
+      }
+    ],
+    "analysis": "2",
+    "date": "2026-12-13",
+    "distribution": "0",
+    "info": "APIARY sandbox run: invoice-update.exe (Malicious activity)",
+    "published": false,
+    "threat_level_id": "1",
+    "timestamp": "1797123870",
+    "uuid": "de143d05-8d78-5a56-a751-b80b355bde63"
+  }
+}

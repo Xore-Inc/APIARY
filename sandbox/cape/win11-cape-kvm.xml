@@ -129,10 +129,10 @@
 
     <controller type='sata' index='0'/>
     <controller type='pci' index='0' model='pcie-root'/>
-    <controller type='pci' index='1' model='pcie-root-port'/>
-    <controller type='pci' index='2' model='pcie-root-port'/>
-    <controller type='pci' index='3' model='pcie-root-port'/>
-    <controller type='usb' index='0' model='qemu-xhci' ports='8'/>
+    <controller type='pci' index='1' model='pcie-root-port'><model name='ioh3420'/></controller>
+    <controller type='pci' index='2' model='pcie-root-port'><model name='ioh3420'/></controller>
+    <controller type='pci' index='3' model='pcie-root-port'><model name='ioh3420'/></controller>
+    <controller type='usb' index='0' model='nec-xhci' ports='8'/>
 
     <!-- MAC pinned in sandbox/cape/network.xml to 10.40.50.50, matching
          CAPE's own conf/kvm.conf [cuckoo1] ip= setting: CAPE's machinery

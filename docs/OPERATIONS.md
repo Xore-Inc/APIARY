@@ -577,6 +577,17 @@ source health and `/readyz` detail and the dashboard read.
 it is fresh again; `scripts/pcap-flow-watch.py` does the same for PCAP
 (`pcap-flow-alarm`, #4353).
 
+A 36 h window means one missed daily run is enough to alarm, so a single
+stalled connection or CDN 5xx must not cost the day: the feed downloads
+(`upstream-reputation-feeds.py fetch`, the abuse.ch exports in
+`upstream-knowledge-sync.py`) retry a transport error or a 429/5xx up to 3
+times within the run (120 s per attempt, 30 s then 60 s pause; a 4xx such as a
+refused key is not retried). Each retry is a `attempt N/3 failed (...)` line in
+the unit's journal (#4632 spamhaus-drop timeout, #4571 urlhaus 502). A source
+that is still stale after that is a real upstream or egress problem: check its
+`last_error`, then fetch it alone, e.g.
+`sudo python3 -I /usr/local/libexec/apiary-feeds/upstream-reputation-feeds.py fetch --root /var/lib/apiary/knowledge --sources spamhaus-drop`.
+
 ## Live compose drift check (#4264)
 
 `scripts/live-file-drift-check.py` compares the compose files that are live on

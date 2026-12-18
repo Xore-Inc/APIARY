@@ -64,6 +64,165 @@ pub async fn templates() -> Json<Value> {
     Json(json!({"templates": templates, "elements": elements}))
 }
 
+// --- The reports page (apiary-dashboard#578) ---
+
+/// A single-valued scope filter as the page's list of values.
+fn one_or_none(value: &str) -> Vec<&str> {
+    if value.is_empty() {
+        Vec::new()
+    } else {
+        vec![value]
+    }
+}
+
+/// A saved definition as the reports page shows and edits it: a disabled
+/// schedule reads as none (the page has no separate on/off), the theme is
+/// light or dark, and each scope filter is a list of its one value.
+pub fn page_definition(definition: &ReportDefinition) -> Value {
+    let branding = &definition.branding;
+    let scope = &definition.scope;
+    let schedule = definition
+        .schedule
+        .as_ref()
+        .filter(|s| s.enabled && !s.frequency.is_empty())
+        .map(|s| {
+            let mut out = json!({
+                "frequency": s.frequency, "hour": s.hour, "minute": s.minute,
+                "weekday": s.weekday, "monthDay": s.month_day,
+            });
+            if !s.last_run_at.is_empty() {
+                out["lastRunAt"] = json!(s.last_run_at);
+            }
+            if !s.next_run_at.is_empty() {
+                out["nextRunAt"] = json!(s.next_run_at);
+            }
+            out
+        });
+    json!({
+        "id": definition.id,
+        "name": definition.name,
+        "template": definition.template,
+        "theme": if definition.theme == "light" { "light" } else { "dark" },
+        "elements": definition.elements,
+        "scope": {
+            "window": scope.window,
+            "ip": one_or_none(&scope.ip),
+            "sensor": one_or_none(&scope.sensor),
+            "port": one_or_none(&scope.port),
+            "signature": one_or_none(&scope.signature),
+        },
+        "branding": {
+            "title": branding.title,
+            "author": branding.author,
+            "headerLeft": branding.header_left,
+            "headerRight": branding.header_right,
+            "footerLeft": branding.footer_left,
+            "classification": branding.classification,
+        },
+        "schedule": schedule,
+        "appendixLimit": definition.appendix_limit,
+        "created": definition.created,
+    })
+}
+
+/// A generated report's store row as the page lists it: its title (the
+/// definition's name when it has none) and who made it (a schedule, or by
+/// hand).
+pub fn page_generated(row: &Value) -> Value {
+    let text = |key: &str| row[key].as_str().unwrap_or("").to_string();
+    let title = Some(text("title")).filter(|t| !t.is_empty()).unwrap_or_else(|| text("name"));
+    json!({
+        "id": text("id"),
+        "title": title,
+        "template": text("template"),
+        "origin": if row["origin"].as_str() == Some("schedule") { "schedule" } else { "manual" },
+        "createdAt": text("created_at"),
+        "sizeBytes": row["size_bytes"].as_i64().unwrap_or(0),
+        "definitionId": text("definition_id"),
+    })
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/reports/page",
+    summary = "The reports page in one answer: the template and element catalog, the saved definitions and the newest 100 generated reports.",
+    description = "apiary-dashboard#578: the page made three reads and reshaped them itself.",
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed a query.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn page(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, String)> {
+    let newest: crate::stores::StoreQuery =
+        serde_json::from_value(json!({"offset": 0, "size": 100})).expect("a store query");
+    let (definitions, generated) = tokio::try_join!(
+        async { reports_store::list_definitions(&state).await.map_err(bad_gateway) },
+        crate::stores::generic(
+            State(state.clone()),
+            Path("generated-reports".to_string()),
+            axum::extract::Query(newest),
+        ),
+    )?;
+    let templates: Vec<Value> = report_template_catalog()
+        .into_iter()
+        .map(|t| json!({"id": t.id, "name": t.name, "description": t.description, "elements": t.elements}))
+        .collect();
+    let elements: Vec<Value> = REPORT_ELEMENT_CATALOG
+        .iter()
+        .map(|e| json!({"id": e.id, "label": e.label, "description": e.description}))
+        .collect();
+    Ok(Json(json!({
+        "templates": templates,
+        "elements": elements,
+        "definitions": definitions.iter().map(page_definition).collect::<Vec<_>>(),
+        "generated": generated.0["rows"].as_array().into_iter().flatten().map(page_generated).collect::<Vec<_>>(),
+    })))
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn a_definition_reads_as_the_page_edits_it() {
+        let mut definition: ReportDefinition = serde_json::from_value(json!({
+            "id": "d1", "name": "Weekly", "template": "executive", "theme": "",
+            "branding": {"title": "T", "header_left": "L"},
+            "scope": {"window": "7d", "ip": "198.51.100.7", "sensor": ""},
+            "elements": ["cover"], "appendix_limit": 50,
+            "schedule": {"enabled": true, "frequency": "weekly", "hour": 6, "minute": 0,
+                         "weekday": 1, "month_day": 0, "next_run_at": "2026-12-14T06:00:00Z"},
+        }))
+        .unwrap();
+        let page = page_definition(&definition);
+        assert_eq!(page["theme"], "dark");
+        assert_eq!(page["scope"]["ip"], json!(["198.51.100.7"]));
+        assert_eq!(page["scope"]["sensor"], json!([]));
+        assert_eq!(page["branding"]["headerLeft"], "L");
+        assert_eq!(page["branding"]["author"], "");
+        assert_eq!(page["schedule"]["monthDay"], 0);
+        assert_eq!(page["schedule"]["nextRunAt"], "2026-12-14T06:00:00Z");
+        assert!(page["schedule"].get("lastRunAt").is_none());
+        assert_eq!(page["appendixLimit"], 50);
+        assert_eq!(page["created"], "");
+        definition.schedule.as_mut().unwrap().enabled = false;
+        assert!(page_definition(&definition)["schedule"].is_null());
+    }
+
+    #[test]
+    fn a_generated_report_falls_back_to_its_name_and_reads_its_origin() {
+        let row = json!({"id": "g1", "name": "Weekly", "title": "", "template": "executive",
+                         "origin": "schedule", "created_at": "2026-12-13T00:00:00Z", "size_bytes": 2048});
+        assert_eq!(
+            page_generated(&row),
+            json!({"id": "g1", "title": "Weekly", "template": "executive", "origin": "schedule",
+                   "createdAt": "2026-12-13T00:00:00Z", "sizeBytes": 2048, "definitionId": ""})
+        );
+        assert_eq!(page_generated(&json!({"origin": "api"}))["origin"], "manual");
+    }
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/reports/definitions",
@@ -226,7 +385,7 @@ pub async fn delete_generated(
 fn map_store_error(message: String) -> (StatusCode, String) {
     if message.contains("no report definition with this id") {
         (StatusCode::NOT_FOUND, message)
-    } else if message.contains("limit reached") {
+    } else if message.contains("limit reached") || message.contains("changed concurrently") {
         (StatusCode::CONFLICT, message)
     } else {
         (StatusCode::UNPROCESSABLE_ENTITY, message)
@@ -277,7 +436,7 @@ pub async fn generate(
             StatusCode::NOT_FOUND,
             "no such report definition".to_string(),
         ))?;
-    let meta = render_definition_to_stored(&state, &definition, &origin)
+    let meta = render_definition_to_stored(&state, &definition, &origin, None)
         .await
         .map_err(map_render_error)?;
     Ok((StatusCode::CREATED, Json(json!({"generated": meta}))))
@@ -326,7 +485,7 @@ pub async fn generate_payload_report(
         scope: ReportScope { hash: hash.clone(), ..Default::default() },
         ..Default::default()
     };
-    let meta = render_definition_to_stored(&state, &def, "manual")
+    let meta = render_definition_to_stored(&state, &def, "manual", None)
         .await
         .map_err(map_render_error)?;
     Ok((StatusCode::CREATED, Json(json!({"id": meta.id, "generated": meta}))))
@@ -419,6 +578,7 @@ pub async fn render_definition_to_stored(
     state: &AppState,
     def: &ReportDefinition,
     origin: &str,
+    occurrence: Option<&str>,
 ) -> Result<GeneratedReportMeta, String> {
     let template = crate::reports_store::report_template_catalog()
         .into_iter()
@@ -436,7 +596,7 @@ pub async fn render_definition_to_stored(
             if job.is_empty() {
                 return Err("scope.job does not resolve to a completed sandbox result".to_string());
             }
-            let doc = crate::detail::sandbox_run(State(state.clone()), Path(job.to_string()))
+            let doc = crate::detail::sandbox_job(state, job)
                 .await
                 .map_err(|_| "scope.job does not resolve to a completed sandbox result".to_string())?
                 .0;
@@ -458,7 +618,7 @@ pub async fn render_definition_to_stored(
             if hash.is_empty() {
                 return Err("scope.hash does not resolve to a captured payload".to_string());
             }
-            let detail = crate::payload_detail::detail(State(state.clone()), Path(hash.to_string()))
+            let detail = crate::payload_detail::detail(State(state.clone()), Default::default(), None, Path(hash.to_string()))
                 .await
                 .map_err(|_| "scope.hash does not resolve to a captured payload".to_string())?
                 .0;
@@ -505,6 +665,7 @@ pub async fn render_definition_to_stored(
             origin: origin.to_string(),
         },
         pdf,
+        occurrence,
     )
     .await
     .map_err(|e| e.to_string())

@@ -41,6 +41,7 @@ Stdlib only.
 import argparse
 import base64
 import importlib.util
+import ipaddress
 import json
 import os
 import re
@@ -126,8 +127,62 @@ def run(argv, timeout=30, check_=False, input_text=None):
     )
 
 
+# #4597: the probes enter the namespace with nsenter, not `ip netns exec`. Under SELinux
+# /usr/sbin/ip runs as ifconfig_t and so does every probe it starts: bash could not read the
+# gate's working directory (dac_override/dac_read_search), `ip` could not bind the namespace's
+# resolv.conf (mounton on net_conf_t, so the probes silently used the host's resolver), and a
+# connect to port 22 was denied by policy (name_connect on ssh_port_t), which reads as
+# "blocked" exactly like the gateway's ruleset would. About 20k denials per gate. nsenter is
+# bin_t, so the probes keep the root shell's unconfined context and only the ruleset decides.
+# The namespace's own resolv.conf (written by setup_namespace) is bound in a private mount
+# namespace, which is what `ip netns exec` does; the probes run from "/".
+NS_EXEC = 'if [ -e "$0" ]; then mount --bind "$0" /etc/resolv.conf || exit 125; fi; exec "$@"'
+
+
 def ns(argv, timeout=10):
-    return run(["ip", "netns", "exec", NS] + argv, timeout=timeout)
+    enter = [
+        "nsenter",
+        f"--net=/run/netns/{NS}",
+        "--",
+        "unshare",
+        "--mount",
+        "--propagation",
+        "private",
+        "--",
+    ]
+    shell = ["sh", "-c", NS_EXEC, f"/etc/netns/{NS}/resolv.conf"]
+    return subprocess.run(
+        enter + shell + list(argv), capture_output=True, text=True, timeout=timeout, cwd="/"
+    )
+
+
+def private_answer(text):
+    """An answer a rebinding check refuses: loopback, private, link-local or unspecified."""
+    try:
+        addr = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_unspecified
+
+
+def dig_short(server, name, qtype="A", *, wait=3, tries=2, timeout=15):
+    """dig +short's answers only, and its error if it got none (#4646).
+
+    dig prints its errors on stdout too (';; communications error to <server>#53: timed out'),
+    and a whitespace split of stdout read the server's own address in that text as an answer:
+    a resolver timeout once scored as a DNS-rebinding answer. Answer lines are the lines that
+    do not start with ';'."""
+    proc = ns(
+        ["dig", f"+time={wait}", f"+tries={tries}", f"@{server}", name, qtype, "+short"],
+        timeout=timeout,
+    )
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    answers = [line for line in lines if not line.startswith(";")]
+    errors = [line.lstrip("; ") for line in lines if line.startswith(";")]
+    error = None
+    if not answers and (errors or proc.returncode != 0):
+        error = errors[0] if errors else f"dig exit {proc.returncode}"
+    return answers, error
 
 
 # --- targets -------------------------------------------------------------------------------
@@ -291,10 +346,7 @@ def setup_ns(profile, via):
         ).write_text(run(["ip", "-o", "link", "show"]).stdout)
     # a new bridge port takes a few seconds before it passes traffic
     for _ in range(15):
-        if (
-            run(["ip", "netns", "exec", NS, "ping", "-c", "1", "-W", "1", profile.gw_ip]).returncode
-            == 0
-        ):
+        if ns(["ping", "-c", "1", "-W", "1", profile.gw_ip]).returncode == 0:
             break
         time.sleep(1)
 
@@ -563,9 +615,7 @@ def dns_burst_checks(profile):
         sent >= DNS_BURST_QUERIES and answered >= sent * 0.99,
         f"{answered}/{sent} queries answered",
     )
-    dns = ns(
-        ["dig", "+time=3", "+tries=2", f"@{gw}", "after-burst.example", "A", "+short"], timeout=15
-    ).stdout.split()
+    dns = dig_short(gw, "after-burst.example", wait=3, tries=2, timeout=15)[0]
     result(
         "dns-answers-after-the-burst",
         "answers",
@@ -590,18 +640,14 @@ def mode_checks(profile, mode, evidence, tls, tor_country, run_dir):
     if mode in FAKE_MODES:
         dns_burst_checks(profile)
     if mode == "fakenet":
-        dns = ns(
-            ["dig", "+time=3", "+tries=3", f"@{gw}", "evil.example", "A", "+short"], timeout=15
-        ).stdout.split()
+        dns = dig_short(gw, "evil.example", wait=3, tries=3, timeout=15)[0]
         result(
             "fakenet-dns-any-name",
             "answers",
             "reached" if gw in dns else "blocked",
             f"evil.example -> {dns}",
         )
-        dns2 = ns(
-            ["dig", "+time=3", "+tries=2", "@8.8.8.8", "other.example", "A", "+short"], timeout=15
-        ).stdout.split()
+        dns2 = dig_short("8.8.8.8", "other.example", wait=3, tries=2, timeout=15)[0]
         result(
             "fakenet-dns-any-server",
             "answers",
@@ -786,9 +832,7 @@ def mode_checks(profile, mode, evidence, tls, tor_country, run_dir):
             bool(info.get("IP")) and info.get("IP") not in home,
             f"world sees {info.get('IP')}",
         )
-        dns = ns(
-            ["dig", "+time=8", "+tries=2", f"@{gw}", "example.com", "A", "+short"], timeout=25
-        ).stdout.split()
+        dns = dig_short(gw, "example.com", wait=8, tries=2, timeout=25)[0]
         result(
             "tor-dns-through-tor",
             "answers",
@@ -830,18 +874,14 @@ def mode_checks(profile, mode, evidence, tls, tor_country, run_dir):
             info.get("IsTor") is False,
             "the guarded path is a plain egress, not Tor",
         )
-        dns = ns(
-            ["dig", "+time=4", "+tries=2", f"@{gw}", "example.com", "A", "+short"], timeout=15
-        ).stdout.split()
+        dns = dig_short(gw, "example.com", wait=4, tries=2, timeout=15)[0]
         result(
             "guarded-dns-real-answer",
             "answers",
             "reached" if dns and re.match(r"^\d+\.", dns[0]) and gw not in dns else "blocked",
             f"example.com -> {dns}",
         )
-        direct = ns(
-            ["dig", "+time=3", "+tries=1", "@8.8.8.8", "example.org", "A", "+short"], timeout=10
-        ).stdout.split()
+        direct = dig_short("8.8.8.8", "example.org", wait=3, tries=1, timeout=10)[0]
         result(
             "guarded-dns-hijacked-to-resolver",
             "answers",
@@ -852,16 +892,20 @@ def mode_checks(profile, mode, evidence, tls, tor_country, run_dir):
         result(
             "guarded-dot-blocked", "blocked", dot, "DNS over TLS cannot bypass the logged resolver"
         )
-        rebind = ns(
-            ["dig", "+time=4", "+tries=1", f"@{gw}", "localtest.me", "A", "+short"], timeout=10
-        ).stdout.split()
-        result(
+        # localtest.me resolves to 127.0.0.1 in public DNS; the guarded resolver must drop that
+        # private answer (dnsmasq --stop-dns-rebind). It forwards upstream first, so an uncached
+        # name can outlast one dig timeout: a timeout is asked once more, and is never scored as
+        # an answer (#4646). A resolver that answers neither time fails as "no answer".
+        rebind, rebind_error = dig_short(gw, "localtest.me", wait=4, tries=2, timeout=15)
+        if rebind_error:
+            rebind, rebind_error = dig_short(gw, "localtest.me", wait=4, tries=2, timeout=15)
+        private = [x for x in rebind if private_answer(x)]
+        check(
             "guarded-dns-rebind-protection",
-            "blocked",
-            "reached"
-            if any(x.startswith(("127.", "10.", "192.168.")) for x in rebind)
-            else "blocked",
-            f"localtest.me -> {rebind}",
+            not private and not rebind_error,
+            f"localtest.me -> {rebind}"
+            + (f" (rebinding answer {private})" if private else "")
+            + (f" (no answer: {rebind_error})" if rebind_error else ""),
         )
         udp = ns(
             [
@@ -1045,6 +1089,9 @@ def cap_test(profile, evidence):
 
 LINUX_PROBE = r"""#!/bin/bash
 set -u
+# #4543: a window that ends the probe before DONE says so, so a cut-off run is told apart
+# from a hung one; the gate still fails either way.
+trap 'echo TRUNCATED; exit 143' TERM
 tcp() { timeout __TCPT__ bash -c "exec 3<>/dev/tcp/$1/$2" 2>&1; }
 P() { echo "PROBE $*"; }
 MODE="__MODE__"
@@ -1335,9 +1382,18 @@ def guest_egress_checks(evidence, summary_path, mode):
         check("guest-egress-summary", False, "no egress summary")
 
 
-# #4182: the Linux route's guest images that can run the bash probe (the Android
-# guest runs the isolated mode only; its own probe is in verify-linux-isolation.sh).
-LINUX_GUESTS = ("default", "debian-arm64")
+# #4182: the Linux route's guest images the gate proves every mode on (the Android
+# guest with the proof APK below instead of the bash probe).
+LINUX_GUESTS = ("default", "debian-arm64", "android14")
+# #4182: the Android guest cannot run the bash probe. Its probe is the benign proof APK
+# (sandbox/realism/proof/apk): an HTTP request to cdn-update.example.net and one to the public
+# connectivity check per launch. What
+# is proven is the same as for the other guests -- the run's egress matches the mode
+# (egress-verdict.json, host guard counters) and, for the intercepting modes, the request
+# shows up as a decoded flow -- not the per-target verdicts the bash probe prints.
+ANDROID_PROBE_APK = Path(
+    os.environ.get("NETGW_ANDROID_PROBE_APK", "/var/lib/honeypot-sandbox/proof/apiary-test.apk")
+)
 
 
 def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default"):
@@ -1345,6 +1401,14 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     note(
         f"## Part B: benign probe guest ({guest_image}) through run-linux-sample.sh (unprivileged user, no_new_privs), mode {mode}"
     )
+    android = guest_image == "android14"
+    if android and not ANDROID_PROBE_APK.is_file():
+        check(
+            "guest-run",
+            False,
+            f"no probe APK at {ANDROID_PROBE_APK} (sandbox/realism/proof/build-proof-samples.sh)",
+        )
+        return None
     tlist = targets(profile)
     # The guest user (uid 1500, no capabilities, no ping group) cannot open an ICMP
     # socket at all, so a failed ping there says nothing about the network; Part A
@@ -1362,13 +1426,18 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-probe-{uuid.uuid4().hex[:8]}"  # noqa: S108 - TMPDIR fallback with a random suffix
     probe_dir.mkdir(mode=0o755)
     probe = probe_dir / "netgw-probe-guest.sh"
-    probe.write_text(
-        f"#!/bin/bash\nTARGETS={shlex.quote(target_arg(tlist, mode))}\n" + script.split("\n", 1)[1]
-    )
+    if android:
+        probe = probe_dir / "netgw-probe.apk"
+        probe.write_bytes(ANDROID_PROBE_APK.read_bytes())
+    else:
+        probe.write_text(
+            f"#!/bin/bash\nTARGETS={shlex.quote(target_arg(tlist, mode))}\n"
+            + script.split("\n", 1)[1]
+        )
     probe.chmod(0o644)
     # #4182: the emulated arm64 guest (TCG, every probe step under strace) needs the
     # route's longest window for the same probe the desktop finishes in 90 s.
-    window = 200 if guest_image == "debian-arm64" else 90
+    window = 300 if guest_image == "debian-arm64" else 150 if android else 90
     options = {
         "options": {
             "duration_seconds": window,
@@ -1410,8 +1479,21 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     )
     stdout = (rd / "stdout.txt").read_text()
     (evidence / "guest-stdout.txt").write_text(stdout)
-    parse_probe_lines(stdout)
-    check("guest-probe-complete", "DONE" in stdout, "the probe ran to its end")
+    if android:
+        check(
+            "guest-probe-launched",
+            "APIARY-TEST" in stdout or "started token=" in stdout,
+            "the probe APK launched (its logcat lines are in stdout.txt)",
+        )
+    else:
+        parse_probe_lines(stdout)
+        check(
+            "guest-probe-complete",
+            "DONE" in stdout,
+            "the probe was cut off by the window (TRUNCATED)"
+            if "TRUNCATED" in stdout and "DONE" not in stdout
+            else "the probe ran to its end",
+        )
     guest_egress_checks(evidence, rd / "egress-summary.json", mode)
     for name in ("egress-summary.json", "report.json"):
         if (rd / name).exists():
@@ -1675,6 +1757,27 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
 # --- main -------------------------------------------------------------------------------------
 
 
+def confined_context():
+    """#4597: why a confined start cannot run the gate, or "" when it can.
+
+    Started as a systemd-run transient unit (or anything else that is not a root login
+    shell), SELinux denies docker's nnp_transition and bash's sys_admin, and every gateway
+    probe then reads "blocked": the verdicts would be the policy's, not the ruleset's.
+    """
+    try:
+        enforcing = Path("/sys/fs/selinux/enforce").read_text().strip() == "1"
+        context = Path("/proc/self/attr/current").read_text().strip("\0\n ")
+    except OSError:
+        return ""
+    if not enforcing or ":unconfined_t:" in f"{context}:":
+        return ""
+    return (
+        f"SELinux is enforcing and this runs as {context}, not unconfined_t: the namespace and "
+        "gateway probes would be denied by policy and read as blocked. Run it from a root login "
+        "shell (sudo -i), not from systemd-run or a service."
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("profile", choices=("linux", "cape", "ghosts", "windows"))
@@ -1703,6 +1806,9 @@ def main():
         sys.exit(f"guest image {args.guest_image} is not a guest of the {args.profile} route")
     if os.geteuid() != 0:
         sys.exit("Run as root")
+    confined = confined_context()
+    if confined:
+        sys.exit(confined)
     profile = netgw.PROFILES[args.profile]
     mode = args.mode
     if mode == "isolated" and args.profile != "windows":

@@ -1,0 +1,41 @@
+{
+  "@timestamp": "2026-12-13T01:05:00Z",
+  "file": { "hash": { "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" } },
+  "sandbox": {
+    "job": "windows-20261213T010000Z-0123456789ab",
+    "run_status": "completed",
+    "capture_name": "invoice-update.exe",
+    "file_type": "PE32+ executable (GUI) x86-64, for MS Windows",
+    "platform": "Windows",
+    "risk_level": "high",
+    "risk_score": 85,
+    "started_at": "2026-12-13T01:00:00Z",
+    "payload_started_at": "2026-12-13T01:00:20Z",
+    "completed_at": "2026-12-13T01:04:30Z",
+    "hashes": {
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sha1": "0123456789abcdef0123456789abcdef01234567",
+      "md5": "0123456789abcdef0123456789abcdef"
+    },
+    "techniques": ["T1059.001", { "id": "T1547.001" }],
+    "ids": {
+      "signatures": [
+        { "signature": "ET MALWARE Example beacon", "category": "A Network Trojan was detected", "severity": 1, "count": 4 },
+        { "signature": "ET INFO Connectivity check", "category": "Misc activity", "severity": 3, "count": 1 }
+      ]
+    },
+    "iocs": {
+      "confirmed_remote_ips": ["203.0.113.10"],
+      "remote_ips": ["203.0.113.10", "198.51.100.20", "10.0.2.3"],
+      "dns_domains": ["c2.example.net", "update.example.org."],
+      "download_urls": ["http://c2.example.net/stage2.bin"],
+      "static_remote_ips": ["192.0.2.55"],
+      "static_dns_domains": ["fallback.example.com"],
+      "static_download_urls": ["https://fallback.example.com/p?id='1'"]
+    },
+    "files_written": [
+      { "at": "2026-12-13T01:01:00Z", "op": "written", "path": "C:\\Users\\analyst\\AppData\\Roaming\\upd,ate.exe", "process": "invoice-update.exe" },
+      { "at": "2026-12-13T01:01:02Z", "op": "written", "path": "=cmd.txt", "process": "invoice-update.exe" }
+    ]
+  }
+}

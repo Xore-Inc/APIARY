@@ -133,3 +133,24 @@ func TestWriteEvent_DropsUpstreamWebhookTestPing(t *testing.T) {
 		t.Errorf("test ping was written as a fire: %s", written)
 	}
 }
+
+func TestBuildEvent_MarksOnlySelfTestMemos(t *testing.T) {
+	now := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	cases := map[string]bool{
+		"[apiary self-test] bench adobe_pdf": true,
+		"  [APIARY Self-Test] case":          true,
+		"payroll 2026":                       false,
+		"note [apiary self-test]":            false,
+		"":                                   false,
+	}
+	for memo, want := range cases {
+		ev := buildEvent(alertPayload{Memo: memo}, now)
+		got, ok := ev["self_test"]
+		if ok != want {
+			t.Errorf("memo %q: self_test present=%v, want %v", memo, ok, want)
+		}
+		if ok && got != selfTestMarker {
+			t.Errorf("memo %q: self_test=%v, want %q", memo, got, selfTestMarker)
+		}
+	}
+}

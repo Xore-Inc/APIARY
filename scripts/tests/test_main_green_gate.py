@@ -43,8 +43,9 @@ class FakeGh:
             if wf == gate.GATE_WORKFLOW:
                 return json.dumps(self.gate_runs.get(a[a.index("--commit") + 1], []))
             return json.dumps(self.runs.get(wf, []))
-        if a[:2] == ["run", "view"]:
-            return json.dumps({"jobs": [{"name": "Scan base images", "conclusion": "failure"}]})
+        if a[0] == "api" and "/jobs?" in a[1]:
+            assert "--paginate" in a and "--slurp" in a
+            return json.dumps([{"jobs": [{"name": "Scan base images", "conclusion": "failure"}]}])
         if a[:2] == ["pr", "view"]:
             return json.dumps({"labels": [{"name": n} for n in self.labels]})
         if a[:2] == ["pr", "list"]:

@@ -66,9 +66,13 @@ impl PageQuery {
     fn window(&self) -> WindowQuery {
         WindowQuery { since: self.since.clone(), from: self.from.clone(), to: self.to.clone() }
     }
+    fn custom_range(&self) -> bool {
+        self.from.is_some() || self.to.is_some()
+    }
+
     /// A range other than the default last 24 hours.
     fn windowed(&self) -> bool {
-        self.from.is_some() || self.to.is_some() || self.since.as_deref().is_some_and(|s| !s.is_empty() && s != "24h")
+        self.custom_range() || self.since.as_deref().is_some_and(|s| !s.is_empty() && s != "24h")
     }
 }
 
@@ -123,7 +127,7 @@ fn tile(id: &str, label: &str, href: &str, value: Option<u64>, previous: Option<
 
 /// The range as the picker names it: a preset's label, or a custom span's two ends.
 fn range_label(q: &PageQuery, time: &TimeDisplay) -> String {
-    if q.from.is_some() || q.to.is_some() {
+    if q.custom_range() {
         let end = |v: &Option<String>| v.as_deref().map(|t| time.absolute(t)).unwrap_or_else(|| "now".into());
         return format!("{} to {}", end(&q.from), end(&q.to));
     }
@@ -236,12 +240,12 @@ fn event_row(row: &Value, time: &TimeDisplay) -> Value {
     })
 }
 
-async fn head(state: &AppState, q: &PageQuery, time: &TimeDisplay) -> Value {
+async fn head(state: &AppState, q: &PageQuery, subject: Option<&str>) -> Value {
     let windowed = q.windowed();
     let events_query: crate::events::EventsQuery =
         serde_json::from_value(json!({"offset": 0, "size": RECENT_EVENTS})).expect("a fixed events query parses");
     let store_query: crate::stores::StoreQuery = serde_json::from_value(json!({"offset": 0, "size": 1})).expect("a fixed store query parses");
-    let (kpis, span, payloads, recent) = tokio::join!(
+    let (kpis, span, payloads, recent, time) = tokio::join!(
         crate::overview::kpis_24h(state.clone()),
         async {
             if windowed {
@@ -252,12 +256,13 @@ async fn head(state: &AppState, q: &PageQuery, time: &TimeDisplay) -> Value {
         },
         crate::stores::payloads(State(state.clone()), Query(store_query), Query(Default::default())),
         crate::events::list(State(state.clone()), Query(events_query)),
+        crate::preferences::time_display(state, subject, q.tz.as_deref()),
     );
     let kpis = to_value(kpis, "kpis");
     let span = span.and_then(|answer| to_value(answer, "range kpis"));
     let payloads = to_value(payloads, "payloads").map(|p| u(&p["total"]));
     let recent = to_value(recent, "events");
-    let label = range_label(q, time);
+    let label = range_label(q, &time);
     let now = Utc::now();
     json!({
         "description": format!("{label} · generated {}", time.date_time_at(&now.to_rfc3339(), now)),
@@ -269,7 +274,7 @@ async fn head(state: &AppState, q: &PageQuery, time: &TimeDisplay) -> Value {
         "tiles": tiles(kpis.as_ref(), span.as_ref(), payloads, windowed.then_some(label.as_str())),
         "timeline": kpis.as_ref().map(timeline).unwrap_or(Value::Null),
         "recent": recent.map(|page| {
-            Value::Array(page["rows"].as_array().into_iter().flatten().map(|row| event_row(row, time)).collect())
+            Value::Array(page["rows"].as_array().into_iter().flatten().map(|row| event_row(row, &time)).collect())
         }),
         "zone": time.zone_label(),
     })
@@ -446,16 +451,35 @@ fn range_start(q: &PageQuery, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     Some(now - Duration::hours(hours))
 }
 
-async fn vectors(state: &AppState, q: &PageQuery, time: &TimeDisplay) -> Value {
-    let catalog = to_value(crate::sensors::catalog(State(state.clone())).await, "sensor catalog");
-    let Some(catalog) = catalog else {
+async fn vectors(state: &AppState, q: &PageQuery, subject: Option<&str>) -> Value {
+    // Presets have fixed labels. Only custom ranges format timestamps.
+    let (data, time) = tokio::join!(
+        async {
+            let catalog = to_value(crate::sensors::catalog(State(state.clone())).await, "sensor catalog")?;
+            let offered = vector_sensors(&catalog, range_start(q, Utc::now()));
+            let picked = selected(q.sensors.as_deref(), &offered);
+            let answer = if picked.is_empty() {
+                None
+            } else {
+                let query = crate::detail::VectorsQuery { sensor: picked.join(","), since: q.since.clone(), from: q.from.clone(), to: q.to.clone() };
+                to_value(crate::detail::attack_vectors(State(state.clone()), Query(query)).await, "attack vectors")
+            };
+            Some((offered, picked, answer))
+        },
+        async {
+            if q.custom_range() {
+                crate::preferences::time_display(state, subject, q.tz.as_deref()).await
+            } else {
+                TimeDisplay::default()
+            }
+        },
+    );
+    let Some((offered, picked, answer)) = data else {
         return json!({"sensors": null, "selected": [], "vectors": null});
     };
-    let offered = vector_sensors(&catalog, range_start(q, Utc::now()));
-    let picked = selected(q.sensors.as_deref(), &offered);
-    let label = range_label(q, time);
+    let label = range_label(q, &time);
     // A preset reads in the sentence ("the last 24 hours"); a custom span keeps its dates as written.
-    let window = if q.from.is_some() || q.to.is_some() { label.clone() } else { label.to_lowercase() };
+    let window = if q.custom_range() { label.clone() } else { label.to_lowercase() };
     let empty_text = if offered.is_empty() {
         Some(format!("No sensor reported in the {window}."))
     } else if picked.is_empty() {
@@ -466,8 +490,6 @@ async fn vectors(state: &AppState, q: &PageQuery, time: &TimeDisplay) -> Value {
     if picked.is_empty() {
         return json!({"sensors": offered, "selected": picked, "vectors": null, "empty_text": empty_text});
     }
-    let query = crate::detail::VectorsQuery { sensor: picked.join(","), since: q.since.clone(), from: q.from.clone(), to: q.to.clone() };
-    let answer = to_value(crate::detail::attack_vectors(State(state.clone()), Query(query)).await, "attack vectors");
     let of = if picked.len() == 1 { picked[0].clone() } else { format!("{} sensors", display::count(picked.len() as u64)) };
     let vectors = answer.map(|wire| {
         let total = u(&wire["total"]);
@@ -511,9 +533,8 @@ pub async fn page(
     crate::store_window::window_clause("@timestamp", q.since.as_deref(), q.from.as_deref(), q.to.as_deref())
         .map_err(|message| (StatusCode::BAD_REQUEST, message))?;
     let subject = verified.as_ref().map(|Extension(v)| v.subject.as_str());
-    let time = crate::preferences::time_display(&state, subject, q.tz.as_deref()).await;
     let answer = match q.part.as_str() {
-        "head" => head(&state, &q, &time).await,
+        "head" => head(&state, &q, subject).await,
         "activity" => {
             let dashboard = to_value(crate::dashboard::dashboard(State(state.clone()), Query(dashboard_query("heatmap"))).await, "heatmap");
             activity_answer(dashboard.as_ref(), q.sensors.as_deref(), Utc::now())
@@ -522,7 +543,7 @@ pub async fn page(
             let dashboard = to_value(crate::dashboard::dashboard(State(state.clone()), Query(dashboard_query("map_points"))).await, "map points");
             origins_answer(dashboard.as_ref())
         }
-        "vectors" => vectors(&state, &q, &time).await,
+        "vectors" => vectors(&state, &q, subject).await,
         _ => return Err((StatusCode::BAD_REQUEST, "part: one of head, activity, origins, vectors".into())),
     };
     Ok(Json(answer))

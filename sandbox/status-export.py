@@ -26,6 +26,9 @@ def request_rows(state):
                 continue
             item = json.loads(path.read_text(encoding="utf-8"))
             sha256 = str(item.get("sha256", ""))
+            run_options = item.get("run_options")
+            if not isinstance(run_options, dict):
+                run_options = {}
             if len(sha256) != 64 or any(char not in "0123456789abcdef" for char in sha256):
                 continue
             rows.append(
@@ -34,6 +37,9 @@ def request_rows(state):
                     "source": str(item.get("source", ""))[:64],
                     "capture_name": str(item.get("capture_name", ""))[:128],
                     "requested_at": str(item.get("requested_at", ""))[:64],
+                    # APIARY#4582: the workbench run a job belongs to, so a
+                    # queued or failed job is shown on its own run only.
+                    "run_id": str(run_options.get("run_id") or "")[:128],
                     "state": state,
                 }
             )

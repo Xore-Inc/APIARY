@@ -1,0 +1,266 @@
+{
+  "id": "bundle--d4e7b794-b2a0-55e3-9929-c5c56807a356",
+  "objects": [
+    {
+      "created": "2026-12-13T00:00:00.000Z",
+      "id": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "identity_class": "system",
+      "modified": "2026-12-13T00:00:00.000Z",
+      "name": "APIARY",
+      "spec_version": "2.1",
+      "type": "identity"
+    },
+    {
+      "analysis_ended": "2026-12-13T01:04:30.000Z",
+      "analysis_started": "2026-12-13T01:00:20.000Z",
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "id": "malware-analysis--df0ca379-2dc8-510c-b964-6cec84fb745f",
+      "modified": "2026-12-13T01:04:30.000Z",
+      "product": "apiary-sandbox",
+      "result": "malicious",
+      "spec_version": "2.1",
+      "type": "malware-analysis"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "external_references": [
+        {
+          "external_id": "T1059.001",
+          "source_name": "mitre-attack",
+          "url": "https://attack.mitre.org/techniques/T1059/001/"
+        }
+      ],
+      "id": "attack-pattern--e7ed6b77-a45c-5646-bb6c-33c7936fd42d",
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "T1059.001",
+      "spec_version": "2.1",
+      "type": "attack-pattern"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "external_references": [
+        {
+          "external_id": "T1547.001",
+          "source_name": "mitre-attack",
+          "url": "https://attack.mitre.org/techniques/T1547/001/"
+        }
+      ],
+      "id": "attack-pattern--f1eb2edb-0191-5845-afa7-094a4f53db35",
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "T1547.001",
+      "spec_version": "2.1",
+      "type": "attack-pattern"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "sha256 of invoice-update.exe by the APIARY sandbox: the submitted sample.",
+      "id": "indicator--15cc0077-b5b7-5cd8-9628-fd4020ed8f77",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "sha256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef (sample)",
+      "pattern": "[file:hashes.'SHA-256' = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:04:30.000Z"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "sha1 of invoice-update.exe by the APIARY sandbox: the submitted sample.",
+      "id": "indicator--ffe8189e-8564-552d-9193-b143a6111614",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "sha1 0123456789abcdef0123456789abcdef01234567 (sample)",
+      "pattern": "[file:hashes.'SHA-1' = '0123456789abcdef0123456789abcdef01234567']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:04:30.000Z"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "md5 of invoice-update.exe by the APIARY sandbox: the submitted sample.",
+      "id": "indicator--3e3d842f-51de-5807-83e2-8d9345eeed79",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "md5 0123456789abcdef0123456789abcdef (sample)",
+      "pattern": "[file:hashes.MD5 = '0123456789abcdef0123456789abcdef']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:04:30.000Z"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "ipv4 of invoice-update.exe by the APIARY sandbox: named by the static analysis only, not seen at run time.",
+      "id": "indicator--57c1ab7a-288b-5890-925b-77d0fa6b10ab",
+      "indicator_types": [
+        "unknown"
+      ],
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "ipv4 192.0.2.55 (static)",
+      "pattern": "[ipv4-addr:value = '192.0.2.55']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:04:30.000Z"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "ipv4 of invoice-update.exe by the APIARY sandbox: an address the run contacted.",
+      "id": "indicator--264bbac5-688c-552e-ab49-90a7a920c735",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "ipv4 198.51.100.20 (contacted)",
+      "pattern": "[ipv4-addr:value = '198.51.100.20']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:04:30.000Z"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "ipv4 of invoice-update.exe by the APIARY sandbox: an address the run contacted.",
+      "id": "indicator--a82f2283-0541-5847-81b7-4a2d52c15d25",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "ipv4 203.0.113.10 (contacted)",
+      "pattern": "[ipv4-addr:value = '203.0.113.10']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:04:30.000Z"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "domain of invoice-update.exe by the APIARY sandbox: a name the run resolved.",
+      "id": "indicator--b7f79f3f-f451-5d03-a675-2128fed8c3f8",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "domain c2.example.net (resolved)",
+      "pattern": "[domain-name:value = 'c2.example.net']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:04:30.000Z"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "domain of invoice-update.exe by the APIARY sandbox: named by the static analysis only, not seen at run time.",
+      "id": "indicator--f6ce885b-7da3-5a54-98b2-0050b429518b",
+      "indicator_types": [
+        "unknown"
+      ],
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "domain fallback.example.com (static)",
+      "pattern": "[domain-name:value = 'fallback.example.com']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:04:30.000Z"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "domain of invoice-update.exe by the APIARY sandbox: a name the run resolved.",
+      "id": "indicator--5cf9139d-6f61-585c-971c-f86aba79f121",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "domain update.example.org (resolved)",
+      "pattern": "[domain-name:value = 'update.example.org']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:04:30.000Z"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "url of invoice-update.exe by the APIARY sandbox: a URL the run requested.",
+      "id": "indicator--1bb122ed-0376-5746-9296-5259a827b2f8",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "url http://c2.example.net/stage2.bin (requested)",
+      "pattern": "[url:value = 'http://c2.example.net/stage2.bin']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:04:30.000Z"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "url of invoice-update.exe by the APIARY sandbox: named by the static analysis only, not seen at run time.",
+      "id": "indicator--e1180e13-5dee-5630-8479-ce83b8d88fcb",
+      "indicator_types": [
+        "unknown"
+      ],
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "url https://fallback.example.com/p?id='1' (static)",
+      "pattern": "[url:value = 'https://fallback.example.com/p?id=\\'1\\'']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:04:30.000Z"
+    },
+    {
+      "created": "2026-12-13T01:04:30.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "APIARY sandbox of invoice-update.exe. Malicious activity, Risk 85 / 100",
+      "id": "report--e1985734-1325-524e-a42f-04f69f09d82d",
+      "modified": "2026-12-13T01:04:30.000Z",
+      "name": "APIARY sandbox run: invoice-update.exe",
+      "object_refs": [
+        "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+        "malware-analysis--df0ca379-2dc8-510c-b964-6cec84fb745f",
+        "attack-pattern--e7ed6b77-a45c-5646-bb6c-33c7936fd42d",
+        "attack-pattern--f1eb2edb-0191-5845-afa7-094a4f53db35",
+        "indicator--15cc0077-b5b7-5cd8-9628-fd4020ed8f77",
+        "indicator--ffe8189e-8564-552d-9193-b143a6111614",
+        "indicator--3e3d842f-51de-5807-83e2-8d9345eeed79",
+        "indicator--57c1ab7a-288b-5890-925b-77d0fa6b10ab",
+        "indicator--264bbac5-688c-552e-ab49-90a7a920c735",
+        "indicator--a82f2283-0541-5847-81b7-4a2d52c15d25",
+        "indicator--b7f79f3f-f451-5d03-a675-2128fed8c3f8",
+        "indicator--f6ce885b-7da3-5a54-98b2-0050b429518b",
+        "indicator--5cf9139d-6f61-585c-971c-f86aba79f121",
+        "indicator--1bb122ed-0376-5746-9296-5259a827b2f8",
+        "indicator--e1180e13-5dee-5630-8479-ce83b8d88fcb"
+      ],
+      "published": "2026-12-13T01:04:30.000Z",
+      "report_types": [
+        "threat-report"
+      ],
+      "spec_version": "2.1",
+      "type": "report"
+    }
+  ],
+  "type": "bundle"
+}

@@ -18,6 +18,7 @@
             "traefik-v1-*",
             "dionaea-incidents-v1-*",
             "huginn-v1-*",
+            "canary-selftest-v1-*",
             "dashboard-backend-v1-*",
             "dashboard-bff-v1-*",
             "dead-letter-honeypot"
@@ -48,6 +49,7 @@
             "traefik-v1-*",
             "dionaea-incidents-v1-*",
             "huginn-v1-*",
+            "canary-selftest-v1-*",
             "dashboard-backend-v1-*",
             "dashboard-bff-v1-*",
             "dead-letter-honeypot",

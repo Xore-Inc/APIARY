@@ -241,8 +241,8 @@ pub const NETWORK_MODES: &[(&str, &str)] = &[
 /// one golden image per id (`<id>-sandbox.qcow2`) and its probe reports each
 /// one's readiness under `guest_images["windows-sandbox"]`.
 pub const WINDOWS_GUEST_IMAGES: &[(&str, &str)] = &[
-    ("win11", "Windows 11 Enterprise 26H2 (evaluation)"),
-    ("win10", "Windows 10 22H2"),
+    ("win11", "Windows 11 Pro 26H2"),
+    ("win10", "Windows 10 Pro 22H2"),
     ("server2025", "Windows Server 2025 (evaluation)"),
 ];
 
@@ -278,8 +278,6 @@ pub fn linux_guest_refusal(image: &str, options: &RunOptions, url_run: bool) -> 
                 Some("the Android guest installs the APK as an ordinary app; elevate does not apply".into())
             } else if options.interactivity == "live" {
                 Some("analyst control needs live video, which the Android guest does not have yet".into())
-            } else if !options.network_mode.is_empty() && options.network_mode != "isolated" {
-                Some("the Android guest runs in the isolated mode only; the other network modes are proven per guest and its proofs are not written yet".into())
             } else {
                 None
             }
@@ -1607,8 +1605,12 @@ mod tests {
         assert!(normalize_target(LINUX_ROUTE, false, true, arm).unwrap_err().contains("no browser"));
         let android = RunOptions { guest_image: "android14".into(), elevate: true, ..Default::default() };
         assert!(normalize(LINUX_ROUTE, false, android).unwrap_err().contains("elevate"));
-        let android_tor = RunOptions { guest_image: "android14".into(), network_mode: "tor".into(), ..Default::default() };
-        assert!(normalize(LINUX_ROUTE, false, android_tor).unwrap_err().contains("isolated mode only"));
+        // #4182: the Linux route's gate proves its network modes on the
+        // Android guest too, so a mode is offered as readiness reports it.
+        for mode in ["fakenet", "mitm", "tor", "guarded"] {
+            let android = RunOptions { guest_image: "android14".into(), network_mode: mode.into(), ..Default::default() };
+            assert!(normalize(LINUX_ROUTE, false, android).is_ok(), "{mode}");
+        }
         let windows = RunOptions { guest_image: "win11".into(), ..Default::default() };
         assert!(normalize(LINUX_ROUTE, false, windows).unwrap_err().contains("unknown guest image"));
         // the default image needs no probe; the others do

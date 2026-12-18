@@ -873,6 +873,60 @@ fn raw_command_fallback(value: &str) -> Vec<Value> {
     ]
 }
 
+/// dash#630: the most event ids one technique's Sigma detections add. The
+/// newest are kept; the bound keeps the `ids` clause a reasonable query.
+const DETECTED_EVENTS_CAP: u64 = 5_000;
+
+/// A Sigma rule's ATT&CK tags are written to its detection documents
+/// (`apiary-detections-v1`, `threat.technique.id`), not to the event the rule
+/// matched: a Zeek HTTP event a C2 rule fired on carries no technique field of
+/// its own. So a technique the Detections page links to had no events here
+/// (dash#630). For the `technique` kind this returns the ids of the events
+/// those detections point at (`event.id`), newest first and deduplicated;
+/// every other kind gets none. A missing detections index is no detections.
+async fn detected_event_ids(state: &AppState, def: &IocKindDef, value: &str) -> Result<Vec<String>, (StatusCode, String)> {
+    if def.name != "technique" {
+        return Ok(vec![]);
+    }
+    let body = detected_events_body(value);
+    let result = match state.es.search_index(&[crate::detections::DETECTIONS_INDEX], body).await {
+        Ok(result) => result,
+        Err(error) if error.to_string().contains("index_not_found") => return Ok(vec![]),
+        Err(error) => return Err(bad_gateway(error)),
+    };
+    Ok(detected_ids(&result))
+}
+
+fn detected_events_body(value: &str) -> Value {
+    json!({
+        "size": DETECTED_EVENTS_CAP,
+        "_source": ["event.id"],
+        "sort": [{"@timestamp": {"order": "desc"}}],
+        "query": {"term": {"threat.technique.id": value}}
+    })
+}
+
+fn detected_ids(result: &Value) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    result["hits"]["hits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|hit| hit["_source"]["event"]["id"].as_str())
+        .filter(|id| !id.is_empty() && id.len() <= 512)
+        .filter(|id| seen.insert(id.to_string()))
+        .map(String::from)
+        .collect()
+}
+
+/// The indicator's clause, widened to the detected events' ids when there are any.
+fn with_detected(clause: Value, detected: &[String]) -> Value {
+    if detected.is_empty() {
+        return clause;
+    }
+    json!({"bool": {"should": [clause, {"ids": {"values": detected}}], "minimum_should_match": 1}})
+}
+
 fn ioc_extra_must_not(def: &IocKindDef) -> Vec<Value> {
     if def.secret { secret_exclusion() } else { vec![] }
 }
@@ -887,8 +941,8 @@ const IOC_RECENT_EVENTS: u64 = 20;
 const IOC_SESSION_FIELD: &str = "session.id";
 const IOC_LIST_SIZE: u64 = 20;
 
-fn ioc_detail_body(def: &IocKindDef, value: &str, range: &str) -> Result<Value, (StatusCode, String)> {
-    let clause = ioc_value_clause(def, value)?;
+fn ioc_detail_body(def: &IocKindDef, value: &str, range: &str, detected: &[String]) -> Result<Value, (StatusCode, String)> {
+    let clause = with_detected(ioc_value_clause(def, value)?, detected);
     let mut body = json!({
         "size": IOC_RECENT_EVENTS,
         "track_total_hits": true,
@@ -1051,7 +1105,7 @@ pub(crate) fn catalog_default_body() -> Value {
 #[utoipa::path(get, path = "/api/v1/ioc/{kind}/{value}", summary = "One indicator: counts, sensors, top sources, sessions, payloads and recent events.",
     params(
         ("kind" = inline(String), Path, description = "hash, domain, url, credential, command, fingerprint, cve, technique, signature, username or password."),
-        ("value" = inline(String), Path, description = "The indicator value, URL-encoded. A credential is user:password."),
+        ("value" = inline(String), Path, description = "The indicator value, URL-encoded. A credential is user:password. A technique also matches the events a Sigma detection carrying it points at (apiary-detections-v1 event.id, newest 5000)."),
         ("range" = inline(Option<String>), Query, description = "1h, 6h, 24h, 7d or 30d (default).")
     ),
     responses(
@@ -1062,13 +1116,9 @@ pub(crate) fn catalog_default_body() -> Value {
     ), security(("serviceToken" = [])))]
 pub async fn ioc(State(state): State<AppState>, Path((kind, value)): Path<(String, String)>, Query(query): Query<IocDetailQuery>) -> Response {
     let range = range_or(&query.range, "30d")?;
-    let def = ioc_kind(kind.trim()).ok_or((StatusCode::BAD_REQUEST, format!("unknown ioc kind '{kind}'")))?;
-    let value = value.trim().to_string();
-    if value.is_empty() || value.len() > 2048 {
-        return Err((StatusCode::BAD_REQUEST, "invalid value".into()));
-    }
-    let value = if def.name == "cve" { normalize_cve(&value) } else { value };
-    let result = state.es.search(ioc_detail_body(def, &value, &range)?).await.map_err(bad_gateway)?;
+    let (def, value) = ioc_target(&kind, &value)?;
+    let detected = detected_event_ids(&state, def, &value).await?;
+    let result = detail_search(&state, &ioc_detail_body(def, &value, &range, &detected)?).await?;
     if total(&result) == 0 {
         return Ok((StatusCode::NOT_FOUND, Json(Value::Null)));
     }
@@ -1086,6 +1136,121 @@ pub async fn ioc(State(state): State<AppState>, Path((kind, value)): Path<(Strin
         }
     };
     Ok((StatusCode::OK, Json(ioc_detail_response(def, &value, &range, &result, payloads))))
+}
+
+/// The indicator a path names: its kind's definition and the value, trimmed
+/// (and a CVE in its canonical spelling). An unknown kind or an empty or
+/// over-long value is a 400.
+fn ioc_target(kind: &str, value: &str) -> Result<(&'static IocKindDef, String), (StatusCode, String)> {
+    let def = ioc_kind(kind.trim()).ok_or((StatusCode::BAD_REQUEST, format!("unknown ioc kind '{kind}'")))?;
+    let value = value.trim().to_string();
+    if value.is_empty() || value.len() > 2048 {
+        return Err((StatusCode::BAD_REQUEST, "invalid value".into()));
+    }
+    Ok((def, if def.name == "cve" { normalize_cve(&value) } else { value }))
+}
+
+/// The detail body's aggregations that run as searches of their own, side by
+/// side (apiary-dashboard#634). Within one search every shard computes the
+/// aggregations one after another: the busiest technique (T1110, 3.7 M events
+/// in 30 days) took 1.9 s that way, against 0.9 s for the slowest of these
+/// four run together. Every aggregation not named here stays with the hits
+/// and the total in the first search.
+const IOC_DETAIL_SPLIT: &[&[&str]] = &[&["sessions"], &["sources", "sources_fb"], &["payloads", "count_sources_fb"]];
+
+/// [`ioc_detail_body`] as the searches [`IOC_DETAIL_SPLIT`] describes: the
+/// first keeps the hits, the total and the remaining aggregations; each other
+/// one is `size: 0` without a total and carries only its own aggregations.
+fn split_detail_body(body: &Value) -> Vec<Value> {
+    let aggs = body["aggs"].as_object().cloned().unwrap_or_default();
+    let named = |names: &[&str]| -> serde_json::Map<String, Value> {
+        aggs.iter().filter(|(name, _)| names.contains(&name.as_str())).map(|(name, agg)| (name.clone(), agg.clone())).collect()
+    };
+    let split: Vec<&str> = IOC_DETAIL_SPLIT.iter().flat_map(|names| names.iter().copied()).collect();
+    let mut first = body.clone();
+    first["aggs"] = Value::Object(aggs.iter().filter(|(name, _)| !split.contains(&name.as_str())).map(|(name, agg)| (name.clone(), agg.clone())).collect());
+    let mut parts = vec![first];
+    for names in IOC_DETAIL_SPLIT {
+        let own = named(names);
+        if own.is_empty() {
+            continue;
+        }
+        let mut part = body.clone();
+        part["size"] = json!(0);
+        part["track_total_hits"] = json!(false);
+        if let Some(object) = part.as_object_mut() {
+            object.remove("sort");
+        }
+        part["aggs"] = Value::Object(own);
+        parts.push(part);
+    }
+    parts
+}
+
+/// The answers of [`split_detail_body`]'s searches as one: the first answer
+/// with every other answer's aggregations added to its own.
+fn joined_detail_results(mut results: Vec<Value>) -> Value {
+    if results.is_empty() {
+        return Value::Null;
+    }
+    let mut joined = results.remove(0);
+    for result in results {
+        if let Some(aggs) = result["aggregations"].as_object() {
+            if !joined["aggregations"].is_object() {
+                joined["aggregations"] = json!({});
+            }
+            for (name, agg) in aggs {
+                joined["aggregations"][name] = agg.clone();
+            }
+        }
+    }
+    joined
+}
+
+/// Runs [`ioc_detail_body`] as concurrent searches and joins their answers.
+async fn detail_search(state: &AppState, body: &Value) -> Result<Value, (StatusCode, String)> {
+    let searches = split_detail_body(body).into_iter().map(|part| state.es.search(part));
+    let results = futures::future::try_join_all(searches).await.map_err(bad_gateway)?;
+    Ok(joined_detail_results(results))
+}
+
+/// The request behind [`ioc_members`]: whether the indicator was seen, and
+/// its busiest source addresses (the detail's own `sources` list).
+fn ioc_sources_body(def: &IocKindDef, value: &str, range: &str, detected: &[String]) -> Result<Value, (StatusCode, String)> {
+    let clause = with_detected(ioc_value_clause(def, value)?, detected);
+    let aggs: serde_json::Map<String, Value> = source_terms_aggs("sources", IOC_LIST_SIZE).into_iter().collect();
+    Ok(json!({
+        "size": 0,
+        "track_total_hits": 1,
+        "query": ioc_scope(vec![time_range(range), clause], ioc_extra_must_not(def)),
+        "aggs": aggs,
+    }))
+}
+
+#[utoipa::path(get, path = "/api/v1/ioc/{kind}/{value}/members", summary = "The addresses that used one indicator, each profiled.",
+    params(
+        ("kind" = inline(String), Path, description = "As GET /api/v1/ioc/{kind}/{value}."),
+        ("value" = inline(String), Path, description = "As GET /api/v1/ioc/{kind}/{value}."),
+        ("range" = inline(Option<String>), Query, description = "1h, 6h, 24h, 7d or 30d (default): the window the addresses are taken from.")
+    ),
+    responses(
+        (status = 200, description = "{rows: [{ip, country, events, logins, sessions, sensors, first, last, org?, rep?}], networks: [{id, label, count}]}. `rows`: the indicator's top 20 source addresses (the detail's `sources`, busiest first), each profiled over the last 10 days as GET /api/v1/sources does: from its snapshot when that holds the address (no `org`), else live (with `org`); an address without events in those 10 days has no row. `networks`: the /24 (IPv4) or /48 (IPv6) of each row's address, most rows first.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Unknown kind, malformed value or bad range.", body = String),
+        (status = 404, description = "The indicator was not seen in range.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch failed.", body = String)
+    ), security(("serviceToken" = [])))]
+pub async fn ioc_members(State(state): State<AppState>, Path((kind, value)): Path<(String, String)>, Query(query): Query<IocDetailQuery>) -> Response {
+    let range = range_or(&query.range, "30d")?;
+    let (def, value) = ioc_target(&kind, &value)?;
+    let detected = detected_event_ids(&state, def, &value).await?;
+    let result = state.es.search(ioc_sources_body(def, &value, &range, &detected)?).await.map_err(bad_gateway)?;
+    if total(&result) == 0 {
+        return Ok((StatusCode::NOT_FOUND, Json(Value::Null)));
+    }
+    let ips: Vec<String> = merged_sources(&result["aggregations"], "sources", IOC_LIST_SIZE as usize).into_iter().map(|(ip, _)| ip).collect();
+    let rows = crate::aggregates::profiles(&state, &ips).await?;
+    let networks = crate::source_group::networks(rows.iter().map(|row| row.ip.as_str()));
+    Ok((StatusCode::OK, Json(json!({"rows": rows, "networks": networks}))))
 }
 
 fn session_ids(result: &Value) -> Vec<String> {
@@ -1111,7 +1276,9 @@ enum Entity {
     Campaign(String),
     /// `kind:value` of an infrastructure cluster; served as the indicator.
     Cluster { kind: String, value: String },
-    Ioc { kind: String, value: String },
+    /// `detected`: for a technique, the ids of the events a Sigma detection
+    /// carrying it points at (dash#630), once resolved; empty otherwise.
+    Ioc { kind: String, value: String, detected: Vec<String> },
 }
 
 impl Entity {
@@ -1134,7 +1301,7 @@ impl Entity {
             Entity::Ip(v) | Entity::Cidr(v) | Entity::Session(v) | Entity::Payload(v) | Entity::Campaign(v) => v.clone(),
             Entity::Asn(n) => n.to_string(),
             Entity::Identity { id, .. } => id.clone(),
-            Entity::Cluster { kind, value } | Entity::Ioc { kind, value } => format!("{kind}:{value}"),
+            Entity::Cluster { kind, value } | Entity::Ioc { kind, value, .. } => format!("{kind}:{value}"),
         }
     }
 
@@ -1144,7 +1311,7 @@ impl Entity {
 
     fn indicator(&self) -> Option<(&str, &str)> {
         match self {
-            Entity::Cluster { kind, value } | Entity::Ioc { kind, value } => Some((kind, value)),
+            Entity::Cluster { kind, value } | Entity::Ioc { kind, value, .. } => Some((kind, value)),
             _ => None,
         }
     }
@@ -1220,7 +1387,7 @@ fn parse_entity(raw: &str) -> Result<Entity, (StatusCode, String)> {
                 "identity" => Ok(Entity::Identity { id: rest.to_string(), ips: vec![] }),
                 "campaign" => valid_cidr(rest).map(Entity::Campaign).ok_or_else(|| bad_entity("campaign ids are CIDRs")),
                 "cluster" => cluster_pair(rest).map(|(kind, value)| Entity::Cluster { kind, value }),
-                _ => indicator_pair(rest).map(|(kind, value)| Entity::Ioc { kind, value }),
+                _ => indicator_pair(rest).map(|(kind, value)| Entity::Ioc { kind, value, detected: vec![] }),
             };
         }
     }
@@ -1266,9 +1433,13 @@ fn entity_clause(entity: &Entity) -> Value {
         Entity::Identity { ips, .. } if ips.is_empty() => json!({"match_none": {}}),
         Entity::Identity { ips, .. } => json!({"terms": {"source.ip": ips}}),
         Entity::Cluster { kind, value } if kind == "provider" => json!({"term": {"source.as.type": value}}),
-        Entity::Cluster { kind, value } | Entity::Ioc { kind, value } => {
+        Entity::Cluster { kind, value } => {
             ioc_kind(kind).and_then(|def| ioc_value_clause(def, value).ok()).unwrap_or_else(|| json!({"match_none": {}}))
         }
+        Entity::Ioc { kind, value, detected } => ioc_kind(kind)
+            .and_then(|def| ioc_value_clause(def, value).ok())
+            .map(|clause| with_detected(clause, detected))
+            .unwrap_or_else(|| json!({"match_none": {}})),
     }
 }
 
@@ -1309,6 +1480,13 @@ async fn resolve_entity(state: &AppState, entity: Entity) -> Result<Entity, (Sta
         Entity::Campaign(cidr) => {
             state.es.get_doc("campaigns-v1", &cidr).await.map_err(bad_gateway)?.ok_or_else(missing)?;
             Ok(Entity::Campaign(cidr))
+        }
+        Entity::Ioc { kind, value, .. } => {
+            let detected = match ioc_kind(&kind) {
+                Some(def) => detected_event_ids(state, def, &value).await?,
+                None => vec![],
+            };
+            Ok(Entity::Ioc { kind, value, detected })
         }
         other => Ok(other),
     }
@@ -2045,6 +2223,31 @@ mod tests {
     fn rendered(value: &Value) -> String { value.to_string() }
 
     #[test]
+    fn a_technique_also_matches_the_events_its_detections_point_at() {
+        // dash#630: Sigma tags live on the detection document, not the event.
+        let result = json!({"hits": {"hits": [
+            {"_source": {"event": {"id": "e2"}}},
+            {"_source": {"event": {"id": "e1"}}},
+            {"_source": {"event": {"id": "e2"}}},
+            {"_source": {"event": {}}},
+        ]}});
+        let ids = detected_ids(&result);
+        assert_eq!(ids, vec!["e2".to_string(), "e1".to_string()]);
+        let entity = Entity::Ioc { kind: "technique".into(), value: "T1071.001".into(), detected: ids.clone() };
+        let clause = rendered(&entity_clause(&entity));
+        assert!(clause.contains("threat.technique.subtechnique.id"));
+        assert!(clause.contains(r#""ids":{"values":["e2","e1"]}"#), "{clause}");
+        let detail = rendered(&ioc_detail_body(ioc_kind("technique").unwrap(), "T1071.001", "now-30d", &ids).unwrap());
+        assert!(detail.contains(r#""ids":{"values":["e2","e1"]}"#), "{detail}");
+        // No detections: the clause is the indicator's own, unchanged.
+        let plain = ioc_value_clause(ioc_kind("technique").unwrap(), "T1071.001").unwrap();
+        assert_eq!(with_detected(plain.clone(), &[]), plain);
+        let body = rendered(&detected_events_body("T1071.001"));
+        assert!(body.contains(r#""term":{"threat.technique.id":"T1071.001"}"#), "{body}");
+        assert!(body.contains(r#""size":5000"#), "{body}");
+    }
+
+    #[test]
     fn source_ranges_are_bounded() {
         assert_eq!(range(&RangeQuery { range: "24h".into() }).unwrap(), "now-24h");
         assert!(range(&RangeQuery { range: "forever".into() }).is_err());
@@ -2166,7 +2369,7 @@ mod tests {
             for sensor in crate::secrets_boundary::CREDENTIAL_SENSORS {
                 assert!(text.contains(sensor), "{name} must exclude {sensor}: {text}");
             }
-            let detail = rendered(&ioc_detail_body(def, "root:x", "now-30d").unwrap());
+            let detail = rendered(&ioc_detail_body(def, "root:x", "now-30d", &[]).unwrap());
             assert!(detail.contains("http-honeypot") && detail.contains("cisco-asa-honeypot"), "{detail}");
         }
         // Not secret: a username, a command.
@@ -2331,7 +2534,7 @@ mod tests {
 
     #[test]
     fn ioc_detail_queries_the_value_in_range_and_aggregates_bounded_lists() {
-        let body = ioc_detail_body(ioc_kind("command").unwrap(), "enable", "now-30d").unwrap();
+        let body = ioc_detail_body(ioc_kind("command").unwrap(), "enable", "now-30d", &[]).unwrap();
         let query = rendered(&body["query"]);
         assert!(query.contains("\"honeypot.canonical_command\":\"enable\"") && query.contains("now-30d"), "{query}");
         assert_eq!(body["size"], 20);
@@ -2351,6 +2554,52 @@ mod tests {
             assert!(query.contains(field), "{field}: {query}");
         }
         assert_eq!(body["aggs"]["payloads"]["terms"]["field"], "honeypot.canonical_shasum");
+    }
+
+    #[test]
+    fn the_detail_runs_as_concurrent_searches_that_join_back_into_one_answer() {
+        // apiary-dashboard#634: every aggregation lands in exactly one search,
+        // only the first fetches hits and counts the total.
+        let body = ioc_detail_body(ioc_kind("technique").unwrap(), "T1110", "now-30d", &[]).unwrap();
+        let parts = split_detail_body(&body);
+        assert_eq!(parts.len(), 1 + IOC_DETAIL_SPLIT.len());
+        let mut seen: Vec<String> = parts.iter().flat_map(|part| part["aggs"].as_object().unwrap().keys().cloned()).collect();
+        seen.sort();
+        let mut all: Vec<String> = body["aggs"].as_object().unwrap().keys().cloned().collect();
+        all.sort();
+        assert_eq!(seen, all, "each aggregation once");
+        assert_eq!(parts[0]["size"], body["size"]);
+        assert_eq!(parts[0]["track_total_hits"], true);
+        assert_eq!(parts[0]["sort"], body["sort"]);
+        for part in &parts[1..] {
+            assert_eq!(part["size"], 0);
+            assert_eq!(part["track_total_hits"], false);
+            assert!(part.get("sort").is_none());
+            assert_eq!(part["query"], body["query"], "the same events");
+        }
+        let joined = joined_detail_results(vec![
+            json!({"hits": {"total": {"value": 7}, "hits": [{"_id": "e1"}]}, "aggregations": {"first": {"value": 1}}}),
+            json!({"hits": {"hits": []}, "aggregations": {"sessions": {"buckets": []}}}),
+            json!({"hits": {"hits": []}, "aggregations": {"sources": {"buckets": [{"key": "203.0.113.7", "doc_count": 7}]}}}),
+        ]);
+        assert_eq!(total(&joined), 7);
+        assert_eq!(joined["hits"]["hits"][0]["_id"], "e1");
+        assert_eq!(joined["aggregations"]["first"]["value"], 1);
+        assert!(joined["aggregations"]["sessions"]["buckets"].is_array());
+        assert_eq!(joined["aggregations"]["sources"]["buckets"][0]["doc_count"], 7);
+    }
+
+    #[test]
+    fn the_members_request_counts_whether_the_indicator_was_seen_and_lists_its_sources() {
+        let detected = vec!["e1".to_string()];
+        let body = ioc_sources_body(ioc_kind("technique").unwrap(), "T1071.001", "now-30d", &detected).unwrap();
+        let detail = ioc_detail_body(ioc_kind("technique").unwrap(), "T1071.001", "now-30d", &detected).unwrap();
+        assert_eq!(body["query"], detail["query"], "the detail's own events");
+        assert_eq!(body["size"], 0);
+        assert_eq!(body["aggs"]["sources"], detail["aggs"]["sources"]);
+        assert_eq!(body["aggs"]["sources_fb"], detail["aggs"]["sources_fb"]);
+        assert!(matches!(ioc_target("password", "  "), Err((StatusCode::BAD_REQUEST, _))));
+        assert_eq!(ioc_target(" cve ", "cve-2021-44228").unwrap().1, normalize_cve("cve-2021-44228"));
     }
 
     #[test]
@@ -2411,7 +2660,7 @@ mod tests {
         assert_eq!(parse_entity("campaign:203.0.113.0/24").unwrap(), Entity::Campaign("203.0.113.0/24".into()));
         assert_eq!(parse_entity("cluster:fingerprint:JA4:t13").unwrap(), Entity::Cluster { kind: "fingerprint".into(), value: "JA4:t13".into() });
         assert_eq!(parse_entity("cluster:provider:hosting").unwrap(), Entity::Cluster { kind: "provider".into(), value: "hosting".into() });
-        assert_eq!(parse_entity("ioc:credential:root:toor").unwrap(), Entity::Ioc { kind: "credential".into(), value: "root:toor".into() });
+        assert_eq!(parse_entity("ioc:credential:root:toor").unwrap(), Entity::Ioc { kind: "credential".into(), value: "root:toor".into(), detected: vec![] });
     }
 
     #[test]
@@ -2466,14 +2715,14 @@ mod tests {
         assert!(rendered(&entity_clause(&Entity::Payload("ab".into()))).contains("\"honeypot.canonical_shasum\":\"ab\""));
         assert!(rendered(&entity_clause(&Entity::Identity { id: "i".into(), ips: vec!["203.0.113.7".into()] })).contains("\"source.ip\":[\"203.0.113.7\"]"));
         assert!(rendered(&entity_clause(&Entity::Identity { id: "i".into(), ips: vec![] })).contains("match_none"));
-        assert!(rendered(&entity_clause(&Entity::Ioc { kind: "signature".into(), value: "ET X".into() })).contains("suricata.eve.alert.signature.keyword"));
+        assert!(rendered(&entity_clause(&Entity::Ioc { kind: "signature".into(), value: "ET X".into(), detected: vec![] })).contains("suricata.eve.alert.signature.keyword"));
         assert!(rendered(&entity_clause(&Entity::Cluster { kind: "bogus".into(), value: "x".into() })).contains("match_none"));
         assert!(rendered(&entity_clause(&Entity::Cluster { kind: "provider".into(), value: "network".into() })).contains("\"source.as.type\":\"network\""));
     }
 
     #[test]
     fn a_secret_indicator_entity_keeps_the_scrubbed_sensors_out() {
-        let entity = Entity::Ioc { kind: "password".into(), value: "hunter2".into() };
+        let entity = Entity::Ioc { kind: "password".into(), value: "hunter2".into(), detected: vec![] };
         assert!(rendered(&entity_scope(&entity, "now-24h")).contains("cisco-asa-honeypot"));
         assert!(!rendered(&entity_scope(&Entity::Asn(1), "now-24h")).contains("cisco-asa-honeypot"));
     }

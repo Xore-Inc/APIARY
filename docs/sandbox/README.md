@@ -357,7 +357,7 @@ and the INetSim compose file and config. It enables, in this order:
 | `honeypot-sandbox-isolation.service` | oneshot, `RemainAfterExit`, loads `linux-isolation.nft` and the CAPE and Windows bridge tables (`bridge-isolation.sh apply cape|windows`); ordered before libvirt, the workers and CAPE |
 | `var-lib-honeypot\x2dsandbox-base.mount` | read-only bind mount of `base/` (`seal-linux-base.sh seal`) |
 | `honeypot-sandbox-web-requests.path` → `.service` | validates `{hash}.request` markers the dashboard drops in `requests/pending/`, resolves the capture, queues it |
-| `honeypot-sandbox-worker.path` → `.service` | drains `inbox/queued/`, one guest at a time, writes the export. The path unit uses `PathExistsGlob=…/inbox/queued/*.json`, so systemd starts the worker again whenever it ends with a job still queued. A worker that finds its lock held (netgw gate, `grow-desktop-disk.sh`, a maintenance `flock`) waits up to `WORKER_LOCK_WAIT_SECS` (60 s), then leaves the job queued for the next trigger (#4443) |
+| `honeypot-sandbox-worker.path` → `.service` | drains `inbox/queued/`, one guest at a time, writes the export. The path unit uses `PathExistsGlob=…/inbox/queued/*.json`, so systemd starts the worker again whenever it ends with a job still queued. A worker that finds its lock held (netgw gate, `grow-desktop-disk.sh`, a maintenance `flock`) waits up to `WORKER_LOCK_WAIT_SECS` (60 s), then leaves the job queued for the next trigger (#4443). A job is `<sha256>.json` for a capture queued without options, or `<sha256>-<run id>.json` for one workbench run, so several runs of one sample queued together each execute; their shared sample stays in `inbox/samples/` until no queued or running job needs it. Each export names its run (`run_id`), and the backend completes a run only from a result that names it (#4582) |
 | `honeypot-sandbox-cleanup.timer` | retention |
 
 `linux-runner.service` is **not** a host unit. It is copied into each guest
@@ -627,6 +627,37 @@ fixture:
 ```bash
 sudo bash sandbox/verify-windows-sandbox.sh
 ```
+
+### Download all data (zip) (#4560)
+
+`GET /api/v1/run-reports/{kind}/{id}/zip` builds a run's whole data as one zip
+in the backend; the dashboard's "Download all data (zip)" entry only hands it
+on. It is an administrator's read. The archive holds the run's record
+(`report/run.json`), the local-LLM summary and the Sigma rules that passed the
+linter, every file the job exported (PCAPs, TLS key log, screen recording and
+frames, the recorded feed and connection streams, the diagnostics bundle with
+the guest's logs), and the sample. `manifest.json` and `README.txt` list every
+entry with its size and SHA-256 and say what was left out and why. The sample
+and everything carrying bytes the sample or its network produced (PCAPs, HTTP
+bodies, streams, bundles) are AES-256 encrypted with the password `infected`;
+the records, the AI output, the TLS key log and the screen images stay
+readable. The archive is built in a temporary file, one at a time, and capped
+at `RUN_ZIP_MAX_BYTES` (768 MiB) of input.
+
+The archive also carries the run's reports and exports, rendered by the backend
+from the stored record (`run_exports.rs`): `report/report.txt` (text report),
+`report/summary.json` (JSON summary), `report/iocs.json` and `report/iocs.csv`
+(hashes, public IPs, domains, URLs, mutexes, registry keys and file paths, each
+with where the run saw it), `report/stix-2.1.json` (a STIX 2.1 bundle: the
+malware analysis, ATT&CK techniques and one indicator per IOC) and
+`report/misp-event.json` (a MISP event, `tlp:amber`, unpublished). Their ids are
+UUIDv5 of the run's key and the generator version, and their times are the
+run's own, so the same record always gives the same files. Only IOCs the run
+observed in a malicious run are marked `to_ids`; ones the static analysis named
+are labelled `static`. CI validates the golden exports in
+`backend-service/src/run_exports_golden/` with the OASIS STIX 2.1 validator and
+MISP's event schema and type/category table (`scripts/validate-run-exports.py`),
+and a backend test keeps those files equal to what the code renders.
 
 ## Captured-payload queue and dashboard export
 

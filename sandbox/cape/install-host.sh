@@ -136,6 +136,9 @@ if ((golden_only == 0)); then
   # #4370: APIARY's analyzer module (the host pauses/resumes CAPE's human module).
   install -m 0644 -o cape -g cape "$overrides/analyzer/windows/modules/auxiliary/apiary_hostkeys.py" \
     "$cape_root/analyzer/windows/modules/auxiliary/apiary_hostkeys.py"
+  # #4182: the dialog and click watcher (real mouse input).
+  install -m 0644 -o cape -g cape "$overrides/analyzer/windows/modules/auxiliary/apiary_clicker.py" \
+    "$cape_root/analyzer/windows/modules/auxiliary/apiary_clicker.py"
   # CAPE's sniffer runs tcpdump as `cape`. A private copy with the two capture
   # capabilities, executable by the cape group only, instead of upstream's
   # setcap on the system tcpdump (which would let every local user sniff).

@@ -18,6 +18,8 @@
 #     version 3 guest orchestrator (live workspace, automation profiles);
 #   * #4338 addendum 2: the web-page analysis (webpage.py, webpage_mitm.py,
 #     webtech.py); its fingerprints come from install-webtech.sh;
+#   * #4568: the Linux route's recorded replay (live/linux_replay.py), the
+#     recorder and worker.sh;
 #   * #4369: sandbox/ids (Suricata over each run's capture) and, when none is
 #     active yet, its first ruleset release (the daily update is
 #     scripts/apiary-feeds-run.sh).
@@ -67,6 +69,11 @@ pairs=(
   "$here/live/live_common.py:$libexec/live/live_common.py"
   # #4370: the CAPE task's live behaviour feed, its live session and control.
   "$here/live/cape_monitor.py:$libexec/live/cape_monitor.py"
+  # #4568: the Linux route's recorded replay (worker.sh calls it after the export),
+  # the recorder (Android frames over adb) and the worker itself.
+  "$here/live/linux_replay.py:$libexec/live/linux_replay.py"
+  "$here/live/recorder.py:$libexec/live/recorder.py"
+  "$here/worker.sh:$libexec/worker.sh"
   "$here/live/live_session.py:$libexec/live/live_session.py"
   "$here/live/live_control.py:$libexec/live/live_control.py"
   # #4182: the Linux desktop guest (documents, URL runs, the persona's hardware).
@@ -90,6 +97,9 @@ units=(honeypot-sandbox-purge.service windows/honeypot-windows-golden-image-stat
 cape_pairs=(
   "$here/cape/capev2-overrides/analyzer/windows/modules/auxiliary/apiary_hostkeys.py:/opt/CAPEv2/analyzer/windows/modules/auxiliary/apiary_hostkeys.py"
   "$here/cape/capev2-overrides/conf/auxiliary.conf.d/60-apiary-hostkeys.conf:/opt/CAPEv2/conf/auxiliary.conf.d/60-apiary-hostkeys.conf"
+  # #4182: the dialog and click watcher (real mouse input) and its conf.
+  "$here/cape/capev2-overrides/analyzer/windows/modules/auxiliary/apiary_clicker.py:/opt/CAPEv2/analyzer/windows/modules/auxiliary/apiary_clicker.py"
+  "$here/cape/capev2-overrides/conf/auxiliary.conf.d/61-apiary-clicker.conf:/opt/CAPEv2/conf/auxiliary.conf.d/61-apiary-clicker.conf"
 )
 
 check() {

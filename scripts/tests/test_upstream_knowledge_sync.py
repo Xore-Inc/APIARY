@@ -431,3 +431,38 @@ def test_meta_doc_has_the_freshness_fields():
     )
     assert doc["status"] == "ok" and doc["stale_after_hours"] == 36 and doc["loaded_rows"] == 300000
     assert doc["synced_at"] == "2026-12-04T13:00:01Z" and doc["schedule"] == "daily"
+
+
+def test_an_abusech_export_retries_a_502_or_a_stall_but_not_a_403(monkeypatch):
+    """#4571: one HTTP 502 from the urlhaus export cost the day. A transient
+    answer is retried within the run; a refused key is not."""
+    import urllib.error
+
+    pauses: list[float] = []
+    monkeypatch.setattr(uks, "_sleep", pauses.append)
+
+    def answers(seq):
+        it = iter(seq)
+
+        def get(url, timeout=600, headers=None):
+            a = next(it)
+            if isinstance(a, BaseException):
+                raise a
+            return a
+
+        return get
+
+    err502 = urllib.error.HTTPError("https://x.example/k", 502, "bad gateway", {}, None)
+    monkeypatch.setattr(uks, "http_get", answers([err502, TimeoutError(), b"data"]))
+    assert uks.http_get_retry("https://urlhaus-api.abuse.ch/x") == b"data"
+    assert pauses == [uks.FEED_RETRY_PAUSE_S, 2 * uks.FEED_RETRY_PAUSE_S]
+
+    pauses.clear()
+    err403 = urllib.error.HTTPError("https://x.example/k", 403, "forbidden", {}, None)
+    monkeypatch.setattr(uks, "http_get", answers([err403]))
+    try:
+        uks.http_get_retry("https://urlhaus-api.abuse.ch/x")
+        raise AssertionError("expected HTTPError")
+    except urllib.error.HTTPError as e:
+        assert e.code == 403
+    assert pauses == []

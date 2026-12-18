@@ -30,6 +30,16 @@ set -euo pipefail
 [[ ${EUID} -eq 0 ]] || {
   echo "Run as root" >&2; exit 1
 }
+# #4597: from a confined context (a systemd-run transient unit, a service) SELinux denies
+# docker's nnp_transition and bash's sys_admin, and every gateway probe reads "blocked": the
+# verdicts would be the policy's, not the ruleset's. Refuse instead of producing them.
+if [[ -r /sys/fs/selinux/enforce && $(cat /sys/fs/selinux/enforce) == 1 ]]; then
+  context=$(tr -d '\0' </proc/self/attr/current)
+  [[ $context == *:unconfined_t:* ]] || {
+    echo "SELinux is enforcing and this runs as $context, not unconfined_t; the probes would be denied by policy and read as blocked. Run it from a root login shell (sudo -i), not systemd-run or a service." >&2
+    exit 1
+  }
+fi
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bridge=virbr-hpsbx
 ns=hpsbx-probe
@@ -163,7 +173,10 @@ for _ in $(seq 1 15); do
 done
 counters_before=$(nft list table inet honeypot_linux_sandbox 2>/dev/null | grep -E 'counter' || true)
 
-in_ns() { ip netns exec "$ns" "$@"; }
+# #4597: nsenter, not `ip netns exec`: under SELinux `ip` runs as ifconfig_t and so would every
+# probe, and a policy denial (port 22 is ssh_port_t) reads as "blocked" just like the ruleset.
+# The probes name their resolver explicitly, so no resolv.conf is bound; they run from "/".
+in_ns() { (cd / && nsenter --net="/run/netns/$ns" -- "$@"); }
 for target in "${targets[@]}"; do
   name=${target%%=*}
   spec=${target#*=}

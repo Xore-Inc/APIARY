@@ -114,7 +114,8 @@ for spec in "suricata-7d:${retention_days}d" \
   "zeek-60d:$((retention_days * 2))d" "zeek-proxy-60d:$((retention_days * 2))d" \
   "extracted-files-30d:${retention_days}d" \
   "dashboard-app-30d:${retention_days}d" \
-  "analysis-results-180d:$((retention_days * 6))d"; do
+  "analysis-results-180d:$((retention_days * 6))d" \
+  "canary-selftest-60d:$((retention_days * 2))d"; do
   name=${spec%%:*}
   age=${spec#*:}
   curl -fsS -X PUT "$es_url/_ilm/policy/$name" \
@@ -1310,6 +1311,35 @@ curl -fsS -X PUT "$es_url/_index_template/extracted-files" \
 }
 JSON
 
+# APIARY#4522: canarytoken benchmark fires (filebeat.yml routes a line with
+# honeypot.self_test here instead of honeypot-v2-*). Same honeypot.* shape as
+# a real fire, kept apart so no alert or statistic reads it. No default
+# pipeline: these are results of a test, not attacker telemetry to enrich.
+# Monthly indices, so the policy keeps each month 30-60 days like zeek-60d.
+curl -fsS -X PUT "$es_url/_index_template/canary-selftest-events" \
+  -H 'Content-Type: application/json' \
+  --data-binary @- <<'JSON'
+{
+  "index_patterns": ["canary-selftest-v1-*"],
+  "priority": 470,
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "canary-selftest-60d",
+      "index.number_of_replicas": 0,
+      "index.mapping.total_fields.limit": 300,
+      "index.mapping.ignore_malformed": true,
+      "index.refresh_interval": "5s"
+    },
+    "mappings": {
+      "properties": {
+        "honeypot": { "type": "flattened", "ignore_above": 32000 },
+        "logset": { "type": "keyword" }
+      }
+    }
+  }
+}
+JSON
+
 curl -fsS -X PUT "$es_url/_index_template/huginn-events" \
   -H 'Content-Type: application/json' \
   --data-binary @- <<'JSON'
@@ -1967,11 +1997,25 @@ curl -fsS -X PUT "$es_url/_index_template/cowrie-ttylog" \
 # automation profile is kept in _source only (enabled: false), and the field
 # limit is 500 (the live index was raised by hand on 2026-12-04 when a run
 # with a profile hit 200).
-# #4370: share links keep revoked_at "" until revoked, so it is text (as the
-# dynamic mapping had it), never a date: on a fresh index the first document
-# with a revoked link mapped it as date and every unrevoked link then failed.
-# The live index was reindexed onto this template on 2026-12-05 (snapshot
-# pre-4370-workbench-runs-20261205t0621z, 102 documents, identical sources).
+# #4402: keep malformed nonempty revocations in _source (still denied)
+# and quarantine them in _ignored, outside date searches and sorting.
+# Existing indices need the snapshot migration in docs/workbench-share-dates.md.
+curl -fsS -X PUT "$es_url/_index_template/dashboard-run-share-access" \
+  -H 'Content-Type: application/json' \
+  --data-binary '{
+  "index_patterns": ["dashboard-run-share-access-v1"],
+  "priority": 460,
+  "template": {
+    "settings": { "index.number_of_replicas": 0 },
+    "mappings": {
+      "properties": {
+        "locked_at": { "type": "date", "ignore_malformed": true },
+        "last_access_at": { "type": "date", "ignore_malformed": true },
+        "entries": { "properties": { "at": { "type": "date", "ignore_malformed": true } } }
+      }
+    }
+  }
+}' >/dev/null
 curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
   -H 'Content-Type: application/json' \
   --data-binary '{
@@ -1997,6 +2041,10 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
         "state": { "type": "keyword" },
         "created_at": { "type": "date" },
         "updated_at": { "type": "date" },
+        "archived": { "type": "boolean" },
+        "expires_at": { "type": "date", "ignore_malformed": true },
+        "archived_at": { "type": "date" },
+        "archived_by": { "type": "keyword" },
         "children": {
           "properties": {
             "analyzer_id": { "type": "keyword" },
@@ -2009,6 +2057,7 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
             "updated_at": { "type": "date" },
             "deadline": { "type": "date" },
             "queue_deadline": { "type": "date" },
+            "started_at": { "type": "date" },
             "attempts": { "type": "integer" },
             "retryable": { "type": "boolean" },
             "cancelable": { "type": "boolean" },
@@ -2026,13 +2075,20 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
             "created_by": { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
             "created_at": { "type": "date" },
             "expires_at": { "type": "date" },
-            "revoked_at": { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } }
+            "revoked_at": { "type": "date", "format": "strict_date_time||strict_date_time_no_millis", "ignore_malformed": true }
           }
         }
       }
     }
   }
 }' >/dev/null
+# apiary-dashboard#607: the archive flag, added after the index first existed.
+# A mapping update only adds properties, so this is safe to repeat; an index
+# that does not exist yet takes them from the template above.
+if curl -fsS -o /dev/null "$es_url/dashboard-workbench-runs-v1"; then
+  curl -fsS -X PUT "$es_url/dashboard-workbench-runs-v1/_mapping" -H 'Content-Type: application/json' \
+    --data-binary '{"properties": {"archived": {"type": "boolean"}, "archived_at": {"type": "date"}, "archived_by": {"type": "keyword"}}}' >/dev/null
+fi
 
 # Payload Workbench recipes (#405 follow-up, workbench_es.go): each revision
 # is its own immutable ES document keyed "<id>:<revision>" and written with

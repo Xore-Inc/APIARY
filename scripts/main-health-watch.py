@@ -93,8 +93,17 @@ def push_runs(repo: str, workflow: str, before: str | None = None) -> list[dict]
 
 
 def failed_jobs(repo: str, run_id: int) -> list[str]:
-    jobs = gh_json("run", "view", str(run_id), "-R", repo, "--json", "jobs")["jobs"]
-    return [j["name"] for j in jobs if j["conclusion"] in ("failure", "timed_out")]
+    # Large matrix runs can time out at gh run view's 100 jobs per page.
+    # Keep the latest attempt semantics and collect every page.
+    pages = gh_json(
+        "api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=25", "--paginate", "--slurp"
+    )
+    return [
+        j["name"]
+        for page in pages
+        for j in page["jobs"]
+        if j["conclusion"] in ("failure", "timed_out")
+    ]
 
 
 def assess(repo: str, before: str | None = None, workflows: tuple[str, ...] = WORKFLOWS) -> dict:

@@ -12,7 +12,7 @@
 # upstream's own Dockerfile, which defaults to floating `master`.
 # CANARY_PLATFORM_REF is HEAD as of the #1415 epic's integration pass.
 #
-# Two build-time patches (vendor + extend, matching dionaea/log_rotation_patch.py
+# Build-time patches (vendor + extend, matching dionaea/log_rotation_patch.py
 # and hellpot/router_patch.py):
 #   - webhook_ssrf_allowlist_patch.py: advocate's default SSRF protection
 #     blocks webhook_url targets on any RFC1918 address, which would
@@ -20,20 +20,25 @@
 #     service, see docker-compose.canarytokens.yml). Every token this stack
 #     creates sets its own fixed, non-attacker-controlled webhook_url, so
 #     the SSRF threat model the check protects against doesn't apply here.
+#   - starlette_1_patch.py (#4575): frontend/app.py on FastAPI/Starlette 1.x
+#     (root_path= for the removed openapi_prefix=, request-first
+#     TemplateResponse).
 
 ARG ARCH=amd64
 # the build pins its target platform on purpose (ARCH above)
 # hadolint ignore=DL3029
-FROM --platform=linux/${ARCH} python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS builder
+FROM --platform=linux/${ARCH} python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
 # #4460: uv by digest (was the floating 0.11.24 tag). It stays in the image:
 # compose starts frontend and switchboard with `uv run --no-sync`. The
 # dependencies come from upstream's own uv.lock (hashes included) through
 # `uv sync --frozen` below, which fails instead of re-resolving.
-COPY --from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /uvx /usr/local/bin/
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 ENV UV_LINK_MODE=copy
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# #4575: `apt-get -y upgrade` takes the trixie-security fixes the pinned base
+# digest has not picked up yet (the #3923 stopgap, as in snare's Dockerfile).
+RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
         ca-certificates dnsutils gcc iproute2 jq \
         libffi-dev libssl-dev libxml2-dev libxslt-dev \
         libz-dev locales lsof net-tools unzip wget zlib1g && \
@@ -59,8 +64,36 @@ FROM builder AS canary-tokens
 COPY --from=frontend-builder /build/dist /srv/dist
 COPY webhook_ssrf_allowlist_patch.py /srv/apply_patches.py
 RUN cd /srv && python3 apply_patches.py && rm apply_patches.py
+# #4575: the FastAPI/Starlette releases below drop two call forms app.py uses.
+COPY starlette_1_patch.py /srv/starlette_1_patch.py
+RUN cd /srv && python3 starlette_1_patch.py && rm starlette_1_patch.py
 WORKDIR /srv
-RUN uv sync --no-default-groups --frozen
+# #4575: upstream's uv.lock (the pinned ref and master alike) still carries
+# Starlette 0.50.0 (critical AIKIDO-2026-10923 plus three high CVEs), FastAPI
+# 0.125.0, dnspython 2.7.0, Twisted 26.4.0, pyOpenSSL 26.4.0, requests 2.32.4
+# and asgiref 3.8.1, all with fixed releases. Re-lock exactly those packages
+# (plus coverage, which the runtime venv does contain, the packaging tools and
+# the dev-only packages the lock names with advisories, so the lock itself
+# scans clean) to their newest releases that fit
+# upstream's own constraints, as a recorded deviation until upstream moves;
+# `uv sync --locked` then installs that lock without re-resolving.
+# Left as they are (medium, recorded on #4575): pydantic at upstream's exact
+# `==2.13.4` pin, and cryptography 50.0.2, which the newest msal that resolves
+# here (1.39.0, needed by azure-identity) caps below 51.
+# `uv cache clean` drops the copy of every wheel that UV_LINK_MODE=copy left in
+# /root/.cache/uv: it is not used at runtime and doubled every scanner finding.
+RUN uv lock \
+      --upgrade-package starlette --upgrade-package fastapi \
+      --upgrade-package dnspython --upgrade-package twisted \
+      --upgrade-package pyopenssl --upgrade-package requests \
+      --upgrade-package asgiref --upgrade-package platformdirs \
+      --upgrade-package setuptools --upgrade-package wheel \
+      --upgrade-package coverage --upgrade-package filelock \
+      --upgrade-package pypdf --upgrade-package virtualenv \
+      --upgrade-package linkify-it-py --upgrade-package markdown-it-py \
+      --upgrade-package pyngrok \
+ && uv sync --no-default-groups --locked \
+ && uv cache clean
 
 # /logs is a bind-mount point for the adapter's own output, not written to
 # by canarytokens itself (frontend/switchboard log to stdout/stderr, picked

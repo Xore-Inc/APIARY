@@ -75,6 +75,7 @@ pub mod ghidra_submit;
 pub mod revdeck_actions;
 pub mod github_analysis_submit;
 pub mod gpu_queue;
+pub mod keyset_cursor;
 pub mod health;
 pub mod host_fs;
 pub mod host_gateway;
@@ -92,7 +93,9 @@ pub mod ml_health;
 pub mod overview;
 pub mod overview_range;
 pub mod payload_bytes;
+pub mod payload_analysis;
 pub mod payload_detail;
+mod payload_sandbox;
 pub mod payload_static;
 pub mod payload_inventory;
 pub mod payload_kind;
@@ -106,6 +109,16 @@ pub mod run_options;
 pub mod run_report_llm;
 pub mod run_presets;
 pub mod run_purge;
+pub mod run_records;
+pub mod run_exports;
+pub mod run_zip;
+pub mod run_viewer;
+pub mod run_viewer_network;
+pub mod run_viewer_process_detail;
+pub mod run_viewer_processes;
+pub mod run_viewer_rows;
+pub mod run_viewer_pages;
+pub mod run_viewer_records;
 pub mod run_target;
 pub mod run_tools;
 pub mod upload_store;
@@ -139,6 +152,8 @@ pub mod service_identity;
 pub mod services_control;
 pub mod session;
 pub mod overview_page;
+pub mod page_compose;
+pub mod source_group;
 pub mod payloads_page;
 pub mod shell_summary;
 pub mod sources_list;
@@ -1101,7 +1116,11 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(investigate::cluster))
         .routes(utoipa_axum::routes!(health::source_health))
         // apiary-dashboard#578: the shell's one read per page.
-        .routes(utoipa_axum::routes!(shell_summary::summary))
+        .merge(
+            ContractRouter::default()
+                .routes(utoipa_axum::routes!(shell_summary::summary))
+                .layer(axum::Extension(shell_summary::HealthCache::default())),
+        )
         // #3330: the alert fan-out's own delivery outcomes. Also a field on
         // /api/v1/source-health; this route is what the Settings card
         // reads, so the operations page's one-snapshot design is not the
@@ -1153,6 +1172,8 @@ pub fn api_router() -> ContractRouter {
         // #4146: the run report's local-LLM summary and Sigma rules (GPU queue jobs).
         .routes(utoipa_axum::routes!(run_report_llm::get))
         .routes(utoipa_axum::routes!(run_report_llm::request))
+        // APIARY#4560: a run's whole data as one zip, built here.
+        .routes(utoipa_axum::routes!(run_zip::zip))
         .routes(utoipa_axum::routes!(detail::github_analysis_run))
         .routes(utoipa_axum::routes!(detail::attackers_graph))
         .routes(utoipa_axum::routes!(detail::attack_vectors))
@@ -1166,6 +1187,21 @@ pub fn api_router() -> ContractRouter {
         // definitions CRUD, and on-demand generate. See reports_store.rs's
         // module doc comment for the sandbox/payload/ghidra scope decision.
         .routes(utoipa_axum::routes!(reports_api::templates))
+        // apiary-dashboard#578: the reports page, its three reads composed and shaped here.
+        .routes(utoipa_axum::routes!(reports_api::page))
+        // apiary-dashboard#578 PR 9: pages that made several reads, composed here.
+        .routes(utoipa_axum::routes!(page_compose::settings_page))
+        .routes(utoipa_axum::routes!(page_compose::campaigns_page))
+        .routes(utoipa_axum::routes!(page_compose::auth_events_page))
+        .routes(utoipa_axum::routes!(page_compose::ml_anomaly_page))
+        .routes(utoipa_axum::routes!(page_compose::recording_page))
+        .routes(utoipa_axum::routes!(page_compose::campaign_page))
+        .routes(utoipa_axum::routes!(page_compose::payload_delivery_page))
+        .routes(utoipa_axum::routes!(page_compose::ip_page))
+        .routes(utoipa_axum::routes!(page_compose::sensor_page))
+        .routes(utoipa_axum::routes!(page_compose::topology_page))
+        .routes(utoipa_axum::routes!(page_compose::ml_anomalies_page))
+        .routes(utoipa_axum::routes!(page_compose::overview_views))
         .routes(utoipa_axum::routes!(reports_api::list_definitions, reports_api::create_definition))
         .routes(utoipa_axum::routes!(reports_api::get_definition, reports_api::replace_definition, reports_api::delete_definition))
         .routes(utoipa_axum::routes!(reports_api::preview))
@@ -1178,6 +1214,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(kill_chain::sankey))
         .routes(utoipa_axum::routes!(kill_chain::attck_coverage))
         .routes(utoipa_axum::routes!(kill_chain::campaign_timeline))
+        // apiary-dashboard#578: the kill-chain page, its three charts composed and shaped here.
+        .routes(utoipa_axum::routes!(kill_chain::page))
         .routes(utoipa_axum::routes!(charts::ml_backlog))
         .routes(utoipa_axum::routes!(charts::netflow_bytes))
         .routes(utoipa_axum::routes!(charts::netflow_packets))
@@ -1217,13 +1255,20 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(stores::alerts))
         .routes(utoipa_axum::routes!(stores::acknowledge))
         .routes(utoipa_axum::routes!(canarytokens::types))
+        // apiary-dashboard#578: the canarytokens page, its three reads composed and shaped here.
+        .routes(utoipa_axum::routes!(canarytokens::page))
         .routes(utoipa_axum::routes!(canarytokens::list, canarytokens::create))
         .routes(utoipa_axum::routes!(canarytokens::download))
+        // APIARY#4522: the canarytoken benchmark's self-test fires and the retirement of its tokens.
+        .routes(utoipa_axum::routes!(canarytokens::self_tests))
+        .routes(utoipa_axum::routes!(canarytokens::retire))
         // #1612 misc write paths: honeyfs-implant credential provisioning/
         // rotation (credentials_manager.go/credentials_api.go). Plain HTTP
         // to a WireGuard-reachable URL, no host mount — same tier as
         // canarytokens.rs above, not the mounted-worker-role service.
         .routes(utoipa_axum::routes!(credentials::list, credentials::create))
+        // apiary-dashboard#578: the credentials page, its two reads composed and shaped here (admin only).
+        .routes(utoipa_axum::routes!(credentials::page))
         .routes(utoipa_axum::routes!(credentials::rotate))
         .routes(utoipa_axum::routes!(credentials::link_token))
         .routes(utoipa_axum::routes!(stores::payloads))
@@ -1235,6 +1280,10 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(payload_static::static_analysis))
         // apiary-dashboard#596/#580: the payload's run view, its runs and the selected one.
         .routes(utoipa_axum::routes!(payload_runs::runs))
+        // apiary-dashboard#579: the payload analysis page's sub-pages, one read each.
+        .routes(utoipa_axum::routes!(payload_analysis::summary))
+        .routes(utoipa_axum::routes!(payload_analysis::indicators))
+        .routes(utoipa_axum::routes!(payload_analysis::history))
         // #474 one-click payload PDF (hp-payload-report.js): ephemeral
         // payload-scoped report into the generated store, no saved
         // definition. See reports_api::generate_payload_report.
@@ -1253,6 +1302,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(entity_details::blocked_ips))
         .routes(utoipa_axum::routes!(entity_details::ioc_catalog))
         .routes(utoipa_axum::routes!(entity_details::ioc))
+        // apiary-dashboard#634: an indicator's addresses, profiled, for its Sources tab.
+        .routes(utoipa_axum::routes!(entity_details::ioc_members))
         .routes(utoipa_axum::routes!(exploits::exploits))
         .routes(utoipa_axum::routes!(exploits::techniques))
         .routes(utoipa_axum::routes!(feeds::feeds))
@@ -1287,8 +1338,12 @@ pub fn api_router() -> ContractRouter {
         // apiary-dashboard#578: every analysis path's runs, merged, paged and formatted here.
         .routes(utoipa_axum::routes!(analysis_runs::list))
         .routes(utoipa_axum::routes!(analysis_runs::counts))
+        // apiary-dashboard#579: one payload's analysis paths, each with its newest run.
+        .routes(utoipa_axum::routes!(analysis_runs::paths))
         .routes(utoipa_axum::routes!(workbench_api::get_run))
         .routes(utoipa_axum::routes!(workbench_api::child_action))
+        // apiary-dashboard#607: archive and restore runs.
+        .routes(utoipa_axum::routes!(workbench_api::archive_runs))
         .routes(utoipa_axum::routes!(workbench_api::list_recipes, workbench_api::save_recipe))
         // apiary-dashboard#578: the new-run dialog's sample picker, as it shows it.
         .routes(utoipa_axum::routes!(workbench_targets::targets))
@@ -1307,6 +1362,22 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(live_view::create_feed_session))
         .routes(utoipa_axum::routes!(live_view::create_control_token))
         .routes(utoipa_axum::routes!(live_view::artifact))
+        // #4182: what a sandbox analyzer of a run recorded, for the run view.
+        .routes(utoipa_axum::routes!(run_records::records))
+        // apiary-dashboard#612: the sandbox run viewer's shell and Results menu.
+        .routes(utoipa_axum::routes!(run_viewer::viewer))
+        .routes(utoipa_axum::routes!(run_viewer::results))
+        .routes(utoipa_axum::routes!(run_viewer_processes::processes))
+        .routes(utoipa_axum::routes!(run_viewer_processes::process))
+        .routes(utoipa_axum::routes!(run_viewer_process_detail::detail))
+        .routes(utoipa_axum::routes!(run_viewer_process_detail::events))
+        .routes(utoipa_axum::routes!(run_viewer_process_detail::behaviour))
+        .routes(utoipa_axum::routes!(run_viewer_rows::row))
+        .routes(utoipa_axum::routes!(run_viewer_network::network))
+        .routes(utoipa_axum::routes!(run_viewer_records::files))
+        .routes(utoipa_axum::routes!(run_viewer_records::debug))
+        .routes(utoipa_axum::routes!(run_viewer_pages::pages))
+        .routes(utoipa_axum::routes!(run_viewer_pages::behaviours))
         .routes(utoipa_axum::routes!(workbench_api::list_automation_profiles, workbench_api::create_automation_profile))
         .routes(utoipa_axum::routes!(workbench_api::update_automation_profile, workbench_api::delete_automation_profile))
         // #4222/#4223: operator uploads (admin only, streamed to disk).

@@ -148,8 +148,12 @@ class Recorder:
         expires_at: str = "",
         job: str = "",
         run_id: str = "",
+        frame_argv: list[str] | None = None,
     ):
         self.domain = domain
+        # #4568: a guest that is not a libvirt domain (the Android emulator) hands
+        # its frames over a command that writes one PNG to stdout per call.
+        self.frame_argv = list(frame_argv) if frame_argv else None
         self.out_file = Path(out_file)
         self.fps = max(0.2, min(float(fps), MAX_FPS))
         self.max_seconds = max(10, int(max_seconds))
@@ -206,7 +210,7 @@ class Recorder:
                 self.failed_shots += 1
                 if self.failed_shots >= 10 and self.frames == 0:
                     self.stopped_by = "no-display"
-                    self.error = self.error or f"virsh screenshot failed: {self.last_shot_error}"
+                    self.error = self.error or f"screenshot failed: {self.last_shot_error}"
                     break
                 if not self._domain_running():
                     self.stopped_by = "domain-stopped"
@@ -231,6 +235,8 @@ class Recorder:
                 tick = time.monotonic()
 
     def _screenshot(self) -> bytes | None:
+        if self.frame_argv:
+            return self._command_frame()
         try:
             # virsh creates the file exclusively: a failed attempt can leave an
             # empty one behind (CAPE's guest is caught mid-start), and every
@@ -250,7 +256,29 @@ class Recorder:
         except (OSError, subprocess.TimeoutExpired):
             return None
 
+    def _command_frame(self) -> bytes | None:
+        try:
+            done = subprocess.run(self.frame_argv, capture_output=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            self.last_shot_error = str(exc)[-200:]
+            return None
+        frame = done.stdout
+        # A PNG only, bounded (a 1080x2400 screen is a few MiB at most).
+        if (
+            done.returncode != 0
+            or not frame.startswith(b"\x89PNG\r\n\x1a\n")
+            or len(frame) > 32 * 1024 * 1024
+        ):
+            self.last_shot_error = (done.stderr or b"").decode(errors="replace").strip()[
+                -200:
+            ] or "no PNG"
+            return None
+        return frame
+
     def _domain_running(self) -> bool:
+        if self.frame_argv:
+            # The runner that started a command-fed recording stops it (SIGTERM).
+            return True
         try:
             done = subprocess.run(
                 [VIRSH, "-c", LIBVIRT_URI, "domstate", self.domain],
@@ -361,7 +389,24 @@ def main(argv=None) -> int:
     run.add_argument("--expires-at", default="")
     run.add_argument("--job", default="")
     run.add_argument("--run-id", default="")
+    run.add_argument(
+        "--frame-cmd-json",
+        default="",
+        help="#4568: a JSON list, the command that prints one PNG frame (instead of virsh screenshot)",
+    )
     args = parser.parse_args(argv)
+    frame_argv = None
+    if args.frame_cmd_json:
+        frame_argv = json.loads(args.frame_cmd_json)
+        if (
+            not isinstance(frame_argv, list)
+            or not frame_argv
+            or not all(isinstance(a, str) and a for a in frame_argv)
+            or not frame_argv[0].startswith("/")
+        ):
+            parser.error(
+                "--frame-cmd-json must be a JSON list of strings with an absolute program path"
+            )
     rec = Recorder(
         args.domain,
         Path(args.out),
@@ -371,6 +416,7 @@ def main(argv=None) -> int:
         expires_at=args.expires_at,
         job=args.job,
         run_id=args.run_id,
+        frame_argv=frame_argv,
     )
     done = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: done.set())

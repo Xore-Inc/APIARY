@@ -170,7 +170,7 @@ pub async fn request_shared_with_other_run(
             "filter": [
                 {"term": {"children.analyzer_id": analyzer_id}},
                 {"term": {"children.target_hash": target_hash}},
-                {"terms": {"children.state": ["queued", "claimed", "running"]}}
+                {"terms": {"children.state": ["queued", "claimed", "running", "unknown"]}}
             ],
             "must_not": [{"ids": {"values": [run_id]}}]
         }}
@@ -227,16 +227,52 @@ pub async fn view_run_in_scope(
     Ok((run.id == id && scope.includes(&run.owner)).then_some(run))
 }
 
+/// Which runs a listing shows by their archived flag (apiary-dashboard#607):
+/// the active ones unless the caller asks for the archived ones too, or only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Archived {
+    #[default]
+    Exclude,
+    Include,
+    Only,
+}
+
+impl Archived {
+    /// The `archived` query parameter: `exclude` (also when absent), `include` or `only`.
+    pub fn parse(word: Option<&str>) -> Result<Self, String> {
+        match word.map(str::trim).unwrap_or("") {
+            "" | "exclude" => Ok(Archived::Exclude),
+            "include" => Ok(Archived::Include),
+            "only" => Ok(Archived::Only),
+            other => Err(format!("unknown archived filter {other}; use exclude, include or only")),
+        }
+    }
+
+    /// The clause that narrows a run query, if any. A run written before the
+    /// flag existed has no `archived` field and counts as active.
+    pub fn clause(self) -> Option<serde_json::Value> {
+        match self {
+            Archived::Exclude => Some(serde_json::json!({"bool": {"must_not": [{"term": {"archived": true}}]}})),
+            Archived::Include => None,
+            Archived::Only => Some(serde_json::json!({"term": {"archived": true}})),
+        }
+    }
+}
+
 /// The bool filter for a runs listing. Pure, so the scope is testable without
 /// Elasticsearch: only `Owner` adds a `term` on `owner`.
 pub fn runs_filter(
     scope: RunScope<'_>,
     hash: &str,
     window: Option<serde_json::Value>,
+    archived: Archived,
 ) -> Vec<serde_json::Value> {
     let mut filter = vec![
         serde_json::json!({"term": {"schema_version": crate::workbench_domain::SCHEMA_VERSION}}),
     ];
+    if let Some(clause) = archived.clause() {
+        filter.push(clause);
+    }
     if let RunScope::Owner(owner) = scope {
         filter.push(serde_json::json!({"term": {"owner": owner}}));
     }
@@ -255,6 +291,7 @@ pub async fn list_runs_in_scope(
     hash: &str,
     limit: usize,
     window: Option<serde_json::Value>,
+    archived: Archived,
 ) -> anyhow::Result<Vec<WorkbenchRun>> {
     let limit = if limit == 0 || limit > crate::workbench_domain::MAX_RUNS {
         crate::workbench_domain::MAX_RUNS
@@ -264,7 +301,7 @@ pub async fn list_runs_in_scope(
     // The scope, the payload and the schema are the query, and the window
     // bounds created_at: the newest `limit` runs that match. This used to pull
     // the whole index (10,000 documents) and filter it in memory.
-    let filter = runs_filter(scope, hash, window);
+    let filter = runs_filter(scope, hash, window, archived);
     let result = es
         .search_index(
             &[RUNS_INDEX],
@@ -299,13 +336,32 @@ pub struct RunPage {
 /// The most runs one cursor page answers.
 pub const RUN_PAGE_MAX: usize = 100;
 
+/// What one run-list walk reads besides its scope: the payload, the window,
+/// the archived filter and the order (apiary-dashboard#607: oldest first, to
+/// pick the runs to archive).
+#[derive(Debug, Clone, Default)]
+pub struct RunListFilter {
+    pub hash: String,
+    pub window: Option<serde_json::Value>,
+    pub archived: Archived,
+    pub oldest_first: bool,
+}
+
 /// The query and sort of every page of a run-list walk: the scope (an
-/// operator's own runs, or all for a verified administrator), the payload and
-/// the window, newest first with the snapshot's tiebreak.
-fn runs_page_body(scope: RunScope<'_>, hash: &str, window: Option<serde_json::Value>) -> serde_json::Value {
+/// operator's own runs, or all for a verified administrator) and the filter,
+/// newest first (or oldest first) with the snapshot's tiebreak.
+fn runs_page_body(scope: RunScope<'_>, list: &RunListFilter) -> serde_json::Value {
+    let sort = if list.oldest_first {
+        serde_json::json!([
+            {"created_at": {"order": "asc", "unmapped_type": "date"}},
+            {"_shard_doc": {"order": "asc"}}
+        ])
+    } else {
+        crate::store_window::cursor_sort("created_at", "date")
+    };
     serde_json::json!({
-        "query": {"bool": {"filter": runs_filter(scope, hash, window)}},
-        "sort": crate::store_window::cursor_sort("created_at", "date"),
+        "query": {"bool": {"filter": runs_filter(scope, &list.hash, list.window.clone(), list.archived)}},
+        "sort": sort,
         "track_total_hits": true,
     })
 }
@@ -317,13 +373,12 @@ fn runs_page_body(scope: RunScope<'_>, hash: &str, window: Option<serde_json::Va
 pub async fn list_runs_page(
     es: &Es,
     scope: RunScope<'_>,
-    hash: &str,
+    list: &RunListFilter,
     size: usize,
-    window: Option<serde_json::Value>,
     after: Option<&str>,
 ) -> anyhow::Result<RunPage> {
     let size = size.clamp(1, RUN_PAGE_MAX);
-    let body = runs_page_body(scope, hash, window);
+    let body = runs_page_body(scope, list);
     let page = es.search_cursor(&[RUNS_INDEX], body, size as u64, after).await?;
     let runs = page
         .hits
@@ -339,14 +394,77 @@ mod scope_tests {
     use super::*;
 
     #[test]
+    fn date_storage_preserves_each_share_decision_and_the_wire_contract() {
+        use crate::run_shares::share_is_live;
+        use serde_json::json;
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-17T00:00:00Z").unwrap().to_utc();
+        let mut run = WorkbenchRun::default();
+        for revoked in [None, Some(json!(null)), Some(json!("")), Some(json!("invalid")),
+            Some(json!(" ")), Some(json!("2026-12-16T00:00:00Z"))] {
+            let mut share = json!({"created_at":"2026-12-15T00:00:00Z","expires_at":"2026-12-18T00:00:00Z"});
+            if let Some(value) = revoked {
+                share["revoked_at"] = value;
+            }
+            run.shares.push(serde_json::from_value(share).unwrap());
+        }
+        run.shares.push(serde_json::from_value(json!({"expires_at":"2026-12-16T00:00:00Z"})).unwrap());
+        run.shares.push(serde_json::from_value(json!({"expires_at":null})).unwrap());
+        let doc = run_document(&run).unwrap();
+        assert!(doc.get("expires_at").is_none());
+        for i in 0..3 {
+            assert!(doc["shares"][i].get("revoked_at").is_none());
+        }
+        assert_eq!(doc["shares"][3]["revoked_at"], "invalid");
+        assert_eq!(doc["shares"][4]["revoked_at"], " ");
+        assert_eq!(doc["shares"][5]["revoked_at"], "2026-12-16T00:00:00Z");
+        let stored: WorkbenchRun = serde_json::from_value(doc).unwrap();
+        assert_eq!(run.shares, stored.shares);
+        for (i, share) in stored.shares.iter().enumerate() {
+            assert_eq!(share_is_live(share, now), i < 3);
+        }
+        assert_eq!(json!(stored)["shares"][0]["revoked_at"], "");
+    }
+
+    #[test]
     fn a_run_page_keeps_the_scope_on_every_page_and_sorts_newest_first() {
-        let own = runs_page_body(RunScope::Owner("vera"), "", None);
+        let own = runs_page_body(RunScope::Owner("vera"), &RunListFilter::default());
         assert!(has_owner_term(own["query"]["bool"]["filter"].as_array().unwrap()), "a viewer's page is scoped to the viewer");
-        let all = runs_page_body(RunScope::AllAccounts, "", None);
+        let all = runs_page_body(RunScope::AllAccounts, &RunListFilter::default());
         assert!(!has_owner_term(all["query"]["bool"]["filter"].as_array().unwrap()));
         assert_eq!(all["sort"], crate::store_window::cursor_sort("created_at", "date"));
         assert_eq!(all["track_total_hits"], true);
         assert!(all.get("size").is_none() && all.get("from").is_none(), "search_cursor sets the size and position");
+    }
+
+    #[test]
+    fn archived_runs_are_left_out_unless_asked_for() {
+        let has_must_not = |filter: &[serde_json::Value]| filter.iter().any(|c| c["bool"]["must_not"][0]["term"]["archived"] == true);
+        let has_only = |filter: &[serde_json::Value]| filter.iter().any(|c| c["term"]["archived"] == true);
+        let default = runs_filter(RunScope::Owner("vera"), "", None, Archived::default());
+        assert!(has_must_not(&default) && !has_only(&default));
+        let include = runs_filter(RunScope::Owner("vera"), "", None, Archived::Include);
+        assert!(!has_must_not(&include) && !has_only(&include));
+        let only = runs_filter(RunScope::Owner("vera"), "", None, Archived::Only);
+        assert!(has_only(&only) && !has_must_not(&only));
+        assert_eq!(Archived::parse(None), Ok(Archived::Exclude));
+        assert_eq!(Archived::parse(Some("only")), Ok(Archived::Only));
+        assert!(Archived::parse(Some("deleted")).is_err());
+    }
+
+    #[test]
+    fn the_owner_count_skips_archived_runs() {
+        let body = owner_count_body("vera");
+        let filter = body["query"]["bool"]["filter"].as_array().unwrap();
+        assert!(has_owner_term(filter));
+        assert!(filter.iter().any(|c| c["bool"]["must_not"][0]["term"]["archived"] == true));
+        assert_eq!(body["size"], 0);
+        assert_eq!(body["track_total_hits"], true);
+    }
+
+    #[test]
+    fn oldest_first_sorts_ascending() {
+        let body = runs_page_body(RunScope::Owner("vera"), &RunListFilter { oldest_first: true, ..Default::default() });
+        assert_eq!(body["sort"][0]["created_at"]["order"], "asc");
     }
 
     fn has_owner_term(filter: &[serde_json::Value]) -> bool {
@@ -357,14 +475,14 @@ mod scope_tests {
 
     #[test]
     fn owner_scope_pins_the_listing_to_that_account() {
-        let filter = runs_filter(RunScope::Owner("alice"), "", None);
+        let filter = runs_filter(RunScope::Owner("alice"), "", None, Archived::Include);
         assert!(has_owner_term(&filter));
         assert!(filter.iter().any(|c| c["term"]["owner"] == "alice"));
     }
 
     #[test]
     fn all_accounts_scope_has_no_owner_term() {
-        let filter = runs_filter(RunScope::AllAccounts, "", None);
+        let filter = runs_filter(RunScope::AllAccounts, "", None, Archived::Include);
         assert!(
             !has_owner_term(&filter),
             "an administrator listing must not name an owner"
@@ -391,7 +509,7 @@ mod scope_tests {
     fn hash_and_window_narrow_either_scope() {
         let window = serde_json::json!({"range": {"created_at": {"gte": "2026-11-01T00:00:00Z"}}});
         for scope in [RunScope::Owner("alice"), RunScope::AllAccounts] {
-            let filter = runs_filter(scope, &"a".repeat(64), Some(window.clone()));
+            let filter = runs_filter(scope, &"a".repeat(64), Some(window.clone()), Archived::Include);
             assert!(filter
                 .iter()
                 .any(|c| c["term"]["payload_sha256"].is_string()));
@@ -400,14 +518,17 @@ mod scope_tests {
     }
 }
 
+/// The owner's runs that count toward `MAX_RUNS_PER_OWNER`: every run but
+/// the archived ones (apiary-dashboard#607).
 pub async fn count_runs_for_owner(es: &Es, owner: &str) -> anyhow::Result<usize> {
-    let result = es
-        .search_index(
-            &[RUNS_INDEX],
-            serde_json::json!({"size": 10000, "query": {"term": {"owner": owner}}}),
-        )
-        .await?;
-    Ok(result["hits"]["hits"].as_array().map(|hits| hits.len()).unwrap_or(0))
+    let result = es.search_index(&[RUNS_INDEX], owner_count_body(owner)).await?;
+    Ok(result.pointer("/hits/total/value").and_then(serde_json::Value::as_u64).unwrap_or(0) as usize)
+}
+
+fn owner_count_body(owner: &str) -> serde_json::Value {
+    let mut filter = vec![serde_json::json!({"term": {"owner": owner}})];
+    filter.extend(Archived::Exclude.clause());
+    serde_json::json!({"size": 0, "track_total_hits": true, "query": {"bool": {"filter": filter}}})
 }
 
 pub async fn count_runs(es: &Es) -> anyhow::Result<usize> {
@@ -420,6 +541,27 @@ pub async fn count_runs(es: &Es) -> anyhow::Result<usize> {
         .unwrap_or(0))
 }
 
+/// Keep the dashboard's string fields on the wire. In Elasticsearch an
+/// unset date is absent, including when rewriting a pre-migration run.
+fn run_document(run: &WorkbenchRun) -> serde_json::Result<serde_json::Value> {
+    let mut doc = serde_json::to_value(run)?;
+    if let Some(fields) = doc.as_object_mut() {
+        if run.expires_at.is_empty() {
+            fields.remove("expires_at");
+        }
+        if let Some(shares) = fields.get_mut("shares").and_then(|v| v.as_array_mut()) {
+            for share in shares {
+                if let Some(fields) = share.as_object_mut() {
+                    fields.retain(|key, value| {
+                        !matches!(key.as_str(), "created_at" | "expires_at" | "revoked_at") || value != ""
+                    });
+                }
+            }
+        }
+    }
+    Ok(doc)
+}
+
 /// Atomic create-or-reuse: run.id is already the idempotency key, so
 /// op_type=create either wins (genuinely new) or collides with an
 /// identical prior submission — in which case the existing run is fetched
@@ -428,7 +570,7 @@ pub async fn create_or_reuse_run(
     es: &Es,
     run: WorkbenchRun,
 ) -> anyhow::Result<(WorkbenchRun, bool)> {
-    let doc = serde_json::to_value(&run)?;
+    let doc = run_document(&run)?;
     match es.index_doc_create(RUNS_INDEX, &run.id, doc).await {
         Ok(()) => Ok((run, false)),
         Err(WriteError::Conflict) => {
@@ -501,7 +643,7 @@ where
             return Ok(run);
         }
         let body =
-            serde_json::to_value(&run).map_err(|error| UpdateRunError::Storage(error.into()))?;
+            run_document(&run).map_err(|error| UpdateRunError::Storage(error.into()))?;
         match es
             .index_doc_cas(RUNS_INDEX, id, body, seq_no, primary_term)
             .await

@@ -723,3 +723,48 @@ def test_malshare_unknown_user_is_a_rejected_key():
             assert urf.validate_one("malshare", kd)["result"] == "invalid"
         finally:
             urf.http = old
+
+
+def test_a_feed_download_retries_a_stall_or_a_5xx_but_not_a_4xx():
+    """#4632: one 300 s read timeout on drop_v4.json cost spamhaus-drop the day and
+    tripped the freshness alarm. A feed download is retried within the run."""
+    pauses: list[float] = []
+    old_http, old_sleep = urf.http, urf._sleep
+    urf._sleep = pauses.append
+    try:
+        answers = iter([OSError("TimeoutError"), urf.Resp(502, {}, b""), urf.Resp(200, {}, b"ok")])
+
+        def flaky(url, headers=None, timeout=60, keyed=False, data=None, limit=0):
+            a = next(answers)
+            if isinstance(a, Exception):
+                raise a
+            return a
+
+        urf.http = flaky
+        r = urf.http_feed("https://www.spamhaus.org/drop/drop_v4.json")
+        assert r.status == 200 and r.body == b"ok"
+        assert pauses == [urf.FEED_RETRY_PAUSE_S, 2 * urf.FEED_RETRY_PAUSE_S]
+
+        # A 404 is not transient: returned at once, no pause.
+        pauses.clear()
+        urf.http = lambda *a, **k: urf.Resp(404, {}, b"")
+        assert urf.http_feed("https://www.spamhaus.org/drop/drop_v4.json").status == 404
+        assert pauses == []
+
+        # Every attempt stalls: the last transport error is raised after
+        # FEED_ATTEMPTS tries, and its text still carries no URL.
+        calls = []
+
+        def stall(url, **k):
+            calls.append(url)
+            raise OSError("TimeoutError")
+
+        urf.http = stall
+        try:
+            urf.http_feed("https://www.spamhaus.org/drop/drop_v4.json")
+            raise AssertionError("expected OSError")
+        except OSError as e:
+            assert "spamhaus" not in str(e)
+        assert len(calls) == urf.FEED_ATTEMPTS
+    finally:
+        urf.http, urf._sleep = old_http, old_sleep

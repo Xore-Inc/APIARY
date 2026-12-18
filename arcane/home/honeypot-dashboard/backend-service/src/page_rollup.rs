@@ -78,8 +78,10 @@ pub const KILL_CHAIN_SANKEY: &str = "kill-chain-sankey";
 const SCHEMA: u64 = 2;
 
 /// Three cycles of the default `ROLLUP_RUN_INTERVAL_SECS` (300 s).
+pub(crate) const MAX_AGE_SECS: u64 = 900;
+
 fn max_age() -> Duration {
-    Duration::seconds(900)
+    Duration::seconds(MAX_AGE_SECS as i64)
 }
 
 /// A writer clock slightly ahead of the reader's is tolerated; a snapshot
@@ -101,36 +103,47 @@ fn page(id: &'static str, indices: &'static [&'static str], body: Value) -> Page
     Page { id, indices, body }
 }
 
-/// Every snapshot, in the order the worker refreshes them.
+/// Keep the worker's refresh order. Only it needs the entire registry.
 fn pages() -> Vec<Page> {
-    let mut pages = vec![
-        page(SOURCES, crate::es::EVENT_INDICES, crate::aggregates::sources_body(crate::aggregates::SOURCES_CAP)),
-        page(JA4L_FINGERPRINTS, crate::charts::JA4L_INDICES, crate::charts::ja4l_body()),
-        page(SOURCE_HEALTH, crate::es::EVENT_INDICES_AGG, crate::health::all_time_body()),
-        page(SOURCE_HEALTH_MODBUS, crate::es::MODBUS_DETAIL_INDICES, crate::health::modbus_pdu_body()),
-        page(OVERVIEW_MAIN, crate::es::EVENT_INDICES_AGG, crate::dashboard::main_body()),
-        page(OVERVIEW_BEHAVIOR, crate::es::EVENT_INDICES_AGG, crate::dashboard::behavior_body()),
-        page(OVERVIEW_KPIS_WINDOW, crate::es::EVENT_INDICES_AGG, crate::overview::live_window_body()),
-        page(OVERVIEW_KPIS, crate::es::EVENT_INDICES_AGG, crate::overview::fallback_body()),
-        page(FACETS_EVENTS, crate::es::EVENT_INDICES_AGG, crate::facets::default_facet_body()),
-        page(FACETS_EVENTS_PROVIDERS, crate::es::EVENT_INDICES_AGG, crate::facets::default_provider_body()),
-        page(FILTER_VALUES, crate::es::EVENT_INDICES_AGG, crate::aggregates::filter_values_body()),
-        page(TCP_STACK_CLUSTERS, crate::charts::TCP_STACK_INDICES, crate::charts::tcp_stack_body()),
-    ];
-    for (id, _, index, field) in crate::charts::ICS_FUNCTION_SOURCES {
-        pages.push(page(id, std::slice::from_ref(index), crate::charts::ics_function_body(field)));
-    }
-    pages.push(page(IOC_CATALOG, crate::es::EVENT_INDICES, crate::entity_details::catalog_default_body()));
-    pages.push(page(KILL_CHAIN_SANKEY, crate::es::EVENT_INDICES_AGG, crate::kill_chain::sankey_body()));
-    pages
+    [
+        SOURCES, JA4L_FINGERPRINTS, SOURCE_HEALTH, SOURCE_HEALTH_MODBUS,
+        OVERVIEW_MAIN, OVERVIEW_BEHAVIOR, OVERVIEW_KPIS_WINDOW, OVERVIEW_KPIS,
+        FACETS_EVENTS, FACETS_EVENTS_PROVIDERS, FILTER_VALUES, TCP_STACK_CLUSTERS,
+    ]
+    .into_iter()
+    .chain(crate::charts::ICS_FUNCTION_SOURCES.iter().map(|source| source.0))
+    .chain([IOC_CATALOG, KILL_CHAIN_SANKEY])
+    .map(|id| find(id).expect("registered rollup page"))
+    .collect()
 }
 
+/// Build exactly one live request. Re-evaluate the handler's body on every
+/// read so its exclusions and relative windows are also the reader's.
 fn find(id: &str) -> Option<Page> {
-    pages().into_iter().find(|page| page.id == id)
+    Some(match id {
+        SOURCES => page(SOURCES, crate::es::EVENT_INDICES, crate::sources_list::population_body()),
+        JA4L_FINGERPRINTS => page(JA4L_FINGERPRINTS, crate::charts::JA4L_INDICES, crate::charts::ja4l_body()),
+        SOURCE_HEALTH => page(SOURCE_HEALTH, crate::es::EVENT_INDICES_AGG, crate::health::all_time_body()),
+        SOURCE_HEALTH_MODBUS => page(SOURCE_HEALTH_MODBUS, crate::es::MODBUS_DETAIL_INDICES, crate::health::modbus_pdu_body()),
+        OVERVIEW_MAIN => page(OVERVIEW_MAIN, crate::es::EVENT_INDICES_AGG, crate::dashboard::main_body()),
+        OVERVIEW_BEHAVIOR => page(OVERVIEW_BEHAVIOR, crate::es::EVENT_INDICES_AGG, crate::dashboard::behavior_body()),
+        OVERVIEW_KPIS_WINDOW => page(OVERVIEW_KPIS_WINDOW, crate::es::EVENT_INDICES_AGG, crate::overview::live_window_body()),
+        OVERVIEW_KPIS => page(OVERVIEW_KPIS, crate::es::EVENT_INDICES_AGG, crate::overview::fallback_body()),
+        FACETS_EVENTS => page(FACETS_EVENTS, crate::es::EVENT_INDICES_AGG, crate::facets::default_facet_body()),
+        FACETS_EVENTS_PROVIDERS => page(FACETS_EVENTS_PROVIDERS, crate::es::EVENT_INDICES_AGG, crate::facets::default_provider_body()),
+        FILTER_VALUES => page(FILTER_VALUES, crate::es::EVENT_INDICES_AGG, crate::aggregates::filter_values_body()),
+        TCP_STACK_CLUSTERS => page(TCP_STACK_CLUSTERS, crate::charts::TCP_STACK_INDICES, crate::charts::tcp_stack_body()),
+        IOC_CATALOG => page(IOC_CATALOG, crate::es::EVENT_INDICES, crate::entity_details::catalog_default_body()),
+        KILL_CHAIN_SANKEY => page(KILL_CHAIN_SANKEY, crate::es::EVENT_INDICES_AGG, crate::kill_chain::sankey_body()),
+        _ => {
+            let (id, _, index, field) = crate::charts::ICS_FUNCTION_SOURCES.iter().find(|source| source.0 == id)?;
+            page(id, std::slice::from_ref(index), crate::charts::ics_function_body(field))
+        }
+    })
 }
 
 /// What a snapshot answers: the indices and the body, hashed. The reader
-/// computes it from its own `pages()`, so a snapshot written by a worker
+/// computes it from its own request, so a snapshot written by a worker
 /// that builds the request differently (other code, other
 /// `HONEYPOT_SELF_IPS`) is never served for this reader's request.
 fn fingerprint(page: &Page) -> String {
@@ -139,10 +152,21 @@ fn fingerprint(page: &Page) -> String {
 }
 
 fn document(page: &Page, generated_at: DateTime<Utc>, result: &Value, elapsed_ms: i64) -> Value {
-    let answer = json!({
+    let mut answer = json!({
         "aggregations": result["aggregations"],
         "hits": {"total": result["hits"]["total"]},
     });
+    if matches!(page.id, FACETS_EVENTS | FACETS_EVENTS_PROVIDERS | SOURCES | OVERVIEW_MAIN) {
+        answer["timed_out"] = result["timed_out"].clone();
+        answer["_shards"] = json!({"failed": result["_shards"]["failed"]});
+        if page.id == OVERVIEW_MAIN {
+            answer["_shards"] = result["_shards"].clone();
+        }
+        answer["terminated_early"] = result["terminated_early"].clone();
+    }
+    if page.id == SOURCES {
+        answer["as_of"] = json!(generated_at.to_rfc3339_opts(SecondsFormat::Millis, true));
+    }
     json!({
         "page": page.id,
         "schema": SCHEMA,
@@ -171,15 +195,23 @@ fn complete(result: &Value) -> bool {
         && result["_shards"]["failed"].as_u64().unwrap_or(0) == 0
 }
 
+fn snapshot_age(doc: &Value, now: DateTime<Utc>) -> Option<Duration> {
+    let generated = DateTime::parse_from_rfc3339(doc["generated_at"].as_str()?).ok()?;
+    Some(now - generated.with_timezone(&Utc))
+}
+
 /// The stored answer in the shape of a `_search` response (`aggregations`
 /// and `hits.total`), or `None` when the document must not be served for
 /// `page`.
+#[cfg(test)]
 fn usable(doc: &Value, page: &Page, now: DateTime<Utc>) -> Option<Value> {
+    usable_at_age(doc, page, snapshot_age(doc, now)?)
+}
+
+fn usable_at_age(doc: &Value, page: &Page, age: Duration) -> Option<Value> {
     if doc["schema"].as_u64() != Some(SCHEMA) || doc["request"].as_str() != Some(fingerprint(page).as_str()) {
         return None;
     }
-    let generated_at = DateTime::parse_from_rfc3339(doc["generated_at"].as_str()?).ok()?.with_timezone(&Utc);
-    let age = now - generated_at;
     if age > max_age() || age < -clock_skew() {
         return None;
     }
@@ -210,14 +242,19 @@ fn matching(id: &str, indices: &[&str], body: &Value) -> Option<Page> {
 }
 
 async fn read_page(state: &AppState, page: &Page) -> Option<Value> {
-    match state.es.get_doc(INDEX, page.id).await {
-        Ok(Some(doc)) => usable(&doc, page, Utc::now()),
-        Ok(None) => None,
+    let doc = match state.es.get_doc(INDEX, page.id).await {
+        Ok(doc) => doc,
         Err(error) => {
             tracing::debug!(%error, page = page.id, "page rollup unreadable, answering live");
             None
         }
-    }
+    };
+    let age = doc.as_ref().and_then(|d| snapshot_age(d, Utc::now()));
+    let answer = doc.as_ref().zip(age).and_then(|(d, age)| usable_at_age(d, page, age));
+    state.observability.metrics.page_read(
+        page.id, age.map(|a| a.num_milliseconds()), age.is_some_and(|a| a > max_age()), answer.is_none(),
+    );
+    answer
 }
 
 /// One refresh of every page, called from `rollups::run_cycle`. A failed or
@@ -228,13 +265,21 @@ pub async fn write_cycle(state: &AppState) {
     let cycle = std::time::Instant::now();
     let mut took_total: u64 = 0;
     for page in pages() {
+        let queue_ms = cycle.elapsed().as_millis() as u64;
         let started = Utc::now();
         let clock = std::time::Instant::now();
-        let result = match state.es.search_index(page.indices, page.body.clone()).await {
-            Ok(result) if complete(&result) => result,
+        let answer = if page.id == SOURCES {
+            crate::sources_list::population(state, started).await
+        } else {
+            state.es.search_index(page.indices, page.body.clone()).await
+        };
+        let elapsed_ms = clock.elapsed().as_millis() as i64;
+        let result = match answer {
+            Ok(result) if complete(&result)
+                && (page.id != SOURCES || crate::sources_list::country_totals(&result).is_some()) => result,
             Ok(result) => {
                 tracing::warn!(
-                    page = page.id,
+                    page = page.id, queue_ms, elapsed_ms, partial = true, took_ms = %result["took"],
                     timed_out = %result["timed_out"],
                     failed_shards = %result["_shards"]["failed"],
                     "page rollup: partial answer, previous snapshot kept"
@@ -242,18 +287,17 @@ pub async fn write_cycle(state: &AppState) {
                 continue;
             }
             Err(error) => {
-                tracing::warn!(%error, page = page.id, "page rollup query failed");
+                tracing::warn!(%error, page = page.id, queue_ms, elapsed_ms, "page rollup query failed");
                 continue;
             }
         };
-        let elapsed_ms = clock.elapsed().as_millis() as i64;
         let took_ms = result["took"].as_u64().unwrap_or(0);
         took_total += took_ms;
         if let Err(error) = state.es.index_doc(INDEX, page.id, document(&page, started, &result, elapsed_ms)).await {
-            tracing::warn!(%error, page = page.id, "page rollup write failed");
+            tracing::warn!(%error, page = page.id, queue_ms, elapsed_ms, took_ms, "page rollup write failed");
             continue;
         }
-        tracing::info!(page = page.id, took_ms, elapsed_ms, "page rollup written");
+        tracing::info!(page = page.id, queue_ms, took_ms, elapsed_ms, partial = false, "page rollup written");
     }
     tracing::info!(took_ms = took_total, elapsed_ms = cycle.elapsed().as_millis() as u64, "page rollup cycle done");
 }
@@ -278,6 +322,17 @@ mod tests {
 
     fn ja4l() -> Page {
         find(JA4L_FINGERPRINTS).unwrap()
+    }
+
+    #[test]
+    fn facet_snapshot_preserves_live_coverage() {
+        let now = at("2026-11-07T22:00:00Z");
+        let page = find(FACETS_EVENTS).unwrap();
+        let mut live = answer();
+        live["aggregations"]["sensors"] = json!({"buckets":[],"sum_other_doc_count":12,"doc_count_error_upper_bound":3});
+        let cached = usable(&document(&page,now,&live,9000),&page,now).unwrap();
+        let parse = |v| crate::facets::parse_facets("events",v,&Value::Null);
+        assert_eq!(parse(&live),parse(&cached));
     }
 
     #[test]
@@ -392,7 +447,7 @@ mod tests {
         assert_eq!(unique.len(), ids.len(), "one document per page");
         let by_id = |id: &str| pages.iter().find(|page| page.id == id).unwrap().clone();
         assert_eq!(by_id(SOURCES).indices, crate::es::EVENT_INDICES);
-        assert_eq!(by_id(SOURCES).body, crate::aggregates::sources_body(1000));
+        assert_eq!(by_id(SOURCES).body, crate::sources_list::population_body());
         assert_eq!(by_id(JA4L_FINGERPRINTS).indices, &["zeek-v1-conn-*"][..]);
         assert_eq!(by_id(JA4L_FINGERPRINTS).body, crate::charts::ja4l_body());
         assert_eq!(by_id(TCP_STACK_CLUSTERS).indices, &["zeek-v1-conn-*"][..]);
@@ -405,8 +460,21 @@ mod tests {
         // Every page is one parameter-free request: rebuilding it gives the
         // same fingerprint, which is what lets the reader trust the writer.
         for page in &pages {
-            assert_eq!(fingerprint(page), fingerprint(&find(page.id).unwrap()), "{}", page.id);
+            let reader = find(page.id).unwrap();
+            assert_eq!(&reader, page);
+            assert_eq!(fingerprint(page), fingerprint(&reader), "{}", page.id);
         }
+    }
+
+    #[test]
+    fn overview_lookup_rebuilds_after_an_exclusion_change() {
+        let ips = crate::dashboard::override_self_ips("192.0.2.1");
+        let writer = find(OVERVIEW_MAIN).unwrap();
+        let now = Utc::now();
+        let doc = document(&writer, now, &answer(), 1);
+        ips.set("192.0.2.2");
+        assert!(usable(&doc, &find(OVERVIEW_MAIN).unwrap(), now).is_none());
+        assert!(matching(OVERVIEW_MAIN, writer.indices, &writer.body).is_none());
     }
 
     #[test]

@@ -311,7 +311,7 @@ def check_feeds(feeds: dict) -> dict:
 
 
 def control_path(route: str, name: str, directory: Path | None = None) -> Path:
-    if route not in ROUTES or name not in ("state.json", "requests.jsonl", "input"):
+    if route not in ROUTES or name not in ("state.json", "requests.jsonl", "input", "input.jsonl"):
         raise ValueError("bad control path")
     return (directory or CONTROL_DIR) / f"{route}.{name}"
 
@@ -341,6 +341,66 @@ def append_request(route: str, request: dict, directory: Path | None = None) -> 
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(fd, "a") as handle:
         handle.write(json.dumps(request, sort_keys=True) + "\n")
+
+
+INPUT_LOG_MAX = 4 * 1024 * 1024
+
+
+def append_input(route: str, entry: dict, directory: Path | None = None) -> bool:
+    """#4568 (apiary-dashboard#612 item 23): one forwarded analyst input of the
+    route's live session, appended to `<route>.input.jsonl` in the control
+    directory; the runner moves this run's lines into its result when the run
+    ends. Keys carry no key value (a count only), so typed text never lands on
+    disk. Bounded: nothing is added past INPUT_LOG_MAX bytes."""
+    path = control_path(route, "input.jsonl", directory)
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            if path.stat().st_size >= INPUT_LOG_MAX:
+                return False
+        except FileNotFoundError:
+            pass
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as handle:
+            handle.write(json.dumps(entry, sort_keys=True) + "\n")
+        return True
+    except OSError:
+        return False
+
+
+def take_inputs(route: str, run_id: str, out: Path, directory: Path | None = None) -> int:
+    """Moves the run's input lines out of the route's log into `out` (one JSON
+    object per line); lines of other runs stay. Returns how many were moved."""
+    path = control_path(route, "input.jsonl", directory)
+    try:
+        data = path.read_bytes()[: INPUT_LOG_MAX + 65536].decode("utf-8", "replace")
+    except (FileNotFoundError, OSError):
+        return 0
+    mine, rest = [], []
+    for line in data.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("run_id") == run_id:
+            mine.append(line)
+        elif isinstance(entry, dict):
+            rest.append(line)
+    if out.is_symlink():
+        return 0
+    if mine:
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as handle:
+            handle.write("\n".join(mine) + "\n")
+    if rest:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+        with os.fdopen(fd, "w") as handle:
+            handle.write("\n".join(rest) + "\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    else:
+        path.unlink(missing_ok=True)
+    return len(mine)
 
 
 def touch_input(route: str, directory: Path | None = None) -> None:
@@ -374,7 +434,7 @@ def main(argv=None) -> int:
     """CLI for the shell runner (run-linux-sample.sh):
     live_common.py publish --route R --run-id ID --job J --domain D --interactive 0|1 --ends-by EPOCH
                            [--feeds-json JSON] [--control-json JSON]
-    live_common.py clear --route R [--run-id ID]"""
+    live_common.py clear --route R [--run-id ID] [--inputs-to FILE]"""
     import argparse
 
     parser = argparse.ArgumentParser()
@@ -391,6 +451,8 @@ def main(argv=None) -> int:
     clr = sub.add_parser("clear")
     clr.add_argument("--route", required=True, choices=ROUTES)
     clr.add_argument("--run-id", default="")
+    # #4568: the run's analyst inputs (append_input) moved into its result.
+    clr.add_argument("--inputs-to", default="")
     args = parser.parse_args(argv)
     if args.cmd == "publish":
         publish_active(
@@ -405,6 +467,8 @@ def main(argv=None) -> int:
         )
     else:
         clear_active(args.route, args.run_id)
+        if args.inputs_to and RUN_ID.match(args.run_id or ""):
+            take_inputs(args.route, args.run_id, Path(args.inputs_to))
     return 0
 
 

@@ -142,6 +142,13 @@ type hitInfo struct {
 }
 
 func snapshotHit(r *http.Request) hitInfo {
+	// #4615: behind Cloudflare and Traefik, CF-Connecting-IP is the client,
+	// one value with no chain to index into (honeypot-http's convention,
+	// #1908). The leftmost X-Forwarded-For hop is only the fallback: a client
+	// can pre-seed it, while Cloudflare overwrites CF-Connecting-IP.
+	if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
+		return hitInfo{srcIP: cf, userAgent: r.Header.Get("User-Agent"), referer: r.Header.Get("Referer")}
+	}
 	srcIP := r.Header.Get("X-Forwarded-For")
 	if srcIP == "" {
 		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {

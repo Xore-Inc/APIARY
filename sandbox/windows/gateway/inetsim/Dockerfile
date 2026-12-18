@@ -19,8 +19,9 @@ FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54af
 # the same handling as the other trixie-slim images in this repository (#3964).
 # libnet-dns-perl is pinned to the exact trixie build the DNS patch below was
 # tested against (1.57-0+deb13u1). A newer build could rename the private
-# _TCP_server/_UDP_server methods the patch calls; the assertion below catches
-# that at build time, and the pin keeps an apt upgrade from changing it silently.
+# _TCP_server/_UDP_server methods the patch calls, or the _spawn it replaces;
+# the assertion below catches that at build time, and the pin keeps an apt
+# upgrade from changing it silently.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -33,10 +34,11 @@ RUN apt-get update \
 # does not recognise, so a package update that changes DNS.pm fails the build instead
 # of silently shipping a DNS service that does not run.
 COPY inetsim-dns-trixie.patch /tmp/inetsim-dns-trixie.patch
-# Build-time assertion: the patch calls these three private Net::DNS::Nameserver
-# subs (the listeners and the SIGCHLD reaper that keeps each answered query from
-# leaving a zombie), so fail the build if the installed library no longer has them.
-RUN perl -MNet::DNS::Nameserver -e 'for my $m (qw(_TCP_server _UDP_server _reaper)) { Net::DNS::Nameserver->can($m) or die "Net::DNS::Nameserver has no $m: inetsim-dns-trixie.patch is stale, revise it before rebuilding\n" } print "Net::DNS::Nameserver: _TCP_server, _UDP_server and _reaper present\n"' \
+# Build-time assertion: the patch calls the two private Net::DNS::Nameserver
+# listeners and replaces its per-query _spawn (with one that reaps and bounds its
+# children, #4363/#4646; a renamed _spawn would leave the replacement unused), so
+# fail the build if the installed library no longer has them.
+RUN perl -MNet::DNS::Nameserver -e 'for my $m (qw(_TCP_server _UDP_server _spawn)) { Net::DNS::Nameserver->can($m) or die "Net::DNS::Nameserver has no $m: inetsim-dns-trixie.patch is stale, revise it before rebuilding\n" } print "Net::DNS::Nameserver: _TCP_server, _UDP_server and _spawn present\n"' \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends patch \
     && patch -p1 -d / --forward --batch -i /tmp/inetsim-dns-trixie.patch \

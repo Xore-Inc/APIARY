@@ -23,6 +23,15 @@ if [[ -n $options_file ]]; then
   }
   run_options=$(jq -c . "$options_file")
 fi
+# APIARY#4582: every run with options is its own job, <sha>-<run tag>.json, so
+# runs of one sample queued together each execute; before, a second run found
+# <sha>.json already queued and was dropped as "already queued". The tag is the
+# workbench run id the request carries, else one made for this request.
+job_tag=
+if [[ -n $run_options ]]; then
+  job_tag=$(jq -r '.run_id // "" | strings' <<<"$run_options")
+  [[ $job_tag =~ ^[A-Za-z0-9_]{1,80}$ ]] || job_tag="cli_$(date -u +%Y%m%dT%H%M%S)_$$"
+fi
 
 root_dir=/var/lib/honeypot-sandbox
 queue="$root_dir/inbox/queued"
@@ -54,7 +63,7 @@ upload_root=${APIARY_UPLOAD_DIR:-/var/lib/apiary-uploads/samples}
   labels+=(uploaded)
 }
 
-if [[ -e $queue/$hash.json ]]; then
+if [[ -z $job_tag && -e $queue/$hash.json ]]; then
   echo "Capture already queued: $hash"
   exit 0
 fi
@@ -117,15 +126,24 @@ fi
 }
 
 sha256=$(sha256sum "$candidate" | awk '{print $1}')
-if [[ $sha256 != "$hash" ]] &&
+if [[ -z $job_tag && $sha256 != "$hash" ]] &&
   { [[ -e $root_dir/inbox/completed/$sha256.json ]] || [[ -e $queue/$sha256.json ]]; }; then
   echo "Capture already queued or analyzed: $sha256"
   exit 0
 fi
+job=$sha256
+if [[ -n $job_tag ]]; then
+  job=$sha256-$job_tag
+  # The same run handed over twice (a retried request) is still one job.
+  if [[ -e $queue/$job.json || -e $root_dir/inbox/running/$job.json ]]; then
+    echo "Run already queued: $job"
+    exit 0
+  fi
+fi
 [[ -z $previous_request ]] || rm -f "$previous_request"
 install -m 0400 -o root -g root "$candidate" "$samples/$sha256.new"
 mv -f "$samples/$sha256.new" "$samples/$sha256"
-request="$queue/$sha256.json"
+request="$queue/$job.json"
 jq -n --arg sha256 "$sha256" --arg requested_at "$(date -u +%FT%TZ)" \
   --arg source "$source_name" --arg capture_name "$(basename "$candidate")" \
   --argjson run_options "${run_options:-null}" \
@@ -134,4 +152,4 @@ jq -n --arg sha256 "$sha256" --arg requested_at "$(date -u +%FT%TZ)" \
 mv -f "$request.new" "$request"
 /usr/local/libexec/honeypot-sandbox/status-export.py --worker-state idle 2>/dev/null || true
 systemctl start --no-block honeypot-sandbox-worker.service
-echo "Queued isolated Linux analysis: $sha256"
+echo "Queued isolated Linux analysis: $job"

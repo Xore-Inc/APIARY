@@ -60,6 +60,38 @@ fn csv_row(fields: &[String]) -> String {
         .join(",")
 }
 
+/// `behavior.max_export_rows`'s default when the operator never set it
+/// (config.rs validates 100..=100000 on write).
+const DEFAULT_EXPORT_ROWS: u64 = 5_000;
+
+/// How many rows a CSV export carries: the operator's `behavior.max_export_rows`
+/// (the dashboard configuration), never above `EXPORT_MAX_ROWS`.
+///
+/// dash#630: the dashboard used to read the configuration itself and cut the
+/// body, with a second request that carried no caller and was refused under
+/// strict identity, so every export failed. The cap is the backend's now. A
+/// configuration that cannot be read falls back to the documented default
+/// rather than failing the export.
+async fn export_cap(state: &AppState) -> usize {
+    let configured = match crate::config::load_config(state).await {
+        Ok(doc) => doc.and_then(|doc| configured_export_rows(&doc)),
+        Err(error) => {
+            tracing::warn!(%error, "export: dashboard configuration unreadable, using the default row cap");
+            None
+        }
+    };
+    configured.unwrap_or(DEFAULT_EXPORT_ROWS).clamp(1, EXPORT_MAX_ROWS) as usize
+}
+
+fn configured_export_rows(doc: &Value) -> Option<u64> {
+    doc["payload"]["behavior"]["max_export_rows"].as_u64().filter(|rows| *rows > 0)
+}
+
+/// The first `cap` rows.
+fn capped(rows: &[Vec<String>], cap: usize) -> &[Vec<String>] {
+    &rows[..rows.len().min(cap)]
+}
+
 fn csv_body(header_row: &[&str], rows: &[Vec<String>]) -> String {
     let header: Vec<String> = header_row.iter().map(|value| value.to_string()).collect();
     let mut body = csv_row(&header);
@@ -79,6 +111,38 @@ fn csv_response(filename: &'static str, body: String) -> impl IntoResponse {
         ],
         body,
     )
+}
+
+// A lower bound above the cap proves omission. Equality only proves
+// completeness when the search itself finished and the total is exact.
+fn export_state(result: &Value, rows: usize, cap: usize) -> &'static str {
+    if result["timed_out"] != false || result["_shards"]["failed"] != 0
+        || result["terminated_early"] == true || !result["hits"]["hits"].is_array()
+    {
+        return "unknown";
+    }
+    let total = &result["hits"]["total"];
+    match (total["relation"].as_str(), total["value"].as_u64()) {
+        (Some("eq"), Some(n)) if n == rows as u64 => "complete",
+        (Some("eq" | "gte"), Some(n)) if rows == cap && n > cap as u64 => "limited",
+        _ => "unknown",
+    }
+}
+
+fn event_response(result: &Value, rows: &[Vec<String>], cap: usize) -> axum::response::Response {
+    let exported = capped(rows, cap);
+    let status = export_state(result, exported.len(), cap);
+    export_response("honeypot-events.csv", csv_body(EVENTS_CSV_COLUMNS, exported), exported.len(), cap, status)
+}
+
+fn export_response(filename: &'static str, body: String, rows: usize, cap: usize, status: &'static str) -> axum::response::Response {
+    let mut response = csv_response(filename, body).into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("private, no-store"));
+    headers.insert("x-export-state", header::HeaderValue::from_static(status));
+    headers.insert("x-export-rows", rows.into());
+    headers.insert("x-export-limit", cap.into());
+    response
 }
 
 fn bad_gateway(error: anyhow::Error) -> (StatusCode, String) {
@@ -143,9 +207,11 @@ pub async fn events_csv(
     Query(q): Query<EventsQuery>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
     crate::events::check_time_window(&q).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+    let cap = export_cap(&state).await;
     let filters = build_filters(&q);
     let body = json!({
-        "size": EXPORT_MAX_ROWS,
+        "size": cap,
+        "track_total_hits": cap + 1,
         "sort": [{"@timestamp": {"order": "desc"}}],
         "query": {"bool": {"filter": filters, "must_not": suricata_noise_exclusion()}}
     });
@@ -156,7 +222,7 @@ pub async fn events_csv(
         .flatten()
         .map(|hit| events_csv_row(&row_from_source(&hit["_source"])))
         .collect();
-    Ok(csv_response("honeypot-events.csv", csv_body(EVENTS_CSV_COLUMNS, &rows)))
+    Ok(event_response(&result, &rows, cap))
 }
 
 /// The `honeypot-events.csv` header.
@@ -270,9 +336,10 @@ pub async fn commands_csv(
     Query(mut q): Query<EventsQuery>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
     q.kind = Some("command".to_string());
+    let cap = export_cap(&state).await;
     let filters = build_filters(&q);
     let body = json!({
-        "size": EXPORT_MAX_ROWS,
+        "size": cap,
         "sort": [{"@timestamp": {"order": "desc"}}],
         "query": {"bool": {"filter": filters, "must_not": suricata_noise_exclusion()}}
     });
@@ -292,37 +359,43 @@ pub async fn commands_csv(
             vec![row.time, row.sensor, row.src_ip, command, row.session]
         })
         .collect();
-    Ok(csv_response("honeypot-commands.csv", csv_body(&["time", "sensor", "source_ip", "command", "session"], &rows)))
+    Ok(csv_response("honeypot-commands.csv", csv_body(&["time", "sensor", "source_ip", "command", "session"], capped(&rows, cap))))
 }
 
 #[utoipa::path(
     get,
     path = "/api/v1/export/ips.csv",
-    summary = "Every source address in the window as CSV.",
+    summary = "Filtered attack sources, busiest first. The configured max_export_rows defaults to 5000 and is bounded to 1–10000.",
     params(
-        ("offset" = inline(Option<contract::NonNegativeInt>), Query, description = "Result window start."),
-        ("size" = inline(Option<contract::PositiveInt>), Query, description = "Page size."),
+        ("offset" = inline(Option<contract::NonNegativeInt>), Query, description = "Legacy parameter, ignored. Exports start at the first match."),
+        ("size" = inline(Option<contract::PositiveInt>), Query, description = "Legacy parameter, ignored. The configured export limit applies."),
+        ("q" = inline(Option<String>), Query, description = "Same as /sources/page: address or provider fragment, or exact country code."),
     ),
     responses(
-        (status = 200, description = "CSV of source addresses.", body = inline(serde_json::Value), content_type = "text/csv"),
+        (status = 200, description = "CSV of source addresses. X-Export-Limit gives the effective cap, X-Export-Rows the row count and X-Export-State is complete or limited.", body = inline(serde_json::Value), content_type = "text/csv"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
-/// GET /api/v1/export/ips.csv — same aggregation aggregates::sources
-/// backs /ips with, just a higher cap (that endpoint's own 1000-row cap,
-/// already well above the page's 25-row pagination).
-pub async fn ips_csv(State(state): State<AppState>) -> Result<impl IntoResponse, (StatusCode, String)> {
-    let page = crate::aggregates::sources(
-        State(state),
-        Query(crate::aggregates::PageQuery { offset: 0, size: 1000, ips: None }),
-    )
-    .await?
-    .0;
-    let rows: Vec<Vec<String>> = page
-        .rows
-        .iter()
+pub async fn ips_csv(
+    State(state): State<AppState>,
+    Query(query): Query<SourceExport>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let (listed, _) = crate::sources_list::sources(&state).await?;
+    let cap = export_cap(&state).await;
+    Ok(source_response(&listed, query.q.as_deref(), cap))
+}
+
+#[derive(serde::Deserialize)]
+pub struct SourceExport {
+    q: Option<String>,
+}
+
+pub(crate) fn source_response(listed: &crate::aggregates::SourcesPage, q: Option<&str>, cap: usize) -> axum::response::Response {
+    let (_, matched) = crate::sources_list::filtered(listed, q);
+    let status = if matched.len() > cap { "limited" } else { "complete" };
+    let rows: Vec<Vec<String>> = matched.iter().take(cap)
         .map(|row| {
             vec![
                 row.ip.clone(),
@@ -336,10 +409,10 @@ pub async fn ips_csv(State(state): State<AppState>) -> Result<impl IntoResponse,
             ]
         })
         .collect();
-    Ok(csv_response(
-        "honeypot-attack-sources.csv",
-        csv_body(&["ip", "country", "events", "logins", "sessions", "sensors", "first", "last"], &rows),
-    ))
+    let body = csv_body(
+        &["ip", "country", "events", "logins", "sessions", "sensors", "first", "last"], &rows,
+    );
+    export_response("honeypot-attack-sources.csv", body, rows.len(), cap, status)
 }
 
 #[utoipa::path(
@@ -359,9 +432,10 @@ pub async fn ips_csv(State(state): State<AppState>) -> Result<impl IntoResponse,
 )]
 /// GET /api/v1/export/campaigns.csv
 pub async fn campaigns_csv(State(state): State<AppState>) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let cap = export_cap(&state).await;
     let result = state
         .es
-        .search_index(&["campaigns-v1"], json!({"size": EXPORT_MAX_ROWS, "sort": [{"score": {"order": "desc"}}]}))
+        .search_index(&["campaigns-v1"], json!({"size": cap, "sort": [{"score": {"order": "desc"}}]}))
         .await
         .map_err(bad_gateway)?;
     let rows: Vec<Vec<String>> = result["hits"]["hits"]
@@ -407,7 +481,7 @@ pub async fn campaigns_csv(State(state): State<AppState>) -> Result<impl IntoRes
                 "first",
                 "last",
             ],
-            &rows,
+            capped(&rows, cap),
         ),
     ))
 }
@@ -440,6 +514,7 @@ pub async fn clusters_csv(
     Query(query): Query<ClustersExportQuery>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
     let kind_filter = query.kind;
+    let cap = export_cap(&state).await;
     let result = state
         .es
         .search_index(&["attacker-clusters-v1"], json!({"size": EXPORT_MAX_ROWS, "sort": [{"events": {"order": "desc"}}]}))
@@ -455,7 +530,7 @@ pub async fn clusters_csv(
             vec![text(&src["kind"]), text(&src["value"]), number(&src["sources"]), number(&src["events"]), joined(&src["sensors"])]
         })
         .collect();
-    Ok(csv_response("honeypot-clusters.csv", csv_body(&["kind", "value", "sources", "events", "sensors"], &rows)))
+    Ok(csv_response("honeypot-clusters.csv", csv_body(&["kind", "value", "sources", "events", "sensors"], capped(&rows, cap))))
 }
 
 #[utoipa::path(
@@ -542,6 +617,48 @@ fn scrub_history_hits(result: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_export_coverage_uses_total_relation_and_current_cap() {
+        let response = |total, relation: &str| json!({
+            "timed_out":false, "_shards":{"failed":0},
+            "hits":{"total":{"value":total,"relation":relation},"hits":[]}
+        });
+        for (total, count, relation, expected) in [
+            (1,1,"eq","complete"), (2,2,"eq","complete"), (3,2,"eq","limited"),
+            (3,2,"gte","limited"), (2,2,"gte","unknown"), (3,1,"eq","unknown")
+        ] {
+            assert_eq!(export_state(&response(total,relation), count,2), expected);
+        }
+        let mut partial = response(2,"eq");
+        partial["timed_out"] = json!(true);
+        assert_eq!(export_state(&partial,2,2),"unknown");
+        partial["timed_out"] = json!(false);
+        partial["_shards"]["failed"] = json!(1);
+        assert_eq!(export_state(&partial,2,2),"unknown");
+        let row = events_csv_row(&row_from_source(&stored_login()));
+        let rows = vec![row.clone(), row];
+        for (limit,state) in [(1,"limited"),(2,"complete")] {
+            let file = event_response(&response(2,"eq"),&rows,limit);
+            assert_eq!(file.headers()["x-export-state"],state);
+            assert_eq!(file.headers()["x-export-rows"],limit.to_string());
+            assert_eq!(file.headers()["x-export-limit"],limit.to_string());
+            assert_eq!(file.headers()[header::CACHE_CONTROL],"private, no-store");
+        }
+    }
+
+    #[test]
+    fn the_export_cap_is_the_configured_rows_within_the_ceiling() {
+        // dash#630: the backend applies the operator's cap itself.
+        assert_eq!(configured_export_rows(&json!({"payload": {"behavior": {"max_export_rows": 250}}})), Some(250));
+        assert_eq!(configured_export_rows(&json!({"payload": {"behavior": {}}})), None);
+        assert_eq!(configured_export_rows(&json!({"payload": {"behavior": {"max_export_rows": 0}}})), None);
+        assert_eq!(configured_export_rows(&json!({"revision": 0, "payload": {}})), None);
+        let rows: Vec<Vec<String>> = (0..5).map(|n| vec![n.to_string()]).collect();
+        assert_eq!(capped(&rows, 2).len(), 2);
+        assert_eq!(capped(&rows, 50).len(), 5);
+        assert_eq!(csv_body(&["n"], capped(&rows, 2)), "n\r\n0\r\n1\r\n");
+    }
     use crate::events::row_from_source;
     use serde_json::json;
 

@@ -28,6 +28,7 @@ use crate::{audit, config_history, es, obs, trust, AppState};
 
 #[derive(Default)]
 struct Seen {
+    preference_reads: usize,
     searches: Vec<String>,
     writes: Vec<String>,
 }
@@ -45,6 +46,17 @@ async fn answer(
     body: Bytes,
 ) -> axum::response::Response {
     let path = uri.path().to_string();
+    if path == "/dashboard-users-v1/_doc/users" {
+        stub.seen.lock().unwrap().preference_reads += 1;
+        return axum::Json(json!({"_source":{"payload":{"users":[
+            {"subject":"alice","preferences":{"timezone":"Europe/Berlin"}}
+        ]}}})).into_response();
+    }
+    if path == "/geo-rollup-v1/_doc/current" && method == Method::GET {
+        if let Some(doc) = stub.docs.get("geo") {
+            return axum::Json(json!({"_source": doc})).into_response();
+        }
+    }
     if let Some(id) = path.strip_prefix(&format!("/{}/_doc/", page_rollup::INDEX)) {
         if method == Method::GET {
             return match stub.docs.get(id) {
@@ -60,8 +72,17 @@ async fn answer(
             .into_response();
     }
     if path.ends_with("/_search") {
-        let _ = body;
         stub.seen.lock().unwrap().searches.push(path);
+        if let Some(next) = stub.docs.get("source_tail") {
+            let query: Value = serde_json::from_slice(&body).unwrap();
+            let ips = &query["aggs"]["ips"];
+            assert_eq!(ips["composite"]["size"], 1000);
+            assert_eq!(ips["aggs"]["org"]["terms"]["field"], "source.as.organization_name");
+            if let Some(after) = ips["composite"].get("after") {
+                assert_eq!(after["ip"], "192.0.5.231");
+                return axum::Json(next.clone()).into_response();
+            }
+        }
         return axum::Json(stub.answer.clone()).into_response();
     }
     (
@@ -141,7 +162,7 @@ async fn a_recent_snapshot_answers_without_a_search_and_parses_like_live() {
     )
     .await;
     assert_eq!(
-        tcp_stack(state).await,
+        tcp_stack(state.clone()).await,
         json!([{"name": "t_snapshot", "value": 7}])
     );
     assert!(
@@ -149,6 +170,9 @@ async fn a_recent_snapshot_answers_without_a_search_and_parses_like_live() {
         "served from the snapshot: {:?}",
         searches(&stub)
     );
+
+    let metrics = state.observability.metrics.render();
+    assert!(metrics.contains(r#"apiary_backend_page_live_fallbacks_total{page="tcp-stack-clusters"} 0"#));
 
     // The same answer read live gives the same payload.
     let (state, stub) = state_with(HashMap::new(), snapshot).await;
@@ -176,11 +200,16 @@ async fn a_stale_foreign_or_missing_snapshot_falls_back_to_the_live_search() {
     ] {
         let (state, stub) = state_with(docs, stacks("t_live", 3)).await;
         assert_eq!(
-            tcp_stack(state).await,
+            tcp_stack(state.clone()).await,
             json!([{"name": "t_live", "value": 3}]),
             "{case}"
         );
         assert_eq!(searches(&stub).len(), 1, "{case}: one live search");
+        let metrics = state.observability.metrics.render();
+        let expired = u8::from(case == "stale");
+        assert!(metrics.contains(&format!(r#"apiary_backend_page_live_fallbacks_total{{page="{id}"}} 1"#)));
+        assert!(metrics.contains(&format!(r#"apiary_backend_page_expired_reads_total{{page="{id}"}} {expired}"#)));
+        assert_eq!(metrics.contains("apiary_backend_page_last_read_age_ms{"), case != "missing");
     }
 }
 
@@ -311,12 +340,49 @@ async fn the_sankey_snapshot_answers_before_the_rollup() {
 }
 
 #[tokio::test]
+async fn page_refresh_precedes_bucket_work_and_coverage_consumes_the_budget() {
+    use crate::rollups;
+    use std::time::Duration as Span;
+
+    let (state, stub) = state_with(HashMap::new(), es_answer(json!({}))).await;
+    page_rollup::write_cycle(&state).await;
+    let pages = searches(&stub);
+    stub.seen.lock().unwrap().searches.clear();
+    rollups::run_cycle(&state, Span::ZERO).await;
+    let cycle = searches(&stub);
+    assert!(cycle.starts_with(&pages));
+    assert!(cycle.len() > pages.len());
+    assert!(!cycle.iter().any(|path| path.contains(rollups::OVERVIEW_INDEX)));
+
+    // The scan reports a completely empty index. With one nanosecond
+    // left the HTTP round trip alone exhausts the budget.
+    stub.seen.lock().unwrap().searches.clear();
+    let count = rollups::backfill(&state, Utc::now(), &[], Span::from_nanos(1)).await;
+    assert_eq!(count, 0);
+    assert_eq!(searches(&stub).len(), 1);
+    assert!(searches(&stub)[0].contains(rollups::OVERVIEW_INDEX));
+}
+
+#[tokio::test]
 async fn the_worker_stores_complete_answers_and_skips_partial_ones() {
-    let (state, stub) = state_with(HashMap::new(), es_answer(json!({"x": {"value": 1}}))).await;
+    let mut result = es_answer(json!({"ips": {"buckets": []}, "source_events": {
+        "doc_count": 0,
+        "countries": {"buckets": [], "sum_other_doc_count": 0, "doc_count_error_upper_bound": 0}
+    }}));
+    let (state, stub) = state_with(HashMap::new(), result.clone()).await;
     page_rollup::write_cycle(&state).await;
     let pages = stub.seen.lock().unwrap().writes.len();
     assert_eq!(pages, searches(&stub).len(), "one write per page searched");
     assert!(pages >= 17);
+
+    result["aggregations"]["source_events"]["countries"]["sum_other_doc_count"] = json!(1);
+    let (state, stub) = state_with(HashMap::new(), result).await;
+    page_rollup::write_cycle(&state).await;
+    {
+        let seen = stub.seen.lock().unwrap();
+        assert_eq!(seen.writes.len(), pages - 1);
+        assert!(!seen.writes.iter().any(|id| id == page_rollup::SOURCES));
+    }
 
     let mut partial = es_answer(json!({"x": {"value": 1}}));
     partial["_shards"]["failed"] = json!(1);
@@ -352,4 +418,149 @@ async fn kpis_without_rollup_coverage_read_the_fallback_snapshot() {
         ),
         (Some(42), Some(30), Some(12))
     );
+}
+
+#[tokio::test]
+async fn source_page_reuses_the_snapshot_even_when_the_map_is_empty() {
+    let source = es_answer(json!({"ips": {"buckets": []}, "source_events": {
+        "doc_count": 3,
+        "countries": {
+            "buckets": [{"key":"DE","doc_count":2},{"key":"-","doc_count":1}],
+            "sum_other_doc_count": 0, "doc_count_error_upper_bound": 0
+        }
+    }}));
+    let (id, doc) = fresh(page_rollup::SOURCES, &source);
+    let generated = doc["generated_at"].clone();
+    let (state, _) = state_with(HashMap::from([(id, doc)]), es_answer(json!({
+        "points": {"doc_count": 0, "by_place": {"buckets": []}}
+    }))).await;
+    let page = crate::sources_list::page(State(state), None, axum::extract::Query(Default::default())).await.unwrap().0;
+    assert_eq!(page["country_coverage"]["as_of"], generated);
+    assert_eq!(page["country_coverage"]["unknown_events"], 1);
+    assert_eq!(page["map_window_hours"], 48);
+    assert_eq!(page["map_points"], json!([]));
+    assert_eq!(page["stats"]["countries"], 1);
+    assert_eq!(page["by_country"][0]["events"], 2);
+}
+
+#[tokio::test]
+async fn a_quiet_geo_snapshot_skips_the_live_search_and_partial_live_results_fail() {
+    let end = Utc::now() - Duration::seconds(60);
+    let doc = json!({
+        "generation": end.timestamp_micros(), "window_start": end - Duration::hours(24),
+        "window_end": end, "completed_at": end, "source_status": "complete",
+        "row_count": 0, "rows": []
+    });
+    let mut partial = es_answer(json!({"points": {"doc_count": 0, "by_place": {"buckets": []}}}));
+    partial["_shards"]["failed"] = json!(1);
+    let map = |state| crate::dashboard::dashboard(State(state), Query(crate::dashboard::DashboardQuery { parts: Some("map_points".into()) }));
+    let (state, stub) = state_with(HashMap::from([("geo".into(), doc)]), partial.clone()).await;
+    let page = map(state.clone()).await.unwrap().0;
+    assert!(page.map_points.is_empty());
+    assert!(page.map_snapshot_age_seconds.unwrap() >= 60);
+    assert!(searches(&stub).is_empty());
+    assert!(crate::rollups::geo::refresh(&state).await.is_err());
+    assert!(state.observability.metrics.render().contains("apiary_backend_geo_rejected_publications_total 1"));
+    assert!(map(state).await.unwrap().0.map_points.is_empty());
+
+    let (state, _) = state_with(HashMap::new(), partial).await;
+    assert!(matches!(map(state.clone()).await, Err((StatusCode::BAD_GATEWAY, _))));
+    assert!(state.observability.metrics.render().contains("apiary_backend_geo_live_fallbacks_total 1"));
+}
+
+#[tokio::test]
+async fn source_export_matches_all_filtered_pages_including_the_second_batch() {
+    use crate::{exports, sources_list};
+    let first: Vec<_> = (0..1000).map(|i| json!({
+        "key": {"ip": format!("192.0.{}.{}", 2 + i / 256, i % 256)}, "doc_count": 2,
+        "country": {"buckets": [{"key":"FR"}]},
+    })).collect();
+    let tail: Vec<_> = (1..=3).map(|i| json!({
+        "key": {"ip": format!("203.0.113.{i}")}, "doc_count": 1,
+        "country": {"buckets": [{"key":"DE"}]}, "org": {"buckets": [{"key":"Rare + Co"}]},
+    })).collect();
+    let first = es_answer(json!({"ips": {"buckets": first, "after_key": {"ip":"192.0.5.231"}}}));
+    let tail = es_answer(json!({"ips": {"buckets": tail}}));
+    let (state, stub) = state_with(HashMap::from([("source_tail".into(), tail)]), first).await;
+    let snapshot = sources_list::population(&state, Utc::now()).await.unwrap();
+    assert_eq!(searches(&stub).len(), 2);
+    let docs = HashMap::from([fresh(page_rollup::SOURCES, &snapshot)]);
+    let (state, _) = state_with(docs, es_answer(json!({"points": {"doc_count": 0, "by_place": {"buckets": []}}}))).await;
+    for (q, expected, cap) in [
+        (None, 1003, 5000), (Some("203.0.113."), 3, 3), (Some("  rArE + co "), 3, 2),
+        (Some("de"), 3, 5000), (Some("d"), 0, 5000), (Some("  "), 1003, 2),
+    ] {
+        let mut addresses = Vec::new();
+        for page in 1..=6 {
+            let query = sources_list::PageQuery {
+                q: q.map(str::to_owned), page: Some(page), size: Some(if expected > 3 { 200 } else { 2 }), tz: None,
+            };
+            let answer = sources_list::page(State(state.clone()), None, Query(query)).await.unwrap().0;
+            addresses.extend(answer["rows"].as_array().unwrap().iter().map(|r| r["ip"].as_str().unwrap().to_string()));
+            if answer["pages"] == page { break; }
+        }
+        assert_eq!(addresses.len(), expected, "{q:?}");
+        let (listed, _) = sources_list::sources(&state).await.unwrap();
+        let response = exports::source_response(&listed, q, cap);
+        assert_eq!(response.headers()["x-export-state"], if expected > cap { "limited" } else { "complete" });
+        assert_eq!(response.headers()["x-export-limit"], cap.to_string());
+        assert_eq!(response.headers()["x-export-rows"], expected.min(cap).to_string());
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let mut lines = std::str::from_utf8(&bytes).unwrap().lines();
+        assert_eq!(lines.next(), Some("ip,country,events,logins,sessions,sensors,first,last"));
+        assert!(lines.map(|line| line.split(',').next().unwrap()).eq(addresses.iter().take(cap)));
+    }
+}
+
+#[tokio::test]
+async fn only_overview_regions_formatting_timestamps_read_preferences() {
+    use crate::overview_page::{page, PageQuery};
+    let (state, stub) = state_with(HashMap::new(), es_answer(json!({}))).await;
+    let actor = trust::VerifiedActor {
+        subject: "alice".into(),
+        username: "alice".into(),
+        role: trust::Role::Viewer,
+    };
+    let load = |part: &str, custom: bool| {
+        let q = PageQuery {
+            part: part.into(),
+            tz: Some("Asia/Tokyo".into()),
+            from: custom.then(|| "2026-01-01T00:00:00Z".into()),
+            to: custom.then(|| "2026-01-02T00:00:00Z".into()),
+            ..Default::default()
+        };
+        page(State(state.clone()), Some(axum::Extension(actor.clone())), Query(q))
+    };
+    let reads = || stub.seen.lock().unwrap().preference_reads;
+    for part in ["activity", "origins", "vectors"] {
+        let _ = load(part, false).await.unwrap();
+        assert_eq!(reads(), 0, "{part}");
+    }
+    assert!(matches!(load("unknown", false).await, Err((StatusCode::BAD_REQUEST, _))));
+    assert_eq!(reads(), 0);
+    let head = load("head", false).await.unwrap().0;
+    assert_eq!(reads(), 1);
+    assert!(matches!(head["zone"].as_str(), Some("CET" | "CEST")));
+    let vectors = load("vectors", true).await.unwrap().0;
+    assert_eq!(reads(), 2);
+    assert!(vectors["empty_text"].as_str().unwrap().contains("01:00:00"));
+}
+
+#[tokio::test]
+async fn sensor_summary_skips_the_history_search_but_legacy_pages_keep_it() {
+    use crate::page_compose::sensor_page;
+    use axum::Json;
+    let (state, stub) = state_with(HashMap::new(), es_answer(json!({}))).await;
+    let load = |params| sensor_page(State(state.clone()), Path("mailoney".into()), Query(params));
+    let (_, Json(summary)) = load(HashMap::from([("view".into(), "summary".into())])).await.unwrap();
+    assert!(summary.get("events").is_none());
+    assert_eq!(summary["overview"]["events"], 42);
+    let count = || searches(&stub).iter().filter(|p| *p == "/honeypot-v2-*/_search").count();
+    let shared = count();
+    let (_, Json(mut legacy)) = load(HashMap::new()).await.unwrap();
+    assert_eq!(count(), shared * 2 + 1);
+    assert_eq!(legacy["events"]["total"], 42);
+    assert!(legacy["events"].get("pageable").is_none());
+    legacy.as_object_mut().unwrap().remove("events");
+    assert_eq!(summary, legacy);
 }

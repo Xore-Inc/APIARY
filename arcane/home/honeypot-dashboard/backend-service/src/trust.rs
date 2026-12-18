@@ -811,12 +811,33 @@ const ADMIN_READ_ROUTES: &[&str] = &[
     // Credentials and bait: HoneyFS implants with their bait passwords, and
     // the credential pairs reused across addresses.
     "/api/v1/credentials",
+    "/api/v1/credentials/page",
     "/api/v1/cred-reuse",
     // Raw EML, run artifacts (captures, reports) and configuration history.
     "/api/v1/mail/{session_id}",
     "/api/v1/artifacts/{kind}/{key}",
     "/api/v1/artifacts/{kind}/{key}/{filename}",
+    // A sandbox run's guest output, written files and downloads (#4182).
+    "/api/v1/workbench/runs/{id}/records/{analyzer_id}",
+    // A run's whole data as one zip, with the sample (APIARY#4560).
+    "/api/v1/run-reports/{kind}/{id}/zip",
+    // The sandbox run viewer: its shell and its Results menu (apiary-dashboard#612).
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/results",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}/detail",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}/events/{kind}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}/behaviours/{behaviour}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/network/{tab}/{row}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/network/{tab}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/files",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/debug",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/pages",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/behaviours",
     "/api/v1/config/history",
+    // The canarytoken benchmark's self-test fires (APIARY#4522).
+    "/api/v1/canarytokens/self-tests",
 ];
 
 /// Stores behind `/api/v1/store/{name}` (and `/{name}/{id}`) only an
@@ -859,7 +880,7 @@ pub fn secret_pivot_read(method: &Method, matched: Option<&str>, path: &str, que
     let secret = |kind: &str| SECRET_INDICATOR_KINDS.contains(&kind.trim().to_ascii_lowercase().as_str());
     let segment = |prefix: &str| percent_decode(path.strip_prefix(prefix).unwrap_or("").split('/').next().unwrap_or(""));
     match matched {
-        Some("/api/v1/ioc/{kind}/{value}") => secret(&segment("/api/v1/ioc/")),
+        Some("/api/v1/ioc/{kind}/{value}") | Some("/api/v1/ioc/{kind}/{value}/members") => secret(&segment("/api/v1/ioc/")),
         Some("/api/v1/entities/{id}/related") | Some("/api/v1/entities/{id}/timeline") => {
             let id = segment("/api/v1/entities/");
             let id = id.trim();
@@ -1442,6 +1463,9 @@ mod tests {
         assert!(secret_pivot_read(&get, ioc, "/api/v1/ioc/password/toor", ""));
         assert!(secret_pivot_read(&get, ioc, "/api/v1/ioc/%70assword/toor", ""), "percent-encoded kind");
         assert!(!secret_pivot_read(&get, ioc, "/api/v1/ioc/username/root", ""));
+        let members = Some("/api/v1/ioc/{kind}/{value}/members");
+        assert!(secret_pivot_read(&get, members, "/api/v1/ioc/password/toor/members", ""));
+        assert!(!secret_pivot_read(&get, members, "/api/v1/ioc/technique/T1110/members", ""));
         let related = Some("/api/v1/entities/{id}/related");
         assert!(secret_pivot_read(&get, related, "/api/v1/entities/ioc%3Acredential%3Aroot%3Atoor/related", ""));
         assert!(secret_pivot_read(&get, Some("/api/v1/entities/{id}/timeline"), "/api/v1/entities/cluster:password:toor/timeline", ""));

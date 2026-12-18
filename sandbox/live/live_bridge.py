@@ -216,8 +216,10 @@ class InputGate:
         route: str = "",
         run_id: str = "",
         control_dir: Path | None = None,
+        actor: str = "",
     ):
         self.interactive = interactive
+        self.actor = actor
         self.per_sec = per_sec
         self.window = (time.monotonic(), 0)
         self.forwarded = 0
@@ -228,6 +230,64 @@ class InputGate:
         self.route, self.run_id, self.control_dir = route, run_id, control_dir
         self._mode = (0.0, True)
         self._touched = 0.0
+        # #4568 (apiary-dashboard#612 item 23): the forwarded input, as the run's
+        # input log: clicks with their position, key presses counted per second
+        # (never which key), so the replay and "user-started" have the moments.
+        self._buttons = 0
+        self._keys = (0.0, 0)
+
+    def _log(self, entry: dict) -> None:
+        if self.route and self.run_id:
+            live_common.append_input(
+                self.route,
+                {
+                    "t": round(time.time(), 3),
+                    "run_id": self.run_id,
+                    "actor": self.actor[:128],
+                    **entry,
+                },
+                self.control_dir,
+            )
+
+    def record_key(self, down: bool) -> None:
+        if not down:
+            return
+        now = time.time()
+        start, count = self._keys
+        if count and now - start >= 1.0:
+            self._log(
+                {
+                    "kind": "keys",
+                    "count": count,
+                    "t": round(start, 3),
+                    "until": round(time.time(), 3),
+                }
+            )
+            start, count = now, 0
+        self._keys = (start if count else now, count + 1)
+
+    def record_pointer(self, mask: int, x: int, y: int) -> None:
+        pressed = mask & ~self._buttons
+        self._buttons = mask
+        if pressed & 0x07:
+            self.flush_keys()
+            button = "left" if pressed & 1 else "middle" if pressed & 2 else "right"
+            self._log({"kind": "click", "button": button, "x": x, "y": y})
+        elif pressed & 0x18:
+            self._log({"kind": "scroll", "x": x, "y": y})
+
+    def flush_keys(self) -> None:
+        start, count = self._keys
+        if count:
+            self._log(
+                {
+                    "kind": "keys",
+                    "count": count,
+                    "t": round(start, 3),
+                    "until": round(time.time(), 3),
+                }
+            )
+            self._keys = (0.0, 0)
 
     def analyst_drives(self) -> bool:
         if not self.route:
@@ -318,10 +378,14 @@ def client_to_guest(reader: Reader, guest: socket.socket, gate: InputGate) -> No
                 gate.dropped += 1
             elif gate.allow():
                 guest.sendall(bytes([kind]) + body)
+                gate.record_key(body[0] != 0)
         elif kind == MSG_POINTER_EVENT:
             body = reader.take(5)
             if gate.allow():
                 guest.sendall(bytes([kind]) + body)
+                gate.record_pointer(
+                    body[0], int.from_bytes(body[1:3], "big"), int.from_bytes(body[3:5], "big")
+                )
         elif kind == MSG_CLIENT_CUT_TEXT:
             head = reader.take(7)
             # Signed: a negative length is the Extended Clipboard form, |length| bytes.
@@ -342,6 +406,7 @@ def client_to_guest(reader: Reader, guest: socket.socket, gate: InputGate) -> No
                 gate.dropped += 1
             elif gate.allow():
                 guest.sendall(bytes([kind, sub]) + body)
+                gate.record_key(int.from_bytes(body[0:2], "big") != 0)
         else:
             raise Closed(f"unknown RFB client message type {kind}")
 
@@ -625,7 +690,9 @@ class Handler(socketserver.BaseRequestHandler):
             access_log(entry)
             return
 
-        gate = InputGate(interactive, route=payload["route"], run_id=payload["run"])
+        gate = InputGate(
+            interactive, route=payload["route"], run_id=payload["run"], actor=str(payload["actor"])
+        )
         down = [0]
         reason = ["client closed"]
         stop = threading.Event()
@@ -671,6 +738,7 @@ class Handler(socketserver.BaseRequestHandler):
         finally:
             guest.close()
             release(sid)
+            gate.flush_keys()
             entry.update(
                 result="ended",
                 reason=reason[0],

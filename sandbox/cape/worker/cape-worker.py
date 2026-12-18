@@ -740,7 +740,7 @@ def live_start(
             "--quiet",
             "--collect",
             f"--unit={unit}",
-            "--property=TimeoutStopSec=240",
+            "--property=TimeoutStopSec=420",  # the recording and the replay (#4429)
             "--property=SELinuxContext=system_u:system_r:unconfined_service_t:s0",
             f"--setenv=NETGW_LOGDIR={NETGW_RUNS}",
             f"--setenv=LIVE_JOB={job}",
@@ -764,11 +764,33 @@ def live_start(
     return unit
 
 
+def collect_replay(job: str) -> dict | None:
+    """#4429: the replay the live unit recorded when the task ended
+    (<job>.feed.jsonl and <job>.stream-<conn>.jsonl beside the recording): the
+    backend may read them, and their facts go into the result as `replay`."""
+    meta = RESULTS_DIR / f"{job}.replay.meta"
+    try:
+        if meta.is_symlink():
+            return None
+        facts = json.loads(meta.read_text()[:65536])
+    except (OSError, ValueError):
+        return None
+    finally:
+        meta.unlink(missing_ok=True)
+    if not isinstance(facts, dict):
+        return None
+    for path in [RESULTS_DIR / f"{job}.feed.jsonl", *RESULTS_DIR.glob(f"{job}.stream-*.jsonl")]:
+        if path.is_file() and not path.is_symlink():
+            path.chmod(0o600)
+            grant_backend(path, f"u:{BACKEND_UID}:r,mask::r")
+    return facts
+
+
 def live_stop(unit: str, sha: str) -> dict | None:
     """Stops the unit (the recording is finished on SIGTERM) and returns the
     recording's facts for the result, or None."""
     subprocess.run(
-        ["systemctl", "stop", unit], capture_output=True, text=True, timeout=300, check=False
+        ["systemctl", "stop", unit], capture_output=True, text=True, timeout=480, check=False
     )
     meta = RESULTS_DIR / f"{sha}.screen.meta"
     video = RESULTS_DIR / f"{sha}.screen.webm"
@@ -1120,6 +1142,7 @@ def analyse_one(
     gateway_up = False
     live_unit = ""
     recording = None
+    replay = None
     ids_eve = ""
     task_id = None
     reported = False
@@ -1142,11 +1165,13 @@ def analyse_one(
         if live_unit:
             recording = live_stop(live_unit, sha)
             live_unit = ""
+            replay = collect_replay(job)
         report = client.report(task_id)
         reported = True
     finally:
         if live_unit:
             recording = live_stop(live_unit, sha)
+            replay = collect_replay(job)
         if ids_eve and task_id is not None and not reported:
             # The analysis failed: stop the live pass all the same.
             ids_follow_finish(task_id, job)
@@ -1213,6 +1238,8 @@ def analyse_one(
         result["netgw"] = collect_netgw(sha, plan, run_dir, task_id)
         if recording:
             result["recording"] = recording
+        if replay:
+            result["replay"] = replay
     return result
 
 

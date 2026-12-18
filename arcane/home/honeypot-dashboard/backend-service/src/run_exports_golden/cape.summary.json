@@ -1,0 +1,52 @@
+{
+  "ended": "2026-12-13T01:08:56.000Z",
+  "generator": "apiary-backend run-exports 1",
+  "id": "9ff68e7b-7d5d-5232-8e21-1533b4e864be",
+  "ioc_counts": {
+    "domain": 2,
+    "file-path": 1,
+    "ipv4": 2,
+    "md5": 1,
+    "mutex": 1,
+    "registry-key": 1,
+    "sha1": 1,
+    "sha256": 2,
+    "url": 1
+  },
+  "platform": "windows",
+  "run": {
+    "engine": "CAPE sandbox",
+    "id": "ab6c0e2b8f4ad1e1c3b4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081920",
+    "kind": "cape"
+  },
+  "sample": {
+    "md5": "ab6c0e2b8f4ad1e1c3b4d5e6f708192a",
+    "name": "sample.exe",
+    "sha1": "ab6c0e2b8f4ad1e1c3b4d5e6f708192a3b4c5d6e",
+    "sha256": "ab6c0e2b8f4ad1e1c3b4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081920",
+    "type": "PE32+ executable (GUI) x86-64, for MS Windows"
+  },
+  "schema": "apiary.run-summary/1",
+  "signatures": [
+    {
+      "description": "Installs itself for autorun at Windows startup",
+      "name": "persistence_autorun",
+      "severity": 3
+    },
+    {
+      "description": "Performs HTTP requests",
+      "name": "network_http",
+      "severity": 2
+    }
+  ],
+  "started": "2026-12-13T01:07:43.000Z",
+  "techniques": [
+    "T1071",
+    "T1547.001"
+  ],
+  "verdict": {
+    "label": "Malicious activity",
+    "level": "malicious",
+    "score": "Score 7.0 / 10"
+  }
+}

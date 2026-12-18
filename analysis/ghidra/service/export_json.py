@@ -1,5 +1,6 @@
 #@category Export
 #@menupath Tools.Export JSON
+#@runtime Jython
 
 # Independent post-script for the replacement Ghidra headless service (#245).
 # Written from scratch against Ghidra's own public scripting API docs, not
@@ -16,8 +17,9 @@
 # between requests to answer that live, so it's precomputed here instead
 # (server.py's /tools/decompile_function and /tools/get_xrefs just look up
 # these files by address; no second analyzeHeadless invocation).
-# Jython (Ghidra's default script interpreter for a plain .py file, no
-# PyGhidra bridge configured) -- Python 2.7 syntax throughout.
+# Jython -- Python 2.7 syntax throughout. Since Ghidra 12 Jython is an optional
+# extension (the Dockerfile installs it) and a plain .py file goes to PyGhidra
+# by default, so the `#@runtime Jython` tag above selects Jython (#4574).
 
 import json
 import os

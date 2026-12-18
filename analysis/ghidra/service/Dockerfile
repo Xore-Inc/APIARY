@@ -14,15 +14,34 @@
 # own repository, not a third party) and checksum-verified, the same
 # pin-by-digest convention statictools/Dockerfile already uses for its own
 # third-party artifacts (capa-rules/capa-sigs).
-FROM eclipse-temurin:27-jdk@sha256:efb718e704212897cae823d91ac5cc9ce4597419c39449299faee2eadbc8294a
+FROM eclipse-temurin:27-jdk@sha256:aa7488aba88894cbf34bd8f278353741e7382aaa8e53599a21b74dde45bf5351
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# #4574: `apt-get -y upgrade` takes the Ubuntu security updates the pinned base
+# digest has not picked up yet (the #3923 stopgap). /usr/bin/pebble is the
+# base image's service manager (no dpkg package owns it); nothing here runs it,
+# and it is the only file carrying the Go stdlib that Aikido flags.
+RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
       python3 unzip curl ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /usr/bin/pebble
 
-ARG GHIDRA_VERSION=11.3.2
-ARG GHIDRA_BUILD_DATE=20250415
-ARG GHIDRA_SHA256=99d45035bdcc3d6627e7b1232b7b379905a9fad76c772c920602e2b5d8b2dac2
+# #4574: Ghidra 12.2 (was 11.3.2). It already moves most of the bundled
+# libraries Aikido flagged (BouncyCastle 1.86, log4j 2.26.1, protobuf 4.31.0,
+# commons-* in the core). The full distribution stays: GhidraServer with its
+# yajsw service wrapper, BSim, and the Extensions/ tree of optional extension
+# zips. On top of it:
+# - Jython is an optional extension since Ghidra 12; export_json.py is a
+#   Jython script, so the bundled Jython extension is installed into
+#   Ghidra/Extensions (the install-time extension location), as is the
+#   MachineLearning extension.
+# - replace_jars.py swaps the bundled jars that 12.2 still ships vulnerable for
+#   the patched Maven Central releases in maven-jars.list, checked by sha256
+#   (guava and BouncyCastle in the core, ASM in Emulation, PostgreSQL JDBC in
+#   BSim, netty and commons-* in yajsw).
+ARG GHIDRA_VERSION=12.2
+ARG GHIDRA_BUILD_DATE=20261016
+ARG GHIDRA_SHA256=2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
+COPY maven-jars.list replace_jars.py /tmp/jars/
 # the pipe ends in `sha256sum -c -`, whose exit status already decides this step
 # hadolint ignore=DL4006
 RUN curl -fsSL -o /tmp/ghidra.zip \
@@ -31,6 +50,12 @@ RUN curl -fsSL -o /tmp/ghidra.zip \
     && unzip -q /tmp/ghidra.zip -d /opt \
     && mv "/opt/ghidra_${GHIDRA_VERSION}_PUBLIC" /opt/ghidra \
     && rm /tmp/ghidra.zip \
+    && for ext in Jython MachineLearning; do \
+         unzip -q "/opt/ghidra/Extensions/Ghidra/ghidra_${GHIDRA_VERSION}_PUBLIC_${GHIDRA_BUILD_DATE}_${ext}.zip" \
+           -d /opt/ghidra/Ghidra/Extensions || exit 1; \
+       done \
+    && python3 /tmp/jars/replace_jars.py /opt/ghidra /tmp/jars/maven-jars.list \
+    && rm -rf /tmp/jars \
     && chmod +x /opt/ghidra/support/analyzeHeadless
 
 COPY server.py /opt/service/server.py

@@ -140,8 +140,13 @@ if [[ -n $run_options_file ]]; then
     exit 1
   }
   duration=$(jq -r '.options.duration_seconds // 120' "$run_options_file")
-  [[ $duration =~ ^[0-9]+$ ]] && ((duration >= 30 && duration <= 200)) || {
-    echo "duration_seconds must be between 30 and 200 on the Linux sandbox" >&2
+  # #4543: the netgw gate's probe on the emulated arm64 guest can need more than the 200 s
+  # a detonation gets, so --netgw-probe runs may ask for up to 360 s. The host deadline
+  # below follows the duration, and a guest that does not finish still fails the gate.
+  max_duration=200
+  $netgw_probe && max_duration=360
+  [[ $duration =~ ^[0-9]+$ ]] && ((duration >= 30 && duration <= max_duration)) || {
+    echo "duration_seconds must be between 30 and $max_duration on the Linux sandbox" >&2
     exit 1
   }
   start_location=$(jq -r '.options.start_location // "home"' "$run_options_file")
@@ -244,15 +249,13 @@ if [[ -n $run_options_file ]]; then
     exit 1
   fi
   # #4182: the Android guest takes an APK and runs it as an app (same reasons as the backend).
+  # Its network modes are the route's: the Linux-route gate proves them on this guest too.
   if [[ $guest_kind == android ]]; then
     [[ $live_video == false ]] || {
       echo "live video is not wired on the Android guest yet (the emulator runs headless)" >&2; exit 1
     }
     [[ $elevate != true ]] || {
       echo "the Android guest installs the APK as an ordinary app; elevate does not apply" >&2; exit 1
-    }
-    [[ $run_net == isolated ]] || $netgw_probe || {
-      echo "the Android guest runs in the isolated mode only" >&2; exit 1
     }
   fi
   run_id=$(jq -r '.options.run_id // ""' "$run_options_file")
@@ -508,6 +511,7 @@ live_dir="$script_dir/live"
 recorder_pid=
 live_published=false
 control_pid=
+stats_pid=
 stop_live() {
   if [[ -n $control_pid ]]; then
     kill -TERM "$control_pid" >/dev/null 2>&1 || true
@@ -515,8 +519,15 @@ stop_live() {
     control_pid=
   fi
   if $live_published; then
-    python3 -I "$live_dir/live_common.py" clear --route linux-sandbox --run-id "$run_id" >/dev/null 2>&1 || true
+    # #4568: the analyst's forwarded input (live_bridge) moves into the result.
+    python3 -I "$live_dir/live_common.py" clear --route linux-sandbox --run-id "$run_id" \
+      --inputs-to "$result/input.jsonl" >/dev/null 2>&1 || true
     live_published=false
+  fi
+  if [[ -n $stats_pid ]]; then
+    kill -TERM "$stats_pid" >/dev/null 2>&1 || true
+    wait "$stats_pid" 2>/dev/null || true
+    stats_pid=
   fi
   if [[ -n $recorder_pid ]]; then
     kill -TERM "$recorder_pid" >/dev/null 2>&1 || true
@@ -731,7 +742,9 @@ fi
 
 if [[ $run_net != isolated ]]; then
   printf 'starting-gateway\n' >"$result/host-phase.txt"
-  gateway_args=(up linux --mode "$run_net" --job "$job" --result-dir "$result" --cap-seconds 330)
+  # #4641: the worker holds a real-network job back while the Windows route holds the
+  # egress gateway; the wait here only covers the two starting at the same moment.
+  gateway_args=(up linux --mode "$run_net" --job "$job" --result-dir "$result" --cap-seconds 330 --wait-busy 600)
   [[ $run_tls == true ]] && gateway_args+=(--tls-intercept)
   $netgw_probe && gateway_args+=(--allow-unproven)
   [[ $run_net == tor ]] && gateway_args+=(--tor-country "$run_tor_country")
@@ -789,7 +802,8 @@ elif [[ $guest_kind == android ]]; then
   # #4182: the emulator in its own network namespace, whose only link is a
   # veth port on this bridge with the guest's address and this job's MAC.
   bash "$script_dir/linux-android/android-guest.sh" run --job "$job" --mac "$mac" --sample "$sample" --result "$result" \
-    --duration "${duration:-120}" --interactivity "${interactivity:-default}" "${android_probe_args[@]}" >"$result/android-guest.log" 2>&1 &
+    --duration "${duration:-120}" --interactivity "${interactivity:-default}" ${run_id:+--run-id "$run_id"} \
+    ${recording_expires_at:+--expires-at "$recording_expires_at"} "${android_probe_args[@]}" >"$result/android-guest.log" 2>&1 &
   android_pid=$!
   for _ in $(seq 1 30); do
     ip -o link show "hpv$android_short" >/dev/null 2>&1 && break
@@ -830,6 +844,12 @@ iflist=$(virsh domiflist "$vm" 2>/dev/null || true)
 guest_tap=$(awk '$3 == "honeypot-sandbox" {print $1; exit}' <<<"$iflist")
 [[ $guest_kind == android ]] && guest_tap="hpv$android_short"
 ip -o link show >"$result/interfaces-at-boot.txt" 2>/dev/null || true
+# #4568: the guest's CPU and memory every 2 s for the replay's timeline, on every
+# run (android-guest.sh samples the emulator's processes itself).
+if [[ $guest_kind != android && -f $live_dir/live_feed.py ]]; then
+  python3 -I "$live_dir/live_feed.py" stats --domain "$vm" --out "$result/stats.jsonl" >/dev/null 2>"$result/stats.log" &
+  stats_pid=$!
+fi
 
 if $live_video && [[ -f $live_dir/recorder.py ]]; then
   python3 -I "$live_dir/recorder.py" run --domain "$vm" --out "$result/screen.webm" \
@@ -925,6 +945,21 @@ if [[ $guest_kind != android ]]; then
   rmdir "$result/honeypot-result" 2>/dev/null || true
 fi
 printf '%s  %s\n' "$hash" "$(basename "$sample")" >"$result/submitted.sha256"
+# #4568: the sources the run's replay is recorded from (sandbox/live/linux_replay.py,
+# called by worker.sh after the export): only files of this result directory.
+replay_feeds='{}'
+for pair in pcap:network.pcap eve:ids/eve.json mitm:netgw/mitm/flows.jsonl actions:actions.jsonl stats_log:stats.jsonl; do
+  [[ -f $result/${pair#*:} && ! -L $result/${pair#*:} ]] || continue
+  replay_feeds=$(jq -c --arg k "${pair%%:*}" --arg v "$result/${pair#*:}" '. + {($k): $v}' <<<"$replay_feeds")
+done
+# The serial console carries the guest monitor's events only when the run had live video.
+if $live_video && [[ -f $result/console.log ]]; then
+  replay_feeds=$(jq -c --arg v "$result/console.log" '. + {console: $v}' <<<"$replay_feeds")
+fi
+jq -n --arg run_id "$run_id" --arg job "$job" --argjson interactive "$live_interactive" --arg control_mode "$control_mode" \
+  --argjson feeds "$replay_feeds" \
+  '{version: 1, route: "linux-sandbox", run_id: $run_id, job: $job, interactive: ($interactive == 1), control: {control_mode: $control_mode}, feeds: $feeds}' \
+  >"$result/replay-state.json" || true
 jq -n \
   --arg job "$job" --arg sha256 "$hash" --arg sample "$(basename "$sample")" \
   --arg completed_at "$(date -u +%FT%TZ)" \

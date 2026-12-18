@@ -106,7 +106,7 @@ fn source_label(source: &str) -> &'static str {
 /// A known state passes through; any other word, the empty one included,
 /// is `unknown (<word>)`, so a new producer state shows instead of a guess.
 pub fn run_state(word: &str) -> String {
-    if KNOWN_STATES.contains(&word) {
+    if word == "unknown" || KNOWN_STATES.contains(&word) {
         word.to_string()
     } else {
         format!("unknown ({})", if word.is_empty() { "empty" } else { word })
@@ -242,13 +242,12 @@ pub fn runs_from_sandbox(hits: &Value) -> Vec<Run> {
         .filter_map(|row| {
             let run = row.get("sandbox")?;
             let job = text(run, "/job");
-            let risk = number(run, "/risk_score");
-            let verdict = if risk > 70.0 {
-                "malicious"
-            } else if risk > 40.0 {
-                "suspicious"
-            } else {
-                "benign"
+            let summary = match crate::run_viewer::sandbox_assessment(run) {
+                Some((risk, level)) => {
+                    let verdict = if level == "clean" { "benign" } else { level };
+                    format!("{verdict} · risk {}", num_text(risk))
+                }
+                None => "Assessment unavailable · no score".into(),
             };
             let path = if text(run, "/platform").to_lowercase().contains("windows") { "windows-sandbox" } else { "linux-sandbox" };
             Some(Run {
@@ -257,7 +256,7 @@ pub fn runs_from_sandbox(hits: &Value) -> Vec<Run> {
                 hash: text(run, "/sha256").to_string(),
                 at: text(run, "/completed_at").to_string(),
                 status: run_state(text(run, "/run_status")),
-                summary: format!("{verdict} · risk {}", num_text(risk)),
+                summary,
                 model: None,
                 result_href: Some(format!("/sandbox/{job}")),
                 started_by: None,
@@ -450,8 +449,14 @@ pub fn merge(lists: Vec<Vec<Run>>) -> Vec<Run> {
         }
         out.push(run);
     }
-    out.sort_by_key(|run| std::cmp::Reverse(epoch_ms(&run.at)));
+    // Newest first; the id breaks ties, so a page cursor names one place.
+    out.sort_by(|a, b| epoch_ms(&b.at).cmp(&epoch_ms(&a.at)).then_with(|| a.id.cmp(&b.id)));
     out
+}
+
+/// A run's place in the merged order, as a page cursor names it.
+fn run_key(run: &Run) -> Vec<Value> {
+    vec![json!(epoch_ms(&run.at)), json!(run.id)]
 }
 
 /// A status filter: a state, `all`, or `unknown` for every unknown word.
@@ -487,6 +492,10 @@ pub struct RunsQuery {
     /// 1-based page.
     #[serde(default)]
     pub page: Option<usize>,
+    /// A `next` or `prev` cursor of an earlier page (apiary-dashboard#579);
+    /// it replaces `page`.
+    #[serde(default)]
+    pub cursor: Option<String>,
     #[serde(default)]
     pub size: Option<usize>,
     /// The IANA zone the browser reports, for the "browser" time-zone preference.
@@ -786,14 +795,14 @@ pub fn page_answer(merged: &Merged, q: &RunsQuery, time: &TimeDisplay) -> Result
         .collect();
     let rows: Vec<&Run> = by_path.into_iter().filter(|run| status_matches(&run.status, status)).copied().collect();
     let size = q.size.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
+    let cursor = crate::keyset_cursor::decode(q.cursor.as_deref())?;
     let total = rows.len();
     let pages = total.div_ceil(size).max(1);
-    let page = q.page.unwrap_or(1).clamp(1, pages);
-    let start = (page - 1) * size;
-    let shown: Vec<Value> = rows
+    let window = crate::keyset_cursor::window(total, size, cursor.as_ref(), q.page, |i| run_key(rows[i]));
+    let page = window.page(size).min(pages);
+    let start = window.start;
+    let shown: Vec<Value> = rows[window.start..window.end]
         .iter()
-        .skip(start)
-        .take(size)
         .map(|run| {
             let short = run.hash.get(..12).unwrap_or(&run.hash);
             json!({
@@ -818,17 +827,15 @@ pub fn page_answer(merged: &Merged, q: &RunsQuery, time: &TimeDisplay) -> Result
         })
         .collect();
     let filtered = path.is_some() || status != "all";
-    let range_text = if total == 0 {
-        String::new()
-    } else {
-        format!("{}–{} of {}", display::count((start + 1) as u64), display::count((start + shown.len()) as u64), display::count(total as u64))
-    };
+    let range_text = crate::keyset_cursor::range_text(start, shown.len(), total);
     let mut answer = json!({
         "rows": shown,
         "page": page,
         "pages": pages,
         "size": size,
         "total": total,
+        "next": window.next,
+        "prev": window.prev,
         "range_text": range_text,
         "filters": {"tab": q.tab.clone().unwrap_or_else(|| "all".into()), "path": path.unwrap_or("all"), "status": status},
         "options": {"paths": path_options, "statuses": status_options, "show_path_filter": scope_paths.is_none()},
@@ -863,6 +870,7 @@ fn refuse((status, message): (StatusCode, Json<Value>)) -> (StatusCode, String) 
         ("status" = inline(Option<String>), Query, description = "A run state, `unknown` (any other word), or `all`."),
         ("hash" = inline(Option<String>), Query, description = "One payload's runs only."),
         ("page" = inline(Option<contract::PositiveCount>), Query, description = "1-based page; past the last page answers the last."),
+        ("cursor" = inline(Option<String>), Query, description = "The `next` or `prev` cursor of an earlier answer (apiary-dashboard#579): the page after (or before) the row it names, wherever that row is now. Replaces `page`. Cursors do not expire."),
         ("size" = inline(Option<contract::PositiveCount>), Query, description = "Rows per page, default 50, at most 200."),
         ("tz" = inline(Option<String>), Query, description = "The IANA time zone the browser reports, used when the caller's time-zone preference is `browser`."),
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards. Workbench rows are the caller's own; a verified administrator's include every account's."),
@@ -927,6 +935,142 @@ pub async fn counts(
     Ok(Json(answer))
 }
 
+/// Which readiness-catalog entry speaks for each path that has one
+/// (`/api/v1/workbench/analyzers`): the static tools run inside Ghidra.
+const PATH_CATALOG: &[(&str, &str)] = &[
+    ("deterministic", "deterministic"),
+    ("statictools", "ghidra"),
+    ("ghidra", "ghidra"),
+    ("revdeck", "revdeck"),
+    ("linux-sandbox", "linux-sandbox"),
+    ("cape", "cape"),
+    ("windows-sandbox", "windows-sandbox"),
+    ("windows-ghosts", "windows-ghosts"),
+];
+
+/// Why a path has no run on this payload: the catalog's own reason when the
+/// path does not apply or is not ready, else that none is recorded.
+fn why_no_run(entry: Option<&crate::workbench_domain::WorkbenchAnalyzer>) -> String {
+    const NONE: &str = "No run recorded on this payload.";
+    match entry {
+        None => NONE.into(),
+        Some(a) if !a.applicable => {
+            if a.reason.is_empty() {
+                "Not applicable to this payload.".into()
+            } else {
+                format!("Not applicable to this payload: {}", a.reason)
+            }
+        }
+        Some(a) if a.availability != "configured" => {
+            format!("unavailable: {}", if a.reason.is_empty() { "not ready on this host" } else { &a.reason })
+        }
+        Some(_) => NONE.into(),
+    }
+}
+
+/// One payload's analysis paths, each with its newest run or why it has none
+/// (the payload page's "Analysis paths" table). `runs` are the merged runs,
+/// newest first; `catalog` is the payload's readiness catalog, if its file
+/// could be read.
+pub fn paths_answer(hash: &str, runs: &[Run], catalog: Option<&[crate::workbench_domain::WorkbenchAnalyzer]>, time: &TimeDisplay) -> Value {
+    let rows: Vec<Value> = PATHS
+        .iter()
+        .map(|(id, label)| {
+            let latest = runs.iter().find(|run| run.path == *id && run.hash.eq_ignore_ascii_case(hash));
+            match latest {
+                Some(run) => json!({
+                    "id": id,
+                    "label": label,
+                    "status": run.status,
+                    "at_display": time.date_time(&run.at),
+                    "at_title": time.absolute(&run.at),
+                    "detail": if run.summary.is_empty() { "—".to_string() } else { run.summary.clone() },
+                    "result_href": run.result_href,
+                    "result_label": run.result_href.as_ref().map(|_| format!("{label} result")),
+                }),
+                None => {
+                    let entry = PATH_CATALOG
+                        .iter()
+                        .find(|(path, _)| path == id)
+                        .and_then(|(_, wire)| catalog.and_then(|c| c.iter().find(|a| a.id == *wire)));
+                    json!({
+                        "id": id,
+                        "label": label,
+                        "status": null,
+                        "at_display": "—",
+                        "at_title": null,
+                        "detail": why_no_run(entry),
+                        "result_href": null,
+                        "result_label": null,
+                    })
+                }
+            }
+        })
+        .collect();
+    json!({"hash": hash, "rows": rows})
+}
+
+/// The payload's readiness catalog, read from its captured file; none when
+/// the file is not in the store.
+fn payload_catalog(hash: &str) -> Option<Vec<crate::workbench_domain::WorkbenchAnalyzer>> {
+    let payload = crate::payload_paths::resolve_payload(hash).ok()?;
+    let (head, size) = crate::payload_paths::read_payload_head_with_size(&payload).ok()?;
+    let classification = crate::payload_kind::classify_payload_sized(&head, size);
+    Some(crate::workbench_domain::registry(&classification))
+}
+
+#[derive(Deserialize, Default, Debug)]
+pub struct PathsQuery {
+    #[serde(default)]
+    pub hash: Option<String>,
+    #[serde(default)]
+    pub tz: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/analysis/runs/paths",
+    summary = "One payload's analysis paths, each with its newest run or why it has none, formatted for the caller (apiary-dashboard#579).",
+    params(
+        ("hash" = inline(String), Query, description = "The payload's hash."),
+        ("tz" = inline(Option<String>), Query, description = "The IANA time zone the browser reports, used when the caller's time-zone preference is `browser`."),
+        ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards. Workbench runs are the caller's own; a verified administrator's include every account's."),
+    ),
+    responses(
+        (status = 200, description = "Success: `{hash, rows: [{id, label, status, at_display, at_title, detail, result_href, result_label}], missing, missing_notice}`, one row per path in the order a payload reads them.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 401, description = "No valid service token (or, on the Workbench, no actor identity).", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn paths(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<Extension<VerifiedActor>>,
+    Query(q): Query<PathsQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let actor = crate::workbench_api::require_actor(&headers).map_err(refuse)?;
+    let verified = verified.as_ref().map(|Extension(v)| v);
+    let hash = check_hash(q.hash.as_deref())
+        .map_err(|m| (StatusCode::BAD_REQUEST, m))?
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "hash is required".to_string()))?;
+    let window = RunsQuery { since: Some("all".into()), ..RunsQuery::default() };
+    let catalog_hash = hash.clone();
+    let (merged, time, catalog) = tokio::join!(
+        read_merged(&state, scope_of(verified, &actor), &window),
+        crate::preferences::time_display(&state, verified.map(|v| v.subject.as_str()), q.tz.as_deref()),
+        tokio::task::spawn_blocking(move || payload_catalog(&catalog_hash)),
+    );
+    let merged = merged?;
+    let catalog = catalog.ok().flatten();
+    let mut answer = paths_answer(&hash, &merged.runs, catalog.as_deref(), &time);
+    if let (Value::Object(target), Value::Object(notes)) = (&mut answer, missing_json(&merged)) {
+        target.extend(notes);
+    }
+    Ok(Json(answer))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -952,6 +1096,7 @@ mod tests {
     #[test]
     fn states_pass_known_words_and_name_the_rest() {
         assert_eq!(run_state("running"), "running");
+        assert_eq!(run_state("unknown"), "unknown");
         assert_eq!(run_state("published"), "unknown (published)");
         assert_eq!(run_state(""), "unknown (empty)");
         assert_eq!(revdeck_state("complete"), "completed");
@@ -996,6 +1141,20 @@ mod tests {
         assert_eq!(rows[0].summary, "ghidra-triage · 1 attempt");
         assert_eq!((rows[1].path, rows[1].at.as_str(), rows[1].result_href.as_deref()), ("revdeck", "2026-12-11T03:00:00Z", None));
         assert_eq!(rows[1].summary, "revdeck · 2 attempts");
+    }
+
+    #[test]
+    fn a_completed_job_can_have_no_assessment() {
+        let rows = runs_from_sandbox(&hits(vec![
+            json!({"sandbox":{"run_status":"completed"}}),
+            json!({"sandbox":{"run_status":"completed","risk_score":0}}),
+            json!({"sandbox":{"run_status":"failed","risk_score":0}}),
+        ]));
+        assert_eq!(rows[0].status, "completed");
+        assert_eq!(rows[0].summary, "Assessment unavailable · no score");
+        assert_eq!(rows[1].summary, "benign · risk 0");
+        assert_eq!(rows[2].status, "failed");
+        assert_eq!(rows[2].summary, rows[0].summary);
     }
 
     #[test]
@@ -1103,6 +1262,62 @@ mod tests {
         let empty = page_answer(&m, &RunsQuery::default(), &TimeDisplay::default()).unwrap();
         assert_eq!((empty["total"].clone(), empty["pages"].clone(), empty["range_text"].clone()), (json!(0), json!(1), json!("")));
         assert_eq!(empty["empty_text"], "No analysis run is recorded yet.");
+    }
+
+    #[test]
+    fn cursors_walk_the_merged_list_and_keep_their_row_when_newer_runs_arrive() {
+        let at = |i: usize| format!("2026-12-11T08:{:02}:00Z", 59 - i);
+        let runs: Vec<Run> = (0..30).map(|i| run(&format!("sandbox:{i:02}"), "cape", &at(i), None)).collect();
+        let m = merged(runs.clone());
+        let q = RunsQuery { size: Some(10), ..Default::default() };
+        let first = page_answer(&m, &q, &TimeDisplay::absolute_utc()).unwrap();
+        assert!(first["prev"].is_null());
+        assert_eq!(first["rows"][9]["id"], "sandbox:09");
+        let q2 = RunsQuery { size: Some(10), cursor: first["next"].as_str().map(String::from), ..Default::default() };
+        let second = page_answer(&m, &q2, &TimeDisplay::absolute_utc()).unwrap();
+        assert_eq!((second["rows"][0]["id"].clone(), second["page"].clone(), second["range_text"].clone()), (json!("sandbox:10"), json!(2), json!("11–20 of 30")));
+        // Two newer runs arrive; the same cursor still continues after sandbox:09.
+        let mut newer = runs;
+        newer.push(run("sandbox:new1", "cape", "2026-12-11T09:30:00Z", None));
+        newer.push(run("sandbox:new2", "cape", "2026-12-11T09:31:00Z", None));
+        let moved = page_answer(&merged(merge(vec![newer])), &q2, &TimeDisplay::absolute_utc()).unwrap();
+        assert_eq!(moved["rows"][0]["id"], "sandbox:10");
+        let q3 = RunsQuery { size: Some(10), cursor: second["prev"].as_str().map(String::from), ..Default::default() };
+        let back = page_answer(&m, &q3, &TimeDisplay::absolute_utc()).unwrap();
+        assert_eq!(back["rows"][0]["id"], "sandbox:00");
+        let junk = RunsQuery { cursor: Some("not a cursor".into()), ..Default::default() };
+        assert!(page_answer(&m, &junk, &TimeDisplay::absolute_utc()).is_err());
+    }
+
+    #[test]
+    fn a_payloads_paths_show_the_newest_run_or_why_there_is_none() {
+        let hash = "a".repeat(64);
+        let mut old = run("cape:1", "cape", "2026-12-01T08:00:00Z", Some("/reports/cape/1"));
+        old.summary = "malscore 2".into();
+        let mut new = run("cape:2", "cape", "2026-12-11T08:00:00Z", Some("/reports/cape/2"));
+        new.summary = "malscore 9".into();
+        let mut other = run("cape:3", "cape", "2026-12-12T08:00:00Z", None);
+        other.hash = "b".repeat(64);
+        let m = merged(merge(vec![vec![old, new, other]]));
+        let catalog = vec![
+            crate::workbench_domain::WorkbenchAnalyzer { id: "windows-sandbox".into(), applicable: false, reason: "not a Windows sample".into(), ..Default::default() },
+            crate::workbench_domain::WorkbenchAnalyzer { id: "linux-sandbox".into(), applicable: true, availability: "unconfigured".into(), reason: "no golden image".into(), ..Default::default() },
+            crate::workbench_domain::WorkbenchAnalyzer { id: "ghidra".into(), applicable: true, availability: "configured".into(), ..Default::default() },
+        ];
+        let answer = paths_answer(&hash, &m.runs, Some(&catalog), &TimeDisplay::absolute_utc());
+        let row = |id: &str| answer["rows"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
+        assert_eq!(answer["rows"].as_array().unwrap().len(), PATHS.len());
+        let cape = row("cape");
+        assert_eq!((cape["status"].clone(), cape["detail"].clone(), cape["result_href"].clone()), (json!("completed"), json!("malscore 9"), json!("/reports/cape/2")));
+        assert_eq!(cape["at_display"], "11 Dec, 08:00:00 UTC");
+        assert_eq!(cape["result_label"], "CAPE result");
+        assert_eq!(row("windows-sandbox")["detail"], "Not applicable to this payload: not a Windows sample");
+        assert_eq!(row("linux-sandbox")["detail"], "unavailable: no golden image");
+        assert_eq!(row("ghidra")["detail"], "No run recorded on this payload.");
+        assert_eq!(row("yara")["detail"], "No run recorded on this payload.");
+        assert!(row("yara")["status"].is_null());
+        let unread = paths_answer(&hash, &[], None, &TimeDisplay::absolute_utc());
+        assert_eq!(unread["rows"][5]["detail"], "No run recorded on this payload.");
     }
 
     #[test]

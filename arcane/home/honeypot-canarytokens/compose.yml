@@ -236,6 +236,12 @@ services:
       - LOG_FILE=/logs/switchboard.log
       - CANARY_REDIS_HOST=canarytokens-redis
       - CANARY_CHANNEL_HTTP_PORT=8083
+      # #4615: the client address of a public hit. Traefik sets X-Real-Ip
+      # (upstream's default REAL_IP_HEADER) to its own peer, the Cloudflare
+      # edge, so every public fire was filed against Cloudflare. A hit
+      # without the header (a WireGuard-side test fire) falls back to the
+      # peer address as before.
+      - CANARY_REAL_IP_HEADER=cf-connecting-ip
       # PUBLIC_IP/DOMAINS/NXDOMAINS are documented as frontend-only settings
       # upstream, but switchboard needs them too: switchboard.tac's own
       # import chain (channel_dns -> queries -> channel_output_webhook ->
