@@ -14,7 +14,8 @@
 # - arkime's node_modules pin vulnerable cross-spawn, net-snmp, thrift,
 #   basic-ftp, ws and vite. Updated in place (no package.json change, no
 #   install scripts), then the loaders arkime needs are required once as a
-#   build-time smoke test. node-gyp and its tar (build tool of re2, whose binary is
+#   build-time smoke test. get-uri's private basic-ftp 5 copy is removed so it
+#   resolves the top-level 6.2.1 (ftp:// fetches only). node-gyp and its tar (build tool of re2, whose binary is
 #   already built) are removed with npm.
 FROM ghcr.io/arkime/arkime/arkime:v6.9.2@sha256:8994622b07ba70db426f5405bede0614a54f339117b745e2cd56ac5eeac21b75 AS upstream
 
@@ -40,6 +41,7 @@ RUN set -eux; \
     npm install --no-save --ignore-scripts --omit=dev --no-audit --no-fund \
         cross-spawn@7.1.1 net-snmp@3.29.3 thrift@0.25.0 basic-ftp@6.2.1 ws@5.2.8 vite@8; \
     node -e 'for (const m of ["cross-spawn","net-snmp","thrift","basic-ftp","ws","vite","better-sqlite3","re2","express","@elastic/elasticsearch"]) require.resolve(m, {paths: ["/opt/arkime"]}); require("/opt/arkime/node_modules/re2"); require("/opt/arkime/node_modules/better-sqlite3")'; \
-    rm -rf /opt/arkime/node_modules/node-gyp /opt/arkime/node_modules/tar \
+    rm -rf /opt/arkime/node_modules/get-uri/node_modules/basic-ftp \
+        /opt/arkime/node_modules/node-gyp /opt/arkime/node_modules/tar \
         "$nodedir/lib/node_modules/npm" "$nodedir/lib/node_modules/corepack" \
         "$nodedir/bin/npm" "$nodedir/bin/npx" "$nodedir/bin/corepack" /tmp/.npm /root/.npm
