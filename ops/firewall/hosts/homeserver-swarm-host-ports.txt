@@ -75,3 +75,11 @@ tcp 19800
 tcp 19880
 # phase 6 (#3593): dns-honeypot (swarm/stacks/sensor-dns-honeypot), remapped; the public port is udp 53 on the VPS
 udp 19053
+# phase 6 (#3593, #3587 phase A): base conpot S7-200 (swarm/stacks/sensor-conpot);
+# same host ports as Compose, so portbridge is unchanged
+tcp 102
+tcp 502
+tcp 44818
+udp 623
+udp 47808
+udp 19161
