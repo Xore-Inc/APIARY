@@ -9,7 +9,7 @@
 # dns-server-v15.6.2. This node is the secondary of a cluster whose members must
 # agree on the major version (see compose.yml); a release bump changes both
 # commits together.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e AS build
 ARG DNSSERVER_COMMIT=0dd592aad21eced4221a9a46204cb1a299972ca0
 ARG LIBRARY_COMMIT=4a5a530ac6c4114e72216e0b9c74208a7a5e3fa0
 RUN apt-get update \
@@ -28,7 +28,7 @@ RUN dotnet build TechnitiumLibrary/TechnitiumLibrary.ByteTree/TechnitiumLibrary.
     && dotnet build TechnitiumLibrary/TechnitiumLibrary.Security.OTP/TechnitiumLibrary.Security.OTP.csproj -c Release \
     && dotnet publish DnsServer/DnsServerApp/DnsServerApp.csproj -c Release
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15@sha256:446dbac5f41166b69462c29c109999b5bfc893993c4fe112cfe4a25e953272c5
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4
 ADD --link https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb /
 RUN dpkg -i packages-microsoft-prod.deb && rm packages-microsoft-prod.deb \
     && apt-get update \
