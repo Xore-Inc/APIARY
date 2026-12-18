@@ -24,7 +24,7 @@
 # and why the honeypot-tanner project is never synced by Arcane (#3878).
 services:
   redis:
-    image: ghcr.io/xore-inc/base-redis:8.12.0-alpine3.23@sha256:abf5294d1dbd57b230a56c97efbd7ccd5f68f81ece194948b0f9a01259691cee
+    image: ghcr.io/xore-inc/base-redis:8.12.0-alpine3.23@sha256:279da91dbe6e87194d3dd9b448d93ff3215d84bdbb4b0d1aafb7e002fa8849e8
     labels:
       apiary.swarm.migration: tanner-redis
     # The Compose image's USER: starts as redis, so the entrypoint chowns

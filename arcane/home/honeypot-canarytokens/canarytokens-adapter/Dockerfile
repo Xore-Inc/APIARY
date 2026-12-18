@@ -2,7 +2,7 @@
 # not a vendored tool (nothing to vendor: translating an arbitrary JSON
 # webhook into this repo's shared sensor-log shape is a few dozen lines,
 # not a project). Matches rdp-honeypot/Dockerfile's own scratch-based shape.
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:70318abd95aac5fd9f24cc7dd7a7c72b400cdada7b8c750cd3088be61d285707 AS build
 WORKDIR /src
 COPY go.mod .
 COPY *.go ./

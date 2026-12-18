@@ -2855,7 +2855,7 @@ step_verify_exited() {
 }
 
 step_verify_elasticsearch_events() {
-  docker run --rm --network honeynet ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84 -sf \
+  docker run --rm --network honeynet ghcr.io/xore-inc/base-curl:8.23.0@sha256:63470d4c69a7d2a6b16afeedf61d1b6e5a829b859003b11959e0de5731cc9bda -sf \
     http://elasticsearch:9200/honeypot-v2-*/_count >/dev/null
 }
 
