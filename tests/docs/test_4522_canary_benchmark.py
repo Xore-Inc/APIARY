@@ -57,3 +57,116 @@ def test_a_url_or_dns_token_is_carried_by_an_internet_shortcut(tmp_path, monkeyp
     )
     record.update(token_type="web", token_url="http://canary.example.test/x/abc/post.jsp")
     assert bench.carried("abcdefgh12345", tmp_path)[1] == record["token_url"]
+
+
+def test_captured_waits_for_the_run_capture_to_be_imported(monkeypatch):
+    """The DNS tab is empty right after the run completes and fills once the
+    capture is imported; `captured` polls until then."""
+    answers = iter(
+        ['{"region": {"tables": [{"rows": []}]}}'] * 2
+        + ['{"region": {"tables": [{"rows": [{"id": "dns-0"}]}]}}']
+    )
+    monkeypatch.setattr(bench, "call", lambda *a, **k: (200, next(answers), {}))
+    monkeypatch.setattr(bench.time, "sleep", lambda s: None)
+    assert bench.captured("run_x", "windows-sandbox", "", "tok.example", wait=60)
+    monkeypatch.setattr(bench, "call", lambda *a, **k: (200, '{"region": {"tables": []}}', {}))
+    assert not bench.captured("run_x", "windows-sandbox", "", "tok.example", wait=0)
+
+
+def test_the_opener_is_the_client_not_the_launcher(monkeypatch):
+    tree = {
+        "nodes": [
+            {
+                "name": "cmd.exe",
+                "command_line": 'cmd /c start "" C:\\Users\\u\\Downloads\\e9cf4fbd8e76db58.docx',
+                "started_at": "2026-12-18T14:46:06Z",
+                "children": [
+                    {
+                        "name": "swriter.exe",
+                        "command_line": '"swriter.exe" "-o" "C:\\Users\\u\\Downloads\\e9cf4fbd8e76db58.docx"',
+                        "started_at": "2026-12-18T14:46:08Z",
+                        "children": [],
+                    }
+                ],
+            },
+            {"name": "msedge.exe", "command_line": "msedge.exe --type=renderer", "children": []},
+        ]
+    }
+    monkeypatch.setattr(bench, "call", lambda *a, **k: (200, bench.json.dumps(tree), {}))
+    shown = bench.opener("run_x", "windows-sandbox", ["e9cf4fbd8e76db58"])
+    assert shown == {"name": "swriter.exe", "at": "2026-12-18T14:46:08Z"}
+    assert bench.opener("run_x", "windows-sandbox", ["0000000000000000"]) == {}
+
+
+def test_the_outcome_separates_an_unopened_carrier_from_a_silent_one():
+    assert bench.outcome("completed", 2, True) == "signal-observed"
+    assert bench.outcome("completed", 0, True) == "opened-without-signal"
+    assert bench.outcome("completed", 0, False) == "failed-to-open"
+    assert bench.outcome("timed_out", 0, True) == "run-failed"
+
+
+def test_the_summary_counts_fires_per_eligible_cell_and_per_open():
+    cells = [
+        {
+            "mode": "guarded",
+            "fires": 2,
+            "opened_by": "AcroRd32.exe",
+            "outcome": "signal-observed",
+            "verdict": "PASS",
+        },
+        {
+            "mode": "guarded",
+            "fires": 0,
+            "opened_by": "swriter.exe",
+            "outcome": "opened-without-signal",
+            "verdict": "FAIL",
+        },
+        {
+            "mode": "guarded",
+            "fires": 0,
+            "opened_by": "",
+            "outcome": "failed-to-open",
+            "verdict": "FAIL",
+        },
+        {
+            "mode": "isolated",
+            "fires": 0,
+            "opened_by": "WINWORD.EXE",
+            "outcome": "opened-without-signal",
+            "verdict": "PASS",
+        },
+    ]
+    total = bench.summary(cells)
+    assert total["fired_per_eligible"] == "1/3"
+    assert total["fired_per_open"] == "1/2"
+    assert total["failed"] == 2
+    assert total["outcomes"]["opened-without-signal"] == 2
+
+
+def test_the_sweep_retires_only_old_live_benchmark_tokens(monkeypatch):
+    old = "2026-01-01T00:00:00Z"
+    fresh = bench.time.strftime("%Y-%m-%dT%H:%M:%SZ", bench.time.gmtime())
+    rows = [
+        {"id": "a", "self_test": True, "memo": "bench ms_word", "created_at": old},
+        {"id": "b", "self_test": True, "memo": "bench ms_word", "created_at": fresh},
+        {"id": "c", "self_test": False, "memo": "bench ms_word", "created_at": old},
+        {"id": "d", "self_test": True, "memo": "test12", "created_at": old},
+        {"id": "e", "self_test": True, "memo": "bench web", "created_at": old, "retired_at": old},
+    ]
+    monkeypatch.setattr(
+        bench, "call", lambda *a, **k: (200, bench.json.dumps({"tokens": rows}), {})
+    )
+    gone = []
+    monkeypatch.setattr(bench, "retired", lambda token: gone.append(token) or {})
+    assert bench.sweep() == ["a"]
+    assert gone == ["a"]
+
+
+def test_a_stopped_unit_lets_the_benchmark_retire_its_token():
+    """Only the timer script gets the stop signal; it hands it on to the
+    benchmark and drops the tunnel after that, so the retirement gets through."""
+    unit = (ROOT / "scripts" / "apiary-canary-benchmark.service").read_text()
+    assert "KillMode=mixed" in unit
+    timer = (ROOT / "scripts" / "canary-benchmark-timer.sh").read_text()
+    assert "trap 'kill -TERM $bench 2>/dev/null; wait $bench' TERM" in timer
+    assert "trap 'kill $tunnel 2>/dev/null' EXIT" in timer

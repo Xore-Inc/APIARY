@@ -27,7 +27,15 @@ the token must fire; in one that does not (fakenet, isolated, mitm without
 egress) it must not fire. `captured` says whether the run's DNS or HTTP tab
 names the token (its hostname or its id): a record, not part of the verdict,
 because an Office or URL token calls the apex domain with the id in the path,
-and an isolated guest resolves nothing. A CELLS_FILE has one cell per line,
+and an isolated guest resolves nothing. Kept apart from the verdict, each cell
+also records its receipt (`minted_at`, `queued_at`, `opened_at`, `first_fire`,
+`retired_at`; `open_to_fire_s` is the open-to-trigger latency), the client that displayed the carrier (`opened_by`, from the
+run's process capture) and its `outcome`: `signal-observed`,
+`opened-without-signal` (displayed by a client that does not call back, such as
+LibreOffice for an Office token), `failed-to-open` or `run-failed`. `matrix`
+ends with a summary line: the outcomes, fires per eligible (delivering) cell
+and fires per confirmed open. It first retires benchmark tokens an interrupted
+run left live; a SIGTERM still retires the current cell's token. A CELLS_FILE has one cell per line,
 `TYPE ROUTE GUEST MODE` (`#` starts a comment), e.g.
 `ms_word windows-sandbox win11 guarded`. GUEST is the guest image
 (`win11`, `win10`, `server2025`; `default` on the Linux route).
@@ -63,6 +71,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import struct
 import subprocess
 import sys
@@ -372,28 +381,82 @@ def wait_run(run_id: str, route: str, timeout: int) -> dict:
         time.sleep(30)
 
 
-def captured(run_id: str, route: str, token: str, hostname: str) -> bool:
+def captured(run_id: str, route: str, token: str, hostname: str, wait: int = 0) -> bool:
     """The run's DNS tab names the token's hostname, or its HTTP tab the token
-    id (an Office token calls the apex domain with the id in the path)."""
-    for tab, text in (("dns", hostname), ("http", token)):
-        if not text:
-            continue
-        query = urllib.parse.urlencode({"q": text})
-        status, payload, _ = call(
-            "GET",
-            f"/api/v1/workbench/runs/{run_id}/viewer/{route}/network/{tab}?{query}",
-            base_env=MOUNTED,
-        )
-        if status == 200 and any(
-            table.get("rows") for table in json.loads(payload).get("region", {}).get("tables", [])
-        ):
-            return True
-    return False
+    id (an Office token calls the apex domain with the id in the path). The
+    run's network capture is imported a little after the run completes, so
+    `wait` seconds are allowed for it to show up."""
+    end = time.monotonic() + wait
+    while True:
+        for tab, text in (("dns", hostname), ("http", token)):
+            if not text:
+                continue
+            query = urllib.parse.urlencode({"q": text})
+            status, payload, _ = call(
+                "GET",
+                f"/api/v1/workbench/runs/{run_id}/viewer/{route}/network/{tab}?{query}",
+                base_env=MOUNTED,
+            )
+            if status == 200 and any(
+                table.get("rows")
+                for table in json.loads(payload).get("region", {}).get("tables", [])
+            ):
+                return True
+        if time.monotonic() > end:
+            return False
+        time.sleep(10)
 
 
 def archive(run_id: str) -> None:
     body = {"ids": [run_id], "archived": True}
     ok(*call("POST", "/api/v1/workbench/runs/archive", body, base_env=MOUNTED), "archive")
+
+
+LAUNCHERS = {
+    "cmd.exe",
+    "conhost.exe",
+    "explorer.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "rundll32.exe",
+    "bash",
+    "sh",
+    "dash",
+    "gio",
+    "python3",
+    "xdg-open",
+}
+
+
+def opener(run_id: str, route: str, needles: list[str]) -> dict:
+    """The first process, other than a shell or launcher, whose command line
+    names the carrier (the staged sample file, or the token URL): the client
+    that displayed it. Empty when the capture shows no such process."""
+    status, payload, _ = call(
+        "GET", f"/api/v1/workbench/runs/{run_id}/viewer/{route}/processes", base_env=MOUNTED
+    )
+    if status != 200:
+        return {}
+    found = []
+    stack = list(json.loads(payload).get("nodes", []))
+    while stack:
+        node = stack.pop()
+        stack.extend(node.get("children", []))
+        line = node.get("command_line") or ""
+        name = node.get("name") or ""
+        if name.lower() not in LAUNCHERS and any(n and n in line for n in needles):
+            found.append({"name": name, "at": node.get("started_at") or ""})
+    return min(found, key=lambda p: p["at"]) if found else {}
+
+
+def outcome(state: str, fires: int, opened: bool) -> str:
+    """What the cell shows, kept apart from the verdict (#4522): a missing
+    fire is only evidence against the token when the carrier was displayed."""
+    if state != "completed":
+        return "run-failed"
+    if fires:
+        return "signal-observed"
+    return "opened-without-signal" if opened else "failed-to-open"
 
 
 def verdict(mode: str, state: str, fires: int) -> str:
@@ -408,15 +471,18 @@ def run_cell(kind: str, route: str, guest: str, mode: str, out: Path, timeout: i
     cell = {"type": kind, "route": route, "guest": guest, "mode": mode, "started": stamp}
     record = minted(kind, f"bench {kind} {route} {guest} {mode} {stamp}")
     token = record["id"]
-    cell.update(token=token, hostname=record.get("hostname", ""))
+    cell.update(token=token, hostname=record.get("hostname", ""), minted_at=now())
     try:
         lines = carried(token, out / f"{stamp}-{kind}-{guest}-{mode}")
         if kind in URL_TYPES:
+            needles = [lines[1], token, cell["hostname"]]
             run = queue(route, guest, mode, url=lines[1])
         else:
-            run = queue(route, guest, mode, sha=upload(Path(lines[0])))
+            sha = upload(Path(lines[0]))
+            needles = [sha[:16], Path(lines[0]).name]
+            run = queue(route, guest, mode, sha=sha)
         queued = time.time()
-        cell["run"] = run["id"]
+        cell.update(run=run["id"], queued_at=now())
         run = wait_run(run["id"], route, timeout)
         child = child_of(run, route)
         cell.update(state=child.get("state", ""), reason=child.get("reason", ""))
@@ -428,13 +494,71 @@ def run_cell(kind: str, route: str, guest: str, mode: str, out: Path, timeout: i
             cell["first_fire"] = first
             at = calendar.timegm(time.strptime(first[:19], "%Y-%m-%dT%H:%M:%S"))
             cell["since_queued_s"] = round(at - queued)
-        cell["captured"] = captured(run["id"], route, token, cell["hostname"])
+        cell["captured"] = captured(run["id"], route, token, cell["hostname"], wait=180)
+        shown = opener(run["id"], route, needles)
+        cell.update(opened_by=shown.get("name", ""), opened_at=shown.get("at", ""))
+        if rows and cell["opened_at"]:
+            opened = calendar.timegm(time.strptime(cell["opened_at"][:19], "%Y-%m-%dT%H:%M:%S"))
+            cell["open_to_fire_s"] = round(at - opened)
+        cell["outcome"] = outcome(cell["state"], len(rows), bool(shown))
         cell["verdict"] = verdict(mode, cell["state"], len(rows))
     finally:
-        cell["retired"] = bool(retired(token).get("retired_at"))
+        cell["retired_at"] = retired(token).get("retired_at") or ""
+        cell["retired"] = bool(cell["retired_at"])
         if cell.get("run"):
-            archive(cell["run"])
+            try:
+                archive(cell["run"])
+            except SystemExit as err:  # a run still detonating may refuse; the token is retired
+                if not isinstance(err.code, str):  # a stop signal, not a refusal
+                    raise
+                cell["archive_error"] = err.code
     return cell
+
+
+def now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def summary(cells: list[dict]) -> dict:
+    """Fires per eligible cell and per confirmed open, over the delivering
+    cells (#4522): an unopened carrier says nothing about its token."""
+    eligible = [c for c in cells if c["mode"] in DELIVERING]
+    opened = [c for c in eligible if c.get("opened_by") or c.get("fires")]
+    fired = [c for c in eligible if c.get("fires")]
+    outcomes: dict[str, int] = {}
+    for c in cells:
+        outcomes[c.get("outcome", "run-failed")] = (
+            outcomes.get(c.get("outcome", "run-failed"), 0) + 1
+        )
+    return {
+        "summary": True,
+        "cells": len(cells),
+        "outcomes": outcomes,
+        "fired_per_eligible": f"{len(fired)}/{len(eligible)}",
+        "fired_per_open": f"{len(fired)}/{len(opened)}",
+        "failed": sum(c.get("verdict") != "PASS" for c in cells),
+    }
+
+
+def sweep(max_age_s: int = 6 * 3600) -> list[str]:
+    """Retire benchmark tokens a run left live (one killed mid-cell): every
+    live self-test token whose memo starts with `bench ` and is older than a
+    cell can take."""
+    listing = json.loads(ok(*call("GET", "/api/v1/canarytokens"), "list"))
+    rows = listing.get("tokens", listing) if isinstance(listing, dict) else listing
+    done = []
+    for row in rows:
+        made = (row.get("created_at") or "")[:19]
+        if (
+            row.get("self_test") is True
+            and not row.get("retired_at")
+            and (row.get("memo") or "").startswith("bench ")
+            and made
+            and time.time() - calendar.timegm(time.strptime(made, "%Y-%m-%dT%H:%M:%S")) > max_age_s
+        ):
+            retired(row["id"])
+            done.append(row["id"])
+    return done
 
 
 def cell(args: argparse.Namespace) -> None:
@@ -453,12 +577,16 @@ def matrix(args: argparse.Namespace) -> None:
             if len(fields) != 4:
                 sys.exit(f"matrix: a cell is TYPE ROUTE GUEST MODE, not {line!r}")
             cells.append(fields)
-    failed = 0
+    swept = sweep()
+    if swept:
+        print(json.dumps({"swept": swept}), flush=True)
+    results = []
     for kind, route, guest, mode in cells:
-        result = run_cell(kind, route, guest, mode, Path(args.out), args.timeout)
-        failed += result["verdict"] != "PASS"
-        print(json.dumps(result), flush=True)
-    sys.exit(1 if failed else 0)
+        results.append(run_cell(kind, route, guest, mode, Path(args.out), args.timeout))
+        print(json.dumps(results[-1]), flush=True)
+    total = summary(results)
+    print(json.dumps(total), flush=True)
+    sys.exit(1 if total["failed"] else 0)
 
 
 def main() -> None:
@@ -496,6 +624,8 @@ def main() -> None:
         p.add_argument("--timeout", type=int, default=3600, help="seconds to wait for a run")
         p.set_defaults(run=run)
     args = parser.parse_args()
+    # A stopped timer unit (SIGTERM) still retires the cell's token and archives its run.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     args.run(args)
 
 

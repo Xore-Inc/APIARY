@@ -130,7 +130,30 @@ its HTTP tab the token id. It is not part of the verdict:
   its hostname is never resolved.
 - An isolated guest resolves nothing.
 
+Each cell also keeps a receipt and an outcome, apart from the verdict, so a
+missing fire is never ambiguous:
+- **Receipt:** `minted_at`, `queued_at`, `opened_at`, `first_fire` and
+  `retired_at`, plus `open_to_fire_s`, the latency from display to trigger.
+- **`opened_by`:** the client that displayed the carrier. It is the first
+  process in the run's process capture, other than a shell or launcher, whose
+  command line names the staged sample or the token URL.
+- **`outcome`:** one of
+  - `signal-observed`: the token fired;
+  - `opened-without-signal`: the carrier was displayed but did not call back,
+    for example an Office file opened in LibreOffice, or any carrier in a mode
+    that does not deliver;
+  - `failed-to-open`: no client displayed it;
+  - `run-failed`: the run did not complete.
+
 `matrix CELLS_FILE` runs every cell of a file and exits 1 on a FAIL.
+- Its last line is a summary: the outcomes, fires per eligible (delivering)
+  cell and fires per confirmed open.
+- Before the first cell it retires benchmark tokens that an interrupted run
+  left live: self-test tokens with a `bench ` memo, older than six hours.
+- A SIGTERM still retires the current cell's token and archives its run. When
+  the timer unit is stopped (`KillMode=mixed`), only the timer script gets the
+  signal. It hands it on to the benchmark and closes the ssh tunnel only after
+  the benchmark exits.
 
 Where the results show:
 - The canarytokens page lists benchmark fires beside the real ones, marked
@@ -144,8 +167,8 @@ workstation that holds the dev credential pair. It needs
 `loginctl enable-linger` for the user.
 - `canary-benchmark-timer.sh` runs `matrix` over `scripts/canary-benchmark.cells`
   through ssh tunnels to the homeserver's backend.
-- That file holds five win11 cells: Word, PDF, URL and DNS tokens in guarded,
-  and Word in isolated.
+- That file holds four win11 cells: Word, PDF and URL tokens in guarded, and
+  Word in isolated. DNS waits for APIARY#4779.
 - Each cell is one JSON line in
   `~/.local/state/apiary/canary-benchmark/<UTC stamp>.jsonl`.
 - A FAIL makes the service fail, so `systemctl --user --failed` shows it.
@@ -185,7 +208,12 @@ The authoritative list is `TYPES` in
 | `windows_dir` | opening the extracted folder in Windows Explorer | `desktop.ini` + icon bundle; needs a real Explorer, not a file manager |
 | `qr_code` | scanning the PNG and following the URL | |
 | `web` | anything fetching the URL: a browser, a link in a document or a mail, a script | no artifact; the URL is the bait |
-| `dns` | anything resolving the hostname, even without connecting | no artifact; the hostname is the bait. A resolver that already cached the name does not ask again |
+| `dns` | anything resolving the hostname, even without connecting | no artifact; the hostname is the bait. A resolver that already cached the name does not ask again. **Does not fire in this deployment yet:** the token zone is answered by the public DNS provider, not delegated to the canarytokens DNS server, so no query reaches it (APIARY#4779) |
+
+Office files only fire in Office itself. On guests where Office is not
+activated (win10, server2025), and on the Linux desktop, documents open in
+LibreOffice. LibreOffice does not load a token's remote resource, so `ms_word`
+and `ms_excel` cells there are a known limit, not a failure (APIARY#4522).
 
 Not offered: `aws_keys` and `kubeconfig`. Upstream mints them only with its AWS
 infrastructure (`AWSID_URL`) and its mTLS Kubernetes channel (port 6443), and
