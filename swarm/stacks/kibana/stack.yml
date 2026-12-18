@@ -19,7 +19,7 @@ services:
   kibana:
     # Same digest as the Compose Kibana: a move is not a version change, so
     # no saved-object migration runs in either direction.
-    image: docker.elastic.co/kibana/kibana:9.5.7@sha256:e34ecf8da9b5d858cbdff21a9049b4f21ee99e1039933b20c4fbdf8b500eabf5
+    image: ghcr.io/xore-inc/base-kibana:9.5.7@sha256:d1eab925200ab605ba056615c3a217d4819a3bfd9a30eaf4b5c5c7ef508f059e
     labels:
       apiary.swarm.migration: kibana
     # #3981: settings in the kibana_yml config. The wrapper exports the

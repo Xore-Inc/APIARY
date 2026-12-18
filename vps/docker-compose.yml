@@ -15,7 +15,7 @@
 #         /opt/stacks/apiary/logs/suricata -o ro,allow_other
 
 x-oidc-gateway: &oidc-gateway
-  image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+  image: ghcr.io/xore-inc/base-oauth2-proxy:v7.15.6@sha256:4ceacc7c9324ed8c232c814d065b5c9250479319f6a719f86655577876a53154
   restart: unless-stopped
   read_only: true
   security_opt: [no-new-privileges:true]
