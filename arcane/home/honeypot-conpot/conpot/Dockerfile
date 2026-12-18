@@ -113,7 +113,7 @@ COPY conpot.cfg /etc/conpot/conpot.cfg
 # host's daemon-wide no-new-privileges. Strip them and fail the build if any
 # survive (a later base or package could add new ones).
 RUN find / -xdev -type f -perm /6000 -exec chmod a-s,g-s {} + \
-    && ! find / -xdev -type f -perm /6000 | grep -q .
+    && test -z "$(find / -xdev -type f -perm /6000)"
 
 USER conpot
 
