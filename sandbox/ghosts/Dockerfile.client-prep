@@ -22,10 +22,12 @@ WORKDIR /app/Ghosts.Client.Universal
 RUN dotnet add package BouncyCastle.Cryptography --version 2.7.0 --no-restore
 RUN dotnet publish -c Release -o /app/dist
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0.16-resolute@sha256:60782e3937e2a7a7d4ea8e436adf0b3c4d005736e120702b20f7318b58337c4c
-# #4782: .NET runtime 10.0.16, plus the libc, openssl and util-linux fixes the
-# Ubuntu base predates.
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+FROM mcr.microsoft.com/dotnet/runtime:10.0.16-azurelinux3.0@sha256:9305197d8378494e12dba8081244f258ec7947d0d74ed429c00476bba7a0ddc9
+# #4782: .NET runtime 10.0.16 on Azure Linux 3.0 rather than Ubuntu resolute,
+# as Dockerfile.api-prep does (#4573): the Ubuntu runtime digests still carry
+# fixable libc, openssl and util-linux findings that the base image gate counts.
+# `tdnf upgrade` takes the updates published after the pinned digest.
+RUN tdnf -y upgrade && tdnf clean all
 COPY --from=dev /app/dist /app
 WORKDIR /app
 
