@@ -1,7 +1,7 @@
 # Copyright 2017 Carnegie Mellon University. All Rights Reserved. See LICENSE.md file for terms.
 
 # multi-stage target: dev
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff AS dev
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e AS dev
 
 COPY Ghosts.Api/. /app/Ghosts.Api
 COPY Ghosts.Domain/. /app/Ghosts.Domain
@@ -14,7 +14,7 @@ COPY Ghosts.Api/config /app/dist/config
 CMD ["dotnet", "run"]
 
 # multi-stage target: prod
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-resolute@sha256:77de3c370aa226044ddc1ba35ae0980dc65b98767b47a03e940e50f6ee9cec28 AS prod
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-resolute@sha256:624589046f9171f87f3976dedc1467a3d1ae34898cf3fbe7056e7164b86271eb AS prod
 ARG commit
 ENV COMMIT=$commit
 COPY --from=dev /app/dist /app

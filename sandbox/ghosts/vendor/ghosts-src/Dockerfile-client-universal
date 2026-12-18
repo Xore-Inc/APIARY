@@ -1,6 +1,6 @@
 # Copyright 2017 Carnegie Mellon University. All Rights Reserved. See LICENSE.md file for terms.
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff AS dev
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e AS dev
 
 COPY certs/*.crt /usr/local/share/ca-certificates/
 RUN update-ca-certificates
@@ -11,7 +11,7 @@ COPY Ghosts.Domain/. /app/Ghosts.Domain
 WORKDIR /app/Ghosts.Client.Universal
 RUN dotnet publish -c Release -o /app/dist
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0.14-resolute@sha256:89f13dc68c47e341ac875da5f2a6fd3e231cd886ed204d296439d7fd9224a682
+FROM mcr.microsoft.com/dotnet/runtime:10.0.16-resolute@sha256:60782e3937e2a7a7d4ea8e436adf0b3c4d005736e120702b20f7318b58337c4c
 COPY --from=dev /app/dist /app
 WORKDIR /app
 
