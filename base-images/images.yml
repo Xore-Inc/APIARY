@@ -82,7 +82,7 @@ images:
     name: dionaea
     tag: "0.11.0"
     upstream: dinotools/dionaea:latest
-  - dir: cuda-13.5.1-devel-ubuntu24.04
-    name: cuda
-    tag: "13.5.1-devel-ubuntu24.04"
-    upstream: nvidia/cuda:13.5.1-devel-ubuntu24.04
+  - dir: elasticsearch-9.5.7
+    name: elasticsearch
+    tag: "9.5.7"
+    upstream: docker.elastic.co/elasticsearch/elasticsearch:9.5.7
