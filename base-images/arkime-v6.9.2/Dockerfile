@@ -9,15 +9,16 @@
 # rebuilt here and arkime itself is kept as shipped:
 # - /usr/bin/geoipupdate is built with Go 1.23.3 (54 stdlib findings). Rebuilt
 #   from the same module line (v7, what upstream ships) with the current Go.
-# - the bundled npm (and its dependencies) is older than its fixed releases.
+# - the bundled npm carries tar 7 (22 findings, fix is tar 8, which npm does not
+#   accept) and nothing at runtime uses npm: it is used once here, then removed.
 # - arkime's node_modules pin vulnerable cross-spawn, net-snmp, thrift,
 #   basic-ftp, ws and vite. Updated in place (no package.json change, no
 #   install scripts), then the loaders arkime needs are required once as a
-#   build-time smoke test. tar stays: it belongs to node-gyp (build tool of
-#   re2) and its fix is a major release that node-gyp does not accept yet.
+#   build-time smoke test. node-gyp and its tar (build tool of re2, whose binary is
+#   already built) are removed with npm.
 FROM ghcr.io/arkime/arkime/arkime:v6.9.2@sha256:8994622b07ba70db426f5405bede0614a54f339117b745e2cd56ac5eeac21b75 AS upstream
 
-FROM ghcr.io/xore-inc/base-golang:1.27-trixie@sha256:752e3e7dd4eca3ba719dfe5ca53432572c0db55450121575506812f7ae7ac4de AS geoipupdate
+FROM ghcr.io/xore-inc/base-golang:1.27-trixie@sha256:b39d86163150719970886801de13655eb91c37706ae417f7c9b84e49c9ef1792 AS geoipupdate
 ARG GEOIPUPDATE_VERSION=v7.1.1
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath PATH=/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN go install -ldflags "-s -w" "github.com/maxmind/geoipupdate/v7/cmd/geoipupdate@${GEOIPUPDATE_VERSION}"
@@ -32,12 +33,13 @@ RUN apt-get update \
 COPY --from=geoipupdate /go/bin/geoipupdate /usr/bin/geoipupdate
 
 RUN set -eux; \
-    nodebin="$(ls -d /opt/arkime/node-v*-linux-x64/bin)"; \
-    export PATH="$nodebin:$PATH" HOME=/tmp; \
-    npm install -g npm@latest --no-audit --no-fund; \
+    nodedir="$(ls -d /opt/arkime/node-v*-linux-x64)"; \
+    export PATH="$nodedir/bin:$PATH" HOME=/tmp; \
     cd /opt/arkime; \
-    npm update --no-save --ignore-scripts --omit=dev --no-audit --no-fund brace-expansion picomatch; \
+    npm update --no-save --ignore-scripts --omit=dev --no-audit --no-fund brace-expansion picomatch basic-ftp; \
     npm install --no-save --ignore-scripts --omit=dev --no-audit --no-fund \
         cross-spawn@7.1.1 net-snmp@3.29.3 thrift@0.25.0 basic-ftp@6.2.1 ws@5.2.8 vite@8; \
-    node -e 'for (const m of ["cross-spawn","net-snmp","thrift","basic-ftp","ws","vite","better-sqlite3","re2","express","@elastic/elasticsearch"]) require.resolve(m, {paths: ["/opt/arkime"]})'; \
-    rm -rf /tmp/.npm /root/.npm
+    node -e 'for (const m of ["cross-spawn","net-snmp","thrift","basic-ftp","ws","vite","better-sqlite3","re2","express","@elastic/elasticsearch"]) require.resolve(m, {paths: ["/opt/arkime"]}); require("/opt/arkime/node_modules/re2"); require("/opt/arkime/node_modules/better-sqlite3")'; \
+    rm -rf /opt/arkime/node_modules/node-gyp /opt/arkime/node_modules/tar \
+        "$nodedir/lib/node_modules/npm" "$nodedir/lib/node_modules/corepack" \
+        "$nodedir/bin/npm" "$nodedir/bin/npx" "$nodedir/bin/corepack" /tmp/.npm /root/.npm
