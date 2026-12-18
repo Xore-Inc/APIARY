@@ -85,3 +85,7 @@ images:
     name: dionaea
     tag: "0.11.0"
     upstream: dinotools/dionaea:latest
+  - dir: oauth2-proxy-v7.15.6
+    name: oauth2-proxy
+    tag: "v7.15.6"
+    upstream: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
