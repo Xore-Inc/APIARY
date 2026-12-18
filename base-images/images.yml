@@ -65,10 +65,10 @@ images:
     name: suricata
     tag: "8.0.8"
     upstream: jasonish/suricata:8.0.8
-  - dir: traefik-v3.8.0
+  - dir: traefik-v3.8.3
     name: traefik
-    tag: "v3.8.0"
-    upstream: traefik:v3.8.0
+    tag: "v3.8.3"
+    upstream: traefik:v3.8.3
   - dir: alpine-edge
     name: alpine
     tag: "edge"
