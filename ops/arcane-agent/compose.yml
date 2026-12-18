@@ -26,7 +26,7 @@
 # token: rotate and revoke".
 services:
   arcane-edge-agent:
-    image: ghcr.io/getarcaneapp/agent:v3.2.1@sha256:87473da8b4b89fc01fde0fae2148faf8a667b3ccd651438c04802e1703bd3309
+    image: ghcr.io/getarcaneapp/agent:v3.4.0@sha256:c8b6f97bdf98acab9f9ca96d13124b191c454f5d2ef9caf1286ffa4aff5ae2f4
     container_name: arcane-edge-agent
     restart: unless-stopped
     environment:

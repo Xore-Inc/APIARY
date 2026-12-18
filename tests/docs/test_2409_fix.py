@@ -105,7 +105,7 @@ def _synthetic_deployed_snapshot(manifest: dict, image_ref: str) -> dict:
             "ollama_version": version,
             "image_reference": image_ref,
             "image_id": digest,
-            "repo_digests": [f"ollama/ollama@{digest}"],
+            "repo_digests": [f"{image_ref.split('@')[0].rsplit(':', 1)[0]}@{digest}"],
             "environment": [
                 f"{key}={value}" for key, value in manifest["runtime"]["environment"].items()
             ],
