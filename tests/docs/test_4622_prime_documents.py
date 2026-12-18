@@ -64,3 +64,13 @@ def test_the_guest_job_never_signs_in_or_lifts_protected_view():
     assert "Accept" in labels and "No, don't send optional data" in labels
     for forbidden in ("Sign in", "Enable Editing", "Enable Content", "Enable Macros", "Enable"):
         assert forbidden not in labels
+
+
+def test_the_shell_is_restarted_after_every_answered_chooser():
+    """#4645: Server 2025 starts the chooser once per Explorer instance; without a
+    fresh shell the next type that needs it opens nothing."""
+    job = (PACKER / "prime-documents.ps1").read_text(encoding="utf-8")
+    restart = re.search(r"^function RestartShell \{\n(.*?)^\}", job, re.M | re.S).group(1)
+    assert "Stop-Process -Force" in restart and "Start-Process explorer.exe" in restart
+    prime_pass = job[job.index("foreach ($ext in $types) {") : job.index("# Again, as a run would")]
+    assert prime_pass.index("CloseApps") < prime_pass.index("if ($answered) { RestartShell }")
