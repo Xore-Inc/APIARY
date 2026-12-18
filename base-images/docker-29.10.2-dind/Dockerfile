@@ -21,7 +21,7 @@ RUN git clone --depth 1 --branch v1.5.3 https://github.com/opencontainers/runc /
 WORKDIR /src/runc
 RUN go get golang.org/x/net@${NET} && go mod tidy && go mod vendor \
     && CGO_ENABLED=1 make static BUILDTAGS="seccomp urfave_cli_no_docs netgo osusergo" EXTRA_LDFLAGS="-w" \
-    && ./runc --version | head -1
+    && ./runc --version
 
 RUN git clone --depth 1 --branch v2.4.3 https://github.com/containerd/containerd /src/containerd
 WORKDIR /src/containerd
@@ -45,4 +45,4 @@ RUN apk --no-cache -U upgrade
 COPY --from=build --chmod=0755 /src/runc/runc /usr/local/bin/runc
 COPY --from=build --chmod=0755 /out/containerd-shim-runc-v2 /out/ctr /usr/local/bin/
 COPY --from=build --chmod=0755 /out/docker-buildx /out/docker-compose /usr/local/libexec/docker/cli-plugins/
-RUN runc --version | head -1 && ctr --version && docker buildx version && docker compose version
+RUN runc --version && ctr --version && docker buildx version && docker compose version

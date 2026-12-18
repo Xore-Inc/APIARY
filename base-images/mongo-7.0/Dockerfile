@@ -23,12 +23,14 @@ ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 RUN go install -ldflags "-s -w" "github.com/tianon/gosu@${GOSU_VERSION}" \
     && /go/bin/gosu --version
 RUN wget -q -O /tmp/js-yaml.tgz "https://registry.npmjs.org/js-yaml/-/js-yaml-${JS_YAML_VERSION}.tgz" \
-    && echo "${JS_YAML_SHA512}  /tmp/js-yaml.tgz" | sha512sum -c - \
+    && echo "${JS_YAML_SHA512}  /tmp/js-yaml.tgz" >/tmp/js-yaml.sha512 \
+    && sha512sum -c /tmp/js-yaml.sha512 \
     && mkdir -p /out/opt/js-yaml \
     && tar -xzf /tmp/js-yaml.tgz -C /out/opt/js-yaml --strip-components=1 \
     && test -f /out/opt/js-yaml/dist/js-yaml.js
 
 FROM upstream
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
     && dpkg --purge mongodb-org mongodb-org-tools mongodb-database-tools \

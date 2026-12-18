@@ -61,6 +61,7 @@ FROM ghcr.io/xore-inc/base-node:26@sha256:045e7aa0ae55fd4f09fc033953b06b405c610b
 # reaches a scanned or shipped image. Same npm release the node 26 image carried.
 ARG NPM_VERSION=11.21.3
 ARG NPM_INTEGRITY=sha512-5Cf+jE+XctbhH/zjOOqXC+ity7eec/Tkk4Ql38tf6w+1htp2wYPHmE4c1R1Es3DY227Ac14+SLrlYJwkBicbTg==
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN set -eu; \
     curl -fsSL -o /tmp/npm.tgz "https://registry.npmjs.org/npm/-/npm-${NPM_VERSION}.tgz"; \
     test "sha512-$(openssl dgst -sha512 -binary /tmp/npm.tgz | openssl base64 -A)" = "${NPM_INTEGRITY}"; \

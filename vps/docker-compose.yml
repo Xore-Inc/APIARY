@@ -124,7 +124,7 @@ services:
 
   # ===== TRAEFIK =====
   traefik:
-    image: ghcr.io/xore-inc/base-traefik:v3.8.0@sha256:1b48b3ddde007e690d1c36a115f4100e82f8d12062a87e6c475382694f71d11a
+    image: ghcr.io/xore-inc/base-traefik:v3.8.3@sha256:713c0f76800ecd5f2cc98ad1f0d6999e120cdb772ce3a1eb577129d3e0ec2a9f
     container_name: traefik
     restart: unless-stopped
     ports:

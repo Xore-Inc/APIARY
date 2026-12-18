@@ -22,6 +22,7 @@ USER root
 ARG GUAVA_VERSION=33.7.2-jre
 ARG SANITIZER_VERSION=20260101.1
 ARG MAVEN=https://repo1.maven.org/maven2
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN microdnf -y upgrade && microdnf clean all
 RUN set -eu; \
     cd /usr/share/elasticsearch/modules; \
@@ -35,10 +36,10 @@ RUN set -eu; \
         fetch "com/googlecode/owasp-java-html-sanitizer/${shim}/${SANITIZER_VERSION}" "${shim}-${SANITIZER_VERSION}.jar"; \
     done; \
     rm -rf esql-datasource-iceberg; \
-    for old in $(find . -maxdepth 2 -name 'guava-*.jar'); do \
+    find . -maxdepth 2 -name 'guava-*.jar' | while read -r old; do \
         d=$(dirname "$old"); rm -f "$old"; install -m 0644 -o root -g root "/tmp/guava-${GUAVA_VERSION}.jar" "$d/guava-${GUAVA_VERSION}.jar"; \
     done; \
-    for old in $(find . -maxdepth 2 -name 'owasp-java-html-sanitizer-*.jar'); do \
+    find . -maxdepth 2 -name 'owasp-java-html-sanitizer-*.jar' | while read -r old; do \
         d=$(dirname "$old"); rm -f "$old"; \
         for j in owasp-java-html-sanitizer java8-shim java10-shim; do \
             install -m 0644 -o root -g root "/tmp/${j}-${SANITIZER_VERSION}.jar" "$d/${j}-${SANITIZER_VERSION}.jar"; \

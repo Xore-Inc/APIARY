@@ -19,6 +19,8 @@ FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54af
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get -y install --no-install-recommends nodejs npm ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+# every spec in the loop is pinned to an exact version
+# hadolint ignore=DL3016
 RUN set -eu; \
     for spec in cross-spawn@7.1.1 dompurify@3.5.0 minimatch@11.0.7 ws@8.23.0 tar@8.0.2; do \
         name=${spec%@*}; \
