@@ -147,7 +147,12 @@ def test_the_sweep_retires_only_old_live_benchmark_tokens(monkeypatch):
     old = "2026-01-01T00:00:00Z"
     fresh = bench.time.strftime("%Y-%m-%dT%H:%M:%SZ", bench.time.gmtime())
     rows = [
-        {"id": "a", "self_test": True, "memo": "bench ms_word", "created_at": old},
+        {
+            "id": "a",
+            "self_test": True,
+            "memo": "[apiary self-test] bench ms_word",
+            "created_at": old,
+        },
         {"id": "b", "self_test": True, "memo": "bench ms_word", "created_at": fresh},
         {"id": "c", "self_test": False, "memo": "bench ms_word", "created_at": old},
         {"id": "d", "self_test": True, "memo": "test12", "created_at": old},
@@ -160,6 +165,11 @@ def test_the_sweep_retires_only_old_live_benchmark_tokens(monkeypatch):
     monkeypatch.setattr(bench, "retired", lambda token: gone.append(token) or {})
     assert bench.sweep() == ["a"]
     assert gone == ["a"]
+
+
+def test_the_sweep_prefix_is_the_backends():
+    src = (ROOT / "arcane/home/honeypot-dashboard/backend-service/src/canarytokens.rs").read_text()
+    assert f'SELF_TEST_MEMO_PREFIX: &str = "{bench.SELF_TEST_MEMO_PREFIX}";' in src
 
 
 def test_a_stopped_unit_lets_the_benchmark_retire_its_token():

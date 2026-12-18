@@ -320,6 +320,8 @@ def retired(token: str) -> dict:
 # --- One matrix cell, end to end (APIARY#4522's scripted rerun) ---
 
 DELIVERING = ("guarded", "tor", "proxy")
+# The backend prefixes every self-test token's memo (canarytokens.rs SELF_TEST_MEMO_PREFIX).
+SELF_TEST_MEMO_PREFIX = "[apiary self-test] "
 URL_TYPES = ("web_image", "web", "dns")
 TERMINAL = ("completed", "skipped", "failed", "timed_out", "cancelled")
 RUN_ID = re.compile(r"run_[0-9a-f]{16,64}")
@@ -552,7 +554,7 @@ def sweep(max_age_s: int = 6 * 3600) -> list[str]:
         if (
             row.get("self_test") is True
             and not row.get("retired_at")
-            and (row.get("memo") or "").startswith("bench ")
+            and (row.get("memo") or "").removeprefix(SELF_TEST_MEMO_PREFIX).startswith("bench ")
             and made
             and time.time() - calendar.timegm(time.strptime(made, "%Y-%m-%dT%H:%M:%S")) > max_age_s
         ):
