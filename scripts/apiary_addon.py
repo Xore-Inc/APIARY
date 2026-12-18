@@ -15,6 +15,8 @@ wired today.
   check                validate + render --check + parity (what CI runs)
   enable NAME          install NAME into the repo files (nothing live); a pilot needs --adopt
   disable NAME         uninstall NAME from the repo files; logs and indexed history are untouched
+  repin [NAME...] --digests FILE | NAME --ref REF
+                       move add-ons to new image digests (manifest image.ref, then render)
   inventory            print the per-sensor wiring tables of docs/addons/INVENTORY.md
 
 Manifest status, and who owns the deployed items (stack file, portbridge RULES token,
@@ -862,6 +864,13 @@ def cmd_render(tree: Tree, check: bool, out: Path | None) -> int:
                 f"\n{len(changes)} generated file(s) out of sync: run scripts/apiary addon render",
                 file=sys.stderr,
             )
+            if any(p.startswith("swarm/stacks/") for p in changes):
+                print(
+                    "A generated stack file was edited by hand. Its image pin lives in the "
+                    "manifest: re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "
+                    "'Re-pins'), never in stack.yml.",
+                    file=sys.stderr,
+                )
             return 1
         print("generated files in sync")
         return 0
@@ -1265,6 +1274,85 @@ def cmd_check(tree: Tree) -> int:
     return 0
 
 
+# ----------------------------------------------------------------------------- repin
+
+
+def repository(ref: str) -> str:
+    return ref.split("@", 1)[0]
+
+
+def repin(tree: Tree, names: list[str] | None, refs: dict[str, str]) -> list[tuple[str, str, str]]:
+    """Move add-ons to new image digests. refs maps repository -> pinned ref.
+
+    The manifest owns the pin of every add-on except a pilot, whose pin is still
+    the hand-written stack file's (re-pinned there, as before the cutover).
+    Returns (name, outcome, detail) rows; edits are held in tree.
+    """
+    rows: list[tuple[str, str, str]] = []
+    addons = load(tree, names or None)
+    for a in addons:
+        ref = a["image"]["ref"]
+        repo = repository(ref)
+        new = refs.get(repo)
+        if a["status"] == "pilot":
+            rows.append(
+                (a["name"], "skipped", f"pilot: re-pin swarm/stacks/{a['stack']['name']}/stack.yml")
+            )
+            continue
+        if new is None:
+            rows.append((a["name"], "unchanged", f"{repo} not in the digest list"))
+            continue
+        if not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", new) or repository(new) != repo:
+            raise Problem(f"{a['name']}: {new!r} is not a digest-pinned ref of {repo}")
+        if new == ref:
+            rows.append((a["name"], "unchanged", "already pinned to it"))
+            continue
+        tree.write(a["_file"], set_manifest_field(tree.need(a["_file"]), "ref", new, indent="  "))
+        rows.append(
+            (a["name"], "re-pinned", f"{ref.split('@')[1][:19]} -> {new.split('@')[1][:19]}")
+        )
+    if any(r[1] == "re-pinned" for r in rows):
+        render_all(tree, load(tree))
+    return rows
+
+
+def digest_refs(path: Path) -> dict[str, str]:
+    """repository -> ref from a Containers run's image-digests.json (check-swarm-images.py manifest)."""
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if doc.get("schema") != 1 or not isinstance(doc.get("images"), dict):
+        raise Problem(f"{path}: not an image-digests.json (schema 1)")
+    return {info["repository"]: info["ref"] for info in doc["images"].values()}
+
+
+def cmd_repin(
+    tree: Tree, names: list[str], digests: Path | None, ref: str | None, dry_run: bool
+) -> int:
+    if (digests is None) == (ref is None):
+        print("repin needs exactly one of --digests FILE or --ref REF", file=sys.stderr)
+        return 2
+    if ref is not None and len(names) != 1:
+        print("--ref re-pins one add-on: name it", file=sys.stderr)
+        return 2
+    if ref is not None:
+        a = load(tree, names)[0]
+        want = repository(a["image"]["ref"])
+        if repository(ref) != want or not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", ref):
+            raise Problem(f"{a['name']}: --ref must be a digest-pinned ref of {want}, got {ref!r}")
+    refs = digest_refs(digests) if digests else {repository(ref or ""): ref or ""}
+    rows = repin(tree, names, refs)
+    for name, outcome, detail in rows:
+        print(f"{name:24} {outcome:10} {detail}")
+    changes = tree.changes()
+    if dry_run:
+        for path, (old, new) in sorted(changes.items()):
+            sys.stdout.write(diff_text(path, old, new))
+        print(f"\ndry run: {len(changes)} file(s) would change; nothing written")
+        return 0
+    for path in tree.flush():
+        print(f"wrote {path}")
+    return 0
+
+
 # ----------------------------------------------------------------------------- new
 
 
@@ -1413,6 +1501,13 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--dry-run", action="store_true", help="print the diff, write nothing")
         if name == "enable":
             p.add_argument("--adopt", action="store_true", help="cut a pilot over to the manifest")
+    p = sub.add_parser(
+        "repin", help="move add-ons to new image digests (the manifest owns the pin)"
+    )
+    p.add_argument("names", nargs="*", help="limit to these add-ons (default: all)")
+    p.add_argument("--digests", type=Path, help="image-digests.json of a Containers run")
+    p.add_argument("--ref", help="one digest-pinned ref for the one named add-on")
+    p.add_argument("--dry-run", action="store_true", help="print the diff, write nothing")
     p = sub.add_parser("inventory", help="print the per-sensor wiring tables")
     p.add_argument("--dashboard", type=Path, help="apiary-dashboard's src/lib/sensorSpecs.ts")
     args = ap.parse_args(argv)
@@ -1428,6 +1523,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_parity(tree, args.names)
         if args.cmd == "check":
             return cmd_check(tree)
+        if args.cmd == "repin":
+            return cmd_repin(tree, args.names, args.digests, args.ref, args.dry_run)
         if args.cmd == "inventory":
             sys.stdout.write(inventory(tree, args.dashboard))
             return 0
