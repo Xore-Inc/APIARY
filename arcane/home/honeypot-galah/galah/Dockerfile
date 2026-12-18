@@ -81,6 +81,15 @@ RUN python3 /tmp/timeout_patch.py
 COPY json_log_rotation_patch.py /tmp/json_log_rotation_patch.py
 RUN python3 /tmp/json_log_rotation_patch.py
 RUN go mod download
+# #4776: upstream's go.mod at GALAH_REF pins golang.org/x/crypto v0.23.0,
+# golang.org/x/net v0.25.0 and google.golang.org/grpc v1.62.1, with 19 critical
+# and further high advisories fixed in x/crypto 0.52.0, x/net 0.60.0 and grpc
+# 1.79.3. Raise the three modules (and what they pull) to their newest
+# releases here, as a recorded deviation from upstream until its go.mod moves;
+# drop this step once the pinned ref already requires these versions or newer.
+RUN go get golang.org/x/crypto@v0.62.0 golang.org/x/net@v0.65.0 \
+      google.golang.org/grpc@v1.86.0 \
+ && go mod tidy
 RUN CGO_ENABLED=1 GOOS=linux go build -trimpath \
     -ldflags "-s -w -X main.version=$GALAH_REF" \
     -o /galah ./cmd/galah
