@@ -277,6 +277,18 @@ Node images), published as `ghcr.io/xore-inc/base-<name>:<tag>`.
 by digest, like any other base image. The #4284 socat image was the first of
 this kind.
 
+**Rebuilt parts (#4572).** Two definitions go beyond the distribution's own
+fixes, because upstream ships vulnerable parts a package upgrade does not touch;
+the application itself (arkime, zeek, zkg) is kept as shipped. `arkime`
+rebuilds `geoipupdate` (v7 line, current Go via `base-golang`), upgrades the
+bundled npm and updates the flagged node modules in place, with a require smoke
+test at build time. `zeek` replaces Debian's python3-git with GitPython 3.2.1
+(`/usr/local`). Left as upstream, with the reason in each Dockerfile header:
+Debian's nodejs 20.19.2 in zeek (the zeek binary links libnode.so.115) and tar
+inside node-gyp in arkime (the fix is a major release node-gyp rejects). Review
+trigger: a Debian nodejs 20 security update, a zeek release on a newer libnode,
+or a node-gyp release that accepts tar 8.
+
 **What the gate measures.** A definition's own upstream `FROM` is measured at
 its output: once a consumer pins `ghcr.io/xore-inc/base-<name>:<tag>@sha256:...`,
 the full scan lists and scans that derived ref instead of the definition's
