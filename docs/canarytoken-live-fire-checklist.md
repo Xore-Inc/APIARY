@@ -150,8 +150,10 @@ missing fire is never ambiguous:
   cell and fires per confirmed open.
 - Before the first cell it retires benchmark tokens that an interrupted run
   left live: self-test tokens with a `bench ` memo, older than six hours.
-- A SIGTERM, as when the timer unit is stopped, still retires the current
-  cell's token and archives its run.
+- A SIGTERM still retires the current cell's token and archives its run. When
+  the timer unit is stopped (`KillMode=mixed`), only the timer script gets the
+  signal. It hands it on to the benchmark and closes the ssh tunnel only after
+  the benchmark exits.
 
 Where the results show:
 - The canarytokens page lists benchmark fires beside the real ones, marked

@@ -9,3 +9,6 @@ Type=oneshot
 # (~/.config/apiary, 0600); install-canary-benchmark.sh puts the scripts here.
 ExecStart=%h/.local/libexec/apiary-canary-benchmark/canary-benchmark-timer.sh
 TimeoutStartSec=4h
+# Stop: SIGTERM to the script only, which lets the benchmark retire its token first.
+KillMode=mixed
+TimeoutStopSec=120

@@ -160,3 +160,13 @@ def test_the_sweep_retires_only_old_live_benchmark_tokens(monkeypatch):
     monkeypatch.setattr(bench, "retired", lambda token: gone.append(token) or {})
     assert bench.sweep() == ["a"]
     assert gone == ["a"]
+
+
+def test_a_stopped_unit_lets_the_benchmark_retire_its_token():
+    """Only the timer script gets the stop signal; it hands it on to the
+    benchmark and drops the tunnel after that, so the retirement gets through."""
+    unit = (ROOT / "scripts" / "apiary-canary-benchmark.service").read_text()
+    assert "KillMode=mixed" in unit
+    timer = (ROOT / "scripts" / "canary-benchmark-timer.sh").read_text()
+    assert "trap 'kill -TERM $bench 2>/dev/null; wait $bench' TERM" in timer
+    assert "trap 'kill $tunnel 2>/dev/null' EXIT" in timer

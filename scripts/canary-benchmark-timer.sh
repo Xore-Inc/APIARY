@@ -30,5 +30,11 @@ for _ in $(seq 1 50); do
   (exec 3<>/dev/tcp/127.0.0.1/18182) 2>/dev/null && break
   sleep 0.2
 done
+# The unit stops with KillMode=mixed: only this shell gets the SIGTERM. It hands it on to
+# the benchmark, which retires the current cell's token and archives its run through the
+# tunnel, and the tunnel goes only after that (the EXIT trap).
 CANARY_BENCH_BACKEND_URL=http://127.0.0.1:18181 CANARY_BENCH_MOUNTED_URL=http://127.0.0.1:18182 \
-  python3 -I "$here/canary-benchmark.py" matrix "$cells" --out "$state/carriers" | tee "$state/$stamp.jsonl"
+  python3 -I "$here/canary-benchmark.py" matrix "$cells" --out "$state/carriers" > >(tee "$state/$stamp.jsonl") &
+bench=$!
+trap 'kill -TERM $bench 2>/dev/null; wait $bench' TERM
+wait $bench
