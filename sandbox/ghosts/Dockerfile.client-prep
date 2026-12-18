@@ -22,8 +22,10 @@ WORKDIR /app/Ghosts.Client.Universal
 RUN dotnet add package BouncyCastle.Cryptography --version 2.7.0 --no-restore
 RUN dotnet publish -c Release -o /app/dist
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0.16-azurelinux3.0@sha256:9305197d8378494e12dba8081244f258ec7947d0d74ed429c00476bba7a0ddc9
-# #4782: .NET runtime 10.0.16 on Azure Linux 3.0 rather than Ubuntu resolute,
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-azurelinux3.0@sha256:1d1cc18e4952d44d45a89efb21b4f70bc8a1a9b64eccea575dcf5c1b2c99b2ea
+# #4782: .NET 10.0.16 on Azure Linux 3.0 rather than Ubuntu resolute (the runtime-only
+# azurelinux digest still scans with fixable findings; this aspnet digest, which
+# carries the same NETCore.App runtime, scans clean),
 # as Dockerfile.api-prep does (#4573): the Ubuntu runtime digests still carry
 # fixable libc, openssl and util-linux findings that the base image gate counts.
 # `tdnf upgrade` takes the updates published after the pinned digest.
