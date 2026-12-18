@@ -3,6 +3,8 @@
 import importlib.util
 import pathlib
 
+import pytest
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
     "canary_benchmark", ROOT / "scripts" / "canary-benchmark.py"
@@ -180,3 +182,19 @@ def test_a_stopped_unit_lets_the_benchmark_retire_its_token():
     timer = (ROOT / "scripts" / "canary-benchmark-timer.sh").read_text()
     assert "trap 'kill -TERM $bench 2>/dev/null; wait $bench' TERM" in timer
     assert "trap 'kill $tunnel 2>/dev/null' EXIT" in timer
+
+
+def test_a_carrier_is_written_only_inside_its_output_dir(tmp_path):
+    # Aikido AIK_py_LFI: the carrier's name comes from the token id and a fixed
+    # suffix only, and its resolved path must sit directly in the output dir.
+    path = bench.write_carrier(tmp_path, "abcdefgh12345", ".url", b"[InternetShortcut]\r\n")
+    assert path.parent == tmp_path.resolve()
+    assert path.read_bytes() == b"[InternetShortcut]\r\n"
+    for token, suffix in (
+        ("../etc", ".url"),
+        ("abc", ".u/rl"),
+        ("ABC", ".pdf"),
+        ("a" * 65, ".pdf"),
+    ):
+        with pytest.raises(SystemExit):
+            bench.write_carrier(tmp_path, token, suffix, b"x")
