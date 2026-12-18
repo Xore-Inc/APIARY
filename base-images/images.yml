@@ -4,7 +4,6 @@
 # the derived image by digest; scripts/base-images.py re-points every consumer
 # ref of `upstream` (any digest) and of the derived image to the new digest.
 # See docs/CI-CD.md ("Derived base images").
-# Not derived yet (tracked on #3923): node 26 (npm bundles tar 7, npm/cli#10404).
 images:
   - dir: alpine-3.24
     name: alpine
@@ -142,3 +141,11 @@ images:
     name: filebeat
     tag: "9.5.7"
     upstream: docker.elastic.co/beats/filebeat:9.5.7
+  - dir: node-26
+    name: node
+    tag: "26"
+    upstream: node:26
+  - dir: docker-29.10.2-dind
+    name: docker
+    tag: "29.10.2-dind"
+    upstream: docker:29.10.2-dind

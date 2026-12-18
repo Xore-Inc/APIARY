@@ -55,6 +55,19 @@ RUN wget -O archive.zip "https://github.com/thinkst/canarytokens/archive/${CANAR
     echo "${CANARY_PLATFORM_REF}" > /COMMIT_SHA
 
 FROM node:26@sha256:7cac8c49096be811e6fd4b965ace0998580f863837b09ad882cc236c461ac48a AS frontend-builder
+# #3923: the derived node base image ships without npm (npm bundles a tar copy whose
+# findings are fixed only in tar 8, which breaks npm). The build fetches npm itself,
+# checked against the registry's published integrity, into this stage only: it never
+# reaches a scanned or shipped image. Same npm release the node 26 image carried.
+ARG NPM_VERSION=11.21.3
+ARG NPM_INTEGRITY=sha512-5Cf+jE+XctbhH/zjOOqXC+ity7eec/Tkk4Ql38tf6w+1htp2wYPHmE4c1R1Es3DY227Ac14+SLrlYJwkBicbTg==
+RUN set -eu; \
+    curl -fsSL -o /tmp/npm.tgz "https://registry.npmjs.org/npm/-/npm-${NPM_VERSION}.tgz"; \
+    test "sha512-$(openssl dgst -sha512 -binary /tmp/npm.tgz | openssl base64 -A)" = "${NPM_INTEGRITY}"; \
+    mkdir -p /usr/local/lib/node_modules/npm; \
+    tar -xzf /tmp/npm.tgz -C /usr/local/lib/node_modules/npm --strip-components=1; \
+    ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm; \
+    rm /tmp/npm.tgz; npm --version
 WORKDIR /build
 COPY --from=builder /srv/frontend_vue /build/frontend
 WORKDIR /build/frontend
