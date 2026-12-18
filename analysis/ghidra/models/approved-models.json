@@ -19,7 +19,7 @@
       "OLLAMA_NUM_PARALLEL": "1"
     },
     "ollama_image": "ghcr.io/xore-inc/base-ollama:0.40.24@sha256:27f6633f95b087846d642e5bf717a65ad51d26b0c91ce4afa2f49c7498193ecd",
-    "ollama_image_id": "sha256:9a0bd8d7a50edcabfaf3ede8d6682e3ef864cb6fa31963676085a08cb17aae56",
+    "ollama_image_id": "sha256:27f6633f95b087846d642e5bf717a65ad51d26b0c91ce4afa2f49c7498193ecd",
     "ollama_repo_digest": "ghcr.io/xore-inc/base-ollama@sha256:27f6633f95b087846d642e5bf717a65ad51d26b0c91ce4afa2f49c7498193ecd",
     "ollama_version": "0.40.24"
   },

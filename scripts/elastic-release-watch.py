@@ -127,6 +127,24 @@ def find_pins(repo: str) -> list[tuple[Path, str, str]]:
     return pins
 
 
+def find_derived_pins(name: str) -> list[tuple[Path, str, str]]:
+    """#3923: the same image pinned through its derived base image
+    (ghcr.io/xore-inc/base-<name>:X.Y.Z@sha256:...), as (file, version, ref).
+
+    Compose files and stacks pin the derived image; the upstream ref lives in
+    the definition and in test scripts. Both count toward the cadence check.
+    """
+    pattern = re.compile(
+        rf"ghcr\.io/xore-inc/base-{re.escape(name)}:(\d+\.\d+\.\d+)@(sha256:[0-9a-f]{{64}})"
+    )
+    pins: list[tuple[Path, str, str]] = []
+    for path in pin_files():
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for m in pattern.finditer(text):
+            pins.append((path, m.group(1), f"{m.group(1)}@{m.group(2)}"))
+    return pins
+
+
 def fetch_tags(repo: str) -> list[str]:
     last: Exception | None = None
     for attempt in range(1, FETCH_ATTEMPTS + 1):
@@ -172,22 +190,32 @@ def main(dry_run: bool = False) -> int:
         name, repo = image["name"], image["repo"]
 
         pins = find_pins(repo)
-        if not pins:
+        derived_pins = find_derived_pins(name)
+        if not pins and not derived_pins:
             unchecked.append(f"{name}: no {repo} pin found in the repository's tracked files")
             continue
 
         # #2315's actual defect class: the same image pinned in two compose
         # files and only one of them bumped. Divergence is a finding, not a
         # detail to paper over by picking the first match.
-        distinct = sorted({ref for _, _, ref in pins})
-        if len(distinct) > 1:
-            detail = "; ".join(f"{p.relative_to(ROOT)} -> {ref}" for p, _, ref in pins)
-            unchecked.append(f"{name}: pins disagree across the repository ({detail})")
+        # The upstream ref (definition, test scripts) and the derived-image ref
+        # (compose, stacks) each have one digest, and both name one version.
+        bad = []
+        for group, label in ((pins, "upstream"), (derived_pins, "derived")):
+            if len({ref for _, _, ref in group}) > 1:
+                detail = "; ".join(f"{p.relative_to(ROOT)} -> {ref}" for p, _, ref in group)
+                bad.append(f"{label} pins disagree ({detail})")
+        versions = {version for _, version, _ in pins + derived_pins}
+        if len(versions) > 1:
+            bad.append(f"upstream and derived pins name different versions ({sorted(versions)})")
+        if bad:
+            unchecked.append(f"{name}: " + "; ".join(bad))
             continue
 
-        pinned = pins[0][1]
-        where = ", ".join(str(p.relative_to(ROOT)) for p, _, _ in pins)
-        print(f"{name}: pinned {distinct[0]} in {len(pins)} place(s): {where}")
+        all_pins = pins + derived_pins
+        pinned = all_pins[0][1]
+        where = ", ".join(str(p.relative_to(ROOT)) for p, _, _ in all_pins)
+        print(f"{name}: pinned {pinned} in {len(all_pins)} place(s): {where}")
 
         try:
             tags = fetch_tags(repo)
