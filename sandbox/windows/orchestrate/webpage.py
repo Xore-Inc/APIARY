@@ -208,8 +208,10 @@ def iso_at(t: float | None) -> str:
 def snapshot_timeline(snaps: list[dict], job: str, frames: list[dict]) -> list[dict]:
     """dash#612 item 26: each DOM snapshot of a page with its time, trigger and
     screenshot, ready to show. The screenshot is the one the launcher took at
-    the same instant (`<job>.dom-<file>.jpg`), else the guest frame
-    (`<job>.shot-NN.png`) nearest in time within FRAME_PAIR_SECONDS, else null."""
+    the same instant (`<job>.dom-<NNN>-<target>.jpg`). Without one it is the
+    guest frame (`<job>.shot-NN.png`) nearest in time within
+    FRAME_PAIR_SECONDS that lies between the navigations around the snapshot
+    (never a frame of the page before or after), else null."""
     stamps = []
     for frame in frames:
         try:
@@ -217,6 +219,7 @@ def snapshot_timeline(snaps: list[dict], job: str, frames: list[dict]) -> list[d
             stamps.append((at, int(frame["index"])))
         except (ValueError, KeyError, TypeError):
             continue
+    navs = sorted(s["t"] for s in snaps if s["trigger"] == "navigation" and s["t"])
     out = []
     budget = MAX_TIMELINE_TOTAL
     for s in snaps:
@@ -224,9 +227,11 @@ def snapshot_timeline(snaps: list[dict], job: str, frames: list[dict]) -> list[d
         budget -= len(html)
         shot = f"{job}.dom-{s['shot']}" if s.get("shot") else None
         if not shot and s["t"] and stamps:
-            gap, index = min((abs(at - s["t"]), index) for at, index in stamps)
-            if gap <= FRAME_PAIR_SECONDS:
-                shot = f"{job}.shot-{index:02d}.png"
+            low = max([s["t"] - FRAME_PAIR_SECONDS] + [n for n in navs if n <= s["t"]])
+            high = min([s["t"] + FRAME_PAIR_SECONDS] + [n for n in navs if n > s["t"]])
+            near = [(abs(at - s["t"]), index) for at, index in stamps if low <= at < high]
+            if near:
+                shot = f"{job}.shot-{min(near)[1]:02d}.png"
         out.append(
             {
                 "seq": s["seq"],
@@ -751,9 +756,11 @@ def build(args) -> dict:
                         "size": len(served),
                         "sha256": hashlib.sha256(served.encode()).hexdigest() if served else "",
                     },
-                    "snapshots": len(page_snaps),
                     # dash#612 item 26: the snapshots themselves, in time order.
-                    "timeline": snapshot_timeline(page_snaps, args.job, frames.get("frames") or []),
+                    "snapshots": snapshot_timeline(
+                        page_snaps, args.job, frames.get("frames") or []
+                    ),
+                    "snapshot_count": len(page_snaps),
                     "changes": sum(d["changes"] for d in diffs),
                     "diffs": diffs,
                 },

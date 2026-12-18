@@ -347,6 +347,22 @@ class SnapshotTimelineTests(unittest.TestCase):
         self.assertEqual(timeline[1]["screenshot_file"], "windows-x.shot-03.png")
         self.assertIsNone(timeline[2]["screenshot_file"])
 
+    def test_a_frame_is_never_borrowed_across_a_navigation(self):
+        frames = [
+            {"index": 1, "at": "1970-01-01T00:01:45Z"},
+            {"index": 2, "at": "1970-01-01T00:01:35Z"},
+        ]
+        timeline = webpage.snapshot_timeline(
+            [self.snap(1, 100.0), self.snap(2, 104.0, "navigation"), self.snap(3, 110.0)],
+            "j",
+            frames,
+        )
+        # 1 (t=100) may not take frame 1 (t=105): page 2 had already loaded.
+        self.assertEqual(
+            [e["screenshot_file"] for e in timeline],
+            ["j.shot-02.png", "j.shot-01.png", "j.shot-01.png"],
+        )
+
     def test_the_html_is_bounded_and_says_so(self):
         big = "x" * (webpage.MAX_TIMELINE_HTML + 5)
         entry = webpage.snapshot_timeline([self.snap(1, 1.0, html=big)], "j", [])[0]
