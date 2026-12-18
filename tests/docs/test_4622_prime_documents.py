@@ -64,3 +64,12 @@ def test_the_guest_job_never_signs_in_or_lifts_protected_view():
     assert "Accept" in labels and "No, don't send optional data" in labels
     for forbidden in ("Sign in", "Enable Editing", "Enable Content", "Enable Macros", "Enable"):
         assert forbidden not in labels
+
+
+def test_every_chooser_type_is_primed_before_acrobat_starts():
+    """#4645: on Server 2025, once Acrobat has run, opening a type that still needs
+    the chooser starts no OpenWith at all, so .pdf is primed last."""
+    job = (PACKER / "prime-documents.ps1").read_text(encoding="utf-8")
+    types = re.findall(r'"(\.\w+)"', re.search(r"^\$types = @\((.*?)\)$", job, re.M).group(1))
+    assert sorted(types) == [".doc", ".docx", ".pdf", ".rtf", ".xls", ".xlsx"]
+    assert types[-1] == ".pdf"

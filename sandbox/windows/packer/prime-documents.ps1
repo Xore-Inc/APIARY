@@ -259,7 +259,11 @@ function Open($f) {
   cmd /c start `"`" "$path"
 }
 
-$types = @(".docx", ".xlsx", ".pdf", ".rtf", ".doc", ".xls")
+# #4645: .pdf goes last. On Server 2025, once Acrobat has started, opening a
+# type that still needs the "Select an app" chooser starts no OpenWith at all,
+# so nothing ever asks (seen with .rtf, whose old default WordPad is gone).
+# Every type that needs the chooser is answered before Acrobat's first start.
+$types = @(".docx", ".xlsx", ".rtf", ".doc", ".xls", ".pdf")
 Start-Sleep -Seconds 30
 # #4644: Windows 10 has no WebView2 Runtime (Windows 11 and Server 2025 ship it), and
 # Acrobat Reader puts "needs WebView2 to run" in front of every PDF without it. The
