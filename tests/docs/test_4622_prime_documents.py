@@ -66,10 +66,11 @@ def test_the_guest_job_never_signs_in_or_lifts_protected_view():
         assert forbidden not in labels
 
 
-def test_every_chooser_type_is_primed_before_acrobat_starts():
-    """#4645: on Server 2025, once Acrobat has run, opening a type that still needs
-    the chooser starts no OpenWith at all, so .pdf is primed last."""
+def test_the_shell_is_restarted_after_every_answered_chooser():
+    """#4645: Server 2025 starts the chooser once per Explorer instance; without a
+    fresh shell the next type that needs it opens nothing."""
     job = (PACKER / "prime-documents.ps1").read_text(encoding="utf-8")
-    types = re.findall(r'"(\.\w+)"', re.search(r"^\$types = @\((.*?)\)$", job, re.M).group(1))
-    assert sorted(types) == [".doc", ".docx", ".pdf", ".rtf", ".xls", ".xlsx"]
-    assert types[-1] == ".pdf"
+    restart = re.search(r"^function RestartShell \{\n(.*?)^\}", job, re.M | re.S).group(1)
+    assert "Stop-Process -Force" in restart and "Start-Process explorer.exe" in restart
+    prime_pass = job[job.index("foreach ($ext in $types) {") : job.index("# Again, as a run would")]
+    assert prime_pass.index("CloseApps") < prime_pass.index("if ($answered) { RestartShell }")
