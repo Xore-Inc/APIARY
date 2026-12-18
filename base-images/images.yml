@@ -134,3 +134,11 @@ images:
     name: elasticsearch
     tag: "9.5.7"
     upstream: docker.elastic.co/elasticsearch/elasticsearch:9.5.7
+  - dir: kibana-9.5.7
+    name: kibana
+    tag: "9.5.7"
+    upstream: docker.elastic.co/kibana/kibana:9.5.7
+  - dir: filebeat-9.5.7
+    name: filebeat
+    tag: "9.5.7"
+    upstream: docker.elastic.co/beats/filebeat:9.5.7
