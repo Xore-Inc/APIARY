@@ -1992,7 +1992,7 @@ jobs:
           - name: Sensor add-ons, golden ingest parity (#4112)
             home: true
             run: |
-              uv pip install -q pyyaml
+              uv pip install -q pyyaml jsonschema==4.26.0
               addons/tests/test_golden.sh
 
           - name: conpot persona extraction in geoip-honeypot pipeline (#567)
