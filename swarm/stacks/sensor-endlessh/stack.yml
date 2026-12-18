@@ -17,7 +17,7 @@
 #   healthcheck replace it (an unhealthy task is replaced by swarm).
 services:
   endlessh:
-    image: ghcr.io/xore-inc/honeypot-endlessh-honeypot@sha256:3ac6064a8ce7c565e02e6ff8fc11783631914dc3182fe9025153711cdcf79768
+    image: ghcr.io/xore-inc/honeypot-endlessh-honeypot@sha256:31eee466d163280bf139335a43c8a33a2409ba705e5810fe6659a2db9364d476
     ports:
       - target: 2222
         published: 19024

@@ -29,7 +29,7 @@
 # every TCP rule, PROXY_PROTOCOL=1 as in Compose).
 services:
   multipot:
-    image: ghcr.io/xore-inc/honeypot-multipot@sha256:b55a61d528172cf0a19a378136b468daf6c1e01c99e2d5795d449c55dbed1722
+    image: ghcr.io/xore-inc/honeypot-multipot@sha256:5ef350c139e34e50df3a882476f8222a31d33e78a1e9a8b0a309568ec500323e
     ports:
       - target: 9200
         published: 19200
