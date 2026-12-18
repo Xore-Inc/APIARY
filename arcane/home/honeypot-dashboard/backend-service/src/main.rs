@@ -9,7 +9,7 @@
 //! says otherwise — see the library's `resolve_service_token`.
 
 use apiary_backend::{
-    allow_unauth_dev_from_env, audit, backend_role_from_env, build_stamp, config_history, dashboard, es, fleet, git_revision, host_fs,
+    allow_unauth_dev_from_env, audit, backend_role_from_env, backend_tls, build_stamp, config_history, dashboard, es, fleet, git_revision, host_fs,
     host_gateway, obs, resolve_service_token, trust, worker, worker_router, AppState, BackendRole,
 };
 use std::{net::SocketAddr, sync::Arc};
@@ -43,6 +43,15 @@ async fn main() -> anyhow::Result<()> {
     // no API credential (and refuses to boot with one); only the API role
     // goes through the #2183 gate and the #3577 trust configuration.
     let role = backend_role_from_env(&env)?;
+    // #3577 (#3870): the optional mutual-TLS listener beside LISTEN_ADDR.
+    // Read before anything else starts, so a bad certificate refuses to boot.
+    let tls = match role {
+        BackendRole::Api => backend_tls::from_env(&env, chrono::Utc::now().timestamp())?,
+        BackendRole::Worker => {
+            backend_tls::refuse_for_worker(&env)?;
+            None
+        }
+    };
     let (trust, others) = match role {
         BackendRole::Worker => {
             tracing::info!("credentials: none (BACKEND_ROLE=worker serves no /api/v1, #4235)");
@@ -105,7 +114,23 @@ async fn main() -> anyhow::Result<()> {
         "apiary-backend listening"
     );
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
+    let Some(tls) = tls else {
+        axum::serve(listener, app).await?;
+        return Ok(());
+    };
+    // Names, counts and dates only: never key or certificate material.
+    tracing::info!(tls = %tls.description, "apiary-backend tls listening");
+    let days_left = (tls.not_after - chrono::Utc::now().timestamp()) / 86_400;
+    if days_left < backend_tls::RENEW_WARN_DAYS {
+        tracing::warn!(
+            days_left,
+            "[E-BACKEND-TLS] the server certificate expires soon; renew it (docs/BACKEND-TLS.md)"
+        );
+    }
+    let tls_listener = backend_tls::TlsListener::bind(&tls).await?;
+    let plain = axum::serve(listener, app.clone());
+    let secure = axum::serve(tls_listener, app);
+    tokio::try_join!(async { plain.await }, async { secure.await })?;
     Ok(())
 }
 

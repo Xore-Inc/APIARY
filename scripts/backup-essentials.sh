@@ -334,6 +334,16 @@ if [ -d /etc/wireguard ]; then
   echo "  wireguard: $(find "$stage/wireguard" -type f | wc -l) files"
 fi
 
+# #3577: the backend's private TLS CA (key, index, issued client bundles not
+# yet moved) and the issued server certificates. The CA key exists nowhere
+# else; losing it means re-issuing every certificate from a new CA.
+for tls_dir in /etc/apiary/backend-tls-ca /etc/apiary/backend-tls; do
+  [ -d "$tls_dir" ] || continue
+  mkdir -p "$stage/backend-tls/$(basename "$tls_dir")"
+  cp -a "$tls_dir/." "$stage/backend-tls/$(basename "$tls_dir")/"
+done
+[ ! -d "$stage/backend-tls" ] || echo "  backend-tls: $(find "$stage/backend-tls" -type f | wc -l) files"
+
 # The installer's answers file. install-homeserver.sh refuses to run without
 # one, and it holds the real hostnames, key paths and git remote that
 # install-homeserver.conf.example only placeholds. It lives on the root

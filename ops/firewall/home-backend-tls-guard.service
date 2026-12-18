@@ -1,0 +1,14 @@
+[Unit]
+Description=Only named peers may open the backend mutual-TLS listeners (#3577)
+Requires=docker.service
+PartOf=docker.service
+After=docker.service firewalld.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/apiary-home-backend-tls-guard apply /etc/apiary/backend-tls-peers.txt
+ExecStop=/usr/local/libexec/apiary-home-backend-tls-guard rollback
+
+[Install]
+WantedBy=docker.service

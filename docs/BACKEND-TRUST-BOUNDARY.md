@@ -8,17 +8,18 @@ applied).
 
 ## Transport
 
-The dashboard reaches the backend over the encrypted Docker Swarm overlay
-(`--opt encrypted`, decision on #3579), by service name. The backend
-publishes no port beyond the overlay. `BACKEND_URL` stays configurable, so a
-host outside the swarm can still be pointed at an HTTPS front, but the
-overlay is the supported topology. Until the stacks move to the overlay
-(#3592) the co-located compose stacks keep today's posture: no published
-host port, listener on the `honeynet` bridge.
+Decision (Xore, 2026-12-18, #3870, superseding the overlay plan): a dashboard
+on another host reaches the backend over **TLS with our private CA, mutual
+authentication**. Both API listeners get a second, TLS-only listener that
+requires a client certificate from that CA; only those are published, on one
+homeserver address, and a `DOCKER-USER` guard admits only the listed dashboard
+hosts. Runbook: [BACKEND-TLS.md](BACKEND-TLS.md). The co-located dashboard on
+the homeserver keeps the plain listener on the `honeynet` bridge (never
+published) until it is switched.
 
 The credentials below are needed on top of the transport, not instead of
-it: the overlay decides who can open a connection, the credentials decide
-what a connection may do.
+it: mTLS decides who can complete a connection, the credentials decide what
+a request may do.
 
 ## Credentials
 
@@ -796,20 +797,22 @@ username are moved too, which is what the rolled-back dashboard expects.
 
 ## Health and metrics exposure
 
-`/healthz`, `/livez`, `/readyz` and `/metrics` stay unauthenticated on the
-listener, in every mode. Decision:
+`/healthz`, `/livez`, `/readyz` and `/metrics` need no service token or
+assertion, in every mode. Where they are reachable without anything else:
 
-- The container and swarm healthchecks call `/healthz` from inside the
-  container, and the deploy verifier and the metrics scrape run on the
-  overlay. Authenticating them would put a credential into every probe for
-  no gain on a network whose members are all fleet infrastructure.
+- On the **plain** listener (honeynet, never published): the container
+  healthcheck, the deploy verifier and the co-located dashboard call them.
+  Authenticating them would put a credential into every probe for no gain on
+  a bridge whose members are all fleet infrastructure.
+- On the **TLS** listener (the only published one, #3577): every route,
+  these included, needs a client certificate from our CA. A host outside the
+  guard's peer list cannot open the port at all.
 - What they disclose: build time and git revision (also on the image
   label), Elasticsearch cluster colour and the names of write-blocked
   indices, and per-route-family request counts and latency. No event data,
   no identities, no secrets.
-- The condition is the transport: the backend's listener must never be
-  published beyond the overlay (no `ports:`). A host outside the swarm that
-  reaches the backend through an HTTPS front must forward `/api/v1` only.
+- The condition: the plain listener is never published (no `ports:` for
+  8081/8082).
 
 ## Generating secrets
 

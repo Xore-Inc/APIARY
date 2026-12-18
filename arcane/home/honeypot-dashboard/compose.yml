@@ -137,6 +137,18 @@ services:
       - IDENTITY_AUDIENCE=${IDENTITY_AUDIENCE:-}
       - SERVICE_IDENTITIES_FILE=${SERVICE_IDENTITIES_FILE:-}
       - IDENTITY_DENYLIST_FILE=${IDENTITY_DENYLIST_FILE:-}
+      # #3577 (#3870): the mutual-TLS listener for a dashboard on another
+      # host, beside the plain LISTEN_ADDR one (which stays for the
+      # healthcheck and the co-located dashboard on honeynet, never
+      # published). Empty TLS_LISTEN_ADDR: no TLS listener. Certificates come
+      # from the private CA on this host (ops/backend-tls/backend-tls-ca.sh),
+      # mounted read-only from /etc/apiary/backend-tls; a client certificate
+      # from that CA is mandatory on every route. Runbook: docs/BACKEND-TLS.md.
+      - TLS_LISTEN_ADDR=${BACKEND_MOUNTED_TLS_LISTEN_ADDR:-}
+      - TLS_CERT_FILE=${BACKEND_MOUNTED_TLS_CERT_FILE:-}
+      - TLS_KEY_FILE=${BACKEND_MOUNTED_TLS_KEY_FILE:-}
+      - TLS_CLIENT_CA_FILE=${BACKEND_MOUNTED_TLS_CLIENT_CA_FILE:-}
+      - TLS_CLIENT_CRL_FILE=${BACKEND_MOUNTED_TLS_CLIENT_CRL_FILE:-}
       - SANDBOX_REQUEST_DIR=/sandbox-requests
       - WINDOWS_SANDBOX_REQUEST_DIR=${WINDOWS_SANDBOX_REQUEST_DIR:-}
       - GHOSTS_SANDBOX_REQUEST_DIR=${GHOSTS_SANDBOX_REQUEST_DIR:-}
@@ -181,6 +193,9 @@ services:
       # #4422: service identity registry and denylist (public keys and key
       # ids only, no secrets), re-read on change.
       - /etc/apiary/backend-identities:/etc/apiary/backend-identities:ro
+      # #3577: server certificate, key (0400, the container user) and the
+      # client CA bundle and CRL. Public certificates plus this listener's key.
+      - /etc/apiary/backend-tls:/etc/apiary/backend-tls:ro
       - dashboard-state:/state
       - dionaea-lib:/dionaea-lib:ro
       - /opt/stacks/apiary/logs/cowrie/downloads:/cowrie-downloads:ro
@@ -219,6 +234,13 @@ services:
       - /var/lib/apiary-uploads/samples:/uploads/samples
       - /var/lib/apiary-uploads/tools:/uploads/tools
       - /var/lib/apiary-uploads/run-downloads:/uploads/run-downloads:ro
+    # #3577: only the TLS listener is published, on one host address
+    # (BACKEND_TLS_BIND: the homeserver end of the link the dashboard host
+    # uses). Unset binds loopback, which no other host reaches. The DOCKER-USER
+    # guard (ops/firewall/home-backend-tls-guard.sh) admits only the listed
+    # dashboard hosts; the client certificate is required on top.
+    ports:
+      - '${BACKEND_TLS_BIND:-127.0.0.1}:${BACKEND_MOUNTED_TLS_PORT:-18482}:8444'
     networks:
       - honeynet
       - apiary-es-clients

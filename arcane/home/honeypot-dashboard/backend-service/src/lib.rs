@@ -37,6 +37,7 @@ pub mod analysis_runs;
 pub mod attackers_page;
 pub mod artifacts;
 pub mod attacker_identity;
+pub mod backend_tls;
 pub mod audit;
 pub mod canarytokens;
 pub mod charts;
