@@ -125,7 +125,7 @@ sudo rm /etc/apiary/backend-tls-ca/issued/precision-test/client.key
 On the dashboard host the files belong in that deploy's secrets directory
 (mode 0440, the dashboard's group). The dashboard reads them through
 `BACKEND_CA_FILE`, `BACKEND_CLIENT_CERT_FILE` and `BACKEND_CLIENT_KEY_FILE`
-(Xore-Inc/apiary-dashboard `docs/runbooks/environment.md`). Its trust is
+(the environment runbook in Xore-Inc/apiary-dashboard). Its trust is
 pinned to `ca.crt`, not the system store.
 
 ## Enable on the homeserver
