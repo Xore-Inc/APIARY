@@ -522,7 +522,7 @@ fn not_captured(id: &str) -> Option<(&'static str, &'static str)> {
         "sync" => Some(("not_captured", "Mutexes and events per process are not captured yet (dash#612 capture need 9).")),
         "modules" => Some(("not_captured", "Image loads per process are not captured yet (dash#612 capture need 10).")),
         "debug" => Some(("not_captured", "Debug output per process is not captured yet (dash#612 capture need 11); the run's Debug section lists the guest's whole output.")),
-        "http" | "connections" => Some(("not_attributed", "Network events carry no process yet (dash#612 capture need 1); the run's Network section lists them all.")),
+        "http" | "connections" => Some(("not_attributed", "The capture does not link network events to individual processes. The Network section lists connections and any endpoint candidates.")),
         "threats" => Some(("not_attributed", "IDS alerts carry no process yet (dash#612 capture needs 1 and 17); the run's Network threats tab lists them all.")),
         _ => None,
     }
@@ -998,6 +998,7 @@ mod tests {
         assert_eq!(by["registry"]["count"], 2);
         assert_eq!(by["modules"]["state"], "not_captured");
         assert_eq!(by["threats"]["state"], "not_attributed");
+        assert_eq!(by["connections"]["state"], "not_attributed");
         assert_eq!(d["lifetime"]["start_text"], "+1,000 ms");
         assert_eq!(d["lifetime"]["start_pct"], 0.7);
         assert_eq!(d["signing"]["state"], "not_captured");

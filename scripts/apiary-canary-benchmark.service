@@ -1,0 +1,11 @@
+[Unit]
+Description=APIARY canarytoken benchmark (APIARY#4522): self-test tokens opened in sandbox runs
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# A user unit on the workstation that holds the dev credential pair
+# (~/.config/apiary, 0600); install-canary-benchmark.sh puts the scripts here.
+ExecStart=%h/.local/libexec/apiary-canary-benchmark/canary-benchmark-timer.sh
+TimeoutStartSec=4h

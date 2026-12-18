@@ -1136,6 +1136,13 @@ fn render_windows_forensics(writer: &mut PdfReportWriter, forensics: &Value) {
     writer.bullets("Parser warnings", &limit_strings(&v_strings(&forensics["warnings"]), 40));
 }
 
+fn sandbox_risk_text(s: &Value) -> String {
+    match crate::run_viewer::sandbox_assessment(s) {
+        Some((score, _)) => format!("{score}/100 ({})", first_non_empty(&[&v_str(&s["risk_level"])], "not rated").to_uppercase()),
+        None => "Assessment unavailable".into(),
+    }
+}
+
 /// Renders one sandbox dynamic-analysis run, ported from sandbox_pdf.go's
 /// renderThemedSandboxReportPDF. `doc` is detail::sandbox_run's response
 /// (the raw sandbox-analysis-v1 `_source`, both the promoted top-level
@@ -1168,13 +1175,12 @@ pub fn render_sandbox_pdf(doc: &Value, generated: chrono::DateTime<chrono::Utc>,
     };
     writer.cover(&data);
 
-    let risk_score = v_i64(&s["risk_score"]);
-    let risk_level = v_str(&s["risk_level"]);
+    let risk = sandbox_risk_text(s);
     let run_status = v_str(&s["run_status"]);
     let net = &s["network_summary"];
     writer.section("Run assessment");
     writer.variable_metric_grid(&[
-        ("Dynamic risk", format!("{risk_score} - {}", first_non_empty(&[&risk_level], "not rated").to_uppercase())),
+        ("Dynamic risk", risk.clone()),
         ("Run status", first_non_empty(&[&run_status], "unknown").to_uppercase()),
         ("Duration", format!("{:.1} seconds", v_f64(&s["duration_seconds"]))),
         ("Guest started", v_bool_str(&s["guest_started"])),
@@ -1183,13 +1189,14 @@ pub fn render_sandbox_pdf(doc: &Value, generated: chrono::DateTime<chrono::Utc>,
         ("DNS names", v_strings(&net["dns_queries"]).len().to_string()),
         ("Changed files", v_strings(&s["changed_files"]).len().to_string()),
     ]);
-    let assessment = if run_status != "completed" {
+    let assessment = if !run_status.is_empty() && run_status != "completed" {
         "Analysis did not run to completion. Empty evidence sections indicate an infrastructure or execution failure and must not be interpreted as a clean payload result.".to_string()
+    } else if crate::run_viewer::sandbox_assessment(s).is_none() {
+        "The sandbox supplied no valid risk score. Review the recorded evidence before drawing a verdict.".to_string()
     } else {
         format!(
-            "The isolated guest completed the selected {} path. The deterministic dynamic risk score is {risk_score}/100 ({}); review the evidence sections before drawing a verdict.",
+            "The sandbox reported a dynamic risk score of {risk} for the selected {} path. Review the evidence sections before drawing a verdict.",
             first_non_empty(&[&v_str(&s["analysis_path"])], "sandbox analysis"),
-            first_non_empty(&[&risk_level], "not rated").to_uppercase(),
         )
     };
     writer.paragraph(&assessment);
@@ -1611,11 +1618,10 @@ pub fn render_payload_pdf(
             .map(|run| {
                 let s = &run["sandbox"];
                 format!(
-                    "{} - {} - risk {} ({})",
+                    "{} - {} - dynamic risk: {}",
                     v_str(&s["completed_at"]),
                     first_non_empty(&[&v_str(&s["run_status"])], "unknown").to_uppercase(),
-                    v_i64(&s["risk_score"]),
-                    first_non_empty(&[&v_str(&s["risk_level"])], "not rated").to_uppercase(),
+                    sandbox_risk_text(s),
                 )
             })
             .collect();
@@ -1638,6 +1644,26 @@ pub fn render_payload_pdf(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_pdf_risk_distinguishes_zero_from_an_unavailable_assessment() {
+        for run in [serde_json::json!({}), serde_json::json!({"risk_score":-1}), serde_json::json!({"risk_score":0,"run_status":"failed"})] {
+            assert_eq!(sandbox_risk_text(&run), "Assessment unavailable");
+        }
+        assert_eq!(sandbox_risk_text(&serde_json::json!({"risk_score":0,"risk_level":"low"})), "0/100 (LOW)");
+    }
+
+    #[test]
+    fn completed_unscored_sandbox_pdf_does_not_print_a_zero() {
+        let run = serde_json::json!({"sandbox": {"job":"linux-test", "run_status":"completed", "risk_level":"low"}});
+        let bytes = render_sandbox_pdf(&run, chrono::Utc::now(), pdf_theme_light(), PdfBranding::default());
+        let doc = printpdf::PdfDocument::parse(&bytes, &printpdf::PdfParseOptions::default(), &mut Vec::new())
+            .expect("the sandbox PDF reopens");
+        let text = doc.extract_text().into_iter().flatten().collect::<Vec<_>>().join(" ");
+        assert!(text.contains("COMPLETED"));
+        assert!(text.contains("no valid risk score"));
+        assert!(!text.contains("0/100"));
+    }
 
     #[test]
     fn renders_a_minimal_valid_looking_pdf() {

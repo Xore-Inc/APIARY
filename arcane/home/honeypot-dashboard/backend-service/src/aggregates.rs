@@ -47,9 +47,8 @@ pub struct SourceRow {
     pub sensors: Vec<String>,
     pub first: String,
     pub last: String,
-    /// The AS organization name ("" when unknown). Only a request with `ips=`
-    /// asks for it (#3909); the listing and its snapshot carry no `org`, so
-    /// the field is absent there and those answers are unchanged.
+    /// The AS organization name ("" when unknown). Omitted by the
+    /// legacy unfiltered /sources endpoint.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub org: Option<String>,
     /// What the upstream feeds and lookup services say about the address
@@ -89,7 +88,7 @@ pub async fn sources(
     Query(q): Query<PageQuery>,
 ) -> Result<Json<SourcesPage>, (StatusCode, String)> {
     // #3909: a request for named addresses is parameterised, so it never
-    // reads the snapshot (which holds the top 1000, not these addresses); one
+    // reads the snapshot. One
     // search answers for all of them, where the dashboard used to profile
     // each address with its own investigate/ip.
     if let Some(raw) = q.ips.as_deref() {
@@ -99,18 +98,22 @@ pub async fn sources(
         return Ok(Json(with_reputation(&state, sources_page(&result, 0, wanted)).await));
     }
     let size = (q.offset + q.size).min(SOURCES_CAP);
-    // #3756: the worker's snapshot of this same request at the cap, when a
+    // #3756: the worker's ranked snapshot, when a
     // recent one exists; otherwise the live aggregation.
     let result = match crate::page_rollup::read(&state, crate::page_rollup::SOURCES).await {
         Some(snapshot) => snapshot,
         None => state.es.search(sources_body(size)).await.map_err(bad_gateway)?,
     };
-    Ok(Json(with_reputation(&state, sources_page(&result, q.offset, size)).await))
+    let mut page = sources_page(&result, q.offset, size);
+    for row in &mut page.rows {
+        row.org = None;
+    }
+    Ok(Json(with_reputation(&state, page).await))
 }
 
 /// The profile of each address in `ips`, in their order (apiary-dashboard#634:
 /// the join the dashboard ran for an indicator's members). An address the
-/// sources snapshot holds is its snapshot row (no `org`); the others are read
+/// sources snapshot holds is its snapshot row; the others are read
 /// live, at most [`SOURCES_IPS_MAX`] per search (with `org`). An address with
 /// no event in the window, or that is not an address, has no row. Every row
 /// carries its reputation badge when one is known.
@@ -162,9 +165,9 @@ pub(crate) async fn with_reputation(state: &AppState, mut page: SourcesPage) -> 
 /// The most rows `/api/v1/sources` lists; the terms aggregation asks for
 /// `offset + size` buckets up to this ceiling.
 pub(crate) const SOURCES_CAP: u64 = 1000;
+pub(crate) const COUNTRY_CAP: usize = 1024;
 
-/// The request behind `/api/v1/sources` for `size` buckets. The worker's
-/// snapshot (`page_rollup`) sends it with `SOURCES_CAP`.
+/// The request behind `/api/v1/sources` for `size` buckets.
 pub(crate) fn sources_body(size: u64) -> Value {
     sources_body_for(size, None)
 }
@@ -200,7 +203,7 @@ pub(crate) fn parse_ips(raw: &str) -> Result<Vec<String>, String> {
 /// [`sources_body`], optionally narrowed to the addresses in `ips` (#3909).
 /// With `ips` the query adds a `terms` filter on `source.ip` and the buckets
 /// also carry the AS organization (`org`); without it the body is exactly
-/// the listing's, which the worker's snapshot (`page_rollup`) also sends.
+/// the unfiltered listing's.
 pub(crate) fn sources_body_for(size: u64, ips: Option<&[String]>) -> Value {
     let mut filter = vec![json!({"range": {"@timestamp": {"gte": "now-10d"}}})];
     let mut per_ip = json!({
@@ -215,7 +218,7 @@ pub(crate) fn sources_body_for(size: u64, ips: Option<&[String]>) -> Value {
         filter.push(json!({"terms": {"source.ip": ips}}));
         per_ip["org"] = json!({"terms": {"field": "source.as.organization_name", "size": 1}});
     }
-    json!({
+    let mut body = json!({
         "size": 0,
         // #2145: the /ips top-attacker list; probes mostly drop out via the
         // source.ip aggs, but the exclusion makes that incidental protection
@@ -231,12 +234,22 @@ pub(crate) fn sources_body_for(size: u64, ips: Option<&[String]>) -> Value {
                 "aggs": per_ip
             }
         }
-    })
+    });
+    if ips.is_none() {
+        // Count events with an address, including those with no geolocation.
+        // This sibling sees every matching document before the IP terms cap.
+        body["aggs"]["source_events"] = json!({
+            "filter": {"exists": {"field": "source.ip"}},
+            "aggs": {"countries": {"terms": {
+                "field": "source.geo.country_iso_code", "size": COUNTRY_CAP, "missing": "-"
+            }}}
+        });
+    }
+    body
 }
 
 /// The page for `offset` out of an answer to `sources_body`. `size` is the
-/// bucket count the live request asks for: a snapshot holds `SOURCES_CAP`
-/// buckets, and only its first `size` are the live answer's buckets.
+/// number of ranked buckets to consider before applying the offset.
 pub(crate) fn sources_page(result: &Value, offset: u64, size: u64) -> SourcesPage {
     let empty = Vec::new();
     let buckets: Vec<&Value> = result["aggregations"]["ips"]["buckets"]
@@ -265,7 +278,7 @@ pub(crate) fn sources_page(result: &Value, offset: u64, size: u64) -> SourcesPag
                 .unwrap_or_default(),
             first: text(&bucket["first"]["value_as_string"]),
             last: text(&bucket["last"]["value_as_string"]),
-            // Present only when the query asked for it (`ips=`, #3909).
+            // Present for named addresses and the searchable population.
             org: bucket.get("org").map(|org| {
                 org["buckets"].as_array().and_then(|b| b.first()).map(|b| text(&b["key"])).unwrap_or_default()
             }),

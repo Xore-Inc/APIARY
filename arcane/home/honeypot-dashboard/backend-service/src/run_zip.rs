@@ -389,7 +389,7 @@ pub async fn zip(State(state): State<AppState>, Path((kind, id)): Path<(String, 
             Err(e) => return bad_gateway(e),
         }
     } else {
-        match crate::detail::sandbox_run(State(state.clone()), Path(id.clone())).await {
+        match crate::detail::sandbox_job(&state, &id).await {
             Ok(axum::Json(doc)) => doc,
             Err((status, message)) => return problem(status, message),
         }

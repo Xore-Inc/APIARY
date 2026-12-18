@@ -232,10 +232,25 @@ pub fn sandbox_isolation_from(
 /// still open past this has not been reconciled at all.
 const WORKBENCH_STUCK_GRACE_S: i64 = 10 * 60;
 
+const RUN_SCAN_LIMIT: usize = 500;
+
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum RunCoverage {
+    Complete,
+    Partial,
+    #[default]
+    Unavailable,
+}
+
 /// Workbench runs whose reconcile is not making progress.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct WorkbenchHealth {
-    /// False when the runs index could not be read; the counts are then unknown.
+    pub coverage: RunCoverage,
+    pub inspected: usize,
+    pub observed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub query_ms: Option<u64>,
+    /// Older clients must never read a partial zero as a clean check.
     pub checked: bool,
     pub stuck_runs: u64,
     pub stuck_children: u64,
@@ -248,11 +263,30 @@ pub struct WorkbenchHealth {
 /// the earlier of its queue deadline and its deadline, which is how the sweep
 /// (workbench_orchestrator::reconcile_run) times it out.
 pub fn workbench_stuck_from(runs: &serde_json::Value, now: chrono::DateTime<chrono::Utc>) -> WorkbenchHealth {
-    let mut health = WorkbenchHealth { checked: true, ..Default::default() };
+    let Some(hits) = runs["hits"]["hits"].as_array() else {
+        return WorkbenchHealth::default();
+    };
+    let total = &runs["hits"]["total"];
+    let complete = total["relation"] == "eq"
+        && total["value"].as_u64() == Some(hits.len() as u64)
+        && runs["timed_out"] == false
+        && runs["_shards"]["failed"] == 0
+        && runs["terminated_early"] != true;
+    let mut health = WorkbenchHealth {
+        inspected: hits.len(),
+        observed_at: Some(now),
+        query_ms: runs["took"].as_u64(),
+        ..Default::default()
+    };
+    let mut valid = complete;
     let grace = chrono::Duration::seconds(WORKBENCH_STUCK_GRACE_S);
-    for hit in runs["hits"]["hits"].as_array().into_iter().flatten() {
+    for hit in hits {
+        let Some(children) = hit["_source"]["children"].as_array() else {
+            valid = false;
+            continue;
+        };
         let mut run_stuck = false;
-        for child in hit["_source"]["children"].as_array().into_iter().flatten() {
+        for child in children {
             let state = child["state"].as_str().unwrap_or("");
             if crate::workbench_domain::is_terminal_state(state) {
                 continue;
@@ -263,6 +297,7 @@ pub fn workbench_stuck_from(runs: &serde_json::Value, now: chrono::DateTime<chro
                     .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
             };
             let Some(deadline) = parse("deadline") else {
+                valid = false;
                 continue;
             };
             let limit = match (state == "queued", parse("queue_deadline")) {
@@ -280,6 +315,8 @@ pub fn workbench_stuck_from(runs: &serde_json::Value, now: chrono::DateTime<chro
             health.stuck_runs += 1;
         }
     }
+    health.checked = valid;
+    health.coverage = if valid { RunCoverage::Complete } else { RunCoverage::Partial };
     health
 }
 
@@ -291,7 +328,8 @@ async fn workbench_health(state: &AppState) -> WorkbenchHealth {
         .search_index(
             &[crate::workbench_es::RUNS_INDEX],
             json!({
-                "size": 500,
+                "size": RUN_SCAN_LIMIT,
+                "track_total_hits": RUN_SCAN_LIMIT + 1,
                 "query": {"bool": {"must_not": [
                     {"terms": {"state": crate::workbench_domain::TERMINAL_STATES}}
                 ]}},
@@ -1062,7 +1100,43 @@ mod workbench_stuck_tests {
     }
 
     fn run(children: serde_json::Value) -> serde_json::Value {
-        json!({"hits": {"hits": [{"_source": {"id": "run_x", "children": children}}]}})
+        json!({"timed_out":false,"_shards":{"failed":0},"hits": {"total":{"relation":"eq","value":1},"hits": [{"_source": {"id": "run_x", "children": children}}]}})
+    }
+
+    #[test]
+    fn bounded_scan_requires_complete_evidence_and_recovers() {
+        let now = at("2026-11-29T12:00:00Z");
+        let mut response = run(json!([]));
+        response["took"] = json!(17);
+        let mut hits = vec![response["hits"]["hits"][0].clone(); RUN_SCAN_LIMIT];
+        let late = run(json!([{"state":"running","deadline":"2026-11-29T10:00:00Z","analyzer_id":"idle"}]));
+        hits.push(late["hits"]["hits"][0].clone());
+        response["hits"]["hits"] = json!(&hits[..RUN_SCAN_LIMIT]);
+        response["hits"]["total"]["value"] = json!(500);
+        let clean = workbench_stuck_from(&response, now);
+        assert!(clean.checked);
+        assert_eq!(clean.query_ms, Some(17));
+        assert_eq!(clean.observed_at, Some(now));
+        response["hits"]["total"]["value"] = json!(501);
+        let partial = workbench_stuck_from(&response, now);
+        assert!(!partial.checked);
+        assert_eq!(partial.coverage, RunCoverage::Partial);
+        assert_eq!((partial.inspected, partial.stuck_children), (500, 0));
+        response["hits"]["hits"] = json!(&hits[1..]);
+        assert_eq!(workbench_stuck_from(&response, now).stuck_children, 1);
+        assert_eq!(workbench_stuck_from(&serde_json::Value::Null, now).coverage, RunCoverage::Unavailable);
+        response["hits"]["total"]["value"] = json!(500);
+        for patch in [json!({"timed_out":true}),json!({"_shards":{"failed":1}}),json!({"terminated_early":true})] {
+            let mut failed = response.clone();
+            failed.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+            let result = workbench_stuck_from(&failed, now);
+            assert!(!result.checked);
+            assert_eq!(result.stuck_children, 1);
+        }
+        response["hits"]["total"]["relation"] = json!("gte");
+        assert!(!workbench_stuck_from(&response, now).checked);
+        response["hits"]["total"]["relation"] = json!("eq");
+        assert!(workbench_stuck_from(&response, now).checked);
     }
 
     #[test]
@@ -1073,7 +1147,8 @@ mod workbench_stuck_tests {
             &run(json!([{"state": "running", "deadline": "2026-11-29T11:55:00Z", "queue_deadline": "2026-11-29T11:55:00Z"}])),
             now,
         );
-        assert_eq!(health, WorkbenchHealth { checked: true, ..Default::default() });
+        assert!(health.checked);
+        assert_eq!(health.stuck_children, 0);
         // Queued, deadline in the future.
         let health = workbench_stuck_from(
             &run(json!([{"state": "queued", "deadline": "2026-11-29T13:00:00Z", "queue_deadline": "2026-11-29T13:00:00Z"}])),

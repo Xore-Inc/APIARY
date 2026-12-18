@@ -10,10 +10,7 @@
 //!                       suricata netflow bytes/packets) the traffic charts
 //!                       read. Hourly sparkline, heatmap rows and both
 //!                       netflow charts become pure document reads.
-//!   geo-rollup-v1       one doc per city {city,country,lat,lon,ips,events},
-//!                       refreshed wholesale each cycle — what map_points
-//!                       used to compute as a multi_terms+geo_centroid+
-//!                       cardinality aggregation per render (≤500 docs).
+//!   geo-rollup-v1       one atomic snapshot of up to 500 map pins, see geo.
 //!   attack-rollup-v1    one doc per hour × technique plus per hour ×
 //!                       tactic-transition/tactic-touch, so the ATT&CK
 //!                       coverage grid and kill-chain sankey stop re-running
@@ -42,11 +39,14 @@
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::time::{Duration as Span, Instant};
 
 use crate::AppState;
 
 pub const OVERVIEW_INDEX: &str = "overview-rollup-v1";
-pub const GEO_INDEX: &str = "geo-rollup-v1";
+pub(crate) mod geo;
+#[cfg(test)]
+mod cadence_tests;
 pub const ATTACK_INDEX: &str = "attack-rollup-v1";
 
 /// The netflow leg families, matching charts.rs::traffic_sum's index
@@ -62,9 +62,7 @@ pub(crate) const FAMILY_SURICATA: &str = "suricata-netflow";
 const RETENTION_HOURS: i64 = 24 * 8;
 
 /// How many missing buckets a single cycle backfills beyond the current and
-/// previous hour it always recomputes. Bounds each tick's cost; a fresh
-/// deployment converges to full 8-day coverage within roughly a tick budget
-/// of 169 hours ÷ 24 ≈ 8 cycles (≈40 min at the default interval).
+/// previous hour it always recomputes. The elapsed budget may admit fewer.
 const BACKFILL_PER_CYCLE: usize = 24;
 
 const SENSOR_LIST_CAP: usize = 60;
@@ -128,19 +126,6 @@ fn overview_doc_id(family: &str, key: &str) -> String {
 
 fn attack_tech_id(technique: &str, key: &str) -> String {
     format!("arv1-t-{technique}-{key}")
-}
-
-fn geo_doc_id(country: &str, city: &str) -> String {
-    // Same encoder the map pin URLs use, plus one extra rule: urlencode
-    // deliberately leaves `_` alone (it's legal in URLs), so "city__extra"
-    // and "X__city"/"extra" would otherwise collide across the "__"
-    // separator. Escaping underscores last ("%5F" decodes back to "_",
-    // and urlencode already encoded any real "%" as "%25") keeps pair ids
-    // injective even for attacker-shaped strings.
-    let part = |value: &str| {
-        crate::services_control::urlencode(value).replace('_', "%5F")
-    };
-    format!("geo1-{}__{}", part(country), part(city))
 }
 
 // -----------------------------------------------------------------------
@@ -269,26 +254,6 @@ pub async fn netflow_hours(
     hours: usize,
 ) -> anyhow::Result<Vec<(DateTime<Utc>, Value)>> {
     overview_hours(state, family_clause(&[family]), 1, hours).await
-}
-
-pub async fn geo_cities(state: &AppState) -> anyhow::Result<Vec<Value>> {
-    let result = state
-        .es
-        .search_index(
-            &[GEO_INDEX],
-            json!({
-                "size": 500,
-                "sort": [{"events": {"order": "desc"}}],
-                "query": {"match_all": {}}
-            }),
-        )
-        .await?;
-    Ok(result["hits"]["hits"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|hit| hit["_source"].clone())
-        .collect())
 }
 
 pub async fn attack_hours(state: &AppState, hours: usize) -> anyhow::Result<Vec<Value>> {
@@ -539,121 +504,6 @@ async fn write_attack_bucket(state: &AppState, hour: DateTime<Utc>) -> anyhow::R
     Ok(())
 }
 
-/// Geo rollup: run the exact aggregation dashboard.rs serves map_points from
-/// (multi_terms city/country size 500 + geo_centroid + unique-IP
-/// cardinality over 24h, #1677 exclusions included), land every row as one
-/// deterministic-id document stamped with this cycle's id, then drop
-/// anything whose stamp is older — cities that aged out of the window leave
-/// the rollup the same cycle. One bulk upsert of ≤500 tiny docs per cycle
-/// replaces one multi-field aggregation per map render.
-/// Stored shape of one geo-rollup-v1 city doc. The map reader
-/// (`dashboard::map_point_from_geo_city`) reads these exact field names;
-/// the source-IP count is `unique_ips` (#3938).
-pub(crate) fn geo_city_doc(
-    city: &str,
-    country: &str,
-    lat: f64,
-    lon: f64,
-    events: u64,
-    unique_ips: u64,
-    updated: &str,
-) -> Value {
-    json!({
-        "city": city,
-        "country": country,
-        "lat": lat,
-        "lon": lon,
-        "events": events,
-        "unique_ips": unique_ips,
-        "updated": updated
-    })
-}
-
-async fn write_geo_cycle(state: &AppState) -> anyhow::Result<()> {
-    let tick = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let body = json!({
-        "size": 0,
-        "query": {"bool": {
-            "filter": [{"range": {"@timestamp": {"gte": "now-24h"}}}],
-            "must_not": clean_exclusions()
-        }},
-        "aggs": {
-            "points": {
-                "filter": {"exists": {"field": "source.geo.location"}},
-                "aggs": {"by_place": {
-                    "multi_terms": {
-                        "terms": [
-                            {"field": "source.geo.city_name"},
-                            {"field": "source.geo.country_iso_code"}
-                        ],
-                        "size": 500
-                    },
-                    "aggs": {
-                        "centroid": {"geo_centroid": {"field": "source.geo.location"}},
-                        "unique_ips": {"cardinality": {"field": "source.ip"}}
-                    }
-                }}
-            }
-        }
-    });
-    let result = state.es.search_agg(body).await?;
-    let buckets = result["aggregations"]["points"]["by_place"]["buckets"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-
-    let mut operations: Vec<(String, String, Value)> = Vec::with_capacity(buckets.len());
-    for bucket in &buckets {
-        let keys = bucket["key"].as_array().cloned().unwrap_or_default();
-        let city = keys.first().and_then(Value::as_str).unwrap_or("").to_string();
-        let country = keys.get(1).and_then(Value::as_str).unwrap_or("").to_string();
-        let (Some(lat), Some(lon)) = (
-            bucket["centroid"]["location"]["lat"].as_f64(),
-            bucket["centroid"]["location"]["lon"].as_f64(),
-        ) else {
-            continue; // same guard the live path applies via `.as_f64()?`
-        };
-        operations.push((
-            GEO_INDEX.to_string(),
-            geo_doc_id(&country, &city),
-            geo_city_doc(
-                &city,
-                &country,
-                lat,
-                lon,
-                bucket["doc_count"].as_u64().unwrap_or(0),
-                bucket["unique_ips"]["value"].as_u64().unwrap_or(0),
-                &tick,
-            ),
-        ));
-    }
-    let failed = state
-        .es
-        .bulk_index(
-            operations
-                .iter()
-                .map(|(index, id, doc)| (index.as_str(), id.as_str(), doc))
-                .collect(),
-        )
-        .await?;
-    if !failed.is_empty() {
-        anyhow::bail!("geo rollup: {} ops failed", failed.len());
-    }
-    state.es.delete_by_query(GEO_INDEX, geo_stale_query(&tick)).await?;
-    Ok(())
-}
-
-/// #2653: `EsClient::delete_by_query` wraps what it is given in `{"query":
-/// …}` itself, so these builders must hand it a *bare* query. Both call
-/// sites used to pass `{"query": …}` and the double wrap made every
-/// request a 400 (`unknown query [query]`) -- silently, since the geo
-/// refresh's delete is the second half of a write-then-swap and the prune
-/// only warns. Keeping the queries as named functions is what lets the
-/// tests below assert the shape the helper actually expects.
-fn geo_stale_query(tick: &str) -> Value {
-    json!({"range": {"updated": {"lt": tick}}})
-}
-
 fn rollup_prune_query(cutoff: &str) -> Value {
     json!({"range": {"bucket": {"lt": cutoff}}})
 }
@@ -723,9 +573,26 @@ async fn missing_buckets(state: &AppState, now: DateTime<Utc>) -> anyhow::Result
     Ok(missing)
 }
 
-pub async fn run_cycle(state: &AppState) -> anyhow::Result<()> {
+// Start-to-start when healthy. Rebase on each actual start, leaving
+// breathing room even after an overrun or a zero configured interval.
+fn cycle_pause(interval: Span, elapsed: Span) -> Span {
+    let floor = (interval / 10).clamp(Span::from_secs(1), Span::from_secs(30));
+    interval.saturating_sub(elapsed).max(floor)
+}
+
+// Allow some progress even on slow ticks, but reserve the last 150s
+// of the freshness window for in-flight work, pruning and the pause.
+fn history_budget(interval: Span, elapsed: Span) -> Span {
+    let deadline = crate::page_rollup::MAX_AGE_SECS - 150;
+    (interval / 4).min(Span::from_secs(60))
+        .min(Span::from_secs(deadline).saturating_sub(elapsed))
+}
+
+pub(crate) async fn run_cycle(state: &AppState, interval: Span) {
+    let started = Instant::now();
+    crate::page_rollup::write_cycle(state).await;
+    let rollups = Instant::now();
     let now = Utc::now();
-    let started = std::time::Instant::now();
     let current = hour_floor(now);
     let always: Vec<DateTime<Utc>> = vec![current - Duration::hours(1), current];
 
@@ -738,52 +605,63 @@ pub async fn run_cycle(state: &AppState) -> anyhow::Result<()> {
         }
     }
 
-    // Backfill what's absent, newest-first, bounded per cycle. Buckets whose
-    // hour + 2h <= now are only visited when genuinely missing from the
-    // index — completed-hour docs stay immutable (late events accepted as a
-    // documented loss; delete + rebuild restores them because rollups are
-    // disposable by design).
-    match missing_buckets(state, now).await {
-        Ok(missing) => {
-            for hour in missing.into_iter().take(BACKFILL_PER_CYCLE) {
-                if always.contains(&hour) {
-                    continue;
-                }
-                if let Err(error) = write_overview_bucket(state, hour).await {
-                    tracing::warn!(%error, bucket = %bucket_key(hour), "overview backfill failed");
-                }
-                if let Err(error) = write_attack_bucket(state, hour).await {
-                    tracing::warn!(%error, bucket = %bucket_key(hour), "attack backfill failed");
-                }
-            }
-        }
-        Err(error) => tracing::warn!(%error, "rollup coverage scan failed"),
-    }
-
-    if let Err(error) = write_geo_cycle(state).await {
+    if let Err(error) = geo::refresh(state).await {
         tracing::warn!(%error, "geo rollup refresh failed");
     }
-    // The hour, geo and attack rollups above; the page snapshots below log
-    // their own times.
-    let rollups_ms = started.elapsed().as_millis() as u64;
-    // #3756: whole-page snapshots of the reads too slow to run per request.
-    crate::page_rollup::write_cycle(state).await;
+
+    let budget = history_budget(interval, started.elapsed());
+    let backfilled = backfill(state, now, &always, budget).await;
     prune_old_buckets(state, now).await;
     tracing::info!(
-        rollups_ms,
+        backfilled,
+        history_budget_ms = budget.as_millis() as u64,
+        rollups_ms = rollups.elapsed().as_millis() as u64,
         total_ms = started.elapsed().as_millis() as u64,
         "dashboard rollup cycle done"
     );
-    Ok(())
+}
+
+// Count the coverage scan against the budget. Finish an admitted hour:
+// interrupting it after the overview write can strand its attack slice
+// because missing_buckets uses overview coverage.
+pub(crate) async fn backfill(state: &AppState, now: DateTime<Utc>, always: &[DateTime<Utc>], budget: Span) -> usize {
+    if budget.is_zero() {
+        return 0;
+    }
+    let started = Instant::now();
+    let missing = match missing_buckets(state, now).await {
+        Ok(missing) => missing,
+        Err(error) => {
+            tracing::warn!(%error, "rollup coverage scan failed");
+            return 0;
+        }
+    };
+    let mut completed = 0;
+    for hour in missing.into_iter().filter(|h| !always.contains(h)).take(BACKFILL_PER_CYCLE) {
+        if started.elapsed() >= budget {
+            break;
+        }
+        let overview = write_overview_bucket(state, hour).await;
+        let attack = write_attack_bucket(state, hour).await;
+        if overview.is_ok() && attack.is_ok() {
+            completed += 1;
+        }
+        if let Err(error) = overview {
+            tracing::warn!(%error, bucket = %bucket_key(hour), "overview backfill failed");
+        }
+        if let Err(error) = attack {
+            tracing::warn!(%error, bucket = %bucket_key(hour), "attack backfill failed");
+        }
+    }
+    completed
 }
 
 pub async fn dashboard_rollups_loop(state: AppState) {
-    let interval_secs = env_duration_seconds("ROLLUP_RUN_INTERVAL_SECS", 300);
+    let interval = Span::from_secs(env_duration_seconds("ROLLUP_RUN_INTERVAL_SECS", 300));
     loop {
-        if let Err(error) = run_cycle(&state).await {
-            tracing::warn!(%error, "dashboard rollup cycle failed");
-        }
-        tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+        let start = Instant::now();
+        run_cycle(&state, interval).await;
+        tokio::time::sleep(cycle_pause(interval, start.elapsed())).await;
     }
 }
 
@@ -802,7 +680,8 @@ mod tests {
         // themselves, so every request went out as {"query":{"query":…}}
         // and Elasticsearch 400'd it -- for the whole life of the helper,
         // seen only as a warn line. A bare query here is the contract.
-        for q in [geo_stale_query("2026-08-29T20:44:10.672Z"), rollup_prune_query("2026-08-29T20:00Z")] {
+        {
+            let q = rollup_prune_query("2026-08-29T20:00Z");
             assert!(
                 q.get("query").is_none(),
                 "query must not be pre-wrapped, delete_by_query wraps it: {q}"
@@ -874,14 +753,6 @@ mod tests {
         assert_ne!(
             overview_doc_id(FAMILY_ALL, &k),
             overview_doc_id(FAMILY_ZEEK, &k)
-        );
-        // Cities/countries must not collide when swapped or separator-bearing.
-        assert_eq!(geo_doc_id("DE", "Munich"), geo_doc_id("DE", "Munich"));
-        assert_ne!(geo_doc_id("DE", "Munich"), geo_doc_id("Munich", "DE"));
-        assert_ne!(geo_doc_id("A", "b"), geo_doc_id("a", "B"));
-        assert_ne!(
-            geo_doc_id("X", "city__extra"),
-            geo_doc_id("X__city", "extra")
         );
     }
 

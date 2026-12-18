@@ -91,6 +91,16 @@ pub struct WorkbenchChild {
     /// to purge the job's export files.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub job: String,
+    /// When the reconcile first saw the host working on this child (#4621).
+    /// Its analysis time counts from here, not from when it was queued.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub started_at: String,
+}
+
+/// A missing, null or legacy empty timestamp means unset. Never trim or
+/// parse nonempty values here: even a malformed revocation denies access.
+pub(crate) fn nullable_stamp<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
 /// A share link's record on its run (#4102): who made it, when it expires, and
@@ -101,8 +111,11 @@ pub struct WorkbenchChild {
 pub struct RunShare {
     pub id: String,
     pub created_by: String,
+    #[serde(deserialize_with = "nullable_stamp")]
     pub created_at: String,
+    #[serde(deserialize_with = "nullable_stamp")]
     pub expires_at: String,
+    #[serde(deserialize_with = "nullable_stamp")]
     pub revoked_at: String,
     /// The creator's note for whom the link is (e.g. "for vendor X"); may be empty.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -134,7 +147,7 @@ pub struct WorkbenchRun {
     #[serde(default)]
     pub visibility: String,
     /// RFC 3339 expiry for the retention sweep, or empty to keep the run.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable_stamp")]
     pub expires_at: String,
     /// Share links issued for this run (#4102).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -797,6 +810,9 @@ pub fn update_run_state(run: &mut WorkbenchRun) {
     let get = |state: &str| *counts.get(state).unwrap_or(&0);
     run.state = if get("queued") + get("claimed") + get("running") > 0 {
         "running"
+    } else if get("unknown") > 0 {
+        // Keep unresolved runs eligible for reconciliation and submit deduplication.
+        "unknown"
     } else if get("completed") > 0
         && get("failed") + get("timed_out") + get("cancelled") + get("skipped") > 0
     {

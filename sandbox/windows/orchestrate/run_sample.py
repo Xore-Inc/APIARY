@@ -1997,6 +1997,9 @@ def detonate_inguest(
 
     meta = json.loads((out / "metadata.json").read_text())
     meta["run_status"] = "completed" if completed else "watchdog_timeout"
+    # #4522: what the guest opened (a document runs in its app, not as a
+    # program); export_result.py classifies the result from it.
+    meta["kind"] = "url" if url_run else kind
     (out / "metadata.json").write_text(json.dumps(meta, indent=2))
 
     collect_artifacts_offline(out)

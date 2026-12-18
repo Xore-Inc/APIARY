@@ -109,6 +109,35 @@ def ps_lines(path: Path, limit=MAX_LINES):
     return lines(path, limit, encoding="utf-16")
 
 
+# #4522: the route opens documents in their app and scripts in their host, not
+# only programs. run_sample.py records the kind winsbx.detect_kind() saw; a
+# result from before that (no kind) was a program run.
+KINDS = {
+    "pe-exe": ("pe", "PE", "Windows executable", "executable"),
+    "pe-dll": ("pe-dll", "PE", "Windows DLL", "library"),
+    "msi": ("msi", "MSI", "Windows Installer package", "installer"),
+    "powershell": ("powershell", "PowerShell", "PowerShell script", "script"),
+    "javascript": ("jscript", "JScript", "Windows JScript", "script"),
+    "vbscript": ("vbscript", "VBScript", "Windows VBScript", "script"),
+    "batch": ("batch", "Batch", "Windows batch script", "script"),
+    "hta": ("hta", "HTA", "HTML application", "script"),
+    "lnk": ("lnk", "LNK", "Windows shortcut", "shortcut"),
+    "doc": ("ole", "OLE", "Word 97-2003 document", "document"),
+    "xls": ("ole", "OLE", "Excel 97-2003 workbook", "document"),
+    "docx": ("ooxml", "OOXML", "Word document", "document"),
+    "xlsx": ("ooxml", "OOXML", "Excel workbook", "document"),
+    "rtf": ("rtf", "RTF", "Rich Text document", "document"),
+    "pdf": ("pdf", "PDF", "PDF document", "document"),
+    "zip": ("zip", "ZIP", "ZIP archive", "archive"),
+    "url": ("url", "URL", "Web page", "url"),
+}
+
+
+def classification_of(kind: str) -> dict:
+    code, file_type, label, category = KINDS.get(kind or "pe-exe", KINDS["pe-exe"])
+    return {"code": code, "file_type": file_type, "label": label, "category": category}
+
+
 def build_result(out_dir: Path) -> dict:
     meta = {}
     meta_path = out_dir / "metadata.json"
@@ -119,6 +148,7 @@ def build_result(out_dir: Path) -> dict:
             pass
 
     sha256 = meta.get("sha256", out_dir.name)
+    classification = classification_of(str(meta.get("kind", "")))
     detonated_at = meta.get("detonated_at", "")
     completed_at = datetime.now(UTC).isoformat()
     try:
@@ -290,15 +320,15 @@ def build_result(out_dir: Path) -> dict:
         "risk_level": risk_level,
         "network": "isolated",
         "route": "windows",
-        "file_type": "PE",
+        "file_type": classification["file_type"],
         "platform": "Windows",
         "analysis_path": "dynamic",
         "execution_mode": "native",
         "classification": {
-            "code": "pe",
-            "label": "Windows executable",
+            "code": classification["code"],
+            "label": classification["label"],
             "platform": "Windows",
-            "category": "executable",
+            "category": classification["category"],
             "analysis_path": "dynamic",
             "dynamic": True,
         },
