@@ -111,7 +111,7 @@ RUN zkg install --force --skiptests --version 56fa496af4495ce890ea790a0152215520
 #                             connection and clears them; the log columns
 #                             are unchanged.
 #   dnp3            b31dbade  main tip at pin time
-#   enip            9ad78fbe  main tip at pin time
+#   enip            4d39b084  main tip at pin time (see vps/zeek/Containerfile)
 #   bacnet          b34b92eb  main tip at pin time
 #   s7comm          7ebeb03a  main tip at pin time
 #   opcua-binary    efca88a3  v2.0.0 tag (2025-07-09); main has since moved
@@ -124,7 +124,7 @@ RUN zkg install --force --skiptests --version 6dd3dab173169e454a73925d0426d3c019
         https://github.com/cisagov/icsnpp-modbus && \
     zkg install --force --skiptests --version b31dbadeceb1cbcda16aef89c650559cd177dd7e \
         https://github.com/cisagov/icsnpp-dnp3 && \
-    zkg install --force --skiptests --version 49b00f91617ed1e800b8b107d0f9f1593bf35b05 \
+    zkg install --force --skiptests --version 4d39b084c5c7ff7610e67566ed440cc30d7e00d7 \
         https://github.com/cisagov/icsnpp-enip && \
     zkg install --force --skiptests --version 72d1572ec170e16e0676de7f07d903f63b87ba31 \
         https://github.com/cisagov/icsnpp-bacnet
