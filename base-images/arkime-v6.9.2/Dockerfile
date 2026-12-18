@@ -3,6 +3,8 @@
 # distribution already ships applied at build time. base-images.yml rebuilds
 # it on a schedule, scans it and opens the re-pin PR. See docs/CI-CD.md, "Derived base images".
 #
+# The first FROM is the upstream pin (scripts/base-images.py reads and bumps it).
+#
 # #4572: three parts of the upstream image only a rebuild clears, so they are
 # rebuilt here and arkime itself is kept as shipped:
 # - /usr/bin/geoipupdate is built with Go 1.23.3 (54 stdlib findings). Rebuilt
@@ -13,12 +15,15 @@
 #   install scripts), then the loaders arkime needs are required once as a
 #   build-time smoke test. tar stays: it belongs to node-gyp (build tool of
 #   re2) and its fix is a major release that node-gyp does not accept yet.
+FROM ghcr.io/arkime/arkime/arkime:v6.9.2@sha256:8994622b07ba70db426f5405bede0614a54f339117b745e2cd56ac5eeac21b75 AS upstream
+
 FROM ghcr.io/xore-inc/base-golang:1.27-trixie@sha256:752e3e7dd4eca3ba719dfe5ca53432572c0db55450121575506812f7ae7ac4de AS geoipupdate
 ARG GEOIPUPDATE_VERSION=v7.1.1
-ENV CGO_ENABLED=0 GOFLAGS=-trimpath
+ENV CGO_ENABLED=0 GOFLAGS=-trimpath PATH=/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN go install -ldflags "-s -w" "github.com/maxmind/geoipupdate/v7/cmd/geoipupdate@${GEOIPUPDATE_VERSION}"
 
-FROM ghcr.io/arkime/arkime/arkime:v6.9.2@sha256:8994622b07ba70db426f5405bede0614a54f339117b745e2cd56ac5eeac21b75
+
+FROM upstream
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \

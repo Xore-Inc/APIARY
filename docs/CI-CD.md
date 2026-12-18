@@ -282,7 +282,7 @@ fixes, because upstream ships vulnerable parts a package upgrade does not touch;
 the application itself (arkime, zeek, zkg) is kept as shipped. `arkime`
 rebuilds `geoipupdate` (v7 line, current Go via `base-golang`), upgrades the
 bundled npm and updates the flagged node modules in place, with a require smoke
-test at build time. `zeek` replaces Debian's python3-git with GitPython 3.1.59
+test at build time. `zeek` replaces Debian's python3-git with GitPython 3.2.1
 (`/usr/local`). Left as upstream, with the reason in each Dockerfile header:
 Debian's nodejs 20.19.2 in zeek (the zeek binary links libnode.so.115) and tar
 inside node-gyp in arkime (the fix is a major release node-gyp rejects). Review
