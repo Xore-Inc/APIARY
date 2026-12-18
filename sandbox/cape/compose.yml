@@ -46,7 +46,7 @@ services:
     # #3923 (2026-12-06): moved to 7.0's current digest (7.0.48); 80 -> 37
     # fixable CRITICAL/HIGH. The rest is upstream's (Go stdlib in gosu, x/net
     # in the database tools, js-yaml 3.13.1), tracked on #3923.
-    image: ghcr.io/xore-inc/base-mongo:7.0@sha256:17d69434aea4cab21a3b886e04d96440f4ee6724aa89558c5243c7d1a127dd44
+    image: ghcr.io/xore-inc/base-mongo:7.0@sha256:afd69a656ed0f5959c5b4d4e9e19f0a75497122b6a34d9a28065a1bf68c33637
     volumes:
       - cape-mongo-data:/data/db
     networks:
