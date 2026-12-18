@@ -372,23 +372,30 @@ def wait_run(run_id: str, route: str, timeout: int) -> dict:
         time.sleep(30)
 
 
-def captured(run_id: str, route: str, token: str, hostname: str) -> bool:
+def captured(run_id: str, route: str, token: str, hostname: str, wait: int = 0) -> bool:
     """The run's DNS tab names the token's hostname, or its HTTP tab the token
-    id (an Office token calls the apex domain with the id in the path)."""
-    for tab, text in (("dns", hostname), ("http", token)):
-        if not text:
-            continue
-        query = urllib.parse.urlencode({"q": text})
-        status, payload, _ = call(
-            "GET",
-            f"/api/v1/workbench/runs/{run_id}/viewer/{route}/network/{tab}?{query}",
-            base_env=MOUNTED,
-        )
-        if status == 200 and any(
-            table.get("rows") for table in json.loads(payload).get("region", {}).get("tables", [])
-        ):
-            return True
-    return False
+    id (an Office token calls the apex domain with the id in the path). The
+    run's network capture is imported a little after the run completes, so
+    `wait` seconds are allowed for it to show up."""
+    end = time.monotonic() + wait
+    while True:
+        for tab, text in (("dns", hostname), ("http", token)):
+            if not text:
+                continue
+            query = urllib.parse.urlencode({"q": text})
+            status, payload, _ = call(
+                "GET",
+                f"/api/v1/workbench/runs/{run_id}/viewer/{route}/network/{tab}?{query}",
+                base_env=MOUNTED,
+            )
+            if status == 200 and any(
+                table.get("rows")
+                for table in json.loads(payload).get("region", {}).get("tables", [])
+            ):
+                return True
+        if time.monotonic() > end:
+            return False
+        time.sleep(10)
 
 
 def archive(run_id: str) -> None:
@@ -428,7 +435,7 @@ def run_cell(kind: str, route: str, guest: str, mode: str, out: Path, timeout: i
             cell["first_fire"] = first
             at = calendar.timegm(time.strptime(first[:19], "%Y-%m-%dT%H:%M:%S"))
             cell["since_queued_s"] = round(at - queued)
-        cell["captured"] = captured(run["id"], route, token, cell["hostname"])
+        cell["captured"] = captured(run["id"], route, token, cell["hostname"], wait=180)
         cell["verdict"] = verdict(mode, cell["state"], len(rows))
     finally:
         cell["retired"] = bool(retired(token).get("retired_at"))

@@ -3,5 +3,6 @@
 ms_word   windows-sandbox win11 guarded
 adobe_pdf windows-sandbox win11 guarded
 web       windows-sandbox win11 guarded
-dns       windows-sandbox win11 guarded
+# dns: left out until the token zone is delegated to the canarytokens DNS server (#4779);
+# until then a DNS token never fires, wherever it is resolved.
 ms_word   windows-sandbox win11 isolated

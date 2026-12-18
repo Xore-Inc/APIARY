@@ -185,7 +185,12 @@ The authoritative list is `TYPES` in
 | `windows_dir` | opening the extracted folder in Windows Explorer | `desktop.ini` + icon bundle; needs a real Explorer, not a file manager |
 | `qr_code` | scanning the PNG and following the URL | |
 | `web` | anything fetching the URL: a browser, a link in a document or a mail, a script | no artifact; the URL is the bait |
-| `dns` | anything resolving the hostname, even without connecting | no artifact; the hostname is the bait. A resolver that already cached the name does not ask again |
+| `dns` | anything resolving the hostname, even without connecting | no artifact; the hostname is the bait. A resolver that already cached the name does not ask again. **Does not fire in this deployment yet:** the token zone is answered by the public DNS provider, not delegated to the canarytokens DNS server, so no query reaches it (APIARY#4779) |
+
+Office files only fire in Office itself. On guests where Office is not
+activated (win10, server2025), and on the Linux desktop, documents open in
+LibreOffice. LibreOffice does not load a token's remote resource, so `ms_word`
+and `ms_excel` cells there are a known limit, not a failure (APIARY#4522).
 
 Not offered: `aws_keys` and `kubeconfig`. Upstream mints them only with its AWS
 infrastructure (`AWSID_URL`) and its mTLS Kubernetes channel (port 6443), and

@@ -57,3 +57,17 @@ def test_a_url_or_dns_token_is_carried_by_an_internet_shortcut(tmp_path, monkeyp
     )
     record.update(token_type="web", token_url="http://canary.example.test/x/abc/post.jsp")
     assert bench.carried("abcdefgh12345", tmp_path)[1] == record["token_url"]
+
+
+def test_captured_waits_for_the_run_capture_to_be_imported(monkeypatch):
+    """The DNS tab is empty right after the run completes and fills once the
+    capture is imported; `captured` polls until then."""
+    answers = iter(
+        ['{"region": {"tables": [{"rows": []}]}}'] * 2
+        + ['{"region": {"tables": [{"rows": [{"id": "dns-0"}]}]}}']
+    )
+    monkeypatch.setattr(bench, "call", lambda *a, **k: (200, next(answers), {}))
+    monkeypatch.setattr(bench.time, "sleep", lambda s: None)
+    assert bench.captured("run_x", "windows-sandbox", "", "tok.example", wait=60)
+    monkeypatch.setattr(bench, "call", lambda *a, **k: (200, '{"region": {"tables": []}}', {}))
+    assert not bench.captured("run_x", "windows-sandbox", "", "tok.example", wait=0)
