@@ -1550,9 +1550,10 @@ jobs:
           - name: ml-worker anomaly pipeline contracts
             home: true
             run: |
-              # pip's resolution across the PyTorch CPU index and PyPI: uv
-              # otherwise takes each package from the first index that has it.
-              uv pip install --index-strategy unsafe-best-match -r ml-worker/requirements.txt pytest
+              # Test the same hash-pinned dependencies as the worker image.
+              # Keep pytest outside the production lock.
+              uv pip install --require-hashes --index-strategy unsafe-best-match -r ml-worker/requirements.lock
+              uv pip install pytest
               mkdir -p .ci-artifacts
               python -m pytest ml-worker/tests/ -v --junitxml=.ci-artifacts/ml-worker-junit.xml
 
@@ -1585,6 +1586,10 @@ jobs:
           - name: Sandbox Linux worker keeps a queued job when its lock is busy (#4443)
             home: true
             run: python3 sandbox/test_worker_lock.py -v
+
+          - name: Sandbox Linux worker queue (#4582) and egress-gateway wait (#4641)
+            home: true
+            run: python3 sandbox/test_worker_queue.py -v
 
           - name: Sandbox Linux guest interaction module (#4227)
             home: true

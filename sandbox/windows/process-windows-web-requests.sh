@@ -1,26 +1,71 @@
 #!/usr/bin/env bash
-# process-windows-web-requests.sh -- the hash-resolution/submission handoff
-# that was missing for Windows (see #47's tracking history and
-# install-worker.sh's old header comment, which documented this exact gap
-# rather than pretending it didn't exist).
-#
-# The dashboard writes only an empty {sha256}.request file into
-# WINDOWS_SANDBOX_REQUEST_DIR -- deliberately no sample data (see
-# sandbox_submit.go: "The dashboard writes no sample data and has no access
-# to libvirt, Docker, or systemd; a root-owned host service consumes this
-# narrow request spool"). Something has to resolve that hash against the
-# actual captured payload and copy it, root-owned, into
-# WINDOWS_SANDBOX_SAMPLES_DIR before run_pending.sh can detonate it. Mirrors
-# sandbox/process-web-requests.sh (the Linux equivalent) in shape: a
-# non-blocking lock so overlapping triggers collapse into one drain, and a
-# request that is left in place (not consumed) for run_pending.sh to pick up
-# next -- this script's only job is making sure the sample bytes exist
-# before that handoff, not detonating anything itself.
+# Validate dashboard markers without executing samples. A ready marker stays
+# in pending/ for run_pending.sh. A rejected one leaves the runnable spool.
 set -euo pipefail
 
 request_dir=${WINDOWS_SANDBOX_REQUEST_DIR:-/var/lib/honeypot-windows-sandbox/requests/pending}
 rejected_dir="$(dirname "$request_dir")/rejected"
 samples_dir=${WINDOWS_SANDBOX_SAMPLES_DIR:-/var/lib/honeypot-sandbox/inbox/samples}
+
+# The unit runs this mode in a separate timeout process group. Only the
+# parent publishes the staged file, so a late copy cannot revive a rejection.
+stage() {
+  local hash=$1 staged=$2 marker="$request_dir/$1.request"
+  local mount volume suffix root candidate digest unavailable=0
+  local roots=("${WINDOWS_SANDBOX_COWRIE_DIR:-/opt/stacks/apiary/logs/cowrie/downloads}")
+  local uploads=${APIARY_UPLOAD_DIR:-/var/lib/apiary-uploads/samples}
+  if [[ -s $marker ]] && jq -e '.target.kind == "url"' "$marker" >/dev/null 2>&1; then
+    python3 -I "${WINDOWS_SANDBOX_WINSBX:-/usr/local/libexec/honeypot-sandbox/windows/orchestrate/winsbx.py}" \
+      url-launcher --marker "$marker" --out "$staged"
+    return
+  fi
+  [[ ! -f $samples_dir/$hash ]] || return 0
+  [[ ! -d $uploads ]] || roots+=("$uploads")
+  # #4612: a name miss must never trigger a content scan of the store.
+  # Try local roots before asking Docker, so a stalled volume lookup
+  # cannot block an upload. MD5-only captures need a shared inbox entry.
+  for root in "${roots[@]}" dionaea-lib dashboard-state; do
+    if [[ $root == dionaea-lib || $root == dashboard-state ]]; then
+      volume=$root
+      if ! mount=$(docker volume inspect "$volume" --format '{{.Mountpoint}}') || [[ $mount != /* ]]; then
+        unavailable=1
+        continue
+      fi
+      suffix=binaries
+      [[ $volume != dashboard-state ]] || suffix=script-payloads
+      root="$mount/$suffix"
+    fi
+    if ! candidate=$(find "$root" -xdev -type f -name "$hash" -print -quit); then
+      unavailable=1
+      continue
+    fi
+    [[ -n $candidate ]] || continue
+    install -m 0400 -o root -g root "$candidate" "$staged"
+    digest=$(sha256sum <"$staged")
+    [[ ${digest%% *} == "$hash" ]] || return 65
+    return 0
+  done
+  ((unavailable == 0)) || return 75
+  return 66
+}
+
+case ${1:-} in
+  --stage)
+    stage "$2" "$3"; exit 0
+    ;;
+  --record-result)
+    # ExecStopPost runs even when systemd kills a hung validator. Keep a
+    # timestamp across successful retries so the notifier can see the failure.
+    if [[ ${SERVICE_RESULT:-success} != success ]]; then
+      touch "${WINDOWS_SANDBOX_RESULTS_DIR:-/var/lib/honeypot-windows-sandbox/export}/.web-requests-failed"
+    fi
+    exit 0
+    ;;
+esac
+
+shopt -s nullglob
+requests=("$request_dir"/*.request)
+((${#requests[@]})) || exit 0
 
 install -d -m 0700 -o root -g root "$request_dir" "$rejected_dir" "$samples_dir"
 # apiary-backend's backend-service-mounted (image USER nobody, uid 65534)
@@ -31,7 +76,7 @@ install -d -m 0700 -o root -g root "$request_dir" "$rejected_dir" "$samples_dir"
 # invocation if it isn't reasserted every time alongside it.
 setfacl -m u:65534:rwx,mask::rwx "$request_dir" 2>/dev/null || true
 
-exec 9>/run/lock/honeypot-windows-sandbox-web-requests.lock
+exec 9>"${WINDOWS_SANDBOX_WEB_LOCK:-/run/lock/honeypot-windows-sandbox-web-requests.lock}"
 # #4459: a second trigger that found the lock held used to exit 0 at once. The
 # holder had already listed the spool, so a request written after that was never
 # resolved, and the worker then dropped it as a missing sample. Wait for the
@@ -42,119 +87,66 @@ if ! flock -w "${WEB_REQUESTS_LOCK_WAIT_SECS:-45}" 9; then
   exit 0
 fi
 
-# Same capture roots submit-capture.sh (the Linux equivalent's resolution
-# step) already knows about, and the same three sources dashboard's own
-# s.payloadDirs is built from (store.go: "dionaea, cowrie and generated
-# script artifact directories") -- keep this list in sync with
-# sandbox/submit-capture.sh's copy if either ever changes; there is no
-# shared config between the two, since one runs against the dashboard
-# container's mounts and this one runs on the bare host.
-roots=(/opt/stacks/apiary/logs/cowrie/downloads)
-labels=(cowrie)
-dionaea_root="$(docker volume inspect dionaea-lib --format '{{.Mountpoint}}' 2>/dev/null || true)/binaries"
-scripts_root="$(docker volume inspect dashboard-state --format '{{.Mountpoint}}' 2>/dev/null || true)/script-payloads"
-[[ $dionaea_root == /* && -d $dionaea_root ]] && {
-  roots+=("$dionaea_root")
-  labels+=(dionaea)
-}
-[[ $scripts_root == /* && -d $scripts_root ]] && {
-  roots+=("$scripts_root")
-  labels+=(scripts)
-}
-# #4222: operator-uploaded samples (the backend's /uploads/samples).
-upload_root=${APIARY_UPLOAD_DIR:-/var/lib/apiary-uploads/samples}
-[[ -d $upload_root ]] && {
-  roots+=("$upload_root")
-  labels+=(uploaded)
-}
-winsbx=${WINDOWS_SANDBOX_WINSBX:-/usr/local/libexec/honeypot-sandbox/windows/orchestrate/winsbx.py}
-
-resolve_sample() {
-  # $1 = sha256. Prints the resolved path on stdout, or nothing (and a
-  # non-zero exit) if no capture root has a payload matching this hash.
-  local hash=$1 index root found path
-  # Fast path: a file literally named after the hash (Cowrie/scripts
-  # convention; Dionaea names by MD5, which never matches a 64-char SHA-256
-  # this way -- same reasoning as payload_analysis.go's payloadPath).
-  for index in "${!roots[@]}"; do
-    root=${roots[$index]}
-    found=$(find "$root" -xdev -type f -name "$hash" -print -quit 2>/dev/null || true)
-    if [[ -n $found ]]; then
-      echo "$found"; return 0
-    fi
-  done
-  # Slow path: hash the content of every candidate file until one matches.
-  # Only worth paying for a 64-char (SHA-256-shaped) request -- same
-  # reasoning as payload_analysis.go's payloadPathBySHA256 fallback.
-  if [[ ${#hash} -eq 64 ]]; then
-    for index in "${!roots[@]}"; do
-      root=${roots[$index]}
-      while IFS= read -r -d '' path; do
-        if [[ $(sha256sum "$path" | awk '{print $1}') == "$hash" ]]; then
-          echo "$path"
-          return 0
-        fi
-      done < <(find "$root" -xdev -type f -print0 2>/dev/null)
-    done
-  fi
-  return 1
-}
-
-shopt -s nullglob
-requests=("$request_dir"/*.request)
-((${#requests[@]})) || exit 0
-
-for request in "${requests[@]}"; do
-  name=$(basename "$request")
+# Leave headroom for the lock wait and the last request under TimeoutStartSec.
+# The timer revisits the rest even if no subsequent PathChanged event arrives.
+SECONDS=0
+ready=0
+for request in "$request_dir"/*.request; do
+  ((SECONDS < 55)) || break
+  [[ -f $request && ! -L $request ]] || continue
+  name=${request##*/}
   hash=${name%.request}
-  hash=${hash,,}
-
-  if [[ ! $hash =~ ^[0-9a-f]{32,64}$ ]]; then
-    mv -f "$request" "$rejected_dir/$name"
-    printf 'invalid hash request at %s\n' "$(date -u +%FT%TZ)" >"$rejected_dir/$name.error"
-    logger -t honeypot-windows-sandbox "rejected malformed request $name"
-    continue
-  fi
-
-  # #4221: a URL run (Windows sandbox or Browser-only check) has no sample.
-  # winsbx.py re-checks the URL and writes the guest's launcher script in its
-  # place, every time (the browser and duration come from this marker); a marker it refuses goes to rejected/ with the reason.
-  if [[ -s $request ]] && jq -e '.target.kind == "url"' "$request" >/dev/null 2>&1; then
-    if out=$(python3 -I "$winsbx" url-launcher --marker "$request" --out "$samples_dir/$hash" 2>&1); then
-      logger -t honeypot-windows-sandbox "URL request $hash: $out"
-    else
-      mv -f "$request" "$rejected_dir/$name"
-      printf '%s\n' "$out" >"$rejected_dir/$name.error"
-      logger -t honeypot-windows-sandbox "rejected URL request $hash: $out"
-    fi
-    continue
-  fi
-
-  # Already resolved by an earlier run (e.g. a burst that retried before
-  # this script's lock cleared) -- leave the request for run_pending.sh,
-  # nothing to do here.
-  if [[ -f "$samples_dir/$hash" ]]; then
-    continue
-  fi
-
-  if candidate=$(resolve_sample "$hash"); then
-    install -m 0400 -o root -g root "$candidate" "$samples_dir/$hash.new"
-    mv -f "$samples_dir/$hash.new" "$samples_dir/$hash"
-    logger -t honeypot-windows-sandbox "resolved web request $hash -> $samples_dir/$hash"
+  suffix=invalid
+  if [[ ! $hash =~ ^[0-9a-f]{64}$ ]]; then
+    reason="invalid SHA-256 request"
   else
-    # Deliberately not moved to rejected/: run_pending.sh's own
-    # missing-sample handling (mv to *.missing-sample) already covers this
-    # exact case with the same "leave evidence, do not silently drop"
-    # behavior this script would otherwise duplicate. Leaving the request in
-    # place also lets a later resolution (a capture that lands after this
-    # request was written) succeed on the *next* trigger instead of the
-    # request already being gone.
-    logger -t honeypot-windows-sandbox "no capture resolves web request $hash yet"
+    staged="$samples_dir/$hash.new"
+    rm -f -- "$staged"
+    rm -f -- "$request.rejected"
+    if timeout --kill-after=1s 8s bash "$0" --stage "$hash" "$staged"; then
+      [[ ! -f $staged ]] || mv -fT -- "$staged" "$samples_dir/$hash"
+      ready=1
+      continue
+    else
+      status=$?
+    fi
+    rm -f -- "$staged"
+    case $status in
+      124 | 137)
+        suffix=lookup-timeout
+        reason="sample lookup exceeded 8 seconds"
+        ;;
+      66)
+        suffix=missing-sample
+        reason="no cached sample or capture named by this SHA-256"
+        ;;
+      65) reason="capture content does not match the requested SHA-256" ;;
+      2) reason="invalid URL request" ;;
+      *)
+        suffix=store-unavailable
+        reason="sample store unavailable, retry when storage recovers"
+        ;;
+    esac
   fi
+  # Publish before removing the pending marker so reconciliation never sees
+  # an empty gap and mistakes a rejection for a successful worker claim.
+  if [[ $hash =~ ^[0-9a-f]{64}$ ]]; then
+    terminal=$(mktemp "$rejected_dir/.terminal.XXXXXXXX")
+    if head -c 65536 -- "$request" | jq -ce --arg code "$suffix" \
+      'select(.run_id | type == "string" and length > 0) | {run_id, route, code: $code}' >"$terminal"; then
+      chmod 0644 "$terminal"
+      mv -fT -- "$terminal" "$request.rejected"
+    else
+      rm -f -- "$terminal"
+    fi
+  fi
+  mv -fT -- "$request" "$rejected_dir/$name"
+  note=$(mktemp "$rejected_dir/.reason.XXXXXXXX")
+  printf '%s at %s\n' "$reason" "$(date -u +%FT%TZ)" >"$note"
+  mv -fT -- "$note" "$rejected_dir/$name.error"
+  logger -t honeypot-windows-sandbox -- "rejected $name: $reason"
 done
 
-# Hand off explicitly, same as process-web-requests.sh's own
-# "systemctl start --no-block honeypot-sandbox-worker.service" -- this is
-# the *only* thing that starts the detonation worker for this spool now
-# (honeypot-windows-sandbox-worker.path's Unit= points here, not there).
-systemctl start --no-block honeypot-windows-sandbox-worker.service
+if ((ready)); then
+  systemctl start --no-block honeypot-windows-sandbox-worker.service
+fi

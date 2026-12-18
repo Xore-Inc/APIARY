@@ -158,6 +158,7 @@ func decodeAuthPlain(payload string) (user, pass string) {
    payloads that Redis attacks drop. Answers +OK/+PONG to keep them talking. */
 
 func handleRedis(c net.Conn, log *sessionLogger, port int) {
+	db := 0
 	ip := srcIP(c)
 	r := bufio.NewReader(c)
 	for {
@@ -189,39 +190,13 @@ func handleRedis(c net.Conn, log *sessionLogger, port int) {
 			// event this handler produces (many clients/scanners PING as
 			// a pure liveness probe before doing anything else).
 			fmt.Fprint(c, "+PONG\r\n")
-		case "INFO":
-			log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "command", Command: cmd})
-			body := "# Server\r\nredis_version:7.2.4\r\nredis_mode:standalone\r\nos:Linux 5.15.0-119-generic x86_64\r\n" +
-				"process_id:1842\r\ntcp_port:6379\r\nconfig_file:/etc/redis/redis.conf\r\n" +
-				"# Replication\r\nrole:master\r\nmaster_replid:02f63ec18c499e901f91d9cb3cbf29d345a18d78\r\n" +
-				"# Clients\r\nconnected_clients:12\r\n# Keyspace\r\ndb0:keys=18443,expires=15221,avg_ttl=1874032\r\n"
-			fmt.Fprintf(c, "$%d\r\n%s\r\n", len(body), body)
-		case "DBSIZE":
-			log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "command", Command: cmd})
-			fmt.Fprint(c, ":18443\r\n")
-		case "SELECT":
-			// Was answered but never logged at all -- a real recon step
-			// (which logical DB an attacker chose to poke at) went
-			// completely unrecorded, not merely unstructured.
-			log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "command", Command: full})
-			fmt.Fprint(c, "+OK\r\n")
-		case "KEYS":
-			log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "command", Command: full})
-			// Look like a portal cache holding sessions / rate-limit / order data.
-			writeRESPArray(c, []string{
-				"sess:9f2a7c4e1b8d6035", "sess:3b4f8e02d6c5a1b9",
-				"cache:orders:recent", "cache:catalog:v3",
-				"rate:ip:203.0.113.88", "queue:email:pending",
-			})
-		case "TYPE", "TTL":
-			// Which key an attacker probed after KEYS/GET is worth keeping,
-			// same reasoning as SELECT above.
-			log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "command", Command: full})
-			if cmd == "TYPE" {
-				fmt.Fprint(c, "+string\r\n")
-			} else {
-				fmt.Fprint(c, ":3600\r\n")
+		case "INFO", "DBSIZE", "SELECT", "KEYS", "TYPE", "TTL", "GET":
+			command := full
+			if cmd == "INFO" || cmd == "DBSIZE" {
+				command = cmd
 			}
+			log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "command", Command: command})
+			db = redisRead(c, db, cmd, args[1:])
 		case "CONFIG":
 			// CONFIG GET <param> — answer plausibly; CONFIG SET falls to default.
 			if len(args) >= 3 && strings.EqualFold(args[1], "GET") {
@@ -235,9 +210,6 @@ func handleRedis(c net.Conn, log *sessionLogger, port int) {
 				log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "command", Command: full})
 				fmt.Fprint(c, "+OK\r\n")
 			}
-		case "GET":
-			log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "command", Command: full})
-			fmt.Fprint(c, "$-1\r\n") // key miss — realistic and harmless
 		case "QUIT":
 			fmt.Fprint(c, "+OK\r\n")
 			return

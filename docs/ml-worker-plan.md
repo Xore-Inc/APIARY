@@ -568,9 +568,13 @@ GET  /api/v1/store/ml-anomalies
      then a deterministic tiebreak (stores.rs)
 
 GET  /api/v1/ml-anomalies/stats
-     Response: { open, dispositioned, total, ... } -- the all-time backlog
-     numbers (#2396), computed by unioning the disposition-on-document
-     population with the ack-sidecar population (detail.rs::ml_anomaly_stats)
+     Returns { open, total } for all live anomaly documents. The open
+     count excludes closed dispositions and active acknowledgments.
+
+GET  /api/v1/ml-anomalies/page
+     Shares the stats calculation. Only visible rows get ack records.
+     Partial results or more than 100,000 active acknowledgment IDs
+     cause both endpoints to return HTTP 502 (#4678).
 
 GET  /api/v1/ml-anomalies/acks
      Response: map of anomaly _id -> { Acknowledged, AckedBy, AckedAt }
@@ -673,9 +677,14 @@ anomaly documents themselves also carry a disposition lifecycle
 rewrites) -- the ack index and the on-document fields are **two stores**
 until the ack path is joined onto the document fields, which is what will
 turn acknowledged rows into the labelled corpus #1794/#1797 need; see the
-`ml-anomalies` Retention section in §7. `ml_anomaly_stats` (detail.rs)
-already unions both stores for the one place that needs a single "open"
-count (#2396); the join itself hasn't happened.
+`ml-anomalies` Retention section in §7. The page and standalone stats share
+`ml_decisions` in `detail.rs` (#4678). One scroll reads the IDs of active
+acknowledgments in batches of 10,000. Its first response also includes
+the requested page’s annotations, including retractions. A size-zero
+search counts live anomalies and excludes IDs and dispositions together
+from the open count. Overlap counts once and expired anomalies contribute
+nothing. Each index is read at its own refresh boundary. A concurrent
+change may therefore appear on the next request.
 
 Follows the existing read-only diagnostics pages
 (`/source-health`, `/dead-letters`): a shell renders synchronously and does

@@ -30,7 +30,7 @@ use serde_json::{json, Value};
 
 use crate::display::{bytes, count};
 use crate::run_viewer::{error, list, offset_text, payload_start, text, Failure};
-use crate::run_viewer_network::{ids_http_alerts, mitm_http_flows, severity_text, sorted_alerts};
+use crate::run_viewer_network::{ids_http_alerts, mitm_http_flows, severity_text, sorted_alerts, EndpointImages};
 use crate::trust::VerifiedActor;
 use crate::AppState;
 
@@ -112,8 +112,8 @@ fn tone(severity: u64) -> &'static str {
 }
 
 /// The Network tab's connection row whose destination is `dst` (`ip:port`).
-fn connection_row(sandbox: &Value, dst: &str) -> Option<usize> {
-    list(&sandbox["network_summary"], "connections").iter().position(|c| text(c, "dst") == dst)
+fn connection_row(sandbox: &Value, proto: &str, dst: &str) -> Option<usize> {
+    list(&sandbox["network_summary"], "connections").iter().position(|c| text(c, "dst") == dst && text(c, "proto").eq_ignore_ascii_case(proto))
 }
 
 // ---------------------------------------------------------------------------
@@ -165,7 +165,8 @@ pub(crate) fn threat_answer(sandbox: &Value, row: usize) -> Option<Value> {
             fact(&key.replace('_', " "), joined, false)
         })
         .collect();
-    let stream_row = connection_row(sandbox, &dst).or_else(|| connection_row(sandbox, &src));
+    let proto = text(alert, "proto");
+    let stream_row = connection_row(sandbox, proto, &dst).or_else(|| connection_row(sandbox, proto, &src));
     Some(json!({
         "kind": "threat",
         "title": text(a, "signature"),
@@ -312,6 +313,7 @@ pub(crate) fn stream_answer(sandbox: &Value, analyzer_id: &str, row: usize, file
     let dst = text(conn, "dst");
     let proto = text(conn, "proto");
     let streams = streams_to(files, proto, dst);
+    let attribution = EndpointImages::from_record(sandbox).describe(conn);
     let header = json!({
         "remote": dst,
         "proto": proto.to_ascii_uppercase(),
@@ -327,8 +329,11 @@ pub(crate) fn stream_answer(sandbox: &Value, analyzer_id: &str, row: usize, file
             "The run kept no bytes of this connection: it carried no payload, or it was over the recording limits (300 connections, 1 MiB per direction)."
         };
         return Some(json!({
-            "kind": "stream", "state": "not_captured", "reason": reason,
-            "header": header, "fingerprints": fingerprints, "facts": [fact("Packets", count(conn["packets"].as_u64().unwrap_or(0)), false)],
+            "kind": "stream", "state": "not_captured", "reason": format!("{reason} Process attribution: {attribution}."),
+            "header": header, "fingerprints": fingerprints, "facts": [
+                fact("Packets", count(conn["packets"].as_u64().unwrap_or(0)), false),
+                fact("Process attribution", attribution, true),
+            ],
             "streams": streams.len(), "index": 0, "position_text": "", "prev": null, "next": null,
             "chunks": {"items": [], "page": 1, "pages": 1, "size": CHUNKS_PER_PAGE, "total": 0, "total_text": "", "all": false},
         }));
@@ -338,6 +343,7 @@ pub(crate) fn stream_answer(sandbox: &Value, analyzer_id: &str, row: usize, file
     let last = stream["last"].as_f64().map(epoch_iso).unwrap_or_default();
     let facts = vec![
         fact("Remote", dst, true),
+        fact("Process attribution", attribution, true),
         fact("VM", text(stream, "client"), true),
         fact("Domain", if text(stream, "sni").is_empty() { "—" } else { text(stream, "sni") }, true),
         fact("First packet", offset_text(t0, &first), false),
@@ -497,6 +503,25 @@ mod tests {
         assert_eq!(d["sections"][1]["body"]["render"], "hex");
         assert_eq!(d["sections"][1]["body"]["lines"][0]["hex"], "00 01 02 03");
         assert_eq!(d["sections"][1]["facts"][0]["value"], "200 OK");
+    }
+
+    #[test]
+    fn a_stream_does_not_turn_endpoint_candidates_into_an_owner() {
+        let mut r = record();
+        r["network_summary"]["events"] = json!(["B.exe tcp 10.0.0.9:80", "A.exe tcp 10.0.0.9:80"]);
+        let stream = json!({"proto":"tcp","server":"10.0.0.9:80","first":1.0});
+        for files in [vec![], vec![stream]] {
+            let d = stream_answer(&r, "windows-sandbox", 0, &files, &RowQuery::default()).unwrap();
+            assert!(list(&d, "facts").iter().any(|f| f["label"] == "Process attribution"
+                && f["value"] == "Multiple endpoint candidates: A.exe, B.exe"));
+        }
+    }
+
+    #[test]
+    fn an_alert_does_not_link_to_another_transport_on_the_same_port() {
+        let mut r = record();
+        r["network_summary"]["connections"][0]["proto"] = json!("udp");
+        assert_eq!(threat_answer(&r, 1).unwrap()["stream"]["row"], Value::Null);
     }
 
     #[test]

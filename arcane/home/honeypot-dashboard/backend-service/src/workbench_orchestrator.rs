@@ -149,7 +149,7 @@ const SANDBOX_FIELDS: &[(&str, result_envelope::Field)] = &[
 
 /// APIARY#4582: the workbench run a sandbox result or queue job names, if any:
 /// the top-level `run_id`, else the one in the request's options.
-fn named_run_id(value: &Value) -> Option<&str> {
+pub(crate) fn named_run_id(value: &Value) -> Option<&str> {
     [&value["run_id"], &value["run_options"]["requested"]["run_id"], &value["run_options"]["run_id"]]
         .into_iter()
         .filter_map(Value::as_str)
@@ -928,7 +928,7 @@ pub async fn create_run(
 
 /// reconcileWorkbenchRun: re-checks each non-terminal child against local
 /// results/status, applies queue/run timeouts. Returns (run, changed).
-pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
+pub fn reconcile_run(run: WorkbenchRun) -> (WorkbenchRun, bool) {
     if run
         .children
         .iter()
@@ -936,10 +936,12 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
     {
         return (run, false);
     }
+    reconcile_observations(run, &local_sandbox_results(), &sandbox_status())
+}
+
+fn reconcile_observations(mut run: WorkbenchRun, sandbox_results: &[Value], status: &Value) -> (WorkbenchRun, bool) {
     let now = chrono::Utc::now();
     let now_str = now.to_rfc3339();
-    let sandbox_results = local_sandbox_results();
-    let status = sandbox_status();
 
     for child in run.children.iter_mut() {
         if workbench_domain::is_terminal_state(&child.state) {
@@ -1168,12 +1170,11 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                         child.state = "completed".into();
                         child.reason.clear();
                         let techniques = count(&result["techniques"]);
-                        child.summary = format!(
-                            "risk {}/100 ({}); {} ATT&CK technique(s)",
-                            result["risk_score"].as_i64().unwrap_or(0),
-                            result["risk_level"].as_str().unwrap_or(""),
-                            techniques
-                        );
+                        let assessment = match crate::run_viewer::sandbox_assessment(result) {
+                            Some((score, _)) => format!("risk {score}/100 ({})", result["risk_level"].as_str().unwrap_or("")),
+                            None => "assessment unavailable".into(),
+                        };
+                        child.summary = format!("{assessment}; {techniques} ATT&CK technique(s)");
                     }
                     continue;
                 }
@@ -1185,8 +1186,17 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                             &child.created_at,
                         )
                 }) {
-                    child.state = normalize_queue_state(job["state"].as_str().unwrap_or(""));
-                    child.reason = "reported by the sandbox worker".into();
+                    let raw = job["state"].as_str().unwrap_or("").trim();
+                    child.state = normalize_queue_state(raw);
+                    child.reason = if child.state == "unknown" {
+                        // Keep the worker's diagnostic bounded and single-line.
+                        let word: String = raw.chars().take(48)
+                            .map(|c| if c.is_ascii_graphic() { c } else { '?' })
+                            .collect();
+                        format!("unknown sandbox worker state: {}", if word.is_empty() { "empty" } else { &word })
+                    } else {
+                        "reported by the sandbox worker".into()
+                    };
                     child.cancelable = false;
                 }
                 if child.state == "queued"
@@ -1194,6 +1204,18 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                         host().configured(root) && marker_exists(root, &run.payload_sha256, ".request")
                     })
                 {
+                    if matches!(child.analyzer_id.as_str(), "windows-sandbox" | "browser-check") {
+                        if let Some(reason) = host()
+                            .read_json(Root::WindowsSandboxRequests, &format!("{}.request.rejected", run.payload_sha256), 4096)
+                            .and_then(|v| windows_rejection(&v, &run.id, &child.analyzer_id))
+                        {
+                            child.state = "failed".into();
+                            child.reason = reason.into();
+                            child.retryable = child.attempts <= child.options.retry_limit;
+                            child.cancelable = false;
+                            continue;
+                        }
+                    }
                     child.state = "claimed".into();
                     child.reason = "accepted by the host-side handoff".into();
                     child.cancelable = false;
@@ -1206,7 +1228,7 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
         }
         if is_serial_sandbox_route(&child.analyzer_id) {
             let load = if matches!(child.state.as_str(), "queued" | "claimed") {
-                route_load(&child.analyzer_id, &run.payload_sha256, &run.id, &status)
+                route_load(child, &run.payload_sha256, &run.id, status)
             } else {
                 RouteLoad::default()
             };
@@ -1226,6 +1248,11 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                     let _ = host().remove(root, &format!("{}.request", run.payload_sha256));
                 }
             }
+        } else if child.state == "unknown" {
+            // #4070: the worker may still own this request. Leave its deadline
+            // visible to source health, even if the next status read is empty.
+            child.retryable = false;
+            child.cancelable = false;
         } else if !workbench_domain::is_terminal_state(&child.state)
             && now_str.as_str() > child.deadline.as_str()
         {
@@ -1251,11 +1278,53 @@ fn is_serial_sandbox_route(analyzer_id: &str) -> bool {
 }
 
 /// What a serial route's host is doing besides this child (#4621): other runs
-/// it is running now, and other runs waiting.
+/// it is running now, and other runs waiting. `egress` (#4641): for a
+/// real-network child, the runs the other sandbox route is running, since both
+/// routes share one egress gateway and its host holds this child back while
+/// the other route has it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RouteLoad {
     running: usize,
     waiting: usize,
+    egress: usize,
+}
+
+/// The network modes that go out through the shared egress gateway (netgw.py
+/// REAL_NET_MODES): one such run at a time across the Linux and Windows routes.
+fn uses_egress_gateway(child: &WorkbenchChild) -> bool {
+    child
+        .run_options
+        .as_ref()
+        .is_some_and(|options| matches!(options.network_mode.as_str(), "tor" | "guarded" | "proxy"))
+}
+
+/// The sandbox route whose gateway competes with this one for the egress gateway.
+fn egress_peer_route(analyzer_id: &str) -> Option<&'static str> {
+    match analyzer_id {
+        "linux-sandbox" => Some("windows-sandbox"),
+        "windows-sandbox" | "browser-check" => Some("linux-sandbox"),
+        _ => None,
+    }
+}
+
+/// How many runs a route's host is running now: its spool's claimed requests
+/// and, for the Linux route, the worker's running jobs.
+fn running_on_route(analyzer_id: &str, status: &Value) -> usize {
+    let mut running = 0;
+    if let Some(root) = marker_root(analyzer_id).filter(|root| host().configured(*root)) {
+        if let Ok(entries) = host().list(root, &ListFilter { files_only: true, ..Default::default() }) {
+            running += entries.iter().filter(|entry| entry.name.ends_with(".request.running")).count();
+        }
+    }
+    if analyzer_id == "linux-sandbox" {
+        running += status["jobs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|job| job["state"].as_str() == Some("running"))
+            .count();
+    }
+    running
 }
 
 /// The other runs' requests in a route's spool (#4621): `.request` waits for
@@ -1276,7 +1345,8 @@ fn spool_load<'a>(names: impl IntoIterator<Item = &'a str>, hash: &str) -> Route
 
 /// The child's route load: its spool and, for the Linux route, whose handoff
 /// moves a request into the worker's own queue at once, that queue's jobs.
-fn route_load(analyzer_id: &str, hash: &str, run_id: &str, status: &Value) -> RouteLoad {
+fn route_load(child: &WorkbenchChild, hash: &str, run_id: &str, status: &Value) -> RouteLoad {
+    let analyzer_id = child.analyzer_id.as_str();
     let mut load = RouteLoad::default();
     if let Some(root) = marker_root(analyzer_id).filter(|root| host().configured(*root)) {
         if let Ok(entries) = host().list(root, &ListFilter { files_only: true, ..Default::default() }) {
@@ -1293,6 +1363,11 @@ fn route_load(analyzer_id: &str, hash: &str, run_id: &str, status: &Value) -> Ro
                 "queued" => load.waiting += 1,
                 _ => {}
             }
+        }
+    }
+    if uses_egress_gateway(child) {
+        if let Some(peer) = egress_peer_route(analyzer_id) {
+            load.egress = running_on_route(peer, status);
         }
     }
     load
@@ -1312,12 +1387,14 @@ fn pace_serial_child(child: &mut WorkbenchChild, load: RouteLoad, now: chrono::D
     let waiting = matches!(child.state.as_str(), "queued" | "claimed");
     let within_cap = chrono::DateTime::parse_from_rfc3339(&child.created_at)
         .map_or(true, |created| now < created + HOST_QUEUE_WAIT_CAP);
-    if waiting && load.running > 0 && within_cap {
+    if waiting && (load.running > 0 || load.egress > 0) && within_cap {
         child.queue_deadline = (now + chrono::Duration::seconds(child.options.max_queue_age_seconds)).to_rfc3339();
         child.deadline = (now + timeout).to_rfc3339();
-        child.reason = match load.waiting {
-            0 => "waiting for the host-side worker: it is running another run of this route".to_string(),
-            n => format!(
+        child.reason = match (load.running, load.waiting) {
+            (0, _) => "waiting for the egress gateway: the other sandbox route is running a run (one real-network run at a time)"
+                .to_string(),
+            (_, 0) => "waiting for the host-side worker: it is running another run of this route".to_string(),
+            (_, n) => format!(
                 "waiting for the host-side worker: it is running another run of this route, {n} more waiting"
             ),
         };
@@ -1334,12 +1411,12 @@ fn pace_serial_child(child: &mut WorkbenchChild, load: RouteLoad, now: chrono::D
 }
 
 fn normalize_queue_state(state: &str) -> String {
-    match state.to_lowercase().trim() {
+    match state.trim().to_ascii_lowercase().as_str() {
         "queued" | "pending" => "queued",
         "claimed" => "claimed",
         "running" => "running",
         "failed" | "error" => "failed",
-        _ => "running",
+        _ => "unknown",
     }
     .to_string()
 }
@@ -1368,6 +1445,21 @@ fn cape_outcome(result: &Value) -> (String, String, String) {
         String::new(),
         format!("malscore {score}; {signatures} signature(s); {category}"),
     )
+}
+
+// A terminal marker names the exact run and route. Never display arbitrary
+// spool text or apply an earlier same-hash rejection to another run.
+fn windows_rejection(value: &Value, run: &str, route: &str) -> Option<&'static str> {
+    if value["run_id"] != run || value["route"] != route {
+        return None;
+    }
+    Some(match value["code"].as_str()? {
+        "missing-sample" => "no cached sample or capture named by this SHA-256",
+        "store-unavailable" => "sample store unavailable, retry when storage recovers",
+        "lookup-timeout" => "sample lookup exceeded its time budget",
+        "invalid" => "host rejected the request or the sample did not match its SHA-256",
+        _ => return None,
+    })
 }
 
 const MARKER_STATES: &[(&str, &str, &str)] = &[
@@ -1492,7 +1584,7 @@ pub async fn child_action(
                 // rejected it for no longer being queued.
                 let now = chrono::Utc::now().to_rfc3339();
                 let child_state = run.children[index].state.clone();
-                let expired = !workbench_domain::is_terminal_state(&child_state)
+                let expired = child_state != "unknown" && !workbench_domain::is_terminal_state(&child_state)
                     && (now.as_str() > run.children[index].queue_deadline.as_str()
                         || now.as_str() > run.children[index].deadline.as_str());
                 if !expired && (!cancelable || !queued) {
@@ -1927,6 +2019,14 @@ async fn sweep_once(state: &AppState) {
 mod tests {
 
     #[test]
+    fn windows_rejections_belong_to_one_run_and_route() {
+        let marker = json!({"run_id":"run_a","route":"windows-sandbox","code":"store-unavailable"});
+        assert!(windows_rejection(&marker, "run_a", "windows-sandbox").unwrap().contains("unavailable"));
+        assert_eq!(windows_rejection(&marker, "run_b", "windows-sandbox"), None);
+        assert_eq!(windows_rejection(&marker, "run_a", "browser-check"), None);
+    }
+
+    #[test]
     fn a_sandbox_result_belongs_only_to_the_run_it_names() {
         // APIARY#4582: four runs of one sample; the host made one result, for
         // the first. Only that run may take it.
@@ -1965,7 +2065,7 @@ mod tests {
             queue_deadline: (created + chrono::Duration::minutes(15)).to_rfc3339(),
             ..Default::default()
         };
-        pace_serial_child(&mut child, RouteLoad { running: 1, waiting: 3 }, now);
+        pace_serial_child(&mut child, RouteLoad { running: 1, waiting: 3, ..Default::default() }, now);
         assert_eq!(child.queue_deadline, (now + chrono::Duration::seconds(900)).to_rfc3339());
         assert_eq!(child.deadline, (now + chrono::Duration::seconds(1800)).to_rfc3339());
         assert_eq!(child.reason, "waiting for the host-side worker: it is running another run of this route, 3 more waiting");
@@ -1978,7 +2078,7 @@ mod tests {
         // A running marker that never goes away holds it no longer than the cap.
         let stale = created + HOST_QUEUE_WAIT_CAP + chrono::Duration::minutes(1);
         let before = child.queue_deadline.clone();
-        pace_serial_child(&mut child, RouteLoad { running: 1, waiting: 0 }, stale);
+        pace_serial_child(&mut child, RouteLoad { running: 1, waiting: 0, ..Default::default() }, stale);
         assert_eq!(child.queue_deadline, before);
     }
 
@@ -1992,7 +2092,7 @@ mod tests {
             deadline: (now - chrono::Duration::minutes(5)).to_rfc3339(),
             ..Default::default()
         };
-        pace_serial_child(&mut child, RouteLoad { running: 0, waiting: 4 }, now);
+        pace_serial_child(&mut child, RouteLoad { running: 0, waiting: 4, ..Default::default() }, now);
         assert_eq!(child.started_at, now.to_rfc3339());
         assert_eq!(child.deadline, (now + chrono::Duration::seconds(1800)).to_rfc3339());
         // Only the first sighting moves it.
@@ -2000,6 +2100,36 @@ mod tests {
         child.state = "running".into();
         pace_serial_child(&mut child, RouteLoad::default(), now + chrono::Duration::minutes(10));
         assert_eq!(child.deadline, deadline);
+    }
+
+    #[test]
+    fn a_real_network_child_waits_while_the_other_route_holds_the_egress_gateway() {
+        // #4641: a guarded Linux run queued behind a Windows guarded run is held
+        // back by its worker; its deadlines move and the reason says why.
+        let now = chrono::Utc::now();
+        let created = now - chrono::Duration::minutes(40);
+        let mut child = WorkbenchChild {
+            analyzer_id: "linux-sandbox".into(),
+            state: "claimed".into(),
+            options: crate::workbench_domain::default_options("linux-sandbox"),
+            created_at: created.to_rfc3339(),
+            deadline: (created + chrono::Duration::minutes(30)).to_rfc3339(),
+            queue_deadline: (created + chrono::Duration::minutes(15)).to_rfc3339(),
+            run_options: Some(crate::run_options::RunOptions { network_mode: "guarded".into(), ..Default::default() }),
+            ..Default::default()
+        };
+        assert!(uses_egress_gateway(&child));
+        pace_serial_child(&mut child, RouteLoad { egress: 1, ..Default::default() }, now);
+        assert_eq!(child.queue_deadline, (now + chrono::Duration::seconds(900)).to_rfc3339());
+        assert!(child.started_at.is_empty());
+        assert_eq!(
+            child.reason,
+            "waiting for the egress gateway: the other sandbox route is running a run (one real-network run at a time)"
+        );
+        child.run_options = Some(crate::run_options::RunOptions { network_mode: "fakenet".into(), ..Default::default() });
+        assert!(!uses_egress_gateway(&child), "the fake modes never wait for the egress gateway");
+        assert_eq!(egress_peer_route("browser-check"), Some("linux-sandbox"));
+        assert_eq!(egress_peer_route("ghidra"), None);
     }
 
     #[test]
@@ -2013,7 +2143,7 @@ mod tests {
             format!("{}.request.failed", "d".repeat(64)),
             format!("{}.request.missing-sample", "e".repeat(64)),
         ];
-        assert_eq!(spool_load(names.iter().map(String::as_str), &own), RouteLoad { running: 1, waiting: 2 });
+        assert_eq!(spool_load(names.iter().map(String::as_str), &own), RouteLoad { running: 1, waiting: 2, ..Default::default() });
     }
 
     #[test]
@@ -2045,6 +2175,75 @@ mod tests {
             attempts: 1,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn completed_sandbox_child_keeps_findings_without_a_score() {
+        let mut child = new_deterministic_child();
+        child.analyzer_id = "linux-sandbox".into();
+        let run = WorkbenchRun {
+            id: "run_one".into(),
+            payload_sha256: "a".repeat(64),
+            children: vec![child],
+            ..Default::default()
+        };
+        let result = json!({
+            "job":"linux-1", "run_id":run.id, "sha256":run.payload_sha256,
+            "completed_at":run.children[0].created_at, "run_status":"completed",
+            "techniques":[{"id":"T1000"}]
+        });
+        let (updated, _) = reconcile_observations(run, &[result], &Value::Null);
+        assert_eq!(updated.state, "completed");
+        assert_eq!(updated.children[0].summary, "assessment unavailable; 1 ATT&CK technique(s)");
+    }
+
+    #[test]
+    fn queue_state_preserves_aliases_and_rejects_unrecognized_words() {
+        for (raw, expected) in [
+            (" QUEUED ", "queued"), ("Pending", "queued"), ("Claimed", "claimed"),
+            (" RuNning ", "running"), ("Failed", "failed"), (" ERROR ", "failed"),
+            ("", "unknown"), ("  ", "unknown"), ("paused", "unknown"), ("completed", "unknown"),
+        ] {
+            assert_eq!(normalize_queue_state(raw), expected, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn unknown_queue_state_waits_for_worker_evidence_before_retry() {
+        let mut child = new_deterministic_child();
+        child.analyzer_id = "linux-sandbox".into();
+        child.created_at = "2026-01-01T00:00:00Z".into();
+        child.deadline = "2026-01-01T00:10:00Z".into();
+        child.options = workbench_domain::default_options("linux-sandbox");
+        child.options.retry_limit = 3;
+        child.retryable = true;
+        let mut run = WorkbenchRun {
+            id: "run_one".into(),
+            payload_sha256: "a".repeat(64),
+            children: vec![child, WorkbenchChild { state: "completed".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let status = |state: Value| json!({"jobs": [{
+            "run_id": "run_one", "sha256": "a".repeat(64), "requested_at": "2026-01-01T00:01:00Z", "state": state
+        }]});
+        for raw in [Value::Null, json!("  "), json!("future\n".repeat(100))] {
+            (run, _) = reconcile_observations(run, &[], &status(raw));
+            let observed = &run.children[0];
+            assert_eq!(observed.state, "unknown");
+            assert!(!observed.retryable && !observed.cancelable);
+            assert!(observed.started_at.is_empty());
+            assert!(observed.reason.len() <= 100 && !observed.reason.contains('\n'));
+            assert_eq!(run.state, "unknown");
+            assert!(!workbench_domain::is_terminal_state(&run.state));
+        }
+        assert!(run.children[0].reason.contains("future"));
+        (run, _) = reconcile_observations(run, &[], &Value::Null);
+        assert_eq!(run.state, "unknown");
+        assert!(!run.children[0].retryable);
+        (run, _) = reconcile_observations(run, &[], &status(json!("running")));
+        assert_eq!(run.state, "running");
+        assert!(!run.children[0].started_at.is_empty());
+        assert_eq!(run.children[0].attempts, 1);
     }
 
     /// A child left queued past its own queue deadline must reconcile to a

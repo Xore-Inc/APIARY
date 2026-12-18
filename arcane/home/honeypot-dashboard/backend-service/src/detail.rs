@@ -40,20 +40,6 @@ async fn one_doc(
     one_doc_body(state, index, json!({"size": 1, "query": query})).await
 }
 
-/// The newest matching doc, for a key that several runs can share.
-async fn newest_doc(
-    state: &AppState,
-    index: &str,
-    query: Value,
-) -> Result<Json<Value>, (StatusCode, String)> {
-    one_doc_body(
-        state,
-        index,
-        json!({"size": 1, "query": query, "sort": [{"@timestamp": {"order": "desc", "unmapped_type": "date"}}]}),
-    )
-    .await
-}
-
 async fn one_doc_body(
     state: &AppState,
     index: &str,
@@ -91,25 +77,43 @@ async fn one_doc_body(
 )]
 pub async fn sandbox_run(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    verified: Option<axum::Extension<crate::trust::VerifiedActor>>,
     Path(job): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    // #4041: the payload page's Sandbox tab asks by the payload's SHA-256,
-    // and job ids (`linux-<stamp>-<sha12>`) are never 64 hex characters, so
-    // the two keys cannot collide. A sample can have several runs; the
-    // newest one answers.
+    let actor = crate::workbench_api::require_actor(&headers).ok();
+    let scope = actor
+        .as_deref()
+        .map(|name| crate::workbench_api::run_list_scope(verified.as_ref().map(|v| &v.0), name));
+    let missing = || (StatusCode::NOT_FOUND, "not found".to_owned());
     if let Some(sha) = sandbox_sha_key(&job) {
-        return newest_doc(
-            &state,
-            "sandbox-analysis-v1",
-            json!({"bool": {"should": [
-                {"term": {"file.hash.sha256": &sha}},
-                {"term": {"sandbox.sha256": &sha}}
-            ], "minimum_should_match": 1}}),
-        )
-        .await;
+        return crate::payload_sandbox::newest(&state, &sha, scope)
+            .await
+            .map_err(bad_gateway)?
+            .map(Json)
+            .ok_or_else(missing);
     }
+    let doc = sandbox_job(&state, &job).await?;
+    if let Some(id) = crate::workbench_orchestrator::named_run_id(&doc["sandbox"]) {
+        let run = crate::workbench_es::view_run_in_scope(&state.es, id, scope.ok_or_else(missing)?)
+            .await
+            .map_err(bad_gateway)?
+            .ok_or_else(missing)?;
+        if doc["file"]["hash"]["sha256"] != run.payload_sha256
+            && doc["sandbox"]["sha256"] != run.payload_sha256
+        {
+            return Err(missing());
+        }
+    }
+    Ok(doc)
+}
+
+pub(crate) async fn sandbox_job(
+    state: &AppState,
+    job: &str,
+) -> Result<Json<Value>, (StatusCode, String)> {
     one_doc(
-        &state,
+        state,
         "sandbox-analysis-v1",
         json!({"bool": {"should": [
             {"term": {"sandbox.job": job}},
@@ -860,62 +864,61 @@ pub struct MlAckAllBody {
     ),
     security(("serviceToken" = [])),
 )]
-/// GET /api/v1/ml-anomalies/stats — #2396's exact all-time backlog numbers.
-/// The frontend can only see the ack sidecar wholesale and the dispositioned
-/// population through paginated windows, so it cannot form the union the
-/// honest "Open (all time)" tile needs; this computes it where both halves
-/// live. `open` subtracts every anomaly that is either dispositioned on the
-/// document or has an Acknowledged=true sidecar record — overlap between the
-/// two bookkeeping forms exists in history (#2396's own ack-before-verdict
-/// sequences) and is cancelled by set-union rather than assumed away. Both
-/// id pulls share the 10000 cap everything else in this file uses, mirroring
-/// the ack map's own ceiling; past that size the count under-reports exactly
-/// like ack-all's write set does.
+/// Count open documents in the live population. An expired acknowledgment
+/// cannot subtract a missing anomaly, and overlapping exclusions apply once.
 pub async fn ml_anomaly_stats(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, String)> {
-    let total_result = state
-        .es
-        .search_index(
-            &["ml-anomalies"],
-            json!({"size": 0, "track_total_hits": true, "query": {"match_all": {}}}),
-        )
-        .await
-        .map_err(bad_gateway)?;
-    let dispositioned_results = state
-        .es
-        .search_index(
-            &["ml-anomalies"],
-            json!({
-                "size": 10000,
-                "_source": false,
-                "query": {"terms": {"status": DISPOSITION_STATUSES}}
-            }),
-        )
-        .await
-        .map_err(bad_gateway)?;
-    let acks = state
-        .es
-        .search_index(&[ML_ACK_INDEX], json!({"size": 10000, "query": {"match_all": {}}}))
-        .await
-        .map_err(bad_gateway)?;
-    let total = total_result["hits"]["total"]["value"].as_u64().unwrap_or(0);
-    let dispositioned: std::collections::HashSet<&str> = dispositioned_results["hits"]["hits"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|hit| hit["_id"].as_str())
-        .collect();
-    let acked: std::collections::HashSet<&str> = acks["hits"]["hits"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|hit| hit["_source"]["Acknowledged"].as_bool() == Some(true))
-        .filter_map(|hit| hit["_id"].as_str())
-        .collect();
-    let union = dispositioned.len().saturating_add(acked.len()).saturating_sub(dispositioned.union(&acked).count());
-    Ok(Json(json!({
-        "total": total,
-        "open": total.saturating_sub(union as u64),
-    })))
+    let (stats, _) = ml_decisions(&state, &[]).await.map_err(bad_gateway)?;
+    Ok(Json(stats))
+}
+
+fn ack_query(visible: &[&str]) -> Value {
+    // post_filter narrows the ID stream only. The visible page also needs
+    // Acknowledged=false records to show retractions correctly.
+    let mut body = json!({
+        "size": 10000, "track_total_hits": true, "_source": false, "sort": ["_doc"],
+        "post_filter": {"term": {"Acknowledged": true}}
+    });
+    if !visible.is_empty() {
+        body["aggs"] = json!({"visible": {
+            "filter": {"ids": {"values": visible}},
+            "aggs": {"rows": {"top_hits": {"size": visible.len(), "_source": true}}}
+        }});
+    }
+    body
+}
+
+fn backlog_query(acked: &[String]) -> Value {
+    let mut excluded = vec![json!({"terms": {"status": DISPOSITION_STATUSES}})];
+    excluded.extend(acked.chunks(10000).map(|ids| json!({"ids": {"values": ids}})));
+    json!({
+        "size": 0, "track_total_hits": true,
+        "aggs": {"open": {"filter": {"bool": {"must_not": excluded}}}}
+    })
+}
+
+pub(crate) async fn ml_decisions(state: &AppState, visible: &[&str]) -> anyhow::Result<(Value, Value)> {
+    use anyhow::Context;
+    let (ids, aggs) = state.es.decision_ids(ML_ACK_INDEX, ack_query(visible)).await?;
+    let mut acks = serde_json::Map::new();
+    if !visible.is_empty() && !aggs.is_null() {
+        let rows = &aggs["visible"];
+        for hit in rows["rows"]["hits"]["hits"].as_array().context("missing visible acknowledgments")? {
+            let id = hit["_id"].as_str().context("missing acknowledgment ID")?;
+            anyhow::ensure!(visible.contains(&id) && hit["_source"]["Acknowledged"].is_boolean(), "invalid acknowledgment");
+            acks.insert(id.to_owned(), hit["_source"].clone());
+        }
+        anyhow::ensure!(rows["doc_count"] == acks.len(), "incomplete visible acknowledgments");
+    }
+    let counts = state.es.search_index(&["ml-anomalies"], backlog_query(&ids)).await?;
+    let total = crate::es::exact_total(&counts, &counts["hits"]["total"])?;
+    let open = &counts["aggregations"]["open"]["doc_count"];
+    // An index that has never been created has no shards or aggregations.
+    let open = if counts["_shards"]["total"] == 0 && total == 0 {
+        0
+    } else {
+        open.as_u64().filter(|n| *n <= total).context("invalid open anomaly count")?
+    };
+    Ok((json!({"total":total,"open":open}),Value::Object(acks)))
 }
 
 #[utoipa::path(
@@ -1188,3 +1191,6 @@ mod attack_vector_tests {
         assert!(vector_rows(&json!({}), "protocols", "proto", &sensors).is_empty());
     }
 }
+
+#[cfg(test)]
+mod ml_tests;

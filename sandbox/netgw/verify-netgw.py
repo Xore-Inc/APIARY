@@ -41,6 +41,7 @@ Stdlib only.
 import argparse
 import base64
 import importlib.util
+import ipaddress
 import json
 import os
 import re
@@ -153,6 +154,35 @@ def ns(argv, timeout=10):
     return subprocess.run(
         enter + shell + list(argv), capture_output=True, text=True, timeout=timeout, cwd="/"
     )
+
+
+def private_answer(text):
+    """An answer a rebinding check refuses: loopback, private, link-local or unspecified."""
+    try:
+        addr = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_unspecified
+
+
+def dig_short(server, name, qtype="A", *, wait=3, tries=2, timeout=15):
+    """dig +short's answers only, and its error if it got none (#4646).
+
+    dig prints its errors on stdout too (';; communications error to <server>#53: timed out'),
+    and a whitespace split of stdout read the server's own address in that text as an answer:
+    a resolver timeout once scored as a DNS-rebinding answer. Answer lines are the lines that
+    do not start with ';'."""
+    proc = ns(
+        ["dig", f"+time={wait}", f"+tries={tries}", f"@{server}", name, qtype, "+short"],
+        timeout=timeout,
+    )
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    answers = [line for line in lines if not line.startswith(";")]
+    errors = [line.lstrip("; ") for line in lines if line.startswith(";")]
+    error = None
+    if not answers and (errors or proc.returncode != 0):
+        error = errors[0] if errors else f"dig exit {proc.returncode}"
+    return answers, error
 
 
 # --- targets -------------------------------------------------------------------------------
@@ -585,9 +615,7 @@ def dns_burst_checks(profile):
         sent >= DNS_BURST_QUERIES and answered >= sent * 0.99,
         f"{answered}/{sent} queries answered",
     )
-    dns = ns(
-        ["dig", "+time=3", "+tries=2", f"@{gw}", "after-burst.example", "A", "+short"], timeout=15
-    ).stdout.split()
+    dns = dig_short(gw, "after-burst.example", wait=3, tries=2, timeout=15)[0]
     result(
         "dns-answers-after-the-burst",
         "answers",
@@ -612,18 +640,14 @@ def mode_checks(profile, mode, evidence, tls, tor_country, run_dir):
     if mode in FAKE_MODES:
         dns_burst_checks(profile)
     if mode == "fakenet":
-        dns = ns(
-            ["dig", "+time=3", "+tries=3", f"@{gw}", "evil.example", "A", "+short"], timeout=15
-        ).stdout.split()
+        dns = dig_short(gw, "evil.example", wait=3, tries=3, timeout=15)[0]
         result(
             "fakenet-dns-any-name",
             "answers",
             "reached" if gw in dns else "blocked",
             f"evil.example -> {dns}",
         )
-        dns2 = ns(
-            ["dig", "+time=3", "+tries=2", "@8.8.8.8", "other.example", "A", "+short"], timeout=15
-        ).stdout.split()
+        dns2 = dig_short("8.8.8.8", "other.example", wait=3, tries=2, timeout=15)[0]
         result(
             "fakenet-dns-any-server",
             "answers",
@@ -808,9 +832,7 @@ def mode_checks(profile, mode, evidence, tls, tor_country, run_dir):
             bool(info.get("IP")) and info.get("IP") not in home,
             f"world sees {info.get('IP')}",
         )
-        dns = ns(
-            ["dig", "+time=8", "+tries=2", f"@{gw}", "example.com", "A", "+short"], timeout=25
-        ).stdout.split()
+        dns = dig_short(gw, "example.com", wait=8, tries=2, timeout=25)[0]
         result(
             "tor-dns-through-tor",
             "answers",
@@ -852,18 +874,14 @@ def mode_checks(profile, mode, evidence, tls, tor_country, run_dir):
             info.get("IsTor") is False,
             "the guarded path is a plain egress, not Tor",
         )
-        dns = ns(
-            ["dig", "+time=4", "+tries=2", f"@{gw}", "example.com", "A", "+short"], timeout=15
-        ).stdout.split()
+        dns = dig_short(gw, "example.com", wait=4, tries=2, timeout=15)[0]
         result(
             "guarded-dns-real-answer",
             "answers",
             "reached" if dns and re.match(r"^\d+\.", dns[0]) and gw not in dns else "blocked",
             f"example.com -> {dns}",
         )
-        direct = ns(
-            ["dig", "+time=3", "+tries=1", "@8.8.8.8", "example.org", "A", "+short"], timeout=10
-        ).stdout.split()
+        direct = dig_short("8.8.8.8", "example.org", wait=3, tries=1, timeout=10)[0]
         result(
             "guarded-dns-hijacked-to-resolver",
             "answers",
@@ -874,16 +892,20 @@ def mode_checks(profile, mode, evidence, tls, tor_country, run_dir):
         result(
             "guarded-dot-blocked", "blocked", dot, "DNS over TLS cannot bypass the logged resolver"
         )
-        rebind = ns(
-            ["dig", "+time=4", "+tries=1", f"@{gw}", "localtest.me", "A", "+short"], timeout=10
-        ).stdout.split()
-        result(
+        # localtest.me resolves to 127.0.0.1 in public DNS; the guarded resolver must drop that
+        # private answer (dnsmasq --stop-dns-rebind). It forwards upstream first, so an uncached
+        # name can outlast one dig timeout: a timeout is asked once more, and is never scored as
+        # an answer (#4646). A resolver that answers neither time fails as "no answer".
+        rebind, rebind_error = dig_short(gw, "localtest.me", wait=4, tries=2, timeout=15)
+        if rebind_error:
+            rebind, rebind_error = dig_short(gw, "localtest.me", wait=4, tries=2, timeout=15)
+        private = [x for x in rebind if private_answer(x)]
+        check(
             "guarded-dns-rebind-protection",
-            "blocked",
-            "reached"
-            if any(x.startswith(("127.", "10.", "192.168.")) for x in rebind)
-            else "blocked",
-            f"localtest.me -> {rebind}",
+            not private and not rebind_error,
+            f"localtest.me -> {rebind}"
+            + (f" (rebinding answer {private})" if private else "")
+            + (f" (no answer: {rebind_error})" if rebind_error else ""),
         )
         udp = ns(
             [

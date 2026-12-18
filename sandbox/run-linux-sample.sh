@@ -742,7 +742,9 @@ fi
 
 if [[ $run_net != isolated ]]; then
   printf 'starting-gateway\n' >"$result/host-phase.txt"
-  gateway_args=(up linux --mode "$run_net" --job "$job" --result-dir "$result" --cap-seconds 330)
+  # #4641: the worker holds a real-network job back while the Windows route holds the
+  # egress gateway; the wait here only covers the two starting at the same moment.
+  gateway_args=(up linux --mode "$run_net" --job "$job" --result-dir "$result" --cap-seconds 330 --wait-busy 600)
   [[ $run_tls == true ]] && gateway_args+=(--tls-intercept)
   $netgw_probe && gateway_args+=(--allow-unproven)
   [[ $run_net == tor ]] && gateway_args+=(--tor-country "$run_tor_country")

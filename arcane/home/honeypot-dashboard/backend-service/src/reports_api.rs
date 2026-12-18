@@ -385,7 +385,7 @@ pub async fn delete_generated(
 fn map_store_error(message: String) -> (StatusCode, String) {
     if message.contains("no report definition with this id") {
         (StatusCode::NOT_FOUND, message)
-    } else if message.contains("limit reached") {
+    } else if message.contains("limit reached") || message.contains("changed concurrently") {
         (StatusCode::CONFLICT, message)
     } else {
         (StatusCode::UNPROCESSABLE_ENTITY, message)
@@ -436,7 +436,7 @@ pub async fn generate(
             StatusCode::NOT_FOUND,
             "no such report definition".to_string(),
         ))?;
-    let meta = render_definition_to_stored(&state, &definition, &origin)
+    let meta = render_definition_to_stored(&state, &definition, &origin, None)
         .await
         .map_err(map_render_error)?;
     Ok((StatusCode::CREATED, Json(json!({"generated": meta}))))
@@ -485,7 +485,7 @@ pub async fn generate_payload_report(
         scope: ReportScope { hash: hash.clone(), ..Default::default() },
         ..Default::default()
     };
-    let meta = render_definition_to_stored(&state, &def, "manual")
+    let meta = render_definition_to_stored(&state, &def, "manual", None)
         .await
         .map_err(map_render_error)?;
     Ok((StatusCode::CREATED, Json(json!({"id": meta.id, "generated": meta}))))
@@ -578,6 +578,7 @@ pub async fn render_definition_to_stored(
     state: &AppState,
     def: &ReportDefinition,
     origin: &str,
+    occurrence: Option<&str>,
 ) -> Result<GeneratedReportMeta, String> {
     let template = crate::reports_store::report_template_catalog()
         .into_iter()
@@ -595,7 +596,7 @@ pub async fn render_definition_to_stored(
             if job.is_empty() {
                 return Err("scope.job does not resolve to a completed sandbox result".to_string());
             }
-            let doc = crate::detail::sandbox_run(State(state.clone()), Path(job.to_string()))
+            let doc = crate::detail::sandbox_job(state, job)
                 .await
                 .map_err(|_| "scope.job does not resolve to a completed sandbox result".to_string())?
                 .0;
@@ -617,7 +618,7 @@ pub async fn render_definition_to_stored(
             if hash.is_empty() {
                 return Err("scope.hash does not resolve to a captured payload".to_string());
             }
-            let detail = crate::payload_detail::detail(State(state.clone()), Path(hash.to_string()))
+            let detail = crate::payload_detail::detail(State(state.clone()), Default::default(), None, Path(hash.to_string()))
                 .await
                 .map_err(|_| "scope.hash does not resolve to a captured payload".to_string())?
                 .0;
@@ -664,6 +665,7 @@ pub async fn render_definition_to_stored(
             origin: origin.to_string(),
         },
         pdf,
+        occurrence,
     )
     .await
     .map_err(|e| e.to_string())

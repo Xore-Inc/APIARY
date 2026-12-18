@@ -93,6 +93,7 @@ Analysis and sandbox components:
 [synthetic canary record](llm-synthetic-canary-record.md) ·
 [prompt-injection suite record](llm-injection-suite-record.md) ·
 [ip reporting plan](ip-reporting-plan.md) ·
+[generated report storage](generated-report-storage.md) ·
 [settings operations](settings-operations.md) ·
 [community sharing policy](community-threat-intel-sharing.md) ·
 [CAPE sandbox plan](sandbox/cape/IMPLEMENTATION_PLAN.md) ·

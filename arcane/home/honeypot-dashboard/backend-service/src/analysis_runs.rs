@@ -106,7 +106,7 @@ fn source_label(source: &str) -> &'static str {
 /// A known state passes through; any other word, the empty one included,
 /// is `unknown (<word>)`, so a new producer state shows instead of a guess.
 pub fn run_state(word: &str) -> String {
-    if KNOWN_STATES.contains(&word) {
+    if word == "unknown" || KNOWN_STATES.contains(&word) {
         word.to_string()
     } else {
         format!("unknown ({})", if word.is_empty() { "empty" } else { word })
@@ -242,13 +242,12 @@ pub fn runs_from_sandbox(hits: &Value) -> Vec<Run> {
         .filter_map(|row| {
             let run = row.get("sandbox")?;
             let job = text(run, "/job");
-            let risk = number(run, "/risk_score");
-            let verdict = if risk > 70.0 {
-                "malicious"
-            } else if risk > 40.0 {
-                "suspicious"
-            } else {
-                "benign"
+            let summary = match crate::run_viewer::sandbox_assessment(run) {
+                Some((risk, level)) => {
+                    let verdict = if level == "clean" { "benign" } else { level };
+                    format!("{verdict} · risk {}", num_text(risk))
+                }
+                None => "Assessment unavailable · no score".into(),
             };
             let path = if text(run, "/platform").to_lowercase().contains("windows") { "windows-sandbox" } else { "linux-sandbox" };
             Some(Run {
@@ -257,7 +256,7 @@ pub fn runs_from_sandbox(hits: &Value) -> Vec<Run> {
                 hash: text(run, "/sha256").to_string(),
                 at: text(run, "/completed_at").to_string(),
                 status: run_state(text(run, "/run_status")),
-                summary: format!("{verdict} · risk {}", num_text(risk)),
+                summary,
                 model: None,
                 result_href: Some(format!("/sandbox/{job}")),
                 started_by: None,
@@ -1097,6 +1096,7 @@ mod tests {
     #[test]
     fn states_pass_known_words_and_name_the_rest() {
         assert_eq!(run_state("running"), "running");
+        assert_eq!(run_state("unknown"), "unknown");
         assert_eq!(run_state("published"), "unknown (published)");
         assert_eq!(run_state(""), "unknown (empty)");
         assert_eq!(revdeck_state("complete"), "completed");
@@ -1141,6 +1141,20 @@ mod tests {
         assert_eq!(rows[0].summary, "ghidra-triage · 1 attempt");
         assert_eq!((rows[1].path, rows[1].at.as_str(), rows[1].result_href.as_deref()), ("revdeck", "2026-12-11T03:00:00Z", None));
         assert_eq!(rows[1].summary, "revdeck · 2 attempts");
+    }
+
+    #[test]
+    fn a_completed_job_can_have_no_assessment() {
+        let rows = runs_from_sandbox(&hits(vec![
+            json!({"sandbox":{"run_status":"completed"}}),
+            json!({"sandbox":{"run_status":"completed","risk_score":0}}),
+            json!({"sandbox":{"run_status":"failed","risk_score":0}}),
+        ]));
+        assert_eq!(rows[0].status, "completed");
+        assert_eq!(rows[0].summary, "Assessment unavailable · no score");
+        assert_eq!(rows[1].summary, "benign · risk 0");
+        assert_eq!(rows[2].status, "failed");
+        assert_eq!(rows[2].summary, rows[0].summary);
     }
 
     #[test]

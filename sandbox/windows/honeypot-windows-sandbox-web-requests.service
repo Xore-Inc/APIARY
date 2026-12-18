@@ -6,11 +6,7 @@ After=docker.service libvirtd.service
 Type=oneshot
 EnvironmentFile=-/etc/default/honeypot-windows-sandbox
 ExecStart=/usr/local/libexec/honeypot-sandbox/windows/process-windows-web-requests.sh
+ExecStopPost=/usr/local/libexec/honeypot-sandbox/windows/process-windows-web-requests.sh --record-result
 UMask=0077
 Nice=10
 TimeoutStartSec=2min
-
-# No [Install] section, deliberately -- matches
-# honeypot-windows-sandbox-worker.service and the Linux sandbox's
-# honeypot-sandbox-web-requests.service. Only ever started by
-# honeypot-windows-sandbox-worker.path's Unit= trigger.

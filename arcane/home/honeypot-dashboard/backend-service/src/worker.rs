@@ -597,6 +597,12 @@ impl Notifier {
     /// loadSandboxStatus (merged across Linux/Windows/GHOSTS backends) and
     /// store.go's sandbox:handoff/sandbox:worker/sandbox:failed alerts.
     async fn sandbox_alerts(&mut self, mark_only: bool) {
+        let windows = env_or("WINDOWS_SANDBOX_RESULTS_DIR", "/windows-sandbox-results");
+        let failure = Path::new(&windows).join(".web-requests-failed");
+        if recent_validator_failure(&failure).await {
+            let message = "Windows request validation failed in the last 30 minutes. Check honeypot-windows-sandbox-web-requests.service";
+            self.observe("sandbox:windows-validator", message.into(), "", mark_only).await;
+        }
         let mut results_dirs = vec![env_or("SANDBOX_RESULTS_DIR", "/sandbox-results")];
         for var in ["WINDOWS_SANDBOX_RESULTS_DIR", "GHOSTS_SANDBOX_RESULTS_DIR"] {
             let dir = env_or(var, "");
@@ -606,7 +612,7 @@ impl Notifier {
         }
         let mut request_dirs = vec![env_or("SANDBOX_REQUEST_DIR", "/sandbox-requests")];
         for var in ["WINDOWS_SANDBOX_REQUEST_DIR", "GHOSTS_SANDBOX_REQUEST_DIR"] {
-            let dir = env_or(var, "");
+            let dir = env_or(var, if var == "WINDOWS_SANDBOX_REQUEST_DIR" { "/windows-sandbox-requests" } else { "" });
             if !dir.is_empty() && !request_dirs.contains(&dir) {
                 request_dirs.push(dir);
             }
@@ -630,16 +636,15 @@ impl Notifier {
             }
         }
 
-        let (mut handoff, mut handoff_old) = (0i64, false);
+        let (mut handoff, mut oldest) = (0i64, Duration::ZERO);
         for dir in &request_dirs {
             let (count, old) = scan_request_dir(dir).await;
             handoff += count;
-            handoff_old = handoff_old || old;
+            oldest = oldest.max(old);
         }
 
-        if handoff_old {
-            let message =
-                format!("sandbox handoff stalled: {handoff} dashboard request(s) are waiting for the host watcher");
+        if oldest > HANDOFF_STALE_AFTER {
+            let message = format!("sandbox handoff stalled: {handoff} dashboard request(s) waiting, oldest {}s", oldest.as_secs());
             self.observe("sandbox:handoff", message, "", mark_only).await;
         }
         if merged_state == "stale" || merged_state == "error" {
@@ -800,9 +805,9 @@ impl Notifier {
             None => stale = true,
         }
 
-        let (handoff, handoff_old) = scan_request_dir(&request_dir).await;
+        let (handoff, oldest) = scan_request_dir(&request_dir).await;
 
-        if handoff_old {
+        if oldest > HANDOFF_STALE_AFTER {
             let message = format!("github-analysis handoff stalled: {handoff} request(s) waiting for the host publisher");
             self.observe("github-analysis:handoff", message, "", mark_only).await;
         }
@@ -1398,15 +1403,20 @@ async fn read_sandbox_queue_file(dir: &str) -> Option<(String, (i64, i64, i64, i
     Some((state, counts))
 }
 
-/// Counts `*.request` markers in a spool dir and reports whether the oldest
-/// is older than HANDOFF_STALE_AFTER. Shared by sandbox/github-analysis
+async fn recent_validator_failure(path: &Path) -> bool {
+    tokio::fs::metadata(path).await.and_then(|m| m.modified()).is_ok_and(|at| {
+        at.elapsed().unwrap_or_default() < SPOOL_STALE_AFTER
+    })
+}
+
+/// Counts `*.request` markers in a spool dir and reports the age of the oldest. Shared by sandbox/github-analysis
 /// handoff scans (sandbox.go's request-dir loop / githubAnalysisHandoffCounts).
-async fn scan_request_dir(dir: &str) -> (i64, bool) {
+async fn scan_request_dir(dir: &str) -> (i64, Duration) {
     if dir.is_empty() {
-        return (0, false);
+        return (0, Duration::ZERO);
     }
-    let Ok(mut entries) = tokio::fs::read_dir(dir).await else { return (0, false) };
-    let (mut count, mut old) = (0i64, false);
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else { return (0, Duration::ZERO) };
+    let (mut count, mut old) = (0i64, Duration::ZERO);
     while let Ok(Some(entry)) = entries.next_entry().await {
         let name = entry.file_name().to_string_lossy().to_string();
         if !name.ends_with(".request") {
@@ -1415,9 +1425,7 @@ async fn scan_request_dir(dir: &str) -> (i64, bool) {
         count += 1;
         if let Ok(meta) = entry.metadata().await {
             if let Ok(modified) = meta.modified() {
-                if modified.elapsed().unwrap_or_default() > HANDOFF_STALE_AFTER {
-                    old = true;
-                }
+                old = old.max(modified.elapsed().unwrap_or_default());
             }
         }
     }
@@ -1477,8 +1485,6 @@ async fn read_spool_status(results_dir: &str, request_dir: &str) -> SpoolStatus 
     SpoolStatus { configured: true, stale, queued, running, failed }
 }
 
-const USERS_INDEX: &str = "dashboard-users-v1";
-const USERS_ID: &str = "users";
 const RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
 
 async fn retention_sweep_loop(state: AppState) {
@@ -1503,42 +1509,33 @@ async fn retention_sweep_once(state: &AppState) {
     if retention_days <= 0 {
         return;
     }
-    let mut doc = match state.es.get_doc(USERS_INDEX, USERS_ID).await {
-        Ok(Some(doc)) => doc,
-        Ok(None) => return,
-        Err(error) => {
-            tracing::warn!(%error, "retention sweep: users doc fetch failed");
+    let Some(cutoff) = chrono::Duration::try_days(retention_days)
+        .and_then(|window| chrono::Utc::now().checked_sub_signed(window))
+    else {
+        tracing::warn!("retention sweep: invalid retention window");
+        return;
+    };
+    sweep_inactive(state, cutoff).await;
+}
+
+async fn sweep_inactive(state: &AppState, cutoff: chrono::DateTime<chrono::Utc>) {
+    let removed = match crate::preferences::remove_inactive(state, cutoff).await {
+        Ok(removed) => removed,
+        Err((status, error)) => {
+            tracing::warn!(%status, %error, "retention sweep failed");
             return;
         }
     };
-    let cutoff = chrono::Utc::now() - chrono::Duration::days(retention_days);
-    let users = doc["payload"]["users"].as_array().cloned().unwrap_or_default();
-    let (removed, kept): (Vec<Value>, Vec<Value>) = users.into_iter().partition(|user| {
-        user["last_seen_at"]
-            .as_str()
-            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-            .is_some_and(|at| at.with_timezone(&chrono::Utc) < cutoff)
-    });
-    if removed.is_empty() {
-        return;
-    }
-    doc["payload"]["users"] = json!(kept);
-    doc["revision"] = json!(doc["revision"].as_u64().unwrap_or(0) + 1);
-    doc["updated"] = json!(chrono::Utc::now().to_rfc3339());
-    if let Err(error) = state.es.index_doc(USERS_INDEX, USERS_ID, doc).await {
-        tracing::warn!(%error, "retention sweep: users doc write failed");
-        return;
-    }
     let removed_count = removed.len();
-    for user in removed {
+    if removed_count == 0 {
+        return;
+    }
+    for (subject, username) in removed {
         state.audit.log(AuditEvent {
             actor_subject: "system".into(),
             actor_username: "retention".into(),
             action: "users.retention".into(),
-            fields: vec![
-                user["subject"].as_str().unwrap_or_default().to_string(),
-                user["last_username"].as_str().unwrap_or_default().to_string(),
-            ],
+            fields: vec![subject, username],
             result: "success".into(),
             ..Default::default()
         });
@@ -1585,30 +1582,48 @@ async fn reports_scheduler_tick(state: &AppState) {
         }
     };
     for definition in due {
-        let ran_at = chrono::Utc::now();
-        // One poisoned definition costs itself: siblings still render in
-        // this pass, and None (panic) is counted like any other failure.
-        let result = crate::isolate::item(
+        let Some(occurrence) = crate::reports_store::occurrence_id(&definition) else { continue };
+        // This future is only polled if reconciliation finds no prior PDF.
+        let render = crate::isolate::item(
             "reports-scheduler",
             &definition.id,
-            crate::reports_api::render_definition_to_stored(state, &definition, "schedule"),
-        )
-        .await;
-        match &result {
-            Some(Ok(_)) => {}
-            Some(Err(error)) => {
-                tracing::warn!(id = %definition.id, name = %definition.name, %error, "scheduled report failed");
-            }
-            None => {
-                tracing::warn!(id = %definition.id, name = %definition.name, "scheduled report panicked; isolated (#2181)");
+            crate::reports_api::render_definition_to_stored(state, &definition, "schedule", Some(&occurrence)),
+        );
+        if let Err(error) = run_occurrence(state, &definition.id, &occurrence, render).await {
+            tracing::warn!(id = %definition.id, %occurrence, %error, "scheduled report reconciliation or checkpoint failed; retry next tick");
+        }
+    }
+}
+
+async fn run_occurrence(
+    state: &AppState,
+    id: &str,
+    occurrence: &str,
+    render: impl std::future::Future<Output = Option<Result<crate::reports_store::GeneratedReportMeta, String>>>,
+) -> anyhow::Result<()> {
+    use crate::reports_store::{mark_scheduled_run, scheduled_success};
+    let started = chrono::Utc::now();
+    let stored = match scheduled_success(state, occurrence).await? {
+        Some(meta) => Some(meta),
+        None => {
+            // Err and panic still advance the failure streak (#2181). A
+            // lost write response or another worker may already have won.
+            match render.await {
+                Some(Ok(meta)) => Some(meta),
+                failure => {
+                    if let Some(Err(error)) = failure {
+                        tracing::warn!(id, %error, "scheduled report failed");
+                    }
+                    scheduled_success(state, occurrence).await?
+                }
             }
         }
-        // Both Err and panic must still advance next_run_at — a failing
-        // definition may not hot-loop — and both feed the failure streak
-        // that eventually quarantines the schedule.
-        let success = matches!(result, Some(Ok(_)));
-        crate::reports_store::mark_scheduled_run(state, &definition.id, ran_at, success).await;
-    }
+    };
+    let ran_at = match &stored {
+        Some(meta) => chrono::DateTime::parse_from_rfc3339(&meta.created_at)?.to_utc(),
+        None => started,
+    };
+    mark_scheduled_run(state, id, occurrence, ran_at, stored.is_some()).await
 }
 
 async fn alert_notifier_loop(state: AppState) {
@@ -1682,6 +1697,27 @@ mod delivery_lag_tests {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn validator_failure_and_oldest_pending_age_are_independent() {
+        let dir = std::env::temp_dir().join(format!("windows-validator-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let stamp = dir.join(".web-requests-failed");
+        let failure = std::fs::File::create(&stamp).unwrap();
+        assert!(recent_validator_failure(&stamp).await);
+        let spool = dir.to_str().unwrap();
+        assert_eq!(scan_request_dir(spool).await, (0, Duration::ZERO));
+        let old = std::time::SystemTime::now() - SPOOL_STALE_AFTER - INTERVAL;
+        failure.set_modified(old).unwrap();
+        std::fs::File::create(dir.join("old.request")).unwrap().set_modified(old).unwrap();
+        std::fs::File::create(dir.join("new.request")).unwrap();
+        std::fs::File::create(dir.join("old.request.rejected")).unwrap();
+        let (count, age) = scan_request_dir(spool).await;
+        assert_eq!(count, 2);
+        assert!(age > HANDOFF_STALE_AFTER);
+        assert!(!recent_validator_failure(&stamp).await);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     fn index(minutes_stale: u64) -> IngestIndex {
         IngestIndex { pattern: "honeypot-v2-*", stale_after: minutes(minutes_stale) }
     }
@@ -1745,3 +1781,9 @@ mod tests {
         assert_eq!(seen.len(), total);
     }
 }
+
+#[cfg(test)]
+mod report_tests;
+
+#[cfg(test)]
+mod retention_tests;

@@ -77,12 +77,47 @@ finish_status() {
 }
 trap finish_status EXIT
 
+# #4641: one real-network run at a time across the Linux and Windows routes
+# (netgw.py: one egress gateway). A real-network job whose gateway the other
+# route holds stays in inbox/queued, where the backend reads it as waiting,
+# instead of failing at once. The worker waits in-process, polling, because the
+# path unit (PathExistsGlob on inbox/queued) would restart a worker that exited
+# at once; after WORKER_EGRESS_PASS_SECS it exits and the path unit starts the
+# next pass, inside TimeoutStartSec. A job older than WORKER_EGRESS_WAIT_SECS
+# (the backend's 6 h queue cap, #4621) is no longer held back and fails as before.
+netgw_py=$libexec/netgw.py
+[[ -f $netgw_py ]] || netgw_py=$libexec/netgw/netgw.py
+egress_wait_secs=${WORKER_EGRESS_WAIT_SECS:-21600}
+egress_pass_secs=${WORKER_EGRESS_PASS_SECS:-900}
+egress_poll_secs=${WORKER_EGRESS_POLL_SECS:-15}
+pass_started=$(date +%s)
+declare -A egress_announced=()
+egress_holder_for() {
+  local job=$1 mode mtime
+  mode=$(jq -r '.run_options.network_mode // "isolated"' "$job" 2>/dev/null) || return 1
+  case $mode in tor | guarded | proxy) ;; *) return 1 ;; esac
+  mtime=$(stat -c %Y "$job" 2>/dev/null) || return 1
+  (($(date +%s) - mtime < egress_wait_secs)) || return 1
+  [[ -f $netgw_py ]] || return 1
+  python3 -I "$netgw_py" egress-holder linux 2>/dev/null
+}
+
 shopt -s nullglob
 while true; do
   queued_jobs=("$root/inbox/queued"/*.json)
   ((${#queued_jobs[@]})) || break
+  started=0
   for queued in "${queued_jobs[@]}"; do
     name=$(basename "$queued")
+    holder=$(egress_holder_for "$queued") || holder=""
+    if [[ -n $holder ]]; then
+      if [[ -z ${egress_announced[$name]:-} ]]; then
+        echo "leaving $name queued: the egress gateway is in use by the $holder sandbox (one real-network run at a time)" >&2
+        egress_announced[$name]=1
+      fi
+      continue
+    fi
+    started=1
     running="$root/inbox/running/$name"
     mv "$queued" "$running"
     # jq exits non-zero on unparseable JSON (e.g. a truncated write from a
@@ -217,4 +252,9 @@ while true; do
       "$status_export" --worker-state running
     fi
   done
+  if ((! started)); then
+    # Only jobs waiting for the egress gateway are left.
+    (($(date +%s) - pass_started < egress_pass_secs)) || break
+    sleep "$egress_poll_secs"
+  fi
 done

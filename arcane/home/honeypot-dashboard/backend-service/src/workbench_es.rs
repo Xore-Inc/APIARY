@@ -170,7 +170,7 @@ pub async fn request_shared_with_other_run(
             "filter": [
                 {"term": {"children.analyzer_id": analyzer_id}},
                 {"term": {"children.target_hash": target_hash}},
-                {"terms": {"children.state": ["queued", "claimed", "running"]}}
+                {"terms": {"children.state": ["queued", "claimed", "running", "unknown"]}}
             ],
             "must_not": [{"ids": {"values": [run_id]}}]
         }}
@@ -394,6 +394,38 @@ mod scope_tests {
     use super::*;
 
     #[test]
+    fn date_storage_preserves_each_share_decision_and_the_wire_contract() {
+        use crate::run_shares::share_is_live;
+        use serde_json::json;
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-17T00:00:00Z").unwrap().to_utc();
+        let mut run = WorkbenchRun::default();
+        for revoked in [None, Some(json!(null)), Some(json!("")), Some(json!("invalid")),
+            Some(json!(" ")), Some(json!("2026-12-16T00:00:00Z"))] {
+            let mut share = json!({"created_at":"2026-12-15T00:00:00Z","expires_at":"2026-12-18T00:00:00Z"});
+            if let Some(value) = revoked {
+                share["revoked_at"] = value;
+            }
+            run.shares.push(serde_json::from_value(share).unwrap());
+        }
+        run.shares.push(serde_json::from_value(json!({"expires_at":"2026-12-16T00:00:00Z"})).unwrap());
+        run.shares.push(serde_json::from_value(json!({"expires_at":null})).unwrap());
+        let doc = run_document(&run).unwrap();
+        assert!(doc.get("expires_at").is_none());
+        for i in 0..3 {
+            assert!(doc["shares"][i].get("revoked_at").is_none());
+        }
+        assert_eq!(doc["shares"][3]["revoked_at"], "invalid");
+        assert_eq!(doc["shares"][4]["revoked_at"], " ");
+        assert_eq!(doc["shares"][5]["revoked_at"], "2026-12-16T00:00:00Z");
+        let stored: WorkbenchRun = serde_json::from_value(doc).unwrap();
+        assert_eq!(run.shares, stored.shares);
+        for (i, share) in stored.shares.iter().enumerate() {
+            assert_eq!(share_is_live(share, now), i < 3);
+        }
+        assert_eq!(json!(stored)["shares"][0]["revoked_at"], "");
+    }
+
+    #[test]
     fn a_run_page_keeps_the_scope_on_every_page_and_sorts_newest_first() {
         let own = runs_page_body(RunScope::Owner("vera"), &RunListFilter::default());
         assert!(has_owner_term(own["query"]["bool"]["filter"].as_array().unwrap()), "a viewer's page is scoped to the viewer");
@@ -509,6 +541,27 @@ pub async fn count_runs(es: &Es) -> anyhow::Result<usize> {
         .unwrap_or(0))
 }
 
+/// Keep the dashboard's string fields on the wire. In Elasticsearch an
+/// unset date is absent, including when rewriting a pre-migration run.
+fn run_document(run: &WorkbenchRun) -> serde_json::Result<serde_json::Value> {
+    let mut doc = serde_json::to_value(run)?;
+    if let Some(fields) = doc.as_object_mut() {
+        if run.expires_at.is_empty() {
+            fields.remove("expires_at");
+        }
+        if let Some(shares) = fields.get_mut("shares").and_then(|v| v.as_array_mut()) {
+            for share in shares {
+                if let Some(fields) = share.as_object_mut() {
+                    fields.retain(|key, value| {
+                        !matches!(key.as_str(), "created_at" | "expires_at" | "revoked_at") || value != ""
+                    });
+                }
+            }
+        }
+    }
+    Ok(doc)
+}
+
 /// Atomic create-or-reuse: run.id is already the idempotency key, so
 /// op_type=create either wins (genuinely new) or collides with an
 /// identical prior submission — in which case the existing run is fetched
@@ -517,7 +570,7 @@ pub async fn create_or_reuse_run(
     es: &Es,
     run: WorkbenchRun,
 ) -> anyhow::Result<(WorkbenchRun, bool)> {
-    let doc = serde_json::to_value(&run)?;
+    let doc = run_document(&run)?;
     match es.index_doc_create(RUNS_INDEX, &run.id, doc).await {
         Ok(()) => Ok((run, false)),
         Err(WriteError::Conflict) => {
@@ -590,7 +643,7 @@ where
             return Ok(run);
         }
         let body =
-            serde_json::to_value(&run).map_err(|error| UpdateRunError::Storage(error.into()))?;
+            run_document(&run).map_err(|error| UpdateRunError::Storage(error.into()))?;
         match es
             .index_doc_cas(RUNS_INDEX, id, body, seq_no, primary_term)
             .await

@@ -107,7 +107,7 @@ install -m 0644 -o root -g root "$script_dir/../../analysis/procmon_cdc_store.py
 install -m 0644 -o root -g root "$script_dir/../../analysis/archive_diagnostics.py" "$target/analysis/archive_diagnostics.py"
 install -m 0755 -o root -g root "$script_dir/archive-diagnostics.sh" "$target/archive-diagnostics.sh"
 
-for unit in honeypot-windows-sandbox-worker.service honeypot-windows-sandbox-worker.path honeypot-windows-sandbox-web-requests.service \
+for unit in honeypot-windows-sandbox-worker.service honeypot-windows-sandbox-worker.path honeypot-windows-sandbox-web-requests.service honeypot-windows-sandbox-web-requests.timer \
   honeypot-windows-golden-image-status.service honeypot-windows-golden-image-status.timer \
   archive-diagnostics.service archive-diagnostics.timer; do
   install -m 0644 -o root -g root "$script_dir/$unit" "/etc/systemd/system/$unit"
@@ -132,6 +132,7 @@ install -d -m 0750 -o root -g xore /var/lib/honeypot-windows-sandbox/procmon-cdc
 systemctl daemon-reload
 systemctl reset-failed honeypot-windows-sandbox-worker.service honeypot-windows-sandbox-web-requests.service 2>/dev/null || true
 systemctl enable --now honeypot-windows-sandbox-worker.path
+systemctl enable --now honeypot-windows-sandbox-web-requests.timer
 systemctl enable --now honeypot-windows-golden-image-status.timer
 systemctl start honeypot-windows-golden-image-status.service || true
 # #3980: the VNC bridge needs its token and is not started by default.

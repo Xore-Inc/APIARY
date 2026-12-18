@@ -36,6 +36,14 @@ const PAGE_SIZE: usize = 20;
 const WEBPAGES_CAP: u64 = 32 * 1024 * 1024;
 const NOT_ENRICHED: &str = "Not yet enriched";
 
+#[derive(serde::Deserialize, Default)]
+pub struct PagesQuery {
+    q: Option<String>,
+    important: Option<bool>,
+    unresolved: Option<bool>,
+    page: Option<usize>,
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/pages",
@@ -44,12 +52,13 @@ const NOT_ENRICHED: &str = "Not yet enriched";
         ("id" = inline(String), Path, description = "Workbench run id."),
         ("analyzer_id" = inline(String), Path, description = "The sandbox analyzer of the run."),
         ("q" = inline(Option<String>), Query, description = "Keeps the pages whose title, URL or domain contains it (any case)."),
-        ("important" = inline(Option<bool>), Query, description = "`true`: only pages with a verdict other than \"no threats\" or with detections."),
+        ("important" = inline(Option<bool>), Query, description = "`true`: only suspicious or malicious pages and pages with recorded detections."),
+        ("unresolved" = inline(Option<bool>), Query, description = "`true`: only pages with missing or unsupported assessments. Combines with text and importance filters."),
         ("page" = inline(Option<usize>), Query, description = "Page number, from 1; 20 pages a page."),
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
     ),
     responses(
-        (status = 200, description = "Success: `{count, count_text, empty, source, pages: [{id, title, url, first_seen, verdict: {label, tone}, facts, detections_text, screenshot: {href, alt} | null, screenshots_text, analysis_href}], pager}`.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "Success: `{count, count_text, empty, source, pages: [{id, title, url, first_seen, verdict: {label, tone}, important, facts, detections_text, screenshot: {href, alt} | null, screenshots_text, analysis_href}], pager}`. A neutral tone means assessment unavailable. Only `no-threats` has success tone.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the query string is not acceptable.", body = String, content_type = "text/plain"),
         (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 404, description = "No such run in the caller's scope, or no sandbox analyzer of that id in it.", body = inline(serde_json::Value), content_type = "application/json"),
@@ -62,7 +71,7 @@ pub async fn pages(
     headers: HeaderMap,
     verified: Option<Extension<VerifiedActor>>,
     Path((id, analyzer_id)): Path<(String, String)>,
-    Query(q): Query<NetworkQuery>,
+    Query(q): Query<PagesQuery>,
 ) -> Result<Json<Value>, Failure> {
     let verified = verified.as_ref().map(|Extension(v)| v);
     let (run, child, record) = crate::run_viewer::load(&state, &headers, verified, &id, &analyzer_id).await?;
@@ -125,16 +134,36 @@ pub(crate) async fn read_webpages(child: &crate::workbench_domain::WorkbenchChil
     }))
 }
 
-fn verdict(page: &Value) -> (&'static str, &'static str) {
-    match text(page, "verdict") {
-        "malicious" => ("Malicious activity", "danger"),
-        "suspicious" => ("Suspicious activity", "warning"),
-        _ => ("No threats detected", "success"),
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Assessment {
+    Malicious,
+    Suspicious,
+    NoThreats,
+    Unresolved,
 }
 
-fn important(page: &Value) -> bool {
-    !matches!(text(page, "verdict"), "" | "no-threats") || !list(page, "detections").is_empty()
+impl Assessment {
+    fn from_page(page: &Value) -> Self {
+        match text(page, "verdict") {
+            "malicious" => Self::Malicious,
+            "suspicious" => Self::Suspicious,
+            "no-threats" => Self::NoThreats,
+            _ => Self::Unresolved,
+        }
+    }
+
+    fn display(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Malicious => ("Malicious activity", "danger"),
+            Self::Suspicious => ("Suspicious activity", "warning"),
+            Self::NoThreats => ("No threats detected", "success"),
+            Self::Unresolved => ("Assessment unavailable", "neutral"),
+        }
+    }
+
+    fn important(self, page: &Value) -> bool {
+        matches!(self, Self::Suspicious | Self::Malicious) || !list(page, "detections").is_empty()
+    }
 }
 
 fn number(value: &Value) -> String {
@@ -170,7 +199,7 @@ fn pages_answer(
     sandbox: &Value,
     webpages: Option<&Value>,
     registration: &[Option<Value>],
-    q: &NetworkQuery,
+    q: &PagesQuery,
     job: &str,
 ) -> Value {
     let all = webpages.map(|w| list(w, "pages")).unwrap_or(&[]);
@@ -183,11 +212,14 @@ fn pages_answer(
     };
     let needle = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
     let only_important = q.important.unwrap_or(false);
-    let kept: Vec<(usize, &Value)> = all
+    let unresolved = q.unresolved.unwrap_or(false);
+    let kept: Vec<_> = all
         .iter()
         .enumerate()
-        .filter(|(_, page)| !only_important || important(page))
-        .filter(|(_, page)| {
+        .map(|(index, page)| (index, page, Assessment::from_page(page)))
+        .filter(|(_, page, verdict)| !only_important || verdict.important(page))
+        .filter(|(_, _, verdict)| !unresolved || *verdict == Assessment::Unresolved)
+        .filter(|(_, page, _)| {
             needle.as_ref().is_none_or(|n| {
                 [text(page, "title"), text(page, "url"), text(&page["url_parts"], "fqdn")].iter().any(|v| v.to_lowercase().contains(n))
             })
@@ -203,8 +235,8 @@ fn pages_answer(
         .iter()
         .skip((page_no - 1) * PAGE_SIZE)
         .take(PAGE_SIZE)
-        .map(|(index, page)| {
-            let (label, tone) = verdict(page);
+        .map(|(index, page, verdict)| {
+            let (label, tone) = verdict.display();
             let stats = &page["stats"];
             let first_seen = page["first_seen"].as_f64().map(|s| offset_text(t0, &epoch_iso(s))).unwrap_or_default();
             let server = [text(page, "server_ip"), text(page, "server_country")].iter().filter(|v| !v.is_empty()).copied().collect::<Vec<_>>().join(" · ");
@@ -236,7 +268,7 @@ fn pages_answer(
                 "url": text(page, "url"),
                 "first_seen": first_seen,
                 "verdict": {"label": label, "tone": tone},
-                "important": important(page),
+                "important": verdict.important(page),
                 "facts": facts,
                 "detections_text": match detections { 0 => "No detections".to_string(), 1 => "1 detection".to_string(), n => format!("{} detections", count(n as u64)) },
                 "screenshot": screenshot,
@@ -247,7 +279,7 @@ fn pages_answer(
         .collect();
     let first = (page_no - 1) * PAGE_SIZE + 1;
     let range_text = if total == 0 { String::new() } else { format!("{first}–{} of {} pages", first + shown.len() - 1, count(total as u64)) };
-    let filtering = needle.is_some() || only_important;
+    let filtering = needle.is_some() || only_important || unresolved;
     json!({
         "count": all.len(),
         "count_text": count(all.len() as u64),
@@ -389,8 +421,47 @@ mod tests {
     }
 
     #[test]
+    fn only_explicit_negative_assessments_are_green_and_detections_stay_visible() {
+        let cases = [
+            (json!({}), "neutral"),
+            (json!({"verdict": null}), "neutral"),
+            (json!({"verdict": ""}), "neutral"),
+            (json!({"verdict": "unavailable"}), "neutral"),
+            (json!({"verdict": "future"}), "neutral"),
+            (json!({"verdict": "no-threats"}), "success"),
+            (json!({"verdict": "suspicious"}), "warning"),
+            (json!({"verdict": "malicious"}), "danger"),
+        ];
+        let mut pages = Vec::new();
+        for (page, _) in &cases {
+            pages.push(page.clone());
+            let mut detected = page.clone();
+            detected["detections"] = json!([{"severity":"low"}]);
+            pages.push(detected);
+        }
+        let doc = json!({"pages": pages});
+        let answer = |q: PagesQuery| pages_answer("r", "browser-check", &sandbox(), Some(&doc), &[], &q, "job");
+        let all = answer(PagesQuery::default());
+        for (i, page) in list(&all, "pages").iter().enumerate() {
+            let tone = cases[i / 2].1;
+            let detected = i % 2 == 1;
+            assert_eq!(page["verdict"]["tone"], tone);
+            assert_eq!(page["verdict"]["label"] == "No threats detected", tone == "success");
+            assert_eq!(page["important"], detected || matches!(tone, "warning" | "danger"));
+            assert_eq!(page["detections_text"], if detected { "1 detection" } else { "No detections" });
+        }
+        let unresolved = answer(PagesQuery { unresolved: Some(true), ..Default::default() });
+        assert_eq!(unresolved["count"], 16);
+        assert_eq!(unresolved["pager"]["total"], 10);
+        assert!(list(&unresolved, "pages").iter().all(|p| p["verdict"]["label"] == "Assessment unavailable"));
+        let both = answer(PagesQuery { unresolved: Some(true), important: Some(true), ..Default::default() });
+        assert_eq!(both["pager"]["total"], 5);
+        assert!(list(&both, "pages").iter().all(|p| p["detections_text"] == "1 detection"));
+    }
+
+    #[test]
     fn pages_carry_verdict_counts_screenshot_and_the_not_yet_enriched_domain() {
-        let a = pages_answer("run 1", "windows-sandbox", &sandbox(), Some(&webpages()), &[None, None], &q(None, None), "w-1");
+        let a = pages_answer("run 1", "windows-sandbox", &sandbox(), Some(&webpages()), &[None, None], &PagesQuery::default(), "w-1");
         assert_eq!(a["count"], 2);
         let p = &a["pages"][0];
         assert_eq!(p["verdict"]["tone"], "warning");
@@ -404,16 +475,16 @@ mod tests {
         assert!(facts.contains(&("Domain age", "Not yet enriched")));
         assert_eq!(a["pages"][1]["title"], "(no title)");
         assert_eq!(a["pages"][1]["screenshot"], Value::Null);
-        let important = pages_answer("run 1", "windows-sandbox", &sandbox(), Some(&webpages()), &[None, None], &q(None, Some(true)), "w-1");
+        let important = pages_answer("run 1", "windows-sandbox", &sandbox(), Some(&webpages()), &[None, None], &PagesQuery { important: Some(true), ..Default::default() }, "w-1");
         assert_eq!(important["pager"]["total"], 1);
-        let found = pages_answer("run 1", "windows-sandbox", &sandbox(), Some(&webpages()), &[None, None], &q(Some("CDN"), None), "w-1");
+        let found = pages_answer("run 1", "windows-sandbox", &sandbox(), Some(&webpages()), &[None, None], &PagesQuery { q: Some("CDN".into()), ..Default::default() }, "w-1");
         assert_eq!(found["pages"][0]["id"], "2");
     }
 
     #[test]
     fn known_registration_facts_replace_the_placeholder() {
         let known = json!({"age_days": 12, "created": "2026-11-23T10:00:00Z", "registrar": "Example Registrar", "registrant": ""});
-        let a = pages_answer("r", "windows-sandbox", &sandbox(), Some(&webpages()), &[Some(known), None], &q(None, None), "w-1");
+        let a = pages_answer("r", "windows-sandbox", &sandbox(), Some(&webpages()), &[Some(known), None], &PagesQuery::default(), "w-1");
         let facts = a["pages"][0]["facts"].as_array().unwrap();
         let get = |label: &str| facts.iter().find(|f| f["label"] == label).map(|f| f["value"].as_str().unwrap().to_string());
         assert_eq!(get("Domain age").as_deref(), Some("12 days"));
@@ -423,7 +494,7 @@ mod tests {
 
     #[test]
     fn a_file_run_has_no_pages_and_says_why() {
-        let a = pages_answer("r", "windows-sandbox", &sandbox(), None, &[], &q(None, None), "w-1");
+        let a = pages_answer("r", "windows-sandbox", &sandbox(), None, &[], &PagesQuery::default(), "w-1");
         assert_eq!(a["count"], 0);
         assert!(a["empty"].as_str().unwrap().starts_with("This run kept no web-page analysis"));
         let b = behaviours_answer(&sandbox(), None, &q(None, None));

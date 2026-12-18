@@ -39,6 +39,8 @@ Stdlib only. Run as root. Never prints credentials.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import ipaddress
 import json
@@ -1940,7 +1942,73 @@ def egress_holder(own: str) -> str:
     return ""
 
 
+# One real-network run at a time across the routes (#4641): the check that no
+# other route holds the egress gateway and the start of this one's are one step
+# under this lock, so two routes starting together cannot both pass the check.
+EGRESS_LOCK = Path(os.environ.get("NETGW_EGRESS_LOCK", "/run/lock/honeypot-netgw-egress.lock"))
+EGRESS_WAIT_POLL_SECONDS = 5
+
+
+@contextlib.contextmanager
+def egress_lock():
+    EGRESS_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with open(EGRESS_LOCK, "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def wait_for_egress(profile_name: str, wait_seconds: int, sleep=time.sleep) -> None:
+    """Wait until no other route holds the egress gateway, up to wait_seconds (#4641).
+    A run that finds it busy queues behind the other route's run instead of failing;
+    past the wait it fails as before."""
+    deadline = time.monotonic() + max(0, wait_seconds)
+    announced = False
+    while busy := egress_holder(profile_name):
+        if time.monotonic() >= deadline:
+            raise NetgwError(
+                f"the egress gateway is in use by the {busy} sandbox (one real-network run at a time); try again when it ends"
+            )
+        if not announced:
+            log(
+                f"the egress gateway is in use by the {busy} sandbox; waiting up to {wait_seconds}s"
+            )
+            announced = True
+        sleep(EGRESS_WAIT_POLL_SECONDS)
+    if announced:
+        log("the egress gateway is free")
+
+
 def up(
+    profile_name: str,
+    mode: str,
+    *,
+    job: str,
+    result_dir: str,
+    tls_intercept: bool = False,
+    tor_country: str = "any",
+    cap_seconds: int = 300,
+    allow_unproven: bool = False,
+    wait_busy: int = 0,
+) -> dict:
+    options = {
+        "job": job,
+        "result_dir": result_dir,
+        "tls_intercept": tls_intercept,
+        "tor_country": tor_country,
+        "cap_seconds": cap_seconds,
+        "allow_unproven": allow_unproven,
+    }
+    if mode not in REAL_NET_MODES:
+        return _up(profile_name, mode, **options)
+    with egress_lock():
+        wait_for_egress(profile_name, wait_busy)
+        return _up(profile_name, mode, **options)
+
+
+def _up(
     profile_name: str,
     mode: str,
     *,
@@ -2514,6 +2582,16 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("--tor-country", default="any")
     u.add_argument("--cap-seconds", type=int, default=300)
     u.add_argument("--allow-unproven", action="store_true")
+    u.add_argument(
+        "--wait-busy",
+        type=int,
+        default=0,
+        help="real-network modes: seconds to wait while another route holds the egress gateway (#4641)",
+    )
+    eh = sub.add_parser(
+        "egress-holder", help="the other route holding the egress gateway, or nothing"
+    )
+    eh.add_argument("profile", choices=PROFILES)
     d = sub.add_parser("down")
     d.add_argument("profile", choices=PROFILES)
     d.add_argument("--result-dir")
@@ -2582,7 +2660,12 @@ def main(argv: list[str] | None = None) -> int:
                 tor_country=args.tor_country,
                 cap_seconds=args.cap_seconds,
                 allow_unproven=args.allow_unproven,
+                wait_busy=args.wait_busy,
             )
+        elif args.cmd == "egress-holder":
+            holder = egress_holder(args.profile)
+            if holder:
+                print(holder)
         elif args.cmd == "down":
             down(args.profile, result_dir=args.result_dir)
         elif args.cmd == "verify":

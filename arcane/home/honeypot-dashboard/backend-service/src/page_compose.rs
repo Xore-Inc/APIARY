@@ -623,7 +623,10 @@ pub async fn ip_page(
     get,
     path = "/api/v1/sensors/{sensor}/page",
     summary = "One sensor's page in one read (apiary-dashboard#578).",
-    params(("sensor" = inline(String), Path, description = "The sensor name.")),
+    params(
+        ("sensor" = inline(String), Path, description = "The sensor name."),
+        ("view" = inline(Option<String>), Query, description = "summary omits event history. The default retains the latest 200 events."),
+    ),
     responses(
         (status = 200, description = "{overview: GET /api/v1/sensors/{sensor}/overview, events: GET /api/v1/sensors/{sensor}/events?limit=200, feed_state: this sensor's state in GET /api/v1/source-health (null when it has none), exposure: this sensor's row in GET /api/v1/topology (null when it has none), feed: that source-health row as the page shows it ({sensor, state: fresh|delayed|stale|silent, documents, lastSeen, modbusPdus?}, null when none), exposure_view: this sensor's row of the topology page's `view` (null when none), sensors: every sensor name of GET /api/v1/sensors/catalog, busiest first}.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
@@ -635,11 +638,9 @@ pub async fn ip_page(
 pub async fn sensor_page(
     State(state): State<AppState>,
     Path(sensor): Path<String>,
+    Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, String)> {
-    let limit = axum::extract::Query(std::collections::HashMap::from([(
-        "limit".to_string(),
-        "200".to_string(),
-    )]));
+    let summary = params.get("view").is_some_and(|view| view == "summary");
     let (overview, events, health, topology, catalog) = tokio::join!(
         async {
             part(
@@ -649,11 +650,16 @@ pub async fn sensor_page(
             .await
         },
         async {
+            if summary {
+                return Ok(None);
+            }
+            let limit = Query(std::collections::HashMap::from([("limit".into(), "200".into())]));
             part(
                 "events",
                 crate::sensors::events(State(state.clone()), Path(sensor.clone()), limit).await,
             )
             .await
+            .map(Some)
         },
         async {
             part(
@@ -696,18 +702,18 @@ pub async fn sensor_page(
         .flatten()
         .filter_map(|row| row["sensor"].as_str().map(|name| json!(name)))
         .collect();
-    Ok((
-        StatusCode::OK,
-        Json(json!({
-            "overview": overview,
-            "events": events?,
-            "feed_state": feed["state"].clone(),
-            "exposure": of_sensor(&topology),
-            "feed": if feed.is_null() { Value::Null } else { feed_row(&feed) },
-            "exposure_view": of_sensor(&view),
-            "sensors": sensors,
-        })),
-    ))
+    let mut page = json!({
+        "overview": overview,
+        "feed_state": feed["state"].clone(),
+        "exposure": of_sensor(&topology),
+        "feed": if feed.is_null() { Value::Null } else { feed_row(&feed) },
+        "exposure_view": of_sensor(&view),
+        "sensors": sensors,
+    });
+    if let Some(events) = events? {
+        page["events"] = events;
+    }
+    Ok((StatusCode::OK, Json(page)))
 }
 
 // ---- Topology ------------------------------------------------------------------
@@ -859,9 +865,9 @@ const SEVERITIES: [&str; 5] = ["critical", "high", "medium", "low", "info"];
     security(("serviceToken" = [])),
 )]
 pub async fn ml_anomalies_page(State(state): State<AppState>) -> Answer {
-    let (page, acks, stats, health, scores, day) = tokio::join!(
+    let (listing, health, scores, day) = tokio::join!(
         async {
-            part(
+            let page = part(
                 "ml-anomalies",
                 crate::stores::generic(
                     State(state.clone()),
@@ -869,22 +875,12 @@ pub async fn ml_anomalies_page(State(state): State<AppState>) -> Answer {
                     query(json!({"offset": 0, "size": 100})),
                 )
                 .await,
-            )
-            .await
-        },
-        async {
-            part(
-                "acks",
-                crate::detail::ml_anomaly_acks(State(state.clone())).await,
-            )
-            .await
-        },
-        async {
-            part(
-                "stats",
-                crate::detail::ml_anomaly_stats(State(state.clone())).await,
-            )
-            .await
+            ).await?;
+            let visible: Vec<_> = page["rows"].as_array().into_iter().flatten()
+                .filter_map(|row| row["_doc_id"].as_str()).collect();
+            let (stats, acks) = crate::detail::ml_decisions(&state, &visible).await
+                .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+            Ok::<_, (StatusCode, String)>((page, acks, stats))
         },
         async {
             part(
@@ -910,12 +906,13 @@ pub async fn ml_anomalies_page(State(state): State<AppState>) -> Answer {
             ]
         ),
     );
+    let (page, acks, stats) = listing?;
     let mut day = day?;
     day["by_severity"] = severity_counts(&day["by_severity"]);
     Ok(Json(json!({
-        "page": page?,
-        "acks": acks?,
-        "stats": stats?,
+        "page": page,
+        "acks": acks,
+        "stats": stats,
         "health": health?,
         "scores": score_rows(&scores?),
         "day": day,

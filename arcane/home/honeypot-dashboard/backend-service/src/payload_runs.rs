@@ -382,8 +382,8 @@ mod tests {
         ];
         let answer = answer("h", runs, &q(None, Some("sandbox")), true, &TimeDisplay::absolute_utc());
         assert_eq!(answer["options"].as_array().unwrap().len(), 1);
-        assert_eq!(answer["options"][0]["label"], "12 Dec, 05:00:00 UTC · Windows sandbox (Windows 10 22H2) · completed");
+        assert_eq!(answer["options"][0]["label"], "12 Dec, 05:00:00 UTC · Windows sandbox (Windows 10 Pro 22H2) · completed");
         let detail = answer["run"]["children"][1]["detail"].as_str().unwrap();
-        assert!(detail.starts_with("300 s run, starts in the default folder, network Tor (exit country choice), exit any country, guest Windows 10 22H2"), "{detail}");
+        assert!(detail.starts_with("300 s run, starts in the default folder, network Tor (exit country choice), exit any country, guest Windows 10 Pro 22H2"), "{detail}");
     }
 }
