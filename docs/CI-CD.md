@@ -2754,9 +2754,11 @@ for the install step (`RUN --mount=from=ghcr.io/astral-sh/uv@sha256:...`)
 instead of copying it, so uv never becomes a layer. canarytokens keeps
 upstream's own `uv.lock` (`uv sync --frozen`) and now takes uv by digest; uv
 stays in that image because compose starts its services with `uv run`.
-Still on pip: conpot (two of its dependencies are git URLs, which a
-hash-checked install does not accept), ghidra-statictools (ssdeep is
-sdist-only and needs libfuzzy at metadata time, so the lock cannot be
-compiled on a plain runner) and the sandbox `install-worker.sh` scripts
-(a hash-locked system-wide install would replace RPM-owned requests and
-urllib3 on the host).
+Three installs stay outside the hash-locked uv flow. Each has a reason
+and a review trigger; when the trigger fires, move it or write down why not.
+
+| install | reason it stays | review trigger |
+|---|---|---|
+| conpot (`arcane/home/honeypot-conpot/conpot/Dockerfile`) | Already installs with `uv pip install --override`, but unhashed: two of conpot's own dependencies are git URLs, which a `--require-hashes` install rejects. pip only bootstraps the pinned uv. | Every `CONPOT_REF` bump: if the dependencies are PyPI releases at that ref, compile a lock and switch to `--require-hashes`. |
+| ghidra-statictools (`analysis/ghidra/statictools/Dockerfile`) | ssdeep is sdist-only and needs libfuzzy at metadata time, so a lock cannot be compiled on a plain runner. The tool pins (lief, capa, floss) are exact; the rest resolve at build time. Python is held below 3.15 by #4007. | ssdeep (or its replacement) publishes a wheel, or #4007 moves statictools to 3.15; compile the lock then, in a build stage that has libfuzzy. |
+| sandbox `install-worker.sh` scripts (`sandbox/windows`, `sandbox/ghosts`) | They install pywinrm, paramiko and python-evtx system-wide on the host; a hash-locked system install would replace RPM-owned requests and urllib3. | The installers move the worker into its own venv (then lock it with `uv pip compile --generate-hashes`), or the host Python changes. |
