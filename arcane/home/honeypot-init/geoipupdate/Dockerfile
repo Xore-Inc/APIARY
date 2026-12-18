@@ -7,7 +7,7 @@
 # module, on our patched alpine base plus jq (the healthcheck needs it). Runs as
 # root like upstream: the host's GeoIP directory is owned by another uid and the
 # stack grants only DAC_OVERRIDE.
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:70318abd95aac5fd9f24cc7dd7a7c72b400cdada7b8c750cd3088be61d285707 AS build
 ARG GEOIPUPDATE_VERSION=v8.0.0
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 RUN go install -ldflags "-s -w" "github.com/maxmind/geoipupdate/v8/cmd/geoipupdate@${GEOIPUPDATE_VERSION}" \
@@ -18,7 +18,7 @@ RUN go install -ldflags "-s -w" "github.com/maxmind/geoipupdate/v8/cmd/geoipupda
     && cp "$src/docker/entry.sh" "$src/docker/healthcheck.sh" /out/ \
     && chmod 0755 /out/entry.sh /out/healthcheck.sh
 
-FROM ghcr.io/xore-inc/base-alpine:3.24@sha256:c3575271c0695d7b56052e0918af7f8fe8d1f13a139648267d85c61cdf88ad71
+FROM ghcr.io/xore-inc/base-alpine:3.24@sha256:3f829d39fe4f1ea58ea5d2936dcbaaad738862229b8ba7608e30920c4e0fad6c
 RUN apk --no-cache add jq
 COPY --from=build /out/geoipupdate /usr/bin/geoipupdate
 COPY --from=build /out/entry.sh /usr/bin/entry.sh

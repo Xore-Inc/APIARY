@@ -9,7 +9,7 @@
 #
 # Build on a host WITH internet. The container runs on the host network with
 # NET_ADMIN/NET_RAW only, writing into the run's result directory.
-FROM ghcr.io/xore-inc/base-alpine:3.24@sha256:c3575271c0695d7b56052e0918af7f8fe8d1f13a139648267d85c61cdf88ad71
+FROM ghcr.io/xore-inc/base-alpine:3.24@sha256:3f829d39fe4f1ea58ea5d2936dcbaaad738862229b8ba7608e30920c4e0fad6c
 
 RUN apk upgrade --no-cache \
     && apk add --no-cache tcpdump

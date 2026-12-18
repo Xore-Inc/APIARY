@@ -595,7 +595,7 @@ services:
   # up either way, it just polls BLACKHOLE_LIST on a timer (blackhole.go).
   # See portbridge-blackhole-refresh.sh for the full reasoning.
   portbridge-blackhole-refresh:
-    image: ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84
+    image: ghcr.io/xore-inc/base-curl:8.23.0@sha256:63470d4c69a7d2a6b16afeedf61d1b6e5a829b859003b11959e0de5731cc9bda
     container_name: hp-portbridge-blackhole-refresh
     restart: unless-stopped
     user: root
@@ -929,7 +929,7 @@ services:
   # mounted yaml is ignored entirely and pcap-log never activates.
   # =====================================================================
   suricata-update:
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231
+    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:562f3ed537b84603820575b19d069c31a0f1496c586e5ad22fa10ebcfba37d05
     container_name: hp-suricata-update
     restart: "no"
     network_mode: host
@@ -957,7 +957,7 @@ services:
           --no-reload
 
   suricata:
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231
+    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:562f3ed537b84603820575b19d069c31a0f1496c586e5ad22fa10ebcfba37d05
     container_name: hp-suricata
     restart: unless-stopped
     network_mode: host
@@ -1015,7 +1015,7 @@ services:
   # cold-start guarantee -- it only keeps an already-running Suricata's
   # rules current. See suricata-rules-refresh.sh for the reload mechanism.
   suricata-rules-refresh:
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231
+    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:562f3ed537b84603820575b19d069c31a0f1496c586e5ad22fa10ebcfba37d05
     container_name: hp-suricata-rules-refresh
     restart: unless-stopped
     network_mode: host
@@ -1176,7 +1176,7 @@ services:
   # still 403 through it -- same check honeypot-utilities' own comment
   # documents having done for that instance.
   docker-socket-proxy:
-    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:7c884a23ffce5c39bb3dfd9ae305454b9f8d5e59cdf5871a476d3a37405358ac
+    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:737e9187cc20935f43704d5ef90b9ddaad6d638ace99f42b4bd3ff12d8941c2f
     container_name: docker-socket-proxy
     restart: unless-stopped
     environment:
