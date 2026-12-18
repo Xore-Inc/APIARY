@@ -679,7 +679,7 @@ services:
   # needed for the chmod once root no longer owns the path post-chown).
   arkime-pcap-init:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:3a96f84a0b666563df86fb628131bea067d6cab489e593a8dd06d911b8b81cd9
+    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:95ba5d5b958884fad72d261ca704f08e062fc248424051ba6532a9994d10f88f
     container_name: hp-arkime-pcap-init
     restart: "no"
     entrypoint: ["/bin/sh", "-c"]
@@ -701,7 +701,7 @@ services:
     # the exact deadlock this container hit live -- "Waiting for reader
     # slot N to drain, finishWaiting=255" repeating forever until manually
     # restarted. v6.8.0 is the latest stable release and includes it.
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:3a96f84a0b666563df86fb628131bea067d6cab489e593a8dd06d911b8b81cd9
+    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:95ba5d5b958884fad72d261ca704f08e062fc248424051ba6532a9994d10f88f
     container_name: hp-arkime-capture
     restart: unless-stopped
     # Offline import mode: -R watches the locally synced pcap dir (see
@@ -856,7 +856,7 @@ services:
     <<: *runtime-defaults
     # #1497: pinned for the same reason as arkime-capture above -- keep
     # both in lockstep, same image either way.
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:3a96f84a0b666563df86fb628131bea067d6cab489e593a8dd06d911b8b81cd9
+    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:95ba5d5b958884fad72d261ca704f08e062fc248424051ba6532a9994d10f88f
     container_name: hp-arkime-viewer
     restart: unless-stopped
     # #126: waits on the marker directly instead of depends_on-ing
