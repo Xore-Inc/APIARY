@@ -99,7 +99,7 @@ services:
   # dropped except the three it needs.
   zeek:
     <<: *gateway-defaults
-    image: ghcr.io/xore-inc/base-zeek:9.0.2@sha256:dd98bc7def26f853a0005bb9af784b4c52a968f829403c41aadeb562f6929527
+    image: ghcr.io/xore-inc/base-zeek:9.0.2@sha256:377dbf79be2ba4a1165fc7691919624d9e8392bbf9b58405afe0e0e0abd942ce
     container_name: sbx-zeek
     network_mode: host
     cap_drop:

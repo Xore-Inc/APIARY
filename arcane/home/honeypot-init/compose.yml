@@ -307,7 +307,7 @@ services:
 
   arkime-init:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:3a96f84a0b666563df86fb628131bea067d6cab489e593a8dd06d911b8b81cd9
+    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:95ba5d5b958884fad72d261ca704f08e062fc248424051ba6532a9994d10f88f
     container_name: hp-arkime-init
     restart: no
     command:

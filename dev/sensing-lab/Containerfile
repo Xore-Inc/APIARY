@@ -15,7 +15,7 @@
 # 2026-08-27 to what :8.0 pointed at that day (#2456) -- the same digest
 # vps/zeek/Containerfile carries. The list digest covers amd64 and arm64
 # alike, so lab and prod land on identical base bits however each host pulls.
-FROM ghcr.io/xore-inc/base-zeek:9.0.2@sha256:dd98bc7def26f853a0005bb9af784b4c52a968f829403c41aadeb562f6929527
+FROM ghcr.io/xore-inc/base-zeek:9.0.2@sha256:377dbf79be2ba4a1165fc7691919624d9e8392bbf9b58405afe0e0e0abd942ce
 
 # /usr/local/zeek is where the official image installs; /opt/zeek is the
 # source-build location and does not exist here.
