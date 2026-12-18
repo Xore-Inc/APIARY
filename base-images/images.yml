@@ -82,19 +82,7 @@ images:
     name: dionaea
     tag: "0.11.0"
     upstream: dinotools/dionaea:latest
-  - dir: dotnet-aspnet-10.0.16-resolute
-    name: dotnet-aspnet
-    tag: "10.0.16-resolute"
-    upstream: mcr.microsoft.com/dotnet/aspnet:10.0.16-resolute
-  - dir: dotnet-runtime-10.0.16-resolute
-    name: dotnet-runtime
-    tag: "10.0.16-resolute"
-    upstream: mcr.microsoft.com/dotnet/runtime:10.0.16-resolute
-  - dir: dotnet-sdk-10.0.405
-    name: dotnet-sdk
-    tag: "10.0.405"
-    upstream: mcr.microsoft.com/dotnet/sdk:10.0.405
-  - dir: dotnet-aspnet-10.0.16-azurelinux3.0
-    name: dotnet-aspnet
-    tag: "10.0.16-azurelinux3.0"
-    upstream: mcr.microsoft.com/dotnet/aspnet:10.0.16-azurelinux3.0
+  - dir: mongo-7.0
+    name: mongo
+    tag: "7.0"
+    upstream: mongo:7.0
