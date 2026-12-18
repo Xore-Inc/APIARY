@@ -24,7 +24,7 @@
 # Reached from the VPS on public 8543 (portbridge, PROXY header).
 services:
   sonicwall-sma:
-    image: ghcr.io/xore-inc/honeypot-sonicwall-sma-honeypot@sha256:9b5ff01c1f235b5dcc43fbce18b37b6410a4af3cd33ef2ad4a9944174a9b9677
+    image: ghcr.io/xore-inc/honeypot-sonicwall-sma-honeypot@sha256:67ca2bf926a4a4c86562bf315b72399161255634fb3bf8d52acf5e425c70082b
     ports:
       - target: 8443
         published: 8543

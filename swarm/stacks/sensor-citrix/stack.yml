@@ -23,7 +23,7 @@
 # Compose).
 services:
   citrix:
-    image: ghcr.io/xore-inc/honeypot-citrix-honeypot@sha256:cde36b1bae0d6da04045ef91adef9f9fca0e8a35050f19b359f36c4deb3cbccf
+    image: ghcr.io/xore-inc/honeypot-citrix-honeypot@sha256:64cedd830cfebb9045acd3a63089d8e422c9f82b72942869e24d5193f62a5d9e
     ports:
       - target: 443
         published: 443
