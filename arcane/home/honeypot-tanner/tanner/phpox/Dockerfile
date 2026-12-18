@@ -10,7 +10,7 @@
 # every evaluation answered an HTML error (tanner: "unexpected mimetype").
 # server.php keeps the contract and does upstream's function replacement the
 # PHP 8 way (disabled built-ins redefined by prepend.php), see its header.
-FROM ghcr.io/xore-inc/base-php:8.6-cli-alpine@sha256:9b549e5491b3a3f6453080f6617a8b472c24d33dcf78eceb4242fe2a19c72443
+FROM ghcr.io/xore-inc/base-php:8.6-cli-alpine@sha256:2776f3a9863abc08823f914ce978639dc1d3d2c89ac1cf07398cf8ee48356700
 
 LABEL maintainer="honeypot-stack"
 

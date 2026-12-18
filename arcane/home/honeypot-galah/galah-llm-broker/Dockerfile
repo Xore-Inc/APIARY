@@ -3,13 +3,13 @@
 # See main.go's own doc comment for what it does and doesn't allow.
 # Written from scratch (not vendored): this is this stack's own boundary
 # enforcement, not third-party sensor logic.
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:70318abd95aac5fd9f24cc7dd7a7c72b400cdada7b8c750cd3088be61d285707 AS build
 WORKDIR /build
 COPY go.mod .
 COPY *.go .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o /galah-llm-broker .
 
-FROM ghcr.io/xore-inc/base-alpine:3.24@sha256:c3575271c0695d7b56052e0918af7f8fe8d1f13a139648267d85c61cdf88ad71
+FROM ghcr.io/xore-inc/base-alpine:3.24@sha256:3f829d39fe4f1ea58ea5d2936dcbaaad738862229b8ba7608e30920c4e0fad6c
 RUN apk add --no-cache busybox-extras
 COPY --from=build /galah-llm-broker /usr/local/bin/galah-llm-broker
 

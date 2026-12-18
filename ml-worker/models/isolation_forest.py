@@ -931,7 +931,21 @@ class IsoForestModel:
     def _load_latest(self) -> None:
         iso_link = os.path.join(self.model_dir, "current_isoforest.joblib")
         hbos_link = os.path.join(self.model_dir, "current_hbos.joblib")
-        if os.path.exists(iso_link):
-            self.iso = joblib.load(iso_link)
-        if os.path.exists(hbos_link):
-            self.hbos = joblib.load(hbos_link)
+        # A persisted model written by another scikit-learn release can fail to
+        # unpickle (a dependency bump changes the tree layout). Starting
+        # without it lets the worker retrain; crashing on start would loop
+        # forever on the same file.
+        for attr, link in (("iso", iso_link), ("hbos", hbos_link)):
+            if not os.path.exists(link):
+                continue
+            try:
+                setattr(self, attr, joblib.load(link))
+            except Exception as exc:  # noqa: BLE001 - any unpickle failure means "retrain"
+                logger.warning(
+                    "persisted {} model {} could not be loaded ({}: {}); starting untrained, it will be retrained",
+                    attr,
+                    link,
+                    type(exc).__name__,
+                    exc,
+                )
+                setattr(self, attr, None)

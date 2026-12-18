@@ -5,7 +5,7 @@
 # is RSALv2/SSPLv1/AGPLv3; private use only, never redistributed. The 8.x
 # image bundles modules (search, json, bloom, timeseries) that load at
 # start; tanner uses none of them and sets no ACLs.
-FROM ghcr.io/xore-inc/base-redis:8.12.0-alpine3.23@sha256:abf5294d1dbd57b230a56c97efbd7ccd5f68f81ece194948b0f9a01259691cee
+FROM ghcr.io/xore-inc/base-redis:8.12.0-alpine3.23@sha256:279da91dbe6e87194d3dd9b448d93ff3215d84bdbb4b0d1aafb7e002fa8849e8
 
 LABEL maintainer="honeypot-stack"
 
