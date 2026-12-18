@@ -12,9 +12,9 @@
 #
 # The first FROM is the upstream image (base-images.py reads it as the pinned
 # upstream); the build stage comes after it, the final stage reuses `upstream`.
-FROM postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35 AS upstream
+FROM postgres:18.7-bookworm@sha256:d61945156bb80d74caf2b77220d826eca2c1bc4e28fc8d9a4b3b7addd490ad3d AS upstream
 
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS gosu
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:70318abd95aac5fd9f24cc7dd7a7c72b400cdada7b8c750cd3088be61d285707 AS gosu
 ARG GOSU_VERSION=1.20
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 RUN go install -ldflags "-s -w" "github.com/tianon/gosu@${GOSU_VERSION}" \
