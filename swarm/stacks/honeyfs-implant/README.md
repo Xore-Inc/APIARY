@@ -16,8 +16,12 @@ keeps 19428 to the WireGuard hub and local Docker bridges.
 
 With the implant gone from the Compose project, both of its services carry
 `profiles: ["legacy"]`: `hp-cowrie` and `hp-honeyfs-implant` are rollback
-copies, and a plain `up` of `honeypot-cowrie` starts nothing. Never sync that
-project through Arcane (#3891).
+copies, and a plain `up` of `honeypot-cowrie` starts nothing, so a sync or
+redeploy can't start anything next to the stacks. That removes one reason for
+the old "never sync honeypot-cowrie through Arcane" workaround. The other
+reason, #3891, gets checked under #3587 phase F (#4838). Once both are
+cleared, the project is synced through Arcane like every other one, and the
+two copies are dropped from the compose file after the stacks are proven.
 
 ## Cutover
 
