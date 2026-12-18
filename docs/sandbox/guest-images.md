@@ -107,6 +107,15 @@ interaction module. Evidence: `evidence/images-4182-*/antivm/`.
   topology fixes (`cape/win11-cape-kvm.xml`). Its remaining click and dialog
   checks belong to CAPE's own human module (the dialog watcher is in the Windows
   sandbox's orchestrator, not in CAPE's analyzer): open.
+- **PCIe root ports and the USB controller** (Windows guests, 2026-12-13): Intel
+  `ioh3420` root ports (8086:3420) and an NEC uPD720200 xHCI (`nec-xhci`, 1033:0194)
+  instead of Red Hat's 1B36:000C/000D, in `windows/setup/render-domain.py`,
+  `cape/win11-cape-kvm.xml` and `ghosts/win11-ghosts-kvm.xml`. Windows re-enumerates
+  every device behind the ports on the first boot (the NIC comes up as a new adapter),
+  so each golden booted once on the new domain and was activated again
+  (`activate-sandbox.py`, `cape/packer/activate-golden.py`) before it was installed.
+  The previous goldens and their domain XML, NVRAM and TPM state are in `rollback/`
+  (`*-pre-ioh3420-*`). The Linux desktop guest keeps the Red Hat devices.
 
 ### What cannot be fixed here, and why
 
@@ -122,15 +131,23 @@ interaction module. Evidence: `evidence/images-4182-*/antivm/`.
   and is not used.
 - **The q35 chipset's PCI subsystem ids** (1AF4:1100 on the built-in ICH9
   devices): QEMU has no property to change them.
-- **Red Hat PCIe root ports and qemu-xhci** (1B36:000C/000D): Intel `ioh3420` root
-  ports and `nec-usb-xhci` exist, but moving the Windows goldens to them
-  re-enumerates every device behind them (the NIC becomes a new adapter); that
-  needs a golden re-bake with an activation check, not done in this round.
 - **UEFI firmware vendor** (`EDK II - 10000` in SystemBiosVersion, the EFI system
   table): only a custom OVMF build would change it.
-- **Install age and USB history** on the Windows images: the OS install date is
-  the build date and no USB storage device was ever attached. Both are registry
-  values a golden patch (or the build's realism step) can set; open.
+- **Install age and USB history** on the Windows images: fixed by
+  `sandbox/windows/packer/golden-history.py`, which `patch-golden.sh` runs offline (#4182).
+  The install date moves back by the machine's age (five to fourteen weeks, from the
+  patch's seed) and one USB flash drive that was plugged in weeks ago leaves its USBSTOR
+  and USB keys with first-install timestamps. The file-system and event-log dates were
+  already simulated; the setupapi device log is not (it would still show the build date).
+  The CAPE guest and `server2025-sandbox` get only the history (`HISTORY_ONLY=1`).
+- **Ubuntu desktop guest, in one list** (the Linux persona image; measured in
+  [linux-desktop.md](linux-desktop.md)): the QEMU VGA adapter and the `bochs` DRM driver;
+  the q35 chipset's PCI subsystem ids; the Red Hat PCIe root ports and qemu-xhci; the
+  OVMF firmware vendor; uptime of a few minutes (cold boot per run); `rdtsc` VM-exit
+  timing; the KVM CPUID leaf on the host-passthrough CPU; and the virtio devices, which
+  the guest needs (blocklisting the VMware modules is done, the virtio ones stay). None
+  has a QEMU setting or guest change that hides it without breaking the guest or the
+  isolation gates.
 - **Android emulator identity**: the AOSP emulator image is recognisable by
   design (`ro.hardware=ranchu`, goldfish devices, `sdk_gphone` build
   properties, the emulator's 10.0.2.x user-mode network). Changing the system

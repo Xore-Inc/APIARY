@@ -189,8 +189,8 @@ fn discover_sources(
 
 async fn run_source(
     mut source: Source,
-    vm: Arc<RwLock<ViaMap>>,
-    tftp_vm: Arc<RwLock<ViaMap>>,
+    vm: Arc<RwLock<Arc<ViaMap>>>,
+    tftp_vm: Arc<RwLock<Arc<ViaMap>>>,
     refresh: Duration,
     pending_timeout: Duration,
 ) {
@@ -228,8 +228,9 @@ async fn run_source(
             }
         }
         let Some(writer) = writer.as_mut() else { continue };
-        let snapshot_vm = vm.read().await.clone();
-        let snapshot_tftp = tftp_vm.read().await.clone();
+        // #4410: an `Arc` clone, not a copy of the map (see ViaMapBuilder::refresh).
+        let snapshot_vm: Arc<ViaMap> = vm.read().await.clone();
+        let snapshot_tftp: Arc<ViaMap> = tftp_vm.read().await.clone();
         // #2181 backstop: the per-line boundary above is where poison is
         // expected (attacker bytes), but the tick itself stays synchronous,
         // so one std boundary keeps any other surprise from ending this
@@ -466,20 +467,19 @@ pub async fn ip_enrichment_loop(_state: crate::AppState) {
     let portbridge_dir = logs_dir.join("portbridge");
     let mut via_builder = ViaMapBuilder::new(portbridge_dir);
     let vm = Arc::new(RwLock::new(via_builder.refresh()));
-    let tftp_vm = Arc::new(RwLock::new(tftp::build_tftp_session_map(&logs_dir)));
+    let mut tftp_builder = tftp::TftpSessionMapBuilder::new(logs_dir.clone());
+    let tftp_vm = Arc::new(RwLock::new(tftp_builder.refresh()));
 
     {
         let vm = vm.clone();
         let tftp_vm = tftp_vm.clone();
-        let logs_dir = logs_dir.clone();
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(refresh);
             loop {
                 ticker.tick().await;
                 let refreshed = via_builder.refresh();
                 *vm.write().await = refreshed;
-                let refreshed_tftp = tftp::build_tftp_session_map(&logs_dir);
-                *tftp_vm.write().await = refreshed_tftp;
+                *tftp_vm.write().await = tftp_builder.refresh();
             }
         });
     }

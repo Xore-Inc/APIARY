@@ -10,6 +10,7 @@ agreement: compose.yml must keep the :-10.8.0.2 default, and .env.example
 must describe HP_BIND as optional with that same default, matching the
 wording already used by honeypot-endlessh/-galah/-http/-elk/-canarytokens.
 """
+
 import pathlib
 import re
 import sys
@@ -39,11 +40,7 @@ def _compose_interpolated_text():
     documentation, not configuration, and must not be held to this stack's
     own port-binding contract.
     """
-    return "\n".join(
-        line
-        for line in _compose_text().splitlines()
-        if not COMMENT_LINE.match(line)
-    )
+    return "\n".join(line for line in _compose_text().splitlines() if not COMMENT_LINE.match(line))
 
 
 def _env_example_text():

@@ -21,26 +21,32 @@ class TestDefaultLocalRanges:
     """These are defaults, not required configuration: they are properties of
     the deployment shape rather than of one install."""
 
-    @pytest.mark.parametrize("ip", [
-        "127.0.0.1",        # the actual 48% of the spike
-        "127.1.2.3",
-        "10.8.0.1",         # WireGuard, VPS end
-        "10.8.0.2",         # WireGuard, homeserver end
-        "192.168.99.99",    # home LAN (any RFC1918)
-        "192.168.1.10",
-        "172.17.0.5",       # docker bridge
-        "10.0.0.7",
-        "169.254.1.1",      # link-local
-    ])
+    @pytest.mark.parametrize(
+        "ip",
+        [
+            "127.0.0.1",  # the actual 48% of the spike
+            "127.1.2.3",
+            "10.8.0.1",  # WireGuard, VPS end
+            "10.8.0.2",  # WireGuard, homeserver end
+            "192.168.99.99",  # home LAN (any RFC1918)
+            "192.168.1.10",
+            "172.17.0.5",  # docker bridge
+            "10.0.0.7",
+            "169.254.1.1",  # link-local
+        ],
+    )
     def test_our_own_addresses_are_recognised(self, ip):
         assert iso.is_our_own_address(ip)
 
-    @pytest.mark.parametrize("ip", [
-        "203.0.113.9",      # TEST-NET-3, stands in for a real scanner
-        "198.51.100.42",    # TEST-NET-2
-        "192.0.2.1",        # TEST-NET-1
-        "8.8.8.8",
-    ])
+    @pytest.mark.parametrize(
+        "ip",
+        [
+            "203.0.113.9",  # TEST-NET-3, stands in for a real scanner
+            "198.51.100.42",  # TEST-NET-2
+            "192.0.2.1",  # TEST-NET-1
+            "8.8.8.8",
+        ],
+    )
     def test_remote_addresses_are_not_suppressed(self, ip):
         """The whole point is still to alert on these."""
         assert not iso.is_our_own_address(ip)
@@ -59,9 +65,11 @@ class TestConfiguration:
     def test_wan_address_from_ml_home_net_is_still_included(self, monkeypatch):
         """The widened defaults must not displace the deployment-specific
         public address the installer writes."""
-        monkeypatch.setattr(iso, "HOME_NET",
-                            iso._parse_home_net("203.0.113.7/32")
-                            + iso._parse_home_net(iso.DEFAULT_LOCAL_NETS))
+        monkeypatch.setattr(
+            iso,
+            "HOME_NET",
+            iso._parse_home_net("203.0.113.7/32") + iso._parse_home_net(iso.DEFAULT_LOCAL_NETS),
+        )
         assert iso.is_our_own_address("203.0.113.7")
         assert iso.is_our_own_address("127.0.0.1")
         assert not iso.is_our_own_address("203.0.113.8")
@@ -88,6 +96,7 @@ class TestConfiguration:
         default there, which would silently disable the entire exclusion --
         the exact shape of the bug this fix exists to remove."""
         import importlib
+
         monkeypatch.delenv("ML_LOCAL_NETS", raising=False)
         if value is not None:
             monkeypatch.setenv("ML_LOCAL_NETS", value)
@@ -101,6 +110,7 @@ class TestConfiguration:
 
     def test_an_explicit_value_replaces_the_defaults(self, monkeypatch):
         import importlib
+
         monkeypatch.setenv("ML_LOCAL_NETS", "10.99.0.0/16")
         reloaded = importlib.reload(iso)
         try:

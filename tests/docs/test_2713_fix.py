@@ -20,6 +20,7 @@ geo volume from analysis/geoip; and geoipupdate fetches a Country edition
 so Arkime's geoLite2Country points at a database dedicated to that purpose
 rather than an unconfirmed City-as-superset assumption.
 """
+
 import pathlib
 import re
 import sys
@@ -90,9 +91,7 @@ def test_no_lingering_dbip_style_geo_filenames():
 
 def test_arkime_services_mount_geo_from_the_populated_directory():
     text = "\n".join(_stripped_lines(ELK_COMPOSE))
-    mounts = re.findall(
-        r"^\s*-\s*(\S+):/opt/arkime/geo:ro\s*$", text, flags=re.MULTILINE
-    )
+    mounts = re.findall(r"^\s*-\s*(\S+):/opt/arkime/geo:ro\s*$", text, flags=re.MULTILINE)
     assert len(mounts) == 2, (
         f"expected exactly 2 /opt/arkime/geo mounts (capture + viewer) in "
         f"{ELK_COMPOSE.name}, found {len(mounts)}: {mounts}"

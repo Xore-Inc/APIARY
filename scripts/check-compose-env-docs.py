@@ -37,6 +37,7 @@ sh, not compose interpolation.
 
 Usage: python scripts/check-compose-env-docs.py
 """
+
 from __future__ import annotations
 
 import re
@@ -125,11 +126,19 @@ def main() -> int:
 
         missing = sorted(interpolated_vars(compose_text) - documented)
         if missing:
-            label = str(rel_compose) if env_example.is_file() else f"{rel_compose} (no .env.example at all)"
-            failures.append(f"{label}: interpolated but undocumented in {env_example.name}: {', '.join(missing)}")
+            label = (
+                str(rel_compose)
+                if env_example.is_file()
+                else f"{rel_compose} (no .env.example at all)"
+            )
+            failures.append(
+                f"{label}: interpolated but undocumented in {env_example.name}: {', '.join(missing)}"
+            )
 
         for name in duplicated_environment_keys(compose_text):
-            failures.append(f"{rel_compose}: '{name}' is set more than once in a single environment: block")
+            failures.append(
+                f"{rel_compose}: '{name}' is set more than once in a single environment: block"
+            )
 
     if failures:
         print(f"{len(failures)} compose/env.example drift failure(s):")

@@ -81,7 +81,9 @@ IMAGE=""
 for arg in "$@"; do
   case "$arg" in
     --i-accept-the-real-wan-risk) ACCEPT_RISK=1 ;;
-    -h|--help) cat_warning; exit 0 ;;
+    -h | --help)
+      cat_warning; exit 0
+      ;;
     *) IMAGE="$arg" ;;
   esac
 done
@@ -91,7 +93,9 @@ if [[ "$ACCEPT_RISK" -ne 1 ]]; then
   exit 2
 fi
 
-[[ ${EUID} -eq 0 ]] || { echo "provision-loldrivers: run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "provision-loldrivers: run as root" >&2; exit 1
+}
 
 image="${IMAGE:-/var/dockge/sandbox/golden-images/win11-ghosts.qcow2}"
 
@@ -102,7 +106,9 @@ case "$image" in
     ;;
 esac
 
-[[ -f "$image" ]] || { echo "provision-loldrivers: $image not found" >&2; exit 1; }
+[[ -f "$image" ]] || {
+  echo "provision-loldrivers: $image not found" >&2; exit 1
+}
 
 if pgrep -af qemu-system | grep -qF -- "$image"; then
   echo "provision-loldrivers: refusing to touch $image -- a qemu-system process has it open right now." >&2
@@ -173,7 +179,9 @@ echo "--- disabling Microsoft Vulnerable Driver Blocklist (offline registry writ
 # literal path given -- resolve \Select\Current to the real ControlSetNNN
 # ourselves first.
 current="$(virt-win-reg "$image" 'HKEY_LOCAL_MACHINE\SYSTEM\Select' 2>/dev/null | sed -n 's/^"Current"=dword:0*\([0-9a-fA-F]*\)$/\1/p')"
-[[ $current =~ ^[0-9a-fA-F]+$ ]] || { echo "provision-loldrivers: could not read SYSTEM\\Select\\Current from $image" >&2; exit 1; }
+[[ $current =~ ^[0-9a-fA-F]+$ ]] || {
+  echo "provision-loldrivers: could not read SYSTEM\\Select\\Current from $image" >&2; exit 1
+}
 control_set="ControlSet$(printf '%03d' "$((16#$current))")"
 echo "--- SYSTEM\\Select\\Current resolves to $control_set ---"
 
@@ -184,7 +192,7 @@ regfile="$(mktemp --suffix=.reg)"
 # under $work don't get left behind on every run.
 trap 'rm -rf -- "$work"; rm -f "$regfile"' EXIT
 
-cat > "$regfile" <<REGEOF
+cat >"$regfile" <<REGEOF
 Windows Registry Editor Version 5.00
 
 [HKEY_LOCAL_MACHINE\SYSTEM\\$control_set\Control\CI\Config]

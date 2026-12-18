@@ -23,6 +23,7 @@ coordination needed.
 Same shape as ftp_patch.py/printer_patch.py/etc.: exact-match string
 replacement with a marker for idempotency, applied at Docker build time.
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: FileHandler self-rotation patch (#1389)"
@@ -32,9 +33,9 @@ TARGETS = [
 ]
 
 OLD_IMPORT = "from urllib.parse import urlparse"
-NEW_IMPORT = "from urllib.parse import urlparse\nimport os  # --- {marker} ---".format(marker=MARKER)
+NEW_IMPORT = f"from urllib.parse import urlparse\nimport os  # --- {MARKER} ---"
 
-OLD_CLASS = '''class FileHandler(object):
+OLD_CLASS = """class FileHandler(object):
     handle_schemes = ["file"]
 
     def __init__(self, url):
@@ -49,16 +50,16 @@ OLD_CLASS = '''class FileHandler(object):
         data = json.dumps(data)
         self.fp.write(data)
         self.fp.write("\\n")
-        self.fp.flush()'''
+        self.fp.flush()"""
 
-NEW_CLASS = '''class FileHandler(object):
+NEW_CLASS = f"""class FileHandler(object):
     handle_schemes = ["file"]
 
     def __init__(self, url):
         self.url = url
         url = urlparse(url)
         self.path = url.path
-        # --- {marker} ---
+        # --- {MARKER} ---
         # max_bytes=0 disables rotation, same "0 means unbounded" contract
         # as every other self-rotating writer in this repo (e.g.
         # multipot/main.go's newLogger).
@@ -99,7 +100,7 @@ NEW_CLASS = '''class FileHandler(object):
             pass
         self.fp = open(self.path, "a")
         self.size = 0
-        # --- end {marker} ---
+        # --- end {MARKER} ---
 
     def submit(self, data):
         if self.max_bytes > 0 and self.size >= self.max_bytes:
@@ -108,7 +109,8 @@ NEW_CLASS = '''class FileHandler(object):
         line = data + "\\n"
         self.fp.write(line)
         self.fp.flush()
-        self.size += len(line.encode("utf-8"))'''.format(marker=MARKER)
+        self.size += len(line.encode("utf-8"))"""
+
 
 def apply_patch(target: Path) -> str:
     """Patch one target file in place; returns a one-line status message.
@@ -121,9 +123,13 @@ def apply_patch(target: Path) -> str:
     if MARKER in text:
         return f"log_rotation_patch: {target} already patched, skipping"
     if text.count(OLD_CLASS) != 1:
-        raise SystemExit(f"log_rotation_patch: expected exactly one occurrence of FileHandler in {target}, refusing to patch blind")
+        raise SystemExit(
+            f"log_rotation_patch: expected exactly one occurrence of FileHandler in {target}, refusing to patch blind"
+        )
     if text.count(OLD_IMPORT) != 1:
-        raise SystemExit(f"log_rotation_patch: expected exactly one occurrence of the urlparse import in {target}, refusing to patch blind")
+        raise SystemExit(
+            f"log_rotation_patch: expected exactly one occurrence of the urlparse import in {target}, refusing to patch blind"
+        )
     text = text.replace(OLD_IMPORT, NEW_IMPORT, 1)
     text = text.replace(OLD_CLASS, NEW_CLASS, 1)
     target.write_text(text)

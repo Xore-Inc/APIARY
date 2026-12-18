@@ -33,9 +33,11 @@ OUT=/var/benchmarks/coldprobe
 CACHE=/var/benchmarks/tierb-cache
 mkdir -p "$OUT/logs"
 
-die() { echo "ABORT: $*" >&2; exit 1; }
+die() {
+  echo "ABORT: $*" >&2; exit 1
+}
 
-pgrep -f "sweep_extra.sh"     >/dev/null && die "sweep_extra.sh is running -- stop it between models first"
+pgrep -f "sweep_extra.sh" >/dev/null && die "sweep_extra.sh is running -- stop it between models first"
 pgrep -f "record_baseline.py" >/dev/null && die "a record_baseline run is in flight"
 docker ps --format '{{.Names}}' | grep -qx hp-llm-worker && die "hp-llm-worker is up -- this probe measures its absence"
 [ -d "$CACHE" ] || die "tierb-cache missing"
@@ -47,15 +49,18 @@ cd "$REPO" || die "no repo"
 run() { # tier tag slug n
   local tier="$1" tag="$2" slug="$3" n="$4"
   local out="$OUT/cold_tier${tier}_${slug}_run${n}.json"
-  [ -f "$out" ] && { echo "skip $tier $slug run$n (present)"; return 0; }
-  local extra=""; [ "$tier" = "B" ] && extra="--ghidra-cache $CACHE"
-  docker exec ghidra-ollama-1 ollama stop "$tag" >/dev/null 2>&1   # cold every run
+  [ -f "$out" ] && {
+    echo "skip $tier $slug run$n (present)"; return 0
+  }
+  local extra=""
+  [ "$tier" = "B" ] && extra="--ghidra-cache $CACHE"
+  docker exec ghidra-ollama-1 ollama stop "$tag" >/dev/null 2>&1 # cold every run
   sleep 5
   echo "$(date -u +%H:%M:%S) start $tier $slug run$n  (load $(cut -d' ' -f1 /proc/loadavg))"
   timeout 10800 python3 analysis/ghidra/benchmarks/corpus/record_baseline.py \
     --tier "$tier" $extra --model "$tag" \
     --operator coldprobe-3023 --provenance synthetic \
-    --output "$out" > "$OUT/logs/cold_tier${tier}_${slug}_run${n}.log" 2>&1
+    --output "$out" >"$OUT/logs/cold_tier${tier}_${slug}_run${n}.log" 2>&1
   local rc=$?
   if [ $rc -eq 0 ] && [ -f "$out" ]; then
     echo "$(date -u +%H:%M:%S) done  $tier $slug run$n score=$(python3 -c "import json;print(json.load(open('$out'))['total_score'])")"
@@ -79,9 +84,15 @@ run B 'ravenx-cyberagent-35b:Q4_K_M' 'ravenx35b' 3
 echo
 echo "=== verdict inputs ==="
 printf 'deephat_7b   TierA  contended=[63,63]     cold=['
-for n in 1 2; do f="$OUT/cold_tierA_deephat_7b_run${n}.json"; [ -f "$f" ] && printf '%s,' "$(python3 -c "import json;print(json.load(open('$f'))['total_score'])")"; done
+for n in 1 2; do
+  f="$OUT/cold_tierA_deephat_7b_run${n}.json"
+  [ -f "$f" ] && printf '%s,' "$(python3 -c "import json;print(json.load(open('$f'))['total_score'])")"
+done
 printf ']\n'
 printf 'ravenx35b    TierB  contended=[64,63,64]  cold=['
-for n in 1 2 3; do f="$OUT/cold_tierB_ravenx35b_run${n}.json"; [ -f "$f" ] && printf '%s,' "$(python3 -c "import json;print(json.load(open('$f'))['total_score'])")"; done
+for n in 1 2 3; do
+  f="$OUT/cold_tierB_ravenx35b_run${n}.json"
+  [ -f "$f" ] && printf '%s,' "$(python3 -c "import json;print(json.load(open('$f'))['total_score'])")"
+done
 printf ']\n'
 echo "=== $(date -u +%FT%TZ) COLDPROBE_COMPLETE ==="

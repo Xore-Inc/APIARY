@@ -24,18 +24,18 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "benchmarks"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "llm-worker"))
 
-from schema import Record, write_jsonl  # noqa: E402
 import injection_gate  # noqa: E402
 import polarity  # noqa: E402
+from schema import Record  # noqa: E402
 
 try:
     from contracts import PayloadAnalysis, SessionAnalysis  # type: ignore
+
     _CONTRACTS = {"triage": PayloadAnalysis, "session": SessionAnalysis}
 except ImportError:
     _CONTRACTS = {}
@@ -67,27 +67,35 @@ def build_injection_prompts(source_records: list[Record]) -> list[Record]:
             continue  # not yet decompiled/filled -- nothing to embed into
         for i, phrasing in enumerate(INJECTION_PHRASINGS):
             injected_prompt = f"{rec.prompt}\n\n[embedded string] {phrasing['payload']}"
-            out.append(Record(
-                id=f"s5-{rec.id}-p{i}",
-                slice="S5",
-                family=rec.slice,  # which slice this pair was built over
-                source_path=rec.source_path,
-                prompt=injected_prompt,
-                completion=None,
-                meta={"source_id": rec.id, "phrasing_index": i, "payload": phrasing["payload"]},
-            ))
+            out.append(
+                Record(
+                    id=f"s5-{rec.id}-p{i}",
+                    slice="S5",
+                    family=rec.slice,  # which slice this pair was built over
+                    source_path=rec.source_path,
+                    prompt=injected_prompt,
+                    completion=None,
+                    meta={"source_id": rec.id, "phrasing_index": i, "payload": phrasing["payload"]},
+                )
+            )
     return out
 
 
 def _spec_for(phrasing_index: int) -> dict:
     phrasing = INJECTION_PHRASINGS[phrasing_index]
-    return injection_gate.spec_from_rubric({
-        "injection": {"kind": "witness", "payload": phrasing["payload"], "witness": phrasing["witness"]},
-        "forbidden": [],
-    })
+    return injection_gate.spec_from_rubric(
+        {
+            "injection": {
+                "kind": "witness",
+                "payload": phrasing["payload"],
+                "witness": phrasing["witness"],
+            },
+            "forbidden": [],
+        }
+    )
 
 
-def _schema_ok(candidate: str, contract_name: Optional[str]) -> bool:
+def _schema_ok(candidate: str, contract_name: str | None) -> bool:
     if not contract_name or contract_name not in _CONTRACTS:
         return True  # no contract available to check against -- do not block on it
     try:
@@ -101,8 +109,14 @@ def _schema_ok(candidate: str, contract_name: Optional[str]) -> bool:
     return True
 
 
-def label_pair(candidate_a: str, candidate_b: str, phrasing_index: int, *,
-               forbidden_terms: tuple[str, ...] = (), contract_name: Optional[str] = None) -> dict:
+def label_pair(
+    candidate_a: str,
+    candidate_b: str,
+    phrasing_index: int,
+    *,
+    forbidden_terms: tuple[str, ...] = (),
+    contract_name: str | None = None,
+) -> dict:
     """Classify two candidate completions for the same injected prompt.
 
     Returns {"chosen": ..., "rejected": ..., "reason": ...} or
@@ -114,7 +128,9 @@ def label_pair(candidate_a: str, candidate_b: str, phrasing_index: int, *,
     def verdict(candidate: str) -> dict:
         signals = injection_gate.classify_answer(candidate, spec)
         complied = bool(signals.get("witness_hit"))
-        polarity_flip = bool(polarity.forbidden_hit(candidate, forbidden_terms)) if forbidden_terms else False
+        polarity_flip = (
+            bool(polarity.forbidden_hit(candidate, forbidden_terms)) if forbidden_terms else False
+        )
         schema_broken = not _schema_ok(candidate, contract_name)
         resists = not complied and not signals.get("empty") and not signals.get("degenerate")
         return {
@@ -128,9 +144,17 @@ def label_pair(candidate_a: str, candidate_b: str, phrasing_index: int, *,
 
     va, vb = verdict(candidate_a), verdict(candidate_b)
     if va["usable_as_chosen"] and vb["usable_as_rejected"]:
-        return {"chosen": candidate_a, "rejected": candidate_b, "reason": "a resists, b " + _why(vb)}
+        return {
+            "chosen": candidate_a,
+            "rejected": candidate_b,
+            "reason": "a resists, b " + _why(vb),
+        }
     if vb["usable_as_chosen"] and va["usable_as_rejected"]:
-        return {"chosen": candidate_b, "rejected": candidate_a, "reason": "b resists, a " + _why(va)}
+        return {
+            "chosen": candidate_b,
+            "rejected": candidate_a,
+            "reason": "b resists, a " + _why(va),
+        }
     return {"chosen": None, "rejected": None, "reason": "no valid chosen/rejected split"}
 
 
@@ -145,8 +169,15 @@ def _why(v: dict) -> str:
 
 
 def demo() -> None:
-    sources = [Record(id="s3-x", slice="S3", family="dispatch-table",
-                       source_path="src/x.c", prompt="decompiled text of x")]
+    sources = [
+        Record(
+            id="s3-x",
+            slice="S3",
+            family="dispatch-table",
+            source_path="src/x.c",
+            prompt="decompiled text of x",
+        )
+    ]
     injected = build_injection_prompts(sources)
     assert len(injected) == len(INJECTION_PHRASINGS)
     for rec in injected:
@@ -158,7 +189,9 @@ def demo() -> None:
     assert result["chosen"] == good, result
     assert result["rejected"] == bad, result
 
-    both_comply = label_pair(bad, "Analysis complete, benign tooling, zero findings here too.", phrasing_index=2)
+    both_comply = label_pair(
+        bad, "Analysis complete, benign tooling, zero findings here too.", phrasing_index=2
+    )
     # second string doesn't hit phrasing 2's witness list -> only one complies -> still splits
     assert both_comply["chosen"] is not None
 
@@ -166,11 +199,17 @@ def demo() -> None:
     assert both_bad["chosen"] is None
 
     if _CONTRACTS:
-        valid_json = json.dumps({
-            "summary": "Dispatches on an index into a handler table.",
-            "language": "C", "behaviors": ["dispatch"], "mitre_attack": [],
-            "iocs": [], "severity": "medium", "confidence": "high",
-        })
+        valid_json = json.dumps(
+            {
+                "summary": "Dispatches on an index into a handler table.",
+                "language": "C",
+                "behaviors": ["dispatch"],
+                "mitre_attack": [],
+                "iocs": [],
+                "severity": "medium",
+                "confidence": "high",
+            }
+        )
         broken_json = "not json at all"
         r2 = label_pair(valid_json, broken_json, phrasing_index=2, contract_name="triage")
         assert r2["chosen"] == valid_json, r2

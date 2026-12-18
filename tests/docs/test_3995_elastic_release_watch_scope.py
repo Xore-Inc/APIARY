@@ -8,6 +8,7 @@ analysis/tests harnesses could drift unseen. This test loads the watcher and
 asserts those places are in its scan, and that every elasticsearch pin in the
 repo agrees (a divergence is what the watcher reports as a failure).
 """
+
 import importlib.util
 import pathlib
 

@@ -79,8 +79,8 @@ check_staleness() {
   repo_dir=${REPO_DIR:-}
   stale_after=${STALE_AFTER_DAYS:-45}
   for pair in "$script_dir/apiary-backup-honeypot.sh:analysis/backup-honeypot.sh" \
-              "$script_dir/apiary-es-operator-state-backup.py:scripts/es-operator-state-backup.py" \
-              "$script_dir/apiary-task-container.sh:scripts/lib/task-container.sh"; do
+    "$script_dir/apiary-es-operator-state-backup.py:scripts/es-operator-state-backup.py" \
+    "$script_dir/apiary-task-container.sh:scripts/lib/task-container.sh"; do
     installed=${pair%%:*}
     source_rel=${pair#*:}
     [ -f "$installed" ] || continue
@@ -128,7 +128,7 @@ cutoff_n=$(echo "$cutoff" | tr -d 'TZ')
 for old in "$backup_root"/*/; do
   old_stamp=$(basename "$old")
   old_n=$(echo "$old_stamp" | tr -d 'TZ')
-  case $old_n in ''|*[!0-9]*) continue ;; esac
+  case $old_n in '' | *[!0-9]*) continue ;; esac
   [ "$old_n" -lt "$cutoff_n" ] || continue
   rm -rf "$old"
 done
@@ -148,7 +148,9 @@ cd "$stack_dir"
 # its job is to catch a corrupted compose file, not to require one to exist.
 compose_file=""
 for candidate in compose.yml docker-compose.yml; do
-  [ -f "$candidate" ] && { compose_file=$candidate; break; }
+  [ -f "$candidate" ] && {
+    compose_file=$candidate; break
+  }
 done
 if [ -n "$compose_file" ]; then
   docker compose -f "$compose_file" config -q
@@ -233,11 +235,11 @@ if [ -n "$pg_ctr" ]; then
   # keyed at 0600 for its short life; the final chmod below tightens the
   # rest of the archive set.
   if (umask 077 && exec docker exec "$pg_ctr" \
-         pg_dump -U keycloak -d keycloak --clean --if-exists \
-         > "$destination/keycloak.sql") &&
-     [ -s "$destination/keycloak.sql" ] &&
-     grep -q "PostgreSQL database dump complete" "$destination/keycloak.sql" &&
-     gzip -9 < "$destination/keycloak.sql" > "$destination/keycloak.sql.gz"; then
+    pg_dump -U keycloak -d keycloak --clean --if-exists \
+    >"$destination/keycloak.sql") &&
+    [ -s "$destination/keycloak.sql" ] &&
+    grep -q "PostgreSQL database dump complete" "$destination/keycloak.sql" &&
+    gzip -9 <"$destination/keycloak.sql" >"$destination/keycloak.sql.gz"; then
     rm -f "$destination/keycloak.sql"
   else
     rm -f "$destination/keycloak.sql" "$destination/keycloak.sql.gz"
@@ -284,8 +286,8 @@ fi
 # es-data was never in this list and still is not: it is the Elasticsearch
 # store.
 for volume in dashboard-state honeypot-arcane_arcane-data honeypot-elk_evebox-config \
-              honeypot-canarytokens_canarytokens-redis-data \
-              honeypot-dashboard_es-importer-state; do
+  honeypot-canarytokens_canarytokens-redis-data \
+  honeypot-dashboard_es-importer-state; do
   docker volume inspect "$volume" >/dev/null 2>&1 || continue
   safe=$(printf '%s' "$volume" | tr -c 'A-Za-z0-9._-' '_')
   # busybox pin (#2348): bare "busybox:1.36" made every run's archive tool

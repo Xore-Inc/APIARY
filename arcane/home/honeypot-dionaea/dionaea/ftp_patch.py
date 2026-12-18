@@ -25,6 +25,7 @@ existing txfr_complete_ok reply) -- giving FTP uploads the same hash and
 tracking treatment SMB/TFTP downloads already get, through the exact same
 storehandler path, no new ihandler needed.
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: FTP STOR download.complete patch (#621)"
@@ -34,9 +35,9 @@ OLD = """            if self.mode == 'recv_file' and self.file:
                 self.file.close()
                 self.ctrl.reply("txfr_complete_ok")"""
 
-NEW = """            if self.mode == 'recv_file' and self.file:
+NEW = f"""            if self.mode == 'recv_file' and self.file:
                 self.file.close()
-                # --- {marker} ---
+                # --- {MARKER} ---
                 # See #621: SMB/TFTP downloads both fire
                 # dionaea.download.complete here and let store.py's
                 # storehandler do the hashing/dedup; FTP uploads never
@@ -48,15 +49,17 @@ NEW = """            if self.mode == 'recv_file' and self.file:
                 icd.path = self.file.name
                 icd.con = self.ctrl
                 icd.report()
-                # --- end {marker} ---
-                self.ctrl.reply("txfr_complete_ok")""".format(marker=MARKER)
+                # --- end {MARKER} ---
+                self.ctrl.reply("txfr_complete_ok")"""
 
 text = TARGET.read_text()
 if MARKER in text:
     print(f"ftp_patch: {TARGET} already patched, skipping")
 else:
     if text.count(OLD) != 1:
-        raise SystemExit("ftp_patch: expected exactly one occurrence of the recv_file disconnect handler, refusing to patch blind")
+        raise SystemExit(
+            "ftp_patch: expected exactly one occurrence of the recv_file disconnect handler, refusing to patch blind"
+        )
     text = text.replace(OLD, NEW, 1)
     TARGET.write_text(text)
     print(f"ftp_patch: added dionaea.download.complete incident for STOR uploads in {TARGET}")

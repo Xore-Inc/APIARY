@@ -21,9 +21,14 @@ cache_dir=${BUILDX_CACHE_DIR:-/var/buildx-cache}
 target=${BUILDX_CACHE_TARGET:-}
 group=${BUILDX_CACHE_GROUP:-github-ci-runner}
 
-[[ ${EUID} -eq 0 ]] || { echo "provision-buildx-cache: run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "provision-buildx-cache: run as root" >&2; exit 1
+}
 changed=0
-note() { echo "  $*"; changed=1; }
+note() {
+  echo "  $*"
+  changed=1
+}
 
 # 1. shared group
 if ! getent group "$group" >/dev/null; then
@@ -63,8 +68,14 @@ if [[ ! -d $real ]]; then
   install -d -m 2775 -o root -g "$group" "$real"
   note "created $real"
 fi
-[[ $(stat -c %G "$real") == "$group" ]] || { chgrp "$group" "$real"; note "chgrp $group $real"; }
-[[ $(stat -c %a "$real") == 2775 ]] || { chmod 2775 "$real"; note "chmod 2775 $real"; }
+[[ $(stat -c %G "$real") == "$group" ]] || {
+  chgrp "$group" "$real"
+  note "chgrp $group $real"
+}
+[[ $(stat -c %a "$real") == 2775 ]] || {
+  chmod 2775 "$real"
+  note "chmod 2775 $real"
+}
 
 # 4. default + access ACL so group members can write whatever any runner creates
 acl_ok() { # $1 = "default:" to check the default ACL, "" for the access ACL
@@ -75,17 +86,23 @@ acl_ok() { # $1 = "default:" to check the default ACL, "" for the access ACL
   # the owning group is stored as the unnamed group:: entry
   [[ $(stat -c %G "$real") == "$group" ]] && grep -qx "${pre}group::rwx" <<<"$out"
 }
-acl_ok "" || { setfacl -m "g:${group}:rwx" "$real"; note "access ACL g:$group:rwx on $real"; }
-acl_ok default: || { setfacl -d -m "g:${group}:rwx" "$real"; note "default ACL g:$group:rwx on $real"; }
+acl_ok "" || {
+  setfacl -m "g:${group}:rwx" "$real"
+  note "access ACL g:$group:rwx on $real"
+}
+acl_ok default: || {
+  setfacl -d -m "g:${group}:rwx" "$real"
+  note "default ACL g:$group:rwx on $real"
+}
 
 # 5. repair existing content: directories setgid+group-rwx, files group-rw,
 #    all group-owned (a runner with umask 022 leaves 2755/0644 behind)
 n=$(find "$real" -type d ! -perm -2070 -print -exec chmod g+rwxs {} + | wc -l)
-if (( n )); then note "repaired mode on $n directories"; fi
+if ((n)); then note "repaired mode on $n directories"; fi
 n=$(find "$real" -type f ! -perm -060 -print -exec chmod g+rw {} + | wc -l)
-if (( n )); then note "repaired mode on $n files"; fi
+if ((n)); then note "repaired mode on $n files"; fi
 n=$(find "$real" ! -type l ! -group "$group" -print -exec chgrp "$group" {} + | wc -l)
-if (( n )); then note "regrouped $n entries to $group"; fi
+if ((n)); then note "regrouped $n entries to $group"; fi
 
 # 6. prove it: every runner user can create and remove a file in the root and
 #    in each existing per-runner directory
@@ -101,6 +118,6 @@ for u in "${users[@]}"; do
     fi
   done
 done
-if (( fail )); then exit 1; fi
-(( changed )) || echo "  ok: $cache_dir already correct (${#users[@]} runner users verified)"
+if ((fail)); then exit 1; fi
+((changed)) || echo "  ok: $cache_dir already correct (${#users[@]} runner users verified)"
 echo "  $cache_dir ($real) writable by ${users[*]} (verified)"

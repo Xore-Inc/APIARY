@@ -35,12 +35,16 @@ ADMIN_ID="${KEYCLOAK_ADMIN_CLIENT_ID:-apiary-ops-admin}"
 ARCANE_DIR="${ARCANE_STACK_DIR:-/var/dockge/stacks/honeypot-arcane}"
 ENV_FILE="$ARCANE_DIR/.env"
 
-[[ -f "$ENV_FILE" ]] || { echo "no $ENV_FILE -- was step_arcane_install run first?" >&2; exit 1; }
+[[ -f "$ENV_FILE" ]] || {
+  echo "no $ENV_FILE -- was step_arcane_install run first?" >&2; exit 1
+}
 
 kc_login "${ADMIN_ID}" "${KEYCLOAK_SECRETS_DIR}/admin-client-secret"
 
 client_uuid="$(kc_client_uuid "${REALM}" arcane)"
-[[ -n "$client_uuid" ]] || { echo "arcane client not found in realm $REALM -- import the realm first" >&2; exit 1; }
+[[ -n "$client_uuid" ]] || {
+  echo "arcane client not found in realm $REALM -- import the realm first" >&2; exit 1
+}
 
 kc_write_secret "${REALM}" "${client_uuid}" "${kc_tmp}/arcane-secret" "root:root" 600
 

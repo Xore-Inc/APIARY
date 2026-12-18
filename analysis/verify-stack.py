@@ -60,7 +60,9 @@ SOURCE_HEALTH_PATH = "/api/v1/source-health"
 GENERIC_AUDIENCE = "apiary-backend"
 DEFAULT_MINTER = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "scripts", "service-identity", "mint-service-assertion.sh",
+    "scripts",
+    "service-identity",
+    "mint-service-assertion.sh",
 )
 AUDIENCE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 
@@ -81,7 +83,9 @@ def mint(minter, audience):
         raise ValueError("audience must be 1..64 of [A-Za-z0-9._:-]")
     result = subprocess.run(
         [minter, "diagnostics", "GET", SOURCE_HEALTH_PATH, "--aud", audience],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     if result.returncode != 0:
         raise OSError(
@@ -96,7 +100,9 @@ def container_audience(container):
     """The backend container's own IDENTITY_AUDIENCE, or the generic one."""
     result = subprocess.run(
         ["docker", "exec", container, "printenv", "IDENTITY_AUDIENCE"],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     value = result.stdout.strip() if result.returncode == 0 else ""
     return value or GENERIC_AUDIENCE
@@ -186,7 +192,16 @@ def main():
     if args.backend_url and not args.audience:
         # A strict backend refuses the generic audience (#4424), and a URL
         # does not say which instance it is: the operator names it.
-        print(json.dumps({"failures": ["--backend-url needs --audience (the instance's IDENTITY_AUDIENCE, e.g. apiary-backend:api)"]}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "failures": [
+                        "--backend-url needs --audience (the instance's IDENTITY_AUDIENCE, e.g. apiary-backend:api)"
+                    ]
+                },
+                indent=2,
+            )
+        )
         return 2
     failures = []
     try:
@@ -217,7 +232,9 @@ def main():
         if row.get("documents", 0) <= 0:
             failures.append(f"dashboard sensor has no documents: {name}")
         elif row.get("state") == "STALE":
-            failures.append(f"dashboard sensor feed stale: {name} (last {row.get('last_seen', '?')})")
+            failures.append(
+                f"dashboard sensor feed stale: {name} (last {row.get('last_seen', '?')})"
+            )
 
     cluster_status = health.get("cluster_status")
     if cluster_status not in ("green", "yellow"):

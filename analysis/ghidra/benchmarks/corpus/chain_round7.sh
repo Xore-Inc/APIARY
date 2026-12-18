@@ -28,7 +28,7 @@ set -u
 BASE=${BASE:-/var/benchmarks}
 RESULTS=${RESULTS:-$BASE/round7}
 TAGLIST=${TAGLIST:-$BASE/models_round7.txt}
-MAX_WAIT_MIN=${MAX_WAIT_MIN:-10080}   # 7 days: the cold run alone is 2-4
+MAX_WAIT_MIN=${MAX_WAIT_MIN:-10080} # 7 days: the cold run alone is 2-4
 KEEP_WEIGHTS_ABOVE_GB=${KEEP_WEIGHTS_ABOVE_GB:-1000}
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
@@ -67,12 +67,14 @@ EOF
 }
 
 slot_idle() {
-  ! pgrep -f "sweep_extra[.]sh" >/dev/null 2>&1 \
-    && ! pgrep -f "/coldrun[.]sh" >/dev/null 2>&1 \
-    && ! pgrep -f "record_baseline[.]py" >/dev/null 2>&1
+  ! pgrep -f "sweep_extra[.]sh" >/dev/null 2>&1 &&
+    ! pgrep -f "/coldrun[.]sh" >/dev/null 2>&1 &&
+    ! pgrep -f "record_baseline[.]py" >/dev/null 2>&1
 }
 
-[ -s "$TAGLIST" ] || { log "ABORT: $TAGLIST is empty -- nothing to wait for"; exit 1; }
+[ -s "$TAGLIST" ] || {
+  log "ABORT: $TAGLIST is empty -- nothing to wait for"; exit 1
+}
 log "ROUND7_CHAIN_ARMED waiting for the round-7 roster in $TAGLIST"
 
 for _ in $(seq 1 "$MAX_WAIT_MIN"); do
@@ -97,8 +99,8 @@ if ! slot_idle; then
 fi
 
 # sampler first (keep_and_sample.sh is read-mostly and exits on pkill only)
-pgrep -f "keep_and_sample[.]sh" >/dev/null 2>&1 || \
-  { setsid nohup bash "$BASE/keep_and_sample.sh" >> "$BASE/keepsample.log" 2>&1 < /dev/null & }
+pgrep -f "keep_and_sample[.]sh" >/dev/null 2>&1 ||
+  { setsid nohup bash "$BASE/keep_and_sample.sh" >>"$BASE/keepsample.log" 2>&1 </dev/null & }
 cd "$BASE" || exit 1
 # The corpus slot is already done (that is the wait condition); this runs the
 # sessions+Rev·Deck leg, then the driver is done.

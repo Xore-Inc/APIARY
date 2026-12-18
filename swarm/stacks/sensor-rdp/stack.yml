@@ -18,7 +18,7 @@
 # Reached from the VPS on public 3389 (portbridge, PROXY header).
 services:
   rdp:
-    image: ghcr.io/xore-inc/honeypot-rdp-honeypot@sha256:d196806ddb2f4dfd68cb123117aa5a2f9b231b69a64894cb10535fbd24cb6d25
+    image: ghcr.io/xore-inc/honeypot-rdp-honeypot@sha256:a51ed0bb5ad2a2fd748071d72c3cade7216f7ab630bc38ef934fb9e4bfd62581
     ports:
       - target: 3389
         published: 3389

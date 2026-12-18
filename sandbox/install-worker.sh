@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
-command -v tcpdump >/dev/null || { echo "tcpdump is required; rerun sandbox/install-host.sh" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
+command -v tcpdump >/dev/null || {
+  echo "tcpdump is required; rerun sandbox/install-host.sh" >&2; exit 1
+}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bash "$script_dir/extract-linux-boot.sh"
 target=/usr/local/libexec/honeypot-sandbox
@@ -81,7 +85,7 @@ for report in /var/lib/honeypot-sandbox/export/{linux,windows}-*.json; do
   for capture in network.pcap guest-network.pcap; do
     [[ -f $result/$capture && ! -L $result/$capture ]] || continue
     size=$(stat -c %s "$result/$capture")
-    (( size <= 67108864 )) || continue
+    ((size <= 67108864)) || continue
     suffix=host
     [[ $capture == guest-network.pcap ]] && suffix=guest
     install -m 0640 -o root -g xore "$result/$capture" \
@@ -92,6 +96,9 @@ done
 systemctl daemon-reload
 systemctl reset-failed honeypot-sandbox-worker.service honeypot-sandbox-web-requests.service 2>/dev/null || true
 systemctl enable --now honeypot-sandbox-worker.path honeypot-sandbox-web-requests.path honeypot-sandbox-purge.path honeypot-sandbox-cleanup.timer
+# #4443: a running path unit keeps its old watch after daemon-reload; restart it
+# so a changed trigger (PathExistsGlob on inbox/queued/*.json) takes effect.
+systemctl restart honeypot-sandbox-worker.path
 /usr/local/libexec/honeypot-sandbox/status-export.py --worker-state idle
 systemctl start --no-block honeypot-sandbox-web-requests.service honeypot-sandbox-worker.service
 # #4102 phase 3: the per-run network modes (gateway tool, gate, image, CA, egress guard).

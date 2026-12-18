@@ -21,20 +21,26 @@ arg=""
 for a in "$@"; do
   case "$a" in
     --dry-run) dry=1 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h | --help)
+      sed -n '2,15p' "$0"; exit 0
+      ;;
     *) arg="$a" ;;
   esac
 done
 
-command -v gh >/dev/null || { echo "open-base-image-repin-pr: gh not found" >&2; exit 1; }
+command -v gh >/dev/null || {
+  echo "open-base-image-repin-pr: gh not found" >&2; exit 1
+}
 
 if [ -n "$arg" ]; then
   branch="${prefix}${arg#"$prefix"}"
 else
-  branch="$(gh api "repos/$repo/git/matching-refs/heads/$prefix" --jq '.[].ref' \
-    | sed 's#^refs/heads/##' | sort -t- -k4 -n | tail -n1)"
+  branch="$(gh api "repos/$repo/git/matching-refs/heads/$prefix" --jq '.[].ref' |
+    sed 's#^refs/heads/##' | sort -t- -k4 -n | tail -n1)"
 fi
-[ -n "$branch" ] || { echo "open-base-image-repin-pr: no $prefix* branch on $repo" >&2; exit 1; }
+[ -n "$branch" ] || {
+  echo "open-base-image-repin-pr: no $prefix* branch on $repo" >&2; exit 1
+}
 run_id="${branch#"$prefix"}"
 
 existing="$(gh pr list -R "$repo" --head "$branch" --state open --json url -q '.[0].url')"
@@ -79,8 +85,8 @@ hook="$HOME/.local/share/aikido-git-hooks/aikido_hook.py"
 if [ -f "$hook" ] && git rev-parse --git-dir >/dev/null 2>&1; then
   if git fetch -q origin "$branch" 2>/dev/null; then
     sha="$(git rev-parse FETCH_HEAD)"
-    aik="$(printf 'refs/heads/%s %s refs/heads/%s %s\n' "$branch" "$sha" "$branch" "$(printf '0%.0s' $(seq 40))" \
-      | python3 "$hook" pre-push origin 2>/dev/null | tail -n1 | sed 's#^.*-> ##')" || aik=""
+    aik="$(printf 'refs/heads/%s %s refs/heads/%s %s\n' "$branch" "$sha" "$branch" "$(printf '0%.0s' $(seq 40))" |
+      python3 "$hook" pre-push origin 2>/dev/null | tail -n1 | sed 's#^.*-> ##')" || aik=""
   fi
 fi
 {
@@ -90,7 +96,9 @@ fi
 
 title="chore(images): re-pin derived base images (loop run $run_id)"
 if [ "$dry" = 1 ]; then
-  echo "$title"; echo; cat "$tmp/body.md"; exit 0
+  echo "$title"
+  echo
+  cat "$tmp/body.md"; exit 0
 fi
 pr="$(gh pr create -R "$repo" --base main --head "$branch" --label base-image-repin \
   --title "$title" --body-file "$tmp/body.md")"
@@ -98,6 +106,6 @@ echo "$pr"
 # One open re-pin PR at a time: the newest supersedes the rest.
 gh pr list -R "$repo" --label base-image-repin --state open --json url,headRefName \
   -q '.[]|select(.headRefName!="'"$branch"'")|.url' | while read -r old; do
-  [ -n "$old" ] && gh pr close "$old" --delete-branch --comment "Superseded by $pr."
-done
+    [ -n "$old" ] && gh pr close "$old" --delete-branch --comment "Superseded by $pr."
+  done
 echo "Next: merge under the merge rule (PR checks and main green and finished), then deploy every re-pinned consumer."

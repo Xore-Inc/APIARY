@@ -74,6 +74,7 @@ argument from being turned into an arbitrary path: it must be a bare
 filename, no directory separators and no `..`.
 Exit 0 on success, 1 on a docker/compose failure, 2 on a rejected argument.
 """
+
 from __future__ import annotations
 
 import json
@@ -98,7 +99,9 @@ SAFE_COMPOSE_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml$")
 def compose(project: Path, compose_file: str, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["docker", "compose", "-f", compose_file, *args],
-        cwd=project, capture_output=True, text=True,
+        cwd=project,
+        capture_output=True,
+        text=True,
     )
 
 
@@ -159,7 +162,10 @@ def main() -> int:
         return 2
 
     if not any(root == project or root in project.parents for root in ALLOWED_ROOTS):
-        print(f"refusing: {project} is outside the known stacks roots {ALLOWED_ROOTS}", file=sys.stderr)
+        print(
+            f"refusing: {project} is outside the known stacks roots {ALLOWED_ROOTS}",
+            file=sys.stderr,
+        )
         return 2
 
     compose_filename = sys.argv[2] if len(sys.argv) == 3 else "compose.yml"
@@ -196,14 +202,18 @@ def main() -> int:
     # names/states/names. Nothing from `environment:`, `secrets:`, `build:`,
     # `image:`, `Labels` or any other key either command resolved along the
     # way.
-    print(json.dumps({
-        "services": {
-            name: (svc.get("restart") or "")
-            for name, svc in data.get("services", {}).items()
-        },
-        "containers": containers,
-        "limits": resource_limits(data),
-    }))
+    print(
+        json.dumps(
+            {
+                "services": {
+                    name: (svc.get("restart") or "")
+                    for name, svc in data.get("services", {}).items()
+                },
+                "containers": containers,
+                "limits": resource_limits(data),
+            }
+        )
+    )
     return 0
 
 

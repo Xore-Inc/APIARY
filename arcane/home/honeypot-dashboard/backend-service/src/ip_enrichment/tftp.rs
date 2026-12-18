@@ -9,6 +9,8 @@ use serde_json::Value;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use super::viamap::ViaMap;
 
@@ -57,6 +59,46 @@ pub fn build_tftp_session_map(logs_dir: &Path) -> ViaMap {
     }
     read_session_lines(&dir.join(LIVE), &mut m);
     m
+}
+
+/// #4410: the relay's session log, rebuilt only when it changed.
+///
+/// The map used to be rebuilt from scratch every refresh (two seconds): the
+/// whole live file and the previous generation parsed again and a fresh map
+/// allocated, although the relay writes a few sessions an hour. This keeps
+/// the last map and rebuilds it only when the (path, mtime, size) of either
+/// generation differs, handing out the same shared snapshot otherwise.
+pub struct TftpSessionMapBuilder {
+    logs_dir: PathBuf,
+    signature: Option<Vec<(PathBuf, SystemTime, u64)>>,
+    snapshot: Arc<ViaMap>,
+}
+
+impl TftpSessionMapBuilder {
+    pub fn new(logs_dir: PathBuf) -> Self {
+        Self { logs_dir, signature: None, snapshot: Arc::new(ViaMap::new()) }
+    }
+
+    fn current_signature(&self) -> Vec<(PathBuf, SystemTime, u64)> {
+        let dir = self.logs_dir.join("tftp-relay");
+        previous_generation(&dir)
+            .into_iter()
+            .chain(std::iter::once(dir.join(LIVE)))
+            .filter_map(|path| {
+                let meta = std::fs::metadata(&path).ok()?;
+                Some((path, meta.modified().ok()?, meta.len()))
+            })
+            .collect()
+    }
+
+    pub fn refresh(&mut self) -> Arc<ViaMap> {
+        let signature = self.current_signature();
+        if self.signature.as_ref() != Some(&signature) {
+            self.snapshot = Arc::new(build_tftp_session_map(&self.logs_dir));
+            self.signature = Some(signature);
+        }
+        self.snapshot.clone()
+    }
 }
 
 /// The most recently rotated `sessions.json.<stamp>` segment, if any.
@@ -175,6 +217,24 @@ mod tests {
         }
         let when = std::time::SystemTime::now() - std::time::Duration::from_secs(age_secs);
         f.set_times(std::fs::FileTimes::new().set_accessed(when).set_modified(when)).unwrap();
+    }
+
+    #[test]
+    fn the_builder_shares_one_snapshot_until_the_log_changes() {
+        let dir = logs_with(&[r#"{"relay_port":42285,"client_ip":"203.0.113.9"}"#]);
+        let mut builder = TftpSessionMapBuilder::new(dir.clone());
+        let first = builder.refresh();
+        let again = builder.refresh();
+        assert!(Arc::ptr_eq(&first, &again), "nothing changed: the same snapshot, not a rebuild");
+        assert_eq!(super::super::viamap::lookup(&first, 42285, 0), Some("203.0.113.9"));
+
+        let live = dir.join("tftp-relay").join(LIVE);
+        let mut f = std::fs::OpenOptions::new().append(true).open(&live).unwrap();
+        writeln!(f, r#"{{"relay_port":42286,"client_ip":"203.0.113.10"}}"#).unwrap();
+        drop(f);
+        let changed = builder.refresh();
+        assert!(!Arc::ptr_eq(&first, &changed));
+        assert_eq!(super::super::viamap::lookup(&changed, 42286, 0), Some("203.0.113.10"));
     }
 
     #[test]

@@ -8,7 +8,9 @@
 #
 #   sudo antivm-arm.sh OUT_DIR
 set -euo pipefail
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 out=${1:?usage: antivm-arm.sh OUT_DIR}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 base=${SANDBOX_LINUX_ARM_BASE:-/var/lib/honeypot-sandbox/base/debian-arm64.qcow2}
@@ -32,12 +34,14 @@ ExecStart=/bin/bash -c "sleep 10; /bin/bash /usr/local/sbin/antivm-check.sh > /v
 [Install]
 WantedBy=multi-user.target
 ' --link /etc/systemd/system/antivm.service:/etc/systemd/system/multi-user.target.wants/antivm.service
-  chown root:qemu "$disk"; setfacl -m u:qemu:rw "$disk"
+  chown root:qemu "$disk"
+  setfacl -m u:qemu:rw "$disk"
   name="arm-antivm-$identity-$$"
   args=(--persona "$persona" --name "$name" --disk "$disk" --network none --console "$work/$identity-console.log"
     --type0-file /usr/local/share/apiary-sandbox/smbios/debian-arm64-type0.bin)
   [[ $identity == plain ]] && args+=(--plain)
-  touch "$work/$identity-console.log"; setfacl -m u:qemu:rw "$work/$identity-console.log"
+  touch "$work/$identity-console.log"
+  setfacl -m u:qemu:rw "$work/$identity-console.log"
   python3 -I "$here/render-arm-domain.py" "${args[@]}" >"$work/$identity.xml"
   cp "$work/$identity.xml" "$out/domain-$identity.xml"
   virsh create "$work/$identity.xml" >/dev/null

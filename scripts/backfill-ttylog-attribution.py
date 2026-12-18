@@ -62,14 +62,18 @@ TTYLOG_INDEX = "cowrie-ttylog-v1"
 def request(method: str, path: str, body: dict | None = None) -> dict:
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(
-        f"{ES_URL}{path}", data=data, method=method,
+        f"{ES_URL}{path}",
+        data=data,
+        method=method,
         headers={"Content-Type": "application/json"},
     )
     try:
         with urllib.request.urlopen(req, timeout=120) as response:
             return json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as e:
-        sys.exit(f"elasticsearch {method} {path} -> {e.code}: {e.read().decode(errors='replace')[:400]}")
+        sys.exit(
+            f"elasticsearch {method} {path} -> {e.code}: {e.read().decode(errors='replace')[:400]}"
+        )
 
 
 def purge_temp_names(dry_run: bool) -> int:
@@ -84,15 +88,17 @@ def purge_temp_names(dry_run: bool) -> int:
     print(f"phantom documents (shasum is not a sha256): {count}")
     if not count:
         return 0
-    sample = request("POST", f"/{TTYLOG_INDEX}/_search",
-                     {"size": 3, "_source": ["shasum"], "query": query})
+    sample = request(
+        "POST", f"/{TTYLOG_INDEX}/_search", {"size": 3, "_source": ["shasum"], "query": query}
+    )
     for hit in sample["hits"]["hits"]:
         print(f"  e.g. {hit['_source'].get('shasum')!r}")
     if dry_run:
         print(f"\nwould delete {count} document(s)")
         return 0
-    result = request("POST", f"/{TTYLOG_INDEX}/_delete_by_query?refresh=true&conflicts=proceed",
-                     {"query": query})
+    result = request(
+        "POST", f"/{TTYLOG_INDEX}/_delete_by_query?refresh=true&conflicts=proceed", {"query": query}
+    )
     print(f"\ndeleted {result.get('deleted', 0)} document(s)")
     return 0
 
@@ -126,24 +132,33 @@ def refuse_es_decoy(url):
         return
     version = doc.get("version") if isinstance(doc, dict) else None
     number = version.get("number") if isinstance(version, dict) else None
-    if number == "7.17.9" or (isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"):
+    if number == "7.17.9" or (
+        isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"
+    ):
         raise SystemExit(
             f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
             "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
             "reached through the shim, https://elasticsearch:9243, with credentials "
             "(docs/elasticsearch-security.md)."
         )
+
+
 # --- end es decoy guard ---
 
 
 def main() -> int:
     refuse_es_decoy(ES_URL)
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dry-run", action="store_true",
-                        help="report what would change, write nothing")
-    parser.add_argument("--purge-temp-names", action="store_true",
-                        help="delete #1696 phantom documents keyed by a temporary filename")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="report what would change, write nothing"
+    )
+    parser.add_argument(
+        "--purge-temp-names",
+        action="store_true",
+        help="delete #1696 phantom documents keyed by a temporary filename",
+    )
     args = parser.parse_args()
 
     if not args.purge_temp_names:

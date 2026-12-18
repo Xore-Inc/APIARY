@@ -26,23 +26,24 @@ determined by the actual TCP connection, never by request content.
 Same shape as dionaea/log_rotation_patch.py: exact-match string
 replacement with a marker for idempotency, applied at Docker build time.
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: drop spoofable X-Real-IP trust, keep the port (#1419)"
 TARGET = Path("/build/internal/http/router.go")
 
-OLD = '''func getRealRemote(ctx *fasthttp.RequestCtx) string {
+OLD = """func getRealRemote(ctx *fasthttp.RequestCtx) string {
 	xrealip := string(ctx.Request.Header.Peek(config.HeaderName))
 	if len(xrealip) > 0 {
 		return xrealip
 	}
 	return ctx.RemoteIP().String()
-}'''
+}"""
 
-NEW = '''func getRealRemote(ctx *fasthttp.RequestCtx) string {
+NEW = """func getRealRemote(ctx *fasthttp.RequestCtx) string {
 	// --- MARKER_PLACEHOLDER ---
 	return ctx.RemoteAddr().String()
-}'''.replace("MARKER_PLACEHOLDER", MARKER)
+}""".replace("MARKER_PLACEHOLDER", MARKER)
 
 
 def main():
@@ -52,7 +53,7 @@ def main():
     count = text.count(OLD)
     if count != 1:
         raise SystemExit(
-            "router_patch.py: expected exactly 1 match for getRealRemote(), found {}".format(count)
+            f"router_patch.py: expected exactly 1 match for getRealRemote(), found {count}"
         )
     TARGET.write_text(text.replace(OLD, NEW, 1))
 

@@ -22,7 +22,6 @@ What this does NOT do, on purpose:
 """
 
 import base64
-import base64
 import hashlib
 import json
 import os
@@ -42,7 +41,6 @@ INTERVAL = int(os.environ.get("IMPORT_INTERVAL", "60"))
 # happily ship something that policy meant to bound. Kept slightly above it so
 # a policy change upward is visible as a skip rather than silent truncation.
 MAX_BYTES = int(os.environ.get("MAX_FILE_BYTES", str(16 * 1024 * 1024)))
-
 
 
 def _es_auth_header() -> str:
@@ -78,6 +76,7 @@ def _es_ssl_context(url: str):
     else:
         ctx.load_default_certs()
     return ctx
+
 
 def log(message: str) -> None:
     print(f"extracted-file-importer: {message}", file=sys.stderr, flush=True)

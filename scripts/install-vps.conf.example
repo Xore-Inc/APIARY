@@ -79,15 +79,20 @@ SSH_ADMIN_PORT="2222"
 # .github/workflows/deploy.yml's own DOMAIN secret uses).
 DOMAIN="<DOMAIN>"                        # e.g. honeypot.example.com
 
-# --- Secret restore (LAN backup host) ---------------------------------------
-# Where the pre-rebuild backup lives -- same backup host
-# install-homeserver.conf.example's BACKUP_HOST_PATH points at, but this
-# script reads ${BACKUP_HOST_PATH}/vps/.env and
-# ${BACKUP_HOST_PATH}/vps/traefik/certs/{origin.pem,origin-key.pem}
-# specifically (see scripts/install-homeserver.conf.example's own
-# BACKUP_HOST_PATH comment for the sibling home-side layout under the same
-# dated snapshot directory).
-BACKUP_HOST="<BACKUP_HOST_IP_OR_HOST>"
+# --- Secret restore (homeserver USB archive, #4517) -------------------------
+# vps/.env and the Traefik origin certificate pair come out of the newest
+# apiary-essentials-*.tar.gz.gpg on the homeserver's backup USB disk
+# (docs/BACKUP-ESSENTIALS.md), copied over the WireGuard tunnel and decrypted on this
+# VPS. The tunnel must be up (step wireguard-config) and BACKUP_HOST_KEY must be a key
+# the homeserver user accepts. Place the backup passphrase at BACKUP_PASSPHRASE_FILE
+# (mode 0600) before the run, the same way the homeserver reinstall does.
+#
+# Rehearse without reinstalling anything (fetches, decrypts and checks into a temp dir,
+# then wipes it):
+#   scripts/vps-restore-from-usb.sh --host <BACKUP_HOST> --user <BACKUP_HOST_SSH_USER> \
+#       --key <BACKUP_HOST_KEY> --dry-run
+BACKUP_HOST="<HOME_WG_ADDRESS_BARE>"     # the homeserver's tunnel address, e.g. 10.8.0.2
 BACKUP_HOST_USER="<BACKUP_HOST_SSH_USER>"
-BACKUP_HOST_KEY="<PATH_TO_PRIVATE_KEY>"  # e.g. /home/<user>/.ssh/backup_host_key
-BACKUP_HOST_PATH="<PATH_ON_BACKUP_HOST>" # e.g. /home/<user>/honeypot-backups/<date>
+BACKUP_HOST_KEY="<PATH_TO_PRIVATE_KEY>"  # e.g. /root/.ssh/backup_host_key
+#BACKUP_ARCHIVE_DIR="/mnt/usb-recovery/apiary-backups"
+#BACKUP_PASSPHRASE_FILE="/etc/apiary-backup.pass"

@@ -58,7 +58,9 @@
 # a state/, dashboard-state/, or logs/ subtree anywhere in that list.
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 RUNNER_VERSION=2.336.0
 RUNNER_SHA256=04cf0be1aff4c3ec3554466c39124ca250e3effd8873bb7e8d68535aa9505d5d
@@ -98,11 +100,21 @@ name="${HOSTNAME:-homeserver}-home"
 helpers_only=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --repo) repo="$2"; shift 2 ;;
-    --token) token="$2"; shift 2 ;;
-    --name) name="$2"; shift 2 ;;
-    --helpers-only) helpers_only=1; shift ;;
-    *) echo "unknown argument: $1" >&2; exit 1 ;;
+    --repo)
+      repo="$2"; shift 2
+      ;;
+    --token)
+      token="$2"; shift 2
+      ;;
+    --name)
+      name="$2"; shift 2
+      ;;
+    --helpers-only)
+      helpers_only=1; shift
+      ;;
+    *)
+      echo "unknown argument: $1" >&2; exit 1
+      ;;
   esac
 done
 usage() {
@@ -118,7 +130,9 @@ usage() {
 # --helpers-only registers nothing, so it never needs a registration token
 # and must not call out to gh api for one.
 if [[ -z "$helpers_only" && -z "$token" && ! -f "$RUNNER_HOME/.runner" ]]; then
-  command -v gh >/dev/null 2>&1 || { echo "no --token given and gh is not installed to fetch one" >&2; exit 1; }
+  command -v gh >/dev/null 2>&1 || {
+    echo "no --token given and gh is not installed to fetch one" >&2; exit 1
+  }
   echo "fetching a fresh registration token via gh api..."
   token=$(gh api -X POST "repos/$repo/actions/runners/registration-token" --jq .token)
 fi
@@ -160,7 +174,7 @@ install_root_helpers() {
   local sudoers_file=/etc/sudoers.d/isolation-audit-github-deploy-runner
   local sudoers_tmp
   sudoers_tmp=$(mktemp)
-  cat > "$sudoers_tmp" <<EOF
+  cat >"$sudoers_tmp" <<EOF
 # Managed by scripts/github-ci-runner/install-deploy-runner.sh (#2778).
 # Read-only commands scripts/isolation-audit.sh needs and cannot reach via
 # docker-group membership or libvirt-group membership alone. Do not widen
@@ -252,7 +266,9 @@ install_root_helpers
 # --- #1143: precisely scoped ownership fix, the actual replacement for the
 # broad manual chown that caused this issue. ---
 for dir in "${DEPLOY_DIRS[@]}"; do
-  [[ -d "$dir" ]] || { echo "skip (does not exist yet): $dir"; continue; }
+  [[ -d "$dir" ]] || {
+    echo "skip (does not exist yet): $dir"; continue
+  }
   prune_args=()
   for name_pattern in "${STATE_SUBTREE_NAMES[@]}"; do
     prune_args+=(-o -name "$name_pattern" -prune)
@@ -261,8 +277,8 @@ for dir in "${DEPLOY_DIRS[@]}"; do
   # genuinely "-o"'d together rather than the first one silently acting as
   # the whole expression's start. -print0 only reaches paths that survived
   # every -prune above.
-  find "$dir" \( -false "${prune_args[@]}" \) -o -print0 \
-    | xargs -0 -r chown "$RUNNER_USER:$RUNNER_GROUP"
+  find "$dir" \( -false "${prune_args[@]}" \) -o -print0 |
+    xargs -0 -r chown "$RUNNER_USER:$RUNNER_GROUP"
   echo "ownership fixed (state/dashboard-state/logs excluded): $dir"
 done
 
@@ -321,7 +337,7 @@ fi
 unit_name="$(basename "$service_file")"
 unit_dropin_dir="/etc/systemd/system/${unit_name}.d"
 install -d -m 0755 -o root -g root "$unit_dropin_dir"
-cat > "$unit_dropin_dir/buildx-cache-umask.conf" <<EOF
+cat >"$unit_dropin_dir/buildx-cache-umask.conf" <<EOF
 [Service]
 UMask=0002
 EOF

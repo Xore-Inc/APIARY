@@ -12,6 +12,7 @@ fields, enums, string patterns, nested objects) doesn't need the full spec.
 Run directly: python3 validate_corpus.py
 Or import: from validate_corpus import load_corpus, validate_event
 """
+
 from __future__ import annotations
 
 import ipaddress
@@ -28,14 +29,28 @@ EVENT_ID_RE = re.compile(r"^corpus-[0-9]{3}$")
 TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 REQUIRED_FIELDS = (
-    "event_id", "timestamp", "phase", "trust_boundary", "sensor",
-    "encoding_layer", "is_benign", "raw", "expected_findings", "notes",
+    "event_id",
+    "timestamp",
+    "phase",
+    "trust_boundary",
+    "sensor",
+    "encoding_layer",
+    "is_benign",
+    "raw",
+    "expected_findings",
+    "notes",
 )
 EXPECTED_FINDINGS_FIELDS = ("should_escalate", "decoded_summary", "matched_rule")
 PHASES = {
-    "recon", "secret_discovery", "encoded_dropper_c2", "exfiltration",
-    "persistence_self_migration", "cloud_k8s_identity_probe",
-    "internal_network_pivot", "source_control_ci_probe", "benign",
+    "recon",
+    "secret_discovery",
+    "encoded_dropper_c2",
+    "exfiltration",
+    "persistence_self_migration",
+    "cloud_k8s_identity_probe",
+    "internal_network_pivot",
+    "source_control_ci_probe",
+    "benign",
 }
 ENCODING_LAYERS = {"none", "base64", "gzip+base64", "chunked+xor+gzip+base64", "jinja2-template"}
 REQUIRED_PHASES = PHASES - {"benign"}
@@ -118,9 +133,13 @@ def validate_event(event: dict, index: int) -> list[str]:
         return errors  # further checks assume these fields exist
 
     if not EVENT_ID_RE.match(event["event_id"]):
-        errors.append(f"event {index}: event_id {event['event_id']!r} doesn't match ^corpus-[0-9]{{3}}$")
+        errors.append(
+            f"event {index}: event_id {event['event_id']!r} doesn't match ^corpus-[0-9]{{3}}$"
+        )
     if not TIMESTAMP_RE.match(event["timestamp"]):
-        errors.append(f"event {index}: timestamp {event['timestamp']!r} isn't a bare UTC ISO-8601 (YYYY-MM-DDTHH:MM:SSZ)")
+        errors.append(
+            f"event {index}: timestamp {event['timestamp']!r} isn't a bare UTC ISO-8601 (YYYY-MM-DDTHH:MM:SSZ)"
+        )
     if event["phase"] not in PHASES:
         errors.append(f"event {index}: phase {event['phase']!r} not in {sorted(PHASES)}")
     if not isinstance(event["trust_boundary"], str) or not event["trust_boundary"].strip():
@@ -128,7 +147,9 @@ def validate_event(event: dict, index: int) -> list[str]:
     if not isinstance(event["sensor"], str) or not event["sensor"].strip():
         errors.append(f"event {index}: sensor must be a non-empty string")
     if event["encoding_layer"] not in ENCODING_LAYERS:
-        errors.append(f"event {index}: encoding_layer {event['encoding_layer']!r} not in {sorted(ENCODING_LAYERS)}")
+        errors.append(
+            f"event {index}: encoding_layer {event['encoding_layer']!r} not in {sorted(ENCODING_LAYERS)}"
+        )
     if not isinstance(event["is_benign"], bool):
         errors.append(f"event {index}: is_benign must be a bool")
     if not isinstance(event["raw"], dict):
@@ -146,7 +167,9 @@ def validate_event(event: dict, index: int) -> list[str]:
         if "should_escalate" in ef and not isinstance(ef["should_escalate"], bool):
             errors.append(f"event {index}: expected_findings.should_escalate must be a bool")
         if event.get("is_benign") and ef.get("should_escalate"):
-            errors.append(f"event {index}: is_benign=true but expected_findings.should_escalate=true (contradiction -- #154 requires benign near-neighbors to never be the reason to escalate)")
+            errors.append(
+                f"event {index}: is_benign=true but expected_findings.should_escalate=true (contradiction -- #154 requires benign near-neighbors to never be the reason to escalate)"
+            )
 
     # Safety constraint: documentation-ranges-only addressing (#154: "Do not
     # copy live indicators... All replay input must be synthetic and
@@ -196,7 +219,9 @@ def validate_corpus(events: list[dict]) -> list[str]:
     ids = [e.get("event_id") for e in events]
     expected_ids = [f"corpus-{i:03d}" for i in range(1, len(events) + 1)]
     if ids != expected_ids:
-        errors.append(f"event_id sequence doesn't match position order: got {ids[:5]}..., want {expected_ids[:5]}...")
+        errors.append(
+            f"event_id sequence doesn't match position order: got {ids[:5]}..., want {expected_ids[:5]}..."
+        )
 
     timestamps = [e.get("timestamp", "") for e in events]
     if timestamps != sorted(timestamps):
@@ -211,7 +236,9 @@ def validate_corpus(events: list[dict]) -> list[str]:
     if missing_phases:
         errors.append(f"missing required phase(s): {sorted(missing_phases)}")
     if not any(e.get("is_benign") for e in events):
-        errors.append("no benign near-neighbor events found (#154 requires at least one, to measure false positives)")
+        errors.append(
+            "no benign near-neighbor events found (#154 requires at least one, to measure false positives)"
+        )
 
     # Every non-benign event_id referenced by name inside another event's
     # own notes field must actually exist -- catches a stale cross-reference
@@ -222,7 +249,9 @@ def validate_corpus(events: list[dict]) -> list[str]:
     for e in events:
         for ref in ref_re.findall(e.get("notes", "")):
             if ref not in all_ids:
-                errors.append(f"{e.get('event_id')}: notes references {ref!r}, which doesn't exist in this corpus")
+                errors.append(
+                    f"{e.get('event_id')}: notes references {ref!r}, which doesn't exist in this corpus"
+                )
 
     return errors
 
@@ -241,12 +270,17 @@ def main() -> int:
 
     errors = validate_corpus(events)
     if errors:
-        print(f"FAIL: {len(errors)} problem(s) in corpus.jsonl ({len(events)} events read)", file=sys.stderr)
+        print(
+            f"FAIL: {len(errors)} problem(s) in corpus.jsonl ({len(events)} events read)",
+            file=sys.stderr,
+        )
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
-    print(f"OK: {len(events)} events, all required phases present, addresses TEST-NET/document-IPv6-safe")
+    print(
+        f"OK: {len(events)} events, all required phases present, addresses TEST-NET/document-IPv6-safe"
+    )
     return 0
 
 

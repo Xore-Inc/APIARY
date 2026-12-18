@@ -27,18 +27,16 @@ import sys
 TARGET = pathlib.Path("/srv/canarytokens/channel_output_webhook.py")
 MARKER = "# apiary-patch: RFC1918 webhook targets allowed (self-issued only)"
 
-OLD = (
-    "WEBHOOK_ADDR_VALIDATOR = advocate.AddrValidator(port_whitelist=set(range(0, 65535)))"
-)
+OLD = "WEBHOOK_ADDR_VALIDATOR = advocate.AddrValidator(port_whitelist=set(range(0, 65535)))"
 NEW = (
     f"{MARKER}\n"
     "import ipaddress as _ipaddress  # noqa: E402\n"
     "WEBHOOK_ADDR_VALIDATOR = advocate.AddrValidator(\n"
     "    port_whitelist=set(range(0, 65535)),\n"
     "    ip_whitelist={\n"
-    "        _ipaddress.ip_network(\"10.0.0.0/8\"),\n"
-    "        _ipaddress.ip_network(\"172.16.0.0/12\"),\n"
-    "        _ipaddress.ip_network(\"192.168.0.0/16\"),\n"
+    '        _ipaddress.ip_network("10.0.0.0/8"),\n'
+    '        _ipaddress.ip_network("172.16.0.0/12"),\n'
+    '        _ipaddress.ip_network("192.168.0.0/16"),\n'
     "    },\n"
     ")"
 )

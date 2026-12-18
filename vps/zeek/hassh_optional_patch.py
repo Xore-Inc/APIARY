@@ -42,6 +42,7 @@ Same shape as this repo's other build-time patches (hellpot/router_patch.py,
 mailoney/json_log_patch.py): exact-match replacement, a marker for
 idempotency, applied at image build.
 """
+
 import re
 import sys
 from pathlib import Path
@@ -73,9 +74,7 @@ def main():
     # Count only live declarations; two of the pairs upstream sit on
     # commented-out lines and are patched harmlessly along with the rest.
     live = sum(
-        1
-        for line in text.splitlines()
-        if PAIR.search(line) and not line.lstrip().startswith("#")
+        1 for line in text.splitlines() if PAIR.search(line) and not line.lstrip().startswith("#")
     )
     if live != EXPECTED_LIVE_PAIRS:
         raise SystemExit(

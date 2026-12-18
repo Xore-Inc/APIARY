@@ -1,0 +1,10 @@
+# The dionaea patch scripts run inside the upstream dionaea image at build
+# time, and the code they splice in runs in that image's interpreter:
+# CPython 3.6.9 (checked 2026-12-07 in ghcr.io/xore-inc/base-dionaea:0.11.0).
+# ruff cannot target 3.6, so target its floor and leave out pyupgrade, whose
+# rewrites assume the newer runtime the root config describes (#4460).
+extend = "../../../../pyproject.toml"
+target-version = "py37"
+
+[lint]
+extend-ignore = ["UP"]

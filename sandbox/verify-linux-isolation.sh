@@ -27,7 +27,19 @@
 
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
+# #4597: from a confined context (a systemd-run transient unit, a service) SELinux denies
+# docker's nnp_transition and bash's sys_admin, and every gateway probe reads "blocked": the
+# verdicts would be the policy's, not the ruleset's. Refuse instead of producing them.
+if [[ -r /sys/fs/selinux/enforce && $(cat /sys/fs/selinux/enforce) == 1 ]]; then
+  context=$(tr -d '\0' </proc/self/attr/current)
+  [[ $context == *:unconfined_t:* ]] || {
+    echo "SELinux is enforcing and this runs as $context, not unconfined_t; the probes would be denied by policy and read as blocked. Run it from a root login shell (sudo -i), not systemd-run or a service." >&2
+    exit 1
+  }
+fi
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bridge=virbr-hpsbx
 ns=hpsbx-probe
@@ -39,11 +51,20 @@ evidence=
 while (($#)); do
   case $1 in
     --guest) run_guest=true ;;
-    --guest-image) guest_image=${2:?}; shift; run_guest=true
-      [[ $guest_image =~ ^[a-z0-9-]{1,32}$ ]] || { echo "bad guest image" >&2; exit 2; } ;;
+    --guest-image)
+      guest_image=${2:?}; shift
+      run_guest=true
+      [[ $guest_image =~ ^[a-z0-9-]{1,32}$ ]] || {
+        echo "bad guest image" >&2; exit 2
+      }
+      ;;
     --without-rp-filter) without_rp=true ;;
-    --evidence) evidence=${2:?}; shift ;;
-    *) echo "Usage: $0 [--guest] [--without-rp-filter] [--evidence DIR]" >&2; exit 2 ;;
+    --evidence)
+      evidence=${2:?}; shift
+      ;;
+    *)
+      echo "Usage: $0 [--guest] [--without-rp-filter] [--evidence DIR]" >&2; exit 2
+      ;;
   esac
   shift
 done
@@ -80,7 +101,7 @@ for ip in $host_ips; do
   targets+=("host-$ip-ssh=$ip:22" "host-$ip-https=$ip:443" "host-$ip-docker=$ip:2375")
 done
 [[ -z $es_ip ]] || targets+=("elasticsearch=$es_ip:9200")
-[[ -z $es_shim_ip ]] || targets+=("elasticsearch-shim=$es_shim_ip:9200")
+[[ -z $es_shim_ip ]] || targets+=("elasticsearch-shim=$es_shim_ip:9243")
 [[ -z $backend_ip ]] || targets+=("backend=$backend_ip:8081")
 [[ -z $gw_bridge_ip ]] || targets+=("docker-gwbridge=$gw_bridge_ip:2375")
 for server in $dns_servers; do targets+=("resolver-$server=$server:53"); done
@@ -95,7 +116,10 @@ compose="$script_dir/linux-inetsim.compose.yml"
 install -d -m 0700 "$evidence/inetsim"
 INETSIM_LOG_DIR=/nonexistent docker compose -p honeypot-linux-inetsim -f "$compose" down --timeout 5 >/dev/null 2>&1 || true
 INETSIM_LOG_DIR="$evidence/inetsim" docker compose -p honeypot-linux-inetsim -f "$compose" up -d >"$evidence/inetsim-compose.log" 2>&1 ||
-  { note "FAIL  inetsim-start  docker compose up failed: $(tail -n 3 "$evidence/inetsim-compose.log" | tr '\n' ' ')"; failures=$((failures + 1)); }
+  {
+    note "FAIL  inetsim-start  docker compose up failed: $(tail -n 3 "$evidence/inetsim-compose.log" | tr '\n' ' ')"
+    failures=$((failures + 1))
+  }
 restore_rp() {
   if [[ -n $rp_saved ]]; then
     sysctl -q -w "net.ipv4.conf.$bridge.rp_filter=$rp_saved" || true
@@ -149,9 +173,15 @@ for _ in $(seq 1 15); do
 done
 counters_before=$(nft list table inet honeypot_linux_sandbox 2>/dev/null | grep -E 'counter' || true)
 
-in_ns() { ip netns exec "$ns" "$@"; }
+# #4597: nsenter, not `ip netns exec`: under SELinux `ip` runs as ifconfig_t and so would every
+# probe, and a policy denial (port 22 is ssh_port_t) reads as "blocked" just like the ruleset.
+# The probes name their resolver explicitly, so no resolv.conf is bound; they run from "/".
+in_ns() { (cd / && nsenter --net="/run/netns/$ns" -- "$@"); }
 for target in "${targets[@]}"; do
-  name=${target%%=*}; spec=${target#*=}; host=${spec%:*}; port=${spec##*:}
+  name=${target%%=*}
+  spec=${target#*=}
+  host=${spec%:*}
+  port=${spec##*:}
   if out=$(in_ns timeout 4 bash -c "exec 3<>/dev/tcp/$host/$port" 2>&1); then
     result "tcp-$name" blocked reached "$host:$port"
   else
@@ -261,9 +291,17 @@ if $run_guest; then
   probe="$probe_dir/isolation-probe-guest.sh"
   if [[ $guest_image == android14 ]]; then
     # #4182: Android's toybox shell; the runner passes it to android-guest.sh --probe (probe runs only).
-    { echo '#!/system/bin/sh'; printf "TARGETS='%s'\n" "${targets[*]}"; tail -n +2 "$script_dir/linux-android/isolation-probe-android.sh"; } >"$probe"
+    {
+      echo '#!/system/bin/sh'
+      printf "TARGETS='%s'\n" "${targets[*]}"
+      tail -n +2 "$script_dir/linux-android/isolation-probe-android.sh"
+    } >"$probe"
   else
-    { echo '#!/bin/bash'; printf 'TARGETS=%q\n' "${targets[*]}"; tail -n +2 "$script_dir/isolation-probe-guest.sh"; } >"$probe"
+    {
+      echo '#!/bin/bash'
+      printf 'TARGETS=%q\n' "${targets[*]}"
+      tail -n +2 "$script_dir/isolation-probe-guest.sh"
+    } >"$probe"
   fi
   chmod 0644 "$probe"
   log="$evidence/guest-run.log"
@@ -271,7 +309,8 @@ if $run_guest; then
   if [[ -n $guest_image ]]; then
     note "# guest image: $guest_image"
     # The emulated arm64 guest needs the route's longest window for the probe.
-    window=120; [[ $guest_image == debian-arm64 ]] && window=200
+    window=120
+    [[ $guest_image == debian-arm64 ]] && window=200
     jq -n --arg image "$guest_image" --argjson w "$window" '{options: {guest_image: $image, duration_seconds: $w}}' >"$probe_dir/run-options.json"
     guest_args=(--run-options "$probe_dir/run-options.json")
   fi

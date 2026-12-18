@@ -2,7 +2,7 @@
 set -eu
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
-cat > "$dir/iptables" <<'EOF'
+cat >"$dir/iptables" <<'EOF'
 #!/bin/sh
 [ "$2" = -n ] && [ "$3" = -L ] && exit 1
 printf '%s\n' "$*" >> "$FAKE_LOG"
@@ -11,10 +11,10 @@ chmod +x "$dir/iptables"
 export PATH="$dir:$PATH" FAKE_LOG="$dir/iptables.log"
 script=$(dirname "$0")/home-wg-forward.sh
 
-printf 'tcp 70000\n' > "$dir/invalid"
+printf 'tcp 70000\n' >"$dir/invalid"
 if "$script" apply "$dir/invalid" 2>/dev/null; then
-    echo 'invalid port unexpectedly accepted' >&2
-    exit 1
+  echo 'invalid port unexpectedly accepted' >&2
+  exit 1
 fi
 [ ! -e "$FAKE_LOG" ]
 

@@ -34,6 +34,7 @@ rationale of each technique, summarized here):
   (this file's own docstring, the Dockerfile's rationale comments) -- only
   text that would actually resolve a build-time path.
 """
+
 import ast
 import pathlib
 import re
@@ -80,7 +81,9 @@ def _tracked_files():
     try:
         out = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "ls-files", "-z"],
-            capture_output=True, check=True, text=True,
+            capture_output=True,
+            check=True,
+            text=True,
         ).stdout
     except (OSError, subprocess.CalledProcessError) as exc:  # pragma: no cover
         pytest.skip(f"git ls-files unavailable: {exc}")
@@ -135,8 +138,11 @@ def _docstring_nodes(tree):
         if not body:
             continue
         first = body[0]
-        if (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
-                and isinstance(first.value.value, str)):
+        if (
+            isinstance(first, ast.Expr)
+            and isinstance(first.value, ast.Constant)
+            and isinstance(first.value.value, str)
+        ):
             found.add(id(first.value))
     return found
 
@@ -148,9 +154,9 @@ def _code_string_literals(source):
         return None
     skip = _docstring_nodes(tree)
     return [
-        node.value for node in ast.walk(tree)
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-        and id(node) not in skip
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip
     ]
 
 
@@ -211,13 +217,12 @@ def _script_path(script):
 
 # --- the base image ---------------------------------------------------
 
+
 def test_no_stage_builds_from_dtagdevsec_conpot():
     instructions = _dockerfile_instructions()
     for ref in _from_refs(instructions):
         repo, _tag, _digest = _parse_image_ref(ref)
-        assert repo != BANNED_REPOSITORY, (
-            f"a stage still builds from {BANNED_REPOSITORY}: {ref}"
-        )
+        assert repo != BANNED_REPOSITORY, f"a stage still builds from {BANNED_REPOSITORY}: {ref}"
 
 
 def test_every_stage_pins_the_expected_python_base_by_digest():
@@ -228,15 +233,13 @@ def test_every_stage_pins_the_expected_python_base_by_digest():
         repo, tag, digest = _parse_image_ref(ref)
         assert repo == PYTHON_REPOSITORY, f"unexpected base repository: {ref}"
         assert tag == PYTHON_TAG, f"unexpected base tag: {ref}"
-        assert digest == PYTHON_DIGEST, (
-            f"base digest drifted (expected {PYTHON_DIGEST}): {ref}"
-        )
+        assert digest == PYTHON_DIGEST, f"base digest drifted (expected {PYTHON_DIGEST}): {ref}"
 
 
 def test_conpot_is_built_from_the_real_upstream_at_a_pinned_commit():
     text = _read(CONPOT_DOCKERFILE)
     assert CONPOT_REPO_URL in text, "Dockerfile no longer clones mushorg/conpot"
-    m = re.search(r'CONPOT_REF=([0-9a-fA-F]+)', text)
+    m = re.search(r"CONPOT_REF=([0-9a-fA-F]+)", text)
     assert m, "no CONPOT_REF build arg found"
     ref = m.group(1)
     assert CONPOT_REF_RE.match(ref), (
@@ -246,6 +249,7 @@ def test_conpot_is_built_from_the_real_upstream_at_a_pinned_commit():
 
 
 # --- the patch scripts --------------------------------------------------
+
 
 @pytest.mark.parametrize("script", PATCH_SCRIPTS)
 def test_patch_script_exists(script):
@@ -299,6 +303,7 @@ def test_dockerfile_copies_and_runs_every_listed_patch_script():
 
 
 # --- repo-wide sweep -----------------------------------------------------
+
 
 def test_no_effective_old_python_3_12_conpot_path_remains_anywhere():
     hits = _sweep_old_conpot_roots()

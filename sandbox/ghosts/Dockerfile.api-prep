@@ -76,7 +76,7 @@
 # The vendored tree itself is never modified.
 
 # multi-stage target: dev
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff AS dev
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS dev
 
 COPY vendor/ghosts-src/Ghosts.Api/. /app/Ghosts.Api
 COPY vendor/ghosts-src/Ghosts.Domain/. /app/Ghosts.Domain
@@ -98,13 +98,29 @@ RUN test "$(grep -c 'app\.UseSwagger' /app/Ghosts.Api/Program.cs)" = 2 \
  && ! grep -q 'app\.UseSwagger' /app/Ghosts.Api/Program.cs
 
 WORKDIR /app/Ghosts.Api
+# #4573: package overrides for the vulnerable versions the vendored csproj
+# pins, applied to the build copy (the vendored tree stays untouched, like the
+# strips above). AutoMapper 16.1.1, Microsoft.AspNetCore.Mvc.NewtonsoftJson
+# 10.0.0 and the transitive Microsoft.OpenApi 2.3.0 (via Swashbuckle) carry
+# high findings; Microsoft.Playwright 1.59.0 bundles Node 24.14.1 (2 critical)
+# in .playwright/, and 1.66.0 bundles Node 26.15.0. Each stays on the major
+# upstream builds against. Re-decide this list on the next upstream bump.
+RUN dotnet add package AutoMapper --version 16.3.0 --no-restore \
+ && dotnet add package Microsoft.AspNetCore.Mvc.NewtonsoftJson --version 10.0.16 --no-restore \
+ && dotnet add package Microsoft.OpenApi --version 2.13.1 --no-restore \
+ && dotnet add package Microsoft.Playwright --version 1.66.0 --no-restore
 RUN dotnet publish -c Release -o /app/dist
 COPY vendor/ghosts-src/Ghosts.Api/config /app/dist/config
 
 CMD ["dotnet", "run"]
 
 # multi-stage target: prod
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-resolute@sha256:77de3c370aa226044ddc1ba35ae0980dc65b98767b47a03e940e50f6ee9cec28 AS prod
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-azurelinux3.0@sha256:1d1cc18e4952d44d45a89efb21b4f70bc8a1a9b64eccea575dcf5c1b2c99b2ea AS prod
+# #4573: Azure Linux 3.0 rather than Ubuntu resolute. Every Debian/Ubuntu
+# aspnet 10.0.16 digest still carries the glibc CVE-2026-136270 that the base
+# image gate (#3964) counts; this one scans clean. `tdnf upgrade` takes the
+# updates published after the pinned digest.
+RUN tdnf -y upgrade && tdnf clean all
 ARG commit
 ENV COMMIT=$commit
 COPY --from=dev /app/dist /app

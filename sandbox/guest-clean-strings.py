@@ -15,6 +15,7 @@ middle, where it is real content, e.g. a quoted argument or a Windows path
 
 Reads lines on stdin, writes the cleaned, non-empty ones to stdout.
 """
+
 import os
 import sys
 

@@ -76,10 +76,6 @@ analysis/yara/ # both mentions name arcane/home/honeypot-payload-analysis/analys
 # linter see 'tests' as a valid first segment and proceed to check the
 # full path). Listed per-token so each citation stays individually
 # accountable rather than blanket-allowed.
-tests/test_worker.py # root-relative test path in docs/ES-CONSUME-PATTERNS; actual file lives at arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_worker.py
-tests/test_worker.py::TestInterruptedCycleUpsert # era class reference; same source as above
-tests/test_importer.py # root-relative test path; actual at arcane/home/honeypot-dashboard/analysis/es-results-importer/tests/test_importer.py
-tests/test_importer.py::ScanSourceSameMtimeRaceTest # era class reference; same source as above
 tests/test_es_consume.py # root-relative test path; the consuming doc predates the per-component split
 tests/test_claims.py # root-relative test path in docs/benchmarks/claim-pools; actual at analysis/ghidra/benchmarks/tests/test_claims.py
 tests/test_claims.py::ReviewQueueFreshnessTest # era class reference; same source as above
@@ -133,3 +129,5 @@ analysis/github/collect-results.py # removed in #4141 (collect-artifacts.py repl
 # --- vendored GHOSTS example compose, trimmed from the vendored copy in #3923;
 #     docs/ARCANE-GIT-SYNC.md's restart-policy audit table cites it as it was ---
 sandbox/ghosts/vendor/ghosts-src/Ghosts.Api/docker-compose.yml:85 # era record in the restart-policy audit; file trimmed in #3923
+arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/criticality_rules.py:82-83 # research note of 2026-12 citing the Python module removed in #4006; its Rust port is backend-service/src/criticality_rules.rs
+arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/criticality_rules.py:34-38 # same note, same reason

@@ -22,7 +22,9 @@ docker rm -f "$NAME" >/dev/null 2>&1 || true
 # deployment address scripts/check-public-leaks.py bans from this repo.
 # Override with RESOLVERS="ip ip" on a host whose resolv.conf is a local stub.
 RESOLVERS=${RESOLVERS:-$(awk '/^nameserver /{print $2}' /etc/resolv.conf | grep -v '^127\.' || true)}
-[ -n "${RESOLVERS//[[:space:]]/}" ] || { echo "ABORT: no non-loopback nameserver in /etc/resolv.conf -- set RESOLVERS=\"ip ip\""; exit 1; }
+[ -n "${RESOLVERS//[[:space:]]/}" ] || {
+  echo "ABORT: no non-loopback nameserver in /etc/resolv.conf -- set RESOLVERS=\"ip ip\""; exit 1
+}
 DNS_FLAGS=()
 for ns in $RESOLVERS; do DNS_FLAGS+=(--dns "$ns"); done
 echo "container DNS: $RESOLVERS"

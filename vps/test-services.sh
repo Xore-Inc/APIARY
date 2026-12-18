@@ -19,8 +19,14 @@ YELLOW='\033[0;33m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
-pass() { echo -e "  ${GREEN}[PASS]${NC} $1"; ((PASS++)); }
-fail() { echo -e "  ${RED}[FAIL]${NC} $1"; ((FAIL++)); }
+pass() {
+  echo -e "  ${GREEN}[PASS]${NC} $1"
+  ((PASS++))
+}
+fail() {
+  echo -e "  ${RED}[FAIL]${NC} $1"
+  ((FAIL++))
+}
 info() { echo -e "${CYAN}$1${NC}"; }
 skip() { echo -e "  ${YELLOW}[SKIP]${NC} $1"; }
 
@@ -94,9 +100,10 @@ decoy_es_check() {
     fail "$label — TCP:$port answers HTTP but not with the decoy banner (got: $(echo "$body" | head -c 80))"
   elif tcp_open "$HOST" "$port" 3; then
     case "$HOST" in
-      127.*|localhost|::1)
+      127.* | localhost | ::1)
         # portbridge drops loopback sources, so a local run gets an empty reply.
-        skip "$label — TCP:$port open, no HTTP answer from a loopback source (run with the public address from another host)" ;;
+        skip "$label — TCP:$port open, no HTTP answer from a loopback source (run with the public address from another host)"
+        ;;
       *) fail "$label — TCP:$port open but sent no HTTP answer" ;;
     esac
   else
@@ -125,64 +132,64 @@ echo
 
 # ── Traefik / reverse proxy ───────────────────────────────────────────────────
 info "[Traefik]"
-curl_check "HTTP→HTTPS redirect"  "http://$HOST/"          -L --max-redirs 1
-curl_check "HTTPS (self-signed)"  "https://$HOST/"         --insecure
+curl_check "HTTP→HTTPS redirect" "http://$HOST/" -L --max-redirs 1
+curl_check "HTTPS (self-signed)" "https://$HOST/" --insecure
 
 # ── socat proxied web services (HTTP) ─────────────────────────────────────────
 info "[Socat — web services]"
-curl_check "Static site"          "http://$HOST:8080/"
-curl_check "Flask API"            "http://$HOST:5000/"
-curl_check "Flask+Redis API"      "http://$HOST:5001/"
-curl_check "Node.js Express API"  "http://$HOST:3000/"
-curl_check "Uptime Kuma"          "http://$HOST:3001/"
-curl_check "FileBrowser"          "http://$HOST:8070/"
-curl_check "SvelteKit blog"       "http://$HOST:4174/"
-curl_check "C# ASP.NET API"       "http://$HOST:5002/"
-curl_check "Go key/value API"     "http://$HOST:5003/"
-curl_check "Rust Axum API"        "http://$HOST:5004/"
-curl_check "Upstream (HA/LAN)"   "http://$HOST:8123/"
+curl_check "Static site" "http://$HOST:8080/"
+curl_check "Flask API" "http://$HOST:5000/"
+curl_check "Flask+Redis API" "http://$HOST:5001/"
+curl_check "Node.js Express API" "http://$HOST:3000/"
+curl_check "Uptime Kuma" "http://$HOST:3001/"
+curl_check "FileBrowser" "http://$HOST:8070/"
+curl_check "SvelteKit blog" "http://$HOST:4174/"
+curl_check "C# ASP.NET API" "http://$HOST:5002/"
+curl_check "Go key/value API" "http://$HOST:5003/"
+curl_check "Rust Axum API" "http://$HOST:5004/"
+curl_check "Upstream (HA/LAN)" "http://$HOST:8123/"
 
 # ── Game ports (retired #4219: no listener, expect closed) ─────────────────
 info "[Game ports — retired]"
 tcp_closed "Minecraft 25565/tcp (retired)" 25565
-skip      "Source UDP 27015 (retired; closure checked with ss on the host)"
+skip "Source UDP 27015 (retired; closure checked with ss on the host)"
 
 # ── Honeypot — portbridge TCP services ───────────────────────────────────────
 info "[Honeypot — TCP]"
-banner_check "SSH honeypot"       22   "SSH"
-tcp_check    "Telnet honeypot"    23
-banner_check "SMTP honeypot"      25   "220"
-tcp_check    "FTP honeypot"       21
-tcp_check    "SMB honeypot"       445
-tcp_check    "MSSQL honeypot"     1433
-tcp_check    "MySQL honeypot"     3306
-tcp_check    "PostgreSQL honeypot" 5432
-tcp_check    "MongoDB honeypot"   27017
-tcp_check    "Redis honeypot"     6379
+banner_check "SSH honeypot" 22 "SSH"
+tcp_check "Telnet honeypot" 23
+banner_check "SMTP honeypot" 25 "220"
+tcp_check "FTP honeypot" 21
+tcp_check "SMB honeypot" 445
+tcp_check "MSSQL honeypot" 1433
+tcp_check "MySQL honeypot" 3306
+tcp_check "PostgreSQL honeypot" 5432
+tcp_check "MongoDB honeypot" 27017
+tcp_check "Redis honeypot" 6379
 decoy_es_check "Elasticsearch decoy (multipot)" 9200
-tcp_check    "Docker API honeypot" 2375
-curl_check   "HTTP honeypot"      "http://$HOST:8081/"
-tcp_check    "VNC honeypot"       5900
-tcp_check    "PPTP honeypot"      1723
-tcp_check    "SIP/VoIP TCP"       5060
-tcp_check    "S7/ICS (Siemens)"   102
-tcp_check    "Modbus/ICS"         502
-tcp_check    "EtherNet/IP"        44818
+tcp_check "Docker API honeypot" 2375
+curl_check "HTTP honeypot" "http://$HOST:8081/"
+tcp_check "VNC honeypot" 5900
+tcp_check "PPTP honeypot" 1723
+tcp_check "SIP/VoIP TCP" 5060
+tcp_check "S7/ICS (Siemens)" 102
+tcp_check "Modbus/ICS" 502
+tcp_check "EtherNet/IP" 44818
 
 # ── Honeypot — portbridge UDP services ───────────────────────────────────────
 info "[Honeypot — UDP]"
-udp_check  "SNMP honeypot"        161
-udp_check  "BACnet honeypot"      47808
-udp_check  "IPMI honeypot"        623
-udp_check  "SIP/VoIP UDP"         5060
+udp_check "SNMP honeypot" 161
+udp_check "BACnet honeypot" 47808
+udp_check "IPMI honeypot" 623
+udp_check "SIP/VoIP UDP" 5060
 
 # ── Honeypot socat proxied services ───────────────────────────────────────────
 info "[Honeypot — socat proxied]"
-curl_check "Snare HTTP honeypot"  "http://$HOST:8082/"
-curl_check "Honeypot dashboard"   "http://$HOST:8090/"
-curl_check "Kibana"               "http://$HOST:5601/"
-curl_check "Tanner"               "http://$HOST:8091/"
-curl_check "EveBox"               "http://$HOST:5636/"
+curl_check "Snare HTTP honeypot" "http://$HOST:8082/"
+curl_check "Honeypot dashboard" "http://$HOST:8090/"
+curl_check "Kibana" "http://$HOST:5601/"
+curl_check "Tanner" "http://$HOST:8091/"
+curl_check "EveBox" "http://$HOST:5636/"
 
 # ── Suricata (no port — just check the container is running) ──────────────────
 info "[Suricata (local only)]"

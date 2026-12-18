@@ -18,6 +18,8 @@
 #     version 3 guest orchestrator (live workspace, automation profiles);
 #   * #4338 addendum 2: the web-page analysis (webpage.py, webpage_mitm.py,
 #     webtech.py); its fingerprints come from install-webtech.sh;
+#   * #4568: the Linux route's recorded replay (live/linux_replay.py), the
+#     recorder and worker.sh;
 #   * #4369: sandbox/ids (Suricata over each run's capture) and, when none is
 #     active yet, its first ruleset release (the daily update is
 #     scripts/apiary-feeds-run.sh).
@@ -67,6 +69,11 @@ pairs=(
   "$here/live/live_common.py:$libexec/live/live_common.py"
   # #4370: the CAPE task's live behaviour feed, its live session and control.
   "$here/live/cape_monitor.py:$libexec/live/cape_monitor.py"
+  # #4568: the Linux route's recorded replay (worker.sh calls it after the export),
+  # the recorder (Android frames over adb) and the worker itself.
+  "$here/live/linux_replay.py:$libexec/live/linux_replay.py"
+  "$here/live/recorder.py:$libexec/live/recorder.py"
+  "$here/worker.sh:$libexec/worker.sh"
   "$here/live/live_session.py:$libexec/live/live_session.py"
   "$here/live/live_control.py:$libexec/live/live_control.py"
   # #4182: the Linux desktop guest (documents, URL runs, the persona's hardware).
@@ -90,26 +97,49 @@ units=(honeypot-sandbox-purge.service windows/honeypot-windows-golden-image-stat
 cape_pairs=(
   "$here/cape/capev2-overrides/analyzer/windows/modules/auxiliary/apiary_hostkeys.py:/opt/CAPEv2/analyzer/windows/modules/auxiliary/apiary_hostkeys.py"
   "$here/cape/capev2-overrides/conf/auxiliary.conf.d/60-apiary-hostkeys.conf:/opt/CAPEv2/conf/auxiliary.conf.d/60-apiary-hostkeys.conf"
+  # #4182: the dialog and click watcher (real mouse input) and its conf.
+  "$here/cape/capev2-overrides/analyzer/windows/modules/auxiliary/apiary_clicker.py:/opt/CAPEv2/analyzer/windows/modules/auxiliary/apiary_clicker.py"
+  "$here/cape/capev2-overrides/conf/auxiliary.conf.d/61-apiary-clicker.conf:/opt/CAPEv2/conf/auxiliary.conf.d/61-apiary-clicker.conf"
 )
 
 check() {
   local rc=0 pair src dst
   for pair in "${pairs[@]}"; do
-    src=${pair%%:*}; dst=${pair#*:}
-    if cmp -s "$src" "$dst"; then echo "$dst current"; else echo "$dst differs or missing"; rc=1; fi
+    src=${pair%%:*}
+    dst=${pair#*:}
+    if cmp -s "$src" "$dst"; then echo "$dst current"; else
+      echo "$dst differs or missing"
+      rc=1
+    fi
   done
   for unit in "${units[@]}"; do
-    cmp -s "$here/$unit" "/etc/systemd/system/$(basename "$unit")" && echo "$unit current" || { echo "$unit differs"; rc=1; }
+    cmp -s "$here/$unit" "/etc/systemd/system/$(basename "$unit")" && echo "$unit current" || {
+      echo "$unit differs"
+      rc=1
+    }
   done
   for d in samples tools run-downloads; do
-    [[ -d /var/lib/apiary-uploads/$d ]] && stat -c "%n %U %a %C" "/var/lib/apiary-uploads/$d" || { echo "/var/lib/apiary-uploads/$d missing"; rc=1; }
+    [[ -d /var/lib/apiary-uploads/$d ]] && stat -c "%n %U %a %C" "/var/lib/apiary-uploads/$d" || {
+      echo "/var/lib/apiary-uploads/$d missing"
+      rc=1
+    }
   done
-  [[ -d /var/lib/apiary-image-inventory ]] && echo "/var/lib/apiary-image-inventory present" || { echo "inventory dir missing"; rc=1; }
+  [[ -d /var/lib/apiary-image-inventory ]] && echo "/var/lib/apiary-image-inventory present" || {
+    echo "inventory dir missing"
+    rc=1
+  }
   if [[ -d /opt/CAPEv2/conf ]]; then
-    cmp -s "$here/cape/capev2-overrides/conf/api.conf.d/50-apiary.conf" /opt/CAPEv2/conf/api.conf.d/50-apiary.conf && echo "CAPE taskdelete override current" || { echo "CAPE taskdelete override differs"; rc=1; }
+    cmp -s "$here/cape/capev2-overrides/conf/api.conf.d/50-apiary.conf" /opt/CAPEv2/conf/api.conf.d/50-apiary.conf && echo "CAPE taskdelete override current" || {
+      echo "CAPE taskdelete override differs"
+      rc=1
+    }
     for pair in "${cape_pairs[@]}"; do
-      src=${pair%%:*}; dst=${pair#*:}
-      cmp -s "$src" "$dst" && echo "$dst current" || { echo "$dst differs or missing"; rc=1; }
+      src=${pair%%:*}
+      dst=${pair#*:}
+      cmp -s "$src" "$dst" && echo "$dst current" || {
+        echo "$dst differs or missing"
+        rc=1
+      }
     done
   fi
   return $rc
@@ -119,7 +149,9 @@ if [[ ${1:-} == --check ]]; then
   check
   exit $?
 fi
-[[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || {
+  echo "run as root" >&2; exit 1
+}
 
 install -d -m 0755 -o root -g root /var/lib/apiary-uploads
 install -d -m 0750 -o 65534 -g 65534 /var/lib/apiary-uploads/samples /var/lib/apiary-uploads/tools
@@ -127,8 +159,8 @@ install -d -m 0755 -o root -g root /var/lib/apiary-uploads/run-downloads
 # The payload inventory (uid 65534) reads the downloads the runner (root) writes.
 setfacl -m u:65534:rx,d:u:65534:r /var/lib/apiary-uploads/run-downloads 2>/dev/null || true
 if command -v semanage >/dev/null 2>&1; then
-  semanage fcontext -a -t container_file_t '/var/lib/apiary-uploads(/.*)?' 2>/dev/null \
-    || semanage fcontext -m -t container_file_t '/var/lib/apiary-uploads(/.*)?' 2>/dev/null || true
+  semanage fcontext -a -t container_file_t '/var/lib/apiary-uploads(/.*)?' 2>/dev/null ||
+    semanage fcontext -m -t container_file_t '/var/lib/apiary-uploads(/.*)?' 2>/dev/null || true
   restorecon -R /var/lib/apiary-uploads 2>/dev/null || true
 elif command -v chcon >/dev/null 2>&1; then
   chcon -R -t container_file_t /var/lib/apiary-uploads 2>/dev/null || true
@@ -136,7 +168,8 @@ fi
 install -d -m 0700 -o root -g root /var/lib/apiary-image-inventory
 
 for pair in "${pairs[@]}"; do
-  src=${pair%%:*}; dst=${pair#*:}
+  src=${pair%%:*}
+  dst=${pair#*:}
   install -d -m 0755 "$(dirname "$dst")"
   if [[ -f $dst ]] && ! cmp -s "$src" "$dst"; then
     cp -a "$dst" "$dst.bak-runtargets-$stamp"
@@ -164,7 +197,8 @@ fi
 if [[ -d /opt/CAPEv2/analyzer/windows/modules/auxiliary ]]; then
   conf_changed=0
   for pair in "${cape_pairs[@]}"; do
-    src=${pair%%:*}; dst=${pair#*:}
+    src=${pair%%:*}
+    dst=${pair#*:}
     cmp -s "$src" "$dst" && continue
     [[ -f $dst ]] && cp -a "$dst" "$dst.bak-runtargets-$stamp"
     install -m 0644 -o cape -g cape "$src" "$dst"

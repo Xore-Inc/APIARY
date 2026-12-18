@@ -43,9 +43,9 @@ def _fake_compose_run(project_configs):
         name = Path(cwd).name
         services, containers = project_configs[name]
         if "config" in args:
-            return _Result(0, json.dumps({
-                "services": {svc: {"restart": r} for svc, r in services.items()}
-            }))
+            return _Result(
+                0, json.dumps({"services": {svc: {"restart": r} for svc, r in services.items()}})
+            )
         if "ps" in args:
             return _Result(0, "\n".join(json.dumps(c) for c in containers))
         raise AssertionError(args)
@@ -190,7 +190,9 @@ class GhidraDedupTest(unittest.TestCase):
         (d / "docker-compose.ghidra.yml").write_text("services: {}\n")
         (d / "compose.yml").symlink_to("docker-compose.ghidra.yml")
 
-        entries = [{"syncName": "ghidra", "dockerComposePath": "sandbox/ghidra/docker-compose.ghidra.yml"}]
+        entries = [
+            {"syncName": "ghidra", "dockerComposePath": "sandbox/ghidra/docker-compose.ghidra.yml"}
+        ]
         configs = {"ghidra": ({"ghidra": "unless-stopped"}, [])}
         with mock.patch.object(cdw.subprocess, "run", side_effect=_fake_compose_run(configs)):
             findings, unresolved = cdw.sweep(self.stacks_root, entries=entries, retired=set())
@@ -227,7 +229,12 @@ class ManifestCoverageTest(unittest.TestCase):
         locked.chmod(0)
         self.addCleanup(locked.chmod, 0o700)
 
-        entries = [{"syncName": "honeypot-elk", "dockerComposePath": "arcane/home/honeypot-elk/compose.yml"}]
+        entries = [
+            {
+                "syncName": "honeypot-elk",
+                "dockerComposePath": "arcane/home/honeypot-elk/compose.yml",
+            }
+        ]
 
         def fake_run(args, cwd=None, capture_output=True, text=True):
             if cwd == locked:
@@ -240,11 +247,16 @@ class ManifestCoverageTest(unittest.TestCase):
                 if "ps" in args:
                     return _Result(0, "")
             if args[:2] == ["sudo", "-n"]:
-                return _Result(0, json.dumps({
-                    "services": {"elasticsearch": "unless-stopped"},
-                    "containers": [],
-                    "limits": {},
-                }))
+                return _Result(
+                    0,
+                    json.dumps(
+                        {
+                            "services": {"elasticsearch": "unless-stopped"},
+                            "containers": [],
+                            "limits": {},
+                        }
+                    ),
+                )
             raise AssertionError(args)
 
         with mock.patch.object(cdw.subprocess, "run", side_effect=fake_run):
@@ -262,7 +274,12 @@ class ManifestCoverageTest(unittest.TestCase):
         d.mkdir()
         (d / "compose.yml").write_text("services: {}\n")
 
-        entries = [{"syncName": "honeypot-galah", "dockerComposePath": "arcane/home/honeypot-galah/compose.yml"}]
+        entries = [
+            {
+                "syncName": "honeypot-galah",
+                "dockerComposePath": "arcane/home/honeypot-galah/compose.yml",
+            }
+        ]
         configs = {"honeypot-galah": ({"galah": "unless-stopped"}, [])}
         with mock.patch.object(cdw.subprocess, "run", side_effect=_fake_compose_run(configs)):
             findings, unresolved = cdw.sweep(self.stacks_root, entries=entries, retired=set())
@@ -293,15 +310,25 @@ class ResourceLimitTest(unittest.TestCase):
         def run(args, cwd=None, capture_output=True, text=True):
             if args[0] == "docker" and args[1] == "compose":
                 if "config" in args:
-                    return _Result(0, json.dumps({
-                        "services": {
-                            "svc": {
-                                "deploy": {"resources": {"limits": {
-                                    "cpus": repo_cpus, "memory": repo_memory,
-                                }}}
+                    return _Result(
+                        0,
+                        json.dumps(
+                            {
+                                "services": {
+                                    "svc": {
+                                        "deploy": {
+                                            "resources": {
+                                                "limits": {
+                                                    "cpus": repo_cpus,
+                                                    "memory": repo_memory,
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        }
-                    }))
+                        ),
+                    )
                 if "ps" in args:
                     return _Result(0, "\n".join(json.dumps(c) for c in containers))
             if args[0] == "docker" and args[1] == "inspect":
@@ -314,7 +341,11 @@ class ResourceLimitTest(unittest.TestCase):
         self._mkproject("technitium", cpus=3, memory="2147483648")
         containers = [{"Service": "svc", "State": "running", "Name": "technitium-dns"}]
         inspect_map = {"technitium-dns": "3000000000 2147483648"}
-        with mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_run(3, "2147483648", containers, inspect_map)):
+        with mock.patch.object(
+            cdw.subprocess,
+            "run",
+            side_effect=self._fake_run(3, "2147483648", containers, inspect_map),
+        ):
             findings = cdw.resource_limit_findings(self.stacks_root)
         self.assertEqual(findings, [])
 
@@ -322,7 +353,11 @@ class ResourceLimitTest(unittest.TestCase):
         self._mkproject("technitium", cpus=3, memory="2147483648")
         containers = [{"Service": "svc", "State": "running", "Name": "technitium-dns"}]
         inspect_map = {"technitium-dns": "3000000000 1073741824"}
-        with mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_run(3, "2147483648", containers, inspect_map)):
+        with mock.patch.object(
+            cdw.subprocess,
+            "run",
+            side_effect=self._fake_run(3, "2147483648", containers, inspect_map),
+        ):
             findings = cdw.resource_limit_findings(self.stacks_root)
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0]["field"], "memory")
@@ -333,7 +368,11 @@ class ResourceLimitTest(unittest.TestCase):
         self._mkproject("technitium", cpus=3, memory="2147483648")
         containers = [{"Service": "svc", "State": "running", "Name": "technitium-dns"}]
         inspect_map = {"technitium-dns": "1500000000 2147483648"}
-        with mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_run(3, "2147483648", containers, inspect_map)):
+        with mock.patch.object(
+            cdw.subprocess,
+            "run",
+            side_effect=self._fake_run(3, "2147483648", containers, inspect_map),
+        ):
             findings = cdw.resource_limit_findings(self.stacks_root)
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0]["field"], "cpus")
@@ -342,14 +381,20 @@ class ResourceLimitTest(unittest.TestCase):
         self._mkproject("technitium", cpus=3, memory="2147483648")
         containers = [{"Service": "svc", "State": "exited", "Name": "technitium-dns"}]
         inspect_map = {"technitium-dns": "1500000000 1073741824"}
-        with mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_run(3, "2147483648", containers, inspect_map)):
+        with mock.patch.object(
+            cdw.subprocess,
+            "run",
+            side_effect=self._fake_run(3, "2147483648", containers, inspect_map),
+        ):
             findings = cdw.resource_limit_findings(self.stacks_root)
         self.assertEqual(findings, [])
 
     def test_project_with_no_declared_limits_is_skipped(self) -> None:
         self._mkproject("plain", cpus=None, memory=None)
         containers = [{"Service": "svc", "State": "running", "Name": "plain"}]
-        with mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_run(None, None, containers, {})):
+        with mock.patch.object(
+            cdw.subprocess, "run", side_effect=self._fake_run(None, None, containers, {})
+        ):
             findings = cdw.resource_limit_findings(self.stacks_root)
         self.assertEqual(findings, [])
 
@@ -379,7 +424,9 @@ class ResourceLimitPrivilegedFallbackTest(unittest.TestCase):
         locked.chmod(0)
         self.addCleanup(locked.chmod, 0o700)
 
-        entries = [{"syncName": "technitium", "dockerComposePath": "sandbox/technitium/compose.yml"}]
+        entries = [
+            {"syncName": "technitium", "dockerComposePath": "sandbox/technitium/compose.yml"}
+        ]
 
         def fake_run(args, cwd=None, capture_output=True, text=True):
             if cwd == locked:
@@ -390,11 +437,22 @@ class ResourceLimitPrivilegedFallbackTest(unittest.TestCase):
                 if "ps" in args:
                     return _Result(0, "")
             if args[:2] == ["sudo", "-n"]:
-                return _Result(0, json.dumps({
-                    "services": {"technitium-dns": "unless-stopped"},
-                    "containers": [{"Service": "technitium-dns", "State": "running", "Name": "technitium-dns"}],
-                    "limits": {"technitium-dns": {"cpus": 3, "memory": "2147483648"}},
-                }))
+                return _Result(
+                    0,
+                    json.dumps(
+                        {
+                            "services": {"technitium-dns": "unless-stopped"},
+                            "containers": [
+                                {
+                                    "Service": "technitium-dns",
+                                    "State": "running",
+                                    "Name": "technitium-dns",
+                                }
+                            ],
+                            "limits": {"technitium-dns": {"cpus": 3, "memory": "2147483648"}},
+                        }
+                    ),
+                )
             if args[:2] == ["docker", "inspect"]:
                 return _Result(0, "1500000000 2147483648")
             raise AssertionError(args)
@@ -415,7 +473,9 @@ class ResourceLimitPrivilegedFallbackTest(unittest.TestCase):
         locked.chmod(0)
         self.addCleanup(locked.chmod, 0o700)
 
-        entries = [{"syncName": "technitium", "dockerComposePath": "sandbox/technitium/compose.yml"}]
+        entries = [
+            {"syncName": "technitium", "dockerComposePath": "sandbox/technitium/compose.yml"}
+        ]
 
         def fake_run(args, cwd=None, capture_output=True, text=True):
             if cwd == locked:
@@ -426,11 +486,22 @@ class ResourceLimitPrivilegedFallbackTest(unittest.TestCase):
                 if "ps" in args:
                     return _Result(0, "")
             if args[:2] == ["sudo", "-n"]:
-                return _Result(0, json.dumps({
-                    "services": {"technitium-dns": "unless-stopped"},
-                    "containers": [{"Service": "technitium-dns", "State": "running", "Name": "technitium-dns"}],
-                    "limits": {"technitium-dns": {"cpus": 3, "memory": "2147483648"}},
-                }))
+                return _Result(
+                    0,
+                    json.dumps(
+                        {
+                            "services": {"technitium-dns": "unless-stopped"},
+                            "containers": [
+                                {
+                                    "Service": "technitium-dns",
+                                    "State": "running",
+                                    "Name": "technitium-dns",
+                                }
+                            ],
+                            "limits": {"technitium-dns": {"cpus": 3, "memory": "2147483648"}},
+                        }
+                    ),
+                )
             if args[:2] == ["docker", "inspect"]:
                 return _Result(0, "3000000000 2147483648")
             raise AssertionError(args)
@@ -451,13 +522,16 @@ class LimitsSchemaSkewTest(unittest.TestCase):
         cdw._warned_limits_schema_skew = False
 
     def test_missing_limits_key_warns_once_and_treats_as_empty(self) -> None:
-        old_helper_output = json.dumps({
-            "services": {"svc": "unless-stopped"},
-            "containers": [{"Service": "svc", "State": "running", "Name": "svc"}],
-        })
-        with mock.patch.object(
-            cdw.subprocess, "run", return_value=_Result(0, old_helper_output)
-        ), mock.patch.object(cdw.sys, "stderr") as fake_stderr:
+        old_helper_output = json.dumps(
+            {
+                "services": {"svc": "unless-stopped"},
+                "containers": [{"Service": "svc", "State": "running", "Name": "svc"}],
+            }
+        )
+        with (
+            mock.patch.object(cdw.subprocess, "run", return_value=_Result(0, old_helper_output)),
+            mock.patch.object(cdw.sys, "stderr") as fake_stderr,
+        ):
             result = cdw.privileged_project_state(Path("/some/project"))
             result2 = cdw.privileged_project_state(Path("/some/project"))
         self.assertIsNotNone(result)
@@ -472,14 +546,17 @@ class LimitsSchemaSkewTest(unittest.TestCase):
         self.assertEqual(sum(1 for c in warnings if "no 'limits' field" in c.args[0]), 1)
 
     def test_present_empty_limits_dict_does_not_warn(self) -> None:
-        resolved_output = json.dumps({
-            "services": {"svc": "unless-stopped"},
-            "containers": [{"Service": "svc", "State": "running", "Name": "svc"}],
-            "limits": {},
-        })
-        with mock.patch.object(
-            cdw.subprocess, "run", return_value=_Result(0, resolved_output)
-        ), mock.patch.object(cdw.sys, "stderr") as fake_stderr:
+        resolved_output = json.dumps(
+            {
+                "services": {"svc": "unless-stopped"},
+                "containers": [{"Service": "svc", "State": "running", "Name": "svc"}],
+                "limits": {},
+            }
+        )
+        with (
+            mock.patch.object(cdw.subprocess, "run", return_value=_Result(0, resolved_output)),
+            mock.patch.object(cdw.sys, "stderr") as fake_stderr,
+        ):
             result = cdw.privileged_project_state(Path("/some/project"))
         self.assertIsNotNone(result)
         _, _, limits = result
@@ -519,56 +596,76 @@ class FailingStreakTest(unittest.TestCase):
         # very first sweep that sees it must NOT alarm -- it has only been
         # failing since "now", by definition, until a later sweep confirms
         # it is still failing after the duration threshold.
-        containers = [{
-            "Id": "abc123",
-            "Name": "/hp-llm-worker",
-            "State": {"Health": {"FailingStreak": 6, "Status": "unhealthy"}},
-        }]
-        with mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(containers)), \
-             mock.patch.object(cdw.time, "time", return_value=1_000_000.0):
+        containers = [
+            {
+                "Id": "abc123",
+                "Name": "/hp-llm-worker",
+                "State": {"Health": {"FailingStreak": 6, "Status": "unhealthy"}},
+            }
+        ]
+        with (
+            mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(containers)),
+            mock.patch.object(cdw.time, "time", return_value=1_000_000.0),
+        ):
             findings = cdw.failing_streak_findings(3600, state_file=self.state_file)
         self.assertEqual(findings, [])
         self.assertIn("hp-llm-worker", json.loads(self.state_file.read_text()))
 
     def test_fires_once_duration_threshold_elapses_across_sweeps(self) -> None:
-        containers = [{
-            "Id": "abc123",
-            "Name": "/hp-llm-worker",
-            "State": {"Health": {"FailingStreak": 3, "Status": "unhealthy"}},
-        }]
-        with mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(containers)), \
-             mock.patch.object(cdw.time, "time", return_value=1_000_000.0):
+        containers = [
+            {
+                "Id": "abc123",
+                "Name": "/hp-llm-worker",
+                "State": {"Health": {"FailingStreak": 3, "Status": "unhealthy"}},
+            }
+        ]
+        with (
+            mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(containers)),
+            mock.patch.object(cdw.time, "time", return_value=1_000_000.0),
+        ):
             findings = cdw.failing_streak_findings(3600, state_file=self.state_file)
         self.assertEqual(findings, [])
 
-        with mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(containers)), \
-             mock.patch.object(cdw.time, "time", return_value=1_000_000.0 + 3601):
+        with (
+            mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(containers)),
+            mock.patch.object(cdw.time, "time", return_value=1_000_000.0 + 3601),
+        ):
             findings = cdw.failing_streak_findings(3600, state_file=self.state_file)
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0]["name"], "hp-llm-worker")
         self.assertEqual(findings[0]["unhealthy_for_seconds"], 3601)
 
     def test_streak_clearing_resets_the_duration_clock(self) -> None:
-        failing = [{
-            "Id": "abc123",
-            "Name": "/hp-llm-worker",
-            "State": {"Health": {"FailingStreak": 3, "Status": "unhealthy"}},
-        }]
-        healthy = [{
-            "Id": "abc123",
-            "Name": "/hp-llm-worker",
-            "State": {"Health": {"FailingStreak": 0, "Status": "healthy"}},
-        }]
-        with mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(failing)), \
-             mock.patch.object(cdw.time, "time", return_value=1_000_000.0):
+        failing = [
+            {
+                "Id": "abc123",
+                "Name": "/hp-llm-worker",
+                "State": {"Health": {"FailingStreak": 3, "Status": "unhealthy"}},
+            }
+        ]
+        healthy = [
+            {
+                "Id": "abc123",
+                "Name": "/hp-llm-worker",
+                "State": {"Health": {"FailingStreak": 0, "Status": "healthy"}},
+            }
+        ]
+        with (
+            mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(failing)),
+            mock.patch.object(cdw.time, "time", return_value=1_000_000.0),
+        ):
             cdw.failing_streak_findings(3600, state_file=self.state_file)
-        with mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(healthy)), \
-             mock.patch.object(cdw.time, "time", return_value=1_000_000.0 + 10):
+        with (
+            mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(healthy)),
+            mock.patch.object(cdw.time, "time", return_value=1_000_000.0 + 10),
+        ):
             cdw.failing_streak_findings(3600, state_file=self.state_file)
         # Fails again well after the threshold, but only 5s after this
         # latest failure started -- must not fire on the stale first-seen.
-        with mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(failing)), \
-             mock.patch.object(cdw.time, "time", return_value=1_000_000.0 + 15):
+        with (
+            mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(failing)),
+            mock.patch.object(cdw.time, "time", return_value=1_000_000.0 + 15),
+        ):
             findings = cdw.failing_streak_findings(3600, state_file=self.state_file)
         self.assertEqual(findings, [])
 
@@ -589,17 +686,20 @@ class FailingStreakTest(unittest.TestCase):
         # other three github-ci-runner-{2,3,4} accounts sharing the group,
         # confirmed live as the actual root cause of the state never
         # updating. _save_streak_state() must chmod every write explicitly.
-        containers = [{
-            "Id": "abc123",
-            "Name": "/hp-llm-worker",
-            "State": {"Health": {"FailingStreak": 6, "Status": "unhealthy"}},
-        }]
-        with mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(containers)), \
-             mock.patch.object(cdw.time, "time", return_value=1_000_000.0):
+        containers = [
+            {
+                "Id": "abc123",
+                "Name": "/hp-llm-worker",
+                "State": {"Health": {"FailingStreak": 6, "Status": "unhealthy"}},
+            }
+        ]
+        with (
+            mock.patch.object(cdw.subprocess, "run", side_effect=self._fake_docker(containers)),
+            mock.patch.object(cdw.time, "time", return_value=1_000_000.0),
+        ):
             cdw.failing_streak_findings(3600, state_file=self.state_file)
         mode = self.state_file.stat().st_mode & 0o777
         self.assertEqual(mode, 0o664)
-
 
 
 class SwarmMigratedTest(unittest.TestCase):
@@ -612,14 +712,25 @@ class SwarmMigratedTest(unittest.TestCase):
         d = self.stacks_root / "apiary-dashboard"
         d.mkdir()
         (d / "compose.yml").write_text("services: {}\n")
-        self.configs = {"apiary-dashboard": (
-            {"dashboard": "unless-stopped", "oidc-sessions": "unless-stopped", "oidc-sessions-relay": "unless-stopped"},
-            [{"Service": "dashboard", "State": "running"}, {"Service": "oidc-sessions-relay", "State": "running"}],
-        )}
+        self.configs = {
+            "apiary-dashboard": (
+                {
+                    "dashboard": "unless-stopped",
+                    "oidc-sessions": "unless-stopped",
+                    "oidc-sessions-relay": "unless-stopped",
+                },
+                [
+                    {"Service": "dashboard", "State": "running"},
+                    {"Service": "oidc-sessions-relay", "State": "running"},
+                ],
+            )
+        }
 
     def _sweep(self, swarm_state):
-        with mock.patch.object(cdw.subprocess, "run", side_effect=_fake_compose_run(self.configs)), \
-             mock.patch.object(cdw, "swarm_service_state", return_value=swarm_state):
+        with (
+            mock.patch.object(cdw.subprocess, "run", side_effect=_fake_compose_run(self.configs)),
+            mock.patch.object(cdw, "swarm_service_state", return_value=swarm_state),
+        ):
             return cdw.sweep(self.stacks_root, entries=[], retired=set())
 
     def test_migrated_service_with_healthy_swarm_replacement_is_quiet(self) -> None:
@@ -632,7 +743,10 @@ class SwarmMigratedTest(unittest.TestCase):
 
     def test_migrated_service_with_a_dead_swarm_replacement_still_alarms(self) -> None:
         findings, _ = self._sweep(False)
-        self.assertEqual([(f["project"], f["service"]) for f in findings], [("apiary-dashboard", "oidc-sessions")])
+        self.assertEqual(
+            [(f["project"], f["service"]) for f in findings],
+            [("apiary-dashboard", "oidc-sessions")],
+        )
 
     def test_other_missing_services_are_unaffected(self) -> None:
         self.configs["apiary-dashboard"][0]["valkey-extra"] = "unless-stopped"
@@ -642,6 +756,7 @@ class SwarmMigratedTest(unittest.TestCase):
     def test_swarm_state_parses_docker_service_ls(self) -> None:
         def fake(rows, rc=0):
             return mock.patch.object(cdw.subprocess, "run", return_value=_Result(rc, rows))
+
         with fake("dashboard-sessions_valkey 1/1\n"):
             self.assertIs(cdw.swarm_service_state("dashboard-sessions_valkey"), True)
         with fake("dashboard-sessions_valkey 0/1\n"):
@@ -656,7 +771,10 @@ class ManifestListsLiveWorkersTest(unittest.TestCase):
     def test_backend_workers_project_is_in_the_manifest(self) -> None:
         entries = cdw.manifest_entries()
         self.assertIn("honeypot-backend-workers", cdw.manifest_project_names(entries))
-        self.assertTrue((ROOT / "arcane" / "home" / "honeypot-backend-workers" / "compose.yml").is_file())
+        self.assertTrue(
+            (ROOT / "arcane" / "home" / "honeypot-backend-workers" / "compose.yml").is_file()
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

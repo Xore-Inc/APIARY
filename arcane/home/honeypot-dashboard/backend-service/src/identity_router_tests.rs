@@ -409,6 +409,12 @@ async fn the_dashboard_identity_reaches_its_calls_and_never_an_admin_read_a_muta
     let (status, body) = call_json(app.clone(), "POST", SHARE_OPEN, &[("x-service-assertion", &mint("POST", SHARE_OPEN))],
         serde_json::json!({"viewer": "admin", "code": ""})).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a service identity named a viewer: {body}");
+    // The same open by the link's token (apiary-dashboard#578): let in (this
+    // test backend has no share secret, so the handler answers 503 itself).
+    let link = "/api/v1/workbench/shares/open";
+    let (status, body) = call_json(app.clone(), "POST", link, &[("x-service-assertion", &mint("POST", link))],
+        serde_json::json!({"token": "a.b", "code": "123456", "client": "198.51.100.0/24", "user_agent": "t"})).await;
+    assert!(let_in(status), "a code holder's open by token was refused with {status}: {body}");
     // Every admin-only read, a mutation and an ordinary read off its list.
     for (method, path) in ADMIN_READS.iter().map(|p| ("GET", *p)).chain([
         ("POST", "/api/v1/workbench/runs"),

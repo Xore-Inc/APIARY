@@ -47,10 +47,15 @@ INGRESS_MTU=1310
 HOSTS=(homeserver precision vps)
 
 # Quote each argument for the remote shell: ssh joins its arguments with spaces.
-d() { local host=$1; shift; ssh -o ConnectTimeout=10 "$host" "sudo -n docker $(printf '%q ' "$@")"; }
+d() {
+  local host=$1; shift
+  ssh -o ConnectTimeout=10 "$host" "sudo -n docker $(printf '%q ' "$@")"
+}
 state_of() { d "$1" info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null || echo unreachable; }
 log() { echo "swarm-membership: $*"; }
-die() { echo "swarm-membership: $*" >&2; exit 1; }
+die() {
+  echo "swarm-membership: $*" >&2; exit 1
+}
 
 # Hub (plane) address of a host. Never a LAN or public address.
 addr_of() {
@@ -67,7 +72,9 @@ addr_of() {
 mgr() {
   local h
   for h in "${HOSTS[@]}"; do
-    if d "$h" node ls -q >/dev/null 2>&1 </dev/null; then echo "$h"; return 0; fi
+    if d "$h" node ls -q >/dev/null 2>&1 </dev/null; then
+      echo "$h"; return 0
+    fi
   done
   return 1
 }
@@ -89,7 +96,7 @@ assert_empty() {
   [ "$n" -eq 0 ] || die "swarm has $n services/secrets/configs; re-init would destroy them"
 }
 
-dns_rejoin() { ssh -o ConnectTimeout=10 "$1" sudo -n bash -s -- rejoin < "$SCRIPT_DIR/container-dns.sh"; }
+dns_rejoin() { ssh -o ConnectTimeout=10 "$1" sudo -n bash -s -- rejoin <"$SCRIPT_DIR/container-dns.sh"; }
 leave() {
   if [ "$(state_of "$1")" != inactive ]; then
     d "$1" swarm leave --force >/dev/null || return
@@ -120,7 +127,8 @@ recreate_ingress() {
 cmd_snapshot() {
   local dir m h
   dir="$STATE/snapshot-$(date -u +%Y%m%dT%H%M%SZ)"
-  mkdir -p "$dir"; chmod 700 "$STATE" "$dir"
+  mkdir -p "$dir"
+  chmod 700 "$STATE" "$dir"
   for h in "${HOSTS[@]}"; do
     d "$h" info --format '{{json .Swarm}}' >"$dir/$h-swarm.json" 2>&1 || true
     d "$h" node inspect self >"$dir/$h-node.json" 2>&1 || true
@@ -195,7 +203,9 @@ cmd_forget() {
   m=$(need_mgr)
   [ "$m" != "$host" ] || die "$host is the manager answering; it is not dead"
   id=$(node_id_by_addr "$m" "$(addr_of "$host")")
-  if [ -z "$id" ]; then log "no node entry for $host"; return 0; fi
+  if [ -z "$id" ]; then
+    log "no node entry for $host"; return 0
+  fi
   st=$(d "$m" node inspect --format '{{.Status.State}}' "$id")
   [ "$st" != ready ] || die "$host ($id) is ready; refusing to remove a live node"
   d "$m" node rm --force "$id" >/dev/null
@@ -248,8 +258,14 @@ EOF2
 cmd_rollback() {
   assert_empty
   local failed=0
-  leave vps || { log "vps leave or DNS rejoin failed"; failed=1; }
-  leave precision || { log "precision leave or DNS rejoin failed"; failed=1; }
+  leave vps || {
+    log "vps leave or DNS rejoin failed"
+    failed=1
+  }
+  leave precision || {
+    log "precision leave or DNS rejoin failed"
+    failed=1
+  }
   leave homeserver
   d homeserver swarm init --advertise-addr 10.254.250.1 --listen-addr 10.254.250.1:2377 "${POOL[@]}" >/dev/null
   d homeserver node update --availability pause "$(d homeserver info --format '{{.Swarm.NodeID}}')" >/dev/null
@@ -277,7 +293,9 @@ case "${1:-}" in
   snapshot) cmd_snapshot ;;
   arm)
     assert_empty
-    systemctl --user is-active --quiet "$UNIT.timer" && { echo 'rollback already armed' >&2; exit 1; }
+    systemctl --user is-active --quiet "$UNIT.timer" && {
+      echo 'rollback already armed' >&2; exit 1
+    }
     systemctl --user reset-failed "$UNIT.service" 2>/dev/null || true
     install -d -m 0700 "$STATE"
     install -m 0700 "$0" "$STATE/swarm-membership.sh"
@@ -287,11 +305,22 @@ case "${1:-}" in
   disarm) systemctl --user stop "$UNIT.timer" ;;
   managers) cmd_managers ;;
   join-vps) cmd_join_vps ;;
-  join) shift; cmd_join "$@" ;;
+  join)
+    shift
+    cmd_join "$@"
+    ;;
   labels) cmd_labels ;;
-  restore-quorum) shift; cmd_restore_quorum "$@" ;;
-  forget) shift; cmd_forget "$@" ;;
+  restore-quorum)
+    shift
+    cmd_restore_quorum "$@"
+    ;;
+  forget)
+    shift
+    cmd_forget "$@"
+    ;;
   rollback) cmd_rollback ;;
   status) cmd_status ;;
-  *) sed -n '2,37p' "$0"; exit 2 ;;
+  *)
+    sed -n '2,37p' "$0"; exit 2
+    ;;
 esac

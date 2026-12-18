@@ -10,6 +10,9 @@ Every push to `main` and every pull request runs:
 - the public-repository leak and forbidden-artifact scanner;
 - Go formatting and tests for every Go module;
 - Python and shell syntax checks plus high-severity ShellCheck findings;
+- ruff over every Python file (`Python lint (ruff)`, `Python format (ruff)`
+  rows of **Scripts and Compose**, #4460). See
+  [Python lint and format](#python-lint-and-format-ruff-4460) below;
 - Docker Compose validation for the home and VPS stacks;
 - actionlint over every workflow (warning-level ShellCheck in `run:` blocks),
   plus a zizmor security audit that fails on anything except the four rules
@@ -21,6 +24,9 @@ pytest suites and the Rust test log. See
 below.
 - hadolint over every tracked Dockerfile, failing on warnings and errors
   (policy and exemptions in `.hadolint.yaml`, #3320);
+- compose misconfiguration over every tracked compose file and swarm stack
+  (`scripts/check-compose-misconfig.py`, #3514,
+  [below](#compose-misconfiguration-3514));
 - a digest-bound CycloneDX SBOM for the `backend-service` image, uploaded as
   an artifact and kept on the homeserver at `/var/image-sbom/`, plus a
   `trivy sbom` scan over that same file
@@ -112,6 +118,87 @@ requests need the repository variable `CI_HOMESERVER_PRS=true`, and fork
 PRs are excluded regardless of that variable — defense-in-depth against a
 compromised contributor account, not just fork-origin PRs.
 
+## Compose misconfiguration (#3514)
+
+`compose-drift-watch.yml` finds a deployed stack that differs from its committed
+file; the image scans find CVEs in base layers. Neither asks whether the committed
+file grants too much, and the compose files are the whole deployment surface.
+`scripts/check-compose-misconfig.py` does, in the **Scripts and Compose** job.
+
+**Tool, and why.** `trivy config` (already a dependency, see
+`scripts/install-trivy.sh`) was the first candidate, and was measured on 2026-12-12
+(trivy 0.74.0, whole repository): every result it returned was a Dockerfile; it has
+no docker-compose parser, so it checked none of the 98 compose files and stacks.
+Checkov was not adopted for the same reason of coverage plus a second toolchain. The
+compose half is therefore a small script (PyYAML, no network) and the Dockerfile half
+stays with hadolint.
+
+**Rules**: `privileged: true` (C001), `network_mode: host` (C002), host `pid`/`ipc`/
+`uts`/`userns_mode` (C003), a bind mount of `/`, the Docker socket, `/etc`, `/root`,
+`/proc`, `/sys`, `/dev`, `/boot`, `/var/lib/docker`, `/var/run` or `/run` (C004),
+`cap_add` of SYS_ADMIN, SYS_MODULE, SYS_PTRACE, SYS_RAWIO, DAC_READ_SEARCH or ALL
+(C005), a `security_opt` that switches confinement off (C006), and an environment
+variable named like a password, secret, token, API key or private key that carries a
+literal value instead of `${...}` or a `_FILE` pointer (C007).
+
+**Measured first.** The first run found 29 raw findings; 24 remain after the script
+learned that a `true`/`false` flag with TOKEN in its name is not a secret. All 24 are
+deliberate and listed in `ALLOWED` with their reason: 12 `network_mode: host` sensors
+and agents, 5 Docker-socket holders (the deploy plane, its edge agent, the two socket
+proxies, the services adapter), 4 `DAC_READ_SEARCH` readers of root-owned results, the
+nested Docker daemon of the Tanner stack (`privileged`), the edge agent's disabled
+SELinux label, and Ollama's placeholder API key.
+
+**Gate, not advisory.** It fails on any finding not in `ALLOWED`, and also on an
+`ALLOWED` entry that matches nothing, so the list cannot rot into a blanket exemption.
+That is the explicit, commented, fail-closed idiom of `ALLOWED_DOTENV` in
+`scripts/check-public-leaks.py`. To add a service that needs one of these, list it
+with the reason in the same change, and say in the PR why the exposure is needed.
+`scripts/check-compose-misconfig.py --list` prints every finding, listed or not.
+
+**Dockerfiles (same measurement).** `trivy config` over the repository's 80
+Dockerfiles gave 107 findings: 43 `DS-0002` (no `USER`, so root) and 1 each of
+`DS-0017` and `DS-0029` (HIGH), 5 `DS-0013` (MEDIUM), 57 `DS-0026` (no HEALTHCHECK,
+LOW; compose healthchecks are checked by `check-autoheal-labels.py`). No CRITICAL.
+They are **not gated**: hadolint already gates the explicit `USER root` case
+(DL3002) and the apt/pip hygiene the same rules cover, the 43 images without a
+`USER` are a per-image decision that has not been audited here, and a gate that lands 45 red HIGH
+findings on its first run is a permanently ignored red X. The follow-up, if wanted,
+is a ratchet: a `trivy config` step with a path-scoped ignore file that starts at
+today's 43 `DS-0002` entries, so only a new root image fails.
+
+## Dependency audit (#3515)
+
+`dependency-review.yml` only judges what a pull request adds, and Dependabot only
+proposes updates. Neither notices that a package pinned months ago got an advisory
+today. `dependency-audit.yml` does, every Monday 05:15 Berlin (after the base-image
+scan) and on demand: `trivy fs` over the whole tree, same pinned binary as the image
+scans (`scripts/install-trivy.sh`), policy applied by `scripts/check-dependency-audit.py`.
+
+**Measured first (2026-12-12, trivy 0.74.0, HIGH/CRITICAL, fixable only):** 9 advisories,
+all in the vendored Ghosts source (`sandbox/ghosts/vendor`, NuGet lockfiles: AutoMapper,
+Microsoft.AspNetCore.Mvc.NewtonsoftJson, Microsoft.OpenApi, SignalR.Common, SSH.NET,
+System.Security.Cryptography.Pkcs). 0 in our own dependencies. No CRITICAL.
+
+**Covered:** every lockfile or manifest trivy reads. Today that is 21 Go modules, 10
+Python requirements files, 2 Cargo lockfiles and 4 NuGet lockfiles. The report
+prints the ecosystems it read, and the check fails if Go, Python or Cargo files are
+missing, so a trivy change that stops reading a lockfile type cannot pass as "clean".
+
+**Not covered:** packages installed inside a Dockerfile (`apt-get`, `pip install` in a
+`RUN`), which are the image scans' job (#3321, #3923); npm, because no npm lockfile is
+tracked in this repository (the dashboard lives in `Xore-Inc/apiary-dashboard` and has
+its own audit there); transitive dependencies of anything resolved at build time and
+not pinned; advisories with no fixed version (`--ignore-unfixed`); LOW and MEDIUM.
+
+**Decision: a gate for our code, advisory for vendored upstream.** A fixable
+HIGH/CRITICAL advisory in our own dependencies fails the run. Advisories under
+`sandbox/ghosts/vendor/` are listed in the job summary but do not fail it: that tree
+is kept verbatim from upstream (`sandbox/ghosts/vendor/ghosts-src/VENDORED.md`) and cannot be patched in place, so the
+fix is a re-vendor at a newer upstream, not an exemption. There is no exemption list
+and no ignore file. The workflow is not part of `main-health-watch`, so a red audit
+does not raise the main-red alarm; it shows as a red scheduled run.
+
 ## Base-image CVE gate (#3501, #3964)
 
 `.github/workflows/image-security-scan.yml` runs
@@ -189,6 +276,18 @@ Node images), published as `ghcr.io/xore-inc/base-<name>:<tag>`.
 `base-images/images.yml` lists the definitions. Consumers pin the derived image
 by digest, like any other base image. The #4284 socat image was the first of
 this kind.
+
+**Rebuilt parts (#4572).** Two definitions go beyond the distribution's own
+fixes, because upstream ships vulnerable parts a package upgrade does not touch;
+the application itself (arkime, zeek, zkg) is kept as shipped. `arkime`
+rebuilds `geoipupdate` (v7 line, current Go via `base-golang`), upgrades the
+bundled npm and updates the flagged node modules in place, with a require smoke
+test at build time. `zeek` replaces Debian's python3-git with GitPython 3.2.1
+(`/usr/local`). Left as upstream, with the reason in each Dockerfile header:
+Debian's nodejs 20.19.2 in zeek (the zeek binary links libnode.so.115) and tar
+inside node-gyp in arkime (the fix is a major release node-gyp rejects). Review
+trigger: a Debian nodejs 20 security update, a zeek release on a newer libnode,
+or a node-gyp release that accepts tar 8.
 
 **What the gate measures.** A definition's own upstream `FROM` is measured at
 its output: once a consumer pins `ghcr.io/xore-inc/base-<name>:<tag>@sha256:...`,
@@ -1413,6 +1512,41 @@ Controls that hold on every runner host:
     update --force` the ones stuck in a restart loop; wait for the fakenet and deploy legs'
     lines in the LOG before starting.
 
+### Throwaway Firecracker VMs for push-to-main rows (#4460 pilot)
+
+A pilot alongside the fleet above, not a replacement for it. Jobs labelled
+`apiary-fc` run in a Firecracker microVM on precision that exists for exactly
+one job: a JIT runner registration, the job, then the VM and its disk are
+deleted. Today only Quality's six Python rows carry the flag (`fc: true` in the
+`scripts-and-compose` matrix), and only on a push to `main` while the repository
+variable `CI_FIRECRACKER` is `true`: `ci-router.yml` then sets its `firecracker`
+output, and every other event (pull requests included), ref or variable value
+leaves the rows on their usual executor. Unsetting the variable is the off
+switch; there is no liveness probe, so it must be unset whenever the controller
+is stopped, or the rows wait for a runner that never comes.
+
+- **Controller.** Runs on hermes, which holds the only credential: a GitHub App
+  installed on this repository alone with `administration: write`,
+  `actions: read` and `metadata: read`. It polls for queued `apiary-fc` jobs,
+  mints a repo-level JIT config per job and passes it over ssh stdin to
+  precision, where it lives only in tmpfs and in that VM. precision holds no
+  secret.
+- **Isolation.** A VM has no network interface. Firecracker runs under its
+  jailer in the `apiary-fc` network namespace, which has only loopback and its
+  own `inet apiary_fc` nftables table; the host's firewalld and Docker rules are
+  not involved. The only way out is a vsock to a host-side CONNECT proxy that
+  allows GitHub/Actions hosts, the package registries and the registry mirror,
+  and refuses any name that resolves to a private address: the LAN, the
+  WireGuard peers, the homeserver, the Docker socket and `/etc/apiary` are out
+  of reach (40-check proof from inside a VM on #4460).
+- **Images.** Guest kernel and root filesystem from Ubuntu 24.04 cloud images
+  (GPG-signed checksums), Firecracker and the runner from their official
+  releases (SHA-256 checked). Build caches (uv and its Pythons, the Actions
+  tool cache, Go, cargo, bun, npm) sit on a cache image every VM gets a
+  throwaway copy of; only a trusted seed run writes it back.
+
+Setup, the controller's run mode and the removal procedure are on #4460.
+
 ### Docker-group membership is an accepted trade-off, not an isolation gap (#2780)
 
 Earlier prose in this section (and in `install-ci-runner.sh`'s own header)
@@ -2048,7 +2182,23 @@ Three things about it are easy to get wrong:
 
 The installer authenticates the host daemon with the same credentials
 before pulling `registry:3`, because the bootstrap otherwise 429s on
-exactly the limit it is being installed to fix.
+exactly the limit it is being installed to fix. The image is pinned
+(`registry:3.1.4`), not the floating `registry:3` tag.
+
+**Empty blob answers (#4497).** On 2026-12-11 both mirrors, running registry
+3.1.2, answered an uncached Hub layer with `200`, the layer's `Content-Length`
+and an empty body, within 1 ms, with nothing in the registry log and no blob on
+disk; buildkit then fails with `short read: expected N bytes but got 0` and
+does not fall back to Hub. A restart of `ci-registry-mirror.service` healed it
+(the disk cache is kept). The installer therefore also installs
+`ci-registry-mirror-watch.timer` (every 3 minutes): `registry-mirror-watch.sh`
+looks in the registry's access log for a blob `GET` answered `200 0`, fetches it
+through the mirror again, and restarts the unit if the answer is still shorter
+than its `Content-Length` (at most once per 15 minutes). By hand:
+`registry-mirror-watch.sh --check-only` reports without restarting. The cause
+was not reproduced on a scratch registry; registry 3.1.3 changed when the
+in-memory blob descriptor cache is filled (distribution/distribution#5105), which
+is the candidate.
 
 ## VPS deployment
 
@@ -2485,3 +2635,142 @@ If the home runner is offline, the home job remains queued. If an environment
 approval is missing, the job waits before gaining access to that environment's
 secrets or runner. A VPS authentication failure stops before the remote Compose
 command; a Compose validation failure stops before services are reconciled.
+
+## Python lint and format (ruff, #4460)
+
+`ruff check` and `ruff format` are the repository's Python linter and
+formatter. Before #4460 nothing linted Python: CI only byte-compiled it
+(`Python syntax`, which stays, because it uses the real 3.15 interpreter and
+covers the Jython post-scripts ruff skips).
+
+- **Config:** `[tool.ruff]` in the root `pyproject.toml`. Target `py311`
+  (CAPE's Windows guest runs 3.11.9), line length 100, `.py`/`.pyi` only.
+  `arcane/home/honeypot-dionaea/dionaea/ruff.toml` targets py37 for the code
+  that runs on the dionaea image's CPython 3.6.
+- **Excluded, never reformatted:** `sandbox/ghosts/vendor`, the upstream CAPE
+  agent (`sandbox/cape/packer/agent/agent.py`) and the two Jython Ghidra
+  post-scripts.
+- **Rules:** pyflakes (`F`), pycodestyle (`E`, `W`), isort (`I`), bugbear
+  (`B`), pyupgrade (`UP`), comprehensions (`C4`), flake8-pie (`PIE`) and
+  flake8-bandit (`S`). Every ignored rule carries its reason in
+  `pyproject.toml`. A `# noqa` needs a code and a reason
+  (`# noqa: S108 - tmpfs mount inside the container`).
+- Both rows block. Run `ruff format .` before pushing; the format row prints
+  the diff it wants.
+- **Version:** `.github/python-tools/requirements.txt`, installed with
+  `--require-hashes`; Dependabot bumps it.
+
+Locally:
+
+```sh
+uv tool install ruff==<version from .github/python-tools/requirements.txt>
+ruff check .          # add --fix for the safe autofixes
+ruff format .
+```
+
+## Shell format (shfmt, #4460)
+
+[shfmt](https://github.com/mvdan/sh) (BSD-3-Clause) formats every tracked
+shell script. ShellCheck (`Shell syntax and high-severity ShellCheck`) stays
+the shell linter; shfmt only formats.
+
+- **Style:** `-i 2 -ci` (two-space indent, indented `case` branches), the
+  setting with the least churn against how the scripts were already written.
+  `.editorconfig` carries the same settings for editors.
+- **Files:** every tracked `*.sh`/`*.bash` plus extensionless files whose
+  shebang names a shell (git hooks, `honeypot-sandbox-netctl`). Skipped:
+  `*/vendor/*`, `vps/p0f/` (the upstream p0f source, kept byte-identical)
+  and `.sh` files with a non-shell shebang (the Python
+  `sandbox/windows/packer/pxe/*.sh`). The list lives in
+  `scripts/shell-format.sh`, which the CI row and developers both run.
+- **Quote hyphenated associative-array keys** (`["cisco-asa"]=`). shfmt
+  parses an unquoted key as arithmetic and prints `[cisco - asa]=`, which bash
+  stores as the key `cisco - asa`. The reformat did this to three maps
+  (`sync-client-secrets.sh`, `reset-logs.sh`, `validate-deploy-profile.sh`)
+  before review caught it. Their keys are quoted now, and
+  `scripts/shell-format.sh` refuses the split form.
+- **The one-time reformat** (#4460) changed 260 files. Checks:
+  - A position-free AST comparison (`shfmt --to-json`) found no difference
+    except the three quoted maps. The AST check cannot see the key problem
+    above, because shfmt parses both forms the same way.
+  - Every `declare -A` literal, evaluated in bash before and after, is
+    identical.
+  - Installed copies on the hosts were reinstalled from the same commit, so
+    `scripts/host-files.manifest` shows no drift.
+- **Version:** shfmt v3.15.0, downloaded by the `Shell format (shfmt)` row
+  and checked against its sha256.
+
+Locally:
+
+```sh
+scripts/shell-format.sh          # check, prints the diff
+scripts/shell-format.sh --write  # reformat
+```
+
+## Python type checking (ty, #4460)
+
+[ty](https://github.com/astral-sh/ty) (Astral, MIT; 1.0 released 2026-12-01)
+checks Python types. No type checker ran before it (no mypy, no pyright).
+
+- **Config:** `[tool.ty]` in the root `pyproject.toml`: Python 3.11 (same
+  floor as ruff), same exclusions as ruff.
+- **Blocking** (`Python types (ty, blocking)` row of **Scripts and Compose**):
+  `auth-events-worker`, `vault-worker`, `ops`, checked with their own
+  requirements installed so third-party imports resolve.
+- **Advisory** (`Python types (ty, advisory)`): the whole repository, with a
+  per-directory count in the job summary. It fails only if ty itself fails.
+- A package moves to the blocking row once `ty check <dir>` is clean with its
+  requirements installed. Fix real errors; `# ty: ignore[rule]` needs a reason
+  like any `noqa`.
+- **Version:** pinned with ruff in `.github/python-tools/requirements.txt`.
+
+## Python packages in CI come from uv (#4460)
+
+Quality's Python steps build their 3.15.2 venv with `uv venv --seed` and
+install with `uv pip install` (`VIRTUAL_ENV` points at the venv). The same
+pins and `--require-hashes` files as before; only the installer changed.
+The ml-worker row passes `--index-strategy unsafe-best-match`, which is
+pip's behaviour across the PyTorch CPU index and PyPI. Measured on hermes:
+ml-worker requirements 79 s with pip, 27 s with uv on a cold cache (the same
+package set); llm-worker 6.2 s against 2.0 s cold, 0.1 s warm.
+
+### Python images install a hash-pinned lock with uv
+
+The worker images (auth-events-worker, vault-worker, llm-worker, ml-worker) no longer run `pip install -r
+requirements.txt`. Each directory has a `requirements.lock` next to its
+`requirements.txt`: `uv pip compile --generate-hashes` output with every
+package the image installs, transitive ones included, and the sha256 of each
+distribution. The Dockerfile copies uv from `ghcr.io/astral-sh/uv`, pinned by
+digest, into a `deps` stage, installs the lock there with `uv pip install
+--require-hashes --prefix /install`, and the final stage copies `/install`
+over `/usr/local`. uv itself does not ship in the image.
+
+`requirements.txt` stays the file to edit (and the one Dependabot bumps).
+After changing it, run `scripts/python-locks.sh --write` and commit the lock
+with it; Quality's "Python image locks" row (`scripts/python-locks.sh`)
+recompiles every lock and fails when one no longer matches its requirements
+file. Regenerating keeps the versions already locked and moves only what the
+requirements file changed; to move a transitive package on purpose, use
+`uv pip compile ... --upgrade-package NAME` with the flags in the script.
+
+The sensor and analysis images followed in the second batch (#4460): cowrie,
+elasticpot, tanner, snare (both byte-identical contexts), mailoney and the
+sandbox netgw image install hash-pinned locks with uv, and sigma installs
+its already hash-pinned wheel list with uv. For an upstream project cloned
+at a pinned ref, the requirements file next to the Dockerfile
+(`requirements.<name>.txt`) records that ref's runtime requirements and says
+where they came from; the project itself installs with `--no-deps`. The
+lock moves when that file does, so a bump of the upstream ref has to
+re-derive the file and regenerate the lock. Single-stage images mount uv
+for the install step (`RUN --mount=from=ghcr.io/astral-sh/uv@sha256:...`)
+instead of copying it, so uv never becomes a layer. canarytokens keeps
+upstream's own `uv.lock` (`uv sync --frozen`) and now takes uv by digest; uv
+stays in that image because compose starts its services with `uv run`.
+Three installs stay outside the hash-locked uv flow. Each has a reason
+and a review trigger; when the trigger fires, move it or write down why not.
+
+| install | reason it stays | review trigger |
+|---|---|---|
+| conpot (`arcane/home/honeypot-conpot/conpot/Dockerfile`) | Already installs with `uv pip install --override`, but unhashed: two of conpot's own dependencies are git URLs, which a `--require-hashes` install rejects. pip only bootstraps the pinned uv. | Every `CONPOT_REF` bump: if the dependencies are PyPI releases at that ref, compile a lock and switch to `--require-hashes`. |
+| ghidra-statictools (`analysis/ghidra/statictools/Dockerfile`) | ssdeep is sdist-only and needs libfuzzy at metadata time, so a lock cannot be compiled on a plain runner. The tool pins (lief, capa, floss) are exact; the rest resolve at build time. Python is held below 3.15 by #4007. | ssdeep (or its replacement) publishes a wheel, or #4007 moves statictools to 3.15; compile the lock then, in a build stage that has libfuzzy. |
+| sandbox `install-worker.sh` scripts (`sandbox/windows`, `sandbox/ghosts`) | They install pywinrm, paramiko and python-evtx system-wide on the host; a hash-locked system install would replace RPM-owned requests and urllib3. | The installers move the worker into its own venv (then lock it with `uv pip compile --generate-hashes`), or the host Python changes. |

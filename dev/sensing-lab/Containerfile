@@ -15,7 +15,7 @@
 # 2026-08-27 to what :8.0 pointed at that day (#2456) -- the same digest
 # vps/zeek/Containerfile carries. The list digest covers amd64 and arm64
 # alike, so lab and prod land on identical base bits however each host pulls.
-FROM ghcr.io/xore-inc/base-zeek:9.0.2@sha256:62400a6edd1005b1ef30dbc9312f1e3827fcea4a422fd782d9eb429c9da859ca
+FROM ghcr.io/xore-inc/base-zeek:9.0.2@sha256:377dbf79be2ba4a1165fc7691919624d9e8392bbf9b58405afe0e0e0abd942ce
 
 # /usr/local/zeek is where the official image installs; /opt/zeek is the
 # source-build location and does not exist here.
@@ -111,7 +111,7 @@ RUN zkg install --force --skiptests --version 56fa496af4495ce890ea790a0152215520
 #                             connection and clears them; the log columns
 #                             are unchanged.
 #   dnp3            b31dbade  main tip at pin time
-#   enip            9ad78fbe  main tip at pin time
+#   enip            4d39b084  main tip at pin time (see vps/zeek/Containerfile)
 #   bacnet          b34b92eb  main tip at pin time
 #   s7comm          7ebeb03a  main tip at pin time
 #   opcua-binary    efca88a3  v2.0.0 tag (2025-07-09); main has since moved
@@ -124,7 +124,7 @@ RUN zkg install --force --skiptests --version 6dd3dab173169e454a73925d0426d3c019
         https://github.com/cisagov/icsnpp-modbus && \
     zkg install --force --skiptests --version b31dbadeceb1cbcda16aef89c650559cd177dd7e \
         https://github.com/cisagov/icsnpp-dnp3 && \
-    zkg install --force --skiptests --version 49b00f91617ed1e800b8b107d0f9f1593bf35b05 \
+    zkg install --force --skiptests --version 4d39b084c5c7ff7610e67566ed440cc30d7e00d7 \
         https://github.com/cisagov/icsnpp-enip && \
     zkg install --force --skiptests --version 72d1572ec170e16e0676de7f07d903f63b87ba31 \
         https://github.com/cisagov/icsnpp-bacnet

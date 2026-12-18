@@ -21,16 +21,31 @@ HOME_WG_IP="${HOME_WG_IP:-10.8.0.2}"
 # checked in turn.
 COMPOSE_FILE="${COMPOSE_FILE:-}"
 STACKS_GLOB="${STACKS_GLOB:-/opt/stacks/honeypot-*}"
-PASS=0; FAIL=0; WARN=0
+PASS=0
+FAIL=0
+WARN=0
 
-GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[0;33m'
-CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+YELLOW='\033[0;33m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+NC='\033[0m'
 
-pass() { echo -e "  ${GREEN}[PASS]${NC} $*"; ((PASS++)); }
-fail() { echo -e "  ${RED}[FAIL]${NC} $*"; ((FAIL++)); }
-warn() { echo -e "  ${YELLOW}[WARN]${NC} $*"; ((WARN++)); }
+pass() {
+  echo -e "  ${GREEN}[PASS]${NC} $*"
+  ((PASS++))
+}
+fail() {
+  echo -e "  ${RED}[FAIL]${NC} $*"
+  ((FAIL++))
+}
+warn() {
+  echo -e "  ${YELLOW}[WARN]${NC} $*"
+  ((WARN++))
+}
 info() { echo -e "\n${CYAN}${BOLD}▶ $*${NC}"; }
-sep()  { echo -e "${CYAN}───────────────────────────────────────────────────────${NC}"; }
+sep() { echo -e "${CYAN}───────────────────────────────────────────────────────${NC}"; }
 tcp_open() { timeout 3 bash -c "</dev/tcp/$1/$2" 2>/dev/null; }
 
 # probe LABEL HOST PORT [PATH]
@@ -42,9 +57,9 @@ probe() {
   local srv
   srv=$(curl -sI --max-time 4 "$url" 2>/dev/null | grep -i '^server:' | head -1 | xargs)
   case "$code" in
-    2*|3*|401) pass "$lbl → HTTP $code  $srv" ;;
-    000|"")    fail "$lbl ($url) → no response (app down or wrong port)" ;;
-    *)         warn "$lbl → HTTP $code  $srv" ;;
+    2* | 3* | 401) pass "$lbl → HTTP $code  $srv" ;;
+    000 | "") fail "$lbl ($url) → no response (app down or wrong port)" ;;
+    *) warn "$lbl → HTTP $code  $srv" ;;
   esac
 }
 
@@ -137,14 +152,14 @@ info "[3] HTTP layer-7 probes (direct to app, no Traefik)"
 # ============================================================
 
 echo
-probe "EveBox"              "$HOME_WG_IP" 19636
+probe "EveBox" "$HOME_WG_IP" 19636
 probe "Honeypot dashboard" "$HOME_WG_IP" 19092
-probe "Kibana"             "$HOME_WG_IP" 19601
-probe "Tanner web"         "$HOME_WG_IP" 19091
-probe "Snare"              "$HOME_WG_IP" 19082
-probe "Arkime"             "$HOME_WG_IP" 19080
-probe "HTTP honeypot"      "$HOME_WG_IP" 19081
-probe "API honeypot"       "$HOME_WG_IP" 18083
+probe "Kibana" "$HOME_WG_IP" 19601
+probe "Tanner web" "$HOME_WG_IP" 19091
+probe "Snare" "$HOME_WG_IP" 19082
+probe "Arkime" "$HOME_WG_IP" 19080
+probe "HTTP honeypot" "$HOME_WG_IP" 19081
+probe "API honeypot" "$HOME_WG_IP" 18083
 
 # ============================================================
 info "[4] WireGuard-bound listener inventory"
@@ -158,15 +173,15 @@ fi
 
 # ============================================================
 if [[ -n "$VPS_SSH" ]]; then
-info "[5] Port visibility from VPS ($VPS_SSH)"
-# ============================================================
+  info "[5] Port visibility from VPS ($VPS_SSH)"
+  # ============================================================
   echo "  SSH-ing to VPS to check which ports are reachable over WireGuard..."
   HOME_WG=$(ip -4 addr show wg0 2>/dev/null | grep 'inet ' | awk '{print $2}' | cut -d/ -f1)
   if [[ -z "$HOME_WG" ]]; then
     warn "Could not determine WireGuard IP — skipping VPS-side checks"
   else
     for spec in "19636:evebox" "19092:dashboard" "19601:kibana" "19091:tanner" "19082:snare" "19080:arkime" "19081:http-honeypot" "18083:api-honeypot"; do
-      IFS=: read -r port lbl <<< "$spec"
+      IFS=: read -r port lbl <<<"$spec"
       result=$(ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=no -o ConnectTimeout=5 "$VPS_SSH" \
         "timeout 3 bash -c '</dev/tcp/${HOME_WG}/${port}' 2>/dev/null && echo OPEN || echo CLOSED" 2>/dev/null)
       if [[ "$result" == "OPEN" ]]; then

@@ -23,6 +23,7 @@ nothing here needs the honeypot's real internet-facing IP specifically,
 since this container has no meaningful public IP of its own anyway (it
 sits behind HP_BIND=10.8.0.2 and WireGuard/NAT).
 """
+
 import sys
 
 TARGET = "honeypot.py"
@@ -34,12 +35,16 @@ IMPORT_OLD = """from core.tools import (
     mkdir,
     stop_plugins,
 )"""
-IMPORT_NEW = """from core.tools import (  """ + MARKER + """
+IMPORT_NEW = (
+    """from core.tools import (  """
+    + MARKER
+    + """
     get_local_ip,
     import_plugins,
     mkdir,
     stop_plugins,
 )"""
+)
 
 CALL_OLD = "    cfg_options['public_ip'] = get_public_ip(cfg_options['public_ip_url'])"
 CALL_NEW = "    cfg_options['public_ip'] = get_local_ip().encode('utf-8')  " + MARKER
@@ -51,9 +56,13 @@ if MARKER in src:
     sys.exit(0)  # already patched, idempotent
 
 if src.count(IMPORT_OLD) != 1:
-    sys.exit(f"no_egress_patch: expected exactly one match for the import block in {TARGET}, found {src.count(IMPORT_OLD)}")
+    sys.exit(
+        f"no_egress_patch: expected exactly one match for the import block in {TARGET}, found {src.count(IMPORT_OLD)}"
+    )
 if src.count(CALL_OLD) != 1:
-    sys.exit(f"no_egress_patch: expected exactly one match for the get_public_ip call in {TARGET}, found {src.count(CALL_OLD)}")
+    sys.exit(
+        f"no_egress_patch: expected exactly one match for the get_public_ip call in {TARGET}, found {src.count(CALL_OLD)}"
+    )
 
 src = src.replace(IMPORT_OLD, IMPORT_NEW, 1)
 src = src.replace(CALL_OLD, CALL_NEW, 1)

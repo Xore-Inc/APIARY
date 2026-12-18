@@ -36,6 +36,7 @@ deliberate design goal elsewhere in this stack.
 Same shape as hellpot/router_patch.py: exact-match string replacement with
 a marker for idempotency, applied at Docker build time.
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: raised WriteTimeout for cold Ollama loads (#1513)"
@@ -61,7 +62,7 @@ def main():
     if count != 1:
         raise SystemExit(
             "timeout_patch.py: expected exactly 1 match for SetupServer()'s "
-            "timeouts, found {}".format(count)
+            f"timeouts, found {count}"
         )
     TARGET.write_text(text.replace(OLD, NEW, 1))
 

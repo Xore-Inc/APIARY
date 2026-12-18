@@ -11,17 +11,27 @@
 #
 #   sudo cape-antivm-run.sh --pafish PATH --out OUT_DIR
 set -euo pipefail
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 pafish='' out=''
 while (($#)); do
   case $1 in
-    --pafish) pafish=${2:?}; shift ;;
-    --out) out=${2:?}; shift ;;
-    *) echo "unknown argument $1" >&2; exit 2 ;;
+    --pafish)
+      pafish=${2:?}; shift
+      ;;
+    --out)
+      out=${2:?}; shift
+      ;;
+    *)
+      echo "unknown argument $1" >&2; exit 2
+      ;;
   esac
   shift
 done
-[[ -f $pafish && -n $out ]] || { echo "--pafish FILE and --out DIR are required" >&2; exit 2; }
+[[ -f $pafish && -n $out ]] || {
+  echo "--pafish FILE and --out DIR are required" >&2; exit 2
+}
 defaults=/etc/default/honeypot-cape
 api=$(sed -n 's/^CAPE_API_BASE=//p' "$defaults" | tail -1 | tr -d '"')
 api=${api:-http://127.0.0.1:8000}
@@ -32,23 +42,27 @@ install -d -m 0700 "$out"
 auth=()
 if grep -q '^CAPE_API_TOKEN=.' "$defaults"; then
   # header from a 0600 file, never on the command line
-  hdr=$(mktemp); chmod 0600 "$hdr"
+  hdr=$(mktemp)
+  chmod 0600 "$hdr"
   trap 'rm -f -- "$hdr"' EXIT
   printf 'Authorization: Token %s\n' "$(sed -n 's/^CAPE_API_TOKEN=//p' "$defaults" | tail -1 | tr -d '"')" >"$hdr"
   auth=(-H "@$hdr")
 fi
 
-submit() {  # file package -> prints task id
+submit() { # file package -> prints task id
   curl -fsS "${auth[@]}" -F "file=@$1" -F "package=$2" -F "timeout=150" -F "options=" "$api/apiv2/tasks/create/file/" |
     jq -r '.data.task_ids[0] // .task_id // empty'
 }
 
-one() {  # file package label
+one() { # file package label
   local file=$1 package=$2 label=$3 id status=unknown deadline
   exec 9>"$lock"
   flock 9
   id=$(submit "$file" "$package")
-  [[ $id =~ ^[0-9]+$ ]] || { echo "CAPE did not accept the $label task" >&2; flock -u 9; return 1; }
+  [[ $id =~ ^[0-9]+$ ]] || {
+    echo "CAPE did not accept the $label task" >&2
+    flock -u 9; return 1
+  }
   echo "$id" >"$out/$label-task.txt"
   deadline=$((SECONDS + 1200))
   while ((SECONDS < deadline)); do

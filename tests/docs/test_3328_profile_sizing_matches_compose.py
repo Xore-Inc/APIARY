@@ -4,6 +4,7 @@ A hand-written sizing table is wrong the first time somebody edits a `cpus:`
 line. Recompute it here instead, so CI fails on the commit that introduces the
 drift rather than on an operator discovering it.
 """
+
 import re
 import subprocess
 import sys
@@ -18,8 +19,7 @@ if str(ROOT) not in sys.path:
 
 
 def test_sizing_script_runs():
-    out = subprocess.run(
-        [sys.executable, str(SIZING)], capture_output=True, text=True, timeout=120)
+    out = subprocess.run([sys.executable, str(SIZING)], capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr
     assert "full:" in out.stdout
 
@@ -34,8 +34,8 @@ def test_readme_table_matches_compose_files():
 
     readme = README.read_text(encoding="utf-8")
     rows = re.findall(
-        r"^\| `([a-z-]+)` \| (\d+) \| ([\d.]+) \| ([\d.]+) GiB \|$",
-        readme, re.MULTILINE)
+        r"^\| `([a-z-]+)` \| (\d+) \| ([\d.]+) \| ([\d.]+) GiB \|$", readme, re.MULTILINE
+    )
     assert rows, "no sizing table rows found in the README -- the table moved or lost its format"
 
     for profile, stacks, cpus, gib in rows:
@@ -46,18 +46,18 @@ def test_readme_table_matches_compose_files():
             compose = sizing.stack_for(entry)
             if compose is None:
                 continue
-            c, m = sizing.declared_limits(
-                compose.read_text(encoding="utf-8", errors="replace"))
+            c, m = sizing.declared_limits(compose.read_text(encoding="utf-8", errors="replace"))
             total_cpus += c
             total_mem += m
         assert int(stacks) == len(entries), (
-            f"{profile}: README says {stacks} stacks, profile lists {len(entries)}")
+            f"{profile}: README says {stacks} stacks, profile lists {len(entries)}"
+        )
         assert float(cpus) == round(total_cpus, 1), (
-            f"{profile}: README says {cpus} cpus, compose files declare "
-            f"{total_cpus:g}")
+            f"{profile}: README says {cpus} cpus, compose files declare {total_cpus:g}"
+        )
         assert abs(float(gib) - total_mem / 1024**3) < 0.05, (
-            f"{profile}: README says {gib} GiB, compose files declare "
-            f"{total_mem / 1024**3:.1f} GiB")
+            f"{profile}: README says {gib} GiB, compose files declare {total_mem / 1024**3:.1f} GiB"
+        )
         del text
 
 

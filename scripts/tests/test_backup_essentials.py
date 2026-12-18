@@ -19,6 +19,7 @@ No network and no real hosts: `ssh`/`scp` are stubs on PATH that serve canned
 tar streams for the homeserver and VPS collectors and run the trivial
 follow-up commands locally. The fixtures hold placeholder bytes only.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -102,28 +103,27 @@ class BackupEssentialsTest(unittest.TestCase):
         return root
 
     def _hs_tar(self, omit: str | None = None) -> pathlib.Path:
-        files = {rel: "placeholder\n" for rel in REQUIRED.values()}
+        files = dict.fromkeys(REQUIRED.values(), "placeholder\n")
         if omit:
             files.pop(REQUIRED[omit])
         out = self.tmp / "hs.tar"
         make_tar(out, self._tree("hs", files))
         return out
 
-    def _run(self, *args: str, omit: str | None = None, script: pathlib.Path = SCRIPT,
-             env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-        self.dest = {
-            "usb": self.tmp / "dest-usb",
-            "disk": self.tmp / "dest-disk",
-            "srv": self.tmp / "dest-srv" / "apiary-backups",
-        }
+    def _run(
+        self,
+        *args: str,
+        omit: str | None = None,
+        script: pathlib.Path = SCRIPT,
+        env_extra: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess:
+        self.dest = {"srv": self.tmp / "dest-srv" / "apiary-backups"}
         (self.tmp / "dest-srv").mkdir(exist_ok=True)
         env = {
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "HOME": str(self.tmp),
             "HOMESERVER_SSH": "fake-hs",
             "VPS_SSH": "fake-vps",
-            "DEST_LOCAL_USB": str(self.dest["usb"]),
-            "DEST_LOCAL_DISK": str(self.dest["disk"]),
             "DEST_SERVER_USB": str(self.dest["srv"]),
             "REPO_DIR": str(self.tmp / "no-checkout"),
             "BACKUP_ENCRYPT": "0",
@@ -131,22 +131,24 @@ class BackupEssentialsTest(unittest.TestCase):
             "FAKE_VPS_TAR": str(self.vps_tar),
         }
         env.update(env_extra or {})
-        return subprocess.run(["bash", str(script), *args], env=env, text=True,
-                              capture_output=True, timeout=120)
+        return subprocess.run(
+            ["bash", str(script), *args], env=env, text=True, capture_output=True, timeout=120
+        )
 
     def _archives(self, d: pathlib.Path) -> list[pathlib.Path]:
         return sorted(d.glob("apiary-essentials-*.tar.gz")) if d.is_dir() else []
 
     # -- the happy path ------------------------------------------------------
 
-    def test_complete_run_exits_zero_and_writes_all_three(self) -> None:
+    def test_complete_run_exits_zero_and_writes_the_homeserver_usb(self) -> None:
         r = self._run()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("stored in 3 of 3 locations", r.stderr)
-        for d in self.dest.values():
-            self.assertEqual(len(self._archives(d)), 1, d)
+        self.assertIn("stored on", r.stderr)
+        self.assertEqual(len(self._archives(self.dest["srv"])), 1)
+        # no other destination exists any more (#4456)
+        self.assertFalse((self.tmp / "apiary-backups").exists())
         # the archive self-describes as complete
-        arc = self._archives(self.dest["disk"])[0]
+        arc = self._archives(self.dest["srv"])[0]
         with tarfile.open(arc) as tf:
             manifest = tf.extractfile("./MANIFEST.txt").read().decode()
         self.assertIn("status     complete", manifest)
@@ -160,13 +162,13 @@ class BackupEssentialsTest(unittest.TestCase):
                 self.assertEqual(r.returncode, 1, r.stderr)
                 self.assertIn("ERROR: REQUIRED item missing", r.stderr)
                 self.assertIn("archive is INCOMPLETE", r.stderr)
-                # a partial archive is still written to every destination
-                self.assertEqual(len(self._archives(self.dest["disk"])), 1)
-                arc = self._archives(self.dest["disk"])[0]
+                # a partial archive is still written to the USB disk
+                self.assertEqual(len(self._archives(self.dest["srv"])), 1)
+                arc = self._archives(self.dest["srv"])[0]
                 with tarfile.open(arc) as tf:
                     manifest = tf.extractfile("./MANIFEST.txt").read().decode()
                 self.assertIn("INCOMPLETE", manifest)
-                shutil.rmtree(self.dest["disk"])
+                shutil.rmtree(self.dest["srv"])
 
     def test_dry_run_also_fails_on_missing_item(self) -> None:
         r = self._run("--dry-run", omit="operator-state export")
@@ -175,25 +177,28 @@ class BackupEssentialsTest(unittest.TestCase):
 
     # -- destinations --------------------------------------------------------
 
-    def test_unwritable_destination_is_a_failed_destination(self) -> None:
-        blocker = self.tmp / "blocker"
-        blocker.write_text("a file, so mkdir -p beneath it fails")
-        r = self._run(env_extra={"DEST_LOCAL_DISK": str(blocker / "apiary-backups")})
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("not writable", r.stderr)
-        self.assertIn("1 destination(s) FAILED", r.stderr)
-        self.assertIn("stored in 2 of 3 locations", r.stderr)
-        # the other two still got the archive
-        self.assertEqual(len(self._archives(self.dest["usb"])), 1)
-        self.assertEqual(len(self._archives(self.dest["srv"])), 1)
+    def test_workstation_destinations_are_gone(self) -> None:
+        text = SCRIPT.read_text()
+        for gone in ("DEST_LOCAL_USB", "DEST_LOCAL_DISK", "00586654", "copy_local"):
+            self.assertNotIn(gone, text)
+        self.assertIn("mountpoint -q", text)
 
-    def test_unmounted_usb_path_is_failed_and_never_written(self) -> None:
-        ghost = pathlib.Path("/run/media/bkess-test-nonexistent/apiary-backups")
-        self.assertFalse(ghost.parent.exists())
-        r = self._run(env_extra={"DEST_LOCAL_USB": str(ghost)})
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("not on a mounted filesystem", r.stderr)
-        self.assertFalse(ghost.parent.exists(), "mountpoint -q safety must keep the path uncreated")
+    def test_runbooks_come_from_origin_main_not_the_working_tree(self) -> None:
+        checkout = self.tmp / "no-checkout"
+        (checkout / "docs").mkdir(parents=True)
+        (checkout / "docs" / "BACKUP-ESSENTIALS.md").write_text("from main\n")
+        self._git(checkout, "init", "-q")
+        self._git(checkout, "add", "-A")
+        self._git(checkout, "commit", "-q", "-m", "main")
+        self._git(checkout, "update-ref", "refs/remotes/origin/main", "HEAD")
+        (checkout / "docs" / "BACKUP-ESSENTIALS.md").write_text("dirty working tree\n")
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("runbooks from origin/main", r.stderr)
+        arc = self._archives(self.dest["srv"])[0]
+        with tarfile.open(arc) as tf:
+            body = tf.extractfile("./repo/docs/BACKUP-ESSENTIALS.md").read().decode()
+        self.assertEqual(body, "from main\n")
 
     def test_unmounted_server_usb_is_failed(self) -> None:
         r = self._run(env_extra={"FAKE_SERVER_MOUNTED": "0"})
@@ -211,8 +216,10 @@ class BackupEssentialsTest(unittest.TestCase):
         inst.parent.mkdir(exist_ok=True)
         shutil.copy(SCRIPT, inst)
         # install-backup-essentials.sh puts the #3596 resolver beside it.
-        shutil.copy(REPO_ROOT / "scripts" / "lib" / "task-container.sh",
-                    inst.parent / "apiary-task-container.sh")
+        shutil.copy(
+            REPO_ROOT / "scripts" / "lib" / "task-container.sh",
+            inst.parent / "apiary-task-container.sh",
+        )
         stamp_file = pathlib.Path(str(inst) + ".src-sha256")
         stamp_file.unlink(missing_ok=True)
         if stamp is not None:
@@ -231,9 +238,18 @@ class BackupEssentialsTest(unittest.TestCase):
         self.assertIn("install-backup-essentials.sh", r.stderr)
 
     def _git(self, repo: pathlib.Path, *args: str) -> None:
-        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
-                       env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
-                            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+        subprocess.run(
+            ["git", "-C", str(repo), *args],
+            check=True,
+            capture_output=True,
+            env={
+                **os.environ,
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+            },
+        )
 
     def test_stamp_is_compared_with_origin_main_not_the_working_tree(self) -> None:
         # #4212: REPO_DIR is a checkout that lags main (APIARY-grit on
@@ -253,7 +269,8 @@ class BackupEssentialsTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("installed copy", r.stderr)
         pathlib.Path(str(inst) + ".src-sha256").write_text(
-            hashlib.sha256(b"# older grit-base copy\n").hexdigest() + "\n")
+            hashlib.sha256(b"# older grit-base copy\n").hexdigest() + "\n"
+        )
         r = self._run(script=inst)
         self.assertIn("differs from origin/main", r.stderr)
 
@@ -270,13 +287,12 @@ class BackupEssentialsTest(unittest.TestCase):
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "HOME": str(self.tmp),
             "HOMESERVER_SSH": "fake-hs",
-            "DEST_LOCAL_USB": str(self.dest["usb"]),
-            "DEST_LOCAL_DISK": str(self.dest["disk"]),
             "DEST_SERVER_USB": str(self.dest["srv"]),
             "REPO_DIR": str(self.tmp / "no-checkout"),
         }
-        r = subprocess.run(["bash", str(inst), "--check"], env=env, text=True,
-                           capture_output=True, timeout=60)
+        r = subprocess.run(
+            ["bash", str(inst), "--check"], env=env, text=True, capture_output=True, timeout=60
+        )
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("installed copy of this script is stale", r.stderr)
 
@@ -284,9 +300,11 @@ class BackupEssentialsTest(unittest.TestCase):
 
     def test_collector_looks_where_the_installer_conf_really_lives(self) -> None:
         text = SCRIPT.read_text()
-        for path in ("/etc/apiary/install-home.conf",
-                     "/root/apiary-install/install-homeserver.conf",
-                     "/home/*/install/install-homeserver.conf"):
+        for path in (
+            "/etc/apiary/install-home.conf",
+            "/root/apiary-install/install-homeserver.conf",
+            "/home/*/install/install-homeserver.conf",
+        ):
             self.assertIn(path, text)
 
     def test_installer_writes_the_stamp_the_script_reads(self) -> None:

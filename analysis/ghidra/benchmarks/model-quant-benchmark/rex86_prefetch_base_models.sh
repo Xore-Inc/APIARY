@@ -30,15 +30,17 @@ echo "=== PREFETCH: start $(date -u +%FT%TZ) ==="
 require_free_gb() {
   local need_gb="$1" avail_gb
   avail_gb=$(df --output=avail -BG /var | tail -1 | tr -dc '0-9')
-  if (( avail_gb < need_gb * 2 + 50 )); then
-    echo "=== SKIPPING: only ${avail_gb}GB free on /var, want $(( need_gb * 2 + 50 ))GB margin for a ~${need_gb}GB download (source+GGUF coexist mid-conversion) ===" >&2
+  if ((avail_gb < need_gb * 2 + 50)); then
+    echo "=== SKIPPING: only ${avail_gb}GB free on /var, want $((need_gb * 2 + 50))GB margin for a ~${need_gb}GB download (source+GGUF coexist mid-conversion) ===" >&2
     return 1
   fi
   return 0
 }
 
 fetch() {
-  name="$1"; hf_repo="$2"; need_gb="${3:-70}"
+  name="$1"
+  hf_repo="$2"
+  need_gb="${3:-70}"
   f16_path="$WORK/other-models/${name}-f16.gguf"
   if [[ -f "$f16_path" ]]; then
     echo "=== ${name}: f16 GGUF already present, skipping ==="
@@ -85,19 +87,19 @@ snapshot_download('${hf_repo}', revision=rev, local_dir='/work/other-models/${na
 # Smallest first, deliberately -- real results (and reclaimed disk once
 # rex86_run_all_base.sh's own quantize+cleanup runs) accumulate before the
 # largest, riskiest download is even attempted.
-fetch qwen-32b-instruct       "Qwen/Qwen2.5-Coder-32B-Instruct"          65
-fetch deepseek-coder-33b      "deepseek-ai/deepseek-coder-33b-instruct"  67
-fetch codellama-34b-instruct  "codellama/CodeLlama-34b-Instruct-hf"      68
-fetch wizardcoder-33b         "WizardLMTeam/WizardCoder-33B-V1.1"        67
-fetch phind-codellama-34b     "Phind/Phind-CodeLlama-34B-v2"             68
-fetch mixtral-8x7b            "mistralai/Mixtral-8x7B-Instruct-v0.1"     94
-fetch qwen-72b-instruct       "Qwen/Qwen2.5-72B-Instruct"                146
+fetch qwen-32b-instruct "Qwen/Qwen2.5-Coder-32B-Instruct" 65
+fetch deepseek-coder-33b "deepseek-ai/deepseek-coder-33b-instruct" 67
+fetch codellama-34b-instruct "codellama/CodeLlama-34b-Instruct-hf" 68
+fetch wizardcoder-33b "WizardLMTeam/WizardCoder-33B-V1.1" 67
+fetch phind-codellama-34b "Phind/Phind-CodeLlama-34B-v2" 68
+fetch mixtral-8x7b "mistralai/Mixtral-8x7B-Instruct-v0.1" 94
+fetch qwen-72b-instruct "Qwen/Qwen2.5-72B-Instruct" 146
 # ~470GB alone -- by far the largest and riskiest fetch here. Only
 # attempted if require_free_gb's margin genuinely clears (needs ~990GB
 # free at the moment this line runs, given the 2x-plus-50GB rule above),
 # which will usually mean waiting for earlier fetches' disk use to be
 # reclaimed by rex86_run_all_base.sh's own downstream processing first
 # rather than actually failing outright.
-fetch deepseek-coder-v2-full  "deepseek-ai/DeepSeek-Coder-V2-Instruct"   470
+fetch deepseek-coder-v2-full "deepseek-ai/DeepSeek-Coder-V2-Instruct" 470
 
 echo "=== PREFETCH: done $(date -u +%FT%TZ) ==="

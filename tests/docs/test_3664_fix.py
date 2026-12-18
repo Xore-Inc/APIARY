@@ -6,6 +6,7 @@ when Docker restarts.
 WantedBy on docker.service starts it again. The installer renders the unit
 and runs `systemctl enable --now`, so the WantedBy takes effect on re-run.
 """
+
 from __future__ import annotations
 
 import pathlib

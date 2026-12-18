@@ -43,6 +43,6 @@ def test_listener_stays_off_the_llm_network_address():
 def test_healthcheck_probes_the_bound_address():
     host, _, _ = _listen_addr().rpartition(":")
     assert f"http://{host}:8081/livez" in COMPOSE
-    healthcheck = COMPOSE[COMPOSE.index("    healthcheck:"):]
+    healthcheck = COMPOSE[COMPOSE.index("    healthcheck:") :]
     healthcheck = healthcheck[: healthcheck.index("start_period")]
     assert "127.0.0.1" not in healthcheck

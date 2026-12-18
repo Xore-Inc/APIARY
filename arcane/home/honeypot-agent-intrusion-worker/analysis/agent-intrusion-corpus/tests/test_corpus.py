@@ -17,6 +17,7 @@ replay expectations"):
    pass it (the same "don't just test the happy path" reasoning
    analysis/tests/test_cdc_dedup_prototype.py's own suite already follows).
 """
+
 import copy
 import sys
 import unittest
@@ -48,7 +49,9 @@ class TestCorpusValidatesClean(unittest.TestCase):
 
     def test_has_benign_near_neighbors(self):
         benign = [e for e in self.events if e["is_benign"]]
-        self.assertGreaterEqual(len(benign), 5, "too few benign near-neighbors to meaningfully measure false positives")
+        self.assertGreaterEqual(
+            len(benign), 5, "too few benign near-neighbors to meaningfully measure false positives"
+        )
 
     def test_benign_events_never_expect_escalation(self):
         for e in self.events:
@@ -92,14 +95,12 @@ class TestSafetyConstraints(unittest.TestCase):
 
     def test_schema_file_is_valid_json(self):
         import json
+
         json.loads(validate_corpus.SCHEMA_PATH.read_text(encoding="utf-8"))
 
     def test_no_non_test_net_addresses_outside_allowlist(self):
         for i, e in enumerate(self.events, start=1):
-            errors = [
-                err for err in validate_corpus.validate_event(e, i)
-                if "TEST-NET" in err
-            ]
+            errors = [err for err in validate_corpus.validate_event(e, i) if "TEST-NET" in err]
             self.assertEqual(errors, [], f"{e['event_id']}: {errors}")
 
     def test_no_obviously_real_looking_secrets(self):
@@ -113,11 +114,13 @@ class TestSafetyConstraints(unittest.TestCase):
         # in fails loudly instead of silently.
         forbidden_prefixes = ("AKIA", "ASIA", "ghp_", "gho_", "github_pat_", "tskey-auth-")
         import json
+
         for e in self.events:
             blob = json.dumps(e["raw"])
             for prefix in forbidden_prefixes:
                 self.assertNotIn(
-                    prefix, blob,
+                    prefix,
+                    blob,
                     f"{e['event_id']}: raw contains {prefix!r} -- looks like a real credential prefix, "
                     "even inside a synthetic corpus this should never appear verbatim",
                 )
@@ -177,10 +180,7 @@ class TestValidatorCatchesCorruption(unittest.TestCase):
         broken = copy.deepcopy(self.events[0])
         broken["raw"]["dest_ip"] = "2001:db8::dead"
         broken["raw"]["process_args"] = ["--peer", "[2001:db8::1]:443"]
-        errors = [
-            e for e in validate_corpus.validate_event(broken, 1)
-            if "TEST-NET" in e
-        ]
+        errors = [e for e in validate_corpus.validate_event(broken, 1) if "TEST-NET" in e]
         self.assertEqual(errors, [], f"RFC 3849 addresses wrongly flagged: {errors}")
 
     def test_no_duplicate_address_errors_for_keyed_value_matching_regex(self):
@@ -226,31 +226,36 @@ class TestSchemaParity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import json
+
         cls.schema = json.loads(validate_corpus.SCHEMA_PATH.read_text(encoding="utf-8"))
         cls.props = cls.schema["properties"]
 
     def test_required_fields_match_schema(self):
         self.assertEqual(
-            set(validate_corpus.REQUIRED_FIELDS), set(self.schema["required"]),
+            set(validate_corpus.REQUIRED_FIELDS),
+            set(self.schema["required"]),
             "schema.json's required[] and validate_corpus.REQUIRED_FIELDS disagree -- "
             "update both (a schema-only tightening would otherwise silently lose enforcement)",
         )
 
     def test_phase_enum_matches_schema(self):
         self.assertEqual(
-            sorted(self.props["phase"]["enum"]), sorted(validate_corpus.PHASES),
+            sorted(self.props["phase"]["enum"]),
+            sorted(validate_corpus.PHASES),
             "schema.json's phase enum and validate_corpus.PHASES disagree -- update both",
         )
 
     def test_encoding_layer_enum_matches_schema(self):
         self.assertEqual(
-            sorted(self.props["encoding_layer"]["enum"]), sorted(validate_corpus.ENCODING_LAYERS),
+            sorted(self.props["encoding_layer"]["enum"]),
+            sorted(validate_corpus.ENCODING_LAYERS),
             "schema.json's encoding_layer enum and validate_corpus.ENCODING_LAYERS disagree -- update both",
         )
 
     def test_event_id_pattern_matches_schema(self):
         self.assertEqual(
-            validate_corpus.EVENT_ID_RE.pattern, self.props["event_id"]["pattern"],
+            validate_corpus.EVENT_ID_RE.pattern,
+            self.props["event_id"]["pattern"],
             "schema.json's event_id pattern and validate_corpus.EVENT_ID_RE disagree -- update both",
         )
 

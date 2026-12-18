@@ -30,6 +30,7 @@ Usage:
 Exits non-zero on any mismatch, naming the operation and the status it
 answered instead.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -158,7 +159,9 @@ def main() -> int:
             )
 
     if not secured:
-        print(f"{args.contract} declares no secured operations -- refusing to pass", file=sys.stderr)
+        print(
+            f"{args.contract} declares no secured operations -- refusing to pass", file=sys.stderr
+        )
         return 1
     print(f"{len(secured)} secured, {len(public)} public, per {args.contract.name}")
     for _, path in skipped:

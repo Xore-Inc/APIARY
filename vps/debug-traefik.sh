@@ -35,16 +35,31 @@
 DOMAIN="${1:?usage: debug-traefik.sh <domain>}"
 WG_HOME="10.8.0.2"
 TRAEFIK_API="http://127.0.0.1:8080"
-PASS=0; FAIL=0; WARN=0
+PASS=0
+FAIL=0
+WARN=0
 
-GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[0;33m'
-CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+YELLOW='\033[0;33m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+NC='\033[0m'
 
-pass() { echo -e "  ${GREEN}[PASS]${NC} $*"; ((PASS++)); }
-fail() { echo -e "  ${RED}[FAIL]${NC} $*"; ((FAIL++)); }
-warn() { echo -e "  ${YELLOW}[WARN]${NC} $*"; ((WARN++)); }
+pass() {
+  echo -e "  ${GREEN}[PASS]${NC} $*"
+  ((PASS++))
+}
+fail() {
+  echo -e "  ${RED}[FAIL]${NC} $*"
+  ((FAIL++))
+}
+warn() {
+  echo -e "  ${YELLOW}[WARN]${NC} $*"
+  ((WARN++))
+}
 info() { echo -e "\n${CYAN}${BOLD}$*${NC}"; }
-sep()  { echo -e "${CYAN}───────────────────────────────────────────────────────${NC}"; }
+sep() { echo -e "${CYAN}───────────────────────────────────────────────────────${NC}"; }
 tcp_open() { timeout 3 bash -c "</dev/tcp/$1/$2" 2>/dev/null; }
 
 # label | subdomain | home-port (10.8.0.2:PORT) | expected-status-hint
@@ -172,7 +187,7 @@ fi
 info "[4] Per-vhost checks"
 
 for entry in "${VHOSTS[@]}"; do
-  IFS='|' read -r label sub home_port notes <<< "$entry"
+  IFS='|' read -r label sub home_port notes <<<"$entry"
   label=$(echo "$label" | xargs)
   sub=$(echo "$sub" | xargs)
   home_port=$(echo "$home_port" | xargs)
@@ -204,13 +219,13 @@ for entry in "${VHOSTS[@]}"; do
     --resolve "${host}:443:127.0.0.1" "https://${host}/" 2>/dev/null)
 
   case "$http_code" in
-    200|20*)      pass   "HTTPS → $http_code (OK)" ;;
-    401|302|307)  warn   "HTTPS → $http_code (auth redirect — expected IF section [2]'s Keycloak check passed; if that failed, this code means nothing and the real problem is Keycloak itself)" ;;
-    404)          warn   "HTTPS → 404 (router matched but app returned not-found)" ;;
-    421)          fail   "HTTPS → 421 Misdirected Request — Traefik has NO router for '$host' (or SNI cert mismatch)" ;;
-    502)          fail   "HTTPS → 502 Bad Gateway — router exists but backend $WG_HOME:$home_port not responding" ;;
-    000|'')       fail   "HTTPS → no response (connection refused or TLS error)" ;;
-    *)            warn   "HTTPS → $http_code" ;;
+    200 | 20*) pass "HTTPS → $http_code (OK)" ;;
+    401 | 302 | 307) warn "HTTPS → $http_code (auth redirect — expected IF section [2]'s Keycloak check passed; if that failed, this code means nothing and the real problem is Keycloak itself)" ;;
+    404) warn "HTTPS → 404 (router matched but app returned not-found)" ;;
+    421) fail "HTTPS → 421 Misdirected Request — Traefik has NO router for '$host' (or SNI cert mismatch)" ;;
+    502) fail "HTTPS → 502 Bad Gateway — router exists but backend $WG_HOME:$home_port not responding" ;;
+    000 | '') fail "HTTPS → no response (connection refused or TLS error)" ;;
+    *) warn "HTTPS → $http_code" ;;
   esac
 
 done

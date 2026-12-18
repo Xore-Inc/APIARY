@@ -54,11 +54,13 @@ reap_min_age_s="${APIARY_TEST_REAP_MIN_AGE_S:-3600}"
 for stale_id in $(docker ps -aq --filter "name=^/es-dionaea-incidents-test-" 2>/dev/null); do
   stale_created="$(docker inspect -f '{{.Created}}' "$stale_id" 2>/dev/null)" || continue
   stale_epoch="$(date -u -d "$stale_created" +%s 2>/dev/null)" || continue
-  [ "$(( $(date -u +%s) - stale_epoch ))" -ge "$reap_min_age_s" ] || continue
+  [ "$(($(date -u +%s) - stale_epoch))" -ge "$reap_min_age_s" ] || continue
   docker rm -fv "$stale_id" >/dev/null 2>&1 || true
 done
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 pass() { echo "ok - $*"; }
 
 # Auto-creating an index (or a data stream's first backing index) makes the
@@ -78,7 +80,9 @@ es_index() {
       -H 'Content-Type: application/json' -d "$body" 2>&1)"
     code="${out##*$'\n'}"
     case "$code" in
-      2*) printf '%s' "${out%$'\n'*}"; return 0 ;;
+      2*)
+        printf '%s' "${out%$'\n'*}"; return 0
+        ;;
       503) sleep $((attempt * 5)) ;;
       *) break ;;
     esac
@@ -130,7 +134,9 @@ docker run -d --name "$container" -p "127.0.0.1::9200" \
 # main red on 2026-12-01 and 2026-12-02) and that host path is never exercised
 # by pull requests, which run on fresh GitHub-hosted VMs.
 port="$(docker port "$container" 9200/tcp | head -n1 | sed 's/.*://')"
-[ -n "$port" ] || { echo "FAIL: no host port published for $container" >&2; exit 1; }
+[ -n "$port" ] || {
+  echo "FAIL: no host port published for $container" >&2; exit 1
+}
 es_url="http://127.0.0.1:${port}"
 # /_cluster/health answers 200 as soon as the HTTP layer is up, even while
 # the cluster is still red and no shard can be allocated yet. Waiting on
@@ -164,7 +170,7 @@ body_start=$((start_line + 3))
 end_line=$(tail -n "+$body_start" "$src_root/arcane/home/honeypot-init/analysis/elasticsearch-setup.sh" | grep -n '^JSON$' | head -1 | cut -d: -f1)
 body_end=$((body_start + end_line - 2))
 tmp="$(mktemp -d)"
-sed -n "${body_start},${body_end}p" "$src_root/arcane/home/honeypot-init/analysis/elasticsearch-setup.sh" > "$tmp/template.json"
+sed -n "${body_start},${body_end}p" "$src_root/arcane/home/honeypot-init/analysis/elasticsearch-setup.sh" >"$tmp/template.json"
 
 python3 -c "import json; json.load(open('$tmp/template.json'))" ||
   fail "extracted template body is not valid JSON -- extraction line range needs updating"

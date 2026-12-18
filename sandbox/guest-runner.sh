@@ -75,7 +75,7 @@ if $desktop; then
   done
   if pgrep -u "$sbx_uid" -x xfce4-session >/dev/null; then
     date -u +%FT%TZ >"$result/session-ready.txt"
-    sleep 5  # panel, desktop and autostart settle
+    sleep 5 # panel, desktop and autostart settle
   else
     echo "desktop session of $sbx_user did not start" >"$result/session-ready.txt"
   fi
@@ -135,7 +135,9 @@ target_browser=
 if [[ -r $run_config ]] && jq -e '.version == 1' "$run_config" >/dev/null 2>&1; then
   has_run_config=true
   window=$(jq -r '.duration_seconds // 120' "$run_config")
-  [[ $window =~ ^[0-9]+$ ]] && ((window >= 30 && window <= 200)) || window=120
+  # run-linux-sample.sh already bounds it (200 s, 360 s for the netgw gate's probe, #4543):
+  # a lower cap here silently turned the gate's 300 s window into 120 s.
+  [[ $window =~ ^[0-9]+$ ]] && ((window >= 30 && window <= 360)) || window=120
   start_location=$(jq -r '.start_location // "home"' "$run_config")
   change_extension=$(jq -r '.change_extension // false' "$run_config")
   hide_source=$(jq -r '.hide_source // false' "$run_config")
@@ -227,14 +229,14 @@ if $has_run_config && [[ $target_kind != url ]]; then
     elf-exe) ext=.elf ;;
     shell) ext=.sh ;;
     python) ext=.py ;;
-    javascript|jscript) ext=.js ;;
+    javascript | jscript) ext=.js ;;
     php) ext=.php ;;
     pe-exe) ext=.exe ;;
     pe-dll) ext=.dll ;;
     vbscript) ext=.vbs ;;
     batch) ext=.bat ;;
     powershell) ext=.ps1 ;;
-    odf|ooxml) ext=$doc_ext ;;
+    odf | ooxml) ext=$doc_ext ;;
     *) ext= ;;
   esac
   stem=$capture_name
@@ -288,8 +290,14 @@ gui_app=false
 # #4221/#4182: a URL run: the browser opens the URL; there is no sample to run.
 if [[ $target_kind == url && $target_url =~ ^https?:// ]] && $desktop; then
   case $target_browser in
-    chrome) runner=(google-chrome --no-default-browser-check --new-window "$target_url"); printf 'browser-chrome\n' >"$result/execution-mode.txt" ;;
-    *) runner=(firefox --new-window "$target_url"); printf 'browser-firefox\n' >"$result/execution-mode.txt" ;;
+    chrome)
+      runner=(google-chrome --no-default-browser-check --new-window "$target_url")
+      printf 'browser-chrome\n' >"$result/execution-mode.txt"
+      ;;
+    *)
+      runner=(firefox --new-window "$target_url")
+      printf 'browser-firefox\n' >"$result/execution-mode.txt"
+      ;;
   esac
   printf '%s\n' "$target_url" >"$result/target-url.txt"
   gui_app=true
@@ -298,7 +306,7 @@ fi
 wine_sample='Z:\opt\honeypot\input\sample'
 case "$kind" in
   url) ;;
-  odf|ooxml)
+  odf | ooxml)
     if $desktop; then
       # #4182: the document opens in LibreOffice in the persona's session; its
       # macros run when the (simulated or live) user enables them.
@@ -368,10 +376,22 @@ case "$kind" in
       printf 'static-policy\n' >"$result/execution-mode.txt"
     fi
     ;;
-  shell) runner=(/bin/bash "$sample"); printf 'bash\n' >"$result/execution-mode.txt" ;;
-  python) runner=(/usr/bin/python3 "$sample"); printf 'python3\n' >"$result/execution-mode.txt" ;;
-  javascript) runner=(/usr/bin/node "$sample"); printf 'nodejs\n' >"$result/execution-mode.txt" ;;
-  php) runner=(/usr/bin/php "$sample"); printf 'php-cli\n' >"$result/execution-mode.txt" ;;
+  shell)
+    runner=(/bin/bash "$sample")
+    printf 'bash\n' >"$result/execution-mode.txt"
+    ;;
+  python)
+    runner=(/usr/bin/python3 "$sample")
+    printf 'python3\n' >"$result/execution-mode.txt"
+    ;;
+  javascript)
+    runner=(/usr/bin/node "$sample")
+    printf 'nodejs\n' >"$result/execution-mode.txt"
+    ;;
+  php)
+    runner=(/usr/bin/php "$sample")
+    printf 'php-cli\n' >"$result/execution-mode.txt"
+    ;;
   elf-exe)
     chmod 0500 "$sample"
     runner=("$sample")
@@ -379,7 +399,7 @@ case "$kind" in
     # handler (still inside this VM, same uid, same strace). Say so.
     # #4182: on the Debian ARM guest an aarch64 ELF is the native one.
     if grep -qE 'x86-64|80386' "$result/file-type.txt" && [[ $(uname -m) == x86_64 ]] ||
-       grep -qE 'ARM aarch64' "$result/file-type.txt" && [[ $(uname -m) == aarch64 ]]; then
+      grep -qE 'ARM aarch64' "$result/file-type.txt" && [[ $(uname -m) == aarch64 ]]; then
       printf 'linux-native\n' >"$result/execution-mode.txt"
     else
       printf 'linux-qemu-user\n' >"$result/execution-mode.txt"
@@ -442,6 +462,9 @@ if ((${#runner[@]})); then
   # trace keeps processes, network and the file calls that change things.
   strace_filter=()
   ${gui_app:-false} && strace_filter=(-e 'trace=%process,%network,openat,creat,unlink,unlinkat,rename,renameat,renameat2,chmod,fchmodat,mkdir,mkdirat,symlink,symlinkat')
+  # #4568: the moment the sample (or the URL's browser) starts, the t0 of every
+  # offset the run view shows.
+  date -u +%FT%T.%3NZ >"$result/payload-started-at.txt"
   # #4338: in the background with its pid published, so the monitor can end
   # the window early on the host's stop key; the exit status is the same.
   timeout --signal=TERM --kill-after=10s "${window:-120}s" \
@@ -484,6 +507,25 @@ ps auxww >"$result/processes-after.txt"
 ss -H -t -u -n -a -p >"$result/sockets-after.txt" 2>&1 || true
 find /etc /home /opt /tmp /var/tmp -xdev -printf '%p\t%s\t%T@\n' 2>/dev/null | sort >"$result/files-after.tsv"
 comm -13 "$result/files-before.tsv" "$result/files-after.tsv" >"$result/files-created-or-changed.tsv" || true
+# #4182: what the run wrote, from the guest itself. The report's stdout gets the first bytes of
+# each small text file the run created or changed under /home and /tmp (browser, desktop and
+# cache noise left out), so the results show the content of a marker file, not only its path.
+{
+  echo
+  echo "## files written by the run (small text files, first 256 bytes)"
+  shown=0
+  while IFS=$'\t' read -r fpath fsize _; do
+    case $fpath in /home/* | /tmp/*) ;; *) continue ;; esac
+    case $fpath in */.cache/* | */.mozilla/* | */.config/* | */.local/* | */.thumbnails/* | */.dbus/* | /tmp/.X11-unix/* | /tmp/.ICE-unix/* | /tmp/systemd-private-*) continue ;; esac
+    [[ $fsize =~ ^[0-9]+$ ]] && ((fsize > 0 && fsize <= 4096)) || continue
+    [[ -f $fpath && ! -L $fpath ]] || continue
+    LC_ALL=C grep -Iq . "$fpath" 2>/dev/null || continue
+    printf '%s (%s bytes): %s\n' "$fpath" "$fsize" "$(head -c 256 -- "$fpath" 2>/dev/null | tr '\n\r' '  ')"
+    shown=$((shown + 1))
+    ((shown >= 40)) && break
+  done <"$result/files-created-or-changed.tsv"
+  ((shown > 0)) || echo "(none)"
+} >>"$result/stdout.txt" 2>/dev/null || true
 stop_instrumentation
 pcap_pid=
 date -u +%FT%TZ >"$result/finished-at.txt"
@@ -495,7 +537,7 @@ if ${has_run_config:-false}; then
     --argjson extension_changed "$extension_changed" --arg locale "$locale" \
     --arg started "$(cat "$result/started-at.txt" 2>/dev/null)" --arg finished "$(cat "$result/finished-at.txt")" \
     --arg interactivity "${interactivity:-default}" --arg control_mode "${control_mode:-}" \
-    --arg target_kind "${target_kind:-file}" --arg browser "${target_browser:-}" --arg desktop_user "$( ${desktop:-false} && printf %s "${sbx_user:-sandbox}")" \
+    --arg target_kind "${target_kind:-file}" --arg browser "${target_browser:-}" --arg desktop_user "$(${desktop:-false} && printf %s "${sbx_user:-sandbox}")" \
     --argjson interaction "$(jq -c . "$result/interaction-summary.json" 2>/dev/null || printf null)" \
     '{version: 1, applied: {target: $target_kind, browser: (if $target_kind == "url" then $browser else "" end), desktop_user: $desktop_user, control_mode: $control_mode, interactivity: $interactivity, interaction: $interaction, window_seconds: $window, start_dir: $start_dir, sample_path: $sample_path,
       sample_name: $sample_name, command_line_argv: $argv, uid: $uid, user: $user, elevate: $elevate,

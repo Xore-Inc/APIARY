@@ -19,6 +19,7 @@ matching the siblings.
 This test scans every shipped config/source file for the stale phrase, and
 pins the two enriched-output inputs to fingerprint explicitly.
 """
+
 import pathlib
 import sys
 
@@ -34,20 +35,31 @@ STALE_PHRASE = "Filebeat" + chr(39) + "s default file_identity (inode/device"
 # would otherwise be slow or noisy to walk (VCS metadata, dependency trees,
 # build output).
 EXCLUDED_DIR_NAMES = {
-    ".git", "node_modules", "target", "dist", "build", "__pycache__",
-    ".venv", "venv", ".orchestrator",
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".orchestrator",
 }
 
 SCAN_SUFFIXES = {".yaml", ".yml", ".rs", ".go", ".md", ".conf", ".sh", ".py"}
 
 SURICATA_YAML = REPO_ROOT / "vps" / "suricata" / "suricata.yaml"
 ROTATE_RS = (
-    REPO_ROOT / "arcane" / "home" / "honeypot-dashboard" / "backend-service"
-    / "src" / "ip_enrichment" / "rotate.rs"
+    REPO_ROOT
+    / "arcane"
+    / "home"
+    / "honeypot-dashboard"
+    / "backend-service"
+    / "src"
+    / "ip_enrichment"
+    / "rotate.rs"
 )
-FILEBEAT_YML = (
-    REPO_ROOT / "arcane" / "home" / "honeypot-elk" / "analysis" / "filebeat.yml"
-)
+FILEBEAT_YML = REPO_ROOT / "arcane" / "home" / "honeypot-elk" / "analysis" / "filebeat.yml"
 
 
 def _iter_scanned_files():

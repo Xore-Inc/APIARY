@@ -7,7 +7,9 @@
 # no GH_PAT.
 set -euo pipefail
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 pass() { echo "pass: $*"; }
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -75,7 +77,7 @@ export GITHUB_PUBLISH_ENABLED=1
 : >"$GITHUB_ANALYSIS_REQUEST_DIR/$hash.request"
 "$bin/process-github-requests.sh"
 
-[[ -e "$work/PUBLISH_SAMPLE_WAS_CALLED" ]] || \
+[[ -e "$work/PUBLISH_SAMPLE_WAS_CALLED" ]] ||
   fail "publish-sample.sh was never invoked on the second pass -- the stale dry_run result blocked reprocessing"
 pass "publish-sample.sh was invoked once GITHUB_PUBLISH_ENABLED=1 on re-request"
 

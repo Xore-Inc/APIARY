@@ -3,7 +3,9 @@
 # a recorded reason, never silently dropped and never treated as a pass.
 set -euo pipefail
 
-fail() { echo "FAIL: $*"; exit 1; }
+fail() {
+  echo "FAIL: $*"; exit 1
+}
 pass() { echo "pass: $*"; }
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)

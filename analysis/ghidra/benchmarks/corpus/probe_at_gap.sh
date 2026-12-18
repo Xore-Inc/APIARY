@@ -26,12 +26,14 @@ for _ in $(seq 1 720); do
   [ "$(grep -c MODEL_DONE "$BASE/extra.log")" -gt "$baseline" ] && break
   sleep 30
 done
-[ "$(grep -c MODEL_DONE "$BASE/extra.log")" -gt "$baseline" ] || { say "TIMEOUT waiting for MODEL_DONE -- doing nothing"; exit 1; }
+[ "$(grep -c MODEL_DONE "$BASE/extra.log")" -gt "$baseline" ] || {
+  say "TIMEOUT waiting for MODEL_DONE -- doing nothing"; exit 1
+}
 say "GAP model finished: $(grep MODEL_DONE "$BASE/extra.log" | tail -1)"
 
 # 2. stop the driver only, never an in-flight record_baseline
 pkill -f "$BASE/sweep_extra.sh" 2>/dev/null
-pkill -f "bash sweep_extra.sh"  2>/dev/null
+pkill -f "bash sweep_extra.sh" 2>/dev/null
 sleep 3
 say "driver stopped (sweep_extra procs now: $(pgrep -cf sweep_extra.sh))"
 
@@ -40,7 +42,9 @@ for _ in $(seq 1 360); do
   pgrep -f record_baseline.py >/dev/null || break
   sleep 30
 done
-pgrep -f record_baseline.py >/dev/null && { say "ABORT: a record_baseline is still in flight after 3h"; exit 1; }
+pgrep -f record_baseline.py >/dev/null && {
+  say "ABORT: a record_baseline is still in flight after 3h"; exit 1
+}
 say "slot is idle -- starting cold probe"
 
 # 4. probe
@@ -49,6 +53,6 @@ say "COLDPROBE finished rc=$?"
 
 # 5. put the sweep back
 cd "$BASE" || exit 1
-setsid nohup bash "$BASE/sweep_extra.sh" >> "$BASE/extra.log" 2>&1 < /dev/null &
+setsid nohup bash "$BASE/sweep_extra.sh" >>"$BASE/extra.log" 2>&1 </dev/null &
 sleep 5
 say "sweep relaunched (procs: $(pgrep -cf sweep_extra.sh))"

@@ -1,5 +1,7 @@
 """Tests for scripts/payload-samples-store.py using synthetic files only (no real samples)."""
+
 import base64
+import contextlib
 import csv
 import hashlib
 import importlib.util
@@ -7,11 +9,8 @@ import io
 import json
 import os
 import shutil
-import stat
-import subprocess
 import tempfile
 import unittest
-import contextlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -30,7 +29,7 @@ def pe_bytes(tag):
     data[0:2] = b"MZ"
     data[0x3C:0x40] = (0x80).to_bytes(4, "little")
     data[0x80:0x84] = b"PE\0\0"
-    data[0x80 + 22:0x80 + 24] = (0x2102).to_bytes(2, "little")
+    data[0x80 + 22 : 0x80 + 24] = (0x2102).to_bytes(2, "little")
     data[0x100:0x110] = tag.encode().ljust(16, b"_")
     return bytes(data)
 
@@ -53,17 +52,32 @@ class PayloadSamplesStoreTest(unittest.TestCase):
         self.passfile.write_text("test-passphrase-only\n")
         os.chmod(self.passfile, 0o600)
 
-        self.payloads = {"a": pe_bytes("alpha"), "b": pe_bytes("bravo"), "t": b"\x7fELF" + os.urandom(64)}
+        self.payloads = {
+            "a": pe_bytes("alpha"),
+            "b": pe_bytes("bravo"),
+            "t": b"\x7fELF" + os.urandom(64),
+        }
         self.hashes = {k: sha(v) for k, v in self.payloads.items()}
         for k, v in self.payloads.items():
             (self.store / self.hashes[k]).write_bytes(v)
 
         def item(k, kind, truncated=False):
-            return {"_source": {
-                "sha256": self.hashes[k], "md5": "", "Size": len(self.payloads[k]),
-                "KindCode": kind, "Platform": "Linux" if kind == "elf-exe" else "Windows",
-                "MtimeUTC": "2026-11-05T10:00:00+00:00", "Sources": ["dionaea"], "Truncated": truncated}}
-        inv = {"hits": {"hits": [item("a", "pe-dll"), item("b", "pe-dll"), item("t", "elf-exe", True)]}}
+            return {
+                "_source": {
+                    "sha256": self.hashes[k],
+                    "md5": "",
+                    "Size": len(self.payloads[k]),
+                    "KindCode": kind,
+                    "Platform": "Linux" if kind == "elf-exe" else "Windows",
+                    "MtimeUTC": "2026-11-05T10:00:00+00:00",
+                    "Sources": ["dionaea"],
+                    "Truncated": truncated,
+                }
+            }
+
+        inv = {
+            "hits": {"hits": [item("a", "pe-dll"), item("b", "pe-dll"), item("t", "elf-exe", True)]}
+        }
         self.inventory = self.tmp / "inventory.json"
         self.inventory.write_text(json.dumps(inv))
 
@@ -72,9 +86,23 @@ class PayloadSamplesStoreTest(unittest.TestCase):
 
     def run_store(self, extra=()):
         buf = io.StringIO()
-        argv = ["--inventory", str(self.inventory), "--store", f"dionaea={self.store}",
-                "--dest", str(self.dest), "--mount", "", "--passphrase-file", str(self.passfile),
-                "--evidence", str(self.evidence), "--min-free-gb", "0", *extra]
+        argv = [
+            "--inventory",
+            str(self.inventory),
+            "--store",
+            f"dionaea={self.store}",
+            "--dest",
+            str(self.dest),
+            "--mount",
+            "",
+            "--passphrase-file",
+            str(self.passfile),
+            "--evidence",
+            str(self.evidence),
+            "--min-free-gb",
+            "0",
+            *extra,
+        ]
         with contextlib.redirect_stdout(buf):
             rc = self.mod.main(argv)
         return rc, json.loads(buf.getvalue())
@@ -95,7 +123,11 @@ class PayloadSamplesStoreTest(unittest.TestCase):
             self.assertNotEqual(path.read_bytes()[:2], b"MZ")
             self.assertEqual(sha(path.read_bytes()), r["enc_sha256"])
         # No plaintext or partial files are left behind.
-        leftovers = [p for p in self.dest.rglob("*") if p.is_file() and not p.name.endswith(".gpg") and p.name != "INDEX.csv"]
+        leftovers = [
+            p
+            for p in self.dest.rglob("*")
+            if p.is_file() and not p.name.endswith(".gpg") and p.name != "INDEX.csv"
+        ]
         self.assertEqual(leftovers, [])
 
     def test_missing_truncated_capture_is_reported_not_fatal(self):
@@ -116,7 +148,10 @@ class PayloadSamplesStoreTest(unittest.TestCase):
         os.remove(self.store / self.hashes["a"])
         rc, summary = self.run_store()
         self.assertEqual(rc, 0)
-        self.assertEqual((summary["missing_on_disk"], summary["missing_complete"], summary["missing_truncated"]), (1, 1, 0))
+        self.assertEqual(
+            (summary["missing_on_disk"], summary["missing_complete"], summary["missing_truncated"]),
+            (1, 1, 0),
+        )
         listed = json.loads((self.evidence / "store-missing.json").read_text())
         self.assertEqual([m["sha256"] for m in listed], [self.hashes["a"]])
 
@@ -142,11 +177,17 @@ class PayloadSamplesStoreTest(unittest.TestCase):
         os.remove(self.store / self.hashes["b"])
         os.remove(self.store / self.hashes["t"])
         docs = [
-            {"hash": self.hashes["b"], "size_bytes": len(self.payloads["b"]),
-             "data_base64": base64.b64encode(self.payloads["b"]).decode()},
+            {
+                "hash": self.hashes["b"],
+                "size_bytes": len(self.payloads["b"]),
+                "data_base64": base64.b64encode(self.payloads["b"]).decode(),
+            },
             # Decoy: right hash and size, wrong bytes. Must not be stored.
-            {"hash": self.hashes["t"], "size_bytes": len(self.payloads["t"]),
-             "data_base64": base64.b64encode(bytes(len(self.payloads["t"]))).decode()},
+            {
+                "hash": self.hashes["t"],
+                "size_bytes": len(self.payloads["t"]),
+                "data_base64": base64.b64encode(bytes(len(self.payloads["t"]))).decode(),
+            },
         ]
         work = self.tmp / "work"
         work.mkdir(mode=0o700)
@@ -184,20 +225,93 @@ class PayloadSamplesStoreTest(unittest.TestCase):
         self.assertEqual(summary["stored_new"], 0)
         self.assertEqual(summary["already_stored"], 3)
 
+    def write_yara(self, matches):
+        """matches: {key in self.hashes: [rule names]} as a yara-analysis-v1 _search dump."""
+        hits = [
+            {"_source": {"file": {"hash": {"sha256": self.hashes[k]}}, "yara": {"matches": rules}}}
+            for k, rules in matches.items()
+        ]
+        path = self.tmp / "yara.json"
+        path.write_text(
+            json.dumps({"hits": {"total": {"value": len(hits), "relation": "eq"}, "hits": hits}})
+        )
+        return str(path)
+
+    def index_rows(self):
+        with open(self.dest / "INDEX.csv", newline="", encoding="utf-8") as f:
+            return {r["sha256"]: r for r in csv.DictReader(f)}
+
+    def test_yara_verdicts_are_written_to_the_index(self):
+        # #4461: the sync script fetched them and the store dropped them.
+        yara = self.write_yara({"a": ["Evil_Rule", "Other_Rule"], "b": []})
+        rc, summary = self.run_store(["--yara", yara])
+        self.assertEqual(rc, 0)
+        rows = self.index_rows()
+        self.assertEqual(rows[self.hashes["a"]]["verdict"], "Evil_Rule;Other_Rule")
+        self.assertEqual(rows[self.hashes["b"]]["verdict"], "none")  # scanned, no match
+        self.assertEqual(rows[self.hashes["t"]]["verdict"], "")  # not scanned
+
+    def test_verdicts_of_already_stored_rows_are_backfilled_and_refreshed(self):
+        self.run_store()  # no --yara: the verdict column is empty everywhere
+        self.assertEqual({r["verdict"] for r in self.index_rows().values()}, {""})
+        yara = self.write_yara({"a": ["Evil_Rule"], "t": []})
+        rc, summary = self.run_store(["--yara", yara])
+        self.assertEqual((rc, summary["stored_new"], summary["verdicts_updated"]), (0, 0, 2))
+        rows = self.index_rows()
+        self.assertEqual(rows[self.hashes["a"]]["verdict"], "Evil_Rule")
+        self.assertEqual(rows[self.hashes["t"]]["verdict"], "none")
+        self.assertEqual(rows[self.hashes["b"]]["verdict"], "")
+        # a rule change moves the verdict; a sample missing from the dump keeps its own
+        yara = self.write_yara({"a": ["Better_Rule"]})
+        self.run_store(["--yara", yara])
+        rows = self.index_rows()
+        self.assertEqual(rows[self.hashes["a"]]["verdict"], "Better_Rule")
+        self.assertEqual(rows[self.hashes["t"]]["verdict"], "none")
+
+    def test_an_index_written_before_the_column_existed_is_upgraded(self):
+        self.run_store()
+        path = self.dest / "INDEX.csv"
+        with open(path, newline="", encoding="utf-8") as f:
+            old = list(csv.DictReader(f))
+        fields = [k for k in old[0] if k != "verdict"]
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=fields)
+            w.writeheader()
+            for r in old:
+                w.writerow({k: r[k] for k in fields})
+        rc, summary = self.run_store(["--yara", self.write_yara({"a": ["X"]})])
+        self.assertEqual((rc, summary["already_stored"]), (0, 3))
+        self.assertEqual(self.index_rows()[self.hashes["a"]]["verdict"], "X")
+
     def test_restore_proof_matches_sha(self):
         self.run_store()
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = self.mod.restore_test(str(self.dest), self.hashes["a"], str(self.passfile), str(self.evidence))
+            rc = self.mod.restore_test(
+                str(self.dest), self.hashes["a"], str(self.passfile), str(self.evidence)
+            )
         self.assertEqual(rc, 0)
         proof = json.loads((self.evidence / f"restore-{self.hashes['a']}.json").read_text())
         self.assertTrue(proof["match"])
         self.assertEqual(proof["size_restored"], len(self.payloads["a"]))
 
     def test_refuses_unmounted_destination(self):
-        argv = ["--inventory", str(self.inventory), "--store", f"dionaea={self.store}",
-                "--dest", str(self.dest), "--passphrase-file", str(self.passfile),
-                "--evidence", str(self.evidence), "--min-free-gb", "0", "--mount", str(self.tmp)]
+        argv = [
+            "--inventory",
+            str(self.inventory),
+            "--store",
+            f"dionaea={self.store}",
+            "--dest",
+            str(self.dest),
+            "--passphrase-file",
+            str(self.passfile),
+            "--evidence",
+            str(self.evidence),
+            "--min-free-gb",
+            "0",
+            "--mount",
+            str(self.tmp),
+        ]
         with self.assertRaises(SystemExit):
             self.mod.main(argv)  # tmp is not a mount point
 

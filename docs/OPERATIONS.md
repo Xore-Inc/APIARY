@@ -249,6 +249,13 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
 - **"Why is the dashboard empty?"** → `/api/v1/source-health` (the
   per-sensor freshness page). `/readyz` says the backend cannot write; only
   source-health says whether events are arriving.
+- **"Why did (or didn't) the dashboard toast?"** → `/api/v1/shell/summary`
+  (apiary-dashboard#578): the shell's one read per page. It carries the
+  open-alert count (every unacknowledged alert, counted by the store) with
+  the bell's words, the caller's toast preferences, and the health
+  conditions the toasts announce, derived from the source-health reading
+  (shared for 30 s, so open tabs do not recompute it). `conditions: null`
+  means source health could not be read; the shell then raises nothing.
 - **"Which commit is actually deployed?"** → `revision` on `/livez`, plus
   the image label. See below.
 
@@ -464,7 +471,14 @@ retirement (`custom_retire` in the manifest, `retire` in `rules-meta.json`) once
 an upstream rule matches its sample. The Sigma equivalent for the #4146 run
 report is `sigma_coverage` / `write_custom_sigma` (evaluates the SigmaHQ rules
 of the events' log source on the run's events; the custom rule must fire on its
-own run and on no other run).
+own run and on no other run). A Sigma rule the report job
+offers (it passed the linter and the run/baseline gate, #4417) goes through that gate
+too: inside the sigma container, `sigma_lint.py` calls `write_custom_sigma` and the rule
+lands in `/var/lib/apiary/rules/custom-sigma/<id>.yml` with `apiary_source`, `generated_by`,
+`run`, `generated_at` and `coverage_release`. A rule an upstream SigmaHQ rule already
+covers is still offered, but not written (its `custom.reason` says so). The directory
+belongs to the sigma image's uid (`install-analysis-host.sh` creates it); the next
+`apiary-feeds-run.sh daily` build picks the files up (`load_rules` reads `custom-sigma/`).
 
 **IOC sources.** abuse.ch serves URLhaus, ThreatFox and MalwareBazaar exports
 only with an Auth-Key since 2026-10-21. Put it in `/etc/apiary/abusech-auth-key`
@@ -515,9 +529,11 @@ Rules the code enforces (`scripts/tests/test_upstream_reputation_feeds.py`):
   14 d; "not found" is cached too), a persistent queue per provider ordered by event count
   (a captured payload hash outranks a scanner), a budget per provider below its free limit
   (AbuseIPDB 500/day, VirusTotal 480/day and one call per 15.5 s, GreyNoise 40/week, CrowdSec
-  25/day, Pulsedive 40/day, URLScan 150/day, ...), pacing, exponential backoff on 429/5xx/timeouts
+  100/month at most 4 a day (the free key is 120 a month, #4468), Pulsedive 40/day, URLScan 150/day, ...), pacing, exponential backoff on 429/5xx/timeouts
   (Retry-After honoured; an exhausted day stops the provider until the next UTC day), and no retry
-  of a rejected key until its file changes;
+  of a rejected key until its file changes; a provider whose budget is spent shows `unchanged`
+  with "quota used up ... lookups resume <date>" instead of `failed` (the freshness alarm only
+  fires on a lookup service that fails with budget left);
 * a key is read from its file and placed in one request header (or, for MalShare and Pulsedive,
   which accept nothing else, the query string of one HTTPS request, never followed through a
   redirect); never in argv, logs, status files or error text.
@@ -560,6 +576,17 @@ source health and `/readyz` detail and the dashboard read.
 `feed-stale-alarm` issue while a source is past its window and closes it when
 it is fresh again; `scripts/pcap-flow-watch.py` does the same for PCAP
 (`pcap-flow-alarm`, #4353).
+
+A 36 h window means one missed daily run is enough to alarm, so a single
+stalled connection or CDN 5xx must not cost the day: the feed downloads
+(`upstream-reputation-feeds.py fetch`, the abuse.ch exports in
+`upstream-knowledge-sync.py`) retry a transport error or a 429/5xx up to 3
+times within the run (120 s per attempt, 30 s then 60 s pause; a 4xx such as a
+refused key is not retried). Each retry is a `attempt N/3 failed (...)` line in
+the unit's journal (#4632 spamhaus-drop timeout, #4571 urlhaus 502). A source
+that is still stale after that is a real upstream or egress problem: check its
+`last_error`, then fetch it alone, e.g.
+`sudo python3 -I /usr/local/libexec/apiary-feeds/upstream-reputation-feeds.py fetch --root /var/lib/apiary/knowledge --sources spamhaus-drop`.
 
 ## Live compose drift check (#4264)
 

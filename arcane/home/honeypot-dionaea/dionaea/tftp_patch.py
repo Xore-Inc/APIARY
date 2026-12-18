@@ -27,6 +27,7 @@ own close() with `return len(data)` -- this patch makes the mode-mismatch
 branch do the same, matching the file's own established convention instead
 of introducing a different style (e.g. elif).
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: tftp mode-mismatch fall-through patch (#114)"
@@ -35,8 +36,8 @@ TARGET = Path("/opt/dionaea/lib/dionaea/python/dionaea/tftp.py")
 ANCHOR = (
     "            if recvpkt.mode != 'octet':\n"
     "                self.senderror(TftpErrors.IllegalTftpOp)\n"
-    "                #raise TftpException(\"Unsupported mode: %s\" % recvpkt.mode)\n"
-    "                logger.warn(\"Unsupported mode: %s\" % recvpkt.mode)\n"
+    '                #raise TftpException("Unsupported mode: %s" % recvpkt.mode)\n'
+    '                logger.warn("Unsupported mode: %s" % recvpkt.mode)\n'
     "                self.close()\n"
     "\n"
     "\n"
@@ -46,8 +47,8 @@ ANCHOR = (
 REPLACEMENT = (
     "            if recvpkt.mode != 'octet':\n"
     "                self.senderror(TftpErrors.IllegalTftpOp)\n"
-    "                #raise TftpException(\"Unsupported mode: %s\" % recvpkt.mode)\n"
-    "                logger.warn(\"Unsupported mode: %s\" % recvpkt.mode)\n"
+    '                #raise TftpException("Unsupported mode: %s" % recvpkt.mode)\n'
+    '                logger.warn("Unsupported mode: %s" % recvpkt.mode)\n'
     "                self.close()\n"
     f"                return len(data)  # --- {MARKER} ---\n"
     "\n"
@@ -59,7 +60,9 @@ if MARKER in text:
     print(f"tftp_patch: {TARGET} already patched, skipping")
 else:
     if text.count(ANCHOR) != 1:
-        raise SystemExit("tftp_patch: expected exactly one occurrence of the mode-mismatch anchor, refusing to patch blind")
+        raise SystemExit(
+            "tftp_patch: expected exactly one occurrence of the mode-mismatch anchor, refusing to patch blind"
+        )
     text = text.replace(ANCHOR, REPLACEMENT, 1)
     TARGET.write_text(text)
     print(f"tftp_patch: added return-after-close in {TARGET}")

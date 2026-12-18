@@ -6,6 +6,7 @@ same PGDATA volume on both sides, the homeserver pin with stop-first updates
 port with a non-internal network, the public domain read from a file (never
 literal in git), and the legacy profile on both Compose services.
 """
+
 from __future__ import annotations
 
 import re
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 try:
     import yaml
+
     HAVE_YAML = True
 except ImportError:  # pragma: no cover - CI installs PyYAML
     HAVE_YAML = False
@@ -51,7 +53,9 @@ class KeycloakStackTest(unittest.TestCase):
         self.assertEqual(cs["postgres"]["container_name"], "hp-keycloak-postgres")
         self.assertEqual(cs["keycloak"]["container_name"], "hp-keycloak")
         name = "honeypot-keycloak_keycloak-postgres"
-        self.assertEqual(self.compose["volumes"]["keycloak-postgres"], {"external": True, "name": name})
+        self.assertEqual(
+            self.compose["volumes"]["keycloak-postgres"], {"external": True, "name": name}
+        )
         self.assertEqual(self.stack["volumes"]["pgdata"], {"external": True, "name": name})
         (vol,) = [v for v in self.pg["volumes"] if v["type"] == "volume"]
         self.assertEqual((vol["source"], vol["target"]), ("pgdata", "/var/lib/postgresql"))
@@ -75,14 +79,23 @@ class KeycloakStackTest(unittest.TestCase):
         self.assertTrue(self.stack["networks"]["data"]["internal"])
         self.assertEqual(self.kc["environment"]["KC_DB_URL_HOST"], "postgres")
         self.assertEqual(self.pg["cap_drop"], ["ALL"])
-        self.assertEqual(set(self.pg["cap_add"]), {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"})
+        self.assertEqual(
+            set(self.pg["cap_add"]), {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"}
+        )
 
     def test_keycloak_host_port_guarded_and_publishable(self) -> None:
-        self.assertEqual(self.kc["ports"], [{"target": 8080, "published": 18080, "protocol": "tcp", "mode": "host"}])
-        guard = (ROOT / "ops/firewall/hosts/homeserver-swarm-host-ports.txt").read_text().split("\n")
+        self.assertEqual(
+            self.kc["ports"],
+            [{"target": 8080, "published": 18080, "protocol": "tcp", "mode": "host"}],
+        )
+        guard = (
+            (ROOT / "ops/firewall/hosts/homeserver-swarm-host-ports.txt").read_text().split("\n")
+        )
         self.assertIn("tcp 18080", guard)
         wg = (ROOT / "ops/firewall/hosts/homeserver-wg-ports.txt").read_text()
-        self.assertRegex(wg, r"(?m)^tcp 18080\b", "the VPS hub path must stay open for socat-hp-keycloak")
+        self.assertRegex(
+            wg, r"(?m)^tcp 18080\b", "the VPS hub path must stay open for socat-hp-keycloak"
+        )
         self.assertEqual(set(self.kc["networks"]), {"data", "egress"})
         self.assertFalse(self.stack["networks"]["egress"].get("internal", False))
         # management port 9000 stays unpublished
@@ -103,14 +116,20 @@ class KeycloakStackTest(unittest.TestCase):
         mounts = {m["target"]: m for m in self.kc["volumes"]}
         self.assertEqual(mounts["/tmp"]["type"], "tmpfs")
         self.assertEqual(mounts["/opt/keycloak/data/import"]["type"], "tmpfs")
-        for target in ("/run/secrets/keycloak", "/opt/keycloak/themes/apiary", "/opt/keycloak/realm-template"):
+        for target in (
+            "/run/secrets/keycloak",
+            "/opt/keycloak/themes/apiary",
+            "/opt/keycloak/realm-template",
+        ):
             self.assertEqual(mounts[target]["type"], "bind")
             self.assertTrue(mounts[target]["read_only"], target)
-            self.assertTrue(mounts[target]["source"].startswith("/var/dockge/stacks/honeypot-keycloak/"))
+            self.assertTrue(
+                mounts[target]["source"].startswith("/var/dockge/stacks/honeypot-keycloak/")
+            )
 
     def test_install_bootstraps_on_compose_without_a_stack(self) -> None:
         text = (ROOT / "scripts/install-homeserver.sh").read_text()
-        self.assertIn('docker service inspect keycloak_postgres', text)
+        self.assertIn("docker service inspect keycloak_postgres", text)
         self.assertIn("profile_args=(--profile legacy)", text)
 
 
@@ -135,12 +154,18 @@ class KeycloakEntrypointTest(unittest.TestCase):
         kc = tmp / "kc.sh"
         kc.write_text('#!/bin/bash\necho "KC_HOSTNAME=$KC_HOSTNAME"\necho "ARGS=$*"\n')
         kc.chmod(0o755)
-        script = (script.replace("/run/secrets/keycloak", str(secrets))
-                  .replace("/opt/keycloak/realm-template", str(tpl))
-                  .replace("/opt/keycloak/data/import", str(imp))
-                  .replace("/opt/keycloak/bin/kc.sh", str(kc)))
+        script = (
+            script.replace("/run/secrets/keycloak", str(secrets))
+            .replace("/opt/keycloak/realm-template", str(tpl))
+            .replace("/opt/keycloak/data/import", str(imp))
+            .replace("/opt/keycloak/bin/kc.sh", str(kc))
+        )
         r = subprocess.run(["bash", "-ec", script], capture_output=True, text=True, timeout=30)
-        r.imported = (imp / "apiary-realm.json").read_text() if (imp / "apiary-realm.json").exists() else None
+        r.imported = (
+            (imp / "apiary-realm.json").read_text()
+            if (imp / "apiary-realm.json").exists()
+            else None
+        )
         return r
 
     def test_refuses_to_start_without_the_domain_file(self) -> None:

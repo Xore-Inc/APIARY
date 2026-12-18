@@ -2,6 +2,7 @@
 """Test conpot/guardian_ast_patch.py (#333/#617, re-anchored for conpot
 v1.0.0 / #4119) against a fixture matching the real indentation and
 except-clause shape of guardian_ast_server.py."""
+
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,13 +18,13 @@ FIXTURE = (
     "                    request = sock.recv(4096)\n"
     "                    if not request:\n"
     "                        break\n"
-    "                    while not (b\"\\n\" in request or b\"00\" in request):\n"
+    '                    while not (b"\\n" in request or b"00" in request):\n'
     "                        request += sock.recv(4096)\n"
     "                    cmd = request[1:7].decode()\n"
     "                except socket.timeout:\n"
     "                    break\n"
     "                except Exception as e:\n"
-    "                    logger.exception(\"Unknown Error: {}\".format(str(e)))\n"
+    '                    logger.exception("Unknown Error: {}".format(str(e)))\n'
     "                    break\n"
     "        finally:\n"
     "            sock.close()\n"

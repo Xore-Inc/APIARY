@@ -7,6 +7,7 @@ volume, memlock and the 120 s grace, dnsrr on the D2 overlay with the
 9200 to 10.8.0.2), and on the Compose side the legacy profile, the external
 volume and the shim that keeps `elasticsearch` on both bridges.
 """
+
 from __future__ import annotations
 
 import unittest
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 try:
     import yaml
+
     HAVE_YAML = True
 except ImportError:  # pragma: no cover - CI installs PyYAML
     HAVE_YAML = False
@@ -39,8 +41,11 @@ class ElasticsearchStackTest(unittest.TestCase):
         legacy_env = dict(e.split("=", 1) for e in self.legacy["environment"])
         # #3981: the swarm node runs with security; the stopped Compose copy
         # is the rollback and keeps security off. Everything else is equal.
-        swarm_env = {k: str(v) for k, v in self.svc["environment"].items()
-                     if not k.startswith("xpack.security.")}
+        swarm_env = {
+            k: str(v)
+            for k, v in self.svc["environment"].items()
+            if not k.startswith("xpack.security.")
+        }
         legacy_env.pop("xpack.security.enabled")
         # #3887: the break-glass value of the start guard is the copy's own.
         legacy_env.pop("APIARY_LEGACY_ALLOW_INSECURE")
@@ -54,7 +59,9 @@ class ElasticsearchStackTest(unittest.TestCase):
         for layer in ("http", "transport"):
             self.assertEqual(env[f"xpack.security.{layer}.ssl.enabled"], "true")
             self.assertEqual(env[f"xpack.security.{layer}.ssl.key"], "certs/node.key")
-            self.assertEqual(env[f"xpack.security.{layer}.ssl.certificate_authorities"], "certs/ca.crt")
+            self.assertEqual(
+                env[f"xpack.security.{layer}.ssl.certificate_authorities"], "certs/ca.crt"
+            )
         targets = {s["source"]: s["target"] for s in self.svc["secrets"]}
         self.assertEqual(targets["node_key"], "/usr/share/elasticsearch/config/certs/node.key")
         for name, secret in self.stack["secrets"].items():
@@ -85,11 +92,15 @@ class ElasticsearchStackTest(unittest.TestCase):
         self.assertEqual(self.svc["healthcheck"]["start_period"], "300s")
 
     def test_reused_volume_and_binds(self) -> None:
-        self.assertEqual(self.stack["volumes"]["data"], {"external": True, "name": "honeypot-elk_es-data"})
+        self.assertEqual(
+            self.stack["volumes"]["data"], {"external": True, "name": "honeypot-elk_es-data"}
+        )
         by_target = {v["target"]: v for v in self.svc["volumes"]}
         self.assertEqual(by_target["/usr/share/elasticsearch/data"]["source"], "data")
         self.assertTrue(by_target["/usr/share/elasticsearch/config/ingest-geoip"]["read_only"])
-        self.assertEqual(by_target["/snapshots"]["source"], "/opt/stacks/apiary/state/elasticsearch-snapshots")
+        self.assertEqual(
+            by_target["/snapshots"]["source"], "/opt/stacks/apiary/state/elasticsearch-snapshots"
+        )
         legacy_binds = {v.split(":")[1] for v in self.legacy["volumes"]}
         self.assertEqual(set(by_target), legacy_binds)
 
@@ -100,7 +111,9 @@ class ElasticsearchStackTest(unittest.TestCase):
 
     def test_compose_side(self) -> None:
         self.assertEqual(self.legacy["profiles"], ["legacy"])
-        self.assertEqual(self.compose["volumes"]["es-data"], {"name": "honeypot-elk_es-data", "external": True})
+        self.assertEqual(
+            self.compose["volumes"]["es-data"], {"name": "honeypot-elk_es-data", "external": True}
+        )
         shim = self.compose["services"]["elasticsearch-shim"]
         self.assertNotIn("profiles", shim)
         self.assertNotIn("ports", shim)
@@ -108,7 +121,10 @@ class ElasticsearchStackTest(unittest.TestCase):
         self.assertEqual(shim["cap_drop"], ["ALL"])
         # #3981 stage 3/4: TLS passthrough on 9243 only, no plain port, not on
         # honeynet (only the consumers' internal bridges and the overlay).
-        self.assertEqual(shim["command"], ["TCP4-LISTEN:9243,fork,reuseaddr", "TCP4:elasticsearch_es:9200,connect-timeout=5"])
+        self.assertEqual(
+            shim["command"],
+            ["TCP4-LISTEN:9243,fork,reuseaddr", "TCP4:elasticsearch_es:9200,connect-timeout=5"],
+        )
         self.assertNotIn("honeynet", shim["networks"])
         self.assertEqual(shim["networks"]["es-clients"]["aliases"], ["elasticsearch"])
         self.assertTrue(self.compose["networks"]["es-clients"]["internal"])
@@ -122,10 +138,10 @@ class ElasticsearchStackTest(unittest.TestCase):
 
     def test_installer_never_names_the_legacy_es_next_to_the_stack(self) -> None:
         text = (ROOT / "scripts/install-homeserver.sh").read_text()
-        body = text[text.index("step_start_elasticsearch_first() {"):]
+        body = text[text.index("step_start_elasticsearch_first() {") :]
         body = body[: body.index("\n}\n")]
         start = body.index("docker service inspect elasticsearch_es")
-        stack_branch = body[start: body.index("    return\n", start)]
+        stack_branch = body[start : body.index("    return\n", start)]
         self.assertIn("--wait --no-recreate elasticsearch-shim", stack_branch)
         self.assertNotIn("--no-recreate elasticsearch\n", stack_branch)
 

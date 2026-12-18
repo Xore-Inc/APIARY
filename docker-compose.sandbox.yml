@@ -99,7 +99,7 @@ services:
   # dropped except the three it needs.
   zeek:
     <<: *gateway-defaults
-    image: ghcr.io/xore-inc/base-zeek:9.0.2@sha256:62400a6edd1005b1ef30dbc9312f1e3827fcea4a422fd782d9eb429c9da859ca
+    image: ghcr.io/xore-inc/base-zeek:9.0.2@sha256:377dbf79be2ba4a1165fc7691919624d9e8392bbf9b58405afe0e0e0abd942ce
     container_name: sbx-zeek
     network_mode: host
     cap_drop:
@@ -121,7 +121,7 @@ services:
   # identically to everything else in this repository.
   suricata:
     <<: *gateway-defaults
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231
+    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:562f3ed537b84603820575b19d069c31a0f1496c586e5ad22fa10ebcfba37d05
     container_name: sbx-suricata
     network_mode: host
     cap_drop:
@@ -192,9 +192,12 @@ services:
       - NET_RAW
     security_opt:
       - no-new-privileges:true
+    # #3985: bounded per run. tcpdump exits cleanly after this many packets (restart
+    # is "no", so nothing reopens and truncates the file); the cap is the worst case
+    # of roughly 3 GB at full frames, far above any real detonation.
     command: >
       tcpdump -i ${SANDBOX_BRIDGE:-virbr-sandbox}
-      -s 0 -U -w /capture/network.pcap
+      -s 0 -U -c ${SANDBOX_PCAP_MAX_PACKETS:-2000000} -w /capture/network.pcap
     volumes:
       - ${SANDBOX_RESULTS_DIR:-./sandbox/results/current}:/capture
 

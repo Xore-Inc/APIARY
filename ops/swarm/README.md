@@ -37,7 +37,7 @@ Keys, preshared keys, join tokens, the VPS public endpoint and the homeserver LA
 | `hosts/homeserver-arcane-authorized_keys.fragment` | one line of `~xore/.ssh/authorized_keys` | homeserver |
 | `hosts/precision-fstab.fragment` | `/etc/fstab` lines (XFS volume and three bind mounts) | precision |
 | `hosts/precision-runners.txt` | runner units from `scripts/github-ci-runner/install-ci-runner.sh`, registry mirror from `install-registry-mirror.sh` | precision |
-| `overlay-attach.py`, `apiary-overlay-attach.service`, `hosts/homeserver-overlay-attach.txt`, `hosts/vps-overlay-attach.txt` | `/usr/local/libexec/apiary-overlay-attach`, `/etc/systemd/system/apiary-overlay-attach.service` (enabled, `WantedBy=docker.service`), the host's list as `/etc/apiary/overlay-attach.txt` (#3837) | homeserver (VPS: list ready, not installed yet) |
+| `overlay-attach.py`, `apiary-overlay-attach.service`, `hosts/homeserver-overlay-attach.txt`, `hosts/vps-overlay-attach.txt` | `/usr/local/libexec/apiary-overlay-attach`, `/etc/systemd/system/apiary-overlay-attach.service` (enabled, `WantedBy=docker.service`), the host's list as `/etc/apiary/overlay-attach.txt` (#3837) | homeserver, VPS (installed by `install-vps.sh`, step `overlay-attach`, #3844) |
 | `swarm-membership.sh` | runs on the admin workstation (SSH aliases `homeserver`, `precision`, `vps`) | swarm |
 | `scripts/install-vps.sh` (`live-restore: false`) | `/etc/docker/daemon.json` | VPS |
 

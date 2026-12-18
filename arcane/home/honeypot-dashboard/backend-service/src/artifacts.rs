@@ -44,17 +44,25 @@ pub async fn list(
     Path((kind, key)): Path<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let (index, field) = store_for(&kind).ok_or((StatusCode::NOT_FOUND, "unknown artifact kind".to_string()))?;
+    let rows = rows(&state.es, index, field, &key).await.map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    Ok(Json(json!({"rows": rows})))
+}
+
+/// The sandbox artifacts one job exported, one row per filename, newest
+/// first (the run view's artifact list, #4182).
+pub async fn sandbox_rows(es: &crate::es::Es, job: &str) -> anyhow::Result<Vec<Value>> {
+    let (index, field) = store_for("sandbox").expect("sandbox store");
+    rows(es, index, field, job).await
+}
+
+async fn rows(es: &crate::es::Es, index: &str, field: &str, key: &str) -> anyhow::Result<Vec<Value>> {
     let body = json!({
         "size": 100,
         "_source": {"excludes": ["data_base64"]},
         "query": {"term": {field: key}},
         "sort": [{"imported_at": {"order": "desc", "unmapped_type": "date"}}]
     });
-    let result = state
-        .es
-        .search_index(&[index], body)
-        .await
-        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let result = es.search_index(&[index], body).await?;
     // Chunked artifacts collapse to one row per filename.
     let mut rows: Vec<Value> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -72,7 +80,7 @@ pub async fn list(
             "imported_at": source["imported_at"],
         }));
     }
-    Ok(Json(json!({"rows": rows})))
+    Ok(rows)
 }
 
 #[utoipa::path(
@@ -98,7 +106,29 @@ pub async fn download(
     State(state): State<AppState>,
     Path((kind, key, filename)): Path<(String, String, String)>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
-    let (index, field) = store_for(&kind).ok_or((StatusCode::NOT_FOUND, "unknown artifact kind".to_string()))?;
+    let (bytes, content_type) = reassemble(&state.es, &kind, &key, &filename, false).await?;
+    let safe_name = filename.replace(['"', '\\', '\n', '\r', '/'], "_");
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe_name}\"")),
+        ],
+        bytes,
+    ))
+}
+
+/// One stored artifact's bytes and content type, its chunks checked and
+/// reassembled (#2111). One reassembly runs at a time (#3977): `wait` queues
+/// behind the one in progress (the run zip, APIARY#4560), otherwise the caller
+/// is told to retry. 404 when the store holds no such artifact.
+pub(crate) async fn reassemble(
+    es: &crate::es::Es,
+    kind: &str,
+    key: &str,
+    filename: &str,
+    wait: bool,
+) -> Result<(Vec<u8>, String), (StatusCode, String)> {
+    let (index, field) = store_for(kind).ok_or((StatusCode::NOT_FOUND, "unknown artifact kind".to_string()))?;
     let body = json!({
         "size": 1000,
         "query": {"bool": {"filter": [
@@ -107,8 +137,7 @@ pub async fn download(
         ]}},
         "sort": [{"chunk_index": {"order": "asc", "unmapped_type": "long"}}]
     });
-    let result = state
-        .es
+    let result = es
         .search_index(&[index], body)
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
@@ -146,9 +175,16 @@ pub async fn download(
     // #3977: one reassembly holds up to MAX_ARTIFACT_DOWNLOAD_BYTES in memory,
     // so only one runs at a time. A second caller is told to retry rather than
     // queueing behind it and stacking buffers.
-    let _slot = ARTIFACT_REASSEMBLY
-        .try_acquire()
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "another artifact download is being assembled; retry shortly".to_string()))?;
+    let _slot = if wait {
+        ARTIFACT_REASSEMBLY
+            .acquire()
+            .await
+            .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "artifact reassembly is closed".to_string()))?
+    } else {
+        ARTIFACT_REASSEMBLY
+            .try_acquire()
+            .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "another artifact download is being assembled; retry shortly".to_string()))?
+    };
     let mut bytes: Vec<u8> = Vec::with_capacity(declared_size.unwrap_or(0).min(MAX_ARTIFACT_DOWNLOAD_BYTES) as usize);
     let mut content_type = "application/octet-stream".to_string();
     for hit in &hits {
@@ -171,14 +207,7 @@ pub async fn download(
             ));
         }
     }
-    let safe_name = filename.replace(['"', '\\', '\n', '\r', '/'], "_");
-    Ok((
-        [
-            (header::CONTENT_TYPE, content_type),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe_name}\"")),
-        ],
-        bytes,
-    ))
+    Ok((bytes, content_type))
 }
 
 /// Upper bound on a single download's reassembled buffer — mirrors

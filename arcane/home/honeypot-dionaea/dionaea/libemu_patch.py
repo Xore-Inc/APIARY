@@ -48,6 +48,7 @@ The fixes, applied to the libemu source tree before it is built:
 Usage: libemu_patch.py <libemu source dir>   (the build stage in the
 Dockerfile). Idempotent.
 """
+
 import sys
 from pathlib import Path
 
@@ -55,20 +56,20 @@ MARKER = "honeypot-stack: #4013"
 
 HASHTABLE_OLD = """	eh->size = size;
 """
-HASHTABLE_NEW = """	/* {marker}: a table needs at least one bucket. emu_source.c asks for
+HASHTABLE_NEW = f"""	/* {MARKER}: a table needs at least one bucket. emu_source.c asks for
 	 * datasize/2, which is 0 for a one-byte chunk, and every lookup does
 	 * `hash % eh->size` (SIGFPE for a size of 0). */
 	if (size == 0)
 		size = 1;
 	eh->size = size;
-""".format(marker=MARKER)
+"""
 
 # The malloc/memset that size the bucket array read `size` after this point,
 # so they allocate the same (non-zero) count the modulo uses.
 
 IDIV_OLD = """	INTOF(dbits) q_result = (INTOF(dbits))dividend / (INTOF(bits))divisor; \\
 """
-IDIV_NEW = """	/* {marker}: INT_MIN / -1 overflows the host's own idiv (#DE) just as it \\
+IDIV_NEW = f"""	/* {MARKER}: INT_MIN / -1 overflows the host's own idiv (#DE) just as it \\
 	 * does the guest's; fail the emulated instruction before dividing. */ \\
 	if ( (INTOF(bits))divisor == -1 && \\
 		 (INTOF(dbits))dividend == (INTOF(dbits))((UINTOF(dbits))1 << ((dbits) - 1)) ) \\
@@ -78,7 +79,7 @@ IDIV_NEW = """	/* {marker}: INT_MIN / -1 overflows the host's own idiv (#DE) jus
 		return -1; \\
 	}} \\
 	INTOF(dbits) q_result = (INTOF(dbits))dividend / (INTOF(bits))divisor; \\
-""".format(marker=MARKER)
+"""
 
 
 def patch_file(path, old, new, label):
@@ -86,7 +87,9 @@ def patch_file(path, old, new, label):
     if MARKER in text:
         return f"libemu_patch: {label} already patched, skipping"
     if text.count(old) != 1:
-        raise SystemExit(f"libemu_patch: unexpected layout in {path} ({label}): expected exactly one match")
+        raise SystemExit(
+            f"libemu_patch: unexpected layout in {path} ({label}): expected exactly one match"
+        )
     path.write_text(text.replace(old, new, 1))
     return f"libemu_patch: patched {label}"
 
@@ -94,7 +97,9 @@ def patch_file(path, old, new, label):
 def apply_patch(src):
     src = Path(src)
     return [
-        patch_file(src / "src" / "emu_hashtable.c", HASHTABLE_OLD, HASHTABLE_NEW, "emu_hashtable_new"),
+        patch_file(
+            src / "src" / "emu_hashtable.c", HASHTABLE_OLD, HASHTABLE_NEW, "emu_hashtable_new"
+        ),
         patch_file(src / "src" / "functions" / "idiv.c", IDIV_OLD, IDIV_NEW, "idiv"),
     ]
 

@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-
 cloner = Path("/opt/snare/snare/cloner.py")
 source = cloner.read_text()
 needle = '            "content-length",\n            "date",'
@@ -51,10 +50,10 @@ server.write_text(source.replace(needle, replacement, 1))
 source = server.read_text()
 needle = '                headers.add("Set-Cookie", "sess_uuid=" + cur_sess_id)'
 replacement = (
-    '                headers.add(\n'
+    "                headers.add(\n"
     '                    "Set-Cookie",\n'
     '                    "sess_uuid=" + cur_sess_id + "; HttpOnly; Secure; SameSite=Lax",\n'
-    '                )'
+    "                )"
 )
 if needle not in source:
     raise SystemExit("SNARE session cookie patch target was not found")

@@ -10,9 +10,10 @@
 //! parser (`IgnoredAny`), so the cost is the body that was read and a few
 //! strings.
 //!
-//! Three shapes are asked for: a scalar (`Keep`, any array or object there
-//! reads as null), the length of an array (`Count`, anything else is 0), and
-//! a nested object of which only some scalars are wanted (`Pick`).
+//! Four shapes are asked for: a scalar (`Keep`, any array or object there
+//! reads as null), the length of an array (`Count`, anything else is 0), a
+//! nested object of which only some scalars are wanted (`Pick`), and a nested
+//! object read with its own field list (`Nested`, for a value deeper down).
 
 use std::fmt;
 
@@ -29,6 +30,9 @@ pub enum Field {
     /// Only these scalars of a nested object; null stays null, any other
     /// non-object reads as null.
     Pick(&'static [&'static str]),
+    /// A nested object read with its own field list (any field shape,
+    /// nesting allowed); anything that is not an object reads as null.
+    Nested(&'static [(&'static str, Field)]),
 }
 
 /// Parses `body` as a JSON object and returns only the fields in `spec`.
@@ -70,6 +74,10 @@ impl<'de> Visitor<'de> for Envelope<'_> {
                 }
                 Some(Field::Pick(names)) => {
                     let value = map.next_value_seed(Pick { names })?;
+                    out.insert(key, value);
+                }
+                Some(Field::Nested(spec)) => {
+                    let value = map.next_value_seed(Nested { spec })?;
                     out.insert(key, value);
                 }
                 None => {
@@ -235,6 +243,53 @@ impl<'de> Visitor<'de> for Pick {
     }
 }
 
+/// A nested object read with its own field list; null for anything else.
+struct Nested {
+    spec: &'static [(&'static str, Field)],
+}
+
+impl<'de> DeserializeSeed<'de> for Nested {
+    type Value = Value;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Nested {
+    type Value = Value;
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("any JSON value")
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_none<E: de::Error>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Value::Null)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Value, A::Error> {
+        Envelope { spec: self.spec }.visit_map(map).map(Value::Object)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,6 +316,19 @@ mod tests {
         let body = br#"{"exit_status":{"nested":true},"functions":"many","revdeck":null,"error":[1]}"#;
         let map = parse(body, SPEC).expect("an object");
         assert_eq!(Value::Object(map), json!({"exit_status": null, "error": null, "functions": 0, "revdeck": null}));
+    }
+
+    #[test]
+    fn nested_fields_are_read_by_their_own_list() {
+        const DEEP: &[(&str, Field)] =
+            &[("run_options", Field::Nested(&[("requested", Field::Nested(&[("run_id", Field::Keep)]))]))];
+        let body = br#"{"run_options":{"requested":{"run_id":"run_ab","network_mode":"mitm"},"applied":{"x":1}},"timeline":[1]}"#;
+        let map = parse(body, DEEP).expect("an object");
+        assert_eq!(Value::Object(map), json!({"run_options": {"requested": {"run_id": "run_ab"}}}));
+        let map = parse(br#"{"run_options":null}"#, DEEP).expect("an object");
+        assert_eq!(Value::Object(map), json!({"run_options": null}));
+        let map = parse(br#"{"run_options":{"requested":"text"}}"#, DEEP).expect("an object");
+        assert_eq!(Value::Object(map), json!({"run_options": {"requested": null}}));
     }
 
     #[test]

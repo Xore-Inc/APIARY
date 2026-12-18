@@ -46,20 +46,26 @@ log() { echo "$(date -u +%FT%TZ) $*"; }
 
 # --- build the combined roster ---------------------------------------------
 build_roster() {
-  : > "$ROSTER"
+  : >"$ROSTER"
   for f in "$BASE/models_all.txt" "$BASE/models_extra_all.txt" "$BASE/models_requant.txt"; do
-    [ -f "$f" ] && grep -vE '^[[:space:]]*(#|$)' "$f" >> "$ROSTER"
+    [ -f "$f" ] && grep -vE '^[[:space:]]*(#|$)' "$f" >>"$ROSTER"
   done
   # de-duplicate case-insensitively: Ollama resolves names that way, and the
   # rosters spell some quant-shaped tags differently (#2738).
-  awk '{ k=tolower($0); if (!(k in seen)) { seen[k]=1; print } }' "$ROSTER" > "$ROSTER.tmp" \
-    && mv "$ROSTER.tmp" "$ROSTER"
+  awk '{ k=tolower($0); if (!(k in seen)) { seen[k]=1; print } }' "$ROSTER" >"$ROSTER.tmp" &&
+    mv "$ROSTER.tmp" "$ROSTER"
 }
 
 # --- preconditions ----------------------------------------------------------
-head=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null) || { log "ABORT: $REPO is not a checkout"; exit 1; }
-[ "$head" = "a99e765" ] || { log "ABORT: repo head is $head, not a99e765 -- wrong scoring vintage"; exit 1; }
-[ -d "$BASE/tierb-cache" ] || { log "ABORT: tierb-cache missing -- every Tier B run would fail (#2971)"; exit 1; }
+head=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null) || {
+  log "ABORT: $REPO is not a checkout"; exit 1
+}
+[ "$head" = "a99e765" ] || {
+  log "ABORT: repo head is $head, not a99e765 -- wrong scoring vintage"; exit 1
+}
+[ -d "$BASE/tierb-cache" ] || {
+  log "ABORT: tierb-cache missing -- every Tier B run would fail (#2971)"; exit 1
+}
 if pgrep -f "sweep_extra.sh" >/dev/null 2>&1 || pgrep -f "record_baseline.py" >/dev/null 2>&1; then
   log "ABORT: a sweep is already running -- refusing to double-book the GPU"
   exit 1
@@ -67,7 +73,7 @@ fi
 
 mkdir -p "$COLD/logs"
 build_roster
-n=$(wc -l < "$ROSTER")
+n=$(wc -l <"$ROSTER")
 free=$(df --output=avail -BG /var | tail -1 | tr -dc '0-9')
 log "COLDRUN_START models=$n pin=$head results=$COLD /var_free=${free}G"
 log "protocol: cold slot, live workers stopped, N=2 with 3/5 escalation, weights kept above the floor"

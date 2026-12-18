@@ -719,6 +719,17 @@ output.elasticsearch:
     - index: "suricata-v2-%{[suricata.eve.event_type]}-%{+yyyy.MM.dd}"
       when.equals:
         logset: "suricata"
+    # APIARY#4522: a canarytoken benchmark fire (the adapter sets
+    # honeypot.self_test on a token minted as a self-test) goes to its own
+    # family, never honeypot-v2-*: every alert, correlation and statistic
+    # reads honeypot-v2-*, so a test trigger can neither alert nor skew them.
+    # Must stay above the honeypot-v2 rule: Filebeat uses the first match.
+    # Monthly, like the other low-volume families (#3283 shard budget).
+    - index: "canary-selftest-v1-%{+yyyy.MM}.01"
+      when.and:
+        - equals:
+            logset: "sensors"
+        - has_fields: ["honeypot.self_test"]
     - index: "honeypot-v2-%{+yyyy.MM.dd}"
       when.equals:
         logset: "sensors"

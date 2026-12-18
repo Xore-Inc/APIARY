@@ -70,37 +70,45 @@ def search(body: dict) -> dict:
 
 def coverage(since: str) -> list[dict]:
     """Per sensor: how many events, and how many carry each category field."""
-    result = search({
-        "size": 0,
-        "query": {"bool": {
-            "filter": [{"range": {"@timestamp": {"gte": f"now-{since}"}}}],
-            # #1677: self-generated healthcheck traffic is not a sensor
-            # observation and must not dilute a sensor's coverage figure.
-            # honeypot.* because the enrichment worker writes the marker into
-            # the sensor's log line and Filebeat nests every sensor field there.
-            "must_not": [{"term": {"honeypot.internal_probe": True}}],
-        }},
-        "aggs": {"sensors": {
-            "terms": {"field": "event.sensor", "size": 100},
-            "aggs": {
-                "labelled": {"filter": {"exists": {"field": "honeypot.category"}}},
-                "pipeline_labelled": {"filter": {"exists": {"field": "event.category"}}},
-                "kinds": {"terms": {"field": "honeypot.category", "size": 8}},
+    result = search(
+        {
+            "size": 0,
+            "query": {
+                "bool": {
+                    "filter": [{"range": {"@timestamp": {"gte": f"now-{since}"}}}],
+                    # #1677: self-generated healthcheck traffic is not a sensor
+                    # observation and must not dilute a sensor's coverage figure.
+                    # honeypot.* because the enrichment worker writes the marker into
+                    # the sensor's log line and Filebeat nests every sensor field there.
+                    "must_not": [{"term": {"honeypot.internal_probe": True}}],
+                }
             },
-        }},
-    })
+            "aggs": {
+                "sensors": {
+                    "terms": {"field": "event.sensor", "size": 100},
+                    "aggs": {
+                        "labelled": {"filter": {"exists": {"field": "honeypot.category"}}},
+                        "pipeline_labelled": {"filter": {"exists": {"field": "event.category"}}},
+                        "kinds": {"terms": {"field": "honeypot.category", "size": 8}},
+                    },
+                }
+            },
+        }
+    )
     rows = []
     for bucket in result["aggregations"]["sensors"]["buckets"]:
         total = bucket["doc_count"]
         labelled = bucket["labelled"]["doc_count"]
-        rows.append({
-            "sensor": bucket["key"],
-            "events": total,
-            "labelled": labelled,
-            "percent": (100 * labelled // total) if total else 0,
-            "pipeline": bucket["pipeline_labelled"]["doc_count"],
-            "kinds": [b["key"] for b in bucket["kinds"]["buckets"]],
-        })
+        rows.append(
+            {
+                "sensor": bucket["key"],
+                "events": total,
+                "labelled": labelled,
+                "percent": (100 * labelled // total) if total else 0,
+                "pipeline": bucket["pipeline_labelled"]["doc_count"],
+                "kinds": [b["key"] for b in bucket["kinds"]["buckets"]],
+            }
+        )
     return sorted(rows, key=lambda r: (r["percent"], -r["events"]))
 
 
@@ -133,13 +141,17 @@ def refuse_es_decoy(url):
         return
     version = doc.get("version") if isinstance(doc, dict) else None
     number = version.get("number") if isinstance(version, dict) else None
-    if number == "7.17.9" or (isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"):
+    if number == "7.17.9" or (
+        isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"
+    ):
         raise SystemExit(
             f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
             "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
             "reached through the shim, https://elasticsearch:9243, with credentials "
             "(docs/elasticsearch-security.md)."
         )
+
+
 # --- end es decoy guard ---
 
 
@@ -149,10 +161,18 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--since", default="24h", help="lookback window (default: 24h)")
-    parser.add_argument("--min-events", type=int, default=1,
-                        help="ignore sensors with fewer events than this (default: 1)")
-    parser.add_argument("--fail-under", type=int, default=None,
-                        help="exit non-zero if any sensor's coverage is below this percent")
+    parser.add_argument(
+        "--min-events",
+        type=int,
+        default=1,
+        help="ignore sensors with fewer events than this (default: 1)",
+    )
+    parser.add_argument(
+        "--fail-under",
+        type=int,
+        default=None,
+        help="exit non-zero if any sensor's coverage is below this percent",
+    )
     args = parser.parse_args()
 
     rows = [r for r in coverage(args.since) if r["events"] >= args.min_events]
@@ -162,15 +182,20 @@ def main() -> int:
 
     total = sum(r["events"] for r in rows)
     labelled = sum(r["labelled"] for r in rows)
-    print(f"honeypot.category coverage, last {args.since} "
-          f"({len(rows)} sensors, {total:,} events)\n")
+    print(
+        f"honeypot.category coverage, last {args.since} ({len(rows)} sensors, {total:,} events)\n"
+    )
     print(f"  {'sensor':<24}{'events':>10}{'labelled':>10}{'cover':>7}   categories seen")
     for row in rows:
         kinds = ", ".join(row["kinds"][:4]) if row["kinds"] else "-"
-        print(f"  {row['sensor']:<24}{row['events']:>10,}{row['labelled']:>10,}"
-              f"{row['percent']:>6}%   {kinds[:44]}")
-    print(f"\n  {'TOTAL':<24}{total:>10,}{labelled:>10,}"
-          f"{(100 * labelled // total) if total else 0:>6}%")
+        print(
+            f"  {row['sensor']:<24}{row['events']:>10,}{row['labelled']:>10,}"
+            f"{row['percent']:>6}%   {kinds[:44]}"
+        )
+    print(
+        f"\n  {'TOTAL':<24}{total:>10,}{labelled:>10,}"
+        f"{(100 * labelled // total) if total else 0:>6}%"
+    )
 
     uncovered = [r for r in rows if r["percent"] == 0]
     if uncovered:
@@ -183,8 +208,10 @@ def main() -> int:
     # only so a future consumer does not assume it is populated.
     orphaned = [r for r in rows if r["pipeline"] != r["labelled"]]
     if orphaned:
-        print("\nnote: event.category differs from honeypot.category on "
-              f"{len(orphaned)} sensor(s); nothing reads event.category today.")
+        print(
+            "\nnote: event.category differs from honeypot.category on "
+            f"{len(orphaned)} sensor(s); nothing reads event.category today."
+        )
 
     if args.fail_under is not None:
         below = [r for r in rows if r["percent"] < args.fail_under]

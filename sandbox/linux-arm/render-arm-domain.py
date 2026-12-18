@@ -48,9 +48,29 @@ def smbios_type0(bios: dict) -> bytes:
     nums = [int(n) for n in re.findall(r"\d+", bios.get("version", ""))[:2]]
     major, minor = (nums + [0xFF, 0xFF])[:2] if nums else (0xFF, 0xFF)
     chars = sum(1 << bit for bit in (7, 11, 12, 15, 16))
-    head = struct.pack("<BBHBBHBBQBBBBBBH", 0, 0x1A, 0, 1, 2, 0, 3, 0xFF, chars,
-                       0x01, 0x0C, min(major, 0xFF), min(minor, 0xFF), 0xFF, 0xFF, 0x0020)
-    strings = b"".join(str(v).encode("ascii", "replace") + b"\0" for v in (bios["vendor"], bios["version"], bios["date"]))
+    head = struct.pack(
+        "<BBHBBHBBQBBBBBBH",
+        0,
+        0x1A,
+        0,
+        1,
+        2,
+        0,
+        3,
+        0xFF,
+        chars,
+        0x01,
+        0x0C,
+        min(major, 0xFF),
+        min(minor, 0xFF),
+        0xFF,
+        0xFF,
+        0x0020,
+    )
+    strings = b"".join(
+        str(v).encode("ascii", "replace") + b"\0"
+        for v in (bios["vendor"], bios["version"], bios["date"])
+    )
     return head + strings + b"\0"
 
 
@@ -61,36 +81,44 @@ def render(persona: dict, args) -> str:
     vcpus = int(hw.get("vcpus", 4))
     s, b, bb, cpu = hw["system"], hw["bios"], hw["baseboard"], hw.get("cpu", {})
     type0 = "" if plain else args.type0_file
-    bios_block = "" if type0 else f"""
+    bios_block = (
+        ""
+        if type0
+        else f"""
     <bios>
-      <entry name='vendor'>{x(b['vendor'])}</entry>
-      <entry name='version'>{x(b['version'])}</entry>
-      <entry name='date'>{x(b['date'])}</entry>
+      <entry name='vendor'>{x(b["vendor"])}</entry>
+      <entry name='version'>{x(b["version"])}</entry>
+      <entry name='date'>{x(b["date"])}</entry>
     </bios>"""
-    sysinfo = "" if plain else f"""
+    )
+    sysinfo = (
+        ""
+        if plain
+        else f"""
   <sysinfo type='smbios'>{bios_block}
     <system>
-      <entry name='manufacturer'>{x(s['manufacturer'])}</entry>
-      <entry name='product'>{x(s['product'])}</entry>
-      <entry name='version'>{x(s.get('version', 'Not Specified'))}</entry>
-      <entry name='serial'>{x(s['serial'])}</entry>
-      <entry name='uuid'>{x(s['uuid'])}</entry>
-      <entry name='sku'>{x(s.get('sku', ''))}</entry>
-      <entry name='family'>{x(s['family'])}</entry>
+      <entry name='manufacturer'>{x(s["manufacturer"])}</entry>
+      <entry name='product'>{x(s["product"])}</entry>
+      <entry name='version'>{x(s.get("version", "Not Specified"))}</entry>
+      <entry name='serial'>{x(s["serial"])}</entry>
+      <entry name='uuid'>{x(s["uuid"])}</entry>
+      <entry name='sku'>{x(s.get("sku", ""))}</entry>
+      <entry name='family'>{x(s["family"])}</entry>
     </system>
     <baseBoard>
-      <entry name='manufacturer'>{x(bb['manufacturer'])}</entry>
-      <entry name='product'>{x(bb['product'])}</entry>
-      <entry name='version'>{x(bb['version'])}</entry>
-      <entry name='serial'>{x(bb['serial'])}</entry>
+      <entry name='manufacturer'>{x(bb["manufacturer"])}</entry>
+      <entry name='product'>{x(bb["product"])}</entry>
+      <entry name='version'>{x(bb["version"])}</entry>
+      <entry name='serial'>{x(bb["serial"])}</entry>
     </baseBoard>
     <chassis>
-      <entry name='manufacturer'>{x(hw['chassis']['manufacturer'])}</entry>
+      <entry name='manufacturer'>{x(hw["chassis"]["manufacturer"])}</entry>
       <entry name='version'>Not Specified</entry>
-      <entry name='serial'>{x(s['serial'])}</entry>
+      <entry name='serial'>{x(s["serial"])}</entry>
       <entry name='asset'>Not Specified</entry>
     </chassis>
   </sysinfo>"""
+    )
     uuid = "" if plain else f"\n  <uuid>{x(s['uuid'])}</uuid>"
     smbios = "" if plain else "\n    <smbios mode='sysinfo'/>"
     # --plain keeps the Neoverse N1 model: with QEMU's "max" CPU the firmware never hands over to the OS under TCG
@@ -109,27 +137,42 @@ def render(persona: dict, args) -> str:
       <source network='{x(args.network)}'/>
       <model type='{"virtio" if plain else hw.get("nic_model", "e1000e")}'/>{filterref}
     </interface>"""
-    console = (f"""
+    console = (
+        f"""
     <serial type='file'>
       <source path='{x(args.console)}'/>
       <target type='system-serial' port='0'>
         <model name='pl011'/>
       </target>
-    </serial>""" if args.console else "")
+    </serial>"""
+        if args.console
+        else ""
+    )
     qemu_args = ""
     if not plain:
         oem, table = OEM_IDS.get(b["vendor"], ("GBT", "GBTUACPI"))
         serial_seed = hashlib.sha256(s["uuid"].encode()).hexdigest().upper()
-        extra = ["-machine", f"x-oem-id={qarg(oem.ljust(6))},x-oem-table-id={qarg(table.ljust(8))}",
-                 "-smbios", "type=4,sock_pfx=CPU,manufacturer=" + qarg(cpu.get("manufacturer", "Ampere(R)"))
-                 + ",version=" + qarg(cpu.get("version", "Ampere(R) Altra(R) Processor")),
-                 "-smbios", f"type=17,loc_pfx=DIMM,bank=BANK,manufacturer=Samsung,part=M393A1K43DB2-CWE,serial={serial_seed[:8]},asset=Not Specified,speed=3200"]
+        extra = [
+            "-machine",
+            f"x-oem-id={qarg(oem.ljust(6))},x-oem-table-id={qarg(table.ljust(8))}",
+            "-smbios",
+            "type=4,sock_pfx=CPU,manufacturer="
+            + qarg(cpu.get("manufacturer", "Ampere(R)"))
+            + ",version="
+            + qarg(cpu.get("version", "Ampere(R) Altra(R) Processor")),
+            "-smbios",
+            f"type=17,loc_pfx=DIMM,bank=BANK,manufacturer=Samsung,part=M393A1K43DB2-CWE,serial={serial_seed[:8]},asset=Not Specified,speed=3200",
+        ]
         if type0:
             extra += ["-smbios", f"file={qarg(type0)}"]
-        qemu_args = "\n  <qemu:commandline>" + "".join(f"\n    <qemu:arg value='{x(a)}'/>" for a in extra) + "\n  </qemu:commandline>"
+        qemu_args = (
+            "\n  <qemu:commandline>"
+            + "".join(f"\n    <qemu:arg value='{x(a)}'/>" for a in extra)
+            + "\n  </qemu:commandline>"
+        )
     return f"""<domain type='qemu' xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0'>
   <name>{x(args.name)}</name>{uuid}
-  <description>Debian ARM sandbox guest, persona seed {persona['seed']}{' (plain identity, anti-VM baseline)' if plain else ''}. Rendered by sandbox/linux-arm/render-arm-domain.py.</description>
+  <description>Debian ARM sandbox guest, persona seed {persona["seed"]}{" (plain identity, anti-VM baseline)" if plain else ""}. Rendered by sandbox/linux-arm/render-arm-domain.py.</description>
   <memory unit='MiB'>{mem_mib}</memory>
   <currentMemory unit='MiB'>{mem_mib}</currentMemory>
   <vcpu placement='static'>{vcpus}</vcpu>{sysinfo}
@@ -170,6 +213,7 @@ def qemu_readable(path: str) -> None:
     """Owned by QEMU's account (qemu on EL, libvirt-qemu on Debian), mode 0400:
     only QEMU (and root) read it, nobody writes it."""
     import pwd
+
     for name in ("qemu", "libvirt-qemu"):
         try:
             os.chown(path, pwd.getpwnam(name).pw_uid, 0)

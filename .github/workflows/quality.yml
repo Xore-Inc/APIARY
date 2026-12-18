@@ -99,6 +99,7 @@ jobs:
       actions: write
     with:
       ci_homeserver_prs: ${{ vars.CI_HOMESERVER_PRS || '' }}
+      ci_firecracker: ${{ vars.CI_FIRECRACKER || '' }}
       force_github_hosted: ${{ inputs.force_github_hosted || '' }}
 
   # Naming rule for every pair below: the homeserver twin carries the
@@ -130,7 +131,7 @@ jobs:
       # self-hosted honeypot-ci runner could not install 3.15 (#4010). Same
       # steps on the GitHub-hosted twins, so both runner types run one patch.
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.10"
           python-version: "3.15.2"
@@ -139,18 +140,21 @@ jobs:
         run: |
           set -euo pipefail
           uv python install 3.15.2
-          # uv's builds are marked externally managed (PEP 668), so pip refuses
-          # to install into them. A venv from the same interpreter keeps the
-          # exact patch and gives later steps a writable pip.
+          # uv's builds are marked externally managed (PEP 668), so nothing
+          # installs into them directly. A venv from the same interpreter keeps
+          # the exact patch; VIRTUAL_ENV points `uv pip install` at it (#4460:
+          # uv replaced pip here). --seed keeps a pip inside for test scripts
+          # that still call it themselves.
           base="$(uv python find 3.15.2)"
           venv="$RUNNER_TEMP/python-3.15.2-venv"
           rm -rf "$venv"
-          "$base" -m venv "$venv"
+          uv venv --quiet --seed --python "$base" "$venv"
           echo "$venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$venv" >> "$GITHUB_ENV"
           PATH="$venv/bin:$PATH"
           python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
           python --version
-          python -m pip --version
+          uv --version
       - run: python scripts/check-public-leaks.py
       - run: python scripts/validate-oidc-redirects.py
       - run: bash scripts/check-ghosts-vendored-egress.sh
@@ -172,7 +176,7 @@ jobs:
       # self-hosted honeypot-ci runner could not install 3.15 (#4010). Same
       # steps on the GitHub-hosted twins, so both runner types run one patch.
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.10"
           python-version: "3.15.2"
@@ -181,18 +185,21 @@ jobs:
         run: |
           set -euo pipefail
           uv python install 3.15.2
-          # uv's builds are marked externally managed (PEP 668), so pip refuses
-          # to install into them. A venv from the same interpreter keeps the
-          # exact patch and gives later steps a writable pip.
+          # uv's builds are marked externally managed (PEP 668), so nothing
+          # installs into them directly. A venv from the same interpreter keeps
+          # the exact patch; VIRTUAL_ENV points `uv pip install` at it (#4460:
+          # uv replaced pip here). --seed keeps a pip inside for test scripts
+          # that still call it themselves.
           base="$(uv python find 3.15.2)"
           venv="$RUNNER_TEMP/python-3.15.2-venv"
           rm -rf "$venv"
-          "$base" -m venv "$venv"
+          uv venv --quiet --seed --python "$base" "$venv"
           echo "$venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$venv" >> "$GITHUB_ENV"
           PATH="$venv/bin:$PATH"
           python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
           python --version
-          python -m pip --version
+          uv --version
       - run: python scripts/check-public-leaks.py
       - run: python scripts/validate-oidc-redirects.py
       - run: bash scripts/check-ghosts-vendored-egress.sh
@@ -819,17 +826,94 @@ jobs:
     # radius for a suite whose production form powers a machine off and
     # takes the shared KVM detonation lock. Nothing else -- every
     # remaining row is flagged.
-    name: ${{ matrix.name }}${{ matrix.home == true && needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
+    # #4460 runner pilot: rows flagged `fc: true` run in a throwaway
+    # Firecracker VM (label apiary-fc) when ci-target's firecracker output
+    # is true -- push to main with vars.CI_FIRECRACKER=true only. They keep
+    # their canonical name there, as on the homeserver.
+    name: ${{ matrix.name }}${{ matrix.home == true && needs.ci-target.outputs.homeserver != 'true' && !(matrix.fc == true && needs.ci-target.outputs.firecracker == 'true') && ' (GitHub-hosted)' || '' }}
     needs: [ci-target]
-    runs-on: ${{ matrix.home == true && needs.ci-target.outputs.homeserver == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
-    timeout-minutes: ${{ (matrix.home == true && needs.ci-target.outputs.homeserver == 'true') && 45 || 360 }}
+    runs-on: ${{ (matrix.fc == true && needs.ci-target.outputs.firecracker == 'true') && fromJSON('["self-hosted", "linux", "x64", "apiary-fc"]') || (matrix.home == true && needs.ci-target.outputs.homeserver == 'true') && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: ${{ ((matrix.fc == true && needs.ci-target.outputs.firecracker == 'true') || (matrix.home == true && needs.ci-target.outputs.homeserver == 'true')) && 45 || 360 }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Python syntax
             home: true
+            fc: true
             run: find . -path '*/vendor' -prune -o -name '*.py' -type f -print0 | xargs -0 -r python -m py_compile
+
+          # #4460: ruff is the Python linter and formatter. Rules, excludes and
+          # per-file ignores live in the root pyproject.toml; the version and
+          # its wheel hashes in .github/python-tools/requirements.txt, which
+          # Dependabot bumps. "Python syntax" above stays: it byte-compiles
+          # with the real 3.15 interpreter, including the Jython post-scripts
+          # ruff excludes.
+          - name: Python lint (ruff)
+            home: true
+            fc: true
+            run: |
+              uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
+              ruff --version
+              ruff check --output-format=github .
+
+          - name: Python format (ruff)
+            home: true
+            fc: true
+            run: |
+              uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
+              ruff --version
+              ruff format --check --diff .
+
+          # #4460: the Python images install a hash-pinned lock with uv
+          # (requirements.lock next to each requirements.txt). The lock has
+          # to follow the requirements file it was compiled from; a
+          # requirements.txt bump (Dependabot included) is red here until
+          # `scripts/python-locks.sh --write` is committed with it.
+          - name: Python image locks
+            home: true
+            fc: true
+            run: scripts/python-locks.sh
+
+          # #4460: ty (Astral's type checker). Blocking for the packages that
+          # are clean, with their own requirements installed so imports
+          # resolve; advisory for the rest, with per-package counts in the
+          # job summary. A package joins the blocking list once it is clean.
+          - name: Python types (ty, blocking)
+            home: true
+            fc: true
+            run: |
+              uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
+              uv pip install -q pytest pyyaml \
+                -r auth-events-worker/requirements.txt -r vault-worker/requirements.txt
+              ty --version
+              ty check --python "$(python -c 'import sys; print(sys.prefix)')" \
+                --output-format github auth-events-worker vault-worker ops
+
+          - name: Python types (ty, advisory)
+            home: true
+            fc: true
+            run: |
+              uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
+              ty --version
+              out="$RUNNER_TEMP/ty.txt"
+              rc=0
+              ty check --output-format concise . > "$out" 2>&1 || rc=$?
+              # 0 clean, 1 diagnostics (advisory), anything else is ty failing.
+              if [[ "$rc" -gt 1 ]]; then cat "$out"; exit "$rc"; fi
+              {
+                echo "### ty diagnostics per top-level directory (advisory, #4460)"
+                echo
+                echo "Third-party imports are unresolved here; the blocking row installs them."
+                echo
+                echo "| directory | diagnostics |"
+                echo "|---|---|"
+                grep -E '^[^ :]+\.py:[0-9]+:[0-9]+: ' "$out" | cut -d/ -f1 | sort | uniq -c \
+                  | awk '{printf "| %s | %s |\n", $2, $1}'
+                echo
+                echo "$(tail -n 1 "$out")"
+              } >> "$GITHUB_STEP_SUMMARY"
+              tail -n 1 "$out"
 
           - name: Dionaea log rotation patch (#1389)
             home: true
@@ -989,8 +1073,21 @@ jobs:
           - name: Healthcheck/autoheal label pairing (#2051)
             home: true
             run: |
-              python -m pip install -q pyyaml
+              uv pip install -q pyyaml
               python scripts/check-autoheal-labels.py
+
+          # #3514: the compose files are the whole deployment surface, and neither
+          # compose-drift-watch (live vs committed) nor the image scans (CVEs) ask
+          # whether a file grants too much. trivy has no compose parser, so this is
+          # a script: privileged, host network/PID, host-path and Docker-socket
+          # binds, dangerous capabilities, switched-off confinement, literal
+          # secrets. Every deliberate exposure is listed in the script with its
+          # reason (fail-closed, like check-public-leaks.py's ALLOWED_DOTENV).
+          - name: Compose misconfiguration (#3514)
+            home: true
+            run: |
+              uv pip install -q pyyaml
+              python scripts/check-compose-misconfig.py
 
           # #2320: every WORKER_LOOPS consumer boots through the same
           # apiary-backend entrypoint whose gate (#2183) refuses an empty
@@ -1060,7 +1157,7 @@ jobs:
           - name: GHCR image coverage and swarm stack pinning (#3597)
             home: true
             run: |
-              python3 -m pip install -q pyyaml
+              uv pip install -q pyyaml
               python3 scripts/check-swarm-images.py all
 
           # #2458: the pointer-rot family (#2352, #2353, #2356/#2453, #2455,
@@ -1120,10 +1217,22 @@ jobs:
           # so the wrong claim can't silently drift back in on a rewrap or a
           # synonym swap. pytest installed inline, same as the other
           # pytest-based rows above -- it isn't a production dependency.
+          # #4560: the backend's run exports against their standards. The
+          # golden files are what backend-service renders (its run_exports
+          # test fails when they are stale), so this validates the code's
+          # output with the OASIS STIX 2.1 validator and MISP's own schema.
+          - name: Run exports validate (STIX 2.1, MISP) (#4560)
+            home: true
+            fc: true
+            run: |
+              uv pip install -q stix2-validator==3.3.2 pymisp==3.0.0
+              python scripts/validate-run-exports.py \
+                arcane/home/honeypot-dashboard/backend-service/src/run_exports_golden
+
           - name: Docs regression tests (#2576)
             home: true
             run: |
-              python -m pip install pytest
+              uv pip install pytest pyyaml
               python -m pytest tests/docs/ -v
 
           - name: "Dionaea SMB exploit-signature incidents (#622, #1775)"
@@ -1411,7 +1520,7 @@ jobs:
               # of that Dockerfile, so the tested pin and the shipped pin
               # cannot diverge.
               LIEF_PIN=$(grep -om1 'lief==[0-9.]*' analysis/ghidra/statictools/Dockerfile | cut -d '=' -f3)
-              python -m pip install -q "lief==${LIEF_PIN}"
+              uv pip install -q "lief==${LIEF_PIN}"
               python analysis/ghidra/statictools/tests/test_lief_parse.py
               # Embedded payload carving (#4338 C): pure Python, no lief needed.
               python analysis/ghidra/statictools/tests/test_embedded.py
@@ -1419,11 +1528,11 @@ jobs:
           - name: Guarded LLM worker contracts
             home: true
             run: |
-              python -m pip install -r llm-worker/requirements.txt
+              uv pip install -r llm-worker/requirements.txt
               python -m unittest discover -s llm-worker/tests -v
               python llm-worker/worker.py --selftest
 
-          # ml-worker/, analysis/es-results-importer/, personas/, and
+          # ml-worker/, personas/, and
           # services-adapter/ are all deployed by deploy.yml but had zero test
           # coverage wired into any workflow -- 189 tests across 11 files
           # (found while auditing #982's own CI gap; this is the same class of
@@ -1441,7 +1550,10 @@ jobs:
           - name: ml-worker anomaly pipeline contracts
             home: true
             run: |
-              python -m pip install -r ml-worker/requirements.txt pytest
+              # Test the same hash-pinned dependencies as the worker image.
+              # Keep pytest outside the production lock.
+              uv pip install --require-hashes --index-strategy unsafe-best-match -r ml-worker/requirements.lock
+              uv pip install pytest
               mkdir -p .ci-artifacts
               python -m pytest ml-worker/tests/ -v --junitxml=.ci-artifacts/ml-worker-junit.xml
 
@@ -1454,16 +1566,10 @@ jobs:
           - name: auth-events-worker Keycloak pagination contracts
             home: true
             run: |
-              python -m pip install -r auth-events-worker/requirements.txt pytest
+              uv pip install -r auth-events-worker/requirements.txt pytest
               mkdir -p .ci-artifacts
               python -m pytest auth-events-worker/tests/ -v \
                 --junitxml=.ci-artifacts/auth-events-worker-junit.xml
-
-          - name: es-results-importer chunked-upload and dedup contracts
-            home: true
-            run: |
-              python -m pip install -r arcane/home/honeypot-dashboard/analysis/es-results-importer/requirements.txt
-              python -m unittest discover -s arcane/home/honeypot-dashboard/analysis/es-results-importer/tests -v
 
           - name: Persona application is idempotent
             home: true
@@ -1477,10 +1583,18 @@ jobs:
             home: true
             run: python3 sandbox/test_guest_clean_strings.py -v
 
+          - name: Sandbox Linux worker keeps a queued job when its lock is busy (#4443)
+            home: true
+            run: python3 sandbox/test_worker_lock.py -v
+
+          - name: Sandbox Linux worker queue (#4582) and egress-gateway wait (#4641)
+            home: true
+            run: python3 sandbox/test_worker_queue.py -v
+
           - name: Sandbox Linux guest interaction module (#4227)
             home: true
             run: |
-              python3 -m pip install pytest
+              uv pip install pytest
               python3 -m pytest sandbox/test_guest_interact.py -q
 
           - name: Sandbox network modes, egress verdict and readiness (#4102 phase 3)
@@ -1728,7 +1842,7 @@ jobs:
               # the docs row has none. This row does, so this is the only place
               # they actually execute in CI; without it the suite would skip
               # forever and quietly stop guarding the gate (#2981's shape).
-              python -m pip install pytest
+              uv pip install pytest
               python -m pytest tests/docs/test_3501_secret_scan_allowlist.py -q
 
           - name: Shell syntax and high-severity ShellCheck
@@ -1756,6 +1870,18 @@ jobs:
                 printf '%s\0' "${shell_scripts[@]}" | xargs -0 -n1 bash -n
                 printf '%s\0' "${shell_scripts[@]}" | xargs -0 shellcheck --severity=error
               fi
+
+          # #4460: one shfmt style (-i 2 -ci) for every tracked shell script.
+          # The file list and its exclusions live in scripts/shell-format.sh;
+          # the binary is a pinned release, checked against its sha256.
+          - name: Shell format (shfmt)
+            home: true
+            run: |
+              curl -sSfL -o "$RUNNER_TEMP/shfmt" \
+                https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64
+              echo "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41  $RUNNER_TEMP/shfmt" | sha256sum -c -
+              chmod +x "$RUNNER_TEMP/shfmt"
+              SHFMT="$RUNNER_TEMP/shfmt" scripts/shell-format.sh
 
           - name: Validate Keycloak realm policy
             home: true
@@ -1913,56 +2039,14 @@ jobs:
             home: true
             run: |
               # #154's own acceptance criteria: "CI verifies schemas, safe
-              # fixtures, and replay expectations." Runs both the standalone
+              # fixtures, and replay expectations." (The corpus is what the Rust
+              # agent-intrusion port and llm-worker read.) Runs both the standalone
               # validator (the same one a human runs by hand when editing the
               # corpus) and its test suite (which additionally proves the
               # validator catches deliberately-broken input, not just that
               # today's corpus happens to pass).
               python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/validate_corpus.py
               python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_corpus.py -v
-
-          - name: Agent-intrusion decode/correlate pipeline (#154 phase 2)
-            home: true
-            run: |
-              # Bounded, non-executing base64/gzip/zlib/xor decoder plus
-              # multi-part message-chunk reassembly, proven against the real
-              # corpus above -- not just hand-built fixtures -- per that
-              # corpus's own README ("expected_findings is ground truth for
-              # phase 2's decoder").
-              python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_decode_correlate.py -v
-
-          - name: Agent-intrusion campaign correlator (#154 phase 2)
-            home: true
-            run: |
-              # Second half of phase 2 ("correlate events across sensors into
-              # one campaign timeline using stable IDs and time windows") --
-              # union-find over session/IP/channel identifiers, proven against
-              # the real corpus's own multi-hop case (a C2 channel ID bridging
-              # two otherwise-unconnected actor identities into one campaign).
-              python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_campaign_correlator.py -v
-
-          - name: Agent-intrusion criticality rules (#154 phase 3)
-            home: true
-            run: |
-              # Deterministic, structural rules (never reads the corpus's own
-              # phase/should_escalate labels -- see criticality_rules.py's own
-              # module docstring) proven against every one of the 27 real
-              # corpus events matching its own independently-established
-              # ground truth, plus the campaign-level severity scoring proven
-              # against the real merged 8-event campaign reaching "critical".
-              python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_criticality_rules.py -v
-
-          - name: Agent-intrusion campaign worker (#154 phase 5)
-            home: true
-            run: |
-              # Wires decode_correlate/campaign_correlator/criticality_rules
-              # against Elasticsearch-shaped data for real (a hand-rolled fake
-              # ES client, no network) -- including an end-to-end run of the
-              # real corpus through the worker's own correlate-then-score call
-              # sequence, proving the pipeline wiring itself is correct, not
-              # just each module independently.
-              python3 -m pip install -r arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/requirements.txt
-              python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_worker.py -v
 
           - name: Sandbox VNC bridge read-only enforcement (#805)
             home: true
@@ -2109,7 +2193,7 @@ jobs:
           - name: scripts/tests suite
             home: true
             run: |
-              python3 -m pip install pytest pyyaml
+              uv pip install pytest pyyaml
               # #3970: pytest, not unittest discover. Three files in this
               # directory are pytest-style (plain test_ functions, no
               # TestCase), and unittest discovery collected zero tests from
@@ -2130,7 +2214,7 @@ jobs:
       # self-hosted honeypot-ci runner could not install 3.15 (#4010). Same
       # steps on the GitHub-hosted twins, so both runner types run one patch.
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.10"
           python-version: "3.15.2"
@@ -2139,18 +2223,21 @@ jobs:
         run: |
           set -euo pipefail
           uv python install 3.15.2
-          # uv's builds are marked externally managed (PEP 668), so pip refuses
-          # to install into them. A venv from the same interpreter keeps the
-          # exact patch and gives later steps a writable pip.
+          # uv's builds are marked externally managed (PEP 668), so nothing
+          # installs into them directly. A venv from the same interpreter keeps
+          # the exact patch; VIRTUAL_ENV points `uv pip install` at it (#4460:
+          # uv replaced pip here). --seed keeps a pip inside for test scripts
+          # that still call it themselves.
           base="$(uv python find 3.15.2)"
           venv="$RUNNER_TEMP/python-3.15.2-venv"
           rm -rf "$venv"
-          "$base" -m venv "$venv"
+          uv venv --quiet --seed --python "$base" "$venv"
           echo "$venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$venv" >> "$GITHUB_ENV"
           PATH="$venv/bin:$PATH"
           python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
           python --version
-          python -m pip --version
+          uv --version
       # Needed below by the two dashboard-binary Keycloak integration tests
       # (`go run .` against the real dashboard) -- same version floor as the
       # go-test job, see that job's own go-version comment. Every matrix

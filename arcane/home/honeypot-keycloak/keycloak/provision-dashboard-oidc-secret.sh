@@ -32,7 +32,9 @@ CLIENT_ID="${DASHBOARD_CLIENT_ID:-apiary-dashboard-rewrite}"
 kc_login "${ADMIN_ID}" "${KEYCLOAK_SECRETS_DIR}/admin-client-secret"
 
 client_uuid="$(kc_client_uuid "${REALM}" "${CLIENT_ID}")"
-[[ -n "$client_uuid" ]] || { echo "${CLIENT_ID} client not found in realm $REALM -- import the realm first" >&2; exit 1; }
+[[ -n "$client_uuid" ]] || {
+  echo "${CLIENT_ID} client not found in realm $REALM -- import the realm first" >&2; exit 1
+}
 
 # Group-own the secret by the group apiary-dashboard's compose joins the
 # container to (group_add DEPLOY_RUNNER_GID), so the unprivileged dashboard

@@ -525,7 +525,35 @@ pub fn time_filters(q: &EventsQuery) -> Vec<Value> {
     if q.since.as_deref() == Some("all") {
         return Vec::new();
     }
+    if let Some(Ok((start, end))) = since_span(q.since.as_deref()) {
+        return vec![json!({"range": {"@timestamp": {"gte": start.to_rfc3339(), "lte": end.to_rfc3339()}}})];
+    }
     vec![json!({"range": {"@timestamp": {"gte": since_to_range(&q.since)}}})]
+}
+
+type Span = (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>);
+
+/// The dashboard's custom window, `since=<start>..<end>` (#578): two UTC
+/// instants, each RFC 3339 or the picker's whole-minute form
+/// (`2026-11-01T00:00Z`). `None` when `since` is not a span; an error when
+/// it is one but cannot be read or ends before it starts. The dashboard
+/// passes its range through unchanged and the window is read here.
+fn since_span(since: Option<&str>) -> Option<Result<Span, String>> {
+    let (start, end) = since?.split_once("..")?;
+    let instant = |text: &str| {
+        chrono::DateTime::parse_from_rfc3339(text)
+            .map(|t| t.with_timezone(&chrono::Utc))
+            .or_else(|_| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%MZ").map(|t| t.and_utc()))
+            .map_err(|_| format!("since: {text} is not a time, for example 2026-11-01T00:00Z"))
+    };
+    let span = instant(start).and_then(|start| Ok((start, instant(end)?)));
+    Some(span.and_then(|(start, end)| {
+        if end <= start {
+            Err("since: the window ends before it starts".to_string())
+        } else {
+            Ok((start, end))
+        }
+    }))
 }
 
 /// Refuses a `from` or `to` that is not an RFC 3339 instant, and a window
@@ -539,6 +567,9 @@ pub fn check_time_window(q: &EventsQuery) -> Result<(), String> {
                 .map_err(|_| format!("{name} must be an RFC 3339 time, for example 2026-11-01T00:00:00Z")),
         }
     };
+    if let Some(Err(error)) = since_span(q.since.as_deref()) {
+        return Err(error);
+    }
     let from = parse("from", &q.from)?;
     let to = parse("to", &q.to)?;
     if let (Some(start), Some(end)) = (from, to) {
@@ -742,6 +773,19 @@ pub fn any_of(fields: &[&str], value: &str) -> Value {
     json!({"bool": {"should": should, "minimum_should_match": 1}})
 }
 
+/// One field matching any value of a comma list (#578): `sensor=a,b` reads
+/// both sensors. A single value is a `term`, several a `terms`; empty
+/// entries are dropped, and a list with none adds no filter. The dashboard
+/// passes its multi-select filters through as they are in its address.
+pub fn one_of(field: &str, raw: &str) -> Option<Value> {
+    let values: Vec<&str> = raw.split(',').map(str::trim).filter(|v| !v.is_empty()).collect();
+    match values.as_slice() {
+        [] => None,
+        [one] => Some(json!({"term": {field: one}})),
+        many => Some(json!({"terms": {field: many}})),
+    }
+}
+
 /// `any_of` for several values: a document matching any value in any field.
 pub fn any_of_terms(fields: &[&str], values: &[String]) -> Value {
     let should: Vec<Value> = fields.iter().map(|f| json!({"terms": {*f: values}})).collect();
@@ -760,8 +804,8 @@ pub const SESSION_FIELDS: &[&str] = &["honeypot.session", "honeypot.session_id",
 /// (#513's own "never a silently different scope than the page" rule).
 pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
     let mut filters = time_filters(q);
-    if let Some(ip) = q.ip.as_deref().filter(|v| !v.is_empty()) {
-        filters.push(json!({"term": {"source.ip": ip}}));
+    if let Some(filter) = q.ip.as_deref().and_then(|v| one_of("source.ip", v)) {
+        filters.push(filter);
     }
     if let Some(ips) = q.ips.as_deref().filter(|v| !v.is_empty()) {
         let values: Vec<&str> = ips.split(',').map(str::trim).filter(|v| !v.is_empty()).collect();
@@ -769,25 +813,25 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
             filters.push(json!({"terms": {"source.ip": values}}));
         }
     }
-    if let Some(sensor) = q.sensor.as_deref().filter(|v| !v.is_empty()) {
-        filters.push(json!({"term": {"event.sensor": sensor}}));
+    if let Some(filter) = q.sensor.as_deref().and_then(|v| one_of("event.sensor", v)) {
+        filters.push(filter);
     }
-    if let Some(country) = q.country.as_deref().filter(|v| !v.is_empty()) {
-        filters.push(json!({"term": {"source.geo.country_iso_code": country}}));
+    if let Some(filter) = q.country.as_deref().and_then(|v| one_of("source.geo.country_iso_code", v)) {
+        filters.push(filter);
     }
-    if let Some(city) = q.city.as_deref().filter(|v| !v.is_empty()) {
+    if let Some(filter) = q.city.as_deref().and_then(|v| one_of("source.geo.city_name", v)) {
         // Keyword field written by ip-enrichment; exact match matches the
         // multi_terms key dashboard.rs buckets map pins by (#2045).
-        filters.push(json!({"term": {"source.geo.city_name": city}}));
+        filters.push(filter);
     }
-    if let Some(port) = q.port.as_deref().filter(|v| !v.is_empty()) {
-        filters.push(json!({"term": {"destination.port": port}}));
+    if let Some(filter) = q.port.as_deref().and_then(|v| one_of("destination.port", v)) {
+        filters.push(filter);
     }
-    if let Some(proto) = q.proto.as_deref().filter(|v| !v.is_empty()) {
-        filters.push(json!({"term": {"network.protocol": proto}}));
+    if let Some(filter) = q.proto.as_deref().and_then(|v| one_of("network.protocol", v)) {
+        filters.push(filter);
     }
-    if let Some(kind) = q.kind.as_deref().filter(|v| !v.is_empty()) {
-        filters.push(json!({"term": {"honeypot.event": kind}}));
+    if let Some(filter) = q.kind.as_deref().and_then(|v| one_of("honeypot.event", v)) {
+        filters.push(filter);
     }
     if let Some(shasum) = q.shasum.as_deref().filter(|v| !v.is_empty()) {
         filters.push(json!({"term": {"honeypot.shasum": shasum}}));
@@ -808,14 +852,14 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
     // match is the semantics the Go in-memory filter had.
     // (#2119: any_of moved to module level so report scopes and the
     // session pane share this crate's one field vocabulary.)
-    if let Some(persona) = q.persona.as_deref().filter(|v| !v.is_empty()) {
-        filters.push(json!({"term": {"honeypot.persona_id": persona}}));
+    if let Some(filter) = q.persona.as_deref().and_then(|v| one_of("honeypot.persona_id", v)) {
+        filters.push(filter);
     }
-    if let Some(site) = q.site.as_deref().filter(|v| !v.is_empty()) {
-        filters.push(json!({"term": {"honeypot.site_id": site}}));
+    if let Some(filter) = q.site.as_deref().and_then(|v| one_of("honeypot.site_id", v)) {
+        filters.push(filter);
     }
-    if let Some(asset) = q.asset.as_deref().filter(|v| !v.is_empty()) {
-        filters.push(json!({"term": {"honeypot.asset_id": asset}}));
+    if let Some(filter) = q.asset.as_deref().and_then(|v| one_of("honeypot.asset_id", v)) {
+        filters.push(filter);
     }
     if let Some(fp) = q.fingerprint.as_deref().filter(|v| !v.is_empty()) {
         filters.push(any_of(
@@ -858,11 +902,11 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
     if let Some(asn) = q.asn.as_deref().filter(|v| !v.is_empty()) {
         filters.push(json!({"term": {"source.as.asn": asn}}));
     }
-    if let Some(org) = q.org.as_deref().filter(|v| !v.is_empty()) {
-        filters.push(json!({"term": {"source.as.organization_name": org}}));
+    if let Some(filter) = q.org.as_deref().and_then(|v| one_of("source.as.organization_name", v)) {
+        filters.push(filter);
     }
-    if let Some(provider) = q.provider.as_deref().filter(|v| !v.is_empty()) {
-        filters.push(json!({"term": {"source.as.type": provider}}));
+    if let Some(filter) = q.provider.as_deref().and_then(|v| one_of("source.as.type", v)) {
+        filters.push(filter);
     }
     if let Some(sig) = q.sig.as_deref().filter(|v| !v.is_empty()) {
         // #3570: the field is `text` (analysed), so a `term` on it can never
@@ -884,18 +928,18 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
     params(
         ("offset" = inline(Option<contract::NonNegativeInt>), Query, description = "Result window start."),
         ("size" = inline(Option<contract::PageSize>), Query, description = "Page size, clamped to 100 by the handler."),
-        ("ip" = inline(Option<String>), Query, description = "Single source address."),
+        ("ip" = inline(Option<String>), Query, description = "Source address, or a comma list of them."),
         ("ips" = inline(Option<String>), Query, description = "Comma-separated source addresses."),
-        ("sensor" = inline(Option<String>), Query, description = "Sensor name (honeypot.dionaea, suricata, ...)."),
-        ("country" = inline(Option<String>), Query, description = "ISO country code."),
+        ("sensor" = inline(Option<String>), Query, description = "Sensor name (honeypot.dionaea, suricata, ...), or a comma list."),
+        ("country" = inline(Option<String>), Query, description = "ISO country code, or a comma list."),
         ("city" = inline(Option<String>), Query, description = "City name, as bucketed on the overview map."),
-        ("port" = inline(Option<String>), Query, description = "Destination port."),
-        ("proto" = inline(Option<String>), Query, description = "Transport protocol."),
-        ("kind" = inline(Option<String>), Query, description = "honeypot.event kind (command, login, ...)."),
+        ("port" = inline(Option<String>), Query, description = "Destination port, or a comma list."),
+        ("proto" = inline(Option<String>), Query, description = "Transport protocol, or a comma list."),
+        ("kind" = inline(Option<String>), Query, description = "honeypot.event kind (command, login, ...), or a comma list."),
         ("shasum" = inline(Option<String>), Query, description = "Captured-payload hash."),
         ("community_id" = inline(Option<String>), Query, description = "One flow across every sensor that saw it."),
         ("q" = inline(Option<String>), Query, description = "Free-text query_string, passed to Elasticsearch as-is."),
-        ("since" = inline(Option<String>), Query, description = "Go-style relative window (24h, 7d), or `all` for every event on record."),
+        ("since" = inline(Option<String>), Query, description = "Go-style relative window (24h, 7d), `all` for every event on record, or a span `<start>..<end>` of two UTC instants (RFC 3339 or 2026-11-01T00:00Z)."),
         ("from" = inline(Option<String>), Query, description = "Absolute window start, RFC 3339. Replaces since."),
         ("to" = inline(Option<String>), Query, description = "Absolute window end, RFC 3339. Replaces since."),
         ("persona" = inline(Option<String>), Query, description = "Decoy persona id."),
@@ -1630,6 +1674,24 @@ mod time_window_tests {
     fn relative_windows_are_unchanged() {
         assert_eq!(time_filters(&query(json!({"since": "7d"}))), vec![json!({"range": {"@timestamp": {"gte": "now-7d"}}})]);
         assert_eq!(time_filters(&query(json!({}))), vec![json!({"range": {"@timestamp": {"gte": "now-10d"}}})]);
+    }
+
+    #[test]
+    fn a_span_in_since_bounds_the_read() {
+        let q = query(json!({"since": "2026-11-01T00:00Z..2026-11-02T12:30Z"}));
+        assert_eq!(
+            time_filters(&q),
+            vec![json!({"range": {"@timestamp": {"gte": "2026-11-01T00:00:00+00:00", "lte": "2026-11-02T12:30:00+00:00"}}})]
+        );
+        assert!(check_time_window(&q).is_ok());
+        assert!(check_time_window(&query(json!({"since": "2026-11-02T00:00Z..2026-11-01T00:00Z"}))).is_err());
+        assert!(check_time_window(&query(json!({"since": "yesterday..today"}))).is_err());
+    }
+
+    #[test]
+    fn comma_lists_match_any_value() {
+        let filters = build_filters(&query(json!({"since": "all", "sensor": "cowrie, dionaea", "port": "22", "kind": ",,"})));
+        assert_eq!(filters, vec![json!({"terms": {"event.sensor": ["cowrie", "dionaea"]}}), json!({"term": {"destination.port": "22"}})]);
     }
 
     #[test]

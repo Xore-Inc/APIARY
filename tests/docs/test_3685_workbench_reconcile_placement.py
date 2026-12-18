@@ -6,6 +6,7 @@ The sweep only reads the analyzer spools, so backend-worker must mount every
 spool it reads read-only. A second consumer would race the same CAS updates
 on dashboard-workbench-runs-v1.
 """
+
 import pathlib
 import re
 
@@ -38,7 +39,7 @@ def _service_block(name, compose=None):
     text = compose.read_text(encoding="utf-8")
     match = re.search(rf"^  {re.escape(name)}:\n", text, re.M)
     assert match, f"service {name} not found"
-    rest = text[match.end():]
+    rest = text[match.end() :]
     nxt = re.search(r"^  [A-Za-z0-9_-]+:\n", rest, re.M)
     return rest[: nxt.start()] if nxt else rest
 
@@ -60,8 +61,9 @@ def test_loop_runs_in_backend_worker():
 def test_loop_not_in_mounted_api():
     assert LOOP not in _loops(_service_block("backend-service-mounted"))
     assert "WORKBENCH_RECONCILE_INTERVAL_SECONDS" not in "\n".join(
-        l for l in _service_block("backend-service-mounted").splitlines()
-        if not l.strip().startswith("#")
+        ln
+        for ln in _service_block("backend-service-mounted").splitlines()
+        if not ln.strip().startswith("#")
     )
 
 
@@ -84,12 +86,16 @@ WRITABLE_SPOOL_TARGETS = {"/sandbox-requests"}
 def test_worker_spool_mounts_are_read_only():
     block = _service_block("backend-worker")
     for target in SPOOL_TARGETS:
-        mounts = [l for l in block.splitlines() if l.strip().startswith("- /") and f":{target}" in l]
+        mounts = [
+            ln for ln in block.splitlines() if ln.strip().startswith("- /") and f":{target}" in ln
+        ]
         assert mounts, f"backend-worker does not mount {target}"
         if target in WRITABLE_SPOOL_TARGETS:
-            assert all(l.rstrip().endswith(":ro") is False for l in mounts), f"{target} is expected rw for purge markers"
+            assert all(ln.rstrip().endswith(":ro") is False for ln in mounts), (
+                f"{target} is expected rw for purge markers"
+            )
             continue
-        assert all(l.rstrip().endswith(":ro") for l in mounts), f"{target} must be :ro"
+        assert all(ln.rstrip().endswith(":ro") for ln in mounts), f"{target} must be :ro"
 
 
 def test_worker_has_revdeck_env():

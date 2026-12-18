@@ -19,7 +19,9 @@ set -euo pipefail
 
 hash=${1:?usage: resolve-sample.sh <hash>}
 hash=${hash,,}
-[[ $hash =~ ^[0-9a-f]{32,64}$ ]] || { echo "invalid hash" >&2; exit 2; }
+[[ $hash =~ ^[0-9a-f]{32,64}$ ]] || {
+  echo "invalid hash" >&2; exit 2
+}
 
 roots=("${COWRIE_DOWNLOADS_DIR:-/opt/stacks/apiary/logs/cowrie/downloads}")
 dionaea_root="$(docker volume inspect dionaea-lib --format '{{.Mountpoint}}' 2>/dev/null || true)/binaries"

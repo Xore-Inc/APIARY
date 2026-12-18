@@ -12,6 +12,7 @@ The three acceptance pins the issue names live here:
 
 Run: python3 -m pytest ml-worker/tests/test_composite_semantics.py -v
 """
+
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -22,9 +23,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import worker  # noqa: E402
-from worker import (_severity_bands, compute_composite, contributing_detectors,
-                    severity, write_anomaly)  # noqa: E402
-
+from worker import (
+    _severity_bands,
+    compute_composite,
+    contributing_detectors,
+    severity,  # noqa: E402
+    write_anomaly,
+)
 
 # A real-shaped honeypot-v2-* document (multipot handshake), same structure as
 # the one in test_worker_audit.py -- field nesting verified live against the
@@ -87,7 +92,9 @@ class TestComputeCompositeRenormalizesOverPresentDetectors:
         assert compute_composite({"isolation_forest": None, "lstm_ae": None, "hbos": None}) == 0.0
 
     def test_single_detector_opinion_stands_at_face_value(self):
-        assert compute_composite({"isolation_forest": 0.9, "lstm_ae": None, "hbos": None}) == pytest.approx(0.9)
+        assert compute_composite(
+            {"isolation_forest": 0.9, "lstm_ae": None, "hbos": None}
+        ) == pytest.approx(0.9)
 
 
 class TestContributingDetectors:
@@ -99,7 +106,9 @@ class TestContributingDetectors:
         assert contributing_detectors(scores) == ["hbos", "lstm_ae"]
 
     def test_empty_when_nobody_opined(self):
-        assert contributing_detectors({"isolation_forest": None, "lstm_ae": None, "hbos": None}) == []
+        assert (
+            contributing_detectors({"isolation_forest": None, "lstm_ae": None, "hbos": None}) == []
+        )
 
 
 class TestSeverityBandsDeriveFromThreshold:
@@ -110,18 +119,18 @@ class TestSeverityBandsDeriveFromThreshold:
     def test_default_threshold_reproduces_the_historical_absolute_bands(self):
         # Backwards-compatibility anchor: the constants this derivation
         # replaces were (0.95 critical) / (0.85 high) / (0.75 medium).
-        bands = dict((round(t, 10), label) for t, label in _severity_bands(0.75))
+        bands = {round(t, 10): label for t, label in _severity_bands(0.75)}
         assert bands[0.95] == "critical"
         assert bands[0.85] == "high"
         assert bands[0.75] == "medium"
 
     def test_raising_the_threshold_moves_the_medium_boundary_with_it(self):
-        bands = dict((round(t, 10), label) for t, label in _severity_bands(0.85))
+        bands = {round(t, 10): label for t, label in _severity_bands(0.85)}
         assert bands[0.85] == "medium"
         assert bands[0.95] == "high"
         assert bands[1.05] == "critical"
         # ...and the old "high" boundary of 0.85 must NOT survive as high.
-        assert dict((round(t, 10), label) for t, label in _severity_bands(0.85))[0.85] != "high"
+        assert {round(t, 10): label for t, label in _severity_bands(0.85)}[0.85] != "high"
 
     def test_module_bands_are_the_derivation_of_threshold_no_drift(self):
         derived = [(t, label) for t, label in _severity_bands(worker.THRESHOLD)]
@@ -143,13 +152,17 @@ class TestEndToEndDetectorAbsenceSemantics:
     SRC = dict(REAL_SHAPED_DOCUMENT["_source"])
 
     def _events(self, n=1):
-        return [{"_id": f"e{i}", "_index": "honeypot-v2-2026.07.31",
-                 "_source": dict(self.SRC)} for i in range(n)]
+        return [
+            {"_id": f"e{i}", "_index": "honeypot-v2-2026.07.31", "_source": dict(self.SRC)}
+            for i in range(n)
+        ]
 
     @staticmethod
     def _models(iso_batch, hbos_batch, lstm_value):
         iso_model = MagicMock()
-        iso_model.extract_features.side_effect = lambda src, **kw: np.zeros((1, 15), dtype=np.float32)
+        iso_model.extract_features.side_effect = lambda src, **kw: np.zeros(
+            (1, 15), dtype=np.float32
+        )
         iso_model.score_batch.return_value = iso_batch
         iso_model.hbos_score_batch.return_value = hbos_batch
         lstm_model = MagicMock()
@@ -167,8 +180,7 @@ class TestEndToEndDetectorAbsenceSemantics:
         es = MagicMock()
         recent_flags = []
 
-        worker.score_and_write_events(es, None, iso_model, lstm_model,
-                                      self._events(), recent_flags)
+        worker.score_and_write_events(es, None, iso_model, lstm_model, self._events(), recent_flags)
 
         assert len(recent_flags) == 1 and recent_flags[0] is True
         doc = es.index.call_args.kwargs["document"]
@@ -183,8 +195,7 @@ class TestEndToEndDetectorAbsenceSemantics:
         iso_model, lstm_model = self._models(None, None, None)
         es = MagicMock()
 
-        worker.score_and_write_events(es, None, iso_model, lstm_model,
-                                      self._events(), [])
+        worker.score_and_write_events(es, None, iso_model, lstm_model, self._events(), [])
 
         es.index.assert_not_called()
 
@@ -194,7 +205,11 @@ class TestWriteAnomalyNullContract:
     of an old document after the fact must distinguish 'didn't run' from
     'ran and saw nothing', which model_scores nulls carry losslessly."""
 
-    EVENT = {"_id": "x", "_index": "honeypot-v2-2026.07.31", "_source": dict(REAL_SHAPED_DOCUMENT["_source"])}
+    EVENT = {
+        "_id": "x",
+        "_index": "honeypot-v2-2026.07.31",
+        "_source": dict(REAL_SHAPED_DOCUMENT["_source"]),
+    }
 
     def test_null_scores_survive_into_the_document(self):
         es = MagicMock()

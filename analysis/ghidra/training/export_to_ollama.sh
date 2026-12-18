@@ -30,7 +30,9 @@ run_dir=${1:?usage: export_to_ollama.sh <run_dir> <tag> <quant...>}
 tag=${2:?usage: export_to_ollama.sh <run_dir> <tag> <quant...>}
 shift 2
 quant_levels=("$@")
-[ "${#quant_levels[@]}" -ge 1 ] || { echo "ABORT: need at least one quant level" >&2; exit 1; }
+[ "${#quant_levels[@]}" -ge 1 ] || {
+  echo "ABORT: need at least one quant level" >&2; exit 1
+}
 
 for a in "${quant_levels[@]}"; do
   [ "$a" = "--accept-template-diff" ] && ACCEPT_TEMPLATE_DIFF=1
@@ -49,8 +51,10 @@ sha256() { sha256sum "$1" | awk '{print $1}'; }
 # sha256 of each file's own hash, sorted by relative path, then hashed again.
 sha256_dir() {
   # $2 (optional): a find -prune pattern to exclude, e.g. "./export/*"
-  [ -d "$1" ] || { echo ""; return; }
-  ( cd "$1" && find . -type f -not -path "${2:-__none__}" -print0 | sort -z | xargs -0 sha256sum ) | sha256sum | awk '{print $1}'
+  [ -d "$1" ] || {
+    echo ""; return
+  }
+  (cd "$1" && find . -type f -not -path "${2:-__none__}" -print0 | sort -z | xargs -0 sha256sum) | sha256sum | awk '{print $1}'
 }
 base_model_ref() {
   # Prints "repo@revision" from adapter_config.json / config.json, else "unknown".
@@ -70,8 +74,12 @@ print('unknown')
 " "$1"
 }
 
-[ -d "$run_dir" ] || { log "ABORT: run_dir $run_dir does not exist"; exit 1; }
-[ -f "$CALIB_FILE" ] || { log "ABORT: calibration file $CALIB_FILE does not exist"; exit 1; }
+[ -d "$run_dir" ] || {
+  log "ABORT: run_dir $run_dir does not exist"; exit 1
+}
+[ -f "$CALIB_FILE" ] || {
+  log "ABORT: calibration file $CALIB_FILE does not exist"; exit 1
+}
 
 work="$run_dir/export"
 mkdir -p "$work"
@@ -82,9 +90,13 @@ log "convert: $run_dir -> $gguf_f16"
 docker run --rm \
   -v "$run_dir:/model:ro" -v "$work:/out" \
   "$LLAMACPP_IMAGE" \
-  python3 /app/convert_hf_to_gguf.py /model --outtype f16 --outfile /out/model-f16.gguf \
-  || { log "ABORT: convert_hf_to_gguf.py failed"; exit 1; }
-[ -f "$gguf_f16" ] || { log "ABORT: convert produced no $gguf_f16"; exit 1; }
+  python3 /app/convert_hf_to_gguf.py /model --outtype f16 --outfile /out/model-f16.gguf ||
+  {
+    log "ABORT: convert_hf_to_gguf.py failed"; exit 1
+  }
+[ -f "$gguf_f16" ] || {
+  log "ABORT: convert produced no $gguf_f16"; exit 1
+}
 
 # --- step 4: imatrix on the calibration set, GPU -----------------------------
 imatrix="$work/imatrix.dat"
@@ -92,9 +104,13 @@ log "imatrix: calibrating on $CALIB_FILE"
 docker run --rm --gpus "device=GPU-18a00c7e-670a-c305-a2aa-20e3a71917a3" \
   -v "$work:/work" -v "$CALIB_FILE:/calib.txt:ro" \
   "$LLAMACPP_IMAGE" \
-  llama-imatrix -m /work/model-f16.gguf -f /calib.txt -o /work/imatrix.dat \
-  || { log "ABORT: llama-imatrix failed"; exit 1; }
-[ -f "$imatrix" ] || { log "ABORT: imatrix produced no $imatrix"; exit 1; }
+  llama-imatrix -m /work/model-f16.gguf -f /calib.txt -o /work/imatrix.dat ||
+  {
+    log "ABORT: llama-imatrix failed"; exit 1
+  }
+[ -f "$imatrix" ] || {
+  log "ABORT: imatrix produced no $imatrix"; exit 1
+}
 
 # --- step 5: quantise per level, imatrix always on --------------------------
 declare -A gguf_by_level
@@ -104,19 +120,27 @@ for level in "${quant_levels[@]}"; do
   docker run --rm \
     -v "$work:/work" \
     "$LLAMACPP_IMAGE" \
-    llama-quantize --imatrix "/work/imatrix.dat" /work/model-f16.gguf "/work/model-$level.gguf" "$level" \
-    || { log "ABORT: llama-quantize $level failed"; exit 1; }
-  [ -f "$out" ] || { log "ABORT: quantise $level produced no $out"; exit 1; }
+    llama-quantize --imatrix "/work/imatrix.dat" /work/model-f16.gguf "/work/model-$level.gguf" "$level" ||
+    {
+      log "ABORT: llama-quantize $level failed"; exit 1
+    }
+  [ -f "$out" ] || {
+    log "ABORT: quantise $level produced no $out"; exit 1
+  }
   gguf_by_level["$level"]="$out"
 done
 
 # --- step 6: Modelfile diff, then ollama create per level -------------------
 base_modelfile="$work/base.Modelfile"
-docker exec "$OLLAMA_CONTAINER" ollama show --modelfile "$BASE_TAG" > "$base_modelfile" \
-  || { log "ABORT: ollama show --modelfile $BASE_TAG failed -- is the base tag pulled?"; exit 1; }
+docker exec "$OLLAMA_CONTAINER" ollama show --modelfile "$BASE_TAG" >"$base_modelfile" ||
+  {
+    log "ABORT: ollama show --modelfile $BASE_TAG failed -- is the base tag pulled?"; exit 1
+  }
 
 trained_modelfile="$run_dir/Modelfile"
-[ -f "$trained_modelfile" ] || { log "ABORT: no Modelfile at $trained_modelfile -- train.py/Unsloth should write one next to the merged export"; exit 1; }
+[ -f "$trained_modelfile" ] || {
+  log "ABORT: no Modelfile at $trained_modelfile -- train.py/Unsloth should write one next to the merged export"; exit 1
+}
 
 extract_directives() {
   grep -E '^(TEMPLATE|PARAMETER|SYSTEM)' "$1" | sort
@@ -144,13 +168,19 @@ for level in "${quant_levels[@]}"; do
     echo "FROM $gguf"
     echo
     echo "$base_directives"
-  } > "$modelfile"
+  } >"$modelfile"
 
   log "ollama create: $level_tag"
-  docker cp "$gguf" "$OLLAMA_CONTAINER:/tmp/$(basename "$gguf")" || { log "ABORT: docker cp $gguf failed"; exit 1; }
-  docker cp "$modelfile" "$OLLAMA_CONTAINER:/tmp/Modelfile.$level" || { log "ABORT: docker cp $modelfile failed"; exit 1; }
-  docker exec "$OLLAMA_CONTAINER" sh -c "cd /tmp && sed -i \"s#$gguf#/tmp/$(basename "$gguf")#\" Modelfile.$level && ollama create '$level_tag' -f Modelfile.$level" \
-    || { log "ABORT: ollama create $level_tag failed"; exit 1; }
+  docker cp "$gguf" "$OLLAMA_CONTAINER:/tmp/$(basename "$gguf")" || {
+    log "ABORT: docker cp $gguf failed"; exit 1
+  }
+  docker cp "$modelfile" "$OLLAMA_CONTAINER:/tmp/Modelfile.$level" || {
+    log "ABORT: docker cp $modelfile failed"; exit 1
+  }
+  docker exec "$OLLAMA_CONTAINER" sh -c "cd /tmp && sed -i \"s#$gguf#/tmp/$(basename "$gguf")#\" Modelfile.$level && ollama create '$level_tag' -f Modelfile.$level" ||
+    {
+      log "ABORT: ollama create $level_tag failed"; exit 1
+    }
 
   ollama_digest=$(docker exec "$OLLAMA_CONTAINER" ollama show --modelfile "$level_tag" 2>/dev/null | grep -m1 '^FROM' | awk '{print $2}')
   manifest_levels=$(python3 -c "
@@ -189,6 +219,6 @@ print(json.dumps(manifest, indent=2))
 " "$run_dir" "$(base_model_ref "$run_dir")" "$BASE_TAG" "$(sha256_dir "$adapter_dir")" \
   "$(sha256_dir "$run_dir" "./export/*")" "$(sha256 "$gguf_f16")" "$(sha256 "$imatrix")" \
   "$CALIB_FILE" "$(sha256 "$CALIB_FILE")" "$manifest_levels" "$ACCEPT_TEMPLATE_DIFF" \
-  "$LLAMACPP_IMAGE" "$manifest_created" > "$manifest"
+  "$LLAMACPP_IMAGE" "$manifest_created" >"$manifest"
 
 log "manifest written: $manifest"

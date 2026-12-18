@@ -32,6 +32,7 @@ This test asserts:
   - the index.json write goes through the same atomic helper, not a direct
     write_text call.
 """
+
 import ast
 import importlib.util
 import json
@@ -97,15 +98,16 @@ def test_crash_mid_write_leaves_previous_good_entry_intact(ghidra_cache, tmp_pat
     target = tmp_path / "deadbeef.json"
 
     # A prior good entry.
-    ghidra_cache._atomic_write_json(target, {"cache_key": "deadbeef", "evidence": {"functions": [1, 2, 3]}})
+    ghidra_cache._atomic_write_json(
+        target, {"cache_key": "deadbeef", "evidence": {"functions": [1, 2, 3]}}
+    )
     assert ghidra_cache._cache_entry_is_valid(target)
 
     # Simulate a crash mid-write: some other tool / a killed process leaves
     # a truncated, invalid-JSON file in the entry's place.
     target.write_text('{"cache_key": "deadbeef", "evidence": {"function', encoding="utf-8")
     assert not ghidra_cache._cache_entry_is_valid(target), (
-        "a truncated file must not be reported as a valid cache hit -- "
-        "this is the core #2053 bug"
+        "a truncated file must not be reported as a valid cache hit -- this is the core #2053 bug"
     )
 
     # The next run re-extracts and writes the full entry atomically.
@@ -174,14 +176,19 @@ def test_new_entry_first_write_is_atomic_and_index_consistent(ghidra_cache, tmp_
     index_path = cache_dir / "index.json"
     summary = {
         "counts": {"cached": 0, "extracted": 1, "errors": 0, "total": 1},
-        "entries": [{"case": "brandnew", "cache_key": entry_key, "path": str(target), "state": "extracted"}],
+        "entries": [
+            {"case": "brandnew", "cache_key": entry_key, "path": str(target), "state": "extracted"}
+        ],
     }
     ghidra_cache._atomic_write_json(index_path, summary)
 
     assert ghidra_cache._cache_entry_is_valid(index_path)
     loaded_index = json.loads(index_path.read_text(encoding="utf-8"))
     assert loaded_index["entries"][0]["cache_key"] == entry_key
-    assert loaded_index["entries"][0]["cache_key"] == json.loads(target.read_text(encoding="utf-8"))["cache_key"]
+    assert (
+        loaded_index["entries"][0]["cache_key"]
+        == json.loads(target.read_text(encoding="utf-8"))["cache_key"]
+    )
 
 
 def test_index_write_uses_the_atomic_helper_not_write_text(ghidra_cache):

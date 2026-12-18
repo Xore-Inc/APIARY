@@ -56,7 +56,7 @@ recreate_stale_namespace_binding() {
   # containers for unrelated reasons (a bad image, a missing volume, a port
   # already bound) and destroy the evidence of why they failed.
   case "$start_error" in
-    *"join PID namespace"*|*"join IPC namespace"*) ;;
+    *"join PID namespace"* | *"join IPC namespace"*) ;;
     *) return 1 ;;
   esac
 
@@ -80,7 +80,7 @@ recreate_stale_namespace_binding() {
     [ -n "$file" ] || continue
     [ -f "$file" ] || return 1
     compose_args+=(-f "$file")
-  done <<< "${config_files//,/$'\n'}"
+  done <<<"${config_files//,/$'\n'}"
 
   echo "$(date -u -Iseconds) watchdog: $name has a stale namespace binding; recreating service $service from $config_files" >&2
   docker compose "${compose_args[@]}" up -d --no-deps "$service" >/dev/null 2>&1
@@ -91,36 +91,36 @@ now_epoch="$(date -u +%s)"
 docker ps -a \
   --filter 'status=exited' \
   --format '{{.ID}}' |
-while read -r cid; do
-  [ -z "$cid" ] && continue
+  while read -r cid; do
+    [ -z "$cid" ] && continue
 
-  read -r name policy finished_at exit_code < <(
-    docker inspect "$cid" --format '{{.Name}} {{.HostConfig.RestartPolicy.Name}} {{.State.FinishedAt}} {{.State.ExitCode}}'
-  )
-  name="${name#/}"
+    read -r name policy finished_at exit_code < <(
+      docker inspect "$cid" --format '{{.Name}} {{.HostConfig.RestartPolicy.Name}} {{.State.FinishedAt}} {{.State.ExitCode}}'
+    )
+    name="${name#/}"
 
-  case "$policy" in
-    unless-stopped|always) ;;
-    # Docker itself only restarts `on-failure` containers on a non-zero exit,
-    # so neither may this -- a one-shot with `restart: on-failure` that
-    # completed successfully must stay Exited. Nothing on this host uses the
-    # policy today; the guard exists so adding one later does not turn this
-    # watchdog into a restart loop.
-    on-failure) [ "$exit_code" -ne 0 ] || continue ;;
-    *) continue ;;
-  esac
+    case "$policy" in
+      unless-stopped | always) ;;
+      # Docker itself only restarts `on-failure` containers on a non-zero exit,
+      # so neither may this -- a one-shot with `restart: on-failure` that
+      # completed successfully must stay Exited. Nothing on this host uses the
+      # policy today; the guard exists so adding one later does not turn this
+      # watchdog into a restart loop.
+      on-failure) [ "$exit_code" -ne 0 ] || continue ;;
+      *) continue ;;
+    esac
 
-  finished_epoch="$(date -u -d "$finished_at" +%s 2>/dev/null || echo "$now_epoch")"
-  age=$(( now_epoch - finished_epoch ))
+    finished_epoch="$(date -u -d "$finished_at" +%s 2>/dev/null || echo "$now_epoch")"
+    age=$((now_epoch - finished_epoch))
 
-  if [ "$age" -ge "$GRACE_SECONDS" ]; then
-    echo "$(date -u -Iseconds) watchdog: $name exited $((age / 60))m ago (restart policy: $policy), forcing docker start" >&2
-    if start_error="$(docker start "$cid" 2>&1 >/dev/null)"; then
-      echo "$(date -u -Iseconds) watchdog: $name restarted" >&2
-    elif recreate_stale_namespace_binding "$cid" "$name" "$start_error"; then
-      echo "$(date -u -Iseconds) watchdog: $name recreated -- docker start could not repair its stale namespace binding (#2907)" >&2
-    else
-      echo "$(date -u -Iseconds) watchdog: $name restart FAILED -- needs manual attention: ${start_error}" >&2
+    if [ "$age" -ge "$GRACE_SECONDS" ]; then
+      echo "$(date -u -Iseconds) watchdog: $name exited $((age / 60))m ago (restart policy: $policy), forcing docker start" >&2
+      if start_error="$(docker start "$cid" 2>&1 >/dev/null)"; then
+        echo "$(date -u -Iseconds) watchdog: $name restarted" >&2
+      elif recreate_stale_namespace_binding "$cid" "$name" "$start_error"; then
+        echo "$(date -u -Iseconds) watchdog: $name recreated -- docker start could not repair its stale namespace binding (#2907)" >&2
+      else
+        echo "$(date -u -Iseconds) watchdog: $name restart FAILED -- needs manual attention: ${start_error}" >&2
+      fi
     fi
-  fi
-done
+  done

@@ -5,6 +5,7 @@ forever on the pipe its python child still held; (2) the MCP confirmation read r
 its deadline never fired when the MCP server's own checkov stalled on a full stdout pipe.
 Run: python3 -m unittest discover -s scripts/aikido/tests
 """
+
 import os
 import pathlib
 import stat
@@ -28,7 +29,9 @@ class RunTimeout(unittest.TestCase):
         self.assertLess(time.time() - t0, 10)
 
     def test_normal_output_is_captured(self):
-        p = h.run(["bash", "-c", "head -c 300000 /dev/zero | tr '\\0' x; echo done >&2"], timeout=20)
+        p = h.run(
+            ["bash", "-c", "head -c 300000 /dev/zero | tr '\\0' x; echo done >&2"], timeout=20
+        )
         self.assertEqual(len(p.stdout), 300000)
         self.assertEqual(p.stderr.strip(), b"done")
 
@@ -60,7 +63,7 @@ class McpStall(unittest.TestCase):
 
     def test_stalled_batch_is_split_and_the_rest_still_answers(self):
         h.TOOL_TIMEOUT["mcp"] = 2
-        tools = self.fake_mcp('''
+        tools = self.fake_mcp("""
             import json, sys, time
             for line in sys.stdin:
                 m = json.loads(line)
@@ -74,7 +77,7 @@ class McpStall(unittest.TestCase):
                                "issue_title": "t"} for p in paths]
                     print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [
                         {"type": "text", "text": json.dumps({"issues": issues})}]}}), flush=True)
-        ''')
+        """)
         for f in ("a.yml", "heavy.yml"):
             pathlib.Path(self.tmp, f).write_text("x: 1\n")
         # Without the heavy file everything is answered.

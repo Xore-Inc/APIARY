@@ -47,7 +47,7 @@ check_path() {
   total="$(echo "$line" | awk '{print $2}')"
   avail="$(echo "$line" | awk '{print $4}')"
   percent_used="$(echo "$line" | awk '{print $5}' | tr -d '%')"
-  case "$percent_used" in ''|*[!0-9]*) return 0 ;; esac
+  case "$percent_used" in '' | *[!0-9]*) return 0 ;; esac
   percent_free=$((100 - percent_used))
   [ "$percent_free" -lt "$warn_percent_free" ] || return 0
   printf '%s%s%s%s%s%s%s%s%s%s%s\n' \
@@ -70,7 +70,7 @@ report_hits() {
     top_kb=-1
     while IFS="$tab" read -r _ lbl pth _ _ _; do
       kb="$(du -sk "$pth" 2>/dev/null | awk '{print $1}')"
-      case "$kb" in ''|*[!0-9]*) kb=0 ;; esac
+      case "$kb" in '' | *[!0-9]*) kb=0 ;; esac
       if [ "$kb" -gt "$top_kb" ]; then
         top_kb="$kb"
         top_label="$lbl"
@@ -111,7 +111,7 @@ check_elasticsearch() {
   avail="$(echo "$line" | awk '{print $1}')"
   total="$(echo "$line" | awk '{print $2}')"
   percent_used="$(echo "$line" | awk '{print $3}')"
-  case "$percent_used" in ''|*[!0-9.]*) return 0 ;; esac
+  case "$percent_used" in '' | *[!0-9.]*) return 0 ;; esac
   percent_free=$((100 - ${percent_used%.*}))
   if [ "$percent_free" -lt "$warn_percent_free" ]; then
     printf '{"@timestamp":"%s","event":{"module":"disk-space-check","category":"host"},"disk":{"source":"elasticsearch-data","path":"es-data","percent_free":%s,"available_kb":%s,"total_kb":%s},"level":"warning"}\n' \

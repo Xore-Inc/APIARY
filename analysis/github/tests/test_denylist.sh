@@ -3,7 +3,9 @@
 # block, and a clean sample with no denylist hit is actually let through.
 set -euo pipefail
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 pass() { echo "pass: $*"; }
 
 work=$(mktemp -d)
@@ -18,8 +20,8 @@ fi
 pass "sample embedding a denylisted string is blocked"
 
 printf 'perfectly ordinary malware with nothing special in it' >"$work/clean"
-"$script_dir/check-denylist.sh" "$work/clean" deadbeef "honeypot.internal.example" "" \
-  || fail "clean sample was blocked by the string denylist"
+"$script_dir/check-denylist.sh" "$work/clean" deadbeef "honeypot.internal.example" "" ||
+  fail "clean sample was blocked by the string denylist"
 pass "clean sample passes the string denylist"
 
 # --- Needles are strings, not patterns (#2078): regex metacharacters in a
@@ -45,8 +47,8 @@ pass "a needle containing ( ) + blocks literally"
 # ...and literal semantics cut both ways: an ERE-habit needle must not
 # silently widen into matching plain text that never contained it.
 printf 'plain abc without the wrapper' >"$work/plain"
-"$script_dir/check-denylist.sh" "$work/plain" deadbeef "(abc)+" "" \
-  || fail "needle '(abc)+' matched plain 'abc' -- strings are being pattern-matched again"
+"$script_dir/check-denylist.sh" "$work/plain" deadbeef "(abc)+" "" ||
+  fail "needle '(abc)+' matched plain 'abc' -- strings are being pattern-matched again"
 pass "an ERE-shaped needle does not match text it does not literally contain"
 
 # A sample grep cannot read at all is a refusal, not a pass (#2078).
@@ -68,16 +70,16 @@ pass "private-range source is blocked"
 printf 'sample bytes 2' >"$work/public-source"
 sha2=$(sha256sum "$work/public-source" | cut -d' ' -f1)
 echo "{\"src_ip\":\"203.0.113.9\",\"shasum\":\"$sha2\"}" >"$work/logs/cowrie/cowrie.json"
-HONEYPOT_LOGS_DIR="$work/logs" "$script_dir/check-denylist.sh" "$work/public-source" "$sha2" "" "192.168.0.0/16" \
-  || fail "capture attributed to a public source was blocked"
+HONEYPOT_LOGS_DIR="$work/logs" "$script_dir/check-denylist.sh" "$work/public-source" "$sha2" "" "192.168.0.0/16" ||
+  fail "capture attributed to a public source was blocked"
 pass "public-range source passes the CIDR denylist"
 
 # --- No log record at all: Phase 1 chooses not to block on an attribution miss. ---
 printf 'sample bytes 3' >"$work/unattributed"
 sha3=$(sha256sum "$work/unattributed" | cut -d' ' -f1)
 : >"$work/logs/cowrie/cowrie.json"
-HONEYPOT_LOGS_DIR="$work/logs" "$script_dir/check-denylist.sh" "$work/unattributed" "$sha3" "" "192.168.0.0/16" \
-  || fail "an unattributed capture was blocked, which is not this phase's documented behavior"
+HONEYPOT_LOGS_DIR="$work/logs" "$script_dir/check-denylist.sh" "$work/unattributed" "$sha3" "" "192.168.0.0/16" ||
+  fail "an unattributed capture was blocked, which is not this phase's documented behavior"
 pass "an unattributed capture is not blocked (documented gap, not a false pass)"
 
 # --- A bare IP in the CIDR list is a host entry, not a no-op (#2078). ---
@@ -93,10 +95,10 @@ pass "a bare IP in the CIDR list blocks matching samples"
 printf 'sample bytes 5' >"$work/v6-source"
 sha5=$(sha256sum "$work/v6-source" | cut -d' ' -f1)
 echo "{\"src_ip\":\"2001:db8::1\",\"shasum\":\"$sha5\"}" >"$work/logs/cowrie/cowrie.json"
-v6err=$(HONEYPOT_LOGS_DIR="$work/logs" "$script_dir/check-denylist.sh" "$work/v6-source" "$sha5" "" "192.168.0.0/16" 2>&1 >/dev/null) \
-  || fail "IPv6 source sample was blocked outright"
-grep -q "not parseable as IPv4" <<<"$v6err" \
-  || fail "IPv6 source skip was silent (stderr: $v6err)"
+v6err=$(HONEYPOT_LOGS_DIR="$work/logs" "$script_dir/check-denylist.sh" "$work/v6-source" "$sha5" "" "192.168.0.0/16" 2>&1 >/dev/null) ||
+  fail "IPv6 source sample was blocked outright"
+grep -q "not parseable as IPv4" <<<"$v6err" ||
+  fail "IPv6 source skip was silent (stderr: $v6err)"
 pass "an IPv6 source produces a logged CIDR-check skip"
 
 echo "OK: denylist blocks what it should and passes what it should"

@@ -37,6 +37,7 @@ __handle_timeout_idle (nothing in its body reads watcher/events), removes
 the broken active/pending debug line, and calls the Timer class's real
 cancel() method instead of the nonexistent stop().
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: SIP idle-timer Timer-API patch (#724)"
@@ -45,13 +46,13 @@ TARGET = Path("/opt/dionaea/lib/dionaea/python/dionaea/sip/__init__.py")
 OLD_CALLBACK = """    def __handle_timeout_idle(self, watcher, events):
         logger.debug("{!s} __handle_timeout_idle".format(self))"""
 
-NEW_CALLBACK = """    # --- {marker} ---
+NEW_CALLBACK = f"""    # --- {MARKER} ---
     # See #724: Timer/SubTimer (dionaea/__init__.py) no longer supplies a
     # (watcher, events) pair the way pyev's real event loop used to --
     # every fire raised TypeError before this fix.
     def __handle_timeout_idle(self):
         logger.debug("{{!s}} __handle_timeout_idle".format(self))
-    # --- end {marker} ---""".format(marker=MARKER)
+    # --- end {MARKER} ---"""
 
 OLD_CLOSE = """            logger.debug("SipCall timer {} active {} pending {}".format(timer,timer.active,timer.pending))
             #if timer.active == True or timer.pending == True:
@@ -59,22 +60,26 @@ OLD_CLOSE = """            logger.debug("SipCall timer {} active {} pending {}".
 
             timer.stop()"""
 
-NEW_CLOSE = """            # --- {marker} ---
+NEW_CLOSE = f"""            # --- {MARKER} ---
             # See #724: the new Timer class has no active/pending
             # attributes and no stop() method (only start/cancel/reset) --
             # both the debug line above and timer.stop() raised
             # AttributeError on every call teardown before this fix.
             timer.cancel()
-            # --- end {marker} ---""".format(marker=MARKER)
+            # --- end {MARKER} ---"""
 
 text = TARGET.read_text()
 if MARKER in text:
     print(f"sip_patch: {TARGET} already patched, skipping")
 else:
     if text.count(OLD_CALLBACK) != 1:
-        raise SystemExit("sip_patch: expected exactly one occurrence of __handle_timeout_idle's (watcher, events) signature, refusing to patch blind")
+        raise SystemExit(
+            "sip_patch: expected exactly one occurrence of __handle_timeout_idle's (watcher, events) signature, refusing to patch blind"
+        )
     if text.count(OLD_CLOSE) != 1:
-        raise SystemExit("sip_patch: expected exactly one occurrence of the active/pending/stop() teardown block, refusing to patch blind")
+        raise SystemExit(
+            "sip_patch: expected exactly one occurrence of the active/pending/stop() teardown block, refusing to patch blind"
+        )
     text = text.replace(OLD_CALLBACK, NEW_CALLBACK, 1)
     text = text.replace(OLD_CLOSE, NEW_CLOSE, 1)
     TARGET.write_text(text)

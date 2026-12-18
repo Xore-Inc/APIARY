@@ -46,6 +46,16 @@ on:
         type: string
         required: false
         default: ""
+      ci_firecracker:
+        description: >-
+          Value of vars.CI_FIRECRACKER at the caller (#4460 runner pilot).
+          "true" lets push-to-main runs place the caller's opted-in jobs on
+          the apiary-fc label: one throwaway Firecracker VM per job on
+          precision, started by the JIT-runner controller. Every other
+          event, ref or value leaves the firecracker output false.
+        type: string
+        required: false
+        default: ""
       force_github_hosted:
         description: >-
           "true" forces the fallback direction regardless of trust or
@@ -58,6 +68,9 @@ on:
       homeserver:
         description: "'true' when the honeypot-ci runner may execute this run, else 'false'"
         value: ${{ jobs.route.outputs.homeserver }}
+      firecracker:
+        description: "'true' when opted-in jobs of this push to main may run on the apiary-fc VMs, else 'false'"
+        value: ${{ jobs.route.outputs.firecracker }}
 
 permissions:
   contents: read
@@ -78,9 +91,11 @@ jobs:
       # Always written ('true'/'false', never empty) so downstream
       # `== 'true'` comparisons cannot misread an absent string as truthy.
       homeserver: ${{ steps.route.outputs.homeserver }}
+      firecracker: ${{ steps.route.outputs.firecracker }}
     env:
       GH_TOKEN: ${{ github.token }}
       CI_HOMESERVER_PRS: ${{ inputs.ci_homeserver_prs }}
+      CI_FIRECRACKER: ${{ inputs.ci_firecracker }}
       FORCE_GITHUB_HOSTED: ${{ inputs.force_github_hosted }}
     steps:
       - id: route
@@ -318,11 +333,24 @@ jobs:
             homeserver=true
           fi
 
+          # #4460 runner pilot: throwaway Firecracker VMs (label apiary-fc).
+          # Only a push to main -- already-reviewed code -- and only while
+          # the repository variable CI_FIRECRACKER is "true"; never a pull
+          # request, a tag, another branch or a dispatch. No liveness probe:
+          # the variable is the switch, and unsetting it is the way back.
+          firecracker=false
+          if [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/main
+                && "${CI_FIRECRACKER:-}" == "true" && "${FORCE_GITHUB_HOSTED}" != "true" ]]; then
+            firecracker=true
+          fi
+
           {
             echo "trusted=$trusted"
             echo "online=$online"
             echo "forced_cloud=${FORCE_GITHUB_HOSTED:-<unset>}"
             echo "executor=$( [[ "$homeserver" == true ]] && echo honeypot-ci || echo ubuntu-latest )"
+            echo "firecracker=$firecracker"
           } >>"$GITHUB_STEP_SUMMARY"
 
           echo "homeserver=$homeserver" >>"$GITHUB_OUTPUT"
+          echo "firecracker=$firecracker" >>"$GITHUB_OUTPUT"

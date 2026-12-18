@@ -42,8 +42,7 @@ FIXTURE = Path(__file__).resolve().parent / "fixtures" / "llamacpp_tool_roundtri
 
 def post(url: str, body: dict, timeout: int = 900) -> dict:
     data = json.dumps(body).encode()
-    req = urllib.request.Request(url, data=data,
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read())
 
@@ -59,10 +58,19 @@ def round_trip(api_root: str, harness_body: dict) -> dict:
     try:
         raw = post(url, wire)
     except urllib.error.HTTPError as exc:
-        return {"turns": turns, "stopped": f"turn 1 rejected: {exc.code}",
-                "error": json.loads(exc.read().decode(errors="replace"))}
-    turns.append({"turn": 1, "request_wire": wire, "response_raw": raw,
-                  "response_translated": serving.from_wire(raw)})
+        return {
+            "turns": turns,
+            "stopped": f"turn 1 rejected: {exc.code}",
+            "error": json.loads(exc.read().decode(errors="replace")),
+        }
+    turns.append(
+        {
+            "turn": 1,
+            "request_wire": wire,
+            "response_raw": raw,
+            "response_translated": serving.from_wire(raw),
+        }
+    )
     translated = serving.from_wire(raw)
     message = translated["message"]
 
@@ -85,15 +93,25 @@ def round_trip(api_root: str, harness_body: dict) -> dict:
         try:
             raw = post(url, wire)
         except urllib.error.HTTPError as exc:
-            turns.append({"turn": len(turns) + 1, "request_wire": wire,
-                          "response_raw": None,
-                          "error": json.loads(exc.read().decode(errors="replace"))})
+            turns.append(
+                {
+                    "turn": len(turns) + 1,
+                    "request_wire": wire,
+                    "response_raw": None,
+                    "error": json.loads(exc.read().decode(errors="replace")),
+                }
+            )
             return {"turns": turns, "stopped": f"turn {len(turns)} rejected"}
         translated = serving.from_wire(raw)
-        turns.append({"turn": len(turns) + 1, "request_wire": wire,
-                      "response_raw": raw, "response_translated": translated,
-                      "tool_executed": {"tool": name, "arguments": args,
-                                        "result": result[:2000]}})
+        turns.append(
+            {
+                "turn": len(turns) + 1,
+                "request_wire": wire,
+                "response_raw": raw,
+                "response_translated": translated,
+                "tool_executed": {"tool": name, "arguments": args, "result": result[:2000]},
+            }
+        )
         message = translated["message"]
         rounds += 1
 
@@ -131,8 +149,11 @@ def main() -> None:
         api_root = f"http://127.0.0.1:{args.reuse_port}"
     else:
         session = serving.ModelSession(
-            args.model, args.base_url, num_ctx=num_ctx,
-            request_json=em.request_json, request_timeout=em.request_timeout,
+            args.model,
+            args.base_url,
+            num_ctx=num_ctx,
+            request_json=em.request_json,
+            request_timeout=em.request_timeout,
         )
         print(f"opening {args.model} on llama.cpp (num_ctx={num_ctx})", flush=True)
         session.open()
@@ -142,18 +163,17 @@ def main() -> None:
         api_root = session.server.api_root
 
     import bench_tools
+
     body = {
         "model": args.model,
         "messages": [
             {"role": "system", "content": em.CODER_TOOL_SYSTEM},
-            {"role": "user", "content": "Write a Rust program to src/main.rs that "
-                                        "prints hello."},
+            {"role": "user", "content": "Write a Rust program to src/main.rs that prints hello."},
         ],
         "stream": False,
         "think": False,
         "keep_alive": "10m",
-        "options": {"temperature": 0, "num_ctx": num_ctx,
-                    "num_predict": 1024, "seed": 144},
+        "options": {"temperature": 0, "num_ctx": num_ctx, "num_predict": 1024, "seed": 144},
         # One tool on purpose. This model, offered FILE_TOOLS, answers with a
         # `parameters` key where the grammar wants `arguments` and then loops
         # the same call to the output cap -- measured, see the fixture's
@@ -163,10 +183,15 @@ def main() -> None:
         "tools": [bench_tools.FILE_TOOLS[0]],
     }
 
-    captured = {"model": args.model, "num_ctx": num_ctx,
-                "image": serving.LLAMA_IMAGE, "binary": serving.LLAMA_BINARY}
+    captured = {
+        "model": args.model,
+        "num_ctx": num_ctx,
+        "image": serving.LLAMA_IMAGE,
+        "binary": serving.LLAMA_BINARY,
+    }
     try:
         import tempfile
+
         sandbox = Path(tempfile.mkdtemp(prefix="roundtrip-coder-"))
         bench_tools.set_file_root(sandbox)
         captured.update(round_trip(api_root, body))

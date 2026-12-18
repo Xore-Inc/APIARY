@@ -26,7 +26,7 @@ work=$(mktemp -d /var/lib/honeypot-sandbox/base/.prepare.XXXXXX)
 trap 'rm -rf -- "$work"; rm -f -- "$base.new"' EXIT
 
 available_kib=$(df -Pk "$root_dir" | awk 'NR==2 {print $4}')
-[[ $available_kib =~ ^[0-9]+$ ]] && (( available_kib >= 10 * 1024 * 1024 )) || {
+[[ $available_kib =~ ^[0-9]+$ ]] && ((available_kib >= 10 * 1024 * 1024)) || {
   echo "At least 10 GiB free space is required on the sandbox filesystem" >&2
   exit 1
 }
@@ -92,8 +92,11 @@ if [[ ! -r $keyring ]]; then
     chmod 700 "$gnupg_home"
     GNUPGHOME="$gnupg_home" gpg --no-default-keyring --keyring "$el_keyring" \
       --keyserver hkps://keyserver.ubuntu.com \
-      --recv-keys "$uec_key_fpr" \
-      || { echo "Failed to fetch the Ubuntu cloud-image signing key ($uec_key_fpr) from keyserver.ubuntu.com" >&2; rm -f -- "$el_keyring"; exit 1; }
+      --recv-keys "$uec_key_fpr" ||
+      {
+        echo "Failed to fetch the Ubuntu cloud-image signing key ($uec_key_fpr) from keyserver.ubuntu.com" >&2
+        rm -f -- "$el_keyring"; exit 1
+      }
   fi
   # Re-read the fingerprint on EVERY run, not only on the run that creates the
   # keyring: a file that is already at $el_keyring would otherwise be trusted
@@ -103,8 +106,8 @@ if [[ ! -r $keyring ]]; then
   chmod 700 "$gnupg_read_home"
   fetched_fpr=$(
     GNUPGHOME="$gnupg_read_home" gpg --no-default-keyring --keyring "$el_keyring" \
-      --with-colons --fingerprint \
-      | awk -F: '$1=="fpr"{print $10; exit}'
+      --with-colons --fingerprint |
+      awk -F: '$1=="fpr"{print $10; exit}'
   )
   [[ $fetched_fpr == "$uec_key_fpr" ]] || {
     echo "Cloud-image keyring fingerprint ($fetched_fpr) does not match the pinned fingerprint ($uec_key_fpr) -- refusing to trust it" >&2
@@ -113,7 +116,9 @@ if [[ ! -r $keyring ]]; then
   }
   keyring="$el_keyring"
 fi
-[[ -r $keyring ]] || { echo "Ubuntu cloud-image keyring is missing" >&2; exit 1; }
+[[ -r $keyring ]] || {
+  echo "Ubuntu cloud-image keyring is missing" >&2; exit 1
+}
 gpgv --keyring "$keyring" "$work/SHA256SUMS.gpg" "$work/SHA256SUMS"
 (cd "$work" && grep " \*$image_name\|  $image_name" SHA256SUMS | sha256sum --check -)
 

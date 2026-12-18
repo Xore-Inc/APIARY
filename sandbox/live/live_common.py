@@ -134,9 +134,15 @@ def verify(token: str, key: bytes, now: float | None = None, kind: str = "apiary
             raise TokenError("extend needs seconds")
     if not isinstance(payload.get("run"), str) or not RUN_ID.match(payload["run"]):
         raise TokenError("bad run id")
-    if not isinstance(payload.get("nonce"), str) or not re.fullmatch(r"[0-9a-f]{16,64}", payload["nonce"]):
+    if not isinstance(payload.get("nonce"), str) or not re.fullmatch(
+        r"[0-9a-f]{16,64}", payload["nonce"]
+    ):
         raise TokenError("bad nonce")
-    if not isinstance(payload.get("actor"), str) or not payload["actor"].strip() or len(payload["actor"]) > 128:
+    if (
+        not isinstance(payload.get("actor"), str)
+        or not payload["actor"].strip()
+        or len(payload["actor"]) > 128
+    ):
         raise TokenError("bad actor")
     return payload
 
@@ -166,9 +172,18 @@ def active_path(route: str, directory: Path | None = None) -> Path:
     return (directory or ACTIVE_DIR) / f"{route}.json"
 
 
-def publish_active(route: str, *, run_id: str, job: str, interactive: bool, vnc: dict,
-                   ends_by: float, directory: Path | None = None, feeds: dict | None = None,
-                   control: dict | None = None) -> Path:
+def publish_active(
+    route: str,
+    *,
+    run_id: str,
+    job: str,
+    interactive: bool,
+    vnc: dict,
+    ends_by: float,
+    directory: Path | None = None,
+    feeds: dict | None = None,
+    control: dict | None = None,
+) -> Path:
     """Called by a runner once its guest is up with live video on. Atomic replace.
 
     #4338: `feeds` names the run's live sources on this host (absolute paths of
@@ -184,12 +199,32 @@ def publish_active(route: str, *, run_id: str, job: str, interactive: bool, vnc:
     check_vnc(vnc)
     directory = directory or ACTIVE_DIR
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    state = {"version": 1, "route": route, "run_id": run_id, "job": job, "interactive": bool(interactive),
-             "vnc": vnc, "ends_by": int(ends_by), "published_at": int(time.time())}
+    state = {
+        "version": 1,
+        "route": route,
+        "run_id": run_id,
+        "job": job,
+        "interactive": bool(interactive),
+        "vnc": vnc,
+        "ends_by": int(ends_by),
+        "published_at": int(time.time()),
+    }
     if feeds:
         state["feeds"] = check_feeds(feeds)
     if control:
-        state["control"] = {k: control[k] for k in ("control_mode", "started", "duration", "extend_max", "idle_fallback", "boot_allowance") if k in control}
+        state["control"] = {
+            k: control[k]
+            for k in (
+                "control_mode",
+                "started",
+                "duration",
+                "extend_max",
+                "idle_fallback",
+                "boot_allowance",
+                "reboot_allowance",
+            )
+            if k in control
+        }
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{route}.")
     with os.fdopen(fd, "w") as handle:
         json.dump(state, handle)
@@ -219,7 +254,11 @@ def read_active(route: str, directory: Path | None = None) -> dict | None:
         state = json.loads(path.read_text())
     except (FileNotFoundError, ValueError, OSError):
         return None
-    if not isinstance(state, dict) or state.get("route") != route or not RUN_ID.match(str(state.get("run_id", ""))):
+    if (
+        not isinstance(state, dict)
+        or state.get("route") != route
+        or not RUN_ID.match(str(state.get("run_id", "")))
+    ):
         return None
     try:
         check_vnc(state.get("vnc"))
@@ -228,9 +267,20 @@ def read_active(route: str, directory: Path | None = None) -> dict | None:
     return state
 
 
-FEED_KEYS = ("pcap", "console", "telemetry", "mitm", "eve", "actions", "stats_domain", "guest_net", "browser_dir",
-             # #4370: a running CAPE task's monitor logs (a directory) and its files.json.
-             "cape_logs", "cape_files")
+FEED_KEYS = (
+    "pcap",
+    "console",
+    "telemetry",
+    "mitm",
+    "eve",
+    "actions",
+    "stats_domain",
+    "guest_net",
+    "browser_dir",
+    # #4370: a running CAPE task's monitor logs (a directory) and its files.json.
+    "cape_logs",
+    "cape_files",
+)
 
 
 def check_feeds(feeds: dict) -> dict:
@@ -261,7 +311,7 @@ def check_feeds(feeds: dict) -> dict:
 
 
 def control_path(route: str, name: str, directory: Path | None = None) -> Path:
-    if route not in ROUTES or name not in ("state.json", "requests.jsonl", "input"):
+    if route not in ROUTES or name not in ("state.json", "requests.jsonl", "input", "input.jsonl"):
         raise ValueError("bad control path")
     return (directory or CONTROL_DIR) / f"{route}.{name}"
 
@@ -291,6 +341,66 @@ def append_request(route: str, request: dict, directory: Path | None = None) -> 
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(fd, "a") as handle:
         handle.write(json.dumps(request, sort_keys=True) + "\n")
+
+
+INPUT_LOG_MAX = 4 * 1024 * 1024
+
+
+def append_input(route: str, entry: dict, directory: Path | None = None) -> bool:
+    """#4568 (apiary-dashboard#612 item 23): one forwarded analyst input of the
+    route's live session, appended to `<route>.input.jsonl` in the control
+    directory; the runner moves this run's lines into its result when the run
+    ends. Keys carry no key value (a count only), so typed text never lands on
+    disk. Bounded: nothing is added past INPUT_LOG_MAX bytes."""
+    path = control_path(route, "input.jsonl", directory)
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            if path.stat().st_size >= INPUT_LOG_MAX:
+                return False
+        except FileNotFoundError:
+            pass
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as handle:
+            handle.write(json.dumps(entry, sort_keys=True) + "\n")
+        return True
+    except OSError:
+        return False
+
+
+def take_inputs(route: str, run_id: str, out: Path, directory: Path | None = None) -> int:
+    """Moves the run's input lines out of the route's log into `out` (one JSON
+    object per line); lines of other runs stay. Returns how many were moved."""
+    path = control_path(route, "input.jsonl", directory)
+    try:
+        data = path.read_bytes()[: INPUT_LOG_MAX + 65536].decode("utf-8", "replace")
+    except (FileNotFoundError, OSError):
+        return 0
+    mine, rest = [], []
+    for line in data.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("run_id") == run_id:
+            mine.append(line)
+        elif isinstance(entry, dict):
+            rest.append(line)
+    if out.is_symlink():
+        return 0
+    if mine:
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as handle:
+            handle.write("\n".join(mine) + "\n")
+    if rest:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+        with os.fdopen(fd, "w") as handle:
+            handle.write("\n".join(rest) + "\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    else:
+        path.unlink(missing_ok=True)
+    return len(mine)
 
 
 def touch_input(route: str, directory: Path | None = None) -> None:
@@ -324,8 +434,9 @@ def main(argv=None) -> int:
     """CLI for the shell runner (run-linux-sample.sh):
     live_common.py publish --route R --run-id ID --job J --domain D --interactive 0|1 --ends-by EPOCH
                            [--feeds-json JSON] [--control-json JSON]
-    live_common.py clear --route R [--run-id ID]"""
+    live_common.py clear --route R [--run-id ID] [--inputs-to FILE]"""
     import argparse
+
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
     pub = sub.add_parser("publish")
@@ -340,14 +451,24 @@ def main(argv=None) -> int:
     clr = sub.add_parser("clear")
     clr.add_argument("--route", required=True, choices=ROUTES)
     clr.add_argument("--run-id", default="")
+    # #4568: the run's analyst inputs (append_input) moved into its result.
+    clr.add_argument("--inputs-to", default="")
     args = parser.parse_args(argv)
     if args.cmd == "publish":
-        publish_active(args.route, run_id=args.run_id, job=args.job, interactive=args.interactive == "1",
-                       vnc={"kind": "libvirt", "domain": args.domain}, ends_by=args.ends_by,
-                       feeds=json.loads(args.feeds_json) if args.feeds_json else None,
-                       control=json.loads(args.control_json) if args.control_json else None)
+        publish_active(
+            args.route,
+            run_id=args.run_id,
+            job=args.job,
+            interactive=args.interactive == "1",
+            vnc={"kind": "libvirt", "domain": args.domain},
+            ends_by=args.ends_by,
+            feeds=json.loads(args.feeds_json) if args.feeds_json else None,
+            control=json.loads(args.control_json) if args.control_json else None,
+        )
     else:
         clear_active(args.route, args.run_id)
+        if args.inputs_to and RUN_ID.match(args.run_id or ""):
+            take_inputs(args.route, args.run_id, Path(args.inputs_to))
     return 0
 
 

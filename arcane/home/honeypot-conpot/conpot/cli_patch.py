@@ -16,13 +16,14 @@ since a build that cannot import is not something to carry silently).
 
 Two occurrences, same typo, same fix: parenthesize the tuple.
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: cli.py except-tuple syntax fix"
 TARGET = Path("/usr/local/lib/python3.15/site-packages/conpot/cli.py")
 
 OLD = "except NoSectionError, NoOptionError:"
-NEW = "except (NoSectionError, NoOptionError):  # {marker}".format(marker=MARKER)
+NEW = f"except (NoSectionError, NoOptionError):  # {MARKER}"
 
 
 def apply_patch(target: Path) -> str:

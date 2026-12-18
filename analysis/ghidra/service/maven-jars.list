@@ -1,0 +1,43 @@
+# Bundled Ghidra jars replaced at build time by replace_jars.py (#4574).
+# <sha256 of the Maven Central jar>  <directory under /opt/ghidra>  <groupId>:<artifactId>:<version>  [<old artifactId>]
+# The old <artifactId>-*.jar (or <old artifactId>-*.jar) in that directory must
+# exist exactly once and is deleted; launcher references follow the new name.
+# Bump a version and its checksum together.
+
+# core: guava 32.1.3 (CVE-2026-102554)
+97b79ec3f2c0a6313a0c2df51ce1abdf8907e6531803467b81efcaaf99b35161  Ghidra/Framework/Generic/lib  com.google.guava:guava:33.8.0-jre
+cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb  Ghidra/Framework/Generic/lib  com.google.guava:failureaccess:1.0.3
+
+# core: BouncyCastle 1.86 (AIKIDO-2026-553391 and others)
+12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa  Ghidra/Framework/Generic/lib  org.bouncycastle:bcprov-jdk18on:1.87
+a44be2660d72ed88673372b8cc2d53a25a5aaf27122fb803ed93f07147536aa1  Ghidra/Framework/Generic/lib  org.bouncycastle:bcpkix-jdk18on:1.87
+af46dd381553fdc466cd0c18f8bf2144c7dbcb7337eee3e16cab15e96613ddf0  Ghidra/Framework/Generic/lib  org.bouncycastle:bcutil-jdk18on:1.87
+
+# Emulation (the p-code JIT): ASM 9.7.1 (AIKIDO-2026-696275 and others)
+ae4e6e10d59d0a1500317764b21881ad883f8550e33c66e6142f7032c6fb566c  Ghidra/Framework/Emulation/lib  org.ow2.asm:asm:9.11.1
+3a91769287d0a186333d6e384e5d4eec37e4b8f705dcf920ff4aea4cc452fac2  Ghidra/Framework/Emulation/lib  org.ow2.asm:asm-analysis:9.11.1
+6a5095ec53726156a78b2cd2efd45bc4e877754eca7c234f61224a53d6bfa661  Ghidra/Framework/Emulation/lib  org.ow2.asm:asm-commons:9.11.1
+2b15c3c1b288a9fad3bb2cd6d988ba9521554914ed1f2a2029141fa3f483154a  Ghidra/Framework/Emulation/lib  org.ow2.asm:asm-tree:9.11.1
+23fdffacdfc38f447cbd8b80e058f462451fa5d4709e437067d530fa6513579d  Ghidra/Framework/Emulation/lib  org.ow2.asm:asm-util:9.11.1
+
+# BSim: PostgreSQL JDBC 42.7.13
+9776fca62dfc84f312d5c1aff9791f6f3cf56d518a8eca4a3a8dca7a95ef8881  Ghidra/Features/BSim/lib  org.postgresql:postgresql:42.7.15
+
+# GhidraServer's yajsw service wrapper: netty 4.2.6 (CVE-2026-75595 and others)
+# moves to the 4.1 line. Every 4.2 release that fixes it (4.2.17 and later)
+# breaks the loopback handshake between the wrapper and the server JVM (the
+# server is killed after wrapper.startup.timeout); 4.1 keeps it working.
+# netty 4.1 has no separate codec-base module; netty-codec takes its place.
+f7752cc28b39be7191cc01bcb29f9cf681fb302543850764bd0f75b7df88ad20  Ghidra/Features/GhidraServer/data/yajsw-stable-13.18/lib/core/netty  io.netty:netty-buffer:4.1.142.Final
+c413f5210867100933c659817b1dd053fd46de9d323d8f543dad1d1aeef75f67  Ghidra/Features/GhidraServer/data/yajsw-stable-13.18/lib/core/netty  io.netty:netty-codec:4.1.142.Final  netty-codec-base
+1779a6861449e82bdd3e3604b7e6ff48f1164d9ca0029ba07ff010fc3eb5343f  Ghidra/Features/GhidraServer/data/yajsw-stable-13.18/lib/core/netty  io.netty:netty-common:4.1.142.Final
+cce24349b11cab046b52cc3cf448197cb87e977ecf2283cd2c936e885db7d50b  Ghidra/Features/GhidraServer/data/yajsw-stable-13.18/lib/core/netty  io.netty:netty-handler:4.1.142.Final
+99370e6f227acc1a2cdbc9d25b1527c2aa73732b42eb744a7bc0af2c27971d6d  Ghidra/Features/GhidraServer/data/yajsw-stable-13.18/lib/core/netty  io.netty:netty-resolver:4.1.142.Final
+ff4c784a8dad33f5cb39b2b6e316e421f9b52aad64c6e55e452f9f889d89db08  Ghidra/Features/GhidraServer/data/yajsw-stable-13.18/lib/core/netty  io.netty:netty-transport:4.1.142.Final
+# commons-configuration2 2.10.1 (CVE-2026-45205) plus the commons versions
+# commons-configuration2 2.15.1 is built against
+61ba5eaab8a17087042fe3d6811573bb85ccbdd6bd9d21ad464e6e20559dd1e8  Ghidra/Features/GhidraServer/data/yajsw-stable-13.18/lib/core/commons  org.apache.commons:commons-configuration2:2.15.1
+69e5c9fa35da7a51a5fd2099dfe56a2d8d32cf233e2f6d770e796146440263f4  Ghidra/Features/GhidraServer/data/yajsw-stable-13.18/lib/core/commons  org.apache.commons:commons-lang3:3.20.0
+58d2da30f058512a1e7f914e39241deca4dff5c27a085b4ed2faa9e7208067f6  Ghidra/Features/GhidraServer/data/yajsw-stable-13.18/lib/core/commons  org.apache.commons:commons-text:1.15.0
+f8ead8943401081dea0aa824b5b1ba40a0e4ed297a572a0f02258150a0b62357  Ghidra/Features/GhidraServer/data/yajsw-stable-13.18/lib/core/commons  commons-logging:commons-logging:1.3.6
+2b9a7b1f726fb86216dbd2c8321eabe0221dbd5b1be81c18e1cb53811b104758  Ghidra/Features/GhidraServer/data/yajsw-stable-13.18/lib/core/commons  commons-io:commons-io:2.22.0

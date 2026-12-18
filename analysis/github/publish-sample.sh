@@ -12,7 +12,7 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 env_file=${GITHUB_ANALYSIS_ENV_FILE:-/etc/honeypot-github.env}
 if [[ -f $env_file ]]; then
-  set -a   # export GH_PAT and the repo settings to publish-archive.py
+  set -a # export GH_PAT and the repo settings to publish-archive.py
   # shellcheck disable=SC1090
   source "$env_file"
   set +a

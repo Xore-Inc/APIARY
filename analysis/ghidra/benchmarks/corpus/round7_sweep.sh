@@ -28,9 +28,15 @@ LIST=${LIST:-$BASE/models_round7.txt}
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
 
-[ -s "$LIST" ] || { log "ABORT: LIST=$LIST is empty -- nothing to score"; exit 1; }
-head=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null) || { log "ABORT: $REPO is not a checkout"; exit 1; }
-[ "$head" = "${PIN:-32dbdeb1}" ] || { log "ABORT: repo head is $head, not ${PIN:-32dbdeb1} -- wrong scoring vintage"; exit 1; }
+[ -s "$LIST" ] || {
+  log "ABORT: LIST=$LIST is empty -- nothing to score"; exit 1
+}
+head=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null) || {
+  log "ABORT: $REPO is not a checkout"; exit 1
+}
+[ "$head" = "${PIN:-32dbdeb1}" ] || {
+  log "ABORT: repo head is $head, not ${PIN:-32dbdeb1} -- wrong scoring vintage"; exit 1
+}
 if pgrep -f "sweep_extra[.]sh" >/dev/null 2>&1 || pgrep -f "record_baseline[.]py" >/dev/null 2>&1; then
   log "ABORT: a sweep is already running -- refusing to double-book the GPU"
   exit 1

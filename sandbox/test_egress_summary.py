@@ -21,7 +21,11 @@ def sll2_pcap(path, ifindexes):
     with open(path, "wb") as out:
         out.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 256, 276))
         for ifindex in ifindexes:
-            frame = struct.pack(">HHIHBB8s", 0x0800, 0, ifindex, 1, 0, 6, b"\0" * 8) + b"\x45" + b"\0" * 19
+            frame = (
+                struct.pack(">HHIHBB8s", 0x0800, 0, ifindex, 1, 0, 6, b"\0" * 8)
+                + b"\x45"
+                + b"\0" * 19
+            )
             out.write(struct.pack("<IIII", 0, 0, len(frame), len(frame)))
             out.write(frame)
 
@@ -35,7 +39,9 @@ class EgressSummaryTests(unittest.TestCase):
             snapshot.write_text(links)
             out = StringIO()
             with redirect_stdout(out):
-                egress.main([str(pcap), "--allowed", allowed, "--links", str(snapshot), "--cap", str(cap)])
+                egress.main(
+                    [str(pcap), "--allowed", allowed, "--links", str(snapshot), "--cap", str(cap)]
+                )
             return json.loads(out.getvalue())
 
     LINKS = "12: virbr-hpsbx: <BROADCAST> mtu 1500\n40: vnet7: <BROADCAST> mtu 1500 master virbr-hpsbx\n2: ens9f0: <UP> mtu 1500\n"

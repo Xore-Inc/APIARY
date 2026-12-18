@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """retired_projects() allowlists (#3361): on-demand eval stacks are not retired."""
+
 from __future__ import annotations
 
 import importlib.util

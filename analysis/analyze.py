@@ -85,17 +85,17 @@ def _sanitize(value):
 class Stats:
     def __init__(self):
         self.src_ips = Counter()
-        self.creds = Counter()          # "user / pass"
+        self.creds = Counter()  # "user / pass"
         self.usernames = Counter()
         self.passwords = Counter()
         self.commands = Counter()
         self.downloads = Counter()
-        self.ssh_clients = Counter()    # SSH client version strings
+        self.ssh_clients = Counter()  # SSH client version strings
         self.http_paths = Counter()
         self.http_categories = Counter()
         self.http_agents = Counter()
-        self.protos = Counter()         # multipot: hits per protocol
-        self.mp_commands = Counter()    # multipot: Redis/FTP/etc commands
+        self.protos = Counter()  # multipot: hits per protocol
+        self.mp_commands = Counter()  # multipot: Redis/FTP/etc commands
         self.other_sensors = Counter()  # dionaea/conpot/etc: events per source
         self.sessions = set()
         self.login_success = 0
@@ -161,7 +161,6 @@ class Stats:
             self.usernames[u] += 1
             self.passwords[p] += 1
 
-
     def add_multipot(self, e):
         # Skip the sensor's own lifecycle markers.
         if e.get("event") in ("listening", "multipot_started", "listen_error"):
@@ -191,21 +190,25 @@ class Stats:
         if cmd:
             self.mp_commands[f"[{proto}] {cmd}"] += 1
 
-
     def add_generic(self, e):
         """Third-party sensors (Dionaea, Conpot, …) — count by source IP."""
         # Every parsed event counts toward the header total, even records
         # with no address (#1985): other_sensors below already counts them,
         # so excluding them here made the two figures disagree.
         self.total += 1
-        ip = (e.get("src_ip") or e.get("remote_host") or e.get("source_ip")
-              or e.get("src_ip_addr") or e.get("peer_ip"))
+        ip = (
+            e.get("src_ip")
+            or e.get("remote_host")
+            or e.get("source_ip")
+            or e.get("src_ip_addr")
+            or e.get("peer_ip")
+        )
         if ip:
             self.src_ips[ip] += 1
         conn = e.get("connection")
         label = e.get("sensor")
         if not label and isinstance(conn, dict):
-            label = conn.get("protocol")        # Dionaea nests protocol here
+            label = conn.get("protocol")  # Dionaea nests protocol here
         self.other_sensors[str(label or "unknown")] += 1
         u, p = e.get("username"), e.get("password")
         if u or p:
@@ -241,10 +244,12 @@ def print_table(title, counter, top):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("paths", nargs="*", default=["."],
-                    help="log files or directories (default: current dir)")
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "paths", nargs="*", default=["."], help="log files or directories (default: current dir)"
+    )
     ap.add_argument("--top", type=int, default=10, help="rows per table (default 10)")
     ap.add_argument("--json", metavar="FILE", help="also write a JSON summary here")
     args = ap.parse_args()

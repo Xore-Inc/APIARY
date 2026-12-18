@@ -26,7 +26,9 @@
 # Needs build-qemu-aarch64.sh first (/opt/apiary-qemu-aarch64). Takes about an
 # hour and a half, most of it the emulated installer.
 set -euo pipefail
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 sandbox_dir=${SANDBOX_DIR:-$(cd -- "$here/.." && pwd)}
 version=${SANDBOX_DEBIAN_VERSION:-13.8.0}
@@ -34,14 +36,24 @@ seed=4192
 from_stage=fetch
 while (($#)); do
   case $1 in
-    --seed) seed=${2:?}; shift ;;
-    --from-stage) from_stage=${2:?}; shift ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
-    *) echo "unknown argument $1" >&2; exit 2 ;;
+    --seed)
+      seed=${2:?}; shift
+      ;;
+    --from-stage)
+      from_stage=${2:?}; shift
+      ;;
+    -h | --help)
+      sed -n '2,30p' "$0"; exit 0
+      ;;
+    *)
+      echo "unknown argument $1" >&2; exit 2
+      ;;
   esac
   shift
 done
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $seed =~ ^[0-9]+$ ]] || { echo "bad version or seed" >&2; exit 2; }
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $seed =~ ^[0-9]+$ ]] || {
+  echo "bad version or seed" >&2; exit 2
+}
 # Debian CD signing key (www.debian.org/CD/verify).
 DEBIAN_CD_FPR=DF9B9C49EAA9298432589D76DA87E80D6294BE9B
 media_url="https://cdimage.debian.org/debian-cd/$version/arm64/iso-cd"
@@ -55,7 +67,9 @@ out=$base_dir/debian-arm64.qcow2
 export LIBGUESTFS_BACKEND=direct
 install -d -m 0700 "$build" "$build/dl"
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
-[[ -x $qemu && -r $fw_code && -r $fw_vars ]] || { echo "run build-qemu-aarch64.sh first (emulator or edk2-aarch64 missing)" >&2; exit 1; }
+[[ -x $qemu && -r $fw_code && -r $fw_vars ]] || {
+  echo "run build-qemu-aarch64.sh first (emulator or edk2-aarch64 missing)" >&2; exit 1
+}
 
 stage_fetch() {
   log "fetch: $iso_name and its signed checksums"
@@ -65,12 +79,15 @@ stage_fetch() {
   [[ -f $iso_name ]] || curl -fsSL -o "$iso_name.part" "$media_url/$iso_name"
   [[ -f $iso_name.part ]] && mv -f "$iso_name.part" "$iso_name"
   local gh="$build/gnupg"
-  rm -rf -- "$gh"; install -d -m 0700 "$gh"
+  rm -rf -- "$gh"
+  install -d -m 0700 "$gh"
   GNUPGHOME=$gh gpg --quiet --batch --keyserver hkps://keyring.debian.org --recv-keys "$DEBIAN_CD_FPR"
   GNUPGHOME=$gh gpg --batch --export "$DEBIAN_CD_FPR" >debian-cd.gpg
   local got
   got=$(GNUPGHOME=$gh gpg --batch --with-colons --show-keys debian-cd.gpg | awk -F: '$1 == "fpr" {print $10; exit}')
-  [[ $got == "$DEBIAN_CD_FPR" ]] || { echo "Debian CD key fingerprint $got is not $DEBIAN_CD_FPR" >&2; exit 1; }
+  [[ $got == "$DEBIAN_CD_FPR" ]] || {
+    echo "Debian CD key fingerprint $got is not $DEBIAN_CD_FPR" >&2; exit 1
+  }
   GNUPGHOME=$gh gpgconf --kill all 2>/dev/null || true
   gpgv --keyring "$build/dl/debian-cd.gpg" SHA512SUMS.sign SHA512SUMS
   grep -E "  $iso_name\$" SHA512SUMS | sha512sum -c --quiet
@@ -87,19 +104,21 @@ stage_fetch() {
 stage_install() {
   log "install: Debian installer under TCG (about an hour)"
   local work="$build/install" mnt
-  rm -rf -- "$work"; install -d -m 0700 "$work"
+  rm -rf -- "$work"
+  install -d -m 0700 "$work"
   mnt=$(mktemp -d)
   mount -o loop,ro "$build/dl/$iso_name" "$mnt"
   cp "$mnt/install.a64/vmlinuz" "$mnt/install.a64/initrd.gz" "$work/"
-  umount "$mnt"; rmdir "$mnt"
+  umount "$mnt"
+  rmdir "$mnt"
   local p=$build/persona/persona.json hash
   hash=$(openssl passwd -6 "$(head -c 24 /dev/urandom | base64)")
   sed -e "s|@HOSTNAME@|$(jq -r .hostname "$p")|" -e "s|@DOMAIN@|$(jq -r .organisation.domain "$p")|" \
-      -e "s|@FULLNAME@|$(jq -r .user.display_name "$p")|" -e "s|@USERNAME@|$(jq -r .user.username "$p")|" \
-      -e "s|@TIMEZONE@|$(jq -r .timezone "$p")|" -e "s|@PASSWORD_HASH@|$hash|" \
-      "$here/guest/preseed.cfg.in" >"$work/preseed.cfg"
+    -e "s|@FULLNAME@|$(jq -r .user.display_name "$p")|" -e "s|@USERNAME@|$(jq -r .user.username "$p")|" \
+    -e "s|@TIMEZONE@|$(jq -r .timezone "$p")|" -e "s|@PASSWORD_HASH@|$hash|" \
+    "$here/guest/preseed.cfg.in" >"$work/preseed.cfg"
   (cd "$work" && cp initrd.gz initrd-preseed.gz && echo preseed.cfg | cpio -H newc -o --quiet | gzip >>initrd-preseed.gz)
-  rm -f -- "$work/preseed.cfg"   # the hash is in the initrd copy only, deleted below
+  rm -f -- "$work/preseed.cfg" # the hash is in the initrd copy only, deleted below
   qemu-img create -q -f qcow2 "$work/disk.qcow2" 120G
   cp "$fw_vars" "$work/vars.raw"
   timeout 4h "$qemu" -M virt,gic-version=3 -cpu neoverse-n1 -smp 4 -m 4096 -accel tcg,thread=multi,tb-size=1024 \
@@ -113,12 +132,14 @@ stage_install() {
   rm -f -- "$work/initrd-preseed.gz"
   local user
   user=$(jq -r .user.username "$p")
-  virt-ls -a "$work/disk.qcow2" "/home/$user" >/dev/null || { echo "install did not finish (see $build/install-console.log)" >&2; exit 1; }
+  virt-ls -a "$work/disk.qcow2" "/home/$user" >/dev/null || {
+    echo "install did not finish (see $build/install-console.log)" >&2; exit 1
+  }
   virt-cat -a "$work/disk.qcow2" /etc/debian_version
   mv -f "$work/disk.qcow2" "$build/stage-install.qcow2"
 }
 
-realism_boot() {  # disk stage rtc-base
+realism_boot() { # disk stage rtc-base
   local disk=$1 stage=$2 rtc=$3 vars="$build/realism-vars.raw"
   virt-customize -q -a "$disk" --no-network --write "/var/lib/realism/stage:$stage" >/dev/null
   cp "$fw_vars" "$vars"
@@ -147,7 +168,7 @@ stage_realism() {
   # first byte like on the other Linux guests (install-guest-ca.sh); the
   # realism boot runs update-ca-certificates. Only the certificate goes in.
   local ca=${SANDBOX_MITM_CA:-/etc/honeypot-sandbox/ca/ca.pem} ca_args=()
-  [[ -r $ca ]] && ca_args=(--copy-in "$ca:/usr/local/share/ca-certificates/" \
+  [[ -r $ca ]] && ca_args=(--copy-in "$ca:/usr/local/share/ca-certificates/"
     --move /usr/local/share/ca-certificates/ca.pem:/usr/local/share/ca-certificates/apiary-sandbox-interception.crt)
   virt-customize -q -a "$disk" --no-network "${ca_args[@]}" \
     --mkdir /var/lib/realism \
@@ -196,9 +217,23 @@ if [[ ! -s $build/persona/persona.json ]]; then
     --reference "$(date -u -d 'yesterday 17:00' +%FT%H:00:00Z)"
 fi
 case $from_stage in
-  fetch) stage_fetch; stage_install; stage_realism; stage_finish ;;
-  install) stage_install; stage_realism; stage_finish ;;
-  realism) stage_realism; stage_finish ;;
+  fetch)
+    stage_fetch
+    stage_install
+    stage_realism
+    stage_finish
+    ;;
+  install)
+    stage_install
+    stage_realism
+    stage_finish
+    ;;
+  realism)
+    stage_realism
+    stage_finish
+    ;;
   finish) stage_finish ;;
-  *) echo "unknown stage $from_stage" >&2; exit 2 ;;
+  *)
+    echo "unknown stage $from_stage" >&2; exit 2
+    ;;
 esac

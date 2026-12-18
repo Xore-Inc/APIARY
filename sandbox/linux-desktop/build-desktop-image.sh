@@ -29,20 +29,33 @@
 # a failed later stage restarts with --from-stage.
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 sandbox_dir=$(cd -- "$script_dir/.." && pwd)
 seed=4190
 from_stage=fetch
 while (($#)); do
   case $1 in
-    --seed) seed=$2; shift 2 ;;
-    --from-stage) from_stage=$2; shift 2 ;;
-    *) echo "unknown argument $1" >&2; exit 2 ;;
+    --seed)
+      seed=$2; shift 2
+      ;;
+    --from-stage)
+      from_stage=$2; shift 2
+      ;;
+    *)
+      echo "unknown argument $1" >&2; exit 2
+      ;;
   esac
 done
-[[ $seed =~ ^[0-9]{1,9}$ ]] || { echo "bad seed" >&2; exit 2; }
-case $from_stage in fetch|packages|realism|finish) ;; *) echo "bad stage" >&2; exit 2 ;; esac
+[[ $seed =~ ^[0-9]{1,9}$ ]] || {
+  echo "bad seed" >&2; exit 2
+}
+case $from_stage in fetch | packages | realism | finish) ;; *)
+  echo "bad stage" >&2; exit 2
+  ;;
+esac
 
 release=${SANDBOX_DESKTOP_RELEASE:-resolute}
 release_version=${SANDBOX_DESKTOP_VERSION:-26.04}
@@ -58,12 +71,12 @@ log() { printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
 
 # Pinned signing keys, each fetched from keyserver.ubuntu.com and re-checked
 # by fingerprint before use (never trusted on TLS alone).
-UBUNTU_CLOUD_FPR=D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81   # UEC Image Automatic Signing Key <cdimage@ubuntu.com>
-MOZILLA_APT_FPR=35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3     # Mozilla Software Releases (packages.mozilla.org)
-MOZILLA_REL_FPR=14F26682D0916CDD81E37B6D61B7B526D98F0353     # Mozilla Software Releases <release@mozilla.com>
-GOOGLE_APT_FPR=EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796      # Google Inc. (Linux Packages Signing Authority)
+UBUNTU_CLOUD_FPR=D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81 # UEC Image Automatic Signing Key <cdimage@ubuntu.com>
+MOZILLA_APT_FPR=35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3  # Mozilla Software Releases (packages.mozilla.org)
+MOZILLA_REL_FPR=14F26682D0916CDD81E37B6D61B7B526D98F0353  # Mozilla Software Releases <release@mozilla.com>
+GOOGLE_APT_FPR=EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796   # Google Inc. (Linux Packages Signing Authority)
 
-fetch_key() {  # fingerprint output-keyring
+fetch_key() { # fingerprint output-keyring
   local fpr=$1 ring=$2 home
   home=$(mktemp -d "$build/gnupg.XXXXXX")
   chmod 700 "$home"
@@ -74,7 +87,10 @@ fetch_key() {  # fingerprint output-keyring
   local got
   got=$(GNUPGHOME="$home" gpg --batch --with-colons --import-options show-only --import "$ring" | awk -F: '$1=="fpr"{print $10}')
   rm -rf -- "$home"
-  grep -qx "$fpr" <<<"$got" || { echo "keyring $ring does not hold $fpr" >&2; rm -f -- "$ring"; exit 1; }
+  grep -qx "$fpr" <<<"$got" || {
+    echo "keyring $ring does not hold $fpr" >&2
+    rm -f -- "$ring"; exit 1
+  }
 }
 
 dl() { curl --fail --location --proto '=https' --tlsv1.2 --retry 3 -sS --output "$2" "$1"; }
@@ -93,16 +109,22 @@ stage_fetch() {
   # Thunderbird: Mozilla's current release, tarball + SHA512SUMS + signature.
   fetch_key "$MOZILLA_REL_FPR" "$build/keys/mozilla-releases.gpg"
   tb=$(curl -fsS --proto '=https' https://product-details.mozilla.org/1.0/thunderbird_versions.json | jq -r .LATEST_THUNDERBIRD_VERSION)
-  [[ $tb =~ ^[0-9]+(\.[0-9]+)*(esr)?$ ]] || { echo "bad Thunderbird version $tb" >&2; exit 1; }
+  [[ $tb =~ ^[0-9]+(\.[0-9]+)*(esr)?$ ]] || {
+    echo "bad Thunderbird version $tb" >&2; exit 1
+  }
   tb_url="https://download-installer.cdn.mozilla.net/pub/thunderbird/releases/$tb"
   dl "$tb_url/SHA512SUMS" "$build/dl/tb-SHA512SUMS"
   dl "$tb_url/SHA512SUMS.asc" "$build/dl/tb-SHA512SUMS.asc"
   gpgv --keyring "$build/keys/mozilla-releases.gpg" "$build/dl/tb-SHA512SUMS.asc" "$build/dl/tb-SHA512SUMS" 2>&1 | tee "$build/verify-thunderbird.txt"
   tb_file=$(awk '$2 ~ /^linux-x86_64\/en-US\/thunderbird-[0-9.]+(esr)?\.tar\.(xz|bz2)$/ {print $2; exit}' "$build/dl/tb-SHA512SUMS")
-  [[ -n $tb_file ]] || { echo "no linux-x86_64 en-US tarball in Thunderbird $tb SHA512SUMS" >&2; exit 1; }
+  [[ -n $tb_file ]] || {
+    echo "no linux-x86_64 en-US tarball in Thunderbird $tb SHA512SUMS" >&2; exit 1
+  }
   dl "$tb_url/$tb_file" "$build/dl/thunderbird.tar"
   want=$(awk -v f="$tb_file" '$2 == f {print $1}' "$build/dl/tb-SHA512SUMS")
-  [[ $(sha512sum "$build/dl/thunderbird.tar" | awk '{print $1}') == "$want" ]] || { echo "Thunderbird tarball hash mismatch" >&2; exit 1; }
+  [[ $(sha512sum "$build/dl/thunderbird.tar" | awk '{print $1}') == "$want" ]] || {
+    echo "Thunderbird tarball hash mismatch" >&2; exit 1
+  }
   echo "thunderbird $tb $tb_file sha512 OK" | tee -a "$build/verify-thunderbird.txt"
   printf '%s\n' "$tb" >"$build/thunderbird-version"
 
@@ -118,13 +140,17 @@ stage_packages() {
   part=$(virt-filesystems --filesystems --long -a "$build/dl/$image_name" |
     awk 'NR == 1 {for (i = 1; i <= NF; i++) if ($i == "Size") c = i; next} $2 == "filesystem" && $3 == "ext4" && c {print $c, $1}' |
     sort -nr | awk 'NR == 1 {print $2}')
-  [[ $part == /dev/* ]] || { echo "no root filesystem found" >&2; exit 1; }
-  qemu-img create -q -f qcow2 "$disk" 120G  # #4182: an office PC disk is >= 100 GB (thin)
+  [[ $part == /dev/* ]] || {
+    echo "no root filesystem found" >&2; exit 1
+  }
+  qemu-img create -q -f qcow2 "$disk" 120G # #4182: an office PC disk is >= 100 GB (thin)
   virt-resize --quiet --expand "$part" "$build/dl/$image_name" "$disk"
 
   local mirror_cmd=()
   if [[ -n ${SANDBOX_UBUNTU_MIRROR:-} ]]; then
-    [[ $SANDBOX_UBUNTU_MIRROR =~ ^[a-z0-9.-]+\.ubuntu\.com$ ]] || { echo "SANDBOX_UBUNTU_MIRROR must be an *.ubuntu.com host" >&2; exit 1; }
+    [[ $SANDBOX_UBUNTU_MIRROR =~ ^[a-z0-9.-]+\.ubuntu\.com$ ]] || {
+      echo "SANDBOX_UBUNTU_MIRROR must be an *.ubuntu.com host" >&2; exit 1
+    }
     mirror_cmd=(--run-command "sed -i -E 's#https?://(archive|security)\.ubuntu\.com/#http://${SANDBOX_UBUNTU_MIRROR}/#g' /etc/apt/sources.list.d/ubuntu.sources")
   fi
   local user hostname display tz
@@ -132,7 +158,9 @@ stage_packages() {
   display=$(jq -r .user.display_name "$build/persona/persona.json")
   hostname=$(jq -r .hostname "$build/persona/persona.json")
   tz=$(jq -r .timezone "$build/persona/persona.json")
-  [[ $user =~ ^[a-z][a-z0-9]{1,30}$ && $hostname =~ ^[A-Za-z0-9-]{1,63}$ && $tz =~ ^[A-Za-z_]+/[A-Za-z_]+$ ]] || { echo "persona fields failed validation" >&2; exit 1; }
+  [[ $user =~ ^[a-z][a-z0-9]{1,30}$ && $hostname =~ ^[A-Za-z0-9-]{1,63}$ && $tz =~ ^[A-Za-z_]+/[A-Za-z_]+$ ]] || {
+    echo "persona fields failed validation" >&2; exit 1
+  }
   # A random login password the build forgets: the account looks like any
   # other, and nobody (sample included) can sudo with it.
   local pwhash
@@ -140,7 +168,9 @@ stage_packages() {
   rm -rf -- "$build/tb-unpack"
   install -d -m 0700 "$build/tb-unpack"
   tar -C "$build/tb-unpack" --no-same-owner -xf "$build/dl/thunderbird.tar"
-  [[ -x $build/tb-unpack/thunderbird/thunderbird ]] || { echo "Thunderbird tarball has no thunderbird/thunderbird" >&2; exit 1; }
+  [[ -x $build/tb-unpack/thunderbird/thunderbird ]] || {
+    echo "Thunderbird tarball has no thunderbird/thunderbird" >&2; exit 1
+  }
   local files="$script_dir/guest/files"
 
   apt_get='DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -y'
@@ -206,7 +236,7 @@ autologin-session=xubuntu
   bash "$sandbox_dir/install-guest-ca.sh" "$disk" || echo "WARN: guest CA not installed (install-guest-ca.sh)" >&2
 }
 
-realism_boot() {  # disk stage clock-offset-seconds
+realism_boot() { # disk stage clock-offset-seconds
   local disk=$1 stage=$2 offset=$3 name="lsbx-realism-$2-$$" xml
   log "realism boot: $stage (clock $offset s)"
   virt-customize -a "$disk" --write "/var/lib/realism/stage:$stage" >/dev/null
@@ -261,7 +291,7 @@ WantedBy=graphical.target
     --run-command 'ln -sf /etc/systemd/system/realism.service /etc/systemd/system/graphical.target.wants/realism.service' \
     --run-command 'chmod -R go-rwx /var/lib/realism' >/dev/null
   age_days=$(jq -r .install_age_days "$build/persona/persona.json")
-  realism_boot "$disk" first $(( -(age_days - 1) * 86400 ))
+  realism_boot "$disk" first $((-(age_days - 1) * 86400))
   realism_boot "$disk" recent -86400
 }
 
@@ -327,8 +357,20 @@ if [[ ! -s $build/persona/persona.json ]]; then
     --reference "$(date -u -d 'yesterday 17:00' +%FT%H:00:00Z)"
 fi
 case $from_stage in
-  fetch) stage_fetch; stage_packages; stage_realism; stage_finish ;;
-  packages) stage_packages; stage_realism; stage_finish ;;
-  realism) stage_realism; stage_finish ;;
+  fetch)
+    stage_fetch
+    stage_packages
+    stage_realism
+    stage_finish
+    ;;
+  packages)
+    stage_packages
+    stage_realism
+    stage_finish
+    ;;
+  realism)
+    stage_realism
+    stage_finish
+    ;;
   finish) stage_finish ;;
 esac

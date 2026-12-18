@@ -24,7 +24,6 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "arcane" / "home" / "honeypot-init" / "arkime" / "composable-templates.js"
 SYSTEM_FIELDS = {"created_date", "created_date_millis", "modified_date", "modified_date_millis"}
@@ -84,7 +83,10 @@ class FakeElasticsearch(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == "/_index_template":
             listed = [
-                {"name": name, "index_template": body | {"created_date_millis": 1, "modified_date_millis": 2}}
+                {
+                    "name": name,
+                    "index_template": body | {"created_date_millis": 1, "modified_date_millis": 2},
+                }
                 for name, body in self.templates.items()
             ]
             return self.reply(200, {"index_templates": listed})
@@ -113,7 +115,8 @@ class FakeElasticsearch(BaseHTTPRequestHandler):
         if self.path.startswith("/_index_template/_simulate_index/"):
             index = self.path.rsplit("/", 1)[1]
             matching = [
-                t for t in self.templates.values()
+                t
+                for t in self.templates.values()
                 if any(index.startswith(p.rstrip("*")) for p in t.get("index_patterns", []))
             ]
             winner = max(matching, key=lambda t: t.get("priority", 0))
@@ -135,7 +138,11 @@ class ArkimeComposableRestoreTest(unittest.TestCase):
                 }
                 for mode in ("shadow", "generate"):
                     proc = subprocess.run(
-                        ["node", str(SCRIPT), mode], env=env, capture_output=True, text=True, timeout=60
+                        ["node", str(SCRIPT), mode],
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
                     )
                     self.assertEqual(proc.returncode, 0, f"{mode}: {proc.stdout}\n{proc.stderr}")
         finally:

@@ -11,9 +11,10 @@ Run: python3 -m pytest ml-worker/tests/test_worker_audit.py -v
 (needs the packages in requirements.txt; see README note on the numpy/pyod
 conflict below before trying to install them together)
 """
-import tempfile
+
 import os
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -23,10 +24,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import worker  # noqa: E402
-from worker import contributing_detectors  # noqa: E402
 from models.isolation_forest import IsoForestModel, RetrainResult  # noqa: E402
-from models.lstm_autoencoder import LSTMAEModel, SEQ_LEN  # noqa: E402
-
+from models.lstm_autoencoder import SEQ_LEN, LSTMAEModel  # noqa: E402
+from worker import contributing_detectors  # noqa: E402
 
 # #1609: these model_dir values are placeholders -- most tests using them never
 # write. But `/tmp/does-not-matter*` is a SHARED path, and CI now runs seven
@@ -45,7 +45,6 @@ _PLACEHOLDER_MODEL_ROOT = tempfile.mkdtemp(prefix="ml-worker-tests-")
 def _placeholder_model_dir(name: str) -> str:
     """Writable per-process stand-in for a model_dir the test does not care about."""
     return os.path.join(_PLACEHOLDER_MODEL_ROOT, name)
-
 
 
 # ---------------------------------------------------------------------------
@@ -95,7 +94,9 @@ class TestFieldSchemaMismatch:
         # models/isolation_forest.py's _get_ip().
         ip = src.get("src_ip") or src.get("id.orig_h") or ""
         assert ip == "", "the old flat lookup cannot see honeypot.src_ip, nested 2-3 levels down"
-        assert src["honeypot"]["src_ip"] == "203.0.113.9", "the real value does exist, just three levels deeper"
+        assert src["honeypot"]["src_ip"] == "203.0.113.9", (
+            "the real value does exist, just three levels deeper"
+        )
 
 
 class TestNeutralScoreCannotAlert:
@@ -128,9 +129,9 @@ class TestNeutralScoreCannotAlert:
             {"isolation_forest": None, "lstm_ae": None, "hbos": None}
         )
         assert composite == 0.0
-        assert contributing_detectors(
-            {"isolation_forest": None, "lstm_ae": None, "hbos": None}
-        ) == []
+        assert (
+            contributing_detectors({"isolation_forest": None, "lstm_ae": None, "hbos": None}) == []
+        )
         assert composite < worker.THRESHOLD
 
 
@@ -145,7 +146,6 @@ class TestLSTMTrainInferenceSkew:
 
     def test_score_and_retrain_now_share_one_featuriser(self):
         import inspect
-        from models import lstm_autoencoder
 
         score_src = inspect.getsource(LSTMAEModel.score)
         retrain_src = inspect.getsource(LSTMAEModel.retrain)
@@ -188,6 +188,7 @@ class TestBufferStateNotPersisted:
 
     def test_persistence_is_bounded_to_the_most_recently_active_ips(self, tmp_path, monkeypatch):
         from models import lstm_autoencoder as lstm_mod
+
         monkeypatch.setattr(lstm_mod, "MAX_PERSISTED_IPS", 2)
 
         model = LSTMAEModel(model_dir=str(tmp_path))
@@ -195,14 +196,19 @@ class TestBufferStateNotPersisted:
         for i, ip in enumerate(["203.0.113.1", "203.0.113.2", "203.0.113.3"]):
             src = dict(src)
             src["source"] = {"ip": ip}
-            src["@timestamp"] = f"2026-07-31T19:14:{12 + i:02d}.000Z"  # strictly increasing _last_seen
+            src["@timestamp"] = (
+                f"2026-07-31T19:14:{12 + i:02d}.000Z"  # strictly increasing _last_seen
+            )
             model.score(src)
         model.save_buffers()
 
         restarted = LSTMAEModel(model_dir=str(tmp_path))
-        assert len(restarted._last_seen) == 2, "must not persist more than MAX_PERSISTED_IPS entries"
-        assert "203.0.113.1" not in restarted._last_seen, \
+        assert len(restarted._last_seen) == 2, (
+            "must not persist more than MAX_PERSISTED_IPS entries"
+        )
+        assert "203.0.113.1" not in restarted._last_seen, (
             "the least-recently-active IP must be the one dropped when bounding"
+        )
         assert "203.0.113.2" in restarted._last_seen and "203.0.113.3" in restarted._last_seen
 
     # #884: MAX_PERSISTED_IPS used to bound only what save_buffers() wrote to
@@ -210,8 +216,11 @@ class TestBufferStateNotPersisted:
     # ever scored, unbounded, for the whole process lifetime. Proven here
     # with no save_buffers()/restart involved at all: the cap must already
     # hold against the live, in-process state.
-    def test_live_state_is_bounded_during_a_run_not_only_at_persist_time(self, tmp_path, monkeypatch):
+    def test_live_state_is_bounded_during_a_run_not_only_at_persist_time(
+        self, tmp_path, monkeypatch
+    ):
         from models import lstm_autoencoder as lstm_mod
+
         monkeypatch.setattr(lstm_mod, "MAX_PERSISTED_IPS", 2)
 
         model = LSTMAEModel(model_dir=str(tmp_path))
@@ -223,10 +232,12 @@ class TestBufferStateNotPersisted:
             model.score(src)
 
         assert len(model._last_seen) == 2, "live _last_seen must stay bounded during a run"
-        assert "203.0.113.1" not in model._last_seen, \
+        assert "203.0.113.1" not in model._last_seen, (
             "the least-recently-active IP must be the one evicted"
-        assert "203.0.113.1" not in model._buffers, \
+        )
+        assert "203.0.113.1" not in model._buffers, (
             "the evicted IP's sliding-window buffer must be dropped too, not just its last-seen entry"
+        )
         assert "203.0.113.2" in model._last_seen and "203.0.113.3" in model._last_seen
 
     def test_re_scoring_an_already_tracked_ip_does_not_evict_it(self, tmp_path, monkeypatch):
@@ -234,6 +245,7 @@ class TestBufferStateNotPersisted:
         # treated as a fresh insertion that could itself get evicted by the
         # very update meant to keep it alive.
         from models import lstm_autoencoder as lstm_mod
+
         monkeypatch.setattr(lstm_mod, "MAX_PERSISTED_IPS", 2)
 
         model = LSTMAEModel(model_dir=str(tmp_path))
@@ -277,7 +289,9 @@ class TestScoreAndWriteEventsUsesBatchedScoring:
         import worker
 
         iso_model = MagicMock()
-        iso_model.extract_features.side_effect = lambda src, **kw: np.zeros((1, 14), dtype=np.float32)
+        iso_model.extract_features.side_effect = lambda src, **kw: np.zeros(
+            (1, 14), dtype=np.float32
+        )
         iso_model.score_batch.return_value = np.array([0.1, 0.1, 0.1])
         iso_model.hbos_score_batch.return_value = np.array([0.1, 0.1, 0.1])
 
@@ -286,7 +300,11 @@ class TestScoreAndWriteEventsUsesBatchedScoring:
         recent_flags = []
 
         events = [
-            {"_id": f"e{i}", "_index": "honeypot-v2-2026.07.31", "_source": dict(REAL_SHAPED_DOCUMENT["_source"])}
+            {
+                "_id": f"e{i}",
+                "_index": "honeypot-v2-2026.07.31",
+                "_source": dict(REAL_SHAPED_DOCUMENT["_source"]),
+            }
             for i in range(3)
         ]
 
@@ -295,7 +313,9 @@ class TestScoreAndWriteEventsUsesBatchedScoring:
         assert iso_model.score_batch.call_count == 1
         assert iso_model.hbos_score_batch.call_count == 1
         assert iso_model.score.call_count == 0, "score() must not be called per-event anymore"
-        assert iso_model.hbos_score.call_count == 0, "hbos_score() must not be called per-event anymore"
+        assert iso_model.hbos_score.call_count == 0, (
+            "hbos_score() must not be called per-event anymore"
+        )
         assert len(recent_flags) == 3
 
 
@@ -328,23 +348,33 @@ class TestUnhandledEventErrorsCrashTheBatch:
         recent_flags = []
 
         valid_event = {
-            "_id": "valid-1", "_index": "honeypot-v2-2026.07.31",
+            "_id": "valid-1",
+            "_index": "honeypot-v2-2026.07.31",
             "_source": dict(REAL_SHAPED_DOCUMENT["_source"]),
         }
         malformed_event = {
-            "_id": "malformed-1", "_index": "honeypot-v2-2026.07.31",
-            "_source": {"@timestamp": "2026-07-31T00:00:00Z", "destination": {"port": "not-a-port"}},
+            "_id": "malformed-1",
+            "_index": "honeypot-v2-2026.07.31",
+            "_source": {
+                "@timestamp": "2026-07-31T00:00:00Z",
+                "destination": {"port": "not-a-port"},
+            },
         }
         another_valid_event = {
-            "_id": "valid-2", "_index": "honeypot-v2-2026.07.31",
+            "_id": "valid-2",
+            "_index": "honeypot-v2-2026.07.31",
             "_source": dict(REAL_SHAPED_DOCUMENT["_source"]),
         }
 
         # Must not raise, despite the malformed event sandwiched between
         # two valid ones.
         worker.score_and_write_events(
-            es, None, iso_model, lstm_model,
-            [valid_event, malformed_event, another_valid_event], recent_flags,
+            es,
+            None,
+            iso_model,
+            lstm_model,
+            [valid_event, malformed_event, another_valid_event],
+            recent_flags,
         )
 
         # Both valid events were still scored.
@@ -352,7 +382,8 @@ class TestUnhandledEventErrorsCrashTheBatch:
 
         # The malformed event was recorded as a best-effort, reviewable metric.
         malformed_calls = [
-            call for call in es.index.call_args_list
+            call
+            for call in es.index.call_args_list
             if call.kwargs.get("document", {}).get("kind") == "malformed_event"
         ]
         assert len(malformed_calls) == 1
@@ -364,7 +395,9 @@ class TestUnhandledEventErrorsCrashTheBatch:
 
         es = MagicMock()
         es.index.side_effect = ConnectionError("ES unreachable")
-        worker.write_malformed_event_metric(es, {"_id": "x", "_index": "y"}, ValueError("boom"))  # must not raise
+        worker.write_malformed_event_metric(
+            es, {"_id": "x", "_index": "y"}, ValueError("boom")
+        )  # must not raise
 
 
 class TestRetrainBatchIsolation:
@@ -378,7 +411,11 @@ class TestRetrainBatchIsolation:
 
     def _valid_events(self, n: int) -> list:
         return [
-            {"_id": f"valid-{i}", "_index": "honeypot-v2-2026.07.31", "_source": dict(REAL_SHAPED_DOCUMENT["_source"])}
+            {
+                "_id": f"valid-{i}",
+                "_index": "honeypot-v2-2026.07.31",
+                "_source": dict(REAL_SHAPED_DOCUMENT["_source"]),
+            }
             for i in range(n)
         ]
 
@@ -388,8 +425,12 @@ class TestRetrainBatchIsolation:
 
         events = self._valid_events(120)
         malformed_event = {
-            "_id": "malformed-1", "_index": "honeypot-v2-2026.07.31",
-            "_source": {"@timestamp": "2026-07-31T00:00:00Z", "destination": {"port": "not-a-port"}},
+            "_id": "malformed-1",
+            "_index": "honeypot-v2-2026.07.31",
+            "_source": {
+                "@timestamp": "2026-07-31T00:00:00Z",
+                "destination": {"port": "not-a-port"},
+            },
         }
         events.insert(60, malformed_event)
 
@@ -399,7 +440,8 @@ class TestRetrainBatchIsolation:
         assert len(sources) == 120
 
         malformed_calls = [
-            call for call in es.index.call_args_list
+            call
+            for call in es.index.call_args_list
             if call.kwargs.get("document", {}).get("kind") == "malformed_event"
         ]
         assert len(malformed_calls) == 1
@@ -411,8 +453,12 @@ class TestRetrainBatchIsolation:
 
         events = self._valid_events(120)
         malformed_event = {
-            "_id": "malformed-2", "_index": "honeypot-v2-2026.07.31",
-            "_source": {"@timestamp": "2026-07-31T00:00:00Z", "destination": {"port": "not-a-port"}},
+            "_id": "malformed-2",
+            "_index": "honeypot-v2-2026.07.31",
+            "_source": {
+                "@timestamp": "2026-07-31T00:00:00Z",
+                "destination": {"port": "not-a-port"},
+            },
         }
         events.insert(30, malformed_event)
 
@@ -433,7 +479,9 @@ class TestRetrainBatchIsolation:
         is quarantine_retrain_events() in the caller, not a change here."""
         iso_model = IsoForestModel(model_dir=_placeholder_model_dir("does-not-matter"))
         sources = [e["_source"] for e in self._valid_events(120)]
-        sources.insert(60, {"@timestamp": "2026-07-31T00:00:00Z", "destination": {"port": "not-a-port"}})
+        sources.insert(
+            60, {"@timestamp": "2026-07-31T00:00:00Z", "destination": {"port": "not-a-port"}}
+        )
 
         with pytest.raises(ValueError):
             iso_model.retrain(sources)
@@ -451,10 +499,15 @@ class TestRetrainBatchIsolation:
 
         events = self._valid_events(120)
         unhashable_session_event = {
-            "_id": "unhashable-session-1", "_index": "honeypot-v2-2026.07.31",
-            "_source": dict(REAL_SHAPED_DOCUMENT["_source"], honeypot={
-                **REAL_SHAPED_DOCUMENT["_source"].get("honeypot", {}), "session": ["s1", "s2"],
-            }),
+            "_id": "unhashable-session-1",
+            "_index": "honeypot-v2-2026.07.31",
+            "_source": dict(
+                REAL_SHAPED_DOCUMENT["_source"],
+                honeypot={
+                    **REAL_SHAPED_DOCUMENT["_source"].get("honeypot", {}),
+                    "session": ["s1", "s2"],
+                },
+            ),
         }
         events.insert(60, unhashable_session_event)
 
@@ -464,7 +517,8 @@ class TestRetrainBatchIsolation:
         assert len(sources) == 120
 
         malformed_calls = [
-            call for call in es.index.call_args_list
+            call
+            for call in es.index.call_args_list
             if call.kwargs.get("document", {}).get("kind") == "malformed_event"
         ]
         assert len(malformed_calls) == 1
@@ -477,14 +531,19 @@ class TestRetrainBatchIsolation:
     def test_write_retrain_metric_reports_dropped_count(self):
         es = MagicMock()
         result = RetrainResult(
-            accepted=True, reason="accepted", train_samples=100, holdout_samples=20,
-            anomaly_rate_new=0.05, anomaly_rate_previous=0.05,
+            accepted=True,
+            reason="accepted",
+            train_samples=100,
+            holdout_samples=20,
+            anomaly_rate_new=0.05,
+            anomaly_rate_previous=0.05,
         )
 
         worker.write_retrain_metric(es, "isolation_forest_hbos", result, dropped_count=1)
 
         retrain_calls = [
-            call for call in es.index.call_args_list
+            call
+            for call in es.index.call_args_list
             if call.kwargs.get("document", {}).get("kind") == "retrain"
         ]
         assert len(retrain_calls) == 1
@@ -495,14 +554,19 @@ class TestRetrainBatchIsolation:
         keep working unchanged."""
         es = MagicMock()
         result = RetrainResult(
-            accepted=True, reason="accepted", train_samples=100, holdout_samples=20,
-            anomaly_rate_new=0.05, anomaly_rate_previous=0.05,
+            accepted=True,
+            reason="accepted",
+            train_samples=100,
+            holdout_samples=20,
+            anomaly_rate_new=0.05,
+            anomaly_rate_previous=0.05,
         )
 
         worker.write_retrain_metric(es, "isolation_forest_hbos", result)
 
         retrain_calls = [
-            call for call in es.index.call_args_list
+            call
+            for call in es.index.call_args_list
             if call.kwargs.get("document", {}).get("kind") == "retrain"
         ]
         assert retrain_calls[0].kwargs["document"]["dropped_count"] == 0

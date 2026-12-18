@@ -98,7 +98,12 @@ class Handler(socketserver.StreamRequestHandler):
                 pipe(self.connection, upstream)
             return
         url = urlsplit(target)
-        if method not in ("GET", "HEAD") or url.scheme != "http" or (url.port or 80) != 80 or not allowed(url.hostname or ""):
+        if (
+            method not in ("GET", "HEAD")
+            or url.scheme != "http"
+            or (url.port or 80) != 80
+            or not allowed(url.hostname or "")
+        ):
             log(verdict="denied", method=method, target=target[:300])
             self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
             return

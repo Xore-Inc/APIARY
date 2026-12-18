@@ -43,10 +43,18 @@ DRY_RUN=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --ref) REF="${2:?--ref needs a value}"; shift 2 ;;
-    --dry-run) DRY_RUN=1; shift ;;
-    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
-    *) echo "unknown argument: $1" >&2; exit 2 ;;
+    --ref)
+      REF="${2:?--ref needs a value}"; shift 2
+      ;;
+    --dry-run)
+      DRY_RUN=1; shift
+      ;;
+    -h | --help)
+      sed -n '2,40p' "$0"; exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2; exit 2
+      ;;
   esac
 done
 
@@ -57,8 +65,12 @@ dest="$rules/upstream"
 index="$rules/index.yar"
 lock="$rules/upstream.lock"
 
-[ -f "$local_rules" ] || { echo "missing $local_rules" >&2; exit 1; }
-command -v git >/dev/null 2>&1 || { echo "git is required" >&2; exit 1; }
+[ -f "$local_rules" ] || {
+  echo "missing $local_rules" >&2; exit 1
+}
+command -v git >/dev/null 2>&1 || {
+  echo "git is required" >&2; exit 1
+}
 
 # Pick a compiler. Without one there is no validation, and a sync that cannot
 # validate is exactly the thing this script exists to prevent.
@@ -87,7 +99,9 @@ git clone --quiet --depth 1 --branch "$REF" "$REPO_URL" "$tmp/src" 2>/dev/null |
 commit="$(git -C "$tmp/src" rev-parse HEAD)"
 commit_date="$(git -C "$tmp/src" log -1 --format=%cI)"
 src="$tmp/src/yara-rules"
-[ -d "$src" ] || { echo "$REPO_URL@$REF has no yara-rules/ directory" >&2; exit 1; }
+[ -d "$src" ] || {
+  echo "$REPO_URL@$REF has no yara-rules/ directory" >&2; exit 1
+}
 
 # ── 2. Stage a complete rules tree ───────────────────────────────────────────
 # The staged tree has the same layout as the live one so the combined compile
@@ -108,7 +122,9 @@ for file in "$src"/auto/*.yar; do
   cp "$file" "$stage/upstream/auto/$(basename "$file")"
   staged+=("upstream/auto/$(basename "$file")")
 done
-[ ${#staged[@]} -gt 0 ] || { echo "upstream has no .yar files - refusing to wipe the corpus" >&2; exit 1; }
+[ ${#staged[@]} -gt 0 ] || {
+  echo "upstream has no .yar files - refusing to wipe the corpus" >&2; exit 1
+}
 
 # Deterministic order: what gets dropped on a name collision must not depend on
 # the order the filesystem happened to return.
@@ -143,7 +159,9 @@ for rel in "${staged[@]}"; do
   collision=""
   while read -r name; do
     [ -n "$name" ] || continue
-    if [ -n "${seen[$name]:-}" ]; then collision="$name (already in ${seen[$name]})"; break; fi
+    if [ -n "${seen[$name]:-}" ]; then
+      collision="$name (already in ${seen[$name]})"; break
+    fi
   done < <(rule_names "$path")
   if [ -n "$collision" ]; then
     dropped+=("$rel (duplicate rule $collision)")
@@ -154,7 +172,9 @@ for rel in "${staged[@]}"; do
   accepted+=("$rel")
 done
 
-[ ${#accepted[@]} -gt 0 ] || { echo "every upstream file was rejected - not adopting" >&2; exit 1; }
+[ ${#accepted[@]} -gt 0 ] || {
+  echo "every upstream file was rejected - not adopting" >&2; exit 1
+}
 
 # ── 4. Generate the include index ────────────────────────────────────────────
 # The scanner loads one file. Local rules come first so a reader of index.yar
@@ -164,7 +184,7 @@ done
   echo "// Local rules first; upstream/ is vendored and pinned in upstream.lock."
   echo 'include "honeypot.yar"'
   for rel in "${accepted[@]}"; do echo "include \"$rel\""; done
-} > "$stage/index.yar"
+} >"$stage/index.yar"
 
 # ── 5. Compile the corpus as the scanner will load it ────────────────────────
 # Per-file compilation above does not prove the combination compiles, which is
@@ -179,9 +199,9 @@ echo "combined corpus compiles: 1 local + ${#accepted[@]} upstream file(s)"
 # construction and an operator must be able to tell an auto hit from a curated
 # detection; this list is what lets a consumer do that without re-parsing the
 # corpus.
-: > "$stage/upstream/AUTO_RULES"
+: >"$stage/upstream/AUTO_RULES"
 for rel in "${accepted[@]}"; do
-  case "$rel" in upstream/auto/*) rule_names "$stage/$rel" >> "$stage/upstream/AUTO_RULES" ;; esac
+  case "$rel" in upstream/auto/*) rule_names "$stage/$rel" >>"$stage/upstream/AUTO_RULES" ;; esac
 done
 sort -o "$stage/upstream/AUTO_RULES" "$stage/upstream/AUTO_RULES"
 
@@ -190,9 +210,9 @@ sort -o "$stage/upstream/AUTO_RULES" "$stage/upstream/AUTO_RULES"
 # that silently stopped being vendored is otherwise invisible in review, and
 # the gap between files= and upstream_files= in the lock says how many but not
 # which. Empty when the whole upstream corpus was adopted.
-: > "$stage/upstream/DROPPED"
+: >"$stage/upstream/DROPPED"
 if [ ${#dropped[@]} -gt 0 ]; then
-  printf '%s\n' "${dropped[@]}" | sort > "$stage/upstream/DROPPED"
+  printf '%s\n' "${dropped[@]}" | sort >"$stage/upstream/DROPPED"
 fi
 
 if [ "$DRY_RUN" = 1 ]; then
@@ -209,11 +229,11 @@ mv "$stage/index.yar" "$index"
 # Built outside $dest and moved in: redirecting into $dest/MANIFEST would create
 # the file before find(1) walked the tree, so the manifest would list itself
 # with the hash of the empty file it was at that instant.
-( cd "$rules" && find upstream -type f ! -name MANIFEST | sort | xargs -r sha256sum ) > "$tmp/MANIFEST"
+(cd "$rules" && find upstream -type f ! -name MANIFEST | sort | xargs -r sha256sum) >"$tmp/MANIFEST"
 mv "$tmp/MANIFEST" "$dest/MANIFEST"
 manifest_sha="$(sha256sum "$dest/MANIFEST" | cut -d' ' -f1)"
 
-cat > "$lock" <<EOF
+cat >"$lock" <<EOF
 # Vendored upstream YARA corpus. Written by analysis/yara/sync-yara.sh,
 # enforced by scripts/check-yara-corpus.sh. analysis/yara/rules/upstream/ must
 # stay byte-identical to yara-rules/ at this commit, minus any file dropped for

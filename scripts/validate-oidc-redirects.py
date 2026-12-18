@@ -74,9 +74,7 @@ def main() -> None:
         if client_id not in allowed:
             failures.append(f"gateway has no realm client: {client_id}")
         elif normalized not in allowed[client_id]:
-            failures.append(
-                f"{client_id} callback is not allowlisted: {normalized}"
-            )
+            failures.append(f"{client_id} callback is not allowlisted: {normalized}")
 
     if failures:
         raise SystemExit("\n".join(failures))

@@ -80,7 +80,8 @@ RUNNER_LABELS="self-hosted,linux,x64,honeypot-ci"
 # runner that will not start.
 relocate_runner_data() {
   local base=/var/lib/github-runner-data
-  local name; name="$(basename "$RUNNER_HOME")"
+  local name
+  name="$(basename "$RUNNER_HOME")"
   local sub src dst
   install -d -m 755 "$base"
   install -d -m 755 -o "$RUNNER_USER" -g "$RUNNER_USER" "$base/$name"
@@ -104,7 +105,7 @@ relocate_runner_data() {
   for sub in .cache .rustup .cargo go; do
     src="$RUNNER_HOME/$sub"
     dst="$base/$name/$sub"
-    [[ -L "$src" ]] && continue                 # already relocated
+    [[ -L "$src" ]] && continue # already relocated
     install -d -m 755 -o "$RUNNER_USER" -g "$RUNNER_USER" "$dst"
     if [[ -d "$src" ]]; then
       # existing install: move the contents, then replace with the link
@@ -148,7 +149,9 @@ relocate_runner_data() {
 # creation, which is what most jobs actually do, succeeds through the link.
 seed_python_tool_cache() {
   local py=/usr/bin/python3.13 ver tool dir
-  [[ -x "$py" ]] || { echo "no $py, skipping tool-cache seed" >&2; return 0; }
+  [[ -x "$py" ]] || {
+    echo "no $py, skipping tool-cache seed" >&2; return 0
+  }
   ver="$("$py" -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])')"
   tool="$RUNNER_HOME/_work/_tool"
   dir="$tool/Python/$ver/x64"
@@ -175,15 +178,29 @@ instance="1"
 role="homeserver"
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --repo) repo="$2"; shift 2 ;;
-    --token) token="$2"; shift 2 ;;
-    --name) name="$2"; shift 2 ;;
-    --instance) instance="$2"; shift 2 ;;
-    --build-only) role="build"; shift ;;
-    *) echo "unknown argument: $1" >&2; exit 1 ;;
+    --repo)
+      repo="$2"; shift 2
+      ;;
+    --token)
+      token="$2"; shift 2
+      ;;
+    --name)
+      name="$2"; shift 2
+      ;;
+    --instance)
+      instance="$2"; shift 2
+      ;;
+    --build-only)
+      role="build"; shift
+      ;;
+    *)
+      echo "unknown argument: $1" >&2; exit 1
+      ;;
   esac
 done
-[[ -n "$repo" ]] || { echo "Usage: $0 --repo OWNER/NAME [--token TOKEN] [--name RUNNER_NAME] [--instance N] [--build-only]" >&2; exit 1; }
+[[ -n "$repo" ]] || {
+  echo "Usage: $0 --repo OWNER/NAME [--token TOKEN] [--name RUNNER_NAME] [--instance N] [--build-only]" >&2; exit 1
+}
 
 if [[ -z "$name" ]]; then
   name="${HOSTNAME:-homeserver}-ci"
@@ -229,13 +246,17 @@ if [[ "$role" == "homeserver" ]]; then
 fi
 # --- END instance derivation ---
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 # Only actually needed to register/re-register -- an already-configured
 # runner (found $RUNNER_HOME/.runner below) must not fail here just
 # because root's own shell has no `gh auth login` of its own.
 if [[ -z "$token" && ! -f "$RUNNER_HOME/.runner" ]]; then
-  command -v gh >/dev/null 2>&1 || { echo "no --token given and gh is not installed to fetch one" >&2; exit 1; }
+  command -v gh >/dev/null 2>&1 || {
+    echo "no --token given and gh is not installed to fetch one" >&2; exit 1
+  }
   echo "fetching a fresh registration token via gh api..."
   token=$(gh api -X POST "repos/$repo/actions/runners/registration-token" --jq .token)
 fi
@@ -276,7 +297,7 @@ install -d -m 0755 -o "$RUNNER_USER" -g "$RUNNER_USER" "$RUNNER_HOME"
 # semanage fcontext, not chcon: chcon is undone by the next restorecon, which
 # would silently break every runner on a relabel.
 if command -v semanage >/dev/null 2>&1; then
-  semanage fcontext -a -t bin_t "${RUNNER_ROOT}(/.*)?" 2>/dev/null || \
+  semanage fcontext -a -t bin_t "${RUNNER_ROOT}(/.*)?" 2>/dev/null ||
     semanage fcontext -m -t bin_t "${RUNNER_ROOT}(/.*)?" 2>/dev/null || true
   restorecon -R "$RUNNER_ROOT" 2>/dev/null || true
 fi
@@ -336,7 +357,7 @@ if [[ "$role" == "homeserver" ]]; then
   # for as long as it is there, however briefly.
   sudoers_file=/etc/sudoers.d/compose-drift-ro
   sudoers_tmp="$(mktemp)"
-  cat > "$sudoers_tmp" <<EOF
+  cat >"$sudoers_tmp" <<EOF
 %${compose_drift_group} ALL=(root) NOPASSWD: /usr/bin/python3 /opt/github-ci-runner-helpers/compose-project-state.py *
 EOF
   if ! visudo -cf "$sudoers_tmp"; then
@@ -383,7 +404,7 @@ EOF
   # glob containing '/' or '..') is still the real boundary for that part.
   backup_sudoers_file=/etc/sudoers.d/backup-staleness-ro
   backup_sudoers_tmp="$(mktemp)"
-  cat > "$backup_sudoers_tmp" <<EOF
+  cat >"$backup_sudoers_tmp" <<EOF
 %${backup_staleness_group} ALL=(root) NOPASSWD: /usr/bin/python3 /opt/github-ci-runner-helpers/backup-freshness-check.py /mnt/usb-recovery/apiary-backups *
 EOF
   if ! visudo -cf "$backup_sudoers_tmp"; then
@@ -432,92 +453,94 @@ fi
 # registered.
 . /etc/os-release
 case "${ID:-}" in
-  ubuntu|debian) PKG_FAMILY=debian ;;
-  rocky|rhel|centos|almalinux|fedora) PKG_FAMILY=rhel ;;
+  ubuntu | debian) PKG_FAMILY=debian ;;
+  rocky | rhel | centos | almalinux | fedora) PKG_FAMILY=rhel ;;
   *) case "${ID_LIKE:-}" in
-       *debian*) PKG_FAMILY=debian ;;
-       *rhel*|*fedora*) PKG_FAMILY=rhel ;;
-       *) echo "unsupported distro '${ID:-unknown}' -- add a branch here" >&2; exit 1 ;;
-     esac ;;
+    *debian*) PKG_FAMILY=debian ;;
+    *rhel* | *fedora*) PKG_FAMILY=rhel ;;
+    *)
+      echo "unsupported distro '${ID:-unknown}' -- add a branch here" >&2; exit 1
+      ;;
+  esac ;;
 esac
 
 case "$PKG_FAMILY" in
-debian)
-  apt-get update -qq
-  apt-get install -y -qq \
-    redis-server nodejs npm shellcheck gcc g++ \
-    libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
-    libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
-    libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
-    libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
-  systemctl disable --now redis-server.service 2>/dev/null || true
-  ;;
-rhel)
-  # Two repos beyond the Rocky defaults, both required:
-  #   EPEL -- ShellCheck.
-  #   CRB  -- lttng-ust, which the runner's OWN bin/installdependencies.sh
-  #           (called further down) hard-requires. CRB ships disabled on
-  #           Rocky, so without this that script exits with
-  #           "Error: Unable to find a match: lttng-ust" ->
-  #           "Can't install dotnet core dependencies" and the install fails.
-  dnf install -y epel-release
-  dnf config-manager --set-enabled crb
-  # Same roles as the Debian list above, RHEL names. Two differ in substance
-  # rather than spelling:
-  #   npm   is a separate package here (nodejs-npm), not bundled with nodejs.
-  #   redis is not packaged for EL10 at all -- valkey replaced it. Valkey 8 is
-  #         a fork of Redis 7.2 and speaks the same protocol, which is all the
-  #         frontend-next browser fixture wants from it.
-  dnf install -y \
-    valkey nodejs nodejs-npm ShellCheck gcc gcc-c++ \
-    alsa-lib at-spi2-atk atk at-spi2-core \
-    cairo cups-libs dbus-libs libdrm mesa-libgbm glib2 \
-    nspr nss pango libX11 libxcb libXcomposite \
-    libXdamage libXext libXfixes libxkbcommon libXrandr
-  systemctl disable --now valkey.service 2>/dev/null || true
+  debian)
+    apt-get update -qq
+    apt-get install -y -qq \
+      redis-server nodejs npm shellcheck gcc g++ \
+      libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
+      libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
+      libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
+      libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
+    systemctl disable --now redis-server.service 2>/dev/null || true
+    ;;
+  rhel)
+    # Two repos beyond the Rocky defaults, both required:
+    #   EPEL -- ShellCheck.
+    #   CRB  -- lttng-ust, which the runner's OWN bin/installdependencies.sh
+    #           (called further down) hard-requires. CRB ships disabled on
+    #           Rocky, so without this that script exits with
+    #           "Error: Unable to find a match: lttng-ust" ->
+    #           "Can't install dotnet core dependencies" and the install fails.
+    dnf install -y epel-release
+    dnf config-manager --set-enabled crb
+    # Same roles as the Debian list above, RHEL names. Two differ in substance
+    # rather than spelling:
+    #   npm   is a separate package here (nodejs-npm), not bundled with nodejs.
+    #   redis is not packaged for EL10 at all -- valkey replaced it. Valkey 8 is
+    #         a fork of Redis 7.2 and speaks the same protocol, which is all the
+    #         frontend-next browser fixture wants from it.
+    dnf install -y \
+      valkey nodejs nodejs-npm ShellCheck gcc gcc-c++ \
+      alsa-lib at-spi2-atk atk at-spi2-core \
+      cairo cups-libs dbus-libs libdrm mesa-libgbm glib2 \
+      nspr nss pango libX11 libxcb libXcomposite \
+      libXdamage libXext libXfixes libxkbcommon libXrandr
+    systemctl disable --now valkey.service 2>/dev/null || true
 
-  # actions/setup-python ships no prebuilt interpreter for RHEL-family hosts.
-  # After the homeserver moved to Rocky 10 every job using it failed with:
-  #
-  #   The version '3.13' with architecture 'x64' was not found for rocky 10.2
-  #
-  # ...which took out 58 checks at once, because setup-python is a shared step
-  # rather than one job's dependency. It was invisible before the OS change:
-  # the runners were Ubuntu, which that action does publish builds for.
-  #
-  # The fix is the standard self-hosted one: give the action a tool-cache entry
-  # it can find locally, so no workflow has to know the runner is not Ubuntu.
-  # Seeded from the distro's own python3.13 rather than downloading a build,
-  # since EPEL already packages it.
-  dnf install -y python3.13 python3.13-devel python3.13-pip
-  seed_python_tool_cache
-  relocate_runner_data
-  # quality.yml checks `command -v redis-server` and fails the row loudly if
-  # it is absent (see its own "#2565's homeserver provision list" error).
-  # Valkey installs only valkey-server, so bridge the name rather than
-  # teaching every consumer a second one.
-  #
-  # /usr/bin, NOT /usr/local/bin. The runner user's PATH on this distro is
-  #   /opt/<runner>/.local/bin:/opt/<runner>/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin
-  # -- it carries /usr/local/sbin but NOT /usr/local/bin, so a shim placed
-  # there exists and is still invisible to every job. Measured after the first
-  # attempt did exactly that: the symlink was correct, pointed at the right
-  # binary, and quality.yml still failed with "redis-server missing on the
-  # runner host". No package owns /usr/bin/redis-server on EL10 (redis is not
-  # packaged for it at all), so there is nothing to collide with.
-  # The whole redis-* command set, not just redis-server. The frontend-next
-  # browser harness spawns `redis-cli` to seed state, and a server-only shim
-  # left it failing with `spawn redis-cli ENOENT` -- the same mistake twice in
-  # one fix. Valkey ships each of these under its own name.
-  # No `local` here: this block is top-level inside a case, not a function, and
-  # `local` outside a function is a hard bash error (SC2168) -- it would have
-  # aborted the rhel branch at runtime under set -e.
-  for rn in server cli benchmark check-aof check-rdb sentinel; do
-    [[ -x "/usr/bin/valkey-$rn" ]] || continue
-    ln -sf "/usr/bin/valkey-$rn" "/usr/bin/redis-$rn"
-  done
-  echo "linked redis-* -> valkey-* in /usr/bin (EL10 has no redis package)"
-  ;;
+    # actions/setup-python ships no prebuilt interpreter for RHEL-family hosts.
+    # After the homeserver moved to Rocky 10 every job using it failed with:
+    #
+    #   The version '3.13' with architecture 'x64' was not found for rocky 10.2
+    #
+    # ...which took out 58 checks at once, because setup-python is a shared step
+    # rather than one job's dependency. It was invisible before the OS change:
+    # the runners were Ubuntu, which that action does publish builds for.
+    #
+    # The fix is the standard self-hosted one: give the action a tool-cache entry
+    # it can find locally, so no workflow has to know the runner is not Ubuntu.
+    # Seeded from the distro's own python3.13 rather than downloading a build,
+    # since EPEL already packages it.
+    dnf install -y python3.13 python3.13-devel python3.13-pip
+    seed_python_tool_cache
+    relocate_runner_data
+    # quality.yml checks `command -v redis-server` and fails the row loudly if
+    # it is absent (see its own "#2565's homeserver provision list" error).
+    # Valkey installs only valkey-server, so bridge the name rather than
+    # teaching every consumer a second one.
+    #
+    # /usr/bin, NOT /usr/local/bin. The runner user's PATH on this distro is
+    #   /opt/<runner>/.local/bin:/opt/<runner>/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin
+    # -- it carries /usr/local/sbin but NOT /usr/local/bin, so a shim placed
+    # there exists and is still invisible to every job. Measured after the first
+    # attempt did exactly that: the symlink was correct, pointed at the right
+    # binary, and quality.yml still failed with "redis-server missing on the
+    # runner host". No package owns /usr/bin/redis-server on EL10 (redis is not
+    # packaged for it at all), so there is nothing to collide with.
+    # The whole redis-* command set, not just redis-server. The frontend-next
+    # browser harness spawns `redis-cli` to seed state, and a server-only shim
+    # left it failing with `spawn redis-cli ENOENT` -- the same mistake twice in
+    # one fix. Valkey ships each of these under its own name.
+    # No `local` here: this block is top-level inside a case, not a function, and
+    # `local` outside a function is a hard bash error (SC2168) -- it would have
+    # aborted the rhel branch at runtime under set -e.
+    for rn in server cli benchmark check-aof check-rdb sentinel; do
+      [[ -x "/usr/bin/valkey-$rn" ]] || continue
+      ln -sf "/usr/bin/valkey-$rn" "/usr/bin/redis-$rn"
+    done
+    echo "linked redis-* -> valkey-* in /usr/bin (EL10 has no redis package)"
+    ;;
 esac
 if ! id -nG "$RUNNER_USER" | tr ' ' '\n' | grep -qx docker; then
   usermod -aG docker "$RUNNER_USER"
@@ -585,7 +608,7 @@ install -m 0755 -o root -g root \
   /opt/github-ci-runner-helpers/fix-work-ownership.sh
 unit_dropin_dir="${service_file}.d"
 install -d -m 0755 -o root -g root "$unit_dropin_dir"
-cat > "$unit_dropin_dir/fix-work-ownership.conf" <<EOF
+cat >"$unit_dropin_dir/fix-work-ownership.conf" <<EOF
 [Service]
 ExecStartPre=+/opt/github-ci-runner-helpers/fix-work-ownership.sh $RUNNER_USER $RUNNER_HOME/_work
 EOF
@@ -601,7 +624,7 @@ EOF
 install -m 0755 -o root -g root \
   "$here/github-ci-runner/job-started-hook.sh" \
   /opt/github-ci-runner-helpers/job-started-hook.sh
-cat > "$unit_dropin_dir/job-started-hook.conf" <<EOF
+cat >"$unit_dropin_dir/job-started-hook.conf" <<EOF
 [Service]
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/github-ci-runner-helpers/job-started-hook.sh
 EOF
@@ -613,7 +636,7 @@ EOF
 install -m 0755 -o root -g root \
   "$here/github-ci-runner/runner-maintenance.sh" \
   /opt/github-ci-runner-helpers/runner-maintenance.sh
-cat > /etc/systemd/system/ci-runner-maintenance.service <<'UNIT'
+cat >/etc/systemd/system/ci-runner-maintenance.service <<'UNIT'
 [Unit]
 Description=Self-hosted runner hygiene (logs, update staging, docker builder cache)
 
@@ -623,7 +646,7 @@ ExecStart=/opt/github-ci-runner-helpers/runner-maintenance.sh
 Nice=10
 IOSchedulingClass=idle
 UNIT
-cat > /etc/systemd/system/ci-runner-maintenance.timer <<'UNIT'
+cat >/etc/systemd/system/ci-runner-maintenance.timer <<'UNIT'
 [Unit]
 Description=Weekly self-hosted runner hygiene
 
@@ -646,7 +669,7 @@ systemctl enable --now ci-runner-maintenance.timer
 # blob. UMask=0002 keeps new writes group-writable (the cache root is
 # already setgid to a shared group), so the drop only needs to happen once
 # per file rather than being repaired after the fact by a recurring chmod.
-cat > "$unit_dropin_dir/buildx-cache-umask.conf" <<EOF
+cat >"$unit_dropin_dir/buildx-cache-umask.conf" <<EOF
 [Service]
 UMask=0002
 EOF

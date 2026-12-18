@@ -15,10 +15,8 @@
 //!
 //! Deliberately simpler than the Go tier: no per-subject ETag/If-Match
 //! compare-and-swap (nothing else in this crate has that yet either) and
-//! GET never refreshes an already-projected subject's last_seen_at/role —
-//! only first contact writes, so a preference *read* never costs an ES
-//! write. Follow-up if that's needed: throttled last_seen refresh like
-//! userStore.Upsert's 5-minute window.
+//! Explicit preference loads refresh activity at most twice a day. Saves
+//! and resets also record the edit time. Display-only reads never write.
 
 use axum::{extract::State, http::StatusCode, Json};
 use serde::Deserialize;
@@ -45,9 +43,15 @@ struct UsersVersion {
     primary_term: i64,
 }
 
+async fn current_users(state: &AppState) -> anyhow::Result<Option<UsersVersion>> {
+    Ok(state.es.get_doc_meta(USERS_INDEX, USERS_ID).await?.map(|(doc, seq_no, primary_term)| {
+        UsersVersion { doc, seq_no: Some(seq_no), primary_term }
+    }))
+}
+
 async fn load_users_doc(state: &AppState) -> anyhow::Result<UsersVersion> {
-    if let Some((doc, seq_no, primary_term)) = state.es.get_doc_meta(USERS_INDEX, USERS_ID).await? {
-        return Ok(UsersVersion { doc, seq_no: Some(seq_no), primary_term });
+    if let Some(version) = current_users(state).await? {
+        return Ok(version);
     }
     // No id-addressed document yet: fall back to the newest document in the
     // index, as before. It is written back by id, so it is created on first
@@ -88,10 +92,27 @@ async fn save_users_doc(state: &AppState, version: UsersVersion) -> Result<Value
 /// overwriting the rest.
 async fn mutate_users<T>(
     state: &AppState,
+    change: impl FnMut(&mut Value) -> Result<(T, bool), (StatusCode, String)>,
+) -> Result<T, (StatusCode, String)> {
+    edit_users(state, None, change).await
+}
+
+/// With a missing-document answer, never bootstrap from a search or create
+/// a document. In particular, cleanup must not resurrect deleted records.
+async fn edit_users<T>(
+    state: &AppState,
+    missing: Option<fn() -> T>,
     mut change: impl FnMut(&mut Value) -> Result<(T, bool), (StatusCode, String)>,
 ) -> Result<T, (StatusCode, String)> {
     for _ in 0..5 {
-        let mut version = load_users_doc(state).await.map_err(bad_gateway)?;
+        let mut version = if let Some(empty) = missing {
+            let Some(current) = current_users(state).await.map_err(bad_gateway)? else {
+                return Ok(empty());
+            };
+            current
+        } else {
+            load_users_doc(state).await.map_err(bad_gateway)?
+        };
         let (answer, changed) = change(&mut version.doc)?;
         if !changed {
             return Ok(answer);
@@ -103,6 +124,68 @@ async fn mutate_users<T>(
         }
     }
     Err((StatusCode::CONFLICT, "the preference record changed while saving; retry".into()))
+}
+
+fn last_seen(user: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(user["last_seen_at"].as_str()?).ok().map(|t| t.to_utc())
+}
+
+/// Re-evaluate the same cutoff on each version. Return only the subjects
+/// from the successful attempt, so the caller can audit after the commit.
+pub(crate) async fn remove_inactive(
+    state: &AppState,
+    cutoff: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<(String, String)>, (StatusCode, String)> {
+    edit_users(state, Some(Vec::new), |doc| {
+        let mut removed = Vec::new();
+        if let Some(users) = doc.pointer_mut("/payload/users").and_then(Value::as_array_mut) {
+            users.retain(|user| {
+                if last_seen(user).is_some_and(|seen| seen < cutoff) {
+                    removed.push((
+                        user["subject"].as_str().unwrap_or_default().to_owned(),
+                        user["last_username"].as_str().unwrap_or_default().to_owned(),
+                    ));
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        let changed = !removed.is_empty();
+        Ok((removed, changed))
+    }).await
+}
+
+fn record_edit(user: &mut Value) {
+    let now = chrono::Utc::now().to_rfc3339();
+    user["last_seen_at"] = json!(now);
+    user["preferences_updated_at"] = json!(now);
+}
+
+/// How `subject` reads times (display.rs, apiary-dashboard#578): their
+/// preference record's `timezone`, `clock` and `timestamps`, with `browser_zone`
+/// standing in for the "browser" zone. A subject with no record yet, or a
+/// store that does not answer, reads with the record's defaults: a formatted
+/// time is never a reason to fail the read it belongs to. Read only: unlike
+/// `get`, this never creates a record.
+/// The caller's stored preferences, or `null` when they have none (or the
+/// store cannot be read: a read for display never fails over preferences).
+/// Never creates a record.
+pub(crate) async fn caller_preferences(state: &AppState, subject: Option<&str>) -> Value {
+    match subject.filter(|s| !s.trim().is_empty()) {
+        Some(subject) => match load_users_doc(state).await {
+            Ok(mut version) => find_user(&mut version.doc, subject).map(|user| user["preferences"].clone()).unwrap_or(Value::Null),
+            Err(error) => {
+                tracing::warn!(error = %error, "preferences unreadable for display; defaults used");
+                Value::Null
+            }
+        },
+        None => Value::Null,
+    }
+}
+
+pub(crate) async fn time_display(state: &AppState, subject: Option<&str>, browser_zone: Option<&str>) -> crate::display::TimeDisplay {
+    crate::display::TimeDisplay::from_preferences(&caller_preferences(state, subject).await, browser_zone)
 }
 
 fn bad_gateway(error: anyhow::Error) -> (StatusCode, String) {
@@ -218,7 +301,12 @@ pub async fn get(
                 "preferences": user["preferences"].clone(),
                 "revision": user["preferences_revision"].as_i64().unwrap_or(0),
             });
-            return Ok((answer, false));
+            let now = chrono::Utc::now();
+            let touch = last_seen(user).is_none_or(|seen| now - seen >= chrono::Duration::hours(12));
+            if touch {
+                user["last_seen_at"] = json!(now.to_rfc3339());
+            }
+            return Ok((answer, touch));
         }
         let projection = new_projection(&query.subject, &query.username, &query.role, &query.timezone);
         let answer = json!({"preferences": projection["preferences"].clone(), "revision": 0});
@@ -509,6 +597,7 @@ pub async fn put(
         };
         let fields = body.patch.clone().apply(&mut user["preferences"]);
         let revision = user["preferences_revision"].as_i64().unwrap_or(0) + 1;
+        record_edit(user);
         user["preferences_revision"] = json!(revision);
         Ok(((fields, user["preferences"].clone(), revision), true))
     })
@@ -568,6 +657,7 @@ pub async fn reset(
         };
         user["preferences"] = default_preferences(&body.timezone);
         let revision = user["preferences_revision"].as_i64().unwrap_or(0) + 1;
+        record_edit(user);
         user["preferences_revision"] = json!(revision);
         Ok(((user["preferences"].clone(), revision), true))
     })

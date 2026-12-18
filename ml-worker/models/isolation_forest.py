@@ -10,28 +10,33 @@ Feature engineering is designed for events from:
 
 See docs/ml-worker-plan.md §4 and §5 for full feature list.
 """
+
 import ipaddress
-import os
 import math
+import os
 import time
+from dataclasses import asdict, dataclass
+from datetime import datetime
+
 import joblib
 import numpy as np
-from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
-from typing import Optional
-
 from loguru import logger
-from sklearn.ensemble import IsolationForest
 from pyod.models.hbos import HBOS
+from sklearn.ensemble import IsolationForest
 
-from models.lifecycle import prune_old_versions, staged_rollback_version, write_version_metadata, _symlink
+from models.lifecycle import (
+    _symlink,
+    prune_old_versions,
+    staged_rollback_version,
+    write_version_metadata,
+)
 
 # ------------------------------------------------------------------
 # Constants
 # ------------------------------------------------------------------
-N_FEATURES    = 15
-CONTAMINATION = 0.01   # assume ~1% of events are anomalous
-N_ESTIMATORS  = 200
+N_FEATURES = 15
+CONTAMINATION = 0.01  # assume ~1% of events are anomalous
+N_ESTIMATORS = 200
 
 # Normalisation ceiling for cmd_count / cmd_count_norm (#277), shared with
 # models/lstm_autoencoder.py's featurise_temporal() so both models agree on
@@ -44,9 +49,11 @@ MAX_CMD_COUNT = 200
 # rate on a holdout slice stay within tolerance of the model it would
 # replace, measured on the SAME slice so the comparison isn't confounded by
 # traffic changing between two different measurements in time.
-HOLDOUT_FRACTION = 0.1   # newest slice of each retrain batch, never trained on
-HOLDOUT_MIN       = 50   # floor regardless of fraction, so small batches still get a real check
-ACCEPT_TOLERANCE  = 3.0  # candidate's holdout anomaly rate may be at most this many times the reference rate
+HOLDOUT_FRACTION = 0.1  # newest slice of each retrain batch, never trained on
+HOLDOUT_MIN = 50  # floor regardless of fraction, so small batches still get a real check
+ACCEPT_TOLERANCE = (
+    3.0  # candidate's holdout anomaly rate may be at most this many times the reference rate
+)
 
 # Worst-case retrain() cost bound (#62 task 33 -- "bounded HBOS", not just
 # "usually fast"). IsolationForest.fit() is O(n_samples * N_ESTIMATORS *
@@ -71,14 +78,14 @@ N_JOBS = int(os.getenv("ML_N_JOBS", "2"))
 
 # Known scanner ASNs / Tor exit prefix heuristic (extend as needed)
 KNOWN_SCANNER_PREFIXES = {
-    "45.33",   # Linode/Akamai scan ranges
+    "45.33",  # Linode/Akamai scan ranges
     "198.20",  # Shodan
     "66.240",  # Shodan
-    "71.6",    # Shodan
-    "80.82",   # Shodan
+    "71.6",  # Shodan
+    "80.82",  # Shodan
     "89.248",  # Shodan
     "93.120",  # Censys
-    "162.142", # Censys
+    "162.142",  # Censys
     "167.94",  # Censys
 }
 
@@ -97,7 +104,7 @@ def _str_entropy(s: str) -> float:
     return _shannon_entropy(s.encode("utf-8", errors="replace"))
 
 
-def _ts_to_hour(ts_str: Optional[str]) -> int:
+def _ts_to_hour(ts_str: str | None) -> int:
     if not ts_str:
         return 0
     try:
@@ -107,7 +114,7 @@ def _ts_to_hour(ts_str: Optional[str]) -> int:
         return 0
 
 
-def _ts_to_dow(ts_str: Optional[str]) -> int:
+def _ts_to_dow(ts_str: str | None) -> int:
     if not ts_str:
         return 0
     try:
@@ -117,11 +124,11 @@ def _ts_to_dow(ts_str: Optional[str]) -> int:
         return 0
 
 
-def _proto_enc(proto: Optional[str]) -> int:
+def _proto_enc(proto: str | None) -> int:
     return {"tcp": 0, "udp": 1, "icmp": 2}.get((proto or "").lower(), 3)
 
 
-def _is_known_scanner(ip: Optional[str]) -> int:
+def _is_known_scanner(ip: str | None) -> int:
     if not ip:
         return 0
     prefix = ".".join(ip.split(".")[:2])
@@ -141,6 +148,7 @@ def _is_known_scanner(ip: Optional[str]) -> int:
 # pipeline doesn't promote (see issue #132 for why some of that is a
 # pipeline gap rather than something readable from here at all).
 # ------------------------------------------------------------------
+
 
 def _parse_home_net(raw: str) -> list:
     nets = []
@@ -179,24 +187,25 @@ def _parse_home_net(raw: str) -> list:
 # The deployment-specific public address stays in ML_HOME_NET, which the
 # install already writes from PUBLIC_IP -- kept separate so a widened default
 # here can never quietly drop it.
-DEFAULT_LOCAL_NETS = ",".join([
-    "127.0.0.0/8",      # loopback
-    "::1/128",          # loopback, v6
-    "169.254.0.0/16",   # link-local
-    "10.8.0.0/24",      # WireGuard: VPS <-> homeserver
-    "10.0.0.0/8",       # RFC1918
-    "172.16.0.0/12",    # RFC1918, and the Docker bridge ranges
-    "192.168.0.0/16",   # RFC1918, home LAN
-])
+DEFAULT_LOCAL_NETS = ",".join(
+    [
+        "127.0.0.0/8",  # loopback
+        "::1/128",  # loopback, v6
+        "169.254.0.0/16",  # link-local
+        "10.8.0.0/24",  # WireGuard: VPS <-> homeserver
+        "10.0.0.0/8",  # RFC1918
+        "172.16.0.0/12",  # RFC1918, and the Docker bridge ranges
+        "192.168.0.0/16",  # RFC1918, home LAN
+    ]
+)
 
 # `or DEFAULT_LOCAL_NETS`, not a getenv default: compose passes
 # "${ML_LOCAL_NETS:-}", so the variable is *set to an empty string* when the
 # operator has not configured one, and os.getenv would then return "" rather
 # than the default -- silently disabling the whole exclusion. Treating empty
 # as unconfigured is what makes the safe value actually reach production.
-HOME_NET = (
-    _parse_home_net(os.getenv("ML_HOME_NET", ""))
-    + _parse_home_net(os.getenv("ML_LOCAL_NETS", "").strip() or DEFAULT_LOCAL_NETS)
+HOME_NET = _parse_home_net(os.getenv("ML_HOME_NET", "")) + _parse_home_net(
+    os.getenv("ML_LOCAL_NETS", "").strip() or DEFAULT_LOCAL_NETS
 )
 
 
@@ -305,7 +314,7 @@ def _get_port(src: dict) -> int:
     return 0
 
 
-def _get_transport_proto(src: dict) -> Optional[str]:
+def _get_transport_proto(src: dict) -> str | None:
     """Transport-layer protocol (tcp/udp/icmp) for _proto_enc -- distinct
     from application-layer identifiers like Cowrie's "ssh", multipot's
     "vnc"/"redis"/"mysql"/etc (its own `proto` field is the *application*
@@ -318,7 +327,9 @@ def _get_transport_proto(src: dict) -> Optional[str]:
     hp = src.get("honeypot") or {}
     conn = hp.get("connection")
     if isinstance(conn, dict) and conn.get("transport"):
-        return conn["transport"]  # Dionaea: connection.protocol is app-layer (e.g. "smbd"); .transport is tcp/udp
+        return conn[
+            "transport"
+        ]  # Dionaea: connection.protocol is app-layer (e.g. "smbd"); .transport is tcp/udp
     if hp.get("eventid", "").startswith("cowrie."):
         return "tcp"  # SSH/Telnet are structurally TCP-only; Cowrie's own log never states it
     if hp.get("sensor") == "http-honeypot":
@@ -393,21 +404,22 @@ class RetrainResult:
     to the caller (worker.py) so it can be written to ml-worker-metrics
     (#65, docs/ml-worker-plan.md §11.4); also embedded verbatim in the
     accepted version's metadata sidecar (lifecycle.write_version_metadata)."""
+
     accepted: bool
     reason: str
     train_samples: int
     holdout_samples: int
     anomaly_rate_new: float
-    anomaly_rate_previous: Optional[float]
+    anomaly_rate_previous: float | None
     # #3097 PR-1 step 4: forensic evidence for A4 (training slice covers the
     # day) -- per-index sample counts and the distinct @timestamp hours seen,
     # so "was this retrain trained on a skewed slice" is one `cat *.meta.json`
     # instead of re-deriving it from HBOS bin edges (§1.3 of the research doc).
-    train_index_counts: Optional[dict] = None
-    train_hours: Optional[list] = None
+    train_index_counts: dict | None = None
+    train_hours: list | None = None
 
 
-def _accept_decision(candidate_rate: float, previous_rate: Optional[float]) -> tuple:
+def _accept_decision(candidate_rate: float, previous_rate: float | None) -> tuple:
     """The acceptance policy itself (#65, docs/ml-worker-plan.md §11.1),
     isolated from fitting/scoring so it's testable with plain floats rather
     than needing a real stochastic model fit to land on a particular
@@ -435,7 +447,9 @@ _TAIL_HEADROOM = 1.0 - 0.95
 _TAIL_DECAY = 0.75 / _TAIL_HEADROOM
 
 
-def _percentile_normalize(raw: float, p50: float, p99: float, lower_is_more_anomalous: bool) -> float:
+def _percentile_normalize(
+    raw: float, p50: float, p99: float, lower_is_more_anomalous: bool
+) -> float:
     """Map a raw model score to [0, 1] using THIS model's own observed p50
     (typical/unremarkable) and p99 (near the top of what its own fit
     actually produced) as anchors, instead of a fixed linear formula that
@@ -474,7 +488,9 @@ def _percentile_normalize(raw: float, p50: float, p99: float, lower_is_more_anom
     return float(1.0 - _TAIL_HEADROOM * math.exp(-_TAIL_DECAY * (frac - 1.0)))
 
 
-def _percentile_normalize_batch(raw: np.ndarray, p50: float, p99: float, lower_is_more_anomalous: bool) -> np.ndarray:
+def _percentile_normalize_batch(
+    raw: np.ndarray, p50: float, p99: float, lower_is_more_anomalous: bool
+) -> np.ndarray:
     """Array form of _percentile_normalize() -- identical anchors and
     formula, vectorized over a whole batch of raw scores instead of one at
     a time. Used by score_batch()/hbos_score_batch() (#1227)."""
@@ -518,18 +534,23 @@ class IsoForestModel:
     """
 
     def __init__(self, model_dir: str = "/models") -> None:
-        self.model_dir  = model_dir
-        self.iso: Optional[IsolationForest] = None
-        self.hbos: Optional[HBOS] = None
+        self.model_dir = model_dir
+        self.iso: IsolationForest | None = None
+        self.hbos: HBOS | None = None
         self._load_latest()
 
     # ------------------------------------------------------------------
     # Public interface
     # ------------------------------------------------------------------
 
-    def extract_features(self, src: dict, cmd_count: int = 0,
-                          failed_logins_1h: int = 0, unique_ports_1h: int = 1,
-                          payload_bytes: bytes = b"") -> np.ndarray:
+    def extract_features(
+        self,
+        src: dict,
+        cmd_count: int = 0,
+        failed_logins_1h: int = 0,
+        unique_ports_1h: int = 1,
+        payload_bytes: bytes = b"",
+    ) -> np.ndarray:
         """Convert a real honeypot-v2-*/suricata-v2-* ES _source dict to a
         feature vector. See the module-level _get_* helpers and
         docs/ml-worker-plan.md §5.3 for exactly where each value is read
@@ -551,31 +572,34 @@ class IsoForestModel:
         ingest pipeline emits a consistent raw-payload byte field (#277
         remaining scope; see docs/ml-worker-plan.md §5.3).
         """
-        ts   = src.get("@timestamp") or src.get("timestamp")
-        ip   = _get_ip(src)
+        ts = src.get("@timestamp") or src.get("timestamp")
+        ip = _get_ip(src)
         port = _get_port(src)
 
-        username  = _get_username(src)
-        password  = _get_password(src)
-        duration  = _get_duration(src)
+        username = _get_username(src)
+        password = _get_password(src)
+        duration = _get_duration(src)
 
-        features = np.array([
-            _ts_to_hour(ts),                       # 0
-            _ts_to_dow(ts),                        # 1
-            min(port, 65535) / 65535.0,            # 2  normalised port
-            _proto_enc(_get_transport_proto(src)), # 3
-            min(duration, 3600) / 3600.0,          # 4  session duration
-            min(cmd_count, MAX_CMD_COUNT) / MAX_CMD_COUNT, # 5
-            _shannon_entropy(payload_bytes) / 8.0, # 6  payload entropy
-            min(len(payload_bytes), 65535) / 65535.0, # 7 payload len
-            min(len(username), 128) / 128.0,       # 8
-            _str_entropy(password) / 8.0,          # 9
-            min(failed_logins_1h, 500) / 500.0,    # 10 failed logins rolling
-            min(unique_ports_1h, 65535) / 65535.0, # 11 port scan width
-            _is_known_scanner(ip),                 # 12 bool
-            0.0,                                   # 13 reserved: is_tor_exit
-            0.0,                                   # 14 reserved: is_vpn
-        ], dtype=np.float32)
+        features = np.array(
+            [
+                _ts_to_hour(ts),  # 0
+                _ts_to_dow(ts),  # 1
+                min(port, 65535) / 65535.0,  # 2  normalised port
+                _proto_enc(_get_transport_proto(src)),  # 3
+                min(duration, 3600) / 3600.0,  # 4  session duration
+                min(cmd_count, MAX_CMD_COUNT) / MAX_CMD_COUNT,  # 5
+                _shannon_entropy(payload_bytes) / 8.0,  # 6  payload entropy
+                min(len(payload_bytes), 65535) / 65535.0,  # 7 payload len
+                min(len(username), 128) / 128.0,  # 8
+                _str_entropy(password) / 8.0,  # 9
+                min(failed_logins_1h, 500) / 500.0,  # 10 failed logins rolling
+                min(unique_ports_1h, 65535) / 65535.0,  # 11 port scan width
+                _is_known_scanner(ip),  # 12 bool
+                0.0,  # 13 reserved: is_tor_exit
+                0.0,  # 14 reserved: is_vpn
+            ],
+            dtype=np.float32,
+        )
 
         return features.reshape(1, -1)
 
@@ -590,7 +614,9 @@ class IsoForestModel:
         raw = self.iso.score_samples(features)[0]
         calib = getattr(self.iso, "hp_calib", None)
         if calib is not None:
-            return _percentile_normalize(raw, calib["p50"], calib["p99"], lower_is_more_anomalous=True)
+            return _percentile_normalize(
+                raw, calib["p50"], calib["p99"], lower_is_more_anomalous=True
+            )
         # Fallback for a model saved before #174 (no calibration attached
         # yet) -- the original fixed-range formula, kept only so an
         # in-flight model isn't left with no score() at all until its next
@@ -607,7 +633,9 @@ class IsoForestModel:
         if calib is not None:
             # pyod convention: higher decision_function = more anomalous
             # (opposite of sklearn's IsolationForest).
-            return _percentile_normalize(raw, calib["p50"], calib["p99"], lower_is_more_anomalous=False)
+            return _percentile_normalize(
+                raw, calib["p50"], calib["p99"], lower_is_more_anomalous=False
+            )
         # Fallback for a model saved before #174 -- see score()'s comment.
         return float(np.clip(raw / 10.0, 0.0, 1.0))
 
@@ -636,7 +664,9 @@ class IsoForestModel:
         raw = self.iso.score_samples(features)
         calib = getattr(self.iso, "hp_calib", None)
         if calib is not None:
-            return _percentile_normalize_batch(raw, calib["p50"], calib["p99"], lower_is_more_anomalous=True)
+            return _percentile_normalize_batch(
+                raw, calib["p50"], calib["p99"], lower_is_more_anomalous=True
+            )
         return np.clip((-raw) * 2, 0.0, 1.0)
 
     def hbos_score_batch(self, features: np.ndarray) -> "np.ndarray | None":
@@ -648,7 +678,9 @@ class IsoForestModel:
         raw = self.hbos.decision_function(features)
         calib = getattr(self.hbos, "hp_calib", None)
         if calib is not None:
-            return _percentile_normalize_batch(raw, calib["p50"], calib["p99"], lower_is_more_anomalous=False)
+            return _percentile_normalize_batch(
+                raw, calib["p50"], calib["p99"], lower_is_more_anomalous=False
+            )
         return np.clip(raw / 10.0, 0.0, 1.0)
 
     def explain(self, features: np.ndarray, scores: dict) -> str:
@@ -660,7 +692,9 @@ class IsoForestModel:
             n_ports = int(f[11] * 65535)
             parts.append(f"Port scan: {n_ports} unique ports in last hour")
         if f[6] > 0.6:
-            parts.append(f"High payload entropy ({f[6]*8:.1f} bits — possible encryption/packing)")
+            parts.append(
+                f"High payload entropy ({f[6] * 8:.1f} bits — possible encryption/packing)"
+            )
         if f[10] > 0.1:
             n_fail = int(f[10] * 500)
             parts.append(f"Brute-force: {n_fail} failed logins in last hour")
@@ -674,11 +708,13 @@ class IsoForestModel:
             parts.append("Unusual temporal sequence vs. learned baseline (LSTM-AE)")
 
         if not parts:
-            parts.append(f"Statistical outlier (composite score {scores.get('isolation_forest', 0):.2f})")
+            parts.append(
+                f"Statistical outlier (composite score {scores.get('isolation_forest', 0):.2f})"
+            )
 
         return ". ".join(parts) + "."
 
-    def retrain(self, sources: list, source_index_counts: Optional[dict] = None) -> RetrainResult:
+    def retrain(self, sources: list, source_index_counts: dict | None = None) -> RetrainResult:
         """Retrain candidate IsoForest/HBOS models and gate promotion on the
         acceptance bar (#65, docs/ml-worker-plan.md §11.1) -- fit on a train
         split, evaluate label-free on a holdout split never trained on, and
@@ -712,21 +748,28 @@ class IsoForestModel:
         if len(sources) > MAX_TRAIN_SAMPLES:
             sources = sources[:MAX_TRAIN_SAMPLES]
 
-        train_hours = sorted({_ts_to_hour(s.get("@timestamp") or s.get("timestamp")) for s in sources})
+        train_hours = sorted(
+            {_ts_to_hour(s.get("@timestamp") or s.get("timestamp")) for s in sources}
+        )
 
         n = len(sources)
         if n < 2:
             return RetrainResult(
-                accepted=False, reason="not enough data to retrain",
-                train_samples=n, holdout_samples=0,
-                anomaly_rate_new=0.0, anomaly_rate_previous=None,
-                train_index_counts=source_index_counts, train_hours=train_hours,
+                accepted=False,
+                reason="not enough data to retrain",
+                train_samples=n,
+                holdout_samples=0,
+                anomaly_rate_new=0.0,
+                anomaly_rate_previous=None,
+                train_index_counts=source_index_counts,
+                train_hours=train_hours,
             )
 
         # Local import: models.session_features imports _get_ip/_get_port
         # from this module, so importing it at module scope here would be
         # circular.
         from models.session_features import compute_batch_session_features
+
         batch_features = compute_batch_session_features(sources)
 
         # Holdout is the newest slice -- never trained on, evaluated after
@@ -734,15 +777,24 @@ class IsoForestModel:
         # ascending by @timestamp), so this is the most-recent-events split,
         # not a random one.
         holdout_n = min(max(HOLDOUT_MIN, int(n * HOLDOUT_FRACTION)), n - 1)
-        train_sources, train_features = sources[:n - holdout_n], batch_features[:n - holdout_n]
-        holdout_sources, holdout_features = sources[n - holdout_n:], batch_features[n - holdout_n:]
+        train_sources, train_features = sources[: n - holdout_n], batch_features[: n - holdout_n]
+        holdout_sources, holdout_features = (
+            sources[n - holdout_n :],
+            batch_features[n - holdout_n :],
+        )
 
-        X_train = np.vstack([
-            self.extract_features(s, **f) for s, f in zip(train_sources, train_features)
-        ]).reshape(len(train_sources), N_FEATURES)
-        X_holdout = np.vstack([
-            self.extract_features(s, **f) for s, f in zip(holdout_sources, holdout_features)
-        ]).reshape(len(holdout_sources), N_FEATURES)
+        X_train = np.vstack(
+            [
+                self.extract_features(s, **f)
+                for s, f in zip(train_sources, train_features, strict=False)
+            ]
+        ).reshape(len(train_sources), N_FEATURES)
+        X_holdout = np.vstack(
+            [
+                self.extract_features(s, **f)
+                for s, f in zip(holdout_sources, holdout_features, strict=False)
+            ]
+        ).reshape(len(holdout_sources), N_FEATURES)
 
         candidate_iso = IsolationForest(
             n_estimators=N_ESTIMATORS,
@@ -787,21 +839,30 @@ class IsoForestModel:
                 if iso_tail > iso_p50 or hbos_tail < hbos_p50:
                     return RetrainResult(
                         accepted=False,
-                        reason=(f"tail anchor on wrong side of p50 for this detector's sign "
-                                f"(iso tail={iso_tail:.4f} p50={iso_p50:.4f}, "
-                                f"hbos tail={hbos_tail:.4f} p50={hbos_p50:.4f})"),
-                        train_samples=len(train_sources), holdout_samples=len(holdout_sources),
-                        anomaly_rate_new=0.0, anomaly_rate_previous=None,
-                        train_index_counts=source_index_counts, train_hours=train_hours,
+                        reason=(
+                            f"tail anchor on wrong side of p50 for this detector's sign "
+                            f"(iso tail={iso_tail:.4f} p50={iso_p50:.4f}, "
+                            f"hbos tail={hbos_tail:.4f} p50={hbos_p50:.4f})"
+                        ),
+                        train_samples=len(train_sources),
+                        holdout_samples=len(holdout_sources),
+                        anomaly_rate_new=0.0,
+                        anomaly_rate_previous=None,
+                        train_index_counts=source_index_counts,
+                        train_hours=train_hours,
                     )
                 candidate_iso.hp_calib = {"p50": iso_p50, "p99": iso_tail}
                 candidate_hbos.hp_calib = {"p50": hbos_p50, "p99": hbos_tail}
         except Exception as exc:
             return RetrainResult(
-                accepted=False, reason=f"candidate failed to fit or score holdout: {exc}",
-                train_samples=len(train_sources), holdout_samples=len(holdout_sources),
-                anomaly_rate_new=0.0, anomaly_rate_previous=None,
-                train_index_counts=source_index_counts, train_hours=train_hours,
+                accepted=False,
+                reason=f"candidate failed to fit or score holdout: {exc}",
+                train_samples=len(train_sources),
+                holdout_samples=len(holdout_sources),
+                anomaly_rate_new=0.0,
+                anomaly_rate_previous=None,
+                train_index_counts=source_index_counts,
+                train_hours=train_hours,
             )
 
         previous_rate = None
@@ -810,10 +871,14 @@ class IsoForestModel:
 
         accept, reason = _accept_decision(candidate_rate, previous_rate)
         result = RetrainResult(
-            accepted=accept, reason=reason,
-            train_samples=len(train_sources), holdout_samples=len(holdout_sources),
-            anomaly_rate_new=candidate_rate, anomaly_rate_previous=previous_rate,
-            train_index_counts=source_index_counts, train_hours=train_hours,
+            accepted=accept,
+            reason=reason,
+            train_samples=len(train_sources),
+            holdout_samples=len(holdout_sources),
+            anomaly_rate_new=candidate_rate,
+            anomaly_rate_previous=previous_rate,
+            train_index_counts=source_index_counts,
+            train_hours=train_hours,
         )
 
         if accept:
@@ -840,16 +905,17 @@ class IsoForestModel:
                 logger.warning(
                     f"{prefix}: accepted retrain overrides a manually staged rollback "
                     f"(live pointer was v{staged}); restart will load this NEW model -- "
-                    f"re-run rollback.py {prefix} {staged} if the rollback was intended")
+                    f"re-run rollback.py {prefix} {staged} if the rollback was intended"
+                )
 
         ts = int(time.time())
-        iso_path  = os.path.join(self.model_dir, f"isoforest_{ts}.joblib")
+        iso_path = os.path.join(self.model_dir, f"isoforest_{ts}.joblib")
         hbos_path = os.path.join(self.model_dir, f"hbos_{ts}.joblib")
         os.makedirs(self.model_dir, exist_ok=True)
-        joblib.dump(self.iso,  iso_path)
+        joblib.dump(self.iso, iso_path)
         joblib.dump(self.hbos, hbos_path)
         # Update symlinks
-        _symlink(iso_path,  os.path.join(self.model_dir, "current_isoforest.joblib"))
+        _symlink(iso_path, os.path.join(self.model_dir, "current_isoforest.joblib"))
         _symlink(hbos_path, os.path.join(self.model_dir, "current_hbos.joblib"))
         # Version metadata + retention (#65, docs/ml-worker-plan.md §11.3):
         # the evidence for why this version was promoted, kept next to the
@@ -863,9 +929,23 @@ class IsoForestModel:
         prune_old_versions(self.model_dir, "hbos")
 
     def _load_latest(self) -> None:
-        iso_link  = os.path.join(self.model_dir, "current_isoforest.joblib")
+        iso_link = os.path.join(self.model_dir, "current_isoforest.joblib")
         hbos_link = os.path.join(self.model_dir, "current_hbos.joblib")
-        if os.path.exists(iso_link):
-            self.iso  = joblib.load(iso_link)
-        if os.path.exists(hbos_link):
-            self.hbos = joblib.load(hbos_link)
+        # A persisted model written by another scikit-learn release can fail to
+        # unpickle (a dependency bump changes the tree layout). Starting
+        # without it lets the worker retrain; crashing on start would loop
+        # forever on the same file.
+        for attr, link in (("iso", iso_link), ("hbos", hbos_link)):
+            if not os.path.exists(link):
+                continue
+            try:
+                setattr(self, attr, joblib.load(link))
+            except Exception as exc:  # noqa: BLE001 - any unpickle failure means "retrain"
+                logger.warning(
+                    "persisted {} model {} could not be loaded ({}: {}); starting untrained, it will be retrained",
+                    attr,
+                    link,
+                    type(exc).__name__,
+                    exc,
+                )
+                setattr(self, attr, None)

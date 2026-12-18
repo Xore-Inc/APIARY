@@ -16,7 +16,7 @@ example is #3708).
 
 ## What is and isn't in it
 
-**In**, roughly 23 MB uncompressed as of 2026-08-23:
+**In**, roughly 23 MB uncompressed as of 2026-08-23. By 2026-12-11 the archive was about 153 MB; see [Archive size](#archive-size):
 
 | | |
 |---|---|
@@ -24,7 +24,7 @@ example is #3708).
 | `homeserver/secrets/` | secret files kept beside a stack rather than in its `.env` |
 | `homeserver/wireguard/` | `wg0.conf` including the private key |
 | `homeserver/installer/` | the installer's answers file(s), which exist only on the root filesystem a reinstall wipes. Collected from every place it lives (`/etc/apiary/install-home.conf`, `/root/apiary-install/`, `/home/*/install/`, and the older `/root/`, `/home/*/`), named after the full source path with `_` for `/`, mtimes kept — restore the newest |
-| `homeserver/technitium/` | hand-maintained Technitium DNS config |
+| `homeserver/technitium/` | hand-maintained Technitium DNS config (not the `blocklists/` download cache or `cache.bin`, which Technitium rebuilds) |
 | `homeserver/keycloak/keycloak.sql.gz` | `pg_dump` of the identity DB — realm, clients, client secrets, users |
 | `homeserver/es-operator-state/` | the dashboard's operator-authored Elasticsearch documents, as mapping + NDJSON — see [Operator state](#operator-state) |
 | `homeserver/volumes/` | `dashboard-state`, `honeypot-arcane_arcane-data`, `honeypot-elk_evebox-config`, `honeypot-canarytokens_canarytokens-redis-data`, `honeypot-dashboard_es-importer-state` — the Arcane-prefixed names are the real volume names |
@@ -45,7 +45,7 @@ need any of them to come back up (sizes measured live 2026-08-23):
 | `arcane-trivy-cache` | 5.6 GB | rebuildable scanner cache |
 | `reporter-data` | 2.8 GB | generated reports |
 | `ghidra_ghidra_projects` | 158 MB | analysis output derived from payloads |
-| Technitium query logs, stats DBs | varies | recompiled blocklist hits, DNS query log |
+| Technitium query logs, stats DBs, `blocklists/`, `cache.bin` | ~115 MB | DNS query log, downloaded blocklist copies and the DNS answer cache, all re-created by Technitium |
 | sensor logs, PCAP, Filebeat registries | | |
 
 The runbooks ride along on purpose. Without them a rebuild that starts from one
@@ -154,32 +154,53 @@ sudo python3 -I es-operator-state-backup.py --dest /tmp/es-state
 
 ## Where it goes
 
-Three locations, all written by the workstation, which is the backup host:
+One location, written by the backup host (`hermes`): the homeserver's USB
+disk. Xore decided on 2026-12-07 (#4456) that this is the only target; the old
+workstation USB (`/run/media/xore/<uuid>/apiary-backups`, from the retired
+`xps13`) and the backup host's own `~/apiary-backups` copy are gone from the
+script, the installer and these docs.
 
-| # | Location | Filesystem | Notes |
-|---|---|---|---|
-| 1 | `/run/media/xore/<uuid>/apiary-backups` | ext4 (Crucial X8 USB) | udisks auto-mount — only present while plugged in |
-| 2 | `~/apiary-backups` | XFS (internal) | always available |
-| 3 | `homeserver:/mnt/usb-recovery/apiary-backups` | ext4 (Samsung PSSD T7, label `APIARY-BACKUP`) | mounted from fstab by UUID with `nofail` |
+| Location | Filesystem | Notes |
+|---|---|---|
+| `homeserver:/mnt/usb-recovery/apiary-backups` | ext4 (Samsung PSSD T7, label `APIARY-BACKUP`) | mounted from fstab by UUID with `nofail` |
 
-Location 3 was a Ventoy stick formatted exfat until 2026-08-23, mounted
+The disk was a Ventoy stick formatted exfat until 2026-08-23, mounted
 read-only and absent from `/etc/fstab` — so every write to it failed and it
 would not have survived a reboot. It is now a single ext4 partition with a
 proper `nofail` fstab entry, which also means it preserves ownership and the
 archive's `0600`; exfat could express neither.
 
-A destination that is unavailable is a warning, not a failure — one missing
-copy must not stop the other two. All three missing does fail the run.
+With a single destination there is no other copy to fall back on, so a disk
+that is unmounted, unwritable or unreachable fails the run (exit 1). The
+`mountpoint -q` check on the homeserver stays: with `nofail` a missing drive is
+a missing mount, and without the check the archive would land on the
+homeserver's root filesystem and look like success.
 
-Retention is 30 archives per destination, pruned oldest-first after each
-successful write.
+Retention (#4517) is the newest 30 archives **plus the first archive of each of
+the last 12 calendar months** (`RETENTION`, `RETENTION_MONTHS`; about 150 MB
+each). Pruning runs after each successful write and never touches a monthly
+keeper: the rule is `scripts/lib/backup-retention.sh`
+(`backup_retention_prune_list`, tested in
+`tests/docs/test_4517_backup_retention.py`), installed beside the script by
+`install-backup-essentials.sh`. See what a run would delete, without deleting:
+
+```
+scripts/backup-essentials.sh --prune-dry-run          # the real rule
+RETENTION=5 scripts/backup-essentials.sh --prune-dry-run   # make the monthly keepers visible
+```
+
+The runbooks that ride in the archive (`repo/`) are taken from `origin/main` of
+the checkout named by `REPO_DIR` (fetched at the start of the run), via
+`git archive`, not from that checkout's working tree, whose HEAD may be a
+detached agent base. Without a usable `origin/main` the working tree is the
+fallback and the run logs a WARNING.
 
 ## Encryption
 
 Every archive is GPG symmetric AES256. It contains WireGuard private keys, TLS
-private keys, OIDC client secrets and the full Keycloak user database, and two
-of the three copies live on removable drives — plaintext there would mean
-anyone who walks off with a stick owns the fleet.
+private keys, OIDC client secrets and the full Keycloak user database, and the
+only copy lives on a removable drive — plaintext there would mean
+anyone who walks off with the disk owns the fleet.
 
 Symmetric with a passphrase, not a keypair, so that recovery depends on one
 string a human can keep in a password manager and nothing else. No key file
@@ -194,12 +215,11 @@ stores it at `/etc/apiary-backup.pass` (0600, owned by the run user) and prints
 it once. **Save it somewhere other than the machine being backed up** — a
 passphrase that only exists on the dead host is not a passphrase.
 
-`BACKUP_ENCRYPT=0` writes plaintext archives. Only reasonable if all three
-destinations are trusted, which today they are not.
+`BACKUP_ENCRYPT=0` writes plaintext archives. Only reasonable if the
+destination is trusted, which today it is not.
 
 If the passphrase file is missing but archives from a previous passphrase
-already exist on **any of the three destinations** (local disk, local USB, or
-the homeserver's USB), the installer refuses to mint a new one — that would
+already exist on **the homeserver's USB disk**, the installer refuses to mint a new one — that would
 leave those archives permanently unreadable. An unreachable homeserver counts
 as "unknown, refuse" rather than "none found", since failing closed is the
 point of the guard. Confirm the old passphrase is saved in the password
@@ -211,7 +231,7 @@ re-run with `CONFIRM_NEW_PASSPHRASE=1` to accept minting a fresh one.
 ### Required items and exit status
 
 A run exits **0 only if every required item was collected and the archive
-reached all three destinations** (#3709). Otherwise it exits 1 and prints an
+reached the homeserver USB disk** (#3709). Otherwise it exits 1 and prints an
 `ERROR:` line for each problem, so the systemd unit goes red and the journal
 says why. The archive is still written to whatever is reachable — a partial
 backup beats none — and `MANIFEST.txt` inside it records `status INCOMPLETE`
@@ -234,18 +254,17 @@ installer copies it to `/usr/local/libexec/apiary-task-container.sh`; the
 collector prepends it to its homeserver script). Neither running, both
 running, a failed `pg_dump` or a dump without its completion footer leaves no
 `keycloak.sql.gz`. The on-host `analysis/backup-honeypot.sh` uses the same
-helper and exits 1 in those cases, after writing the rest of its backup. A destination that is unplugged, not mounted, not writable or
+helper and exits 1 in those cases, after writing the rest of its backup. A disk that is not mounted, not writable or
 fails its checksum counts as a failed destination in the exit status; the
-`mountpoint -q` guard stays, and `/run`, `/run/media`, `/media` and `/mnt`
-themselves never count as a USB mount (the first is a tmpfs on every systemd
-host), so an unattended run never writes into the wrong filesystem.
+`mountpoint -q` guard stays, so an unattended run never writes into the
+homeserver's root filesystem.
 
 ```bash
-scripts/backup-essentials.sh              # collect and fan out
+scripts/backup-essentials.sh              # collect and write to the homeserver USB
 scripts/backup-essentials.sh --dry-run    # collect, print the tree and size, discard
-scripts/backup-essentials.sh --list       # what each destination currently holds
+scripts/backup-essentials.sh --list       # what the homeserver USB currently holds
 scripts/backup-essentials.sh --check      # exit non-zero if the newest archive
-                                           # anywhere is missing or stale (>48h,
+                                           # on the USB is missing or stale (>48h,
                                            # override with MAX_AGE_HOURS), or the
                                            # installed copy is older than the checkout
 ```
@@ -254,7 +273,7 @@ Nothing runs `--check` on a schedule today; wire it into whatever host health
 sweep exists, or a separate timer, if the timer silently disappearing (as it
 did after the #1609 rebuild — see #3016) needs to be caught automatically.
 
-Requirements on the workstation: SSH aliases `homeserver` and `vps` working
+Requirements on the backup host: SSH aliases `homeserver` and `vps` working
 (see `~/.ssh/config`), passwordless `sudo` on the homeserver — the stack `.env`
 files are root-owned and unreadable without it — and `gpg`.
 
@@ -267,7 +286,7 @@ sudo scripts/install-backup-essentials.sh
 ```
 
 Installs `apiary-backup-essentials.timer` — daily, ±30 min jitter,
-`Persistent=true` so a run missed while the workstation was powered off fires
+`Persistent=true` so a run missed while the backup host was powered off fires
 at the next boot instead of being skipped.
 
 The installer copies the script to `/usr/local/libexec/apiary-backup-essentials.sh`
@@ -303,11 +322,11 @@ avc: denied { execute } ... scontext=system_u:system_r:init_t:s0
                             tcontext=unconfined_u:object_r:user_home_t:s0
 ```
 
-Running in place from `~/Github/APIARY` fails with `203/EXEC`. Anything under
+Running in place from a checkout under `/home` fails with `203/EXEC`. Anything under
 `/usr/local/libexec` gets `bin_t` and works.
 
-It runs as the workstation user (`User=xore`), not root — the SSH identity, the
-`~/.ssh/config` aliases and the udisks USB mount all belong to that user. A
+It runs as the backup host user (`User=xore`), not root — the SSH identity and the
+`~/.ssh/config` aliases belong to that user. A
 system unit with `User=` does not need lingering enabled, which a `--user`
 timer would (`Linger=no` on this box).
 
@@ -347,7 +366,16 @@ back at the path you intend to pass to `scripts/install-homeserver.sh --config`.
 The installer will not run without it, and it is not reconstructible from the
 repository — `install-homeserver.conf.example` carries only placeholders.
 
-1. **Stack `.env` files.** Copy each `homeserver/env/<stack>.env` back to
+1. **Stack `.env` files.** `install-homeserver.sh` does this itself (#4495):
+   `step_restore_env_files` takes the newest `apiary-essentials-*.tar.gz.gpg` in
+   `RESTORE_ARCHIVE_DIR` (default `/mnt/usb-recovery/apiary-backups`, the backup
+   USB disk attached to the rebuilt host, which survives the reinstall), checks
+   its `.sha256`, decrypts it with the passphrase in `BACKUP_PASSPHRASE_FILE`
+   (default `/etc/apiary-backup.pass`, mode 0600, also in the password manager)
+   and writes each `.env` with mode 0600. Mount the disk before the run. Nothing
+   is fetched from another host; the old `BACKUP_HOST*` scp path is only a
+   fallback when no local archive exists. By hand: copy each
+   `homeserver/env/<stack>.env` back to
    `/var/dockge/stacks/<stack>/.env`. Restore ownership and mode
    (`root:deploy-runner`, `0600`). `ghidra.env` goes to
    `apiary/analysis/ghidra/.env`, with
@@ -440,6 +468,23 @@ repository — `install-homeserver.conf.example` carries only placeholders.
    until 2028 and cannot be regenerated from this repo, which is why
    `deploy.yml` refuses to overwrite `traefik/` on a normal deploy.
 
+   `install-vps.sh` does the `.env` and the certificate pair itself (#4517): its
+   `restore-env` step runs `scripts/vps-restore-from-usb.sh`, which copies the newest
+   archive from the homeserver's USB disk over WireGuard (`BACKUP_HOST` = the
+   homeserver's tunnel address), checks its `.sha256`, decrypts it **on the VPS** with
+   `/etc/apiary-backup.pass` (place it there, mode 0600, before the run) and
+   installs `vps.env`, `origin.pem` and `origin-key.pem`. No folder is staged on any
+   other host. Rehearse it without reinstalling anything:
+
+   ```
+   scripts/vps-restore-from-usb.sh --host <homeserver tunnel address> --user <user> \
+       --key <key file> --dry-run
+   ```
+
+   It fetches, decrypts and checks the files in a private temp dir (certificate parses,
+   the key matches it, `vps.env` has no `CHANGE_ME`), prints a summary without any
+   secret value, and wipes the dir.
+
 Then bring the stacks up. For a deliberate reset follow
 [`STACK-REBUILD.md`](STACK-REBUILD.md)'s start order — `honeypot-elk`
 healthy before `honeypot-init`, everything else after. For a lost `/var`
@@ -479,10 +524,10 @@ Validate one with `analysis/verify-backup.sh <directory>`.
 
 `/var/benchmarks` on the homeserver (sweep scripts, rosters, run-state
 JSON, status markers — the same class of "irreplaceable, double-digit MB"
-data #2985 lost once) is **not** in this backup's fan-out. It is out of
+data #2985 lost once) is **not** in this backup. It is out of
 scope on purpose: everything in it either belongs in git (drivers, rosters —
 enforced separately) or is small run-state that changes every few minutes
-while a sweep is live, which does not suit a daily three-destination archive
+while a sweep is live, which does not suit a daily archive
 cycle.
 
 **Mirror of record**: `~/apiary-bench-snapshots/homeserver-workarea/` on
@@ -507,6 +552,28 @@ rsync -a ~/apiary-bench-snapshots/homeserver-workarea/ <dest>
 Dry-run restore verified 2026-09-08 against a scratch directory: 5,489 files,
 154 MB, transferred clean; a full non-dry-run copy into the same scratch
 directory came back byte-identical to the source (`diff -rq`).
+
+## Archive size
+
+An archive was about 107 MB on 2026-11-18 and 153 MB on 2026-12-11, not the
+single-digit megabytes the first version of this page promised (#4495). Where
+the 153 MB went (2026-12-11, compressed sizes inside the outer archive):
+
+| | | |
+|---|---|---|
+| `homeserver/volumes/honeypot-arcane_arcane-data.tar.gz` | 108 MB | Arcane's SQLite database (435 MB raw). The project and gitops-sync definitions are a small part of it; 129 MB is `vulnerability_reports`, 38 MB `activity_messages`, 33 MB `vulnerability_scan_items`, 27 MB `vulnerability_scans`, 20 MB `events` |
+| `homeserver/technitium/` | ~119 MB raw | 107 MB `blocklists/` downloads and 8 MB `cache.bin`; no longer collected (this change) |
+| `homeserver/es-operator-state/` | 33 MB raw | `dashboard-alert-state-v1` alone is 33 MB (the section above says a few megabytes; it grew with the alert history) |
+| canarytokens redis data | 8 MB | the token definitions |
+| everything else (env, keycloak, repo, vps) | ~15 MB | |
+
+Dropping the Technitium downloads is safe: `blocklist.config` names the lists
+and Technitium fetches them again. The Arcane database is left whole on purpose:
+the scan reports and activity log in it are rebuildable, but they sit in the same
+SQLite file as the definitions, and pruning inside a database file that is
+backed up while Arcane writes to it is a restore risk that a 100 MB archive
+does not justify. If the archive size matters, the lever is Arcane's own
+retention for scan reports.
 
 ## History
 

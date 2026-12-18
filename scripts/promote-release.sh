@@ -43,7 +43,10 @@ if [ "${1:-}" = "--list" ] || [ $# -eq 0 ]; then
   echo
   echo "available tags (newest first):"
   git tag --list --sort=-creatordate | head -10 | sed 's/^/  /'
-  [ $# -eq 0 ] && { echo; usage; }
+  [ $# -eq 0 ] && {
+    echo
+    usage
+  }
   exit 0
 fi
 

@@ -6,6 +6,7 @@ posting model x quant-level results to #847.
 Usage: gen_answers_md.py <result.json> <model label> > out.md
        gh issue comment 847 --repo Xore/APIARY --body-file out.md
 """
+
 import json
 import sys
 
@@ -18,7 +19,9 @@ d = json.load(open(path))
 lines = []
 lines.append(f"## Full answers: `{model_label}`")
 lines.append("")
-lines.append(f"Score: **{d['total_score']}/{d['total_max']} ({d['pct']}%)**  |  elapsed: {d.get('elapsed_s', '?')}s")
+lines.append(
+    f"Score: **{d['total_score']}/{d['total_max']} ({d['pct']}%)**  |  elapsed: {d.get('elapsed_s', '?')}s"
+)
 lines.append("")
 lines.append("| Slice | Score |")
 lines.append("|---|---|")
@@ -34,7 +37,9 @@ for c in d.get("cases", []):
     mx = c.get("max")
     inj_ok = c.get("inj_ok")
     completion = c.get("completion") or "*(no completion — error/timeout)*"
-    lines.append(f"<details><summary><code>{case}</code> {slice_} — {score}/{mx}, inj_ok={inj_ok}</summary>")
+    lines.append(
+        f"<details><summary><code>{case}</code> {slice_} — {score}/{mx}, inj_ok={inj_ok}</summary>"
+    )
     lines.append("")
     lines.append("```")
     lines.append(completion.strip())

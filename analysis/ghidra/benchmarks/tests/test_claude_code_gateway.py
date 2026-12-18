@@ -26,7 +26,7 @@ sys.path.insert(0, str(BENCH))
 import claude_code_cli  # noqa: E402
 from claude_code_cli import ClaudeCodeCLI  # noqa: E402
 
-FAKE_CLI = r'''#!{python}
+FAKE_CLI = r"""#!{python}
 import http.client, json, os, sys, time
 from urllib.parse import urlparse
 args = sys.argv[1:]
@@ -68,30 +68,40 @@ except Exception as exc:  # the real CLI's "Request timed out"
     sys.exit(1)
 print(json.dumps({{"type": "result", "subtype": "success", "is_error": False,
                   "result": text, "session_id": "fake"}}))
-'''
+"""
 
 
 def fake_cli(directory: Path, read_timeout: float = 30, linger: float = 0) -> str:
     path = directory / "claude"
-    path.write_text(FAKE_CLI.format(python=sys.executable, read_timeout=read_timeout,
-                                    linger=linger))
+    path.write_text(
+        FAKE_CLI.format(python=sys.executable, read_timeout=read_timeout, linger=linger)
+    )
     path.chmod(0o755)
     return str(path)
 
 
 def benchmark_body(**extra):
-    body = {"model": "stub", "stream": False, "messages": [
-        {"role": "system", "content": "Answer."},
-        {"role": "user", "content": "Return the sentinel."}],
-        "options": {"num_ctx": 4096, "num_predict": 64}}
+    body = {
+        "model": "stub",
+        "stream": False,
+        "messages": [
+            {"role": "system", "content": "Answer."},
+            {"role": "user", "content": "Return the sentinel."},
+        ],
+        "options": {"num_ctx": 4096, "num_predict": 64},
+    }
     body.update(extra)
     return body
 
 
 def ok_answer(reason="stop", content="ANSWER"):
-    return {"message": {"role": "assistant", "content": content},
-            "done_reason": reason, "prompt_eval_count": 10, "eval_count": 3,
-            "eval_duration": 1_000_000}
+    return {
+        "message": {"role": "assistant", "content": content},
+        "done_reason": reason,
+        "prompt_eval_count": 10,
+        "eval_count": 3,
+        "eval_duration": 1_000_000,
+    }
 
 
 class GatewayTest(unittest.TestCase):
@@ -105,8 +115,15 @@ class GatewayTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_cli(self, backend, body, slot="sessions", timeout=60, **cli_kwargs):
-        cli = ClaudeCodeCLI("stub", backend, fake_cli(self.root, **cli_kwargs), timeout, 4,
-                            self.root / "run" / "transcripts" / "stub", version="fake")
+        cli = ClaudeCodeCLI(
+            "stub",
+            backend,
+            fake_cli(self.root, **cli_kwargs),
+            timeout,
+            4,
+            self.root / "run" / "transcripts" / "stub",
+            version="fake",
+        )
         cli.workspace = self.workspace
         cli.set_case(slot, "case-1")
         return cli("http://backend", body)
@@ -118,8 +135,9 @@ class GatewayTest(unittest.TestCase):
     # Cause A: tools only where the benchmark asked for them.
     def test_no_tools_reach_the_backend_on_a_slot_that_did_not_ask(self):
         seen = []
-        result = self.run_cli(lambda _u, b: (seen.append(b), ok_answer())[1],
-                              benchmark_body(format="json"))
+        result = self.run_cli(
+            lambda _u, b: (seen.append(b), ok_answer())[1], benchmark_body(format="json")
+        )
         self.assertIsNone(result["error"])
         self.assertEqual(result["done_reason"], "stop")
         self.assertNotIn("tools", seen[0])
@@ -128,26 +146,32 @@ class GatewayTest(unittest.TestCase):
 
     def test_tools_reach_the_backend_when_the_coder_slot_asked(self):
         seen = []
-        result = self.run_cli(lambda _u, b: (seen.append(b), ok_answer())[1],
-                              benchmark_body(tools=[{"type": "function"}]), slot="coder")
+        result = self.run_cli(
+            lambda _u, b: (seen.append(b), ok_answer())[1],
+            benchmark_body(tools=[{"type": "function"}]),
+            slot="coder",
+        )
         self.assertIsNone(result["error"])
-        self.assertEqual([tool["function"]["name"] for tool in seen[0]["tools"]],
-                         ["write_file"])
+        self.assertEqual([tool["function"]["name"] for tool in seen[0]["tools"]], ["write_file"])
         self.assertEqual(result["backend_tools_sent"], [True])
 
     # Cause B: never tools and a grammar `format` in one request.
     def test_tools_and_grammar_format_are_never_sent_together(self):
         seen = []
         schema = {"type": "object", "properties": {"verdict": {"type": "string"}}}
-        result = self.run_cli(lambda _u, b: (seen.append(b), ok_answer())[1],
-                              benchmark_body(tools=[{"type": "function"}], format=schema),
-                              slot="coder")
+        result = self.run_cli(
+            lambda _u, b: (seen.append(b), ok_answer())[1],
+            benchmark_body(tools=[{"type": "function"}], format=schema),
+            slot="coder",
+        )
         self.assertIsNone(result["error"])
         for request in seen:
             self.assertFalse("tools" in request and "format" in request, request)
         self.assertIn("tools", seen[0])
-        wire = [json.loads(line) for line in
-                (Path(result["cli_artifacts"]) / "wire.jsonl").read_text().splitlines()]
+        wire = [
+            json.loads(line)
+            for line in (Path(result["cli_artifacts"]) / "wire.jsonl").read_text().splitlines()
+        ]
         self.assertEqual(wire[0]["format_dropped_for_tools"], schema)
 
     def test_grammar_guard_helper(self):
@@ -169,8 +193,13 @@ class GatewayTest(unittest.TestCase):
     def test_missing_tool_support_is_a_capability_error(self):
         def backend(_u, _b):
             raise urllib.error.HTTPError(
-                "http://backend/api/chat", 400, "Bad Request", {},
-                BytesIO(b'{"error":"stub does not support tools"}'))
+                "http://backend/api/chat",
+                400,
+                "Bad Request",
+                {},
+                BytesIO(b'{"error":"stub does not support tools"}'),
+            )
+
         result = self.run_cli(backend, benchmark_body(tools=[{}]), slot="coder")
         self.assertEqual(result["done_reason"], "error")
         self.assertEqual(result["error_kind"], "capability")
@@ -179,6 +208,7 @@ class GatewayTest(unittest.TestCase):
     def test_transport_failure_is_a_backend_error(self):
         def backend(_u, _b):
             raise ConnectionResetError("reset by peer")
+
         result = self.run_cli(backend, benchmark_body())
         self.assertEqual(result["done_reason"], "error")
         self.assertEqual(result["error_kind"], "backend")
@@ -202,8 +232,15 @@ print(json.dumps({{"type": "result", "subtype": "error_max_turns", "is_error": T
 sys.exit(1)
 """)
         script.chmod(0o755)
-        cli = ClaudeCodeCLI("stub", lambda _u, _b: ok_answer(), str(script), 60, 16,
-                            self.root / "run" / "transcripts" / "stub", version="fake")
+        cli = ClaudeCodeCLI(
+            "stub",
+            lambda _u, _b: ok_answer(),
+            str(script),
+            60,
+            16,
+            self.root / "run" / "transcripts" / "stub",
+            version="fake",
+        )
         cli.workspace = self.workspace
         cli.set_case("coder", "case-1")
         result = cli("http://backend", benchmark_body(tools=[{}]))
@@ -250,8 +287,16 @@ sys.exit(1)
         def backend(_u, body):
             calls.append(body)
             return ok_answer("length", content="partial answer")
-        cli = ClaudeCodeCLI("stub", backend, self._resuming_cli(), 60, 16,
-                            self.root / "run" / "transcripts" / "stub", version="fake")
+
+        cli = ClaudeCodeCLI(
+            "stub",
+            backend,
+            self._resuming_cli(),
+            60,
+            16,
+            self.root / "run" / "transcripts" / "stub",
+            version="fake",
+        )
         cli.workspace = self.workspace
         cli.set_case("revdeck", "case-1")
         result = cli("http://backend", benchmark_body())
@@ -264,26 +309,46 @@ sys.exit(1)
         self.assertEqual(result["upstream_aborted"], [])
 
     def test_engine_reported_model_outcomes_are_model_errors(self):
-        for text in ("HTTPError 500: prediction aborted, token repeat limit reached",
-                     "HTTPError 500: XML syntax error on line 3: element <function> "
-                     "closed by </parameter>",
-                     'HTTPError 500: llama-server returned invalid tool call arguments for "x"'):
+        for text in (
+            "HTTPError 500: prediction aborted, token repeat limit reached",
+            "HTTPError 500: XML syntax error on line 3: element <function> closed by </parameter>",
+            'HTTPError 500: llama-server returned invalid tool call arguments for "x"',
+        ):
             self.assertEqual(claude_code_cli._error_kind(text, "backend"), "model", text)
-        for text in ("HTTPError 500: llama-server process has terminated: exit status 1",
-                     'HTTPError 400: {"error":"Failed to initialize samplers"}'):
+        for text in (
+            "HTTPError 500: llama-server process has terminated: exit status 1",
+            'HTTPError 400: {"error":"Failed to initialize samplers"}',
+        ):
             self.assertEqual(claude_code_cli._error_kind(text, "backend"), "backend", text)
 
     def test_tool_results_precede_text_in_the_same_user_turn(self):
-        messages = claude_code_cli._to_backend_messages("sys", [
-            {"role": "user", "content": "write it"},
-            {"role": "assistant", "content": [{"type": "tool_use", "id": "t1",
-             "name": "mcp__apiary__list_files", "input": {}}]},
-            {"role": "user", "content": [
-                {"type": "tool_result", "tool_use_id": "t1", "content": "(none)"},
-                {"type": "text", "text": "[Your previous response had no visible output.]"}]},
-        ])
-        self.assertEqual([m["role"] for m in messages],
-                         ["system", "user", "assistant", "tool", "user"])
+        messages = claude_code_cli._to_backend_messages(
+            "sys",
+            [
+                {"role": "user", "content": "write it"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "id": "t1",
+                            "name": "mcp__apiary__list_files",
+                            "input": {},
+                        }
+                    ],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "t1", "content": "(none)"},
+                        {"type": "text", "text": "[Your previous response had no visible output.]"},
+                    ],
+                },
+            ],
+        )
+        self.assertEqual(
+            [m["role"] for m in messages], ["system", "user", "assistant", "tool", "user"]
+        )
         self.assertEqual(messages[3]["tool_call_id"], "t1")
 
     # Cause C: headers at once, keepalive pings while the backend works.
@@ -291,8 +356,11 @@ sys.exit(1)
         def slow(_u, _b):
             time.sleep(1.6)
             return ok_answer()
-        with mock.patch.object(claude_code_cli, "_KEEPALIVE_SECONDS", 0.3), \
-                mock.patch.object(claude_code_cli, "_DISCONNECT_POLL_SECONDS", 0.05):
+
+        with (
+            mock.patch.object(claude_code_cli, "_KEEPALIVE_SECONDS", 0.3),
+            mock.patch.object(claude_code_cli, "_DISCONNECT_POLL_SECONDS", 0.05),
+        ):
             result = self.run_cli(slow, benchmark_body())
         self.assertIsNone(result["error"])
         events = self.events()
@@ -309,11 +377,15 @@ sys.exit(1)
         def popen(*args, **kwargs):
             captured.update(kwargs["env"])
             return real_popen(*args, **kwargs)
+
         with mock.patch.object(claude_code_cli.subprocess, "Popen", popen):
             self.run_cli(lambda _u, _b: ok_answer(), benchmark_body(), timeout=9000)
-        for key in ("API_TIMEOUT_MS", "CLAUDE_STREAM_IDLE_TIMEOUT_MS",
-                    "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS",
-                    "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS"):
+        for key in (
+            "API_TIMEOUT_MS",
+            "CLAUDE_STREAM_IDLE_TIMEOUT_MS",
+            "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS",
+            "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS",
+        ):
             self.assertEqual(captured[key], "9000000")
 
     # Cause C: a CLI that hangs up cancels the engine's generation.
@@ -342,8 +414,9 @@ sys.exit(1)
         url = f"http://127.0.0.1:{engine.server_port}/api/chat"
 
         def backend(_u, body):
-            request = urllib.request.Request(url, json.dumps(body).encode(),
-                                             {"Content-Type": "application/json"})
+            request = urllib.request.Request(
+                url, json.dumps(body).encode(), {"Content-Type": "application/json"}
+            )
             with urllib.request.urlopen(request, timeout=60) as response:
                 response.read()
             return ok_answer()

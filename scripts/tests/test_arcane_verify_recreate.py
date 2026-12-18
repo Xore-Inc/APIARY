@@ -15,7 +15,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "arcane-verify-recreate.sh"
 
 
-def run_case(*, status: str, sync_at: str, containers: list[tuple[str, str]]) -> subprocess.CompletedProcess:
+def run_case(
+    *, status: str, sync_at: str, containers: list[tuple[str, str]]
+) -> subprocess.CompletedProcess:
     container_args = " ".join(f'"{name}:{created}"' for name, created in containers)
     bash_script = f"""
 set -uo pipefail
@@ -70,7 +72,9 @@ class VerifyRecreateTest(unittest.TestCase):
         self.assertIn("EXIT:0", result.stdout)
 
     def test_never_synced_project_is_informational_not_a_failure(self) -> None:
-        result = run_case(status="null", sync_at="null", containers=[("hp-foo", "2026-09-02T08:00:00Z")])
+        result = run_case(
+            status="null", sync_at="null", containers=[("hp-foo", "2026-09-02T08:00:00Z")]
+        )
         self.assertIn("INFO", result.stdout)
         self.assertIn("never synced", result.stdout)
         self.assertIn("EXIT:0", result.stdout)

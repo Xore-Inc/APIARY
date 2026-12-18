@@ -1,14 +1,13 @@
 [Unit]
-Description=APIARY essentials backup (secrets, keys, identity DB, config) to all three locations
+Description=APIARY essentials backup (secrets, keys, identity DB, config) to the homeserver USB disk
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=oneshot
-# Runs as the workstation's own user, not root: the SSH aliases, the
-# ~/.ssh/id_ed25519_honeypot identity and the udisks USB mount are all that
-# user's, and a system unit with User= does not need lingering enabled the way
-# a --user unit would.
+# Runs as the backup host's own user, not root: the SSH aliases and the
+# ~/.ssh/id_ed25519_honeypot identity are that user's, and a system unit with
+# User= does not need lingering enabled the way a --user unit would.
 User=xore
 Group=xore
 EnvironmentFile=-/etc/default/apiary-backup-essentials

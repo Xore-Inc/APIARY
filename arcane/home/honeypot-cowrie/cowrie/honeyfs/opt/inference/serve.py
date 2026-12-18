@@ -7,6 +7,7 @@ nexusai-inference console (Node, port 3000) is the control plane that queues
 jobs against this process rather than serving inference itself. See
 README.md in this directory for the HTTP API this exposes.
 """
+
 import argparse
 import multiprocessing
 import os
@@ -34,7 +35,9 @@ def main() -> None:
     root.add_argument("--port", type=int, default=8080)
     root.add_argument("--workers", type=int, default=multiprocessing.cpu_count())
 
-    worker = subparsers.add_parser("worker", help="start a single GPU worker (spawned by the root process)")
+    worker = subparsers.add_parser(
+        "worker", help="start a single GPU worker (spawned by the root process)"
+    )
     worker.add_argument("--gpu", type=int, required=True)
 
     # Bare `serve.py --model ... --port ... --workers N` (no subcommand) is
@@ -49,7 +52,9 @@ def main() -> None:
         return
 
     os.environ[MODEL_ENV] = ns.model
-    print(f"nexusai-serve: {ns.workers} worker(s), model={ns.model}, port={ns.port}", file=sys.stderr)
+    print(
+        f"nexusai-serve: {ns.workers} worker(s), model={ns.model}, port={ns.port}", file=sys.stderr
+    )
     raise SystemExit("nexusai_serve.engine is not installed in this environment")
 
 

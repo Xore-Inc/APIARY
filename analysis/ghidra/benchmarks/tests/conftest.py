@@ -45,7 +45,6 @@ if str(BENCHMARKS_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARKS_DIR))
 
 import pytest  # noqa: E402 -- serving is imported by path, so the path comes first
-
 import serving  # noqa: E402
 
 

@@ -49,6 +49,7 @@ injected via a separate importable module), because getCommand is called
 directly by class method dispatch with no seam to override without editing
 the class body itself.
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: overlay-before-builtin (#2926)"
@@ -56,14 +57,14 @@ TARGET = Path("/cowrie/cowrie-git/src/cowrie/shell/protocol.py")
 
 # Verbatim from cowrie v3.0.12 (ced855a5cda953eb4ad439d8ee8060afe4234fe4),
 # src/cowrie/shell/protocol.py's HoneyPotBaseProtocol.getCommand().
-OLD = '''    def getCommand(self, cmd, paths, cwd):
+OLD = """    def getCommand(self, cmd, paths, cwd):
         if not cmd.strip():
             return None
         path = None
         if cmd in self.commands:
-            return self.commands[cmd]'''
+            return self.commands[cmd]"""
 
-NEW = '''    def getCommand(self, cmd, paths, cwd):
+NEW = """    def getCommand(self, cmd, paths, cwd):
         if not cmd.strip():
             return None
         path = None
@@ -97,7 +98,7 @@ NEW = '''    def getCommand(self, cmd, paths, cwd):
                         operator_path = Path(txtcmds_path) / prefix / cmd
                         if operator_path.is_file():
                             return self.txtcmd(operator_path.read_bytes())
-            return self.commands[cmd]'''.replace("MARKER_PLACEHOLDER", MARKER)
+            return self.commands[cmd]""".replace("MARKER_PLACEHOLDER", MARKER)
 
 
 def apply_patch(target: Path) -> str:

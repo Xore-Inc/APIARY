@@ -1,4 +1,5 @@
 """#3621: detect missing Compose DNS and rejoin only affected containers."""
+
 import os
 import subprocess
 import tempfile
@@ -34,22 +35,32 @@ if grep -Fxq "$name" "$TEST_DIR/missing"; then exit 10; fi
             for name in ("docker", "nsenter"):
                 (root / name).chmod(0o755)
             env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", TEST_DIR=tmp)
-            check = subprocess.run(["bash", str(SCRIPT), "check"], env=env, capture_output=True, text=True)
+            check = subprocess.run(
+                ["bash", str(SCRIPT), "check"], env=env, capture_output=True, text=True
+            )
             self.assertEqual(check.returncode, 1, check.stderr)
             self.assertIn("hp-elasticsearch is missing", check.stderr)
             self.assertIn("hp-filebeat is missing", check.stderr)
             self.assertFalse((root / "restarted").exists())
-            rejoin = subprocess.run(["bash", str(SCRIPT), "rejoin"], env=env, capture_output=True, text=True)
+            rejoin = subprocess.run(
+                ["bash", str(SCRIPT), "rejoin"], env=env, capture_output=True, text=True
+            )
             self.assertEqual(rejoin.returncode, 0, rejoin.stderr)
-            self.assertEqual((root / "restarted").read_text().splitlines(), ["hp-elasticsearch", "hp-filebeat"])
+            self.assertEqual(
+                (root / "restarted").read_text().splitlines(), ["hp-elasticsearch", "hp-filebeat"]
+            )
             self.assertEqual((root / "missing").read_text(), "")
 
             # #3596 leg D: a stopped hp-elasticsearch is the legacy rollback of
             # the elasticsearch stack and is never restarted by a rejoin.
             (root / "restarted").unlink()
             (root / "missing").write_text("hp-elasticsearch\n")
-            stopped = subprocess.run(["bash", str(SCRIPT), "rejoin"], env=dict(env, ES_RUNNING="false"),
-                                     capture_output=True, text=True)
+            stopped = subprocess.run(
+                ["bash", str(SCRIPT), "rejoin"],
+                env=dict(env, ES_RUNNING="false"),
+                capture_output=True,
+                text=True,
+            )
             # (A stopped container is no network member, so the generic loop
             # below does not see it either; the stub lists it regardless.)
             self.assertNotIn("rejoining hp-elasticsearch before consumers", stopped.stderr)

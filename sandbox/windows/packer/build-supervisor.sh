@@ -21,7 +21,7 @@ SHOTDIR="/var/dockge/sandbox/build-screenshots"
 SUPLOG="/var/dockge/sandbox/build-supervisor.log"
 mkdir -p "$SHOTDIR"
 
-log() { echo "$(date -u +%FT%TZ) $*" >> "$SUPLOG"; }
+log() { echo "$(date -u +%FT%TZ) $*" >>"$SUPLOG"; }
 
 screenshot_for_attempt() {
   local tag="$1"
@@ -60,7 +60,7 @@ watch_attempts() {
 BATCH=1
 MAX_ATTEMPTS=2
 INCREMENT=2
-MAX_ATTEMPTS_CEILING=10  # see fast-fail guard below
+MAX_ATTEMPTS_CEILING=10 # see fast-fail guard below
 ATTACH_PID="${1:-}"
 ATTACH_LOG="${2:-}"
 
@@ -98,7 +98,7 @@ while true; do
   watch_attempts "$LOGFILE" "$BATCH" "$retry_pid"
   wait "$retry_pid"
   rc=$?
-  batch_elapsed=$(( $(date +%s) - batch_start ))
+  batch_elapsed=$(($(date +%s) - batch_start))
 
   if [[ $rc -eq 0 ]]; then
     log "batch ${BATCH} SUCCEEDED. Build complete. Supervisor exiting."
@@ -117,13 +117,13 @@ while true; do
   # bug this script had), not a real build -- escalating max_attempts in
   # that case just spins faster, as seen live (228 attempts/batch, ~5h,
   # zero actual builds). Stop and demand a human look rather than escalate.
-  avg_s=$(( batch_elapsed / MAX_ATTEMPTS ))
-  if (( avg_s < 60 )); then
+  avg_s=$((batch_elapsed / MAX_ATTEMPTS))
+  if ((avg_s < 60)); then
     log "batch ${BATCH}: all ${MAX_ATTEMPTS} attempts failed in ${batch_elapsed}s total (~${avg_s}s/attempt) -- too fast to be a real build failure. Stopping instead of escalating; check ${LOGFILE} for the real error."
     exit 1
   fi
 
-  if (( MAX_ATTEMPTS >= MAX_ATTEMPTS_CEILING )); then
+  if ((MAX_ATTEMPTS >= MAX_ATTEMPTS_CEILING)); then
     log "batch ${BATCH}: all ${MAX_ATTEMPTS} attempts failed and max_attempts is already at the ceiling (${MAX_ATTEMPTS_CEILING}). Stopping instead of escalating further -- this needs a human look, not more retries."
     exit 1
   fi

@@ -30,7 +30,9 @@ if [[ -n "$qemu_line" ]]; then
   mem="$(awk '{print $3}' <<<"$qemu_line")"
   etimes="$(awk '{print $4}' <<<"$qemu_line")"
 else
-  cpu="NOPROC"; mem="NOPROC"; etimes="NOPROC"
+  cpu="NOPROC"
+  mem="NOPROC"
+  etimes="NOPROC"
 fi
 
-echo "${ts} qcow2_bytes=${size} qcow2_path=${OUT} qemu_cpu%=${cpu} qemu_mem%=${mem} qemu_uptime_s=${etimes}" >> "$LOG"
+echo "${ts} qcow2_bytes=${size} qcow2_path=${OUT} qemu_cpu%=${cpu} qemu_mem%=${mem} qemu_uptime_s=${etimes}" >>"$LOG"

@@ -30,21 +30,35 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 minter=
 for candidate in "$here/mint-service-assertion.sh" "$here/../scripts/service-identity/mint-service-assertion.sh"; do
-  [[ -r "$candidate" ]] && { minter=$candidate; break; }
+  [[ -r "$candidate" ]] && {
+    minter=$candidate; break
+  }
 done
 url=
 env_file="$here/.env"
 refresh=
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --minter) minter=${2:?--minter needs a path}; shift 2 ;;
-    --url) url=${2:?--url needs a URL}; shift 2 ;;
-    --env-file) env_file=${2:?--env-file needs a path}; shift 2 ;;
-    --refresh) refresh=1; shift ;;
-    *) echo "unknown option $1" >&2; exit 2 ;;
+    --minter)
+      minter=${2:?--minter needs a path}; shift 2
+      ;;
+    --url)
+      url=${2:?--url needs a URL}; shift 2
+      ;;
+    --env-file)
+      env_file=${2:?--env-file needs a path}; shift 2
+      ;;
+    --refresh)
+      refresh=1; shift
+      ;;
+    *)
+      echo "unknown option $1" >&2; exit 2
+      ;;
   esac
 done
-[[ $(id -u) -eq 0 ]] || { echo "run as root" >&2; exit 2; }
+[[ $(id -u) -eq 0 ]] || {
+  echo "run as root" >&2; exit 2
+}
 
 install -d -m 0755 /usr/local/libexec/apiary
 install -m 0755 -o root -g root "$here/portbridge-manual-blackhole-refresh.sh" /usr/local/libexec/apiary/portbridge-manual-blackhole-refresh.sh
@@ -71,22 +85,28 @@ if [[ -z "$url" ]]; then
   fi
   url="http://$host:$port/export/portbridge-manual-blackhole.txt"
 fi
-[[ "$url" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/export/portbridge-manual-blackhole\.txt$ ]] || { echo "unexpected URL" >&2; exit 2; }
+[[ "$url" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/export/portbridge-manual-blackhole\.txt$ ]] || {
+  echo "unexpected URL" >&2; exit 2
+}
 # The directory portbridge reads the list from: its own /blackhole mount.
 data=$(docker inspect hp-portbridge --format '{{range .Mounts}}{{if eq .Destination "/blackhole"}}{{.Source}}{{end}}{{end}}')
-[[ -n "$data" && -d "$data" && "$data" == /* ]] || { echo "hp-portbridge has no /blackhole mount on this host" >&2; exit 2; }
-[[ "$data" =~ ^[A-Za-z0-9/_.-]+$ ]] || { echo "unexpected volume path" >&2; exit 2; }
+[[ -n "$data" && -d "$data" && "$data" == /* ]] || {
+  echo "hp-portbridge has no /blackhole mount on this host" >&2; exit 2
+}
+[[ "$data" =~ ^[A-Za-z0-9/_.-]+$ ]] || {
+  echo "unexpected volume path" >&2; exit 2
+}
 
 install -d -m 0755 /etc/apiary
 umask 022
 tmp=$(mktemp /etc/apiary/manual-blackhole-pull.env.XXXXXX)
-printf 'MANUAL_BLACKHOLE_URL=%s\nBLACKHOLE_MANUAL_LIST=%s/manual.txt\n' "$url" "$data" > "$tmp"
+printf 'MANUAL_BLACKHOLE_URL=%s\nBLACKHOLE_MANUAL_LIST=%s/manual.txt\n' "$url" "$data" >"$tmp"
 chmod 0644 "$tmp"
 mv -f "$tmp" /etc/apiary/manual-blackhole-pull.env
 install -m 0644 "$here/apiary-manual-blackhole-pull.service" /etc/systemd/system/apiary-manual-blackhole-pull.service
 install -m 0644 "$here/apiary-manual-blackhole-pull.timer" /etc/systemd/system/apiary-manual-blackhole-pull.timer
 install -d -m 0755 /etc/systemd/system/apiary-manual-blackhole-pull.service.d
-printf '[Service]\nReadWritePaths=%s\n' "$data" > /etc/systemd/system/apiary-manual-blackhole-pull.service.d/volume.conf
+printf '[Service]\nReadWritePaths=%s\n' "$data" >/etc/systemd/system/apiary-manual-blackhole-pull.service.d/volume.conf
 chmod 0644 /etc/systemd/system/apiary-manual-blackhole-pull.service.d/volume.conf
 systemctl daemon-reload
 systemctl enable --now apiary-manual-blackhole-pull.timer

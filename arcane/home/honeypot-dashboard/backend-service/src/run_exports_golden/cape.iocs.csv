@@ -1,0 +1,13 @@
+type,value,context
+sha256,ab6c0e2b8f4ad1e1c3b4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081920,sample
+sha256,cd6c0e2b8f4ad1e1c3b4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081921,dropped
+sha1,ab6c0e2b8f4ad1e1c3b4d5e6f708192a3b4c5d6e,sample
+md5,ab6c0e2b8f4ad1e1c3b4d5e6f708192a,sample
+ipv4,198.51.100.23,contacted
+ipv4,203.0.113.99,contacted
+domain,beacon.example.net,resolved
+domain,www.msftconnecttest.com,resolved
+url,http://beacon.example.net/gate.php,requested
+mutex,Global\ExampleMutex,created
+registry-key,HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run\Updater,written
+file-path,C:\Users\analyst\AppData\Local\Temp\loader.dll,dropped

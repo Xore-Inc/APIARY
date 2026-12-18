@@ -70,7 +70,9 @@ echo "=== harden-defender-offline: $(date -u +%FT%TZ) -- image: $image ==="
 # way a live registry editor would. Resolve \Select\Current to the real
 # ControlSetNNN ourselves and write that concrete path instead.
 current="$(virt-win-reg "$image" 'HKEY_LOCAL_MACHINE\SYSTEM\Select' 2>/dev/null | sed -n 's/^"Current"=dword:0*\([0-9a-fA-F]*\)$/\1/p')"
-[[ $current =~ ^[0-9a-fA-F]+$ ]] || { echo "harden-defender-offline: could not read SYSTEM\\Select\\Current from $image" >&2; exit 1; }
+[[ $current =~ ^[0-9a-fA-F]+$ ]] || {
+  echo "harden-defender-offline: could not read SYSTEM\\Select\\Current from $image" >&2; exit 1
+}
 control_set="ControlSet$(printf '%03d' "$((16#$current))")"
 echo "--- SYSTEM\\Select\\Current resolves to $control_set ---"
 
@@ -81,7 +83,7 @@ echo "--- SYSTEM\\Select\\Current resolves to $control_set ---"
 regfile="$(mktemp --suffix=.reg)"
 trap 'rm -f "$regfile"' EXIT
 
-cat > "$regfile" <<REGEOF
+cat >"$regfile" <<REGEOF
 Windows Registry Editor Version 5.00
 
 [HKEY_LOCAL_MACHINE\SYSTEM\\$control_set\Services\WinDefend]

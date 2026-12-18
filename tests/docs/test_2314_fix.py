@@ -64,6 +64,7 @@ Three defects in the original version of this file, fixed here:
    that outlived the freeze. The layout-root assertion that went with them
    moved to test_2619_fix.py, retargeted at the 3.12 root.
 """
+
 import pathlib
 import re
 import shlex
@@ -100,8 +101,6 @@ SAME_VERSION_REFRESHES = {
         "new": "sha256:c3e521df8b2b498a7a682e7e18676771cb80c6b75b8699af886b2d554ce40151",
         "files": [
             "analysis/ghidra/statictools/Dockerfile",
-            "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/Dockerfile",
-            "arcane/home/honeypot-dashboard/analysis/es-results-importer/Dockerfile",
             "arcane/home/honeypot-dashboard/services-adapter/Dockerfile",
             "auth-events-worker/Dockerfile",
             "llm-worker/Dockerfile",
@@ -151,8 +150,10 @@ SAME_VERSION_REFRESHES = {
     # `superseded` is the refreshed 9.1.1 digest this bump replaced.
     "valkey/valkey:9.1.2-alpine3.24": {
         "old": "sha256:ee91f7a174ac4d6a6b0685b3a60e321f0a9dbbb691f9b0e285be2ba1d1be8328",
-        "superseded": "sha256:de31910896150d5e754a07d57d227cfdde4e258ddd0d1aa4607f2d2f95843715",
-        "superseded": "sha256:ccfa19b0d743e48927e1c8c14e39e0acb97b5cea347fef0bfe340247fea920cd",
+        "superseded": [
+            "sha256:de31910896150d5e754a07d57d227cfdde4e258ddd0d1aa4607f2d2f95843715",
+            "sha256:ccfa19b0d743e48927e1c8c14e39e0acb97b5cea347fef0bfe340247fea920cd",
+        ],
         "new": "sha256:48332870af354a799964c0012ae1194a0bf2bf894eb508f945810596dc2d8d11",
         "files": [
             "arcane/home/honeypot-dashboard/compose.yml",
@@ -192,6 +193,7 @@ CONPOT_DOCKERFILE = f"{CONPOT_DIR}/Dockerfile"
 
 # --- helpers --------------------------------------------------------------
 
+
 def _tracked_files():
     """Repo-tracked paths, relative to REPO_ROOT.
 
@@ -203,7 +205,9 @@ def _tracked_files():
     try:
         out = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "ls-files", "-z"],
-            capture_output=True, check=True, text=True,
+            capture_output=True,
+            check=True,
+            text=True,
         ).stdout
     except (OSError, subprocess.CalledProcessError) as exc:  # pragma: no cover
         pytest.skip(f"git ls-files unavailable: {exc}")
@@ -261,6 +265,7 @@ def _copy_sources(instructions):
 
 
 # --- golang:1.26-alpine bump ---------------------------------------------
+
 
 @pytest.mark.parametrize("name,relpath", sorted(GOLANG_DOCKERFILES.items()))
 def test_golang_dockerfile_exists(name, relpath):
@@ -327,6 +332,7 @@ def test_golang_pins_are_consistent_across_the_whole_repo():
 
 # --- same-version digest refreshes ---------------------------------------
 
+
 @pytest.mark.parametrize("image,spec", sorted(SAME_VERSION_REFRESHES.items()))
 def test_same_version_refresh_applied(image, spec):
     for relpath in spec["files"]:
@@ -338,9 +344,12 @@ def test_same_version_refresh_applied(image, spec):
         )
         # An entry that has since been superseded by a real version bump also
         # names the digest that bump replaced; it must not come back either.
-        if "superseded" in spec:
-            assert spec["superseded"] not in text, (
-                f"{relpath} pins {image} at {spec['superseded']}, the digest a later "
+        # A list when more than one bump has replaced it (the duplicate dict key
+        # this used to be silently kept only the last digest).
+        superseded = spec.get("superseded", [])
+        for digest in [superseded] if isinstance(superseded, str) else superseded:
+            assert digest not in text, (
+                f"{relpath} pins {image} at {digest}, the digest a later "
                 f"version bump replaced -- #2314"
             )
         # #3720: later bumps move both tags and digests on, so the exact
@@ -348,9 +357,9 @@ def test_same_version_refresh_applied(image, spec):
         # holds is that a file naming the tag pins it by digest, and that none
         # of the stale digests above is present.
         if f"{image}:" in text or f"{image}@" in text:
-            assert re.search(re.escape(image) + r"@sha256:[0-9a-f]{64}", text) or image not in text, (
-                f"{relpath} names {image} without a digest pin -- #2314"
-            )
+            assert (
+                re.search(re.escape(image) + r"@sha256:[0-9a-f]{64}", text) or image not in text
+            ), f"{relpath} names {image} without a digest pin -- #2314"
 
 
 def test_no_stale_digest_pins_remain_anywhere():
@@ -368,8 +377,7 @@ def test_no_stale_digest_pins_remain_anywhere():
         if relpath == SELF_RELPATH:
             continue
         name = pathlib.PurePosixPath(relpath).name
-        if not (name.startswith("Dockerfile")
-                or name.endswith((".yml", ".yaml", ".sh"))):
+        if not (name.startswith("Dockerfile") or name.endswith((".yml", ".yaml", ".sh"))):
             continue
         path = REPO_ROOT / relpath
         if not path.is_file():
@@ -395,6 +403,7 @@ def test_no_stale_digest_pins_remain_anywhere():
 # old pin from instructions, and requires the 3.12 root in all six
 # scripts. What stays below is version-agnostic.
 
+
 def test_conpot_copied_files_exist_in_the_build_context():
     """Every COPY source must exist. The 24.04.1 failure was a build-time
     missing path; a COPY naming a file that isn't there is the same class
@@ -405,8 +414,7 @@ def test_conpot_copied_files_exist_in_the_build_context():
     assert sources, f"{CONPOT_DOCKERFILE} has no COPY instructions to check"
     missing = [s for s in sources if not (REPO_ROOT / CONPOT_DIR / s).is_file()]
     assert not missing, (
-        f"{CONPOT_DOCKERFILE} COPYs files absent from the build context "
-        f"({CONPOT_DIR}/): {missing}"
+        f"{CONPOT_DOCKERFILE} COPYs files absent from the build context ({CONPOT_DIR}/): {missing}"
     )
 
 
@@ -425,9 +433,10 @@ def test_conpot_run_executes_every_copied_patch_script():
     instructions = _instruction_lines(_conpot_dockerfile_text())
     patches = [(s, d) for s, d in _copy_pairs(instructions) if s.endswith("_patch.py")]
     assert patches, f"{CONPOT_DOCKERFILE} COPYs no *_patch.py scripts"
-    run_text = " ".join(l for l in instructions if re.match(r"^RUN\s", l, re.IGNORECASE))
+    run_text = " ".join(ln for ln in instructions if re.match(r"^RUN\s", ln, re.IGNORECASE))
     never_run = [
-        src for src, dest in patches
+        src
+        for src, dest in patches
         if not re.search(rf"python[0-9.]*\s+{re.escape(dest)}(?:\s|$)", run_text)
     ]
     assert not never_run, (

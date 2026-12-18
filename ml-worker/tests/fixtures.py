@@ -60,6 +60,8 @@ against the ingest pipeline, not ml-worker itself):
 # ---------------------------------------------------------------------------
 # 1. Cowrie (SSH/Telnet) -- honeypot-v2-*, event.sensor = "cowrie"
 # ---------------------------------------------------------------------------
+from datetime import UTC
+
 COWRIE_LOGIN_FAILED = {
     "_index": ".ds-honeypot-v2-2026.07.31-2026.07.31-000001",
     "_id": "fixture-cowrie-1",
@@ -295,6 +297,7 @@ MALFORMED_MISSING_TIMESTAMP = {
     },
 }
 
+
 # ---------------------------------------------------------------------------
 # 6. A same-IP, time-ordered sequence of real-shaped Cowrie events (#63
 #    evaluation fixtures) -- needed to exercise LSTMAEModel's sliding-window
@@ -304,9 +307,9 @@ MALFORMED_MISSING_TIMESTAMP = {
 #    establishes as real.
 # ---------------------------------------------------------------------------
 def _cowrie_command_at(offset_s: float, input_text: str) -> dict:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    base = datetime(2026, 7, 31, 19, 40, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 7, 31, 19, 40, 0, tzinfo=UTC)
     ts = (base + timedelta(seconds=offset_s)).isoformat().replace("+00:00", "Z")
     return {
         "_index": ".ds-honeypot-v2-2026.07.31-2026.07.31-000001",
@@ -338,9 +341,7 @@ def _cowrie_command_at(offset_s: float, input_text: str) -> dict:
 # 16 events (> SEQ_LEN=15), 2s apart, same src_ip -- fills one full sliding
 # window plus one extra event to prove the window slides rather than growing
 # unbounded.
-COWRIE_SAME_IP_SEQUENCE = [
-    _cowrie_command_at(i * 2.0, f"cmd-{i}") for i in range(16)
-]
+COWRIE_SAME_IP_SEQUENCE = [_cowrie_command_at(i * 2.0, f"cmd-{i}") for i in range(16)]
 
 ALL_REAL_DOCUMENTS = [
     COWRIE_LOGIN_FAILED,

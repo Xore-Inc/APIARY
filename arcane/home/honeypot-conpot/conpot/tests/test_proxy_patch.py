@@ -25,6 +25,7 @@ on every build.
 
 Usage: conpot/tests/test_proxy_patch.py
 """
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -48,7 +49,7 @@ FIXTURE = (
     "    *,\n"
     "    stop_event,\n"
     "    ready_event=None,\n"
-    "    name=\"TCPServer\",\n"
+    '    name="TCPServer",\n'
     "    ssl_context=None,\n"
     "):\n"
     "    loop = asyncio.get_running_loop()\n\n"
@@ -58,13 +59,14 @@ FIXTURE = (
     "        try:\n"
     "            await loop.run_in_executor(None, handler_obj.handle, conn, peer)\n"
     "        except Exception:\n"
-    "            logger.exception(\"boom\")\n"
+    '            logger.exception("boom")\n'
 )
 
 
 class ApplyPatchTest(unittest.TestCase):
     def test_patches_a_pristine_fixture(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as d:
             target = Path(d) / "asyncio_serve.py"
             target.write_text(FIXTURE)
@@ -78,6 +80,7 @@ class ApplyPatchTest(unittest.TestCase):
 
     def test_second_run_is_a_no_op(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as d:
             target = Path(d) / "asyncio_serve.py"
             target.write_text(FIXTURE)
@@ -89,9 +92,14 @@ class ApplyPatchTest(unittest.TestCase):
 
     def test_refuses_to_patch_blind_when_the_call_site_already_changed(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as d:
             target = Path(d) / "asyncio_serve.py"
-            target.write_text(FIXTURE.replace("handler_obj.handle, conn, peer", "handler_obj.handle, conn, peer, extra"))
+            target.write_text(
+                FIXTURE.replace(
+                    "handler_obj.handle, conn, peer", "handler_obj.handle, conn, peer, extra"
+                )
+            )
             with self.assertRaises(SystemExit):
                 MODULE.apply_patch(target)
 
@@ -115,8 +123,8 @@ class FakeSocket:
     def recv(self, n, flags=0):
         MSG_PEEK = 2  # socket.MSG_PEEK on Linux; avoid importing socket for a constant
         if flags & MSG_PEEK:
-            return self.buf[self.pos:self.pos + n]
-        chunk = self.buf[self.pos:self.pos + n]
+            return self.buf[self.pos : self.pos + n]
+        chunk = self.buf[self.pos : self.pos + n]
         self.pos += len(chunk)
         return chunk
 

@@ -1,0 +1,10 @@
+# /etc/apiary/backend-tls-peers.txt on the homeserver (#3577). The real file
+# is host-local; documentation addresses below.
+#
+# The published host ports of the two TLS listeners
+# (BACKEND_TLS_PORT / BACKEND_MOUNTED_TLS_PORT in the backend stacks' .env).
+port 18481
+port 18482
+# Each dashboard host that may connect: the homeserver interface it arrives
+# on and its source address. One row per dashboard host.
+peer ens9f1 192.0.2.2/32

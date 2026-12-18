@@ -32,7 +32,9 @@ targets=(
 )
 
 for t in "${targets[@]}"; do
-  [ -e "$t" ] || { echo "missing $t -- vendored tree layout changed, update this script" >&2; exit 1; }
+  [ -e "$t" ] || {
+    echo "missing $t -- vendored tree layout changed, update this script" >&2; exit 1
+  }
 done
 
 # Each entry is a file (repo-relative path) allowed to carry a URL, plus the

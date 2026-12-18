@@ -29,15 +29,19 @@ set -euo pipefail
 # that race.
 
 if [[ ${EUID} -ne 0 ]]; then
-    echo "Run as root: sudo ./install-payload-acl-watch.sh" >&2
-    exit 1
+  echo "Run as root: sudo ./install-payload-acl-watch.sh" >&2
+  exit 1
 fi
 
 BIN_DIR=${PAYLOAD_BINARIES_DIR:-/var/lib/docker/volumes/dionaea-lib/_data/binaries}
 WORKER_USER=${PAYLOAD_WORKER_USER:-nobody}
 
-[[ -d ${BIN_DIR} ]] || { echo "payload directory not found: ${BIN_DIR}" >&2; exit 1; }
-command -v setfacl >/dev/null || { echo "setfacl not installed (acl package)" >&2; exit 1; }
+[[ -d ${BIN_DIR} ]] || {
+  echo "payload directory not found: ${BIN_DIR}" >&2; exit 1
+}
+command -v setfacl >/dev/null || {
+  echo "setfacl not installed (acl package)" >&2; exit 1
+}
 
 install -m 0755 /dev/stdin /usr/local/sbin/apiary-payload-acl <<EOF
 #!/usr/bin/env bash

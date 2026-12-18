@@ -119,14 +119,21 @@ ENABLE_GPU_STACK="true"
 # --- Timezone / locale ----------------------------------------------------
 INSTALL_TIMEZONE="<TIMEZONE>"            # e.g. Europe/Berlin
 
-# --- Secret restore (LAN backup host) --------------------------------------
-# Where the pre-rebuild .env backup lives (see #518's backup-blocker pass).
-# BACKUP_HOST_PATH is the directory containing one subfolder per Dockge
-# stack, each holding that stack's .env (e.g. <path>/honeypot-cowrie/.env).
-BACKUP_HOST="<BACKUP_HOST_IP_OR_HOST>"
-BACKUP_HOST_USER="<BACKUP_HOST_SSH_USER>"
-BACKUP_HOST_KEY="<PATH_TO_PRIVATE_KEY>"  # e.g. /home/<user>/.ssh/backup_host_key
-BACKUP_HOST_PATH="<PATH_ON_BACKUP_HOST>" # e.g. /home/<user>/honeypot-backups/<date>/home-env
+# --- Secret restore (#4495) ------------------------------------------------
+# The stack .env files are restored from the newest apiary-essentials-*.tar.gz.gpg
+# in RESTORE_ARCHIVE_DIR on THIS host's backup USB disk (it survives a
+# reinstall), decrypted with the passphrase in BACKUP_PASSPHRASE_FILE (mode
+# 0600; also kept in the password manager). Both default to the values below,
+# so leave them out unless the layout differs. Mount the disk before the run.
+#RESTORE_ARCHIVE_DIR="/mnt/usb-recovery/apiary-backups"
+#BACKUP_PASSPHRASE_FILE="/etc/apiary-backup.pass"
+# Legacy fallback, used only when no local archive exists: scp the .env files
+# (one <stack>.env per stack) from another host. Leave all four commented out
+# otherwise.
+#BACKUP_HOST="<BACKUP_HOST_IP_OR_HOST>"
+#BACKUP_HOST_USER="<BACKUP_HOST_SSH_USER>"
+#BACKUP_HOST_KEY="<PATH_TO_PRIVATE_KEY>"
+#BACKUP_HOST_PATH="<PATH_ON_BACKUP_HOST>"
 
 # --- Pihole (reconstructed; not part of this repo) -------------------------
 # Pihole is real home-LAN DNS infra, not a honeypot component -- it must NOT

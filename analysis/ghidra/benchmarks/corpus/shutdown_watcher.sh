@@ -25,7 +25,7 @@ LOG=/var/benchmarks/shutdown_watcher.log
 exec >>"$LOG" 2>&1
 echo "=== $(date -u +%FT%TZ) watcher armed; waiting for FULLRUN_COMPLETE ==="
 
-DEADLINE=$(( $(date +%s) + 14*3600 ))
+DEADLINE=$(($(date +%s) + 14 * 3600))
 while :; do
   grep -q FULLRUN_COMPLETE /var/benchmarks/fullrun.log 2>/dev/null && break
   if [ "$(date +%s)" -ge "$DEADLINE" ]; then
@@ -39,8 +39,8 @@ echo "$(date -u +%FT%TZ) FULLRUN_COMPLETE seen"
 
 # stop the chain before it launches the extra roster
 for pat in '/var/benchmarks/chain.sh' '/var/benchmarks/chain2b.sh' 'chain3.sh' \
-           '/var/benchmarks/sweep_extra.sh' '/var/benchmarks/requant_sweep.sh' \
-           '/var/benchmarks/slots_sweep.sh'; do
+  '/var/benchmarks/sweep_extra.sh' '/var/benchmarks/requant_sweep.sh' \
+  '/var/benchmarks/slots_sweep.sh'; do
   pkill -f "$pat" 2>/dev/null && echo "  killed: $pat"
 done
 sleep 5
@@ -55,7 +55,7 @@ pgrep -af 'record_baseline|evaluate-models|sweep_extra|requant_sweep|slots_sweep
   echo "  tierA: $(ls /var/benchmarks/1947full/tierA_*.json 2>/dev/null | wc -l)"
   echo "  tierB: $(ls /var/benchmarks/1947full/tierB_*.json 2>/dev/null | wc -l)"
   echo "repo head (must stay pinned until phase 3 ends): $(git -C /var/benchmarks/APIARY rev-parse --short HEAD) on $(git -C /var/benchmarks/APIARY rev-parse --abbrev-ref HEAD)"
-} > /var/benchmarks/PHASE1_SNAPSHOT.txt
+} >/var/benchmarks/PHASE1_SNAPSHOT.txt
 cat /var/benchmarks/PHASE1_SNAPSHOT.txt
 
 # unload the GPU so nothing is mid-write, then stop the stateful containers with a

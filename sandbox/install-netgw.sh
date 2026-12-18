@@ -18,7 +18,9 @@ set -euo pipefail
 files_only=0
 [[ ${1:-} != --files-only ]] || files_only=1
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 src=$script_dir/netgw
 target=/usr/local/libexec/honeypot-sandbox

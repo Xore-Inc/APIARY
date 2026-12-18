@@ -55,7 +55,7 @@ auth_header() {
 
 arcane_api() {
   local method="$1" path="$2" body="${3:-}"
-  local -a curl_args=(-sS -X "$method" "${ARCANE_URL%/}/api${path}" \
+  local -a curl_args=(-sS -X "$method" "${ARCANE_URL%/}/api${path}"
     -H "$(auth_header)" -H "Content-Type: application/json")
   [[ -n "$body" ]] && curl_args+=(-d "$body")
   curl "${curl_args[@]}"
@@ -117,9 +117,9 @@ process_target() {
   redeploy_resp=$(curl -sS -N -m 3600 -X POST \
     "${ARCANE_URL%/}/api/agents/0/projects/$project_id/deploy?action=redeploy" \
     -H "$(auth_header)" -H "Content-Type: application/json") || {
-    echo "FAIL  $target: redeploy request failed"
-    return 1
-  }
+      echo "FAIL  $target: redeploy request failed"
+      return 1
+    }
   if grep -q '"done":[[:space:]]*true' <<<"$redeploy_resp"; then
     echo "PASS  $target: redeploy completed"
     return 0
@@ -135,7 +135,9 @@ main() {
     case "$arg" in
       --apply) dry_run=0 ;;
       --dry-run) dry_run=1 ;;
-      -h|--help) usage; exit 0 ;;
+      -h | --help)
+        usage; exit 0
+        ;;
       *) targets+=("$arg") ;;
     esac
   done

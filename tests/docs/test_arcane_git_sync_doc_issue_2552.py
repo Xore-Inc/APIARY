@@ -5,6 +5,7 @@ the real repo tree, not drift back to stale literals (39/33+6, or a
 `dashboard/vendor/` path that no longer exists) after the next stack is
 added or removed.
 """
+
 import json
 import pathlib
 import re
@@ -30,9 +31,7 @@ def test_doc_path_exists():
 def test_honeypot_stack_count_matches_manifest():
     entries = _manifest_entries()
     honeypot_count = sum(
-        1
-        for e in entries
-        if e.get("dockerComposePath", "").startswith("arcane/home/honeypot-")
+        1 for e in entries if e.get("dockerComposePath", "").startswith("arcane/home/honeypot-")
     )
     other_count = len(entries) - honeypot_count
 
@@ -63,8 +62,7 @@ def test_maxsyncfiles_bullet_does_not_cite_removed_path():
         )
         real_path = REPO_ROOT / "arcane" / "home" / "honeypot-dashboard"
         assert real_path.is_dir(), (
-            f"{DOC_PATH}'s maxSyncFiles bullet points at {real_path}, "
-            "which does not exist"
+            f"{DOC_PATH}'s maxSyncFiles bullet points at {real_path}, which does not exist"
         )
 
 

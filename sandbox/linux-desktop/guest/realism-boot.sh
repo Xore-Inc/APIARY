@@ -48,7 +48,7 @@ use_app() {
   sleep 1
 }
 
-stamp() {  # path iso-mtime iso-atime
+stamp() { # path iso-mtime iso-atime
   touch -m -d "$2" -- "$1" 2>/dev/null
   touch -a -d "$3" -- "$1" 2>/dev/null
 }
@@ -60,7 +60,9 @@ if [[ $stage == first ]]; then
   sleep 20
   as_user xdotool search --sync --onlyvisible --class firefox windowactivate --sync key --clearmodifiers Return 2>/dev/null
   sleep 10
-  pkill -TERM -u "$uid" -f /usr/lib/firefox 2>/dev/null; sleep 4; pkill -KILL -u "$uid" -f /usr/lib/firefox 2>/dev/null
+  pkill -TERM -u "$uid" -f /usr/lib/firefox 2>/dev/null
+  sleep 4
+  pkill -KILL -u "$uid" -f /usr/lib/firefox 2>/dev/null
   use_app 30 /opt/google/chrome google-chrome --no-first-run --no-default-browser-check about:blank
   use_app 30 /opt/thunderbird /opt/thunderbird/thunderbird
   as_user xdg-user-dirs-update
@@ -159,7 +161,7 @@ EOF
   jq -r '.recent_documents[]' "$data/persona.json" | head -n 4 | while IFS= read -r rel; do
     case $rel in
       *.pdf) use_app 12 evince evince "$home/$rel" ;;
-      *.txt|*.csv) use_app 8 mousepad mousepad "$home/$rel" ;;
+      *.txt | *.csv) use_app 8 mousepad mousepad "$home/$rel" ;;
       *) use_app 18 /usr/lib/libreoffice libreoffice "$home/$rel" ;;
     esac
   done

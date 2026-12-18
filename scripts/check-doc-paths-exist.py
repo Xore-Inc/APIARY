@@ -58,6 +58,7 @@ Usage: python scripts/check-doc-paths-exist.py [--dump]
   --dump prints every extracted token and its verdict, exits 0 -- the
   calibration view used for #2458's zero-findings acceptance check.
 """
+
 from __future__ import annotations
 
 import os

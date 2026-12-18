@@ -342,7 +342,7 @@ http:
       service: honeypot-canarytokens
       tls:
         options: modern
-      middlewares: [security-headers]
+      middlewares: [security-headers, canary-no-store]
 
     # dashboard.honeypot.example redirects here rather than sharing this
     # router: the dashboard's own native OIDC runtime (#1026) has
@@ -357,6 +357,21 @@ http:
     # down, in oidc-dashboard's own OAUTH2_PROXY_REDIRECT_URL/CSRF-cookie
     # scoping (e8bba20) -- the compatibility gateway this router used before
     # #1026's cutover.
+    # #4613: upstream builds a token URL on the bare apex (CANARY_DOMAINS),
+    # /<words>/<token>/<page>, and that is what Word, Excel, web-image and QR
+    # carriers embed. The apex itself is the hellpot decoy, so only a path
+    # carrying a token id (25 lower-case letters and digits, one segment) goes
+    # to canarytokens. Priority above honeypot-hellpot-root, which also
+    # matches the apex.
+    honeypot-canarytokens-apex:
+      rule: "Host(`honeypot.example`) && PathRegexp(`/[a-z0-9]{25}(/|$)`)"
+      priority: 100
+      entryPoints: [websecure]
+      service: honeypot-canarytokens
+      tls:
+        options: modern
+      middlewares: [security-headers, canary-no-store]
+
     honeypot-dashboard:
       rule: "Host(`honeypot.honeypot.example`)"
       entryPoints: [websecure]
@@ -688,6 +703,15 @@ http:
     # frame-ancestors 'self' is the CSP-level equivalent, kept for browsers
     # that honour it preferentially, matching security-headers-keycloak-frame
     # below.
+    # #4613: a token trigger must never be answered from the Cloudflare edge
+    # cache. Without a Cache-Control from the origin, Cloudflare caches any
+    # path with a static extension (.png, .js, ...) for its default edge TTL,
+    # so a second trigger of the same URL never reaches canarytokens.
+    canary-no-store:
+      headers:
+        customResponseHeaders:
+          Cache-Control: "no-store"
+
     security-headers-dashboard-frame:
       headers:
         customFrameOptionsValue: "SAMEORIGIN"

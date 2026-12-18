@@ -19,6 +19,7 @@ and against the patched library (it must not).
 
 Usage: dionaea/tests/test_libemu_patch.py
 """
+
 import importlib.util
 import tempfile
 import unittest
@@ -105,9 +106,15 @@ class LibemuPatchTest(unittest.TestCase):
     def test_a_second_run_changes_nothing(self):
         root = make_tree()
         MODULE.apply_patch(root)
-        before = [(root / "src" / "emu_hashtable.c").read_text(), (root / "src" / "functions" / "idiv.c").read_text()]
+        before = [
+            (root / "src" / "emu_hashtable.c").read_text(),
+            (root / "src" / "functions" / "idiv.c").read_text(),
+        ]
         messages = MODULE.apply_patch(root)
-        after = [(root / "src" / "emu_hashtable.c").read_text(), (root / "src" / "functions" / "idiv.c").read_text()]
+        after = [
+            (root / "src" / "emu_hashtable.c").read_text(),
+            (root / "src" / "functions" / "idiv.c").read_text(),
+        ]
         self.assertEqual(before, after)
         self.assertTrue(all("already patched" in m for m in messages), messages)
 

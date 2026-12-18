@@ -91,6 +91,16 @@ pub struct WorkbenchChild {
     /// to purge the job's export files.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub job: String,
+    /// When the reconcile first saw the host working on this child (#4621).
+    /// Its analysis time counts from here, not from when it was queued.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub started_at: String,
+}
+
+/// A missing, null or legacy empty timestamp means unset. Never trim or
+/// parse nonempty values here: even a malformed revocation denies access.
+pub(crate) fn nullable_stamp<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
 /// A share link's record on its run (#4102): who made it, when it expires, and
@@ -101,8 +111,11 @@ pub struct WorkbenchChild {
 pub struct RunShare {
     pub id: String,
     pub created_by: String,
+    #[serde(deserialize_with = "nullable_stamp")]
     pub created_at: String,
+    #[serde(deserialize_with = "nullable_stamp")]
     pub expires_at: String,
+    #[serde(deserialize_with = "nullable_stamp")]
     pub revoked_at: String,
     /// The creator's note for whom the link is (e.g. "for vendor X"); may be empty.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -134,7 +147,7 @@ pub struct WorkbenchRun {
     #[serde(default)]
     pub visibility: String,
     /// RFC 3339 expiry for the retention sweep, or empty to keep the run.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable_stamp")]
     pub expires_at: String,
     /// Share links issued for this run (#4102).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -156,6 +169,33 @@ pub struct WorkbenchRun {
     pub updated_at: String,
     #[serde(default)]
     pub children: Vec<WorkbenchChild>,
+    /// apiary-dashboard#607: an archived run is out of the owner's run count
+    /// and hidden from the run list by default. Nothing of it is deleted: it
+    /// stays readable and can be restored.
+    #[serde(default)]
+    pub archived: bool,
+    /// When it was archived (RFC 3339) and by whom; empty when not archived.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub archived_at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub archived_by: String,
+}
+
+/// Archives or restores `run` for `actor` (apiary-dashboard#607). False when
+/// it is already in that state, so the caller writes nothing.
+pub fn set_archived(run: &mut WorkbenchRun, archived: bool, actor: &str, now: &str) -> bool {
+    if run.archived == archived {
+        return false;
+    }
+    run.archived = archived;
+    if archived {
+        run.archived_at = now.to_string();
+        run.archived_by = actor.to_string();
+    } else {
+        run.archived_at.clear();
+        run.archived_by.clear();
+    }
+    true
 }
 
 #[derive(Serialize, Clone, Copy, Debug, Default)]
@@ -431,6 +471,8 @@ fn registry_base(
 
     let linux_applicable = !url_target && classification.dynamic && classification.platform != "Windows";
     let windows_applicable = !url_target && classification.dynamic && classification.platform == "Windows";
+    // #4522: the Windows sandbox also opens Office and PDF documents (shell association).
+    let windows_sandbox_applicable = !url_target && crate::payload_kind::opens_in_windows_guest(classification);
 
     // The Linux spool keeps its /sandbox-requests and /sandbox-results defaults (host_fs::Root).
     let linux_configured = pair(Root::SandboxRequests, Root::SandboxResults);
@@ -530,8 +572,8 @@ fn registry_base(
             accepted_kinds: vec!["windows".into(), "url".into()],
             availability: availability_name(windows_configured, windows.0).into(),
             available: windows.0,
-            applicable: windows_applicable || url_target,
-            reason: if windows_applicable || url_target { windows.1.clone() } else { "payload is not compatible with the Windows detonation route".into() },
+            applicable: windows_sandbox_applicable || url_target,
+            reason: if windows_sandbox_applicable || url_target { windows.1.clone() } else { "payload is not compatible with the Windows detonation route".into() },
             result_link_shape: "/payloads/{sha256}/sandbox".into(),
             required_role: "admin".into(),
             confirmation: "detonation".into(),
@@ -714,6 +756,26 @@ pub fn idempotency_key(
     to_hex(&digest)
 }
 
+/// How long an identical submit counts as the same one (#4582): a double
+/// click or a retried request within this window lands on the run already in
+/// flight. Any later submit of the same sample and options is a new run.
+pub const SUBMIT_WINDOW_SECONDS: i64 = 30;
+
+/// The run id for a submit (#4582): the identical-submit key, the window it
+/// falls in, and a salt (empty for the window's own id). Ids stay
+/// `run_` + 64 hex.
+pub fn run_id_for(idempotency: &str, window: i64, salt: &str) -> String {
+    let digest = Sha256::digest(format!("{idempotency}\x00{window}\x00{salt}").as_bytes());
+    format!("run_{}", to_hex(&digest))
+}
+
+/// The windows an identical submit at `unix_seconds` may share a run with:
+/// its own and the one before, so a pair straddling a boundary still matches.
+pub fn submit_windows(unix_seconds: i64) -> [i64; 2] {
+    let own = unix_seconds.div_euclid(SUBMIT_WINDOW_SECONDS);
+    [own, own - 1]
+}
+
 pub fn valid_id(id: &str, prefix: &str) -> bool {
     match id.strip_prefix(prefix) {
         Some(rest) => rest.len() == 32 && rest.chars().all(|c| c.is_ascii_hexdigit()),
@@ -748,6 +810,9 @@ pub fn update_run_state(run: &mut WorkbenchRun) {
     let get = |state: &str| *counts.get(state).unwrap_or(&0);
     run.state = if get("queued") + get("claimed") + get("running") > 0 {
         "running"
+    } else if get("unknown") > 0 {
+        // Keep unresolved runs eligible for reconciliation and submit deduplication.
+        "unknown"
     } else if get("completed") > 0
         && get("failed") + get("timed_out") + get("cancelled") + get("skipped") > 0
     {
@@ -789,5 +854,30 @@ mod registry_tests {
             assert_eq!(github.confirmation, "publish");
             assert!(!ALLOWED_ANALYZERS.contains(&"github"), "a workbench run cannot carry it");
         }
+    }
+
+    /// #4522: a PDF or Office document can go to the Windows sandbox (Acrobat,
+    /// Office), but not to CAPE (no Office) or the GHOSTS guest.
+    #[test]
+    fn documents_go_to_the_windows_sandbox_only() {
+        let registry = registry_base(&classify(b"%PDF-1.7\n1 0 obj"));
+        let applicable = |id: &str| analyzer_by_id(&registry, id).expect("row").applicable;
+        assert!(applicable("windows-sandbox"));
+        assert!(!applicable("cape"));
+        assert!(!applicable("windows-ghosts"));
+        let registry = registry_base(&classify(b"just some notes\n"));
+        assert!(!analyzer_by_id(&registry, "windows-sandbox").expect("row").applicable);
+    }
+
+    #[test]
+    fn an_identical_submit_shares_a_run_only_within_its_window() {
+        let key = "k".repeat(64);
+        let a = run_id_for(&key, 100, "");
+        assert!(valid_run_id(&a));
+        assert_eq!(a, run_id_for(&key, 100, ""), "the same window is the same run");
+        assert_ne!(a, run_id_for(&key, 101, ""), "a later window is a new run");
+        assert_ne!(a, run_id_for(&key, 100, "1"), "a salted id is a new run");
+        assert_eq!(submit_windows(SUBMIT_WINDOW_SECONDS * 7), [7, 6]);
+        assert_eq!(submit_windows(SUBMIT_WINDOW_SECONDS * 7 + SUBMIT_WINDOW_SECONDS - 1), [7, 6]);
     }
 }

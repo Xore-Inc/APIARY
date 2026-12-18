@@ -33,21 +33,32 @@ RC=0
 
 for arg in "$@"; do
   case "$arg" in
-    --dry-run)      DRY_RUN=1 ;;
+    --dry-run) DRY_RUN=1 ;;
     --replace-swap) REPLACE_SWAP=1 ;;
-    -h|--help)      sed -n '2,30p' "$0"; exit 0 ;;
-    *) echo "unknown argument: $arg" >&2; exit 2 ;;
+    -h | --help)
+      sed -n '2,30p' "$0"; exit 0
+      ;;
+    *)
+      echo "unknown argument: $arg" >&2; exit 2
+      ;;
   esac
 done
 
-log()  { printf '[%s] %s\n' "$(date -Iseconds)" "$*"; }
-warn() { printf '[%s] WARNING: %s\n' "$(date -Iseconds)" "$*" >&2; RC=1; }
-run()  {
-  if [[ "$DRY_RUN" == 1 ]]; then printf '  would run: %s\n' "$*"; return 0; fi
+log() { printf '[%s] %s\n' "$(date -Iseconds)" "$*"; }
+warn() {
+  printf '[%s] WARNING: %s\n' "$(date -Iseconds)" "$*" >&2
+  RC=1
+}
+run() {
+  if [[ "$DRY_RUN" == 1 ]]; then
+    printf '  would run: %s\n' "$*"; return 0
+  fi
   "$@"
 }
 
-[[ "$DRY_RUN" == 1 || $EUID -eq 0 ]] || { echo "must run as root (or use --dry-run)" >&2; exit 1; }
+[[ "$DRY_RUN" == 1 || $EUID -eq 0 ]] || {
+  echo "must run as root (or use --dry-run)" >&2; exit 1
+}
 
 if [[ -r /etc/os-release ]]; then
   # shellcheck disable=SC1091
@@ -66,7 +77,8 @@ fi
 # Half of RAM, capped at 8G. Compressed pages still occupy real memory, so a
 # zram device larger than this competes with the workload it is meant to help.
 ram_mb=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
-zram_mb=$(( ram_mb / 2 )); [[ "$zram_mb" -gt 8192 ]] && zram_mb=8192
+zram_mb=$((ram_mb / 2))
+[[ "$zram_mb" -gt 8192 ]] && zram_mb=8192
 
 want_zram="# Managed by scripts/tune-rocky10.sh
 [zram0]
@@ -81,7 +93,7 @@ else
   if [[ "$DRY_RUN" == 1 ]]; then
     printf '  would write /etc/systemd/zram-generator.conf\n'
   else
-    printf '%s\n' "$want_zram" > /etc/systemd/zram-generator.conf || warn "could not write zram-generator.conf"
+    printf '%s\n' "$want_zram" >/etc/systemd/zram-generator.conf || warn "could not write zram-generator.conf"
   fi
   run systemctl daemon-reload
   run systemctl restart systemd-zram-setup@zram0.service || warn "zram0 did not start — check 'journalctl -u systemd-zram-setup@zram0'"
@@ -101,8 +113,8 @@ if [[ "$REPLACE_SWAP" == 1 ]]; then
     if [[ "$DRY_RUN" == 1 ]]; then
       printf '  would comment out the swap line(s) in /etc/fstab\n'
     else
-      sed -i -E 's|^([^#].*[[:space:]]swap[[:space:]].*)$|# disabled by tune-rocky10.sh (zram): \1|' /etc/fstab \
-        || warn "could not edit /etc/fstab swap entry"
+      sed -i -E 's|^([^#].*[[:space:]]swap[[:space:]].*)$|# disabled by tune-rocky10.sh (zram): \1|' /etc/fstab ||
+        warn "could not edit /etc/fstab swap entry"
     fi
   fi
 else
@@ -132,7 +144,7 @@ else
   if [[ "$DRY_RUN" == 1 ]]; then
     printf '  would write %s\n' "$rule"
   else
-    printf '%s\n' "$want_rule" > "$rule" || warn "could not write $rule"
+    printf '%s\n' "$want_rule" >"$rule" || warn "could not write $rule"
   fi
   run udevadm control --reload
   run udevadm trigger --subsystem-match=block --action=change || warn "udevadm trigger failed"
@@ -141,8 +153,8 @@ fi
 for d in /sys/block/*/queue/scheduler; do
   [[ -r "$d" ]] || continue
   disk=$(basename "$(dirname "$(dirname "$d")")")
-  case "$disk" in loop*|zram*|sr*) continue ;; esac
-  log "  $disk: $(tr -d '\n' < "$d")"
+  case "$disk" in loop* | zram* | sr*) continue ;; esac
+  log "  $disk: $(tr -d '\n' <"$d")"
 done
 
 # ---------------------------------------------------------------------------
@@ -155,11 +167,11 @@ log "3/5 boot services"
 for svc in cups.service cups.socket cups-browsed.service bluetooth.service ModemManager.service; do
   state=$(systemctl is-enabled "$svc" 2>/dev/null)
   case "$state" in
-    enabled|enabled-runtime)
+    enabled | enabled-runtime)
       log "  disabling $svc"
       run systemctl disable --now "$svc" || warn "could not disable $svc"
       ;;
-    "") : ;;                       # not installed
+    "") : ;; # not installed
     *) log "  $svc already $state" ;;
   esac
 done
@@ -184,9 +196,11 @@ fstab_changed=0
 fstab_backed_up=0
 while read -r _dev mnt _fs opts _dump _pass; do
   case "$mnt" in
-    /|/boot|/boot/efi|none|swap|"") continue ;;
+    / | /boot | /boot/efi | none | swap | "") continue ;;
   esac
-  [[ "$opts" == *noatime* ]] && { log "  $mnt already noatime"; continue; }
+  [[ "$opts" == *noatime* ]] && {
+    log "  $mnt already noatime"; continue
+  }
   log "  adding noatime to $mnt"
   if [[ "$DRY_RUN" == 1 ]]; then
     printf '  would rewrite the %s line in /etc/fstab\n' "$mnt"
@@ -197,9 +211,9 @@ while read -r _dev mnt _fs opts _dump _pass; do
     fstab_backed_up=1
   fi
   # Match on the mountpoint field so only this row is rewritten.
-  if awk -v m="$mnt" 'BEGIN{OFS=FS=" "} !/^#/ && $2==m {$4=$4",noatime"} {print}' /etc/fstab > /tmp/fstab.new \
-     && [[ -s /tmp/fstab.new ]]; then
-    cat /tmp/fstab.new > /etc/fstab && fstab_changed=1
+  if awk -v m="$mnt" 'BEGIN{OFS=FS=" "} !/^#/ && $2==m {$4=$4",noatime"} {print}' /etc/fstab >/tmp/fstab.new &&
+    [[ -s /tmp/fstab.new ]]; then
+    cat /tmp/fstab.new >/etc/fstab && fstab_changed=1
   else
     warn "failed to rewrite fstab row for $mnt"
   fi
@@ -235,7 +249,7 @@ elif command -v tuned-adm >/dev/null 2>&1; then
 else
   warn "tuned-adm unavailable; falling back to a non-persistent sysfs write"
   for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-    [[ -w "$g" ]] && echo performance > "$g"
+    [[ -w "$g" ]] && echo performance >"$g"
   done
 fi
 

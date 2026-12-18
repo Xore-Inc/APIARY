@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Test conpot/cli_patch.py (#4119) against a representative fixture."""
+
 import ast
 import importlib.util
 import tempfile
@@ -54,7 +55,11 @@ class ApplyPatchTest(unittest.TestCase):
     def test_refuses_a_fixture_with_the_wrong_occurrence_count(self):
         with tempfile.TemporaryDirectory() as d:
             target = Path(d) / "cli.py"
-            target.write_text(FIXTURE.replace("except NoSectionError, NoOptionError:\n            conpot_user = None\n", ""))
+            target.write_text(
+                FIXTURE.replace(
+                    "except NoSectionError, NoOptionError:\n            conpot_user = None\n", ""
+                )
+            )
             with self.assertRaises(SystemExit):
                 MODULE.apply_patch(target)
 

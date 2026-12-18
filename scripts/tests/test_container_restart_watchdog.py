@@ -60,8 +60,14 @@ NAMESPACE_ERROR = (
 
 
 class WatchdogEscalationTest(unittest.TestCase):
-    def run_watchdog(self, *, start_error: str = "", labels: dict[str, str] | None = None,
-                     compose_exit: int = 0, compose_file_exists: bool = True) -> tuple[int, str, list[str]]:
+    def run_watchdog(
+        self,
+        *,
+        start_error: str = "",
+        labels: dict[str, str] | None = None,
+        compose_exit: int = 0,
+        compose_file_exists: bool = True,
+    ) -> tuple[int, str, list[str]]:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             bin_dir = tmp_path / "bin"
@@ -93,7 +99,10 @@ class WatchdogEscalationTest(unittest.TestCase):
                 # an hour ago, well past GRACE_SECONDS
                 FINISHED_AT=subprocess.run(
                     ["date", "-u", "-d", "1 hour ago", "-Iseconds"],
-                    capture_output=True, text=True, check=True).stdout.strip(),
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip(),
                 LABEL_SERVICE=defaults["com.docker.compose.service"],
                 LABEL_WORKDIR=defaults["com.docker.compose.project.working_dir"],
                 LABEL_CONFIG_FILES=defaults["com.docker.compose.project.config_files"],
@@ -110,7 +119,9 @@ class WatchdogEscalationTest(unittest.TestCase):
         code, stderr, calls = self.run_watchdog(start_error=NAMESPACE_ERROR)
         self.assertEqual(code, 0)
         recreates = self.compose_calls(calls)
-        self.assertEqual(len(recreates), 1, f"expected exactly one compose recreate, got {recreates}")
+        self.assertEqual(
+            len(recreates), 1, f"expected exactly one compose recreate, got {recreates}"
+        )
         self.assertIn("up -d --no-deps traefik-log-rotate", recreates[0])
         self.assertIn("--project-directory", recreates[0])
         self.assertIn("recreated", stderr)
@@ -118,12 +129,16 @@ class WatchdogEscalationTest(unittest.TestCase):
 
     def test_an_unrelated_start_failure_is_not_recreated(self) -> None:
         code, stderr, calls = self.run_watchdog(
-            start_error="Error response from daemon: driver failed programming external connectivity")
+            start_error="Error response from daemon: driver failed programming external connectivity"
+        )
         self.assertEqual(code, 0)
         self.assertEqual(self.compose_calls(calls), [], "only namespace failures may escalate")
         self.assertIn("needs manual attention", stderr)
-        self.assertIn("driver failed programming external connectivity", stderr,
-                      "the original daemon error must survive into the log")
+        self.assertIn(
+            "driver failed programming external connectivity",
+            stderr,
+            "the original daemon error must survive into the log",
+        )
 
     def test_a_successful_start_never_recreates(self) -> None:
         code, stderr, calls = self.run_watchdog()
@@ -134,12 +149,18 @@ class WatchdogEscalationTest(unittest.TestCase):
     def test_a_container_compose_did_not_create_is_not_recreated(self) -> None:
         code, stderr, calls = self.run_watchdog(
             start_error=NAMESPACE_ERROR,
-            labels={"com.docker.compose.service": "", "com.docker.compose.project.config_files": ""})
+            labels={
+                "com.docker.compose.service": "",
+                "com.docker.compose.project.config_files": "",
+            },
+        )
         self.assertEqual(self.compose_calls(calls), [])
         self.assertIn("needs manual attention", stderr)
 
     def test_a_missing_compose_file_is_not_recreated(self) -> None:
-        code, stderr, calls = self.run_watchdog(start_error=NAMESPACE_ERROR, compose_file_exists=False)
+        code, stderr, calls = self.run_watchdog(
+            start_error=NAMESPACE_ERROR, compose_file_exists=False
+        )
         self.assertEqual(self.compose_calls(calls), [])
         self.assertIn("needs manual attention", stderr)
 

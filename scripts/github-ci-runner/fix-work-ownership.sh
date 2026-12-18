@@ -44,11 +44,15 @@
 
 set -euo pipefail
 
-[[ $# -eq 2 ]] || { echo "Usage: $0 <runner-user> <work-dir>" >&2; exit 2; }
+[[ $# -eq 2 ]] || {
+  echo "Usage: $0 <runner-user> <work-dir>" >&2; exit 2
+}
 runner_user=$1
 work_dir=$2
 
-id "$runner_user" >/dev/null 2>&1 || { echo "no such user: $runner_user" >&2; exit 1; }
+id "$runner_user" >/dev/null 2>&1 || {
+  echo "no such user: $runner_user" >&2; exit 1
+}
 # Refuse anything that isn't a runner _work directory -- this runs as root
 # on every service start, so a bad argument must fail closed rather than
 # chown something unintended. Shape first, existence second: a wrong path
@@ -57,7 +61,9 @@ id "$runner_user" >/dev/null 2>&1 || { echo "no such user: $runner_user" >&2; ex
 # runner that has not taken a job) is simply nothing to do.
 case $work_dir in
   /var/lib/github-runners/*/_work) ;;
-  *) echo "refusing to touch '$work_dir' -- not a runner _work directory" >&2; exit 1 ;;
+  *)
+    echo "refusing to touch '$work_dir' -- not a runner _work directory" >&2; exit 1
+    ;;
 esac
 [[ -d $work_dir ]] || exit 0
 
@@ -80,7 +86,7 @@ while IFS= read -r -d '' path; do
   unreclaimed+=("$path")
 done < <(find "$work_dir" \! -user "$runner_user" -print0)
 
-if (( ${#unreclaimed[@]} > 0 )); then
+if ((${#unreclaimed[@]} > 0)); then
   # Fail closed, deliberately. An unreclaimable path (an immutable file --
   # `chattr +i` on __pycache__ was seen doing exactly this on 2026-09-05,
   # per #3024 -- or a path on a mount that does not support chown) means the

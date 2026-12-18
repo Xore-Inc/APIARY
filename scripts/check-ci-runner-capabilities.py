@@ -40,6 +40,7 @@ for the flat `run: |` blocks this repo actually writes.
 
 Usage: python scripts/check-ci-runner-capabilities.py
 """
+
 from __future__ import annotations
 
 import re
@@ -53,16 +54,12 @@ INSTALL_CI_RUNNER = ROOT / "scripts" / "github-ci-runner" / "install-ci-runner.s
 JOB_HEADER_RE = re.compile(r"(?m)^  ([A-Za-z][\w-]*):[ \t]*$")
 ROW_HEADER_RE = re.compile(r"(?m)^          - name:")
 INCLUDE_END_RE = re.compile(r"(?m)^    steps:[ \t]*$")
-SELF_HOSTED_RUNS_ON_RE = re.compile(
-    r"runs-on:\s*\[self-hosted,\s*linux,\s*x64,\s*honeypot-ci\]"
-)
+SELF_HOSTED_RUNS_ON_RE = re.compile(r"runs-on:\s*\[self-hosted,\s*linux,\s*x64,\s*honeypot-ci\]")
 HOME_TRUE_RE = re.compile(r"(?m)^            home:\s*true\s*$")
 ROW_NAME_RE = re.compile(r"- name:\s*(.+)")
 
 BARE_SUDO_RE = re.compile(r"\bsudo\b")
-GUARDED_SUDO_RE = re.compile(
-    r"command -v \S+[^\n]*\|\|\s*\{[^}]*\bsudo\b[^}]*\}", re.DOTALL
-)
+GUARDED_SUDO_RE = re.compile(r"command -v \S+[^\n]*\|\|\s*\{[^}]*\bsudo\b[^}]*\}", re.DOTALL)
 DOCKER_RE = re.compile(r"(?<![\w-])docker(?![\w-])")
 
 
@@ -73,9 +70,7 @@ def strip_comment_lines(text: str) -> str:
     Keeps `sudo`/`docker` mentioned only in prose from tripping the checks
     below.
     """
-    return "\n".join(
-        line for line in text.splitlines() if not line.strip().startswith("#")
-    )
+    return "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
 
 
 def job_bodies(text: str) -> dict[str, str]:

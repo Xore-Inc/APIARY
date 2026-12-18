@@ -28,6 +28,7 @@ rewritten: an unpinned ref is not one of this repository's pins.
 
 docs/CI-CD.md ("Derived base images") describes the loop.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -96,22 +97,28 @@ def upstream_pattern(upstream: str) -> str:
 
 
 def consumer_files() -> list[Path]:
-    out = subprocess.run(["git", "ls-files"], cwd=REPO_ROOT, check=True,
-                         capture_output=True, text=True).stdout.splitlines()
-    return [REPO_ROOT / p for p in out
-            if CONSUMER_NAME_RE.search(p) and not NOT_CONSUMER_RE.search(p)]
+    out = subprocess.run(
+        ["git", "ls-files"], cwd=REPO_ROOT, check=True, capture_output=True, text=True
+    ).stdout.splitlines()
+    return [
+        REPO_ROOT / p for p in out if CONSUMER_NAME_RE.search(p) and not NOT_CONSUMER_RE.search(p)
+    ]
 
 
 def resolve_digest(ref: str) -> str:
     """Current manifest-list digest of ref, as `docker pull ref` would get it."""
     out = subprocess.run(
         ["docker", "buildx", "imagetools", "inspect", ref, "--format", "{{json .Manifest}}"],
-        check=True, capture_output=True, text=True).stdout
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
     return json.loads(out)["digest"]
 
 
 def definition_hash(row: dict) -> str:
     import hashlib
+
     return hashlib.sha256((REPO_ROOT / row["dockerfile"]).read_bytes()).hexdigest()
 
 
@@ -130,8 +137,22 @@ def pinned_outputs(row: dict) -> set[str]:
 def fixable_findings(ref: str) -> int | None:
     """Fixable CRITICAL/HIGH rows with the gate's flags; None = not measured."""
     proc = subprocess.run(
-        ["trivy", "image", "--quiet", "--scanners", "vuln", "--severity", "CRITICAL,HIGH",
-         "--ignore-unfixed", "--format", "json", ref], capture_output=True, text=True)
+        [
+            "trivy",
+            "image",
+            "--quiet",
+            "--scanners",
+            "vuln",
+            "--severity",
+            "CRITICAL,HIGH",
+            "--ignore-unfixed",
+            "--format",
+            "json",
+            ref,
+        ],
+        capture_output=True,
+        text=True,
+    )
     if proc.returncode != 0:
         return None
     doc = json.loads(proc.stdout or "{}")
@@ -186,11 +207,19 @@ def cmd_plan(rows: list[dict], args) -> int:
                 reasons.append(f"findings ({n})")
         if current != pinned:
             reasons.append(f"upstream ({pinned[7:19]} -> {current[7:19]})")
-        print(f"{row['dir']}: {', '.join(reasons) or 'current and clean, skipped'}", file=sys.stderr)
+        print(
+            f"{row['dir']}: {', '.join(reasons) or 'current and clean, skipped'}", file=sys.stderr
+        )
         if reasons:
-            plan.append({"dir": row["dir"], "image": row["image"], "tag": row["tag"],
-                         "upstream_digest": current if current != pinned else "",
-                         "reasons": ", ".join(reasons)})
+            plan.append(
+                {
+                    "dir": row["dir"],
+                    "image": row["image"],
+                    "tag": row["tag"],
+                    "upstream_digest": current if current != pinned else "",
+                    "reasons": ", ".join(reasons),
+                }
+            )
     print(json.dumps(plan))
     return 0
 
@@ -201,7 +230,9 @@ def cmd_definition_hash(rows: list[dict], args) -> int:
 
 
 def cmd_matrix(rows: list[dict], _args) -> int:
-    print(json.dumps([{k: r[k] for k in ("dir", "name", "tag", "image", "upstream")} for r in rows]))
+    print(
+        json.dumps([{k: r[k] for k in ("dir", "name", "tag", "image", "upstream")} for r in rows])
+    )
     return 0
 
 
@@ -235,8 +266,10 @@ def cmd_repin(rows: list[dict], args) -> int:
         row = by_dir(rows, d)
         if not re.fullmatch(DIGEST, digest):
             sys.exit(f"base-images: {d}: not a digest: {digest!r}")
-        pat = rf"(?<![\w./-])(?:{upstream_pattern(row['upstream'])}" \
-              rf"|{re.escape(row['image'])}:{re.escape(row['tag'])}@{DIGEST})(?![\w.-])"
+        pat = (
+            rf"(?<![\w./-])(?:{upstream_pattern(row['upstream'])}"
+            rf"|{re.escape(row['image'])}:{re.escape(row['tag'])}@{DIGEST})(?![\w.-])"
+        )
         subs.append((re.compile(pat), output_ref(row, digest)))
     changed = 0
     for path in consumer_files():
@@ -279,10 +312,15 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("dir")
     args = p.parse_args(argv)
     rows = load()
-    return {"matrix": cmd_matrix, "upstream-check": cmd_upstream_check,
-            "bump-upstream": cmd_bump_upstream, "repin": cmd_repin,
-            "output-ref": cmd_output_ref, "plan": cmd_plan,
-            "definition-hash": cmd_definition_hash}[args.cmd](rows, args)
+    return {
+        "matrix": cmd_matrix,
+        "upstream-check": cmd_upstream_check,
+        "bump-upstream": cmd_bump_upstream,
+        "repin": cmd_repin,
+        "output-ref": cmd_output_ref,
+        "plan": cmd_plan,
+        "definition-hash": cmd_definition_hash,
+    }[args.cmd](rows, args)
 
 
 if __name__ == "__main__":

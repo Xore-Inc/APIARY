@@ -18,11 +18,11 @@ hostnamectl set-hostname "${HOSTNAME_NEW}.${DOMAIN}"
 echo "[+] Installing packages"
 apt-get update -qq
 apt-get install -y -qq sssd sssd-ad sssd-tools realmd adcli samba-common-bin \
-    krb5-user packagekit oddjob oddjob-mkhomedir
+  krb5-user packagekit oddjob oddjob-mkhomedir
 
 echo "[+] Joining domain ${DOMAIN}"
 realm join --user="${ADMIN_USER}" --computer-ou="OU=GPU Nodes,OU=Servers,DC=nexusai,DC=local" \
-    "${DOMAIN}"
+  "${DOMAIN}"
 
 echo "[+] Configuring PAM homedir creation"
 pam-auth-update --enable mkhomedir

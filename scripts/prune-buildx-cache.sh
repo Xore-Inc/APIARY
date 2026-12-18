@@ -14,9 +14,11 @@
 set -euo pipefail
 
 dir=${1:?usage: prune-buildx-cache.sh <cache-dir>}
-MAX_BYTES=${MAX_BYTES:-$((2 * 1024 * 1024 * 1024))}  # 2 GiB per image
+MAX_BYTES=${MAX_BYTES:-$((2 * 1024 * 1024 * 1024))} # 2 GiB per image
 
-[ -d "$dir" ] || { echo "prune-buildx-cache: $dir does not exist, nothing to do"; exit 0; }
+[ -d "$dir" ] || {
+  echo "prune-buildx-cache: $dir does not exist, nothing to do"; exit 0
+}
 
 before=$(du -sb "$dir" 2>/dev/null | cut -f1)
 echo "prune-buildx-cache: $dir before: ${before:-0} bytes"

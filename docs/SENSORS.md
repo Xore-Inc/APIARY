@@ -184,7 +184,21 @@ environment. Suspicious payload detonation belongs in the separate KVM/libvirt
 sandbox described in [`sandbox/README.md`](sandbox/README.md). Containers: `tanner_docker`
 (the nested disposable emulator daemon), `tanner_redis`, `tanner_phpox`, `tanner_api`,
 `tanner` (analyzer, `:8090`), `tanner_web` (dashboard, `:8091`), `snare` (`:8080`) --
-seven services, all on `tanner_local`. The persona clone itself is not one of them:
+seven services on `tanner_local`, except `tanner_phpox`.
+
+`tanner_phpox` (#4629) evaluates the PHP that the php_code_injection,
+php_object_injection and rfi emulators hand it and returns the output, which tanner
+answers the attacker with and logs in `response_msg.response.message.detection.payload`.
+It serves our own `server.php` (`tanner/phpox/`), not upstream phpox: upstream's entry point
+needs the PHP 5 era BFR extension and never ran on PHP 8. Each evaluation is a separate
+`php -n` child in its own tmpfs directory (open_basedir), with process, network, mail and
+ini functions disabled and command/host functions answered by persona stubs
+(`prepend.php`: `id`, `uname -a`, `/etc/passwd` and so on as the Meridian portal would
+answer), 32 MB, 3 s CPU and wall clock, 64 KB of output. The container sits only on
+`phpox_net` (internal, shared with `tanner` alone), so nothing it evaluates has a route
+out; it has no capabilities, a read-only root and a pids limit.
+
+The persona clone itself is not one of them:
 `snare-clone` is a one-shot job in `honeypot-init` (`hp-snare-clone`) that writes the
 `snare-pages` volume `snare` reads. The page source lives under
 [snare/persona](../arcane/home/honeypot-tanner/snare/persona)

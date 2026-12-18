@@ -25,7 +25,13 @@ lock_file=${GHOSTS_SANDBOX_LOCK:-/run/lock/honeypot-ghosts-sandbox-worker.lock}
 
 mkdir -p "$(dirname "$lock_file")"
 exec 9>"$lock_file"
-flock -n 9 || exit 0
+# #4459: wait a bounded time instead of giving up at once, so a trigger that
+# arrives while another drain ends is not lost; the drain below also rescans
+# the spool after its pass (requests written mid-drain were never seen).
+if ! flock -w "${GHOSTS_SANDBOX_LOCK_WAIT_SECS:-60}" 9; then
+  echo "worker lock busy for ${GHOSTS_SANDBOX_LOCK_WAIT_SECS:-60}s; the running drain rescans the spool" >&2
+  exit 0
+fi
 
 mkdir -p "$request_dir" "$results_dir"
 chmod 0700 "$request_dir" "$results_dir"
@@ -56,33 +62,48 @@ sweep_stranded_claims
 
 processed=0
 
-for request in "$request_dir"/*.request; do
-  sha=$(basename "$request" .request)
+# #4459: list the spool again after each pass. A request written (and resolved by
+# the web-requests handler) while this drain was busy was never seen, and its own
+# trigger found the lock held. A later pass leaves a request whose sample is not
+# there yet (the handler has not resolved it) instead of dropping it.
+pass=0
+while :; do
+  pass=$((pass + 1))
+  handled=0
+  for request in "$request_dir"/*.request; do
+    sha=$(basename "$request" .request)
+    handled=$((handled + 1))
 
-  if [[ ! $sha =~ ^[0-9a-f]{64}$ ]]; then
-    echo "skipping malformed request: $(basename "$request")" >&2
-    mv -f "$request" "$request.invalid"
-    continue
-  fi
+    if [[ ! $sha =~ ^[0-9a-f]{64}$ ]]; then
+      echo "skipping malformed request: $(basename "$request")" >&2
+      mv -f "$request" "$request.invalid"
+      continue
+    fi
 
-  sample="$samples_dir/$sha"
-  if [[ ! -f $sample ]]; then
-    echo "sample $sha is not in $samples_dir — dropping request" >&2
-    mv -f "$request" "$request.missing-sample"
-    continue
-  fi
+    sample="$samples_dir/$sha"
+    if [[ ! -f $sample ]]; then
+      if ((pass > 1)); then
+        handled=$((handled - 1))
+        continue
+      fi
+      echo "sample $sha is not in $samples_dir — dropping request" >&2
+      mv -f "$request" "$request.missing-sample"
+      continue
+    fi
 
-  claimed="$request.running"
-  mv -f "$request" "$claimed"
+    claimed="$request.running"
+    mv -f "$request" "$claimed"
 
-  echo "detonating $sha in ${VM_DOMAIN:-win11-ghosts} (WAN-permitted route)"
-  if python3 "$orchestrator" --sample "$sample" --results-dir "$results_dir"; then
-    rm -f "$claimed"
-    processed=$((processed + 1))
-  else
-    mv -f "$claimed" "$request.failed"
-    echo "detonation failed for $sha" >&2
-  fi
+    echo "detonating $sha in ${VM_DOMAIN:-win11-ghosts} (WAN-permitted route)"
+    if python3 "$orchestrator" --sample "$sample" --results-dir "$results_dir"; then
+      rm -f "$claimed"
+      processed=$((processed + 1))
+    else
+      mv -f "$claimed" "$request.failed"
+      echo "detonation failed for $sha" >&2
+    fi
+  done
+  ((handled)) || break
 done
 
 echo "ghosts sandbox worker: $processed request(s) processed"

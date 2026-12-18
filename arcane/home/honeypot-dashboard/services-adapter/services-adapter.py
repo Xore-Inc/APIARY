@@ -39,65 +39,67 @@ DOCKER_SOCK = "/var/run/docker.sock"
 # hp-elasticsearch, hp-kibana, hp-filebeat, hp-evebox, hp-autoheal, and
 # anything Dockge/infrastructure-related: a request for any other name is
 # rejected before any Docker API call is made, not filtered after the fact.
-ALLOWED_CONTAINERS = frozenset({
-    "hp-cowrie",
-    "hp-multipot",
-    "hp-http",
-    "hp-api-honeypot",
-    "hp-dionaea",
-    "hp-tftp-relay",
-    "hp-dnp3",
-    "hp-dicompot",
-    "hp-dns-honeypot",
-    "hp-citrix-honeypot",
-    "hp-cisco-asa-honeypot",
-    "hp-rdp-honeypot",
-    "hp-snare",
-    "hp-tanner",
-    "hp-tanner-api",
-    "hp-tanner-web",
-    "hp-tanner-redis",
-    "hp-tanner-phpox",
-    "hp-tanner-docker",
-    "hp-conpot",
-    "hp-conpot-s7-1200",
-    "hp-conpot-s7-1500",
-    "hp-conpot-iec104",
-    "hp-conpot-guardian",
-    "hp-conpot-kamstrup",
-    "hp-yara-scanner",
-    "hp-payload-dedupe",
-    "hp-pcap-sync",
-    "hp-arkime-capture",
-    "hp-arkime-viewer",
-    "hp-ml-worker",
-    "hp-llm-worker",
-    "ghidra-ghidra-1",
-    "ghidra-ollama-1",
-    "ghidra-statictools-1",
-    "ghidra-revdeck-1",
-    # Post-#1418 sensor stacks (#2089): these shipped after the allowlist was
-    # first written and none of them ever joined it, so /v1/services reported
-    # nothing at all for them -- which reads as healthy rather than as
-    # "not observable".
-    "hp-beelzebub",
-    "hp-hellpot",
-    # wordpot retired from this allowlist with its stack (#2381).
-    "hp-mailoney",
-    "hp-galah",
-    "hp-galah-llm-broker",
-    "hp-sentrypeer",
-    "hp-elasticpot",
-    "hp-endlessh",
-    "hp-honeyfs-implant",
-    "hp-zeek-proxy",
-    # The canarytokens switchboard is five containers acting as one sensor.
-    "hp-canarytokens-redis",
-    "hp-canarytokens-frontend",
-    "hp-canarytokens-switchboard",
-    "hp-canarytokens-http-router",
-    "hp-canarytokens-adapter",
-})
+ALLOWED_CONTAINERS = frozenset(
+    {
+        "hp-cowrie",
+        "hp-multipot",
+        "hp-http",
+        "hp-api-honeypot",
+        "hp-dionaea",
+        "hp-tftp-relay",
+        "hp-dnp3",
+        "hp-dicompot",
+        "hp-dns-honeypot",
+        "hp-citrix-honeypot",
+        "hp-cisco-asa-honeypot",
+        "hp-rdp-honeypot",
+        "hp-snare",
+        "hp-tanner",
+        "hp-tanner-api",
+        "hp-tanner-web",
+        "hp-tanner-redis",
+        "hp-tanner-phpox",
+        "hp-tanner-docker",
+        "hp-conpot",
+        "hp-conpot-s7-1200",
+        "hp-conpot-s7-1500",
+        "hp-conpot-iec104",
+        "hp-conpot-guardian",
+        "hp-conpot-kamstrup",
+        "hp-yara-scanner",
+        "hp-payload-dedupe",
+        "hp-pcap-sync",
+        "hp-arkime-capture",
+        "hp-arkime-viewer",
+        "hp-ml-worker",
+        "hp-llm-worker",
+        "ghidra-ghidra-1",
+        "ghidra-ollama-1",
+        "ghidra-statictools-1",
+        "ghidra-revdeck-1",
+        # Post-#1418 sensor stacks (#2089): these shipped after the allowlist was
+        # first written and none of them ever joined it, so /v1/services reported
+        # nothing at all for them -- which reads as healthy rather than as
+        # "not observable".
+        "hp-beelzebub",
+        "hp-hellpot",
+        # wordpot retired from this allowlist with its stack (#2381).
+        "hp-mailoney",
+        "hp-galah",
+        "hp-galah-llm-broker",
+        "hp-sentrypeer",
+        "hp-elasticpot",
+        "hp-endlessh",
+        "hp-honeyfs-implant",
+        "hp-zeek-proxy",
+        # The canarytokens switchboard is five containers acting as one sensor.
+        "hp-canarytokens-redis",
+        "hp-canarytokens-frontend",
+        "hp-canarytokens-switchboard",
+        "hp-canarytokens-http-router",
+        "hp-canarytokens-adapter",
+    }
+)
 
 ALLOWED_ACTIONS = frozenset({"start", "stop", "restart"})
 MAX_LOG_LINES = 1000
@@ -152,7 +154,7 @@ def _demux_docker_log_stream(raw: bytes) -> str:
     out = []
     i = 0
     while i + 8 <= len(raw):
-        size = int.from_bytes(raw[i + 4:i + 8], "big")
+        size = int.from_bytes(raw[i + 4 : i + 8], "big")
         start = i + 8
         end = start + size
         out.append(raw[start:end].decode("utf-8", errors="replace"))
@@ -276,10 +278,12 @@ class ServicesHandler(BaseHTTPRequestHandler):
 
 
 if hasattr(socketserver, "UnixStreamServer"):
+
     class ServicesServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         allow_reuse_address = True
         daemon_threads = True
 else:  # Importable on Windows for schema tests; the service itself is Linux-only.
+
     class ServicesServer:  # type: ignore[no-redef]
         def __init__(self, *_args: Any, **_kwargs: Any) -> None:
             raise RuntimeError("AF_UNIX stream servers are unavailable on this platform")

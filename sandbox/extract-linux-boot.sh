@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 root_dir=/var/lib/honeypot-sandbox
 base=${1:-${SANDBOX_LINUX_BASE:-$root_dir/base/ubuntu-noble.qcow2}}
 boot_dir="$root_dir/base/boot"
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
-[[ -r $base ]] || { echo "Missing sandbox base image: $base" >&2; exit 1; }
+[[ -r $base ]] || {
+  echo "Missing sandbox base image: $base" >&2; exit 1
+}
 
 kernel_name=$(
   virt-ls -a "$base" /boot |
@@ -16,14 +20,16 @@ kernel_name=$(
     sort -V |
     tail -n 1
 )
-[[ -n $kernel_name ]] || { echo "No Linux kernel found in $base" >&2; exit 1; }
+[[ -n $kernel_name ]] || {
+  echo "No Linux kernel found in $base" >&2; exit 1
+}
 initrd_name="initrd.img-${kernel_name#vmlinuz-}"
 
 # #4047: the base directory is normally a read-only mount (seal-linux-base.sh).
 # Nothing to write when the extracted kernel already matches the image; else
 # unseal for the write and seal again afterwards.
 if [[ -f $boot_dir/vmlinuz && -f $boot_dir/initrd.img &&
-      $(cat "$boot_dir/version" 2>/dev/null) == "$kernel_name" ]]; then
+  $(cat "$boot_dir/version" 2>/dev/null) == "$kernel_name" ]]; then
   echo "Direct-boot kernel already extracted: $kernel_name"
   exit 0
 fi

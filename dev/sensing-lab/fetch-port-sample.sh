@@ -55,15 +55,15 @@ ssh -o ConnectTimeout=20 "$VPS_HOST" "$remote_script"
 
 scp -q "${VPS_HOST}:/tmp/sample-${SAMPLE_NAME}.pcap" "${dest}/sample.pcap"
 ssh -o ConnectTimeout=20 "$VPS_HOST" \
-    "rm -f /tmp/sample-${SAMPLE_NAME}.pcap /tmp/sample-control.pcap /tmp/pcap-port-filter.py"
+  "rm -f /tmp/sample-${SAMPLE_NAME}.pcap /tmp/sample-control.pcap /tmp/pcap-port-filter.py"
 
 bytes=$(stat -c %s "${dest}/sample.pcap" 2>/dev/null || echo 0)
 echo "sensing-lab: var/pcap-${SAMPLE_NAME}/sample.pcap is $((bytes / 1024)) KB"
-if (( bytes <= 24 )); then
-    echo "sensing-lab: the sample holds no packets. Compare the control count" \
-         "above: a non-zero control means the scan worked and there genuinely" \
-         "was no matching traffic in that window." >&2
-    exit 1
+if ((bytes <= 24)); then
+  echo "sensing-lab: the sample holds no packets. Compare the control count" \
+    "above: a non-zero control means the scan worked and there genuinely" \
+    "was no matching traffic in that window." >&2
+  exit 1
 fi
 
 "${here}/usage.sh"

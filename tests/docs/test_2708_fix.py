@@ -13,14 +13,13 @@ never hashes file content and so cannot collide this way. This test pins
 that choice so a future edit does not quietly restore the fingerprint pin
 (or drop identity pinning back to implicit) on these two inputs.
 """
+
 import pathlib
 
 import pytest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-FILEBEAT_YML = (
-    REPO_ROOT / "arcane" / "home" / "honeypot-elk" / "analysis" / "filebeat.yml"
-)
+FILEBEAT_YML = REPO_ROOT / "arcane" / "home" / "honeypot-elk" / "analysis" / "filebeat.yml"
 
 
 def _input_block(text, input_id):

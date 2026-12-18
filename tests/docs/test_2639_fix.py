@@ -13,6 +13,7 @@ Checked against the parsed step structure, not a whole-file substring,
 so a `cleanup: true` that lands under the wrong step (e.g. build-push-
 action) would not pass this test.
 """
+
 import pathlib
 
 import pytest
@@ -47,9 +48,7 @@ def test_buildx_step_requests_cleanup_via_grep():
     pytest (see quality.yml), so this must pass even where PyYAML is
     absent and the test above is skipped."""
     lines = CONTAINERS_WORKFLOW.read_text(encoding="utf-8").splitlines()
-    buildx_index = next(
-        i for i, line in enumerate(lines) if "docker/setup-buildx-action@" in line
-    )
+    buildx_index = next(i for i, line in enumerate(lines) if "docker/setup-buildx-action@" in line)
     next_step_index = next(
         (
             i

@@ -2,7 +2,13 @@
 Description=Watch for queued honeypot sandbox jobs
 
 [Path]
-PathChanged=/var/lib/honeypot-sandbox/inbox/queued
+# #4443: PathExistsGlob, not PathChanged on the directory. systemd checks the
+# glob again whenever the worker finishes, so a job that is still queued (it
+# arrived while the worker was ending, or the worker found its lock held by the
+# netgw gate or a maintenance step) starts the worker again instead of waiting
+# for the next unrelated change. Writers rename *.json.new to *.json, so a job
+# only matches once it is complete.
+PathExistsGlob=/var/lib/honeypot-sandbox/inbox/queued/*.json
 Unit=honeypot-sandbox-worker.service
 
 [Install]

@@ -45,11 +45,13 @@ class _FakeContracts(types.ModuleType):
         return _Transcript("\n".join(commands)), len(commands)
 
     def session_prompt(self, transcript, duration_seconds, command_count, auth_success):
-        self.calls.append({
-            "duration_seconds": duration_seconds,
-            "command_count": command_count,
-            "auth_success": auth_success,
-        })
+        self.calls.append(
+            {
+                "duration_seconds": duration_seconds,
+                "command_count": command_count,
+                "auth_success": auth_success,
+            }
+        )
         return (
             f"PROMPT(duration={max(0.0, float(duration_seconds)):.1f}s,"
             f"commands={command_count},"
@@ -67,7 +69,6 @@ def load_probe():
     saved = sys.modules.get("contracts")
     sys.modules["contracts"] = fake
     try:
-
         spec = importlib.util.spec_from_file_location("probe_real_session", PROBE_PATH)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -127,10 +128,9 @@ class ExactnessTest(unittest.TestCase):
         # A commands-carrying session whose logins all failed is unusual but
         # possible; auth_success=False here is evidence, not a default, so it
         # must still be prompted.
-        out, fake = run_stage1({
-            "sessions": [session(auth_success=False, closed=True,
-                                 duration_seconds=0.0)]
-        })
+        out, fake = run_stage1(
+            {"sessions": [session(auth_success=False, closed=True, duration_seconds=0.0)]}
+        )
         self.assertEqual(len(out["prompts"]), 1)
         self.assertIn("auth_success=false", out["prompts"][0]["user_prompt"])
         self.assertEqual(fake.calls[0]["duration_seconds"], 0.0)
@@ -145,11 +145,19 @@ class ExactnessTest(unittest.TestCase):
 
 class UnresolvableMetadataTest(unittest.TestCase):
     def test_unobserved_auth_is_reported_not_defaulted(self):
-        out, fake = run_stage1({
-            "sessions": [session(auth_success=None, metadata_gaps=[
-                "auth_success: no cowrie.login.success/cowrie.login.failed event "
-                "found for this session inside the lookback window"])]
-        })
+        out, fake = run_stage1(
+            {
+                "sessions": [
+                    session(
+                        auth_success=None,
+                        metadata_gaps=[
+                            "auth_success: no cowrie.login.success/cowrie.login.failed event "
+                            "found for this session inside the lookback window"
+                        ],
+                    )
+                ]
+            }
+        )
         self.assertEqual(out["prompts"], [])
         self.assertEqual(fake.calls, [], "no prompt may be fabricated without auth evidence")
         skipped = out["skipped_sessions"]
@@ -158,22 +166,32 @@ class UnresolvableMetadataTest(unittest.TestCase):
         self.assertIn("cowrie.login.success", skipped[0]["note"])
 
     def test_missing_duration_is_reported_not_defaulted(self):
-        out, fake = run_stage1({
-            "sessions": [
-                session(session_id="noclose",
+        out, fake = run_stage1(
+            {
+                "sessions": [
+                    session(
+                        session_id="noclose",
                         closed=False,
                         duration_seconds=None,
-                        metadata_gaps=["duration_seconds: no cowrie.session.closed "
-                                       "event found for this session inside the "
-                                       "lookback window"]),
-                session(session_id="close_nodur",
+                        metadata_gaps=[
+                            "duration_seconds: no cowrie.session.closed "
+                            "event found for this session inside the "
+                            "lookback window"
+                        ],
+                    ),
+                    session(
+                        session_id="close_nodur",
                         closed=True,
                         duration_seconds=None,
-                        metadata_gaps=["duration_seconds: cowrie.session.closed "
-                                       "observed but carried no usable "
-                                       "honeypot.duration"]),
-            ]
-        })
+                        metadata_gaps=[
+                            "duration_seconds: cowrie.session.closed "
+                            "observed but carried no usable "
+                            "honeypot.duration"
+                        ],
+                    ),
+                ]
+            }
+        )
         self.assertEqual(out["prompts"], [])
         self.assertEqual(fake.calls, [])
         fields = {s["session_id"]: s["unresolvable_fields"] for s in out["skipped_sessions"]}
@@ -182,12 +200,21 @@ class UnresolvableMetadataTest(unittest.TestCase):
         self.assertIn("would have required inventing inputs", out["skipped_note"])
 
     def test_both_fields_missing_names_them_together(self):
-        out, _ = run_stage1({
-            "sessions": [session(auth_success=None, duration_seconds=None,
-                                 metadata_gaps=["no login-outcome or session-close "
-                                                "evidence for this session inside the "
-                                                "lookback window"])]
-        })
+        out, _ = run_stage1(
+            {
+                "sessions": [
+                    session(
+                        auth_success=None,
+                        duration_seconds=None,
+                        metadata_gaps=[
+                            "no login-outcome or session-close "
+                            "evidence for this session inside the "
+                            "lookback window"
+                        ],
+                    )
+                ]
+            }
+        )
         self.assertEqual(
             out["skipped_sessions"][0]["unresolvable_fields"],
             ["auth_success", "duration_seconds"],
@@ -200,8 +227,7 @@ class UnresolvableMetadataTest(unittest.TestCase):
         out, fake = run_stage1({"sessions": [session(duration_seconds=True)]})
         self.assertEqual(out["prompts"], [])
         self.assertEqual(fake.calls, [])
-        self.assertEqual(out["skipped_sessions"][0]["unresolvable_fields"],
-                         ["duration_seconds"])
+        self.assertEqual(out["skipped_sessions"][0]["unresolvable_fields"], ["duration_seconds"])
 
 
 class StageZeroMergeFixturesTest(unittest.TestCase):

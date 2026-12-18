@@ -75,9 +75,7 @@ def request_json(url: str, timeout: int = 10) -> dict[str, Any]:
 
 
 def run_json(command: list[str], timeout: int = 15) -> Any:
-    completed = subprocess.run(
-        command, check=True, capture_output=True, text=True, timeout=timeout
-    )
+    completed = subprocess.run(command, check=True, capture_output=True, text=True, timeout=timeout)
     return json.loads(completed.stdout)
 
 
@@ -98,9 +96,9 @@ def collect_snapshot(
     snapshot: dict[str, Any] = {"models": [], "runtime": {}, "host": {}}
     tags = request_json(f"{base_url.rstrip('/')}/api/tags")
     snapshot["models"] = tags.get("models", [])
-    snapshot["runtime"]["ollama_version"] = request_json(
-        f"{base_url.rstrip('/')}/api/version"
-    ).get("version")
+    snapshot["runtime"]["ollama_version"] = request_json(f"{base_url.rstrip('/')}/api/version").get(
+        "version"
+    )
 
     inspected = run_json(["docker", "inspect", container])
     if not isinstance(inspected, list) or not inspected:
@@ -269,7 +267,7 @@ def evaluate_drift(manifest: dict[str, Any], snapshot: dict[str, Any]) -> dict[s
         overall = "drift"
     return {
         "schema_version": 1,
-        "checked_at": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+        "checked_at": dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z"),
         "overall": overall,
         "slots": slot_status,
         "runtime": {"status": "approved" if not runtime_codes else "drift", "codes": runtime_codes},
@@ -378,12 +376,18 @@ def approval_record(manifest: dict[str, Any]) -> str:
             f"| {name} | `{artifact['tag']}@sha256:{artifact['digest']}` | "
             f"{approval['date']} | `{approval['report_sha256']}` | {approval['decision_record']} |"
         )
-    lines.extend(["", "Rollback restores a specifically named backup; no latest/automatic selection is allowed.", ""])
+    lines.extend(
+        [
+            "",
+            "Rollback restores a specifically named backup; no latest/automatic selection is allowed.",
+            "",
+        ]
+    )
     return "\n".join(lines)
 
 
 def backup_pair(manifest_path: Path, record_path: Path, backup_root: Path) -> str:
-    backup_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup_id = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
     destination = backup_root / backup_id
     suffix = 0
     while destination.exists():
@@ -444,15 +448,19 @@ def command_check(args: argparse.Namespace) -> int:
         # exists so an operator can drill the absence path without editing
         # the reviewed manifest. getattr keeps hand-built argparse
         # namespaces from older harnesses working.
-        expected_gpu_uuid = getattr(args, "expected_gpu_uuid", None) or manifest["approved_host"].get("gpu_uuid")
-        snapshot = read_json(args.snapshot) if args.snapshot else collect_snapshot(
-            args.base_url, args.container, expected_gpu_uuid
+        expected_gpu_uuid = getattr(args, "expected_gpu_uuid", None) or manifest[
+            "approved_host"
+        ].get("gpu_uuid")
+        snapshot = (
+            read_json(args.snapshot)
+            if args.snapshot
+            else collect_snapshot(args.base_url, args.container, expected_gpu_uuid)
         )
         status = evaluate_drift(manifest, snapshot)
     except Exception as exc:
         status = {
             "schema_version": 1,
-            "checked_at": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+            "checked_at": dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z"),
             "overall": "unavailable",
             "codes": _inspection_codes(exc),
             "advisory_only": True,
@@ -569,7 +577,13 @@ def main() -> int:
     args = build_parser().parse_args()
     try:
         return args.func(args)
-    except (OSError, ValueError, json.JSONDecodeError, urllib.error.URLError, subprocess.SubprocessError) as exc:
+    except (
+        OSError,
+        ValueError,
+        json.JSONDecodeError,
+        urllib.error.URLError,
+        subprocess.SubprocessError,
+    ) as exc:
         print(json.dumps({"error": type(exc).__name__, "message": str(exc)}))
         return 64
 

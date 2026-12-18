@@ -30,16 +30,30 @@ aud=apiary-backend
 case "${4:-}" in
   --aud) aud=${5:?--aud needs an audience} ;;
   "") ;;
-  *) echo "unknown option ${4}" >&2; exit 2 ;;
+  *)
+    echo "unknown option ${4}" >&2; exit 2
+    ;;
 esac
-[[ "$aud" =~ ^[A-Za-z0-9._:-]{1,64}$ ]] || { echo "bad audience" >&2; exit 2; }
-[[ "$caller" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || { echo "bad caller name" >&2; exit 2; }
-[[ "$method" =~ ^(GET|HEAD|POST|PUT|PATCH|DELETE)$ ]] || { echo "bad method" >&2; exit 2; }
-[[ "$path" =~ ^/api/v1/[A-Za-z0-9._~%/-]*$ || "$path" =~ ^/export/[A-Za-z0-9._-]+$ ]] || { echo "bad path (no query, no quotes)" >&2; exit 2; }
+[[ "$aud" =~ ^[A-Za-z0-9._:-]{1,64}$ ]] || {
+  echo "bad audience" >&2; exit 2
+}
+[[ "$caller" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || {
+  echo "bad caller name" >&2; exit 2
+}
+[[ "$method" =~ ^(GET|HEAD|POST|PUT|PATCH|DELETE)$ ]] || {
+  echo "bad method" >&2; exit 2
+}
+[[ "$path" =~ ^/api/v1/[A-Za-z0-9._~%/-]*$ || "$path" =~ ^/export/[A-Za-z0-9._-]+$ ]] || {
+  echo "bad path (no query, no quotes)" >&2; exit 2
+}
 kid=$(head -1 "$dir/$caller.kid" 2>/dev/null || true)
-[[ "$kid" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "no service identity for $caller in $dir (run issue-service-identity.sh)" >&2; exit 2; }
+[[ "$kid" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || {
+  echo "no service identity for $caller in $dir (run issue-service-identity.sh)" >&2; exit 2
+}
 key="$dir/$kid.key"
-[[ -r "$key" ]] || { echo "the key for $kid is not readable" >&2; exit 2; }
+[[ -r "$key" ]] || {
+  echo "the key for $kid is not readable" >&2; exit 2
+}
 
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 now=$(date -u +%s)
@@ -50,6 +64,6 @@ claims=$(printf '{"iss":"%s","sub":"service:%s","aud":"%s","iat":%d,"nbf":%d,"ex
 input="$header.$claims"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s' "$input" > "$work/input"
+printf '%s' "$input" >"$work/input"
 signature=$(openssl pkeyutl -sign -inkey "$key" -rawin -in "$work/input" | b64url)
 printf '%s.%s\n' "$input" "$signature"

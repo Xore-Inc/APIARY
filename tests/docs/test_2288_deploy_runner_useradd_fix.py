@@ -10,13 +10,14 @@ group was already present, masking the bug; on a fresh tier-3 rebuild
 /etc/group) the useradd failed.
 """
 
+
 def test_runner_user_group_is_groupaddd():
     """The script must groupadd RUNNER_USER as well as RUNNER_GROUP."""
     with open("scripts/github-ci-runner/install-deploy-runner.sh") as f:
         src = f.read()
     # Both groupadd calls must be present
-    assert "groupadd --system \"$RUNNER_GROUP\"" in src, "RUNNER_GROUP groupadd missing"
-    assert "groupadd --system \"$RUNNER_USER\"" in src, "RUNNER_USER groupadd missing (the #2288 fix)"
+    assert 'groupadd --system "$RUNNER_GROUP"' in src, "RUNNER_GROUP groupadd missing"
+    assert 'groupadd --system "$RUNNER_USER"' in src, "RUNNER_USER groupadd missing (the #2288 fix)"
     # useradd -g must reference RUNNER_USER (the primary group)
     assert '-g "$RUNNER_USER"' in src, "useradd -g RUNNER_USER missing"
 

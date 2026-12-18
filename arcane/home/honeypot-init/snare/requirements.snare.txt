@@ -2,8 +2,12 @@
 # newest releases (#3941 B6). Replaces upstream's requirements.txt, whose pins
 # (aiohttp 3.7.4, beautifulsoup4 4.6.3, cssutils 1.0.2, ...) do not build on
 # current Python. pycodestyle is upstream's lint tool, not a runtime need.
+# setuptools: snare/utils/snare_helpers.py imports distutils, which Python
+# 3.12+ only has through setuptools' shim. pip: bin/snare does `import pip`.
 aiohttp==3.14.5
 aiohttp-jinja2==1.6
 beautifulsoup4==4.15.0
 cssutils==2.15.0
 gitpython==3.2.1
+pip==26.3
+setuptools==84.2.1

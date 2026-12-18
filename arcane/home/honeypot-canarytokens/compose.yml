@@ -90,7 +90,7 @@ services:
     # 17 keys); the move is one-way, an 8.x RDB does not load on 7.x, so
     # rollback is the pre-upgrade volume tarball plus the old image. Redis 8
     # is RSALv2/SSPLv1/AGPLv3; private use only, never redistributed.
-    image: ghcr.io/xore-inc/base-redis:8.12.0-alpine3.23@sha256:abf5294d1dbd57b230a56c97efbd7ccd5f68f81ece194948b0f9a01259691cee
+    image: ghcr.io/xore-inc/base-redis:8.12.0-alpine3.23@sha256:279da91dbe6e87194d3dd9b448d93ff3215d84bdbb4b0d1aafb7e002fa8849e8
     container_name: hp-canarytokens-redis
     # #3596 (swarm phase 9 leg C): LEGACY, the rollback for the swarm stack
     # canarytokens-redis (swarm/stacks/canarytokens-redis), which opens the
@@ -236,6 +236,12 @@ services:
       - LOG_FILE=/logs/switchboard.log
       - CANARY_REDIS_HOST=canarytokens-redis
       - CANARY_CHANNEL_HTTP_PORT=8083
+      # #4615: the client address of a public hit. Traefik sets X-Real-Ip
+      # (upstream's default REAL_IP_HEADER) to its own peer, the Cloudflare
+      # edge, so every public fire was filed against Cloudflare. A hit
+      # without the header (a WireGuard-side test fire) falls back to the
+      # peer address as before.
+      - CANARY_REAL_IP_HEADER=cf-connecting-ip
       # PUBLIC_IP/DOMAINS/NXDOMAINS are documented as frontend-only settings
       # upstream, but switchboard needs them too: switchboard.tac's own
       # import chain (channel_dns -> queries -> channel_output_webhook ->
@@ -356,7 +362,7 @@ services:
   # connection, so a new task is found on the next reconnect.
   canarytokens-redis-relay:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:e065084a74db16434db19687c3e3ca5a16e299c42b4fa4ba627531347e057813
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
     container_name: hp-canarytokens-redis-relay
     restart: unless-stopped
     command: ['TCP4-LISTEN:6379,fork,reuseaddr', 'TCP4:canarytokens-redis_redis:6379,connect-timeout=5']

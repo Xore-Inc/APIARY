@@ -65,7 +65,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import live_common  # noqa: E402
 import live_feed  # noqa: E402
 
-SOCKET = Path(os.environ.get("APIARY_LIVE_SOCKET", str(live_common.LIVE_DIR / "sock" / "bridge.sock")))
+SOCKET = Path(
+    os.environ.get("APIARY_LIVE_SOCKET", str(live_common.LIVE_DIR / "sock" / "bridge.sock"))
+)
 SOCKET_GROUP = os.environ.get("APIARY_LIVE_GROUP", "apiary-live")
 ACCESS_LOG = Path(os.environ.get("APIARY_LIVE_ACCESS_LOG", "/var/log/apiary-live/access.jsonl"))
 KILL_FLAG = Path(os.environ.get("NETGW_STATE_DIR", "/var/lib/honeypot-sandbox/netgw")) / "killed"
@@ -162,8 +164,13 @@ def release(session_id: int) -> None:
 def libvirt_vnc_port(domain: str) -> int:
     """The domain's VNC port, only when its display listens on loopback."""
     try:
-        out = subprocess.run([VIRSH, "-c", LIBVIRT_URI, "vncdisplay", domain], capture_output=True,
-                             text=True, timeout=10, check=True).stdout.strip()
+        out = subprocess.run(
+            [VIRSH, "-c", LIBVIRT_URI, "vncdisplay", domain],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        ).stdout.strip()
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
         raise Refused("no-display", f"{domain} has no live display") from None
     match = re.fullmatch(r"(127\.0\.0\.1|localhost|\[::1\])?:(\d{1,3})", out)
@@ -202,9 +209,17 @@ class Reader:
 
 
 class InputGate:
-    def __init__(self, interactive: bool, per_sec: int = INPUT_EVENTS_PER_SEC, route: str = "", run_id: str = "",
-                 control_dir: Path | None = None):
+    def __init__(
+        self,
+        interactive: bool,
+        per_sec: int = INPUT_EVENTS_PER_SEC,
+        route: str = "",
+        run_id: str = "",
+        control_dir: Path | None = None,
+        actor: str = "",
+    ):
         self.interactive = interactive
+        self.actor = actor
         self.per_sec = per_sec
         self.window = (time.monotonic(), 0)
         self.forwarded = 0
@@ -215,6 +230,64 @@ class InputGate:
         self.route, self.run_id, self.control_dir = route, run_id, control_dir
         self._mode = (0.0, True)
         self._touched = 0.0
+        # #4568 (apiary-dashboard#612 item 23): the forwarded input, as the run's
+        # input log: clicks with their position, key presses counted per second
+        # (never which key), so the replay and "user-started" have the moments.
+        self._buttons = 0
+        self._keys = (0.0, 0)
+
+    def _log(self, entry: dict) -> None:
+        if self.route and self.run_id:
+            live_common.append_input(
+                self.route,
+                {
+                    "t": round(time.time(), 3),
+                    "run_id": self.run_id,
+                    "actor": self.actor[:128],
+                    **entry,
+                },
+                self.control_dir,
+            )
+
+    def record_key(self, down: bool) -> None:
+        if not down:
+            return
+        now = time.time()
+        start, count = self._keys
+        if count and now - start >= 1.0:
+            self._log(
+                {
+                    "kind": "keys",
+                    "count": count,
+                    "t": round(start, 3),
+                    "until": round(time.time(), 3),
+                }
+            )
+            start, count = now, 0
+        self._keys = (start if count else now, count + 1)
+
+    def record_pointer(self, mask: int, x: int, y: int) -> None:
+        pressed = mask & ~self._buttons
+        self._buttons = mask
+        if pressed & 0x07:
+            self.flush_keys()
+            button = "left" if pressed & 1 else "middle" if pressed & 2 else "right"
+            self._log({"kind": "click", "button": button, "x": x, "y": y})
+        elif pressed & 0x18:
+            self._log({"kind": "scroll", "x": x, "y": y})
+
+    def flush_keys(self) -> None:
+        start, count = self._keys
+        if count:
+            self._log(
+                {
+                    "kind": "keys",
+                    "count": count,
+                    "t": round(start, 3),
+                    "until": round(time.time(), 3),
+                }
+            )
+            self._keys = (0.0, 0)
 
     def analyst_drives(self) -> bool:
         if not self.route:
@@ -223,7 +296,11 @@ class InputGate:
         checked, drives = self._mode
         if now - checked >= 0.5:
             state = live_common.read_control(self.route, self.run_id, self.control_dir)
-            drives = state is None or not state.get("controllable") or (state.get("mode") == "analyst" and not state.get("stopping"))
+            drives = (
+                state is None
+                or not state.get("controllable")
+                or (state.get("mode") == "analyst" and not state.get("stopping"))
+            )
             self._mode = (now, drives)
         return drives
 
@@ -255,11 +332,15 @@ def filter_encodings(body: bytes, interactive: bool) -> bytes:
     count = int.from_bytes(body[1:3], "big")
     keep = []
     for i in range(count):
-        value = int.from_bytes(body[3 + 4 * i:7 + 4 * i], "big", signed=True)
+        value = int.from_bytes(body[3 + 4 * i : 7 + 4 * i], "big", signed=True)
         if value in ENC_BLOCKED or (value == ENC_QEMU_EXT_KEY and not interactive):
             continue
         keep.append(value)
-    return b"\x00" + len(keep).to_bytes(2, "big") + b"".join(v.to_bytes(4, "big", signed=True) for v in keep)
+    return (
+        b"\x00"
+        + len(keep).to_bytes(2, "big")
+        + b"".join(v.to_bytes(4, "big", signed=True) for v in keep)
+    )
 
 
 def client_to_guest(reader: Reader, guest: socket.socket, gate: InputGate) -> None:
@@ -272,7 +353,9 @@ def client_to_guest(reader: Reader, guest: socket.socket, gate: InputGate) -> No
     guest.sendall(version)
     security = reader.take(1)
     if security != b"\x01":
-        raise Closed(f"security type {security[0]} not supported (the guest display has no password; access is the token)")
+        raise Closed(
+            f"security type {security[0]} not supported (the guest display has no password; access is the token)"
+        )
     guest.sendall(security)
     reader.take(1)  # ClientInit shared-flag: always shared, so viewers never disconnect each other
     guest.sendall(b"\x01")
@@ -295,10 +378,14 @@ def client_to_guest(reader: Reader, guest: socket.socket, gate: InputGate) -> No
                 gate.dropped += 1
             elif gate.allow():
                 guest.sendall(bytes([kind]) + body)
+                gate.record_key(body[0] != 0)
         elif kind == MSG_POINTER_EVENT:
             body = reader.take(5)
             if gate.allow():
                 guest.sendall(bytes([kind]) + body)
+                gate.record_pointer(
+                    body[0], int.from_bytes(body[1:3], "big"), int.from_bytes(body[3:5], "big")
+                )
         elif kind == MSG_CLIENT_CUT_TEXT:
             head = reader.take(7)
             # Signed: a negative length is the Extended Clipboard form, |length| bytes.
@@ -312,10 +399,14 @@ def client_to_guest(reader: Reader, guest: socket.socket, gate: InputGate) -> No
             if sub != QEMU_EXT_KEY:
                 raise Closed(f"QEMU client message {sub} not supported")
             body = reader.take(10)
-            if int.from_bytes(body[2:6], "big") in RESERVED_KEYSYMS or int.from_bytes(body[6:10], "big") in RESERVED_KEYCODES:
+            if (
+                int.from_bytes(body[2:6], "big") in RESERVED_KEYSYMS
+                or int.from_bytes(body[6:10], "big") in RESERVED_KEYCODES
+            ):
                 gate.dropped += 1
             elif gate.allow():
                 guest.sendall(bytes([kind, sub]) + body)
+                gate.record_key(int.from_bytes(body[0:2], "big") != 0)
         else:
             raise Closed(f"unknown RFB client message type {kind}")
 
@@ -371,8 +462,13 @@ def read_hello(sock: socket.socket) -> tuple[str, bytes]:
     return parts[1], rest
 
 
-def authorize(token: str, key: bytes, now: float | None = None, active_dir: Path | None = None,
-              kind: str = "apiary-live") -> tuple[dict, dict, bool]:
+def authorize(
+    token: str,
+    key: bytes,
+    now: float | None = None,
+    active_dir: Path | None = None,
+    kind: str = "apiary-live",
+) -> tuple[dict, dict, bool]:
     """(token payload, active state, interactive) or Refused."""
     try:
         payload = live_common.verify(token, key, now, kind)
@@ -423,7 +519,9 @@ def serve_feed(client: socket.socket, payload: dict, state: dict, entry: dict, s
         gone.set()
 
     threading.Thread(target=watch_client, daemon=True).start()
-    feed = live_feed.Feed(state, control_reader=lambda: live_common.read_control(payload["route"], payload["run"]))
+    feed = live_feed.Feed(
+        state, control_reader=lambda: live_common.read_control(payload["route"], payload["run"])
+    )
     sent = 0
     reason = "client closed"
     try:
@@ -467,7 +565,12 @@ def serve_feed(client: socket.socket, payload: dict, state: dict, entry: dict, s
     finally:
         feed.close()
         release_feed(sid)
-        entry.update(result="ended", reason=reason, events=sent, seconds=int(time.time() - entry["started_at"]))
+        entry.update(
+            result="ended",
+            reason=reason,
+            events=sent,
+            seconds=int(time.time() - entry["started_at"]),
+        )
         access_log(entry)
 
 
@@ -492,12 +595,30 @@ def serve_control(client: socket.socket, payload: dict, state: dict, entry: dict
         raise Refused("stopping", "the run is stopping")
     if payload["action"] in ("take", "release") and not state.get("interactive"):
         raise Refused("not-interactive", "this run was not started with analyst control")
-    request = {"run_id": payload["run"], "action": payload["action"], "seconds": int(payload.get("seconds", 0)),
-               "actor": payload["actor"], "at": round(time.time(), 3), "nonce": payload["nonce"]}
+    request = {
+        "run_id": payload["run"],
+        "action": payload["action"],
+        "seconds": int(payload.get("seconds", 0)),
+        "actor": payload["actor"],
+        "at": round(time.time(), 3),
+        "nonce": payload["nonce"],
+    }
     live_common.append_request(payload["route"], request)
-    client.sendall(("OK " + json.dumps({"queued": payload["action"], "seconds": request["seconds"],
-                                        "ends_by": control.get("ends_by"), "cap_ends_by": control.get("cap_ends_by"),
-                                        "mode": control.get("mode")}) + "\n").encode())
+    client.sendall(
+        (
+            "OK "
+            + json.dumps(
+                {
+                    "queued": payload["action"],
+                    "seconds": request["seconds"],
+                    "ends_by": control.get("ends_by"),
+                    "cap_ends_by": control.get("cap_ends_by"),
+                    "mode": control.get("mode"),
+                }
+            )
+            + "\n"
+        ).encode()
+    )
     entry.update(result="queued", action=payload["action"], seconds=request["seconds"])
     access_log(entry)
 
@@ -514,9 +635,18 @@ class Handler(socketserver.BaseRequestHandler):
             word, args, rest = read_any_hello(client)
             if word != "APIARY-LIVE/1":
                 kind = "apiary-ctl" if word == "APIARY-CTL/1" else "apiary-feed"
-                entry["event"] = {"APIARY-FEED/1": "live-feed", "APIARY-STREAM/1": "live-stream", "APIARY-CTL/1": "live-control"}[word]
+                entry["event"] = {
+                    "APIARY-FEED/1": "live-feed",
+                    "APIARY-STREAM/1": "live-stream",
+                    "APIARY-CTL/1": "live-control",
+                }[word]
                 payload, state, _ = authorize(args[0], self.server.key, kind=kind)
-                entry.update(run=payload["run"], route=payload["route"], actor=payload["actor"], job=state.get("job"))
+                entry.update(
+                    run=payload["run"],
+                    route=payload["route"],
+                    actor=payload["actor"],
+                    job=state.get("job"),
+                )
                 if word == "APIARY-FEED/1":
                     serve_feed(client, payload, state, entry, sid)
                 elif word == "APIARY-STREAM/1":
@@ -526,8 +656,14 @@ class Handler(socketserver.BaseRequestHandler):
                 return
             token = args[0]
             payload, state, interactive = authorize(token, self.server.key)
-            entry.update(run=payload["run"], route=payload["route"], actor=payload["actor"], job=state.get("job"),
-                         requested=payload["mode"], mode="interact" if interactive else "view")
+            entry.update(
+                run=payload["run"],
+                route=payload["route"],
+                actor=payload["actor"],
+                job=state.get("job"),
+                requested=payload["mode"],
+                mode="interact" if interactive else "view",
+            )
             admit(sid, payload["run"])
             admitted = True
             guest = connect_target(state["vnc"])
@@ -554,7 +690,9 @@ class Handler(socketserver.BaseRequestHandler):
             access_log(entry)
             return
 
-        gate = InputGate(interactive, route=payload["route"], run_id=payload["run"])
+        gate = InputGate(
+            interactive, route=payload["route"], run_id=payload["run"], actor=str(payload["actor"])
+        )
         down = [0]
         reason = ["client closed"]
         stop = threading.Event()
@@ -600,8 +738,16 @@ class Handler(socketserver.BaseRequestHandler):
         finally:
             guest.close()
             release(sid)
-            entry.update(result="ended", reason=reason[0], seconds=int(time.time() - started), bytes_down=down[0],
-                         input_forwarded=gate.forwarded, input_dropped=gate.dropped, input_held=gate.held)
+            gate.flush_keys()
+            entry.update(
+                result="ended",
+                reason=reason[0],
+                seconds=int(time.time() - started),
+                bytes_down=down[0],
+                input_forwarded=gate.forwarded,
+                input_dropped=gate.dropped,
+                input_held=gate.held,
+            )
             access_log(entry)
             log(f"session {payload['run']} ended: {reason[0]}")
 

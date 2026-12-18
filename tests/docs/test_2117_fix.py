@@ -63,9 +63,7 @@ def test_query_vector_model_and_filter_model_are_the_same_identifier():
     # still required to be `&<identifier>` -- an expression here would be
     # exactly the "second separately-sourced model" this test exists to
     # prevent.
-    knn_call = re.search(
-        r"knn_body\(\s*(?:\w+,\s*)?&(\w+),\s*&vector,\s*limit\s*\)", src
-    )
+    knn_call = re.search(r"knn_body\(\s*(?:\w+,\s*)?&(\w+),\s*&vector,\s*limit\s*\)", src)
     assert embed_call, "could not find the embed() call site in search()"
     assert knn_call, "could not find the knn_body() call site in search()"
     assert embed_call.group(1) == knn_call.group(1), (
@@ -95,16 +93,14 @@ def test_empty_after_filter_reports_available_true_without_fallback():
     assert re.search(
         r"return Json\(empty_hits_response\(\s*(?:\w+,\s*)?foreign_count\s*\)\);", src
     ), "the empty-after-filter path must return the explicit empty response"
-    assert 'fn empty_hits_response' in src and '"available": true' in src, (
+    assert "fn empty_hits_response" in src and '"available": true' in src, (
         "empty_hits_response must still report available: true (filtered-out, not failed)"
     )
     # Exactly one *production* call site building the kNN body, and it always
     # carries the model filter -- no second, unfiltered query path to fall
     # back to. Matching `&model` specifically is what separates it from the
     # in-file unit tests, which pass a model string literal.
-    production = re.findall(
-        r"knn_body\(\s*(?:\w+,\s*)?&model,\s*&vector,\s*limit\s*\)", src
-    )
+    production = re.findall(r"knn_body\(\s*(?:\w+,\s*)?&model,\s*&vector,\s*limit\s*\)", src)
     assert len(production) == 1, (
         "knn_body must be called exactly once from the request path, always "
         f"with the model filter; found {len(production)}"

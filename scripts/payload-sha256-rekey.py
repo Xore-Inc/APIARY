@@ -151,7 +151,9 @@ def rekey(directory, apply, log):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     parser.add_argument("--dir", required=True, help="capture directory (the Dionaea binaries dir)")
-    parser.add_argument("--apply", action="store_true", help="create the hardlinks (default: dry run)")
+    parser.add_argument(
+        "--apply", action="store_true", help="create the hardlinks (default: dry run)"
+    )
     parser.add_argument("--log", help="write a TSV of name, md5, sha256, action to this path")
     args = parser.parse_args(argv)
     log_path = args.log or os.devnull

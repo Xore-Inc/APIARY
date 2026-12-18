@@ -53,6 +53,7 @@ everything below is stdlib plus pytest, and the Go and Node suites are checked
 as source rather than executed -- the two Go modules and the frontend each have
 their own CI rows that run them for real.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -129,11 +130,19 @@ def test_both_credentials_files_declare_the_same_vocabulary():
     left = _read(HTTP / "credentials.go")
     right = _read(ASA / "credentials.go")
     for state in CREDENTIAL_STATES:
-        assert f'= "{state}"' in left and f'= "{state}"' in right, f"{state!r} is not declared in both"
+        assert f'= "{state}"' in left and f'= "{state}"' in right, (
+            f"{state!r} is not declared in both"
+        )
     for outcome in AUTH_OUTCOMES:
-        assert f'= "{outcome}"' in left and f'= "{outcome}"' in right, f"{outcome!r} is not declared in both"
-    for tag in ('json:"credential_status"', 'json:"credential_present"',
-                'json:"credential_indicator_match"', 'json:"auth_outcome"'):
+        assert f'= "{outcome}"' in left and f'= "{outcome}"' in right, (
+            f"{outcome!r} is not declared in both"
+        )
+    for tag in (
+        'json:"credential_status"',
+        'json:"credential_present"',
+        'json:"credential_indicator_match"',
+        'json:"auth_outcome"',
+    ):
         assert tag in _read(HTTP / "main.go") and tag in _read(ASA / "main.go")
 
 
@@ -163,7 +172,7 @@ def test_the_event_struct_has_no_password_field(sensor, root):
     the Go field name so a rename cannot hide it.
     """
     main = _read(root / "main.go")
-    struct = main[main.index("type event struct"):]
+    struct = main[main.index("type event struct") :]
     struct = struct[: struct.index("\n}\n")]
     assert 'json:"password"' not in struct, f"{sensor}'s event still carries a password field"
     assert not re.search(r"\bPassword\b", struct), f"{sensor}'s event still has a Password member"
@@ -178,15 +187,15 @@ def test_the_three_axes_are_present_and_typed_as_claimed(sensor, root):
     indistinguishable from a request that carried no credential.
     """
     main = _read(root / "main.go")
-    struct = main[main.index("type event struct"):]
+    struct = main[main.index("type event struct") :]
     struct = struct[: struct.index("\n}\n")]
 
-    assert "CredentialStatus string `json:\"credential_status\"`" in struct
-    assert "CredentialPresent *bool `json:\"credential_present\"`" in struct, (
+    assert 'CredentialStatus string `json:"credential_status"`' in struct
+    assert 'CredentialPresent *bool `json:"credential_present"`' in struct, (
         f"{sensor}: credential_present must be a *bool so unknown can be null"
     )
     assert "CredentialIndicatorMatch bool" in struct
-    assert "AuthOutcome string `json:\"auth_outcome\"`" in struct
+    assert 'AuthOutcome string `json:"auth_outcome"`' in struct
     # The account half is kept on purpose: a spray is a spray of accounts, and
     # a username is not a secret. Matched on the tag, not the whole line, so
     # `omitempty` is allowed.
@@ -219,9 +228,9 @@ def test_unknown_is_never_assigned_from_the_absent_state(sensor, root):
         stripped = line.strip()
         if stripped.startswith("//"):
             continue
-        assert not re.search(r"=\s*credAbsent\b", stripped) or "==" in stripped or "!=" in stripped, (
-            f"{sensor}: an assignment to the absent state is not an equality check: {stripped!r}"
-        )
+        assert (
+            not re.search(r"=\s*credAbsent\b", stripped) or "==" in stripped or "!=" in stripped
+        ), f"{sensor}: an assignment to the absent state is not an equality check: {stripped!r}"
     assert "credUnknown" in creds
 
 
@@ -242,7 +251,10 @@ def test_no_auth_outcome_is_derived_from_a_status_code(sensor, root):
             stripped = line.strip()
             if stripped.startswith("//"):
                 continue
-            assigns_outcome = re.search(r"\.\s*authOutcome\s*=|authOutcome\s*=\s*auth|=\s*auth(Real|Simulated|Unknown)\b", stripped)
+            assigns_outcome = re.search(
+                r"\.\s*authOutcome\s*=|authOutcome\s*=\s*auth|=\s*auth(Real|Simulated|Unknown)\b",
+                stripped,
+            )
             if not assigns_outcome:
                 continue
             assert "Status" not in stripped and "status" not in stripped, (
@@ -265,7 +277,9 @@ def test_the_bait_indicators_are_not_a_vendor_default_list(sensor, root):
             f"{sensor}: {vendor!r} looks like a vendor default-credential claim rather than "
             "this fleet's own fictional bait"
         )
-    assert "nexusai" in creds.lower(), "the bait indicators should be scoped to this fleet's persona"
+    assert "nexusai" in creds.lower(), (
+        "the bait indicators should be scoped to this fleet's persona"
+    )
 
 
 # ------------------------------------------------- the secret is scrubbed ----
@@ -286,7 +300,9 @@ def test_redaction_is_applied_to_every_channel_not_just_the_field(sensor, root):
 
 def test_all_three_implementations_agree_on_the_marker():
     """A reader comparing a fresh capture with a scrubbed one needs one word."""
-    assert f'= "{MARKER}"' in _read(HTTP / "credentials.go") or MARKER in _read(HTTP / "redaction.go")
+    assert f'= "{MARKER}"' in _read(HTTP / "credentials.go") or MARKER in _read(
+        HTTP / "redaction.go"
+    )
     assert f'MARKER: &str = "{MARKER}"' in _read(BACKEND / "secrets_boundary.rs")
 
 
@@ -323,13 +339,15 @@ def test_the_event_page_scrubs_the_raw_record_passthrough():
     """
     page = _read(BACKEND / "event_page.rs")
     assert "secrets_boundary::scrub_source(&sensor, &source)" in page
-    assert "record: record," in page or "record," in page, "the scrubbed value is what the field is built from"
+    assert "record: record," in page or "record," in page, (
+        "the scrubbed value is what the field is built from"
+    )
 
 
 def test_the_http_request_response_no_longer_offers_a_password_field():
     """Removed from the API too, not only from the event."""
     sensors = _read(BACKEND / "sensors.rs")
-    struct = sensors[sensors.index("pub struct HttpRequest"):]
+    struct = sensors[sensors.index("pub struct HttpRequest") :]
     struct = struct[: struct.index("\n}\n")]
     assert "pub password: String" not in struct
     assert "pub credential_status: String" in struct

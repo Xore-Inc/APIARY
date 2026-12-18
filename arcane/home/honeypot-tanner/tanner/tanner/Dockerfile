@@ -34,31 +34,41 @@ COPY compatibility_patch.py /tmp/compatibility_patch.py
 RUN python /tmp/compatibility_patch.py \
  && rm /tmp/compatibility_patch.py
 
-RUN python -m venv /opt/tanner/tanner-env \
- && /opt/tanner/tanner-env/bin/pip install --no-cache-dir --upgrade pip setuptools \
- && /opt/tanner/tanner-env/bin/pip install --no-cache-dir -r requirements.txt
+# #4460: the dependencies come from requirements.tanner.lock, a hash-pinned
+# lock of upstream's requirements.txt as compatibility_patch.py rewrites it
+# (scripts/python-locks.sh), installed by uv into the venv. uv is mounted
+# from its digest-pinned image for these steps only, so it never becomes a
+# layer of this single-stage image.
+COPY requirements.tanner.lock /tmp/requirements.tanner.lock
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8,source=/uv,target=/opt/uv/uv \
+    /opt/uv/uv venv --python /usr/local/bin/python /opt/tanner/tanner-env \
+ && /opt/uv/uv pip install --no-cache --require-hashes \
+      --python /opt/tanner/tanner-env/bin/python -r /tmp/requirements.tanner.lock \
+ && rm /tmp/requirements.tanner.lock
 
 # pylibinjection 0.2.4 (the latest release) from its hash-pinned sdist, with
 # the shipped Python<=3.10 C replaced by a fresh Cython translation of the
-# same .pyx. Cython is a build-only tool and is removed afterwards.
+# same .pyx. Cython (locked above, with the setuptools this build uses) is a
+# build-only tool and is removed afterwards.
 ARG PYLIBINJECTION_SDIST=https://files.pythonhosted.org/packages/15/ab/cb9def9573641030c30d1738b3eff3aca80ccfbfcc3080d3f40f54f43d19/pylibinjection-0.2.4.tar.gz
 ARG PYLIBINJECTION_SHA256=7ec090b437c2024886af3e3185c2cae6166628ce2198c8a92c23307e35e50f42
-ARG CYTHON_VERSION=3.3.2
 # pipefail: the hash check below is a pipe, and a failed checksum must fail the build.
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-RUN cd /tmp \
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8,source=/uv,target=/opt/uv/uv \
+    cd /tmp \
  && python -c "import urllib.request; urllib.request.urlretrieve('${PYLIBINJECTION_SDIST}', 'pylibinjection.tar.gz')" \
  && echo "${PYLIBINJECTION_SHA256}  pylibinjection.tar.gz" | sha256sum -c - \
  && tar xzf pylibinjection.tar.gz \
- && /opt/tanner/tanner-env/bin/pip install --no-cache-dir "cython==${CYTHON_VERSION}" \
  && rm pylibinjection-0.2.4/src/pylibinjection.c \
  && /opt/tanner/tanner-env/bin/cython -3 pylibinjection-0.2.4/src/pylibinjection.pyx -o pylibinjection-0.2.4/src/pylibinjection.c \
- && /opt/tanner/tanner-env/bin/pip install --no-cache-dir --no-build-isolation ./pylibinjection-0.2.4 \
- && /opt/tanner/tanner-env/bin/pip uninstall -y cython \
+ && /opt/uv/uv pip install --no-cache --no-build-isolation --no-deps \
+      --python /opt/tanner/tanner-env/bin/python ./pylibinjection-0.2.4 \
+ && /opt/uv/uv pip uninstall --python /opt/tanner/tanner-env/bin/python cython \
  && rm -rf /tmp/pylibinjection.tar.gz /tmp/pylibinjection-0.2.4 \
  && /opt/tanner/tanner-env/bin/python -c "import pylibinjection; assert pylibinjection.detect_sqli(b'1 UNION SELECT password FROM users--')['sqli']"
 
-RUN /opt/tanner/tanner-env/bin/pip install --no-cache-dir --no-deps . \
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8,source=/uv,target=/opt/uv/uv \
+    /opt/uv/uv pip install --no-cache --no-deps --python /opt/tanner/tanner-env/bin/python . \
  && /opt/tanner/tanner-env/bin/python -c "import redis.asyncio, mimesis, aiohttp; mimesis.Person('en').username()"
 
 # #4278: setup.py's data_files have absolute targets ("/opt/tanner/db/",

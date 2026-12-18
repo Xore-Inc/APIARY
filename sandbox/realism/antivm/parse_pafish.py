@@ -23,6 +23,7 @@ Output JSON:
   {"checks": [{"group", "name", "result": "traced"|"ok"}],
    "traced_count", "total", "info": {...host lines...}, "source": "stdout|log"}
 """
+
 import argparse
 import json
 import re
@@ -256,7 +257,9 @@ def main(argv=None):
         else:
             diff = compare(load_result(args.before), load_result(args.after))
             sys.stdout.write(
-                json.dumps(diff, indent=2) + "\n" if args.format == "json" else render_md(diff) + "\n"
+                json.dumps(diff, indent=2) + "\n"
+                if args.format == "json"
+                else render_md(diff) + "\n"
             )
     except (OSError, ValueError) as e:
         sys.stderr.write("parse_pafish: %s\n" % e)

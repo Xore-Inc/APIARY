@@ -21,8 +21,8 @@ cp -r "$TXTCMDS_DIST"/. "$TXTCMDS_DIR"/
 # Each container boot produces fresh numbers so repeated sessions
 # never see identical output.
 /cowrie/cowrie-env/bin/python3 \
-    /cowrie/cowrie-git/bin/gen-dynamic-txtcmds.py \
-    "$TXTCMDS_DIR"
+  /cowrie/cowrie-git/bin/gen-dynamic-txtcmds.py \
+  "$TXTCMDS_DIR"
 
 # #1487: honeyfs/ and share/cowrie/ are now bind-mounted from the host (see
 # compose.yml and the Dockerfile's honeyfs.dist/fs.pickle.dist comments) so
@@ -62,23 +62,23 @@ FS_PICKLE_DIST=/cowrie/cowrie-git/fs.pickle.dist
 # An implant that overwrote a path .dist also ships does get reverted, but only
 # on an image change, which is precisely when the repo's version should win.
 HONEYFS_STAMP=/cowrie/cowrie-git/var/lib/cowrie/.honeyfs-dist-id
-dist_id="$(find "$HONEYFS_DIST" -type f -exec sha256sum {} + 2>/dev/null \
-    | sort | sha256sum | cut -d' ' -f1)"
+dist_id="$(find "$HONEYFS_DIST" -type f -exec sha256sum {} + 2>/dev/null |
+  sort | sha256sum | cut -d' ' -f1)"
 prev_id=""
 [ -f "$HONEYFS_STAMP" ] && prev_id="$(cat "$HONEYFS_STAMP" 2>/dev/null || true)"
 
 if [ -z "$(ls -A "$HONEYFS_DIR" 2>/dev/null)" ]; then
-    echo "entrypoint: seeding empty honeyfs bind mount from $HONEYFS_DIST"
-    cp -r "$HONEYFS_DIST"/. "$HONEYFS_DIR"/
+  echo "entrypoint: seeding empty honeyfs bind mount from $HONEYFS_DIST"
+  cp -r "$HONEYFS_DIST"/. "$HONEYFS_DIR"/
 elif [ "$dist_id" != "$prev_id" ]; then
-    echo "entrypoint: honeyfs.dist changed (image rebuilt) -- refreshing image-owned files, implants preserved"
-    cp -r "$HONEYFS_DIST"/. "$HONEYFS_DIR"/
+  echo "entrypoint: honeyfs.dist changed (image rebuilt) -- refreshing image-owned files, implants preserved"
+  cp -r "$HONEYFS_DIST"/. "$HONEYFS_DIR"/
 fi
 mkdir -p "$(dirname "$HONEYFS_STAMP")" 2>/dev/null || true
-printf '%s\n' "$dist_id" > "$HONEYFS_STAMP" 2>/dev/null || true
+printf '%s\n' "$dist_id" >"$HONEYFS_STAMP" 2>/dev/null || true
 if [ ! -f "$FS_PICKLE" ]; then
-    echo "entrypoint: seeding empty fs.pickle bind mount from $FS_PICKLE_DIST"
-    cp "$FS_PICKLE_DIST" "$FS_PICKLE"
+  echo "entrypoint: seeding empty fs.pickle bind mount from $FS_PICKLE_DIST"
+  cp "$FS_PICKLE_DIST" "$FS_PICKLE"
 fi
 
 # Always re-merge honeyfs into fs.pickle, seeded or not -- picks up
@@ -94,7 +94,7 @@ fi
 rm -f /cowrie/cowrie-git/var/lib/cowrie/.implant-pending
 
 exec /cowrie/cowrie-env/bin/python3 \
-     /cowrie/cowrie-env/bin/twistd \
-     -n --umask=0022 --pidfile= \
-     --logger cowrie.python.logfile.stdoutLogger \
-     cowrie
+  /cowrie/cowrie-env/bin/twistd \
+  -n --umask=0022 --pidfile= \
+  --logger cowrie.python.logfile.stdoutLogger \
+  cowrie

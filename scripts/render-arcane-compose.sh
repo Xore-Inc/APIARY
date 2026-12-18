@@ -32,13 +32,15 @@ overlay="$repo/docker-compose.arcane.gpu.yml"
 smoke_image=${GPU_SMOKE_IMAGE:-nvidia/cuda:13.5.0-base-ubuntu24.04}
 
 case "$gpu" in
-  auto|off) ;;
-  *) echo "usage: $0 <repo_dir> <out_file> <auto|off>" >&2; exit 2 ;;
+  auto | off) ;;
+  *)
+    echo "usage: $0 <repo_dir> <out_file> <auto|off>" >&2; exit 2
+    ;;
 esac
 
-if [ "$gpu" = auto ] && [ -f "$overlay" ] \
-   && docker run --rm --gpus all "$smoke_image" true >/dev/null 2>&1; then
-  if docker compose -f "$base" -f "$overlay" config --no-interpolate > "$out.tmp" 2>/dev/null; then
+if [ "$gpu" = auto ] && [ -f "$overlay" ] &&
+  docker run --rm --gpus all "$smoke_image" true >/dev/null 2>&1; then
+  if docker compose -f "$base" -f "$overlay" config --no-interpolate >"$out.tmp" 2>/dev/null; then
     mv "$out.tmp" "$out"
     echo "Arcane: GPU monitoring enabled (nvidia runtime verified)"
     exit 0

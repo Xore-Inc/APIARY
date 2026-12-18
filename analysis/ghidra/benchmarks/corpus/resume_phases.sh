@@ -41,7 +41,9 @@ fi
 # ollama comes back with the stack (unless-stopped) but not instantly
 for i in $(seq 1 60); do
   curl -sf -m 5 http://127.0.0.1:11434/api/tags >/dev/null 2>&1 && break
-  [ "$i" = 60 ] && { echo "ABORT: ollama not responding after 5 min"; exit 1; }
+  [ "$i" = 60 ] && {
+    echo "ABORT: ollama not responding after 5 min"; exit 1
+  }
   sleep 5
 done
 echo "ollama up; $(docker exec ghidra-ollama-1 ollama list 2>/dev/null | tail -n +2 | wc -l) models local"
@@ -54,18 +56,18 @@ for s in chain chain2b chain3; do
 done
 
 cd /var/benchmarks
-setsid nohup bash /var/benchmarks/chain.sh   >> /var/benchmarks/extra.log   2>&1 < /dev/null &
+setsid nohup bash /var/benchmarks/chain.sh >>/var/benchmarks/extra.log 2>&1 </dev/null &
 # 2026-09-05 (#1947 review): only launch a waiter whose downstream script
 # still exists. gptoss_rerun.sh / requant_sweep.sh / slots_sweep.sh were lost
 # in the rebuild and were never committed, so chain2b/chain3 would otherwise
 # sit for 14 days on markers nothing can write and report as "running".
 if [ -f /var/benchmarks/gptoss_rerun.sh ] && [ -f /var/benchmarks/requant_sweep.sh ]; then
-  setsid nohup bash /var/benchmarks/chain2b.sh >> /var/benchmarks/requant.log 2>&1 < /dev/null &
+  setsid nohup bash /var/benchmarks/chain2b.sh >>/var/benchmarks/requant.log 2>&1 </dev/null &
 else
   echo "SKIP chain2b: gptoss_rerun.sh/requant_sweep.sh missing -- phases 2.5/3 not queued"
 fi
 if [ -f /var/benchmarks/slots_sweep.sh ]; then
-  setsid nohup bash /var/benchmarks/chain3.sh  >> /var/benchmarks/slots.log   2>&1 < /dev/null &
+  setsid nohup bash /var/benchmarks/chain3.sh >>/var/benchmarks/slots.log 2>&1 </dev/null &
 else
   echo "SKIP chain3: slots_sweep.sh missing -- phase 5 not queued"
 fi

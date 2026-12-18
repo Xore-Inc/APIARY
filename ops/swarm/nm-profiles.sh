@@ -12,7 +12,9 @@
 # armed rollback window (see README.md) instead of doing it.
 set -euo pipefail
 
-if [ "$#" -ne 2 ] || [ ! -r "$2" ]; then echo 'usage: nm-profiles.sh check|apply SPEC' >&2; exit 2; fi
+if [ "$#" -ne 2 ] || [ ! -r "$2" ]; then
+  echo 'usage: nm-profiles.sh check|apply SPEC' >&2; exit 2
+fi
 mode=$1 spec=$2
 # shellcheck source=/dev/null
 [ -r /etc/apiary/host.env ] && . /etc/apiary/host.env
@@ -21,7 +23,9 @@ expand() {
   local v=$1 name
   while [[ $v =~ \$\{([A-Z_]+)\} ]]; do
     name=${BASH_REMATCH[1]}
-    [ -n "${!name:-}" ] || { echo "unset placeholder \${$name} (set it in /etc/apiary/host.env)" >&2; exit 2; }
+    [ -n "${!name:-}" ] || {
+      echo "unset placeholder \${$name} (set it in /etc/apiary/host.env)" >&2; exit 2
+    }
     v=${v//\$\{$name\}/${!name}}
   done
   printf '%s' "$v"
@@ -30,9 +34,12 @@ expand() {
 drift=0
 declare -A touched=()
 while read -r con prop value; do
-  case "$con" in ''|'#'*) continue ;; esac
+  case "$con" in '' | '#'*) continue ;; esac
   want=$(expand "${value:-}")
-  have=$(nmcli -g "$prop" connection show "$con" 2>/dev/null) || { echo "$con: no such connection" >&2; drift=1; continue; }
+  have=$(nmcli -g "$prop" connection show "$con" 2>/dev/null) || {
+    echo "$con: no such connection" >&2
+    drift=1; continue
+  }
   # nmcli prints lists as "a,b"; specs use the same form.
   [ "$have" = "$want" ] && continue
   drift=1

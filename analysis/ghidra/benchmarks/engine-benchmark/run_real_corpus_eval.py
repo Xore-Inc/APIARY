@@ -22,6 +22,7 @@ Usage:
 Producing the evidence directory (never commit real samples -- see README.md):
     python3 extract_evidence.py /path/to/captured.bin ./evidence/<sha256>.evidence.json
 """
+
 import argparse
 import glob
 import json
@@ -51,8 +52,10 @@ def build_prompt(evidence):
     shown_imports = evidence["imports"][:TRIAGE_MAX_IMPORTS]
     imports_block = "\n".join(f"  {imp}" for imp in shown_imports)
     interesting_strings = [s for s in evidence["strings_sample"] if len(s) < 40][:15]
-    strings_block = "\n".join(f"  {s}" for s in interesting_strings) or \
-        "  (no short human-readable strings found; sample dominated by high-entropy/encoded data)"
+    strings_block = (
+        "\n".join(f"  {s}" for s in interesting_strings)
+        or "  (no short human-readable strings found; sample dominated by high-entropy/encoded data)"
+    )
     sections = ", ".join(f"{s['name']}(entropy={s['entropy']})" for s in evidence["sections"])
     kind = "DLL" if evidence["is_dll"] else "EXE"
     # The "shown of N" header mirrors ghidra-worker.py's triage prompt block;
@@ -79,21 +82,41 @@ def score(text, required_groups):
 
 
 def call_ollama(base_url, model, prompt, n_predict, repeat_penalty, seed):
-    body = json.dumps({
-        "model": model, "prompt": prompt, "stream": False,
-        "options": {"temperature": 0, "seed": seed, "top_k": 1, "repeat_penalty": repeat_penalty, "num_predict": n_predict},
-    }).encode()
-    req = urllib.request.Request(f"{base_url}/api/generate", data=body, headers={"Content-Type": "application/json"})
+    body = json.dumps(
+        {
+            "model": model,
+            "prompt": prompt,
+            "stream": False,
+            "options": {
+                "temperature": 0,
+                "seed": seed,
+                "top_k": 1,
+                "repeat_penalty": repeat_penalty,
+                "num_predict": n_predict,
+            },
+        }
+    ).encode()
+    req = urllib.request.Request(
+        f"{base_url}/api/generate", data=body, headers={"Content-Type": "application/json"}
+    )
     with urllib.request.urlopen(req, timeout=180) as r:
         return json.load(r)["response"]
 
 
 def call_llama_cpp(base_url, prompt, n_predict, repeat_penalty, seed):
-    body = json.dumps({
-        "prompt": prompt, "n_predict": n_predict, "temperature": 0, "seed": seed,
-        "repeat_penalty": repeat_penalty, "top_k": 1,
-    }).encode()
-    req = urllib.request.Request(f"{base_url}/completion", data=body, headers={"Content-Type": "application/json"})
+    body = json.dumps(
+        {
+            "prompt": prompt,
+            "n_predict": n_predict,
+            "temperature": 0,
+            "seed": seed,
+            "repeat_penalty": repeat_penalty,
+            "top_k": 1,
+        }
+    ).encode()
+    req = urllib.request.Request(
+        f"{base_url}/completion", data=body, headers={"Content-Type": "application/json"}
+    )
     with urllib.request.urlopen(req, timeout=180) as r:
         return json.load(r)["content"]
 
@@ -102,29 +125,57 @@ def call_vllm(base_url, model, prompt, n_predict, seed, top_k=None, repetition_p
     # #832: see corpus_eval.py's call_vllm for why these matter -- omitted
     # by default vLLM falls back to no repeat penalty and unset top_k,
     # which is NOT equivalent to llama.cpp/Ollama's settings used here.
-    payload = {"model": model, "prompt": prompt, "max_tokens": n_predict, "temperature": 0, "seed": seed}
+    payload = {
+        "model": model,
+        "prompt": prompt,
+        "max_tokens": n_predict,
+        "temperature": 0,
+        "seed": seed,
+    }
     if top_k is not None:
         payload["top_k"] = top_k
     if repetition_penalty is not None:
         payload["repetition_penalty"] = repetition_penalty
     body = json.dumps(payload).encode()
-    req = urllib.request.Request(f"{base_url}/v1/completions", data=body, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(
+        f"{base_url}/v1/completions", data=body, headers={"Content-Type": "application/json"}
+    )
     with urllib.request.urlopen(req, timeout=180) as r:
         return json.load(r)["choices"][0]["text"]
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("engine", choices=["ollama", "llama_cpp", "vllm"])
     p.add_argument("base_url")
     p.add_argument("--model", default="")
-    p.add_argument("--evidence-dir", default=".", help="directory of *.evidence.json files produced by extract_evidence.py")
-    p.add_argument("--rubric", required=True, help="JSON file: {\"required_groups\": [{\"label\": str, \"terms\": [str, ...]}, ...]}")
+    p.add_argument(
+        "--evidence-dir",
+        default=".",
+        help="directory of *.evidence.json files produced by extract_evidence.py",
+    )
+    p.add_argument(
+        "--rubric",
+        required=True,
+        help='JSON file: {"required_groups": [{"label": str, "terms": [str, ...]}, ...]}',
+    )
     p.add_argument("--n-predict", type=int, default=180)
     p.add_argument("--repeat-penalty", type=float, default=1.1)
     p.add_argument("--seed", type=int, default=66)
-    p.add_argument("--vllm-top-k", type=int, default=None, help="vLLM only. See corpus_eval.py's flag of the same name.")
-    p.add_argument("--vllm-repetition-penalty", type=float, default=None, help="vLLM only. See corpus_eval.py's flag of the same name.")
+    p.add_argument(
+        "--vllm-top-k",
+        type=int,
+        default=None,
+        help="vLLM only. See corpus_eval.py's flag of the same name.",
+    )
+    p.add_argument(
+        "--vllm-repetition-penalty",
+        type=float,
+        default=None,
+        help="vLLM only. See corpus_eval.py's flag of the same name.",
+    )
     args = p.parse_args()
 
     if args.engine in ("ollama", "vllm") and not args.model:
@@ -140,12 +191,16 @@ def main():
     # off and nothing to refuse here.
     if args.engine in ("ollama", "vllm"):
         refuse_harmony_model_without_adaptation(
-            args.model, producer="engine-benchmark/run_real_corpus_eval.py",
-            num_predict=args.n_predict)
+            args.model,
+            producer="engine-benchmark/run_real_corpus_eval.py",
+            num_predict=args.n_predict,
+        )
 
     files = sorted(glob.glob(os.path.join(args.evidence_dir, "*.evidence.json")))
     if not files:
-        raise SystemExit(f"no *.evidence.json found in {args.evidence_dir} -- run extract_evidence.py first")
+        raise SystemExit(
+            f"no *.evidence.json found in {args.evidence_dir} -- run extract_evidence.py first"
+        )
     required_groups = json.load(open(args.rubric))["required_groups"]
 
     total_score, total_max, errored_samples = 0, 0, 0
@@ -156,14 +211,30 @@ def main():
         prompt = build_prompt(evidence)
         try:
             if args.engine == "ollama":
-                text = call_ollama(args.base_url, args.model, prompt, args.n_predict, args.repeat_penalty, args.seed)
+                text = call_ollama(
+                    args.base_url,
+                    args.model,
+                    prompt,
+                    args.n_predict,
+                    args.repeat_penalty,
+                    args.seed,
+                )
             elif args.engine == "llama_cpp":
-                text = call_llama_cpp(args.base_url, prompt, args.n_predict, args.repeat_penalty, args.seed)
+                text = call_llama_cpp(
+                    args.base_url, prompt, args.n_predict, args.repeat_penalty, args.seed
+                )
             else:
-                text = call_vllm(args.base_url, args.model, prompt, args.n_predict, args.seed,
-                                  top_k=args.vllm_top_k, repetition_penalty=args.vllm_repetition_penalty)
+                text = call_vllm(
+                    args.base_url,
+                    args.model,
+                    prompt,
+                    args.n_predict,
+                    args.seed,
+                    top_k=args.vllm_top_k,
+                    repetition_penalty=args.vllm_repetition_penalty,
+                )
         except Exception as e:
-            print(f"  [{i+1}/{len(files)}] {sample_id}: ERROR {e}", file=sys.stderr)
+            print(f"  [{i + 1}/{len(files)}] {sample_id}: ERROR {e}", file=sys.stderr)
             # An errored sample stays in the denominator whether the engine
             # answered or not: dropping out here used to make n_samples mean
             # "files found" while the totals summed over survivors only, so
@@ -173,35 +244,51 @@ def main():
             # this benchmark measures. Same shape as corpus_eval.py's
             # post-#2385 handling of its identical gap.
             mx = len(required_groups)
-            samples_out.append({
-                "sample": sample_id, "error": str(e),
-                "score": 0, "max": mx, "hits": None,
-                "output": None,
-            })
+            samples_out.append(
+                {
+                    "sample": sample_id,
+                    "error": str(e),
+                    "score": 0,
+                    "max": mx,
+                    "hits": None,
+                    "output": None,
+                }
+            )
             errored_samples += 1
             total_max += mx
             continue
         pts, mx, hits = score(text, required_groups)
         total_score += pts
         total_max += mx
-        print(f"  [{i+1}/{len(files)}] {sample_id}  {pts}/{mx}  {hits}", file=sys.stderr)
+        print(f"  [{i + 1}/{len(files)}] {sample_id}  {pts}/{mx}  {hits}", file=sys.stderr)
         print(f"      output: {text[:200]!r}", file=sys.stderr)
         # Full raw completion kept per sample (mirrors corpus_eval.py): what
         # an engine actually said on real captures is the whole point of the
         # real-corpus slice; `text` is already in hand.
-        samples_out.append({
-            "sample": sample_id,
-            "score": pts, "max": mx, "hits": [list(h) for h in hits],
-            "output": text,
-        })
+        samples_out.append(
+            {
+                "sample": sample_id,
+                "score": pts,
+                "max": mx,
+                "hits": [list(h) for h in hits],
+                "output": text,
+            }
+        )
 
-    print(json.dumps({
-        "engine": args.engine, "model": args.model, "total_score": total_score, "total_max": total_max,
-        "pct": round(100 * total_score / total_max, 1) if total_max else None,
-        "n_samples": len(files),
-        "errored_samples": errored_samples,
-        "samples": samples_out,
-    }))
+    print(
+        json.dumps(
+            {
+                "engine": args.engine,
+                "model": args.model,
+                "total_score": total_score,
+                "total_max": total_max,
+                "pct": round(100 * total_score / total_max, 1) if total_max else None,
+                "n_samples": len(files),
+                "errored_samples": errored_samples,
+                "samples": samples_out,
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

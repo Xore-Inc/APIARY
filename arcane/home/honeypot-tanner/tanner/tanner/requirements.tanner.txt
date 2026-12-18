@@ -1,0 +1,25 @@
+# Runtime requirements of TANNER at the ref the Dockerfile clones: upstream's
+# requirements.txt as compatibility_patch.py rewrites it (docker<2.6,
+# aioredis and pylibinjection dropped; mimesis, MarkupSafe and aiohttp-jinja2
+# unpinned), plus what the pylibinjection build step needs: Cython (the
+# Dockerfile uninstalls it afterwards) and setuptools (the build runs without
+# isolation; the pip-made venv used to carry it). On a TANNER bump, re-derive the list and
+# run scripts/python-locks.sh --write (#4460).
+aiohttp
+aiomysql
+aiohttp-jinja2
+mimesis
+yarl
+redis
+pymongo
+jinja2
+MarkupSafe
+pycodestyle
+geoip2
+aiodocker
+tornado
+mako
+pyjwt
+pyyaml
+cython==3.3.2
+setuptools

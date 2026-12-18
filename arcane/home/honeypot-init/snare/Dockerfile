@@ -8,9 +8,13 @@
 # have cp315 wheels or are pure Python, and compatibility_patch.py carries the
 # few source changes 3.14+/aiohttp 3.14 need (an explicit event loop, ssl=False
 # instead of the removed-in-4 verify_ssl).
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# #4579: `apt-get -y upgrade` takes the trixie-security fixes the pinned base
+# digest has not picked up yet (shadow's passwd/login.defs at the time of
+# writing), the #3923 stopgap; the digest itself carries openssl
+# 3.5.10-1~deb13u1 and glibc 2.41-12+deb13u6.
+RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
         git wget libxml2-dev libxslt-dev gcc \
     && rm -rf /var/lib/apt/lists/*
 
@@ -25,11 +29,18 @@ COPY compatibility_patch.py /tmp/snare-compatibility-patch.py
 RUN python /tmp/snare-compatibility-patch.py \
  && rm /tmp/snare-compatibility-patch.py
 
-COPY requirements.snare.txt /tmp/requirements.snare.txt
-RUN pip install --no-cache-dir -U pip setuptools wheel \
- && pip install --no-cache-dir -r /tmp/requirements.snare.txt \
- && pip install --no-cache-dir --no-deps . \
- && rm /tmp/requirements.snare.txt
+# #4460: requirements.snare.lock is the hash-pinned lock of
+# requirements.snare.txt (scripts/python-locks.sh), installed by uv; snare
+# itself installs from the checkout with --no-deps. uv is mounted from its
+# digest-pinned image for this step only, so it never becomes a layer. pip
+# is in the lock because bin/snare imports it; pinning it there replaces the
+# old `pip install -U pip` (the base image's pip vendors urllib3 and msgpack
+# releases with fixable CVEs).
+COPY requirements.snare.lock /tmp/requirements.snare.lock
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8,source=/uv,target=/opt/uv/uv \
+    /opt/uv/uv pip install --no-cache --require-hashes --system -r /tmp/requirements.snare.lock \
+ && /opt/uv/uv pip install --no-cache --no-deps --system . \
+ && rm /tmp/requirements.snare.lock
 
 ARG PAGE_URL=portal.meridian.example
 ARG TANNER=tanner

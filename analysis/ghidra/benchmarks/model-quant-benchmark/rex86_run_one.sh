@@ -34,7 +34,7 @@ gguf_path="$WORK/other-models/${name}-f16.gguf"
 
 # --- 1. Merge adapter into pinned base (same merge.py shape, parameterized) -
 if [[ ! -f "$gguf_path" ]]; then
-  cat > "$WORK/other-models/${name}-merge.py" <<PYEOF
+  cat >"$WORK/other-models/${name}-merge.py" <<PYEOF
 import os
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -159,7 +159,8 @@ wait_gpu_free() {
   done
 }
 
-free_gpu; wait_gpu_free
+free_gpu
+wait_gpu_free
 # -ngl auto (the default -- passed explicitly to be clear this isn't an
 # oversight): found live (2026-08-10, codellama-13B) that this pipeline's
 # old approach -- try a hardcoded -ngl 99, on failure retry once at a
@@ -175,7 +176,9 @@ free_gpu; wait_gpu_free
 docker exec -d rex86-eval bash -lc "cd /work && ./llama.cpp/build/bin/llama-server -m /work/other-models/${name}-f16.gguf -ngl auto --port 8080 --host 0.0.0.0 > /tmp/${name}_server.log 2>&1"
 up=0
 for i in $(seq 1 60); do
-  if docker exec rex86-eval curl -sf http://127.0.0.1:8080/health >/dev/null 2>&1; then up=1; break; fi
+  if docker exec rex86-eval curl -sf http://127.0.0.1:8080/health >/dev/null 2>&1; then
+    up=1; break
+  fi
   sleep 3
 done
 if [[ "$up" -ne 1 ]]; then

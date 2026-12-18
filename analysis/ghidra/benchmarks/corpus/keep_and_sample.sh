@@ -32,8 +32,8 @@ INTERVAL=60
 
 oll() { docker exec "$OLLAMA" ollama "$@" 2>/dev/null; }
 
-[ -f "$SAMPLES" ] || printf 'ts\tname\tsize\tprocessor\tcontext\n' > "$SAMPLES"
-[ -f "$KEPT" ] || printf 'ts\troster_tag\tkeep_alias\n' > "$KEPT"
+[ -f "$SAMPLES" ] || printf 'ts\tname\tsize\tprocessor\tcontext\n' >"$SAMPLES"
+[ -f "$KEPT" ] || printf 'ts\troster_tag\tkeep_alias\n' >"$KEPT"
 
 echo "$(date -u +%FT%TZ) KEEPSAMPLE_START interval=${INTERVAL}s"
 
@@ -49,17 +49,17 @@ while true; do
   # spill: anything not "100% GPU" is a category-1 requantization candidate.
   oll ps | tail -n +2 | awk -v ts="$ts" 'NF>=7 {
       printf "%s\t%s\t%s %s\t%s %s\t%s\n", ts, $1, $3, $4, $5, $6, $7
-    }' >> "$SAMPLES"
+    }' >>"$SAMPLES"
 
   # --- 2. keep-alias anything new the sweep pulled ----------------------------
   oll list | tail -n +2 | awk '{print $1}' | while IFS= read -r tag; do
     [ -z "$tag" ] && continue
-    case "$tag" in keep/*) continue;; esac
+    case "$tag" in keep/*) continue ;; esac
     slug=$(printf '%s' "$tag" | tr ':/' '__' | tr '[:upper:]' '[:lower:]')
     alias="keep/${slug}:src"
     if ! oll list | awk '{print $1}' | grep -qixF "$alias"; then
       if oll cp "$tag" "$alias" >/dev/null 2>&1; then
-        printf '%s\t%s\t%s\n' "$ts" "$tag" "$alias" >> "$KEPT"
+        printf '%s\t%s\t%s\n' "$ts" "$tag" "$alias" >>"$KEPT"
         echo "$ts KEPT $tag -> $alias"
       fi
     fi

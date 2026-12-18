@@ -18,6 +18,7 @@ NON-allowlisted file must be flagged, and a planted fake secret under the
 cowrie honeyfs path must be allowed -- the same asymmetry the real
 honeypot relies on.
 """
+
 import importlib.util
 import json
 import shutil
@@ -65,7 +66,8 @@ def _commit(root: Path, message: str = "fixture") -> None:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(
         ["git", "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-qm", message],
-        cwd=root, check=True,
+        cwd=root,
+        check=True,
     )
 
 
@@ -129,7 +131,9 @@ def _make_shallow_clone(source: Path, dest: Path) -> None:
     """
     subprocess.run(
         ["git", "clone", "--depth", "1", "--no-local", str(source), str(dest)],
-        check=True, capture_output=True, text=True,
+        check=True,
+        capture_output=True,
+        text=True,
     )
 
 
@@ -143,10 +147,16 @@ def test_is_shallow_reports_true_on_a_depth_1_clone(checker, tmp_path):
 
     clone = tmp_path / "clone"
     _make_shallow_clone(source, clone)
-    assert subprocess.run(
-        ["git", "rev-parse", "--is-shallow-repository"],
-        cwd=clone, capture_output=True, text=True, check=True,
-    ).stdout.strip() == "true"
+    assert (
+        subprocess.run(
+            ["git", "rev-parse", "--is-shallow-repository"],
+            cwd=clone,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        == "true"
+    )
     assert checker._is_shallow(clone) is True
 
     # And the full clone it was made from is not shallow -- so the difference
@@ -177,10 +187,16 @@ def test_shallow_clone_degrades_the_allowlist_check_without_failing(checker, tmp
     # Precondition: the file's history is genuinely invisible in the clone, so
     # this test would fail on the pre-fix code rather than pass vacuously.
     assert not (clone / "gone" / "deleted-long-ago.txt").is_file()
-    assert subprocess.run(
-        ["git", "log", "--all", "--format=%H", "-1", "--", "gone/deleted-long-ago.txt"],
-        cwd=clone, capture_output=True, text=True, check=True,
-    ).stdout.strip() == ""
+    assert (
+        subprocess.run(
+            ["git", "log", "--all", "--format=%H", "-1", "--", "gone/deleted-long-ago.txt"],
+            cwd=clone,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        == ""
+    )
 
     monkeypatch_root = clone
     original_root, original_allowed = checker.ROOT, checker.ALLOWED_FILES
@@ -274,10 +290,24 @@ def test_allowlisted_files_do_not_contain_a_real_secret(checker, gitleaks, scrat
         _commit(scratch_repo, f"copy {relative}")
         report = scratch_repo / f"r-{len(findings)}.json"
         subprocess.run(
-            [gitleaks, "detect", "--source", str(scratch_repo), "--no-banner",
-             "--redact", "--exit-code", "0", "--report-format", "json",
-             "--report-path", str(report)],
-            cwd=scratch_repo, check=True, capture_output=True, text=True,
+            [
+                gitleaks,
+                "detect",
+                "--source",
+                str(scratch_repo),
+                "--no-banner",
+                "--redact",
+                "--exit-code",
+                "0",
+                "--report-format",
+                "json",
+                "--report-path",
+                str(report),
+            ],
+            cwd=scratch_repo,
+            check=True,
+            capture_output=True,
+            text=True,
         )
         hits = json.loads(report.read_text(encoding="utf-8")) if report.is_file() else []
         for hit in hits:
@@ -301,7 +331,7 @@ def test_gate_flags_a_planted_secret_in_a_non_allowlisted_file(
     # Assembled from fragments so this test file does not itself carry the
     # contiguous literal -- the same #2285 rule the public-leak gate uses.
     planted.write_text(
-        "api_key = \"" + "".join(["0a1b", "2c3d", "4e5f", "6a7b", "8c9d"]) + "\"\n",
+        'api_key = "' + "".join(["0a1b", "2c3d", "4e5f", "6a7b", "8c9d"]) + '"\n',
         encoding="utf-8",
     )
     _commit(scratch_repo, "plant a secret")
@@ -321,7 +351,7 @@ def test_gate_allows_the_cowrie_honeyfs_decoys(checker, gitleaks, scratch_repo, 
     decoy.write_text(
         "# decoy served to attackers\n"
         "JWT_SECRET=DECOY_ONLY_example_value\n"
-        "API_KEY=\"" + "".join(["0a1b", "2c3d", "4e5f", "6a7b", "8c9d"]) + "\"\n",
+        'API_KEY="' + "".join(["0a1b", "2c3d", "4e5f", "6a7b", "8c9d"]) + '"\n',
         encoding="utf-8",
     )
     _commit(scratch_repo, "plant a honeyfs decoy")
@@ -334,7 +364,9 @@ def test_gate_allows_the_cowrie_honeyfs_decoys(checker, gitleaks, scratch_repo, 
     )
 
 
-def test_gate_fails_closed_on_a_stale_allowlist_entry(checker, gitleaks, scratch_repo, capsys, monkeypatch):
+def test_gate_fails_closed_on_a_stale_allowlist_entry(
+    checker, gitleaks, scratch_repo, capsys, monkeypatch
+):
     """An allowlist entry naming a file that exists nowhere is a failure,
     not a silent no-op."""
     monkeypatch.setattr(checker, "ROOT", scratch_repo)
@@ -342,8 +374,13 @@ def test_gate_fails_closed_on_a_stale_allowlist_entry(checker, gitleaks, scratch
     _commit(scratch_repo, "empty repo")
     monkeypatch.setattr(checker, "ALLOWED_FILES", {"gone/never-existed.txt": "stale entry"})
 
-    sys.argv = ["check-git-secrets.py", "--binary", gitleaks,
-                "--json", str(scratch_repo / "report.json")]
+    sys.argv = [
+        "check-git-secrets.py",
+        "--binary",
+        gitleaks,
+        "--json",
+        str(scratch_repo / "report.json"),
+    ]
     rc = checker.main()
     captured = capsys.readouterr()
     # The allowlist check reports through `::error::` annotations, which is

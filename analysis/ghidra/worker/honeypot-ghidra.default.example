@@ -155,6 +155,13 @@ REVDECK_WORKFLOW=program_triage
 #GPU_QUEUE_REPORT_SIGMA_EVIDENCE_CHARS=36000
 #GPU_QUEUE_SIGMA_IMAGE_FILE=/usr/local/libexec/apiary-feeds/sigma-image
 #GPU_QUEUE_SIGMA_ATTACK_DIR=/var/lib/apiary/knowledge/upstream/mitre-attack/current
+# A sandbox run's Sigma rules must fire on the run's own events and on none of the
+# baseline runs' (#4417): how many other runs of the same platform to read from
+# sandbox-analysis-v1, the highest sandbox score a run may have to count as a
+# baseline, and the matcher mounted into the linter.
+#GPU_QUEUE_REPORT_SIGMA_BASELINE_RUNS=30
+#GPU_QUEUE_REPORT_SIGMA_BASELINE_MAX_RISK=49
+#GPU_QUEUE_SIGMA_FEEDS=/usr/local/libexec/apiary-feeds/sigma_feeds.py
 # Seconds the drainer waits for the card to show the freed VRAM after that unload.
 #GPU_QUEUE_UNLOAD_WAIT=90
 

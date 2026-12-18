@@ -1,0 +1,8 @@
+# The scheduled canarytoken benchmark (APIARY#4522): TYPE ROUTE GUEST MODE per line.
+# Kept short: every cell is one real sandbox run (about 6-10 minutes).
+ms_word   windows-sandbox win11 guarded
+adobe_pdf windows-sandbox win11 guarded
+web       windows-sandbox win11 guarded
+# dns: left out until the token zone is delegated to the canarytokens DNS server (#4779);
+# until then a DNS token never fires, wherever it is resolved.
+ms_word   windows-sandbox win11 isolated

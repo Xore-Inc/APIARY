@@ -25,6 +25,7 @@ Pinned here:
 6. --live without a readable `gh` refuses with exit 2 rather than passing
    silently.
 """
+
 from __future__ import annotations
 
 import json
@@ -125,7 +126,9 @@ def fake_gh(tmp_path: pathlib.Path, catalogue: dict[str, str] | None) -> pathlib
         (bindir / "gh").write_text("#!/bin/sh\nexit 1\n")
     else:
         payload = tmp_path / "catalogue.json"
-        payload.write_text(json.dumps([{"name": n, "description": d} for n, d in catalogue.items()]))
+        payload.write_text(
+            json.dumps([{"name": n, "description": d} for n, d in catalogue.items()])
+        )
         (bindir / "gh").write_text(f'#!/bin/sh\ncat "{payload}"\n')
     (bindir / "gh").chmod(0o755)
     return bindir
@@ -134,10 +137,20 @@ def fake_gh(tmp_path: pathlib.Path, catalogue: dict[str, str] | None) -> pathlib
 def full_catalogue(overrides: dict[str, str | None] | None = None) -> dict[str, str]:
     """A catalogue where every ledger label exists and documents itself."""
     names = [
-        "dependencies", "python", "go", "github-actions", "containers",
-        "ci-queue-stall", "disk-usage-alarm", "backup-staleness-alarm",
-        "compose-drift-alarm", "main-red-alarm", "container-memory-alarm",
-        "doc-count-alarm", "feed-stale-alarm", "pcap-flow-alarm",
+        "dependencies",
+        "python",
+        "go",
+        "github-actions",
+        "containers",
+        "ci-queue-stall",
+        "disk-usage-alarm",
+        "backup-staleness-alarm",
+        "compose-drift-alarm",
+        "main-red-alarm",
+        "container-memory-alarm",
+        "doc-count-alarm",
+        "feed-stale-alarm",
+        "pcap-flow-alarm",
     ]
     catalogue = {n: f"{n} description" for n in names}
     for name, description in (overrides or {}).items():
@@ -149,6 +162,7 @@ def full_catalogue(overrides: dict[str, str | None] | None = None) -> dict[str, 
 
 
 # --- 1. the real tree passes ------------------------------------------------
+
 
 def test_real_tree_passes_offline():
     proc = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
@@ -170,9 +184,12 @@ def test_real_tree_passes_live():
 
 # --- 2. dependabot names a label nobody adjudicated -------------------------
 
+
 def test_undeclared_dependabot_label_fails(tmp_path):
     """The 2026-09-17 defect: dependabot.yml names a label with no ledger row."""
-    root = build_tree(tmp_path / "tree", applies=APPLIES + ["ghost-ecosystem-label"], watches=WATCHES)
+    root = build_tree(
+        tmp_path / "tree", applies=APPLIES + ["ghost-ecosystem-label"], watches=WATCHES
+    )
     proc = run(root)
     assert proc.returncode == 1, proc.stdout
     assert "ghost-ecosystem-label" in proc.stdout
@@ -200,6 +217,7 @@ def test_undeclared_watcher_label_fails(tmp_path):
 
 # --- 3. a ledger entry nothing references -----------------------------------
 
+
 def test_stale_ledger_entry_fails(tmp_path):
     """A tree that stops automating a label must not leave it in the taxonomy."""
     root = build_tree(tmp_path / "tree", applies=["dependencies"], watches={})
@@ -210,6 +228,7 @@ def test_stale_ledger_entry_fails(tmp_path):
 
 
 # --- 4. --live checks the catalogue, not just the ledger --------------------
+
 
 def test_live_reports_label_absent_from_catalogue(tmp_path, monkeypatch):
     root = build_tree(tmp_path / "tree", applies=APPLIES, watches=WATCHES)
@@ -254,6 +273,7 @@ def test_live_passes_when_catalogue_is_complete(tmp_path, monkeypatch):
 
 # --- 5. --live must refuse, not pass, when it cannot see the catalogue -----
 
+
 def test_live_without_gh_refuses(tmp_path, monkeypatch):
     root = build_tree(tmp_path / "tree", applies=APPLIES, watches=WATCHES)
     monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
@@ -282,6 +302,7 @@ def test_live_refuses_a_full_page_rather_than_calling_the_rest_deleted(tmp_path,
 
 
 # --- 6. both YAML spellings of a label list are read -----------------------
+
 
 def test_block_style_label_list_is_not_a_false_pass(tmp_path):
     """Reformatting `labels:` to a YAML block must not silently stop the

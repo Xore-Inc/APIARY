@@ -18,6 +18,7 @@ still runs somewhere without silently asserting nothing.
 
 Usage: galah/tests/test_json_log_rotation_patch.py
 """
+
 import importlib.util
 import shutil
 import subprocess
@@ -68,7 +69,6 @@ class ApplyPatchTest(unittest.TestCase):
 
         # Everything the patch adds ahead of the (unchanged-signature) New()
         # function -- the rotatingWriter type plus its constructor/methods.
-        marker_line = "// --- {} ---\n".format(MODULE.MARKER)
         added = MODULE.NEW_NEW_FUNC.split("// New creates a new Logger instance")[0]
         self.assertIn("rotatingWriter", added)
         self.assertNotIn("func New(", added)
@@ -90,35 +90,33 @@ class ApplyPatchTest(unittest.TestCase):
                 "// rotatingWriter touches is needed here.\n"
                 "type Logger struct {\n"
                 "\tEventFile *os.File\n"
-                "}\n\n"
-                + added
-                + "\n"
+                "}\n\n" + added + "\n"
                 "func main() {\n"
-                "\tdir, err := os.MkdirTemp(\"\", \"rotwtest\")\n"
+                '\tdir, err := os.MkdirTemp("", "rotwtest")\n'
                 "\tif err != nil { panic(err) }\n"
-                "\tos.Setenv(\"GALAH_JSON_LOG_MAX_BYTES\", \"50\")\n"
-                "\tpath := filepath.Join(dir, \"event_log.json\")\n"
+                '\tos.Setenv("GALAH_JSON_LOG_MAX_BYTES", "50")\n'
+                '\tpath := filepath.Join(dir, "event_log.json")\n'
                 "\tf, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)\n"
                 "\tif err != nil { panic(err) }\n"
                 "\towner := &Logger{EventFile: f}\n"
                 "\tw := newRotatingWriter(path, f, owner)\n"
                 "\tfor i := 0; i < 10; i++ {\n"
-                "\t\tif _, err := w.Write([]byte(fmt.Sprintf(\"line-%d-%s\\n\", i, time.Now()))); err != nil {\n"
+                '\t\tif _, err := w.Write([]byte(fmt.Sprintf("line-%d-%s\\n", i, time.Now()))); err != nil {\n'
                 "\t\t\tpanic(err)\n"
                 "\t\t}\n"
                 "\t}\n"
-                "\tmatches, _ := filepath.Glob(path + \".*\")\n"
+                '\tmatches, _ := filepath.Glob(path + ".*")\n'
                 "\tif len(matches) == 0 {\n"
-                "\t\tpanic(\"expected at least one rotated generation, found none\")\n"
+                '\t\tpanic("expected at least one rotated generation, found none")\n'
                 "\t}\n"
                 "\tif _, err := os.Stat(path); err != nil {\n"
-                "\t\tpanic(\"expected live path to exist after rotation: \" + err.Error())\n"
+                '\t\tpanic("expected live path to exist after rotation: " + err.Error())\n'
                 "\t}\n"
                 "\tif owner.EventFile != w.file {\n"
-                "\t\tpanic(\"owner.EventFile was not kept in sync with the current generation\")\n"
+                '\t\tpanic("owner.EventFile was not kept in sync with the current generation")\n'
                 "\t}\n"
                 "\t_ = strconv.Itoa(len(matches))\n"
-                "\tfmt.Println(\"OK\", len(matches), \"rotated generation(s)\")\n"
+                '\tfmt.Println("OK", len(matches), "rotated generation(s)")\n'
                 "}\n"
             )
             result = subprocess.run(
@@ -129,10 +127,9 @@ class ApplyPatchTest(unittest.TestCase):
                 timeout=60,
             )
             self.assertEqual(
-                result.returncode, 0,
-                "go run failed:\nstdout: {}\nstderr: {}".format(
-                    result.stdout, result.stderr
-                ),
+                result.returncode,
+                0,
+                f"go run failed:\nstdout: {result.stdout}\nstderr: {result.stderr}",
             )
             self.assertIn("OK", result.stdout)
 

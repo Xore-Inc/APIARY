@@ -8,7 +8,9 @@ RUN="${1:?usage: ./detonate.sh <runname>}"
 GOLDEN="output-win11/win11-finance-detnode.qcow2"
 OVERLAY="detonations/$RUN.qcow2"
 
-[ -f "$GOLDEN" ] || { echo "!! golden image missing: $GOLDEN (run ./build.sh first)"; exit 1; }
+[ -f "$GOLDEN" ] || {
+  echo "!! golden image missing: $GOLDEN (run ./build.sh first)"; exit 1
+}
 mkdir -p detonations
 
 echo "==> Creating overlay $OVERLAY (backing: golden image)"
@@ -16,7 +18,7 @@ qemu-img create -f qcow2 -b "$GOLDEN" -F qcow2 "$OVERLAY"
 
 OVMF=""
 for f in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd \
-         /usr/share/edk2/ovmf/OVMF_CODE.fd; do
+  /usr/share/edk2/ovmf/OVMF_CODE.fd; do
   [ -f "$f" ] && OVMF="$f" && break
 done
 

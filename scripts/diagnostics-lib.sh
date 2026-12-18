@@ -95,8 +95,15 @@ fi
 # one job.
 DIAG_LEDGER_ROWS="${RUNNER_TEMP:-/tmp}/diagnostics-ledger.rows"
 
-report() { printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; printf '%s\n' "$*"; }
-section() { report ''; report "## $*"; report ''; }
+report() {
+  printf '%s\n' "$*" >>"$GITHUB_STEP_SUMMARY"
+  printf '%s\n' "$*"
+}
+section() {
+  report ''
+  report "## $*"
+  report ''
+}
 
 # A table cell is one line and no wider than a screen. GitHub renders a
 # newline inside a cell as a broken row, and a pipe inside a cell as a column
@@ -112,7 +119,7 @@ diag_cell() {
 # and is never re-categorised here -- its own footer is the authority).
 diag_row() {
   printf '| %s | %s | %s |\n' \
-    "$(diag_cell "$1")" "$(diag_cell "$2")" "$(diag_cell "$3")" >> "$DIAG_LEDGER_ROWS"
+    "$(diag_cell "$1")" "$(diag_cell "$2")" "$(diag_cell "$3")" >>"$DIAG_LEDGER_ROWS"
 }
 
 # note <category> <check> <finding>
@@ -179,7 +186,7 @@ alert() {
 diag_ledger_report() {
   local faults=0 runner_config=0 unmeasured=0 expected=0 ok=0 rows=0
   if [ -f "$DIAG_LEDGER_ROWS" ]; then
-    rows=$(wc -l < "$DIAG_LEDGER_ROWS")
+    rows=$(wc -l <"$DIAG_LEDGER_ROWS")
     faults=$(grep -c '^| fault |' "$DIAG_LEDGER_ROWS" || true)
     runner_config=$(grep -c '^| runner-config |' "$DIAG_LEDGER_ROWS" || true)
     unmeasured=$(grep -c '^| unmeasured |' "$DIAG_LEDGER_ROWS" || true)
@@ -195,7 +202,7 @@ diag_ledger_report() {
   report '| category | check | finding |'
   report '| --- | --- | --- |'
   if [ "$rows" -gt 0 ]; then
-    while IFS= read -r line; do report "$line"; done < "$DIAG_LEDGER_ROWS"
+    while IFS= read -r line; do report "$line"; done <"$DIAG_LEDGER_ROWS"
   else
     report '| -- | -- | nothing to categorise: this run found no fault, no runner-config gap and nothing it could not measure |'
   fi

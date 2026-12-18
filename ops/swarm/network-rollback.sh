@@ -22,11 +22,13 @@ backup() {
   systemctl is-active home-wg-forward.service >"$dir/home-wg-forward.active" || true
   systemctl is-enabled home-wg-forward.service >"$dir/home-wg-forward.enabled" 2>/dev/null || true
   case "$(cat "$dir/home-wg-forward.enabled")" in
-    enabled|disabled|not-found) ;;
-    *) echo 'unsupported home-wg-forward.service enablement state' >&2; exit 1 ;;
+    enabled | disabled | not-found) ;;
+    *)
+      echo 'unsupported home-wg-forward.service enablement state' >&2; exit 1
+      ;;
   esac
   if iptables -w -n -L APIARY-WG-IN >/dev/null 2>&1 &&
-     [ "$(cat "$dir/home-wg-forward.active")" != active ]; then
+    [ "$(cat "$dir/home-wg-forward.active")" != active ]; then
     echo 'APIARY-WG-IN exists without active home-wg-forward.service; cannot restore its previous state' >&2
     exit 1
   fi
@@ -35,9 +37,9 @@ backup() {
   done
   if [ "$(cat "$dir/home-wg-forward.active")" = active ]; then
     if [ ! -f "$dir/etc/systemd/system/home-wg-forward.service" ] ||
-       [ ! -f "$dir/usr/local/libexec/apiary-home-wg-forward" ] ||
-       [ ! -f "$dir/etc/apiary/homeserver-wg-ports.txt" ]; then
-      echo 'active home-wg-forward.service lacks restorable files' >&2; exit 1;
+      [ ! -f "$dir/usr/local/libexec/apiary-home-wg-forward" ] ||
+      [ ! -f "$dir/etc/apiary/homeserver-wg-ports.txt" ]; then
+      echo 'active home-wg-forward.service lacks restorable files' >&2; exit 1
     fi
   fi
   install -m 0700 "$(dirname "${BASH_SOURCE[0]}")/../firewall/home-wg-forward.sh" "$dir/forward-rollback.sh"
@@ -66,7 +68,9 @@ restore_unit() {
 rollback() {
   local dir="$1" peer path
   local -a route
-  [ -d "$dir" ] || { echo "backup missing: $dir" >&2; exit 1; }
+  [ -d "$dir" ] || {
+    echo "backup missing: $dir" >&2; exit 1
+  }
   systemctl stop home-wg-forward.service 2>/dev/null || true
   systemctl disable home-wg-forward.service >/dev/null 2>&1 || true
   "$dir/forward-rollback.sh" rollback
@@ -112,12 +116,18 @@ rollback() {
 case "${1:-}" in
   backup) backup ;;
   arm)
-    [ -x "${2:-}/rollback.sh" ] || { echo 'rollback script missing' >&2; exit 1; }
-    systemctl is-active --quiet "$unit.timer" && { echo 'rollback already armed' >&2; exit 1; }
+    [ -x "${2:-}/rollback.sh" ] || {
+      echo 'rollback script missing' >&2; exit 1
+    }
+    systemctl is-active --quiet "$unit.timer" && {
+      echo 'rollback already armed' >&2; exit 1
+    }
     systemctl reset-failed "$unit.service" 2>/dev/null || true
     systemd-run --on-active="${3:-20min}" --unit="$unit" /bin/bash "$2/rollback.sh" rollback "$2"
     ;;
   disarm) systemctl stop "$unit.timer" ;;
   rollback) rollback "$2" ;;
-  *) echo 'usage: network-rollback.sh backup|arm DIR [20min]|disarm|rollback DIR' >&2; exit 2 ;;
+  *)
+    echo 'usage: network-rollback.sh backup|arm DIR [20min]|disarm|rollback DIR' >&2; exit 2
+    ;;
 esac

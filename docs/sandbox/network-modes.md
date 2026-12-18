@@ -230,7 +230,14 @@ hence the pauses. Any answer that does arrive is final, so a retry cannot turn a
 address into a pass. When every attempt fails, the check records curl's error.
 
 In `fakenet` and `mitm` Part A also sends a burst of DNS queries larger than the gateway container's
-process limit and fails on unanswered queries or defunct processes (#4363). `--guest-image
+process limit and fails on unanswered queries or defunct processes (#4363). INetSim's DNS forks one
+child per query; the patched listeners keep at most 32 of them and answer further queries
+in-process (#4646: a Windows guest's burst of reverse lookups once had ~140 children alive on the
+container's one CPU, the container reached its 512 MiB limit, and the OOM killer ended INetSim, so
+`guest-dns-default-resolver` failed). `image-smoke.sh` floods the image and fails above that bound.
+Every `dig` in the gate is read through `dig_short`, which takes only answer lines: dig prints its
+errors on stdout, and the gateway's address in a timeout message was once scored as a DNS-rebinding
+answer. `--guest-image
 win11|win10|server2025` picks the guest of the Windows probe (the proof is per route and mode), and
 `verify-netgw.py windows isolated --guest` runs the same probe against the long-running INetSim.
 

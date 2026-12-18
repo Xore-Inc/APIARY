@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -20,21 +21,21 @@ from worker import (  # noqa: E402
 
 
 def _config(**overrides) -> Config:
-    base = dict(
-        es_host="http://es:9200",
-        enabled=True,
-        dry_run=False,
-        allow_captured_data=True,
-        output_dir=Path("/vault"),
-        poll_interval=900,
-        max_docs_per_cycle=10,
-        max_text_chars=1000,
-        max_list_items=10,
-        embedding_enabled=False,
-        ollama_url="http://ollama:11434",
-        embedding_model="nomic-embed-text:latest",
-        embedding_expected_digest="",
-    )
+    base = {
+        "es_host": "http://es:9200",
+        "enabled": True,
+        "dry_run": False,
+        "allow_captured_data": True,
+        "output_dir": Path("/vault"),
+        "poll_interval": 900,
+        "max_docs_per_cycle": 10,
+        "max_text_chars": 1000,
+        "max_list_items": 10,
+        "embedding_enabled": False,
+        "ollama_url": "http://ollama:11434",
+        "embedding_model": "nomic-embed-text:latest",
+        "embedding_expected_digest": "",
+    }
     base.update(overrides)
     return Config(**base)
 
@@ -157,7 +158,9 @@ def test_validate_mode_accepts_valid_digest_when_embedding_enabled():
 def test_ollama_embedder_pins_digest_and_rejects_mismatch():
     config = _config(embedding_expected_digest="a" * 64)
     embedder = OllamaEmbedder(config)
-    embedder.http = FakeHttp({"models": [{"name": "nomic-embed-text:latest", "digest": "b" * 64}]})
+    embedder.http = cast(
+        Any, FakeHttp({"models": [{"name": "nomic-embed-text:latest", "digest": "b" * 64}]})
+    )
     with pytest.raises(ModelRequestError, match="does not match"):
         embedder.digest()
 
@@ -166,14 +169,16 @@ def test_ollama_embedder_accepts_matching_digest():
     digest = "c" * 64
     config = _config(embedding_expected_digest=digest)
     embedder = OllamaEmbedder(config)
-    embedder.http = FakeHttp({"models": [{"name": "nomic-embed-text:latest", "digest": digest}]})
+    embedder.http = cast(
+        Any, FakeHttp({"models": [{"name": "nomic-embed-text:latest", "digest": digest}]})
+    )
     assert embedder.digest() == digest
 
 
 def test_ollama_embedder_raises_when_model_not_installed():
     config = _config()
     embedder = OllamaEmbedder(config)
-    embedder.http = FakeHttp({"models": []})
+    embedder.http = cast(Any, FakeHttp({"models": []}))
     with pytest.raises(ModelRequestError, match="not installed"):
         embedder.digest()
 
@@ -181,14 +186,14 @@ def test_ollama_embedder_raises_when_model_not_installed():
 def test_ollama_embedder_embed_returns_vector():
     config = _config()
     embedder = OllamaEmbedder(config)
-    embedder.http = FakeHttp({}, embed_payload={"embeddings": [[0.1, 0.2, 0.3]]})
+    embedder.http = cast(Any, FakeHttp({}, embed_payload={"embeddings": [[0.1, 0.2, 0.3]]}))
     assert embedder.embed("hello") == [0.1, 0.2, 0.3]
 
 
 def test_ollama_embedder_embed_raises_on_empty_vector():
     config = _config()
     embedder = OllamaEmbedder(config)
-    embedder.http = FakeHttp({}, embed_payload={"embeddings": [[]]})
+    embedder.http = cast(Any, FakeHttp({}, embed_payload={"embeddings": [[]]}))
     with pytest.raises(ModelRequestError):
         embedder.embed("hello")
 
@@ -223,15 +228,18 @@ class FakeEsIndexRecorder:
 
 def test_index_note_embedding_noop_without_embedder(tmp_path):
     config = _config(output_dir=tmp_path)
-    worker = VaultWorker(config, es=FakeEsIndexRecorder(), embedder=None)
+    es = FakeEsIndexRecorder()
+    worker = VaultWorker(config, es=cast(Any, es), embedder=None)
     worker.index_note_embedding("payload-abc", "payload", "abc", "note body text")
-    assert worker.es.indexed == []
+    assert es.indexed == []
 
 
 def test_index_note_embedding_writes_doc_type_and_model(tmp_path):
     config = _config(output_dir=tmp_path)
     es = FakeEsIndexRecorder()
-    worker = VaultWorker(config, es=es, embedder=FakeEmbedder(vector=[0.5, 0.6]))
+    worker = VaultWorker(
+        config, es=cast(Any, es), embedder=cast(Any, FakeEmbedder(vector=[0.5, 0.6]))
+    )
     worker.index_note_embedding("payload-abc", "payload", "abc", "note body text")
     assert len(es.indexed) == 1
     index, doc_id, doc = es.indexed[0]
@@ -247,6 +255,6 @@ def test_index_note_embedding_writes_doc_type_and_model(tmp_path):
 def test_index_note_embedding_swallows_embed_failure(tmp_path):
     config = _config(output_dir=tmp_path)
     es = FakeEsIndexRecorder()
-    worker = VaultWorker(config, es=es, embedder=FakeEmbedder(fail=True))
+    worker = VaultWorker(config, es=cast(Any, es), embedder=cast(Any, FakeEmbedder(fail=True)))
     worker.index_note_embedding("payload-abc", "payload", "abc", "note body text")
     assert es.indexed == []

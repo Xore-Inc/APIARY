@@ -1,0 +1,266 @@
+{
+  "id": "bundle--35678966-c5ad-5fe6-b0e9-4cef7519a3f6",
+  "objects": [
+    {
+      "created": "2026-12-13T00:00:00.000Z",
+      "id": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "identity_class": "system",
+      "modified": "2026-12-13T00:00:00.000Z",
+      "name": "APIARY",
+      "spec_version": "2.1",
+      "type": "identity"
+    },
+    {
+      "analysis_ended": "2026-12-13T01:08:56.000Z",
+      "analysis_started": "2026-12-13T01:07:43.000Z",
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "id": "malware-analysis--ad6164d1-a0c7-5285-a837-c93c1183d8bc",
+      "modified": "2026-12-13T01:08:56.000Z",
+      "product": "cape",
+      "result": "malicious",
+      "spec_version": "2.1",
+      "type": "malware-analysis"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "external_references": [
+        {
+          "external_id": "T1071",
+          "source_name": "mitre-attack",
+          "url": "https://attack.mitre.org/techniques/T1071/"
+        }
+      ],
+      "id": "attack-pattern--c4cd43d1-1ab0-5886-bb31-4316c6bd46dd",
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "T1071",
+      "spec_version": "2.1",
+      "type": "attack-pattern"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "external_references": [
+        {
+          "external_id": "T1547.001",
+          "source_name": "mitre-attack",
+          "url": "https://attack.mitre.org/techniques/T1547/001/"
+        }
+      ],
+      "id": "attack-pattern--f1eb2edb-0191-5845-afa7-094a4f53db35",
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "T1547.001",
+      "spec_version": "2.1",
+      "type": "attack-pattern"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "sha256 of sample.exe by the CAPE sandbox: the submitted sample.",
+      "id": "indicator--62fede36-fd48-5c3d-bd13-2681d4ffb773",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "sha256 ab6c0e2b8f4ad1e1c3b4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081920 (sample)",
+      "pattern": "[file:hashes.'SHA-256' = 'ab6c0e2b8f4ad1e1c3b4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081920']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:08:56.000Z"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "sha256 of sample.exe by the CAPE sandbox: a file the run dropped.",
+      "id": "indicator--50e2d92b-e91b-50c7-92b8-bbc81b46155a",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "sha256 cd6c0e2b8f4ad1e1c3b4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081921 (dropped)",
+      "pattern": "[file:hashes.'SHA-256' = 'cd6c0e2b8f4ad1e1c3b4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081921']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:08:56.000Z"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "sha1 of sample.exe by the CAPE sandbox: the submitted sample.",
+      "id": "indicator--fb60f756-80d9-5a71-b268-7f4211e4a94c",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "sha1 ab6c0e2b8f4ad1e1c3b4d5e6f708192a3b4c5d6e (sample)",
+      "pattern": "[file:hashes.'SHA-1' = 'ab6c0e2b8f4ad1e1c3b4d5e6f708192a3b4c5d6e']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:08:56.000Z"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "md5 of sample.exe by the CAPE sandbox: the submitted sample.",
+      "id": "indicator--96cacfa9-6908-5529-923c-8ba5434db87d",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "md5 ab6c0e2b8f4ad1e1c3b4d5e6f708192a (sample)",
+      "pattern": "[file:hashes.MD5 = 'ab6c0e2b8f4ad1e1c3b4d5e6f708192a']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:08:56.000Z"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "ipv4 of sample.exe by the CAPE sandbox: an address the run contacted.",
+      "id": "indicator--d67bf77e-8899-53de-947e-083ec9406ee9",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "ipv4 198.51.100.23 (contacted)",
+      "pattern": "[ipv4-addr:value = '198.51.100.23']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:08:56.000Z"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "ipv4 of sample.exe by the CAPE sandbox: an address the run contacted.",
+      "id": "indicator--72c2ddaf-5009-5242-8d6f-fd1c82dc18e9",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "ipv4 203.0.113.99 (contacted)",
+      "pattern": "[ipv4-addr:value = '203.0.113.99']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:08:56.000Z"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "domain of sample.exe by the CAPE sandbox: a name the run resolved.",
+      "id": "indicator--20ca200a-1de2-5583-9940-c0780dd1db98",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "domain beacon.example.net (resolved)",
+      "pattern": "[domain-name:value = 'beacon.example.net']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:08:56.000Z"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "domain of sample.exe by the CAPE sandbox: a name the run resolved.",
+      "id": "indicator--4eb31857-0bf7-58f7-956c-d60529753c87",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "domain www.msftconnecttest.com (resolved)",
+      "pattern": "[domain-name:value = 'www.msftconnecttest.com']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:08:56.000Z"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "url of sample.exe by the CAPE sandbox: a URL the run requested.",
+      "id": "indicator--787f7821-9fc2-50fa-bff7-ed4496ffaf4b",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "url http://beacon.example.net/gate.php (requested)",
+      "pattern": "[url:value = 'http://beacon.example.net/gate.php']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:08:56.000Z"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "mutex of sample.exe by the CAPE sandbox: created during the run.",
+      "id": "indicator--b15d8eba-885f-5f51-af5e-d7e66cfaef12",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "mutex Global\\ExampleMutex (created)",
+      "pattern": "[mutex:name = 'Global\\\\ExampleMutex']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:08:56.000Z"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "registry-key of sample.exe by the CAPE sandbox: a file the run wrote.",
+      "id": "indicator--9746cce3-edde-5309-99a6-5a3ab147ce33",
+      "indicator_types": [
+        "malicious-activity"
+      ],
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "registry-key HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater (written)",
+      "pattern": "[windows-registry-key:key = 'HKEY_CURRENT_USER\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\\\\Updater']",
+      "pattern_type": "stix",
+      "spec_version": "2.1",
+      "type": "indicator",
+      "valid_from": "2026-12-13T01:08:56.000Z"
+    },
+    {
+      "created": "2026-12-13T01:08:56.000Z",
+      "created_by_ref": "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+      "description": "CAPE sandbox of sample.exe. Malicious activity, Score 7.0 / 10",
+      "id": "report--7b07db46-d27a-5261-ae4d-8c3e53681ce1",
+      "modified": "2026-12-13T01:08:56.000Z",
+      "name": "CAPE sandbox run: sample.exe",
+      "object_refs": [
+        "identity--a2f4de2d-41ab-56d1-9db1-66eb9849f630",
+        "malware-analysis--ad6164d1-a0c7-5285-a837-c93c1183d8bc",
+        "attack-pattern--c4cd43d1-1ab0-5886-bb31-4316c6bd46dd",
+        "attack-pattern--f1eb2edb-0191-5845-afa7-094a4f53db35",
+        "indicator--62fede36-fd48-5c3d-bd13-2681d4ffb773",
+        "indicator--50e2d92b-e91b-50c7-92b8-bbc81b46155a",
+        "indicator--fb60f756-80d9-5a71-b268-7f4211e4a94c",
+        "indicator--96cacfa9-6908-5529-923c-8ba5434db87d",
+        "indicator--d67bf77e-8899-53de-947e-083ec9406ee9",
+        "indicator--72c2ddaf-5009-5242-8d6f-fd1c82dc18e9",
+        "indicator--20ca200a-1de2-5583-9940-c0780dd1db98",
+        "indicator--4eb31857-0bf7-58f7-956c-d60529753c87",
+        "indicator--787f7821-9fc2-50fa-bff7-ed4496ffaf4b",
+        "indicator--b15d8eba-885f-5f51-af5e-d7e66cfaef12",
+        "indicator--9746cce3-edde-5309-99a6-5a3ab147ce33"
+      ],
+      "published": "2026-12-13T01:08:56.000Z",
+      "report_types": [
+        "threat-report"
+      ],
+      "spec_version": "2.1",
+      "type": "report"
+    }
+  ],
+  "type": "bundle"
+}

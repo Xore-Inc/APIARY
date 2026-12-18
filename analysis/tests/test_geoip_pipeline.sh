@@ -56,11 +56,13 @@ reap_min_age_s="${APIARY_TEST_REAP_MIN_AGE_S:-3600}"
 for stale_id in $(docker ps -aq --filter "name=^/es-pipeline-test-" 2>/dev/null); do
   stale_created="$(docker inspect -f '{{.Created}}' "$stale_id" 2>/dev/null)" || continue
   stale_epoch="$(date -u -d "$stale_created" +%s 2>/dev/null)" || continue
-  [ "$(( $(date -u +%s) - stale_epoch ))" -ge "$reap_min_age_s" ] || continue
+  [ "$(($(date -u +%s) - stale_epoch))" -ge "$reap_min_age_s" ] || continue
   docker rm -fv "$stale_id" >/dev/null 2>&1 || true
 done
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 pass() { echo "ok - $*"; }
 
 # Disk-based allocation is off deliberately. This is a throwaway
@@ -87,7 +89,9 @@ docker run -d --name "$container" -p "127.0.0.1::9200" \
 # main red on 2026-12-01 and 2026-12-02) and that host path is never exercised
 # by pull requests, which run on fresh GitHub-hosted VMs.
 port="$(docker port "$container" 9200/tcp | head -n1 | sed 's/.*://')"
-[ -n "$port" ] || { echo "FAIL: no host port published for $container" >&2; exit 1; }
+[ -n "$port" ] || {
+  echo "FAIL: no host port published for $container" >&2; exit 1
+}
 es_url="http://127.0.0.1:${port}"
 # /_cluster/health answers 200 as soon as the HTTP layer is up, even while
 # the cluster is still red and no shard can be allocated yet. Waiting on
@@ -121,14 +125,14 @@ start_line=$(grep -n "geoip_pipeline_body=\"\$(cat <<'JSON'" "$src_root/arcane/h
 body_start=$((start_line + 1))
 end_line=$(tail -n "+$body_start" "$src_root/arcane/home/honeypot-init/analysis/elasticsearch-setup.sh" | grep -n '^JSON$' | head -1 | cut -d: -f1)
 body_end=$((body_start + end_line - 2))
-sed -n "${body_start},${body_end}p" "$src_root/arcane/home/honeypot-init/analysis/elasticsearch-setup.sh" > "$tmp/pipeline.json.tmpl"
+sed -n "${body_start},${body_end}p" "$src_root/arcane/home/honeypot-init/analysis/elasticsearch-setup.sh" >"$tmp/pipeline.json.tmpl"
 
 # #827: the extracted body still has the literal __ES_HOME_NET_JSON__
 # placeholder elasticsearch-setup.sh's own sed substitutes at install time --
 # same real TEST-NET-2 convention as the rest of this file's fixtures below,
 # not a real address, so this test's own "home_net" IS the address the
 # simulate fixtures below deliberately trigger the swap against.
-sed 's#__ES_HOME_NET_JSON__#["198.51.100.1"]#' "$tmp/pipeline.json.tmpl" > "$tmp/pipeline.json"
+sed 's#__ES_HOME_NET_JSON__#["198.51.100.1"]#' "$tmp/pipeline.json.tmpl" >"$tmp/pipeline.json"
 
 python3 -c "import json; json.load(open('$tmp/pipeline.json'))" ||
   fail "extracted pipeline body is not valid JSON -- extraction line range needs updating"
@@ -151,7 +155,7 @@ print(doc.get('url', {}).get('path', ''))
 "
 }
 
-cat > "$tmp/cowrie_url_only.json" <<'EOF'
+cat >"$tmp/cowrie_url_only.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"eventid":"cowrie.session.file_download","url":"http://198.51.100.10/malware.sh","src_ip":"198.51.100.10"}}}]}
 EOF
 result="$(simulate "$tmp/cowrie_url_only.json")"
@@ -159,7 +163,7 @@ result="$(simulate "$tmp/cowrie_url_only.json")"
   fail "cowrie's url field was not promoted to url.path (got: '$result')"
 pass "cowrie's url field (no path) is promoted to url.path"
 
-cat > "$tmp/path_only.json" <<'EOF'
+cat >"$tmp/path_only.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"sensor":"http-honeypot","path":"/wp-login.php","src_ip":"198.51.100.20"}}}]}
 EOF
 result="$(simulate "$tmp/path_only.json")"
@@ -167,7 +171,7 @@ result="$(simulate "$tmp/path_only.json")"
   fail "an existing path-only sensor regressed (got: '$result')"
 pass "an existing path-only sensor (http-honeypot) is unaffected"
 
-cat > "$tmp/both_path_and_url.json" <<'EOF'
+cat >"$tmp/both_path_and_url.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"sensor":"dionaea","path":"/uploads/x.exe","url":"http://should-not-win.example/decoy","src_ip":"198.51.100.30"}}}]}
 EOF
 result="$(simulate "$tmp/both_path_and_url.json")"
@@ -199,7 +203,7 @@ print(f\"{src} {dst.get('ip', '')} {dst.get('port', '')}\")
 # Normal direction: a real remote attacker (198.51.100.77) hitting our VNC
 # honeypot (port 5900) -- source is already the remote party, nothing to
 # swap. Confirms the fix doesn't disturb the overwhelming majority case.
-cat > "$tmp/netflow_normal.json" <<'EOF'
+cat >"$tmp/netflow_normal.json" <<'EOF'
 {"docs":[{"_source":{"suricata":{"eve":{"event_type":"netflow","src_ip":"198.51.100.77","src_port":51234,"dest_ip":"198.51.100.1","dest_port":5900,"proto":"TCP"}}}}]}
 EOF
 result="$(simulate_flow "$tmp/netflow_normal.json")"
@@ -212,7 +216,7 @@ pass "normal-direction netflow (remote -> us) is unaffected"
 # dest_port are the real remote attacker's ephemeral port. Without the
 # #827 fix, source.ip would be our own address here -- exactly what showed
 # up as the #1 "attack source" in the real dashboard before this fix.
-cat > "$tmp/netflow_reflected.json" <<'EOF'
+cat >"$tmp/netflow_reflected.json" <<'EOF'
 {"docs":[{"_source":{"suricata":{"eve":{"event_type":"netflow","src_ip":"198.51.100.1","src_port":5900,"dest_ip":"198.51.100.77","dest_port":51234,"proto":"TCP"}}}}]}
 EOF
 result="$(simulate_flow "$tmp/netflow_reflected.json")"
@@ -224,7 +228,7 @@ pass "reflected-direction netflow (us -> remote) is corrected to the real remote
 # traffic, or the swap condition genuinely doesn't apply. Falls back to
 # positional (source, destination), same as every event type without this
 # fix -- no false-positive swap.
-cat > "$tmp/netflow_neither_homenet.json" <<'EOF'
+cat >"$tmp/netflow_neither_homenet.json" <<'EOF'
 {"docs":[{"_source":{"suricata":{"eve":{"event_type":"netflow","src_ip":"203.0.113.5","src_port":443,"dest_ip":"198.51.100.77","dest_port":51234,"proto":"TCP"}}}}]}
 EOF
 result="$(simulate_flow "$tmp/netflow_neither_homenet.json")"
@@ -243,7 +247,7 @@ pass "a flow with neither side in home_net falls back to positional (no false-po
 # the attacker. The fixture's addresses are deliberately NOT in this
 # test's home_net (198.51.100.1) -- the whole point is that this case
 # doesn't depend on home_net at all, it's caught by preferring flow.
-cat > "$tmp/alert_to_client.json" <<'EOF'
+cat >"$tmp/alert_to_client.json" <<'EOF'
 {"docs":[{"_source":{"suricata":{"eve":{"event_type":"alert","direction":"to_client","src_ip":"203.0.113.9","src_port":23,"dest_ip":"198.51.100.77","dest_port":55102,"proto":"TCP","flow":{"src_ip":"198.51.100.77","src_port":55102,"dest_ip":"203.0.113.9","dest_port":23}}}}}]}
 EOF
 result="$(simulate_flow "$tmp/alert_to_client.json")"
@@ -256,7 +260,7 @@ pass "a to_client alert uses the flow's attacker-as-source, not the responding p
 # destination.port, which maps as `integer` -- so the value never reached
 # the index, but stayed in _source, where ml-worker read it and int(":8880")
 # crash-looped the worker. norm_port() must turn it into a real port number.
-cat > "$tmp/beelzebub_listen_addr_port.json" <<'EOF'
+cat >"$tmp/beelzebub_listen_addr_port.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"sensor":"beelzebub","msg":"Init service: Wordpress 6.0","port":":8880"}}}]}
 EOF
 result="$(simulate_flow "$tmp/beelzebub_listen_addr_port.json")"
@@ -266,7 +270,7 @@ pass "a Go listen-address honeypot.port (\":8880\") is normalised to 8880"
 
 # The host-qualified forms Go also emits, including IPv6, must not have the
 # host half swallow the port.
-cat > "$tmp/beelzebub_host_qualified_port.json" <<'EOF'
+cat >"$tmp/beelzebub_host_qualified_port.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"sensor":"beelzebub","port":"0.0.0.0:389","src_ip":"198.51.100.77"}}}]}
 EOF
 result="$(simulate_flow "$tmp/beelzebub_host_qualified_port.json")"
@@ -274,7 +278,7 @@ result="$(simulate_flow "$tmp/beelzebub_host_qualified_port.json")"
   fail "a host-qualified honeypot.port was not normalised (got: '$result')"
 pass "a host-qualified honeypot.port (\"0.0.0.0:389\") is normalised to 389"
 
-cat > "$tmp/ipv6_listen_addr_port.json" <<'EOF'
+cat >"$tmp/ipv6_listen_addr_port.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"sensor":"beelzebub","port":"[::]:8880","src_ip":"198.51.100.77"}}}]}
 EOF
 result="$(simulate_flow "$tmp/ipv6_listen_addr_port.json")"
@@ -284,7 +288,7 @@ pass "an IPv6 listen-address honeypot.port (\"[::]:8880\") is normalised to 8880
 
 # Unparseable or out-of-range values write nothing at all, rather than
 # planting a wrong number -- the caller treats them like an absent field.
-cat > "$tmp/junk_port.json" <<'EOF'
+cat >"$tmp/junk_port.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"sensor":"beelzebub","port":"not-a-port","src_ip":"198.51.100.77"}}}]}
 EOF
 result="$(simulate_flow "$tmp/junk_port.json")"
@@ -292,7 +296,7 @@ result="$(simulate_flow "$tmp/junk_port.json")"
   fail "an unparseable honeypot.port was not dropped (got: '$result')"
 pass "an unparseable honeypot.port writes no destination.port at all"
 
-cat > "$tmp/out_of_range_port.json" <<'EOF'
+cat >"$tmp/out_of_range_port.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"sensor":"beelzebub","port":99999,"src_ip":"198.51.100.77"}}}]}
 EOF
 result="$(simulate_flow "$tmp/out_of_range_port.json")"
@@ -301,7 +305,7 @@ result="$(simulate_flow "$tmp/out_of_range_port.json")"
 pass "an out-of-range honeypot.port writes no destination.port at all"
 
 # A plain numeric port -- the overwhelmingly common case -- is unchanged.
-cat > "$tmp/plain_numeric_port.json" <<'EOF'
+cat >"$tmp/plain_numeric_port.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"sensor":"http-honeypot","dst_port":8080,"src_ip":"198.51.100.77"}}}]}
 EOF
 result="$(simulate_flow "$tmp/plain_numeric_port.json")"
@@ -311,7 +315,7 @@ pass "a plain numeric honeypot.dst_port is unaffected"
 
 # Ordinary to_server alert: flow and packet-level fields already agree --
 # confirms preferring flow doesn't change the overwhelmingly common case.
-cat > "$tmp/alert_to_server.json" <<'EOF'
+cat >"$tmp/alert_to_server.json" <<'EOF'
 {"docs":[{"_source":{"suricata":{"eve":{"event_type":"alert","direction":"to_server","src_ip":"198.51.100.77","src_port":55102,"dest_ip":"203.0.113.9","dest_port":23,"proto":"TCP","flow":{"src_ip":"198.51.100.77","src_port":55102,"dest_ip":"203.0.113.9","dest_port":23}}}}}]}
 EOF
 result="$(simulate_flow "$tmp/alert_to_server.json")"
@@ -324,7 +328,7 @@ pass "an ordinary to_server alert (flow and packet already agree) is unaffected"
 # honeypot.data.connection.remote_ip, which ip-enrichment-worker resolves
 # in place but this pipeline never promoted to source.ip, so these events
 # always rendered as "unattributed" regardless of enrichment succeeding.
-cat > "$tmp/dionaea_incident.json" <<'EOF'
+cat >"$tmp/dionaea_incident.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"name":"dionaea","data":{"name":"DoublePulsar connection attempt","connection":{"local_ip":"172.16.10.2","remote_ip":"198.51.100.66","local_port":445,"remote_port":38514,"transport":"tcp"}}}}}]}
 EOF
 result="$(simulate_flow "$tmp/dionaea_incident.json")"
@@ -340,7 +344,7 @@ pass "dionaea_incident's nested honeypot.data.connection.remote_ip is promoted t
 # loopback address regardless of which branch above set it, so an
 # unpatched or future sensor's self-probe can't leak into the dashboard
 # looking like a real (if meaningless) attacker IP.
-cat > "$tmp/loopback_src.json" <<'EOF'
+cat >"$tmp/loopback_src.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"sensor":"sentrypeer","src_ip":"127.0.0.1"}}}]}
 EOF
 result="$(simulate_flow "$tmp/loopback_src.json")"
@@ -363,7 +367,7 @@ print(doc.get('file', {}).get('hash', {}).get('sha256', ''))
 # #1240: cowrie.session.file_download's honeypot.shasum is a genuine
 # captured-payload hash and must still reach file.hash.sha256 -- confirms
 # the fix below doesn't regress the legitimate case.
-cat > "$tmp/file_download_shasum.json" <<'EOF'
+cat >"$tmp/file_download_shasum.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"eventid":"cowrie.session.file_download","shasum":"deadbeefcafef00d0000000000000000000000000000000000000000000000","src_ip":"198.51.100.40"}}}]}
 EOF
 result="$(simulate_hash "$tmp/file_download_shasum.json")"
@@ -378,7 +382,7 @@ pass "cowrie.session.file_download's shasum is promoted to file.hash.sha256"
 # file_download hashes) that corrupted every payload-hash-keyed feature
 # reading it (attacker-identity entity panels, correlation, dedup) with
 # stale references that 404 when clicked.
-cat > "$tmp/log_closed_shasum.json" <<'EOF'
+cat >"$tmp/log_closed_shasum.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"eventid":"cowrie.log.closed","shasum":"1b160c2a72b76aa2b1e8cf1e2a2bca6dd2bd9d2de5df20f94577c138d6cc85b9","ttylog":"var/lib/cowrie/tty/1b160c2a72b76aa2b1e8cf1e2a2bca6dd2bd9d2de5df20f94577c138d6cc85b9","src_ip":"198.51.100.41"}}}]}
 EOF
 result="$(simulate_hash "$tmp/log_closed_shasum.json")"
@@ -406,7 +410,7 @@ print(doc.get('source', {}).get('ip', ''))
 
 # A sensor behind the tunnel observes the tunnel peer as its client. Saying
 # so in a field called source.ip states that our own relay attacked us.
-cat > "$tmp/fleet_peer_source.json" <<'EOF'
+cat >"$tmp/fleet_peer_source.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"sensor":"hellpot","src_ip":"198.51.100.1","dst_ip":"172.16.10.3"}}}]}
 EOF
 result="$(simulate_source_ip "$tmp/fleet_peer_source.json")"
@@ -415,7 +419,7 @@ result="$(simulate_source_ip "$tmp/fleet_peer_source.json")"
 pass "a home_net address never becomes source.ip"
 
 # The guard must not swallow the addresses it exists to preserve.
-cat > "$tmp/real_attacker_source.json" <<'EOF'
+cat >"$tmp/real_attacker_source.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"sensor":"hellpot","src_ip":"198.51.100.77","dst_ip":"172.16.10.3"}}}]}
 EOF
 result="$(simulate_source_ip "$tmp/real_attacker_source.json")"
@@ -427,7 +431,7 @@ pass "a real attacker address survives the home_net guard"
 # the peer, and only data.connection was handled -- a SIP session nests it
 # under data.parent, so those events read as unattributed while the address
 # sat in the same document.
-cat > "$tmp/dionaea_parent_peer.json" <<'EOF'
+cat >"$tmp/dionaea_parent_peer.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"name":"dionaea","data":{"parent":{"protocol":"SipSession","remote_ip":"198.51.100.88","remote_port":58459,"local_port":5060,"transport":"udp"}}}}}]}
 EOF
 result="$(simulate_source_ip "$tmp/dionaea_parent_peer.json")"
@@ -435,7 +439,7 @@ result="$(simulate_source_ip "$tmp/dionaea_parent_peer.json")"
   fail "dionaea's data.parent peer was not promoted to source.ip (got: '$result')"
 pass "dionaea's data.parent peer becomes source.ip"
 
-cat > "$tmp/dionaea_connection_peer.json" <<'EOF'
+cat >"$tmp/dionaea_connection_peer.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"name":"dionaea","data":{"connection":{"protocol":"smbd","remote_ip":"198.51.100.99","local_port":445,"transport":"tcp"}}}}}]}
 EOF
 result="$(simulate_source_ip "$tmp/dionaea_connection_peer.json")"
@@ -445,7 +449,7 @@ pass "dionaea's data.connection peer still becomes source.ip"
 
 # dionaea's own loopback health probe nests its address exactly like a real
 # attacker does, so the nested path must go through the same guard.
-cat > "$tmp/dionaea_probe_peer.json" <<'EOF'
+cat >"$tmp/dionaea_probe_peer.json" <<'EOF'
 {"docs":[{"_source":{"honeypot":{"name":"dionaea","data":{"connection":{"protocol":"smbd","remote_ip":"127.0.0.1","local_port":445,"transport":"tcp"}}}}}]}
 EOF
 result="$(simulate_source_ip "$tmp/dionaea_probe_peer.json")"
@@ -456,7 +460,7 @@ pass "a loopback nested peer never becomes source.ip"
 # home_net is exact-match configuration and cannot enumerate the container
 # networks. Measured live: 172.16.10.x reaches source.ip too, so the guard
 # matches shape as well as the configured list.
-cat > "$tmp/docker_net_source.json" <<'JSON'
+cat >"$tmp/docker_net_source.json" <<'JSON'
 {"docs":[{"_source":{"honeypot":{"sensor":"dionaea","src_ip":"172.16.10.3","dst_port":445}}}]}
 JSON
 result="$(simulate_source_ip "$tmp/docker_net_source.json")"
@@ -464,7 +468,7 @@ result="$(simulate_source_ip "$tmp/docker_net_source.json")"
   fail "a container-network address became source.ip (got: '$result', want empty)"
 pass "a container-network address never becomes source.ip"
 
-cat > "$tmp/rfc1918_source.json" <<'JSON'
+cat >"$tmp/rfc1918_source.json" <<'JSON'
 {"docs":[{"_source":{"honeypot":{"sensor":"cowrie","src_ip":"192.168.42.7"}}}]}
 JSON
 result="$(simulate_source_ip "$tmp/rfc1918_source.json")"
@@ -473,7 +477,7 @@ result="$(simulate_source_ip "$tmp/rfc1918_source.json")"
 pass "a LAN address never becomes source.ip"
 
 # 172.x is only private for 16-31. The guard must not swallow 172.32+.
-cat > "$tmp/public_172_source.json" <<'JSON'
+cat >"$tmp/public_172_source.json" <<'JSON'
 {"docs":[{"_source":{"honeypot":{"sensor":"cowrie","src_ip":"172.32.5.9"}}}]}
 JSON
 result="$(simulate_source_ip "$tmp/public_172_source.json")"
@@ -481,7 +485,7 @@ result="$(simulate_source_ip "$tmp/public_172_source.json")"
   fail "a public 172.32+ address was wrongly treated as private (got: '$result')"
 pass "a public 172.32+ address survives the private-range guard"
 
-cat > "$tmp/public_11_source.json" <<'JSON'
+cat >"$tmp/public_11_source.json" <<'JSON'
 {"docs":[{"_source":{"honeypot":{"sensor":"cowrie","src_ip":"11.9.9.9"}}}]}
 JSON
 result="$(simulate_source_ip "$tmp/public_11_source.json")"
@@ -507,7 +511,7 @@ print('%s|%s|%s|%s' % (net.get('community_id',''), src.get('port',''), dst.get('
 "
 }
 
-cat > "$tmp/http_full_tuple.json" <<'JSON'
+cat >"$tmp/http_full_tuple.json" <<'JSON'
 {"docs":[{"_source":{"honeypot":{"sensor":"http-honeypot","src_ip":"198.51.100.20","src_port":54321,"dst_ip":"198.51.100.1","dst_port":8080,"method":"POST","path":"/wp-login.php"}}}]}
 JSON
 result="$(simulate_community_id "$tmp/http_full_tuple.json")"
@@ -521,7 +525,7 @@ pass "an http-honeypot event with a full tuple gets a community_id"
 
 # The transport must be the transport, not the application protocol -- a
 # community_id keyed on "smbd" or "HTTP" matches nothing anywhere.
-cat > "$tmp/app_proto_not_transport.json" <<'JSON'
+cat >"$tmp/app_proto_not_transport.json" <<'JSON'
 {"docs":[{"_source":{"honeypot":{"sensor":"elasticpot","src_ip":"198.51.100.21","src_port":40000,"dst_port":9200,"proto":"HTTP"}}}]}
 JSON
 result="$(simulate_community_id "$tmp/app_proto_not_transport.json")"
@@ -531,7 +535,7 @@ transport="${result##*|}"
 pass "an application protocol is not mistaken for a transport"
 
 # A real transport is taken.
-cat > "$tmp/udp_tuple.json" <<'JSON'
+cat >"$tmp/udp_tuple.json" <<'JSON'
 {"docs":[{"_source":{"honeypot":{"sensor":"dns-honeypot","src_ip":"198.51.100.22","src_port":33333,"dst_ip":"198.51.100.1","dst_port":53,"proto":"udp"}}}]}
 JSON
 result="$(simulate_community_id "$tmp/udp_tuple.json")"
@@ -543,7 +547,7 @@ pass "a udp sensor event gets a community_id too"
 
 # Absent is still absent: a relayed request reports no source port (the
 # sensor omits it deliberately), and half a tuple must not produce a key.
-cat > "$tmp/no_src_port.json" <<'JSON'
+cat >"$tmp/no_src_port.json" <<'JSON'
 {"docs":[{"_source":{"honeypot":{"sensor":"http-honeypot","src_ip":"198.51.100.23","dst_port":8080,"method":"GET","path":"/"}}}]}
 JSON
 result="$(simulate_community_id "$tmp/no_src_port.json")"
@@ -578,7 +582,7 @@ print('|'.join([
 }
 expect_src() {
   # expect_src <name> <document-json> <expected "ip|peer|tags|port">
-  printf '{"docs":[{"_source":%s}]}' "$2" > "$tmp/src_case.json"
+  printf '{"docs":[{"_source":%s}]}' "$2" >"$tmp/src_case.json"
   got="$(simulate_src "$tmp/src_case.json")"
   [ "$got" = "$3" ] || fail "$1 (got '$got', want '$3')"
   pass "$1"

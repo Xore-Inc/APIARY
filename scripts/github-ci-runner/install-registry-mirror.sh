@@ -58,7 +58,11 @@
 # root-only env file, never to the container's `docker inspect` output.
 set -euo pipefail
 
-IMAGE=registry:3
+# Pinned, not the floating registry:3 tag: a host keeps whatever `registry:3` pointed at
+# when it was first pulled, and 3.1.2 answered an uncached blob with HTTP 200 and an empty
+# body until restarted (#4497). 3.1.3 changed when the in-memory blob descriptor cache is
+# filled (descriptors only after the repository link exists, #5105); 3.1.4 is the newest.
+IMAGE=registry:3.1.4
 NAME=ci-registry-mirror
 # Bound to the docker0 gateway, NOT 0.0.0.0. Containers on any bridge
 # network can dial a host address, so buildkit reaches it, while nothing
@@ -79,15 +83,28 @@ username=""
 token=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --username) username="$2"; shift 2 ;;
-    --token)    token="$2";    shift 2 ;;
-    --bind)     BIND_ADDR="${2%%:*}"; BIND_PORT="${2##*:}"; shift 2 ;;
-    --data-dir) DATA_DIR="$2"; shift 2 ;;
+    --username)
+      username="$2"; shift 2
+      ;;
+    --token)
+      token="$2"; shift 2
+      ;;
+    --bind)
+      BIND_ADDR="${2%%:*}"
+      BIND_PORT="${2##*:}"; shift 2
+      ;;
+    --data-dir)
+      DATA_DIR="$2"; shift 2
+      ;;
     # Print the header, whatever length it has grown to: everything between
     # the shebang and the first line of code. A hardcoded range silently
     # truncated the usage text the moment #3380 lengthened the header.
-    -h|--help)  awk 'NR==1{next} /^set -euo/{exit} {print}' "$0"; exit 0 ;;
-    *) echo "unknown argument: $1" >&2; exit 2 ;;
+    -h | --help)
+      awk 'NR==1{next} /^set -euo/{exit} {print}' "$0"; exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2; exit 2
+      ;;
   esac
 done
 
@@ -163,9 +180,37 @@ ExecStop=/usr/bin/docker stop $NAME
 WantedBy=multi-user.target docker.service
 EOF
 
+# #4497: a watch that finds an empty-bodied blob answer in the registry's access log and
+# restarts the mirror (see registry-mirror-watch.sh for the reasoning).
+install -d -m 0755 /usr/local/libexec/apiary-ci
+install -m 0755 "$(dirname "$0")/registry-mirror-watch.sh" /usr/local/libexec/apiary-ci/registry-mirror-watch.sh
+cat >/etc/systemd/system/ci-registry-mirror-watch.service <<EOF
+[Unit]
+Description=Heal the CI registry mirror when it serves an empty blob (#4497)
+After=ci-registry-mirror.service
+
+[Service]
+Type=oneshot
+Environment=MIRROR_ADDR=$BIND_ADDR:$BIND_PORT
+ExecStart=/usr/local/libexec/apiary-ci/registry-mirror-watch.sh
+EOF
+cat >/etc/systemd/system/ci-registry-mirror-watch.timer <<EOF
+[Unit]
+Description=Check the CI registry mirror for empty blob answers every 3 minutes (#4497)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=3min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
+EOF
+
 systemctl daemon-reload
 systemctl enable --now ci-registry-mirror.service
 systemctl restart ci-registry-mirror.service
+systemctl enable --now ci-registry-mirror-watch.timer
 
 for _ in $(seq 1 30); do
   if curl -fsS "http://$BIND_ADDR:$BIND_PORT/v2/" >/dev/null 2>&1; then

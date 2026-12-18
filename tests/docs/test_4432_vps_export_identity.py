@@ -7,6 +7,7 @@ stub signer (to see exactly what is sent), and the real minter with a real key
 (to see that what it signs verifies and carries exactly the claims the
 dashboard's verifier requires).
 """
+
 from __future__ import annotations
 
 import base64
@@ -32,8 +33,12 @@ EXPORT_ROUTE = "/export/portbridge-manual-blackhole.txt"
 FAKE_JWS = "aGVhZA.Y2xhaW1z.c2ln"
 LIST = "192.0.2.10\n198.51.100.7\n"
 
-needs_tools = pytest.mark.skipif(not (shutil.which("curl") and shutil.which("sh")), reason="needs sh and curl")
-needs_openssl = pytest.mark.skipif(not (shutil.which("openssl") and shutil.which("bash")), reason="needs openssl and bash")
+needs_tools = pytest.mark.skipif(
+    not (shutil.which("curl") and shutil.which("sh")), reason="needs sh and curl"
+)
+needs_openssl = pytest.mark.skipif(
+    not (shutil.which("openssl") and shutil.which("bash")), reason="needs openssl and bash"
+)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -43,7 +48,13 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):  # noqa: N802
-        self.server.requests.append({"path": self.path, "assertion": self.headers.get("X-Export-Assertion"), "token": self.headers.get("X-Export-Token")})
+        self.server.requests.append(
+            {
+                "path": self.path,
+                "assertion": self.headers.get("X-Export-Assertion"),
+                "token": self.headers.get("X-Export-Token"),
+            }
+        )
         status, body = self.server.answer
         data = body.encode()
         self.send_response(status)
@@ -68,7 +79,9 @@ def _signer(tmp_path: pathlib.Path, output: str | None = FAKE_JWS) -> pathlib.Pa
     """A stub minter that records its arguments and prints `output` (or fails)."""
     path = tmp_path / "signer.sh"
     log = tmp_path / "signer.args"
-    body = f'printf "%s\\n" "$*" >> "{log}"\n' + (f'printf "%s\\n" "{output}"\n' if output is not None else "exit 2\n")
+    body = f'printf "%s\\n" "$*" >> "{log}"\n' + (
+        f'printf "%s\\n" "{output}"\n' if output is not None else "exit 2\n"
+    )
     path.write_text("#!/bin/sh\n" + body)
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return path
@@ -81,8 +94,16 @@ def _run(tmp_path, port, signer=None, token=None, work=None, prepare=None):
         prepare(dest)
     else:
         dest.write_text("203.0.113.5\n")
-    env = {k: v for k, v in os.environ.items() if k not in ("BLACKHOLE_EXPORT_TOKEN", "EXPORT_SIGNER")}
-    env.update({"MANUAL_BLACKHOLE_URL": f"http://127.0.0.1:{port}{EXPORT_ROUTE}", "BLACKHOLE_MANUAL_LIST": str(dest), "MANUAL_REFRESH_ONCE": "1"})
+    env = {
+        k: v for k, v in os.environ.items() if k not in ("BLACKHOLE_EXPORT_TOKEN", "EXPORT_SIGNER")
+    }
+    env.update(
+        {
+            "MANUAL_BLACKHOLE_URL": f"http://127.0.0.1:{port}{EXPORT_ROUTE}",
+            "BLACKHOLE_MANUAL_LIST": str(dest),
+            "MANUAL_REFRESH_ONCE": "1",
+        }
+    )
     if signer:
         env["EXPORT_SIGNER"] = str(signer)
     if token:
@@ -99,8 +120,12 @@ def test_a_signed_pull_sends_the_assertion_alone_and_writes_the_list(tmp_path, s
     proc, contents = _run(tmp_path, server.server_address[1], signer=signer, token="old-bearer")
     assert proc.returncode == 0, proc.stderr
     assert contents == LIST
-    assert server.requests == [{"path": EXPORT_ROUTE, "assertion": FAKE_JWS, "token": None}], "the bearer must never ride with the assertion"
-    assert (tmp_path / "signer.args").read_text().strip() == f"vps-export GET {EXPORT_ROUTE} --aud apiary-dashboard:export"
+    assert server.requests == [{"path": EXPORT_ROUTE, "assertion": FAKE_JWS, "token": None}], (
+        "the bearer must never ride with the assertion"
+    )
+    assert (
+        tmp_path / "signer.args"
+    ).read_text().strip() == f"vps-export GET {EXPORT_ROUTE} --aud apiary-dashboard:export"
     assert FAKE_JWS not in proc.stderr and "old-bearer" not in proc.stderr
 
 
@@ -119,11 +144,15 @@ def test_with_a_private_work_dir_a_planted_symlink_is_replaced_never_followed(tm
         for pid in range(1, 64):
             (dest.parent / f"manual.txt.tmp.{pid}").symlink_to(victim)
 
-    proc, contents = _run(tmp_path, server.server_address[1], signer=_signer(tmp_path), work=work, prepare=plant)
+    proc, contents = _run(
+        tmp_path, server.server_address[1], signer=_signer(tmp_path), work=work, prepare=plant
+    )
     assert proc.returncode == 0, proc.stderr
     dest = tmp_path / "blackhole" / "manual.txt"
     assert not dest.is_symlink() and contents == LIST
-    assert stat.S_IMODE(dest.stat().st_mode) == 0o644, "the list keeps the mode the sidecar wrote it with"
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o644, (
+        "the list keeps the mode the sidecar wrote it with"
+    )
     assert victim.read_text() == "do not touch\n"
     assert list(work.iterdir()) == []
 
@@ -131,7 +160,9 @@ def test_with_a_private_work_dir_a_planted_symlink_is_replaced_never_followed(tm
 @needs_tools
 def test_the_signers_own_reason_reaches_the_log(tmp_path, server):
     signer = tmp_path / "signer.sh"
-    signer.write_text("#!/bin/sh\necho 'no service identity for vps-export in /x (run issue-service-identity.sh)' >&2\nexit 2\n")
+    signer.write_text(
+        "#!/bin/sh\necho 'no service identity for vps-export in /x (run issue-service-identity.sh)' >&2\nexit 2\n"
+    )
     signer.chmod(0o755)
     proc, _ = _run(tmp_path, server.server_address[1], signer=signer)
     assert proc.returncode == 1 and "signer: no service identity for vps-export" in proc.stderr
@@ -148,7 +179,11 @@ def test_a_signer_that_fails_means_no_request_and_a_failed_run(tmp_path, server)
 
 @needs_tools
 def test_a_signer_printing_junk_is_refused(tmp_path, server):
-    proc, _ = _run(tmp_path, server.server_address[1], signer=_signer(tmp_path, output='x" header = "X-Evil: 1'))
+    proc, _ = _run(
+        tmp_path,
+        server.server_address[1],
+        signer=_signer(tmp_path, output='x" header = "X-Evil: 1'),
+    )
     assert proc.returncode == 1 and server.requests == [] and "[E-SIGN-FAILED]" in proc.stderr
 
 
@@ -182,22 +217,78 @@ def _b64d(part: str) -> bytes:
 def test_the_real_minter_signs_exactly_the_claims_the_dashboard_verifies(tmp_path):
     ident = tmp_path / "ids"
     env = dict(os.environ, SERVICE_IDENTITY_DIR=str(ident), SERVICE_IDENTITY_ALLOW_NONROOT="1")
-    issued = subprocess.run(["bash", str(ISSUER), "vps-export"], env=env, capture_output=True, text=True, check=True).stdout
+    issued = subprocess.run(
+        ["bash", str(ISSUER), "vps-export"], env=env, capture_output=True, text=True, check=True
+    ).stdout
     kid = next(line.split(": ", 1)[1] for line in issued.splitlines() if line.startswith("kid: "))
     assert "PRIVATE" not in issued, "the issuer printed key material"
     assert stat.S_IMODE((ident / f"{kid}.key").stat().st_mode) == 0o600
-    subprocess.run(["bash", str(ISSUER), "vps-export", "--activate", kid], env=env, capture_output=True, text=True, check=True)
-    token = subprocess.run(["bash", str(MINTER), "vps-export", "GET", EXPORT_ROUTE, "--aud", "apiary-dashboard:export"], env=env, capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run(
+        ["bash", str(ISSUER), "vps-export", "--activate", kid],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    token = subprocess.run(
+        [
+            "bash",
+            str(MINTER),
+            "vps-export",
+            "GET",
+            EXPORT_ROUTE,
+            "--aud",
+            "apiary-dashboard:export",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
     head, claims, sig = token.split(".")
     assert json.loads(_b64d(head)) == {"alg": "EdDSA", "typ": "JWT", "kid": kid}
     body = json.loads(_b64d(claims))
     assert sorted(body) == ["aud", "exp", "htm", "htu", "iat", "iss", "jti", "nbf", "sub"]
-    assert (body["iss"], body["sub"], body["aud"], body["htm"], body["htu"]) == ("vps-export", "service:vps-export", "apiary-dashboard:export", "GET", EXPORT_ROUTE)
+    assert (body["iss"], body["sub"], body["aud"], body["htm"], body["htu"]) == (
+        "vps-export",
+        "service:vps-export",
+        "apiary-dashboard:export",
+        "GET",
+        EXPORT_ROUTE,
+    )
     assert body["exp"] - body["iat"] == 60 and body["nbf"] == body["iat"] and len(body["jti"]) == 32
     (tmp_path / "in").write_bytes(f"{head}.{claims}".encode())
     (tmp_path / "sig").write_bytes(_b64d(sig))
-    subprocess.run(["openssl", "pkey", "-in", str(ident / f"{kid}.key"), "-pubout", "-out", str(tmp_path / "pub.pem")], check=True, capture_output=True)
-    verified = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(tmp_path / "pub.pem"), "-rawin", "-in", str(tmp_path / "in"), "-sigfile", str(tmp_path / "sig")], capture_output=True, text=True)
+    subprocess.run(
+        [
+            "openssl",
+            "pkey",
+            "-in",
+            str(ident / f"{kid}.key"),
+            "-pubout",
+            "-out",
+            str(tmp_path / "pub.pem"),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    verified = subprocess.run(
+        [
+            "openssl",
+            "pkeyutl",
+            "-verify",
+            "-pubin",
+            "-inkey",
+            str(tmp_path / "pub.pem"),
+            "-rawin",
+            "-in",
+            str(tmp_path / "in"),
+            "-sigfile",
+            str(tmp_path / "sig"),
+        ],
+        capture_output=True,
+        text=True,
+    )
     assert verified.returncode == 0, verified.stdout + verified.stderr
 
 
@@ -205,7 +296,12 @@ def test_the_real_minter_signs_exactly_the_claims_the_dashboard_verifies(tmp_pat
 def test_the_minter_refuses_paths_outside_the_two_shapes(tmp_path):
     env = dict(os.environ, SERVICE_IDENTITY_DIR=str(tmp_path))
     for path in ["/export/../api/v1/x", "/export/a b", "/auth/login", "/export/x?y=1"]:
-        proc = subprocess.run(["bash", str(MINTER), "vps-export", "GET", path], env=env, capture_output=True, text=True)
+        proc = subprocess.run(
+            ["bash", str(MINTER), "vps-export", "GET", path],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
         assert proc.returncode == 2 and "bad path" in proc.stderr, path
 
 
@@ -219,8 +315,15 @@ def test_the_unit_runs_on_the_host_with_the_signer_and_no_secret():
     assert "EXPORT_SIGNER=/usr/local/libexec/apiary/mint-service-assertion.sh" in unit
     assert "EXPORT_AUDIENCE=apiary-dashboard:export" in unit
     assert "BLACKHOLE_EXPORT_TOKEN" not in unit and "NoNewPrivileges=yes" in unit
-    assert "ProtectSystem=strict" in unit and "MANUAL_WORK_DIR=/var/lib/apiary-manual-blackhole" in unit
-    assert "StateDirectoryMode=0700" in unit and "MemoryMax=128M" in unit and "CapabilityBoundingSet=\n" in unit
+    assert (
+        "ProtectSystem=strict" in unit
+        and "MANUAL_WORK_DIR=/var/lib/apiary-manual-blackhole" in unit
+    )
+    assert (
+        "StateDirectoryMode=0700" in unit
+        and "MemoryMax=128M" in unit
+        and "CapabilityBoundingSet=\n" in unit
+    )
     timer = TIMER.read_text()
     assert "OnUnitActiveSec=5min" in timer and "WantedBy=timers.target" in timer
 
@@ -231,7 +334,9 @@ def test_the_installer_installs_without_handling_the_key():
     code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
     assert "service-identities" not in code, "the installer must not touch the private key"
     assert "BLACKHOLE_EXPORT_TOKEN" not in code
-    assert "DASHBOARD_CANDIDATE_HOST" in code and "DASHBOARD_CANDIDATE_PORT" in code, "the URL must follow the VPS .env (#3648)"
+    assert "DASHBOARD_CANDIDATE_HOST" in code and "DASHBOARD_CANDIDATE_PORT" in code, (
+        "the URL must follow the VPS .env (#3648)"
+    )
     assert 'Destination "/blackhole"' in code, "the list directory must be portbridge's own mount"
     assert "ReadWritePaths=" in code and "--refresh" in code
 

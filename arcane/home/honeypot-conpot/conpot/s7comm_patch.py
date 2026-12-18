@@ -22,16 +22,15 @@ at the top of handle() still bounds a peer that goes silent, raising
 socket.timeout into the handler's existing `except socket.timeout` clause
 instead of spinning.
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: s7comm MSG_WAITALL patch"
-TARGET = Path(
-    "/usr/local/lib/python3.15/site-packages/conpot/protocols/s7comm/s7_server.py"
-)
+TARGET = Path("/usr/local/lib/python3.15/site-packages/conpot/protocols/s7comm/s7_server.py")
 
-HELPER = '''
+HELPER = f"""
 
-# --- {marker} (conpot/s7comm_patch.py) ---
+# --- {MARKER} (conpot/s7comm_patch.py) ---
 # See #111: MSG_WAITALL is not safe against a connection that never
 # completes its requested byte count -- it can only block, never return a
 # partial read short of the full amount, so a peer that trickles bytes or
@@ -45,8 +44,8 @@ def _recv_exact(sock, n):
             break
         buf += chunk
     return buf
-# --- end {marker} ---
-'''.format(marker=MARKER)
+# --- end {MARKER} ---
+"""
 
 text = TARGET.read_text()
 if MARKER in text:

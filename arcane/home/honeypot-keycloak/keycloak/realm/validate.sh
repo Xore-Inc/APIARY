@@ -4,7 +4,9 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 realm_file="${script_dir}/apiary-realm.json"
 
-command -v jq >/dev/null || { printf 'jq is required\n' >&2; exit 1; }
+command -v jq >/dev/null || {
+  printf 'jq is required\n' >&2; exit 1
+}
 
 # verifyEmail: false and no VERIFY_EMAIL default action -- no SMTP is
 # configured for this realm, and mandatory 2FA is TOTP/WebAuthn, not an

@@ -71,7 +71,7 @@ pub struct StoreQuery {
 /// Terms-agg bucket count for payloads' source census. Larger than any
 /// realistic distinct-source population (dionaea/cowrie/scripts plus
 /// per-directory labels), with `source_other` disclosed on top (#2179).
-const SOURCES_AGG_TERMS: usize = 50;
+pub(crate) const SOURCES_AGG_TERMS: usize = 50;
 
 /// #430: the payload inventory's kind and platform filters. `kind` takes the
 /// machine code (`KindCode`: pe-dll, elf-exe, text, shell), `platform` the

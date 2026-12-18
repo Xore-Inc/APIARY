@@ -37,18 +37,24 @@
 
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_dir=${REPO_DIR:-$(cd -- "$script_dir/.." && pwd)}
 run_as=${RUN_AS:-${SUDO_USER:-xore}}
 
-id "$run_as" >/dev/null 2>&1 || { echo "user '$run_as' does not exist" >&2; exit 1; }
+id "$run_as" >/dev/null 2>&1 || {
+  echo "user '$run_as' does not exist" >&2; exit 1
+}
 run_group=$(id -gn "$run_as")
 passphrase_file=/etc/apiary-backup.pass
 libexec=/usr/local/libexec/apiary-backup-essentials.sh
 
-command -v gpg >/dev/null || { echo "gpg is required but not installed" >&2; exit 1; }
+command -v gpg >/dev/null || {
+  echo "gpg is required but not installed" >&2; exit 1
+}
 
 # --- passphrase -------------------------------------------------------------
 #
@@ -63,27 +69,22 @@ if [[ -s $passphrase_file ]]; then
   echo "keeping existing passphrase at $passphrase_file"
 else
   # The passphrase file is the only thing that opens archives already on any
-  # of the three fan-out destinations. A rebuild that wipes /etc (but not the
+  # of the backup destination. A rebuild that wipes /etc (but not the
   # backup destinations) must not silently mint a new one and orphan them --
   # require the operator to say so explicitly once they've confirmed the old
   # passphrase is saved elsewhere (it is not recoverable from this host).
-  # Same default paths as scripts/backup-essentials.sh's DEST_LOCAL_DISK /
-  # DEST_LOCAL_USB / DEST_SERVER_USB.
-  local_usb_dir=/run/media/xore/00586654-e69c-4513-b762-70dd6de80a62/apiary-backups
+  # Same default path as scripts/backup-essentials.sh's DEST_SERVER_USB: the
+  # homeserver USB disk is the only destination (#4456).
   server_usb_dir=/mnt/usb-recovery/apiary-backups
 
-  existing=$(find "/home/$run_as/apiary-backups" "$local_usb_dir" -maxdepth 1 \
-    -name 'apiary-essentials-*.tar.gz.gpg' -print -quit 2>/dev/null || true)
-
+  existing=
   homeserver_unreachable=0
-  if [[ -z $existing ]]; then
-    if remote=$(sudo -u "$run_as" ssh -o BatchMode=yes -o ConnectTimeout=10 homeserver \
-        "find '$server_usb_dir' -maxdepth 1 -name 'apiary-essentials-*.tar.gz.gpg' -print -quit" \
-        2>/dev/null); then
-      existing=$remote
-    else
-      homeserver_unreachable=1
-    fi
+  if remote=$(sudo -u "$run_as" ssh -o BatchMode=yes -o ConnectTimeout=10 homeserver \
+    "find '$server_usb_dir' -maxdepth 1 -name 'apiary-essentials-*.tar.gz.gpg' -print -quit" \
+    2>/dev/null); then
+    existing=$remote
+  else
+    homeserver_unreachable=1
   fi
 
   if [[ (-n $existing || $homeserver_unreachable -eq 1) && -z ${CONFIRM_NEW_PASSPHRASE:-} ]]; then
@@ -103,15 +104,17 @@ EOF
   fi
   umask 077
   # 32 bytes of base64 from the kernel CSPRNG.
-  openssl rand -base64 32 > "$passphrase_file"
+  openssl rand -base64 32 >"$passphrase_file"
   created_passphrase=1
 fi
 chown "$run_as:$run_group" "$passphrase_file"
 chmod 600 "$passphrase_file"
 
-# --- destinations -----------------------------------------------------------
-
-install -d -m 700 -o "$run_as" -g "$run_group" "/home/$run_as/apiary-backups"
+# --- destination ------------------------------------------------------------
+#
+# There is nothing to create on this host: the only destination is the
+# homeserver USB disk (homeserver:/mnt/usb-recovery/apiary-backups), reached
+# over SSH by the run itself.
 
 # --- units ------------------------------------------------------------------
 
@@ -125,22 +128,24 @@ install -m 0755 -o root -g root "$script_dir/backup-essentials.sh" "$libexec"
 # loudly when they differ -- otherwise a `git pull` without a re-run leaves the
 # timer on old code with nothing noticing (the copy that missed the
 # es-operator-state export in #3708 was six weeks stale).
-sha256sum "$script_dir/backup-essentials.sh" | cut -d' ' -f1 \
-  | install -m 0644 -o root -g root /dev/stdin "$libexec.src-sha256"
+sha256sum "$script_dir/backup-essentials.sh" | cut -d' ' -f1 |
+  install -m 0644 -o root -g root /dev/stdin "$libexec.src-sha256"
 # Belt and braces: install(1) already gives it bin_t under /usr/local/libexec,
 # but a restorecon makes that explicit and repairs the label if the file was
 # copied in some other way first.
 # The container resolver the collector prepends to its homeserver script
 # (#3596); backup-essentials.sh looks for it beside itself.
 install -m 0644 -o root -g root "$script_dir/lib/task-container.sh" /usr/local/libexec/apiary-task-container.sh
+# #4517: the pruning rule (newest 30 + the first archive of each of the last 12 months).
+install -m 0644 -o root -g root "$script_dir/lib/backup-retention.sh" /usr/local/libexec/apiary-backup-retention.sh
 # #4212: the operator-state exporter the run ships to the homeserver.
 install -m 0644 -o root -g root "$script_dir/es-operator-state-backup.py" /usr/local/libexec/apiary-es-operator-state-backup.py
-command -v restorecon >/dev/null && restorecon "$libexec" /usr/local/libexec/apiary-task-container.sh /usr/local/libexec/apiary-es-operator-state-backup.py 2>/dev/null || true
+command -v restorecon >/dev/null && restorecon "$libexec" /usr/local/libexec/apiary-task-container.sh /usr/local/libexec/apiary-backup-retention.sh /usr/local/libexec/apiary-es-operator-state-backup.py 2>/dev/null || true
 
 sed -e "s|^User=.*|User=$run_as|" \
-    -e "s|^Group=.*|Group=$run_group|" \
-    -e "s|^ExecStart=.*|ExecStart=$libexec|" \
-    "$script_dir/apiary-backup-essentials.service" > "$tmp_unit"
+  -e "s|^Group=.*|Group=$run_group|" \
+  -e "s|^ExecStart=.*|ExecStart=$libexec|" \
+  "$script_dir/apiary-backup-essentials.service" >"$tmp_unit"
 install -m 0644 -o root -g root "$tmp_unit" /etc/systemd/system/apiary-backup-essentials.service
 install -m 0644 -o root -g root "$script_dir/apiary-backup-essentials.timer" \
   /etc/systemd/system/apiary-backup-essentials.timer
@@ -148,7 +153,7 @@ install -m 0644 -o root -g root "$script_dir/apiary-backup-essentials.timer" \
 # Pin the checkout the runbooks are collected from, so the unit does not have
 # to guess it from $HOME.
 if [[ ! -f /etc/default/apiary-backup-essentials ]]; then
-  printf 'REPO_DIR=%s\n' "$repo_dir" > /etc/default/apiary-backup-essentials
+  printf 'REPO_DIR=%s\n' "$repo_dir" >/etc/default/apiary-backup-essentials
   chmod 0644 /etc/default/apiary-backup-essentials
 else
   echo "keeping existing /etc/default/apiary-backup-essentials"

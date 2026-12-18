@@ -30,7 +30,7 @@ CTIME = time.mktime((2024, 6, 30, 3, 12, 0, 0, 0, 0))
 
 def owner_for(path):
     """Guess a plausible uid/gid from the path."""
-    if path.startswith("/home/deploy") or path.startswith("/opt/nexusai-inference"):
+    if path.startswith(("/home/deploy", "/opt/nexusai-inference")):
         return 1000, 1000
     if path.startswith("/home/mwagner"):
         return 1001, 1001
@@ -96,16 +96,16 @@ def ensure(root, path, is_dir, size, realfile):
 def bootstrap_root():
     """Return a minimal fs.pickle root node (cowrie root directory)."""
     return [
-        "/",       # A_NAME
-        T_DIR,     # A_TYPE
-        0,         # A_UID
-        0,         # A_GID
-        4096,      # A_SIZE
-        0o40755,   # A_MODE
-        CTIME,     # A_CTIME
-        [],        # A_CONTENTS
-        None,      # A_TARGET
-        None,      # A_REALFILE
+        "/",  # A_NAME
+        T_DIR,  # A_TYPE
+        0,  # A_UID
+        0,  # A_GID
+        4096,  # A_SIZE
+        0o40755,  # A_MODE
+        CTIME,  # A_CTIME
+        [],  # A_CONTENTS
+        None,  # A_TARGET
+        None,  # A_REALFILE
     ]
 
 
@@ -138,7 +138,7 @@ def main():
     # Load existing pickle or bootstrap a fresh root if the file doesn't exist yet.
     if os.path.exists(fs_path):
         with open(fs_path, "rb") as fh:
-            root = pickle.load(fh)
+            root = pickle.load(fh)  # noqa: S301 - cowrie's own fs.pickle from this image build
         if root[A_CONTENTS] is None:
             root[A_CONTENTS] = []
         # Back up the original once.
@@ -160,7 +160,7 @@ def main():
             ensure(root, (rel.rstrip("/") + "/" + d), True, 4096, None)
         for f in sorted(filenames):
             full = os.path.join(dirpath, f)
-            vpath = (rel.rstrip("/") + "/" + f)
+            vpath = rel.rstrip("/") + "/" + f
             realfile = os.path.join(honeyfs, os.path.relpath(full, honeyfs))
             ensure(root, vpath, False, os.path.getsize(full), realfile)
             added += 1

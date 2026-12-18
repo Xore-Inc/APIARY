@@ -22,6 +22,7 @@ forever, so the read side has to hold on its own.
 
 Run: python3 -m pytest ml-worker/tests/test_malformed_field_guards.py -v
 """
+
 import sys
 from pathlib import Path
 
@@ -30,21 +31,26 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from models.isolation_forest import (  # noqa: E402
-    _get_port, _get_src_port, _parse_port,
+    _get_port,
+    _get_src_port,
+    _parse_port,
 )
 from models.session_features import compute_batch_session_features  # noqa: E402
 
 
-@pytest.mark.parametrize("value,expected", [
-    (8880, 8880),
-    (0, 0),
-    ("8880", 8880),
-    (":8880", 8880),            # the beelzebub case
-    (":389", 389),
-    ("0.0.0.0:389", 389),
-    ("[::]:8880", 8880),        # rsplit, so the IPv6 host cannot swallow it
-    (" :8880 ", 8880),
-])
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (8880, 8880),
+        (0, 0),
+        ("8880", 8880),
+        (":8880", 8880),  # the beelzebub case
+        (":389", 389),
+        ("0.0.0.0:389", 389),
+        ("[::]:8880", 8880),  # rsplit, so the IPv6 host cannot swallow it
+        (" :8880 ", 8880),
+    ],
+)
 def test_parse_port_understands_listen_addresses(value, expected):
     assert _parse_port(value) == expected
 

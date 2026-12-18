@@ -336,6 +336,10 @@ pub async fn create_control_token(
 /// `webpages` (`<job>.webpages.jsonl`), `bodies` (`<job>.bodies.bin`, the
 /// decoded HTTP bodies the web-page analysis points into by offset; served
 /// with Range) and `shot-NN` (`<job>.shot-NN.png`, one screen frame).
+///
+/// APIARY#4429: a CAPE child keeps its replay (`feed` and `stream-<conn>`)
+/// in the CAPE results directory under the job its worker gave the live
+/// unit, which the run record does not carry: [`replay_child`] fills it in.
 pub fn artifact_candidates(child: &WorkbenchChild, kind: &str) -> Option<(Root, Vec<String>)> {
     let job = child.job.as_str();
     let job_ok = !job.is_empty() && job.len() <= 128 && job.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
@@ -345,6 +349,7 @@ pub fn artifact_candidates(child: &WorkbenchChild, kind: &str) -> Option<(Root, 
     let root = match child.analyzer_id.as_str() {
         WINDOWS_ROUTE => Root::WindowsSandboxResults,
         LINUX_ROUTE => Root::SandboxResults,
+        CAPE_ROUTE if kind == "feed" || stream_conn(kind).is_some() => Root::CapeResults,
         _ => return None,
     };
     let names = match (kind, child.analyzer_id.as_str()) {
@@ -359,6 +364,85 @@ pub fn artifact_candidates(child: &WorkbenchChild, kind: &str) -> Option<(Root, 
         _ => return None,
     };
     Some((root, names))
+}
+
+/// The child the replay files are looked up for (APIARY#4429): a CAPE child
+/// with the job its worker recorded the replay under, read from the CAPE
+/// result of the run's sample; every other child as it is. A CAPE child whose
+/// sample's result belongs to another run, or kept no replay, keeps its empty
+/// job and so has no replay files.
+pub(crate) async fn replay_child(run: &WorkbenchRun, child: &WorkbenchChild) -> WorkbenchChild {
+    let mut child = child.clone();
+    if child.analyzer_id != CAPE_ROUTE || !child.job.is_empty() {
+        return child;
+    }
+    let HostFs::Local = host_fs::host() else { return child };
+    let sha = run.payload_sha256.clone();
+    if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return child;
+    }
+    let run_id = run.id.clone();
+    let job = tokio::task::spawn_blocking(move || {
+        let dirs = host_fs::Dirs::from_env();
+        let (bytes, size) = host_fs::local::read(&dirs, Root::CapeResults, &format!("{sha}_cape.json"), CAPE_RESULT_CAP).ok()?;
+        if size > CAPE_RESULT_CAP {
+            return None;
+        }
+        cape_replay_job(&serde_json::from_slice(&bytes).ok()?, &run_id)
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Some(job) = job {
+        child.job = job;
+    }
+    child
+}
+
+/// The largest CAPE result read for its replay job.
+const CAPE_RESULT_CAP: u64 = 32 << 20;
+
+/// The job a CAPE result recorded its replay under (`replay.file` is
+/// `<job>.feed.jsonl`), when the result is this run's: its recording names
+/// the run (`recording.run_id`, the run id the worker was given). Pure.
+fn cape_replay_job(result: &Value, run_id: &str) -> Option<String> {
+    if result["recording"]["run_id"].as_str() != Some(run_id) || result["replay"]["recorded"] != json!(true) {
+        return None;
+    }
+    let job = result["replay"]["file"].as_str()?.strip_suffix(".feed.jsonl")?;
+    let ok = !job.is_empty() && job.len() <= 128 && job.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    ok.then(|| job.to_string())
+}
+
+/// Why a child has no file of `kind`, as `(state, sentence)` for the 404
+/// the dashboard shows as it is (apiary-dashboard#619): `not_captured`
+/// (the run never keeps it, or kept none) or `pending` (the run has not
+/// ended, so it is not written yet). Pure.
+pub fn missing_reason(child: &WorkbenchChild, kind: &str) -> (&'static str, String) {
+    let what = match kind {
+        "feed" => "recorded feed (the replay)",
+        "pcap" => "packet capture",
+        "sslkeys" => "TLS key log",
+        "webpages" => "web-page analysis",
+        "bodies" => "HTTP bodies file",
+        k if stream_conn(k).is_some() => "stream of this connection",
+        k if shot_index(k).is_some() => "screen frame",
+        _ => return ("not_captured", format!("A sandbox run keeps no file of kind {kind}.")),
+    };
+    let replay = kind == "feed" || stream_conn(kind).is_some() || shot_index(kind).is_some();
+    if replay && child.analyzer_id == LINUX_ROUTE {
+        return (
+            "not_captured",
+            "Linux sandbox runs do not record a replay yet: the recorded feed, its connection streams and the screen frames are captured by the Windows sandbox only (APIARY#4568).".into(),
+        );
+    }
+    if !crate::workbench_domain::is_terminal_state(&child.state) {
+        return ("pending", format!("The run has not ended yet: its {what} is written when it ends."));
+    }
+    if kind == "webpages" || kind == "bodies" || kind == "sslkeys" {
+        return ("not_captured", format!("This run kept no {what}: only URL runs on the TLS-intercepting route keep one."));
+    }
+    ("not_captured", format!("This run kept no {what}: runs from before it was recorded, and runs whose capture held no data, have none."))
 }
 
 /// `stream-tcp-0123456789abcd` -> the connection id (live_feed.py conn_id).
@@ -406,13 +490,54 @@ fn artifact_path(dirs: &host_fs::Dirs, root: Root, name: &str) -> Option<std::pa
     host_fs::local::contained_path(dirs, root, name).ok()
 }
 
+/// The bytes of one of a sandbox child's run-side files (`kind` as in
+/// `artifact_candidates`), for the backend's own reads (the run viewer's
+/// web pages, apiary-dashboard#612). `Ok(None)`: the run kept no such file
+/// (yet), or this backend reaches host files through a gateway. Files over
+/// `cap` bytes are refused rather than read.
+pub(crate) async fn read_artifact(child: &WorkbenchChild, kind: &str, cap: u64) -> Result<Option<Vec<u8>>, String> {
+    let Some((root, names)) = artifact_candidates(child, kind) else { return Ok(None) };
+    let HostFs::Local = host_fs::host() else { return Ok(None) };
+    let dirs = host_fs::Dirs::from_env();
+    let Some(path) = names.iter().find_map(|name| artifact_path(&dirs, root, name)) else { return Ok(None) };
+    let size = tokio::fs::metadata(&path).await.map_err(|err| err.to_string())?.len();
+    if size > cap {
+        return Err(format!("the run's {kind} file is {size} bytes, over the {cap}-byte read limit"));
+    }
+    tokio::fs::read(&path).await.map(Some).map_err(|err| err.to_string())
+}
+
+/// Every connection stream a sandbox child kept (`<job>.stream-<conn>.jsonl`,
+/// `live_feed.dump_streams`), name and bytes, for the run viewer's Network
+/// stream dialog (apiary-dashboard#612, step 3a). Empty when the run kept
+/// none or this backend reaches host files through a gateway. At most 64 MiB
+/// read in all (the runner's own bound).
+pub(crate) async fn stream_files(child: &WorkbenchChild) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let Some((root, _)) = artifact_candidates(child, "feed") else { return Ok(Vec::new()) };
+    let HostFs::Local = host_fs::host() else { return Ok(Vec::new()) };
+    let prefix = format!("{}.stream-", child.job);
+    tokio::task::spawn_blocking(move || {
+        let dirs = host_fs::Dirs::from_env();
+        let filter = host_fs::ListFilter { prefix, ..host_fs::ListFilter::files_with_suffix(".jsonl") }.with_content(4 << 20);
+        let mut files: Vec<(String, Vec<u8>)> = host_fs::local::list(&dirs, root, &filter)
+            .map_err(|err| err.to_string())?
+            .into_iter()
+            .filter_map(|entry| entry.content.map(|body| (entry.name, body)))
+            .collect();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(files)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/workbench/runs/{id}/artifacts/{analyzer_id}/{kind}",
     summary = "Download a sandbox child's PCAP, TLS key log, recorded feed, connection stream, web-page analysis, HTTP bodies or screen frame (#4338), streamed (Range honoured).",
     params(
         ("id" = inline(String), Path, description = "Workbench run id."),
-        ("analyzer_id" = inline(String), Path, description = "The sandbox child: windows-sandbox or linux-sandbox."),
+        ("analyzer_id" = inline(String), Path, description = "The sandbox child: windows-sandbox, linux-sandbox or cape (its replay only: feed and stream-<conn>, APIARY#4429)."),
         ("kind" = inline(String), Path, description = "pcap, sslkeys, feed, webpages, bodies, stream-<conn> or shot-NN."),
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
     ),
@@ -421,7 +546,7 @@ fn artifact_path(dirs: &host_fs::Dirs, root: Root, name: &str) -> Option<std::pa
         (status = 206, description = "The requested range of the file.", body = Vec<u8>, content_type = "application/octet-stream"),
         (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 403, description = "A viewer: no raw capture downloads.", body = inline(serde_json::Value), content_type = "application/json"),
-        (status = 404, description = "No such run, child or file (yet).", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such run or child, or the run kept no such file: `{error, state}`, `error` the sentence the dashboard shows as it is and `state` `not_captured` (the run never keeps it: a Linux run's replay, APIARY#4568; or it kept none) or `pending` (written when the run ends) (apiary-dashboard#619).", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 501, description = "This backend reaches host files through a gateway, which does not stream them.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch refused or failed the read.", body = inline(serde_json::Value), content_type = "application/json"),
     ),
@@ -441,15 +566,17 @@ pub async fn artifact(
         .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "workbench record not found"))?;
     let child = live_child(&run, &analyzer_id).ok_or_else(|| error(StatusCode::NOT_FOUND, "no such sandbox child"))?;
-    let (root, names) = artifact_candidates(child, &kind).ok_or_else(|| error(StatusCode::NOT_FOUND, format!("no {kind} for this child")))?;
+    let child = &replay_child(&run, child).await;
+    let not_kept = || {
+        let (state, reason) = missing_reason(child, &kind);
+        (StatusCode::NOT_FOUND, Json(json!({"error": reason, "state": state})))
+    };
+    let (root, names) = artifact_candidates(child, &kind).ok_or_else(not_kept)?;
     let HostFs::Local = host_fs::host() else {
         return Err(error(StatusCode::NOT_IMPLEMENTED, "captures are streamed only where the export directories are local"));
     };
     let dirs = host_fs::Dirs::from_env();
-    let (path, name) = names
-        .iter()
-        .find_map(|name| artifact_path(&dirs, root, name).map(|p| (p, name.clone())))
-        .ok_or_else(|| error(StatusCode::NOT_FOUND, format!("this run kept no {kind} (yet: it is written when the run ends)")))?;
+    let (path, name) = names.iter().find_map(|name| artifact_path(&dirs, root, name).map(|p| (p, name.clone()))).ok_or_else(not_kept)?;
     // The caller's Range (the web-page analysis reads one body out of the bodies file).
     let mut inner = axum::http::Request::new(Body::empty());
     if let Some(range) = headers.get(header::RANGE) {
@@ -662,6 +789,23 @@ mod tests {
         RunOptions { live_video: true, interactivity: interactivity.into(), duration_seconds: 120, ..Default::default() }
     }
 
+    /// apiary-dashboard#619: a missing file says why, so "Load the recording"
+    /// never just does nothing.
+    #[test]
+    fn a_missing_artifact_says_why() {
+        let child = |route: &str, state: &str| WorkbenchChild { analyzer_id: route.into(), state: state.into(), job: "j".into(), ..Default::default() };
+        let (state, text) = missing_reason(&child(LINUX_ROUTE, "completed"), "feed");
+        assert_eq!(state, "not_captured");
+        assert!(text.contains("Linux sandbox runs do not record a replay"), "{text}");
+        assert_eq!(missing_reason(&child(LINUX_ROUTE, "running"), "stream-tcp-0123456789abcd").0, "not_captured");
+        assert_eq!(missing_reason(&child(WINDOWS_ROUTE, "running"), "feed"), ("pending", "The run has not ended yet: its recorded feed (the replay) is written when it ends.".to_string()));
+        let (state, text) = missing_reason(&child(WINDOWS_ROUTE, "completed"), "feed");
+        assert_eq!(state, "not_captured");
+        assert!(text.starts_with("This run kept no recorded feed"), "{text}");
+        assert_eq!(missing_reason(&child(LINUX_ROUTE, "completed"), "pcap").0, "not_captured");
+        assert!(missing_reason(&child(LINUX_ROUTE, "completed"), "webpages").1.contains("only URL runs"));
+    }
+
     #[test]
     fn a_run_without_live_video_gets_no_token() {
         let run = run_with("running", RunOptions { live_video: false, ..Default::default() });
@@ -753,6 +897,42 @@ mod tests {
         assert_eq!((p["kind"].as_str(), p["mode"].as_str()), (Some("apiary-feed"), Some("read")));
         let none = run_with("running", RunOptions::default());
         assert!(feed_payload(&none, &none.children[0], "v", 1000, "ab").is_err());
+    }
+
+    #[test]
+    fn a_cape_child_serves_its_replay_from_the_cape_results() {
+        let mut run = run_with("completed", live("off"));
+        run.children[0].analyzer_id = CAPE_ROUTE.into();
+        run.children[0].job = String::new();
+        // No job on record: no replay to look up.
+        assert!(artifact_candidates(&run.children[0], "feed").is_none());
+        run.children[0].job = "cape-ce936d06fa94-20261213T010738Z".into();
+        let (root, names) = artifact_candidates(&run.children[0], "feed").unwrap();
+        assert_eq!((root, names), (Root::CapeResults, vec!["cape-ce936d06fa94-20261213T010738Z.feed.jsonl".to_string()]));
+        let (root, names) = artifact_candidates(&run.children[0], "stream-tcp-00794da51b3a11").unwrap();
+        assert_eq!((root, names), (Root::CapeResults, vec!["cape-ce936d06fa94-20261213T010738Z.stream-tcp-00794da51b3a11.jsonl".to_string()]));
+        // CAPE keeps its capture by sample, not by job: not served here.
+        assert!(artifact_candidates(&run.children[0], "pcap").is_none());
+        assert!(artifact_candidates(&run.children[0], "shot-01").is_none());
+    }
+
+    #[test]
+    fn a_cape_result_names_its_replay_job_only_for_its_own_run() {
+        let result = json!({
+            "recording": {"run_id": "run_b07d442901073600"},
+            "replay": {"file": "cape-ce936d06fa94-20261213T010738Z.feed.jsonl", "recorded": true, "events": 1278}
+        });
+        assert_eq!(cape_replay_job(&result, "run_b07d442901073600").as_deref(), Some("cape-ce936d06fa94-20261213T010738Z"));
+        assert_eq!(cape_replay_job(&result, "run_another"), None);
+        let mut unrecorded = result.clone();
+        unrecorded["replay"]["recorded"] = json!(false);
+        assert_eq!(cape_replay_job(&unrecorded, "run_b07d442901073600"), None);
+        let mut odd = result.clone();
+        odd["replay"]["file"] = json!("../x.feed.jsonl");
+        assert_eq!(cape_replay_job(&odd, "run_b07d442901073600"), None);
+        odd["replay"]["file"] = json!("cape-x.webm");
+        assert_eq!(cape_replay_job(&odd, "run_b07d442901073600"), None);
+        assert_eq!(cape_replay_job(&json!({}), "run_b07d442901073600"), None);
     }
 
     #[test]

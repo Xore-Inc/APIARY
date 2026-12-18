@@ -94,7 +94,9 @@
 
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 BRIDGE=virbr-ghosts
 BRIDGE_GATEWAY=10.20.30.1
@@ -228,8 +230,10 @@ verify() {
 }
 
 case "${1:-}" in
-  apply)    apply    ;;
+  apply) apply ;;
   teardown) teardown ;;
-  verify)   verify   ;;
-  *) echo "Usage: $0 <apply|verify|teardown>" >&2; exit 2 ;;
+  verify) verify ;;
+  *)
+    echo "Usage: $0 <apply|verify|teardown>" >&2; exit 2
+    ;;
 esac

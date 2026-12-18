@@ -40,12 +40,13 @@ Same shape as dionaea/log_rotation_patch.py and hellpot/router_patch.py:
 exact-match string replacement with a marker for idempotency, applied at
 Docker build time.
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: JSON-line event log sink (#1422)"
 TARGET = Path("/build/mailoney/core.py")
 
-IMPORTS_OLD = '''import re
+IMPORTS_OLD = """import re
 import socket
 import threading
 import logging
@@ -60,7 +61,7 @@ from .db import create_session, update_session_data, log_credential, init_db
 from .config import get_settings, configure_logging
 from .mail_storage import store_mail_body
 
-logger = logging.getLogger(__name__)'''
+logger = logging.getLogger(__name__)"""
 
 IMPORTS_NEW = '''import re
 import socket
@@ -181,22 +182,28 @@ def _decode_auth_plain(b64_value):
         pass
     return "", ""'''.replace("MARKER_PLACEHOLDER", MARKER)
 
-RECEIVE_OLD = ("                    request = client_socket.recv(4096).decode().strip().lower()\n"
-               "                    if not request:\n")
+RECEIVE_OLD = (
+    "                    request = client_socket.recv(4096).decode().strip().lower()\n"
+    "                    if not request:\n"
+)
 
-RECEIVE_NEW = ("                    request_raw = client_socket.recv(4096).decode().strip()\n"
-               "                    request = request_raw.lower()\n"
-               "                    if not request:\n")
+RECEIVE_NEW = (
+    "                    request_raw = client_socket.recv(4096).decode().strip()\n"
+    "                    request = request_raw.lower()\n"
+    "                    if not request:\n"
+)
 
-AUTH_OLD = ("                    elif request.startswith('auth plain'):\n"
-            "                        # Extract auth string\n"
-            "                        parts = request.split()\n"
-            "                        if len(parts) >= 3:\n"
-            "                            auth_string = parts[2]\n"
-            "                            log_credential(session_record.id, auth_string)\n"
-            '                            logger.info(f"Captured credential: {auth_string}")\n'
-            "                            \n"
-            '                        response = "235 2.7.0 Authentication failed\\n"')
+AUTH_OLD = (
+    "                    elif request.startswith('auth plain'):\n"
+    "                        # Extract auth string\n"
+    "                        parts = request.split()\n"
+    "                        if len(parts) >= 3:\n"
+    "                            auth_string = parts[2]\n"
+    "                            log_credential(session_record.id, auth_string)\n"
+    '                            logger.info(f"Captured credential: {auth_string}")\n'
+    "                            \n"
+    '                        response = "235 2.7.0 Authentication failed\\n"'
+)
 
 AUTH_NEW = '''                    elif request.startswith('auth plain'):
                         # Extract auth string. request_raw (case-preserved, see the
@@ -217,13 +224,13 @@ AUTH_NEW = '''                    elif request.startswith('auth plain'):
 
                         response = "235 2.7.0 Authentication failed\\n"'''
 
-ENVELOPE_OLD = '''                    elif request.startswith(('mail from:', 'rcpt to:')):
+ENVELOPE_OLD = """                    elif request.startswith(('mail from:', 'rcpt to:')):
                         response = "250 2.1.0 OK\\n"
                         client_socket.send(response.encode())
                         session_log.append({"timestamp": strftime("%Y-%m-%d %H:%M:%S"), "direction": "out", "data": response})
-                        error_count = 0'''
+                        error_count = 0"""
 
-ENVELOPE_NEW = '''                    elif request.startswith(('mail from:', 'rcpt to:')):
+ENVELOPE_NEW = """                    elif request.startswith(('mail from:', 'rcpt to:')):
                         response = "250 2.1.0 OK\\n"
                         client_socket.send(response.encode())
                         session_log.append({"timestamp": strftime("%Y-%m-%d %H:%M:%S"), "direction": "out", "data": response})
@@ -231,14 +238,14 @@ ENVELOPE_NEW = '''                    elif request.startswith(('mail from:', 'rc
                             "envelope", addr, self.bind_ip, self.bind_port, self.server_name,
                             session_id=str(session_record.id), command=request,
                         )
-                        error_count = 0'''
+                        error_count = 0"""
 
-BODY_OLD = '''                        # If self.mail_dir is unset, only metadata (size,
+BODY_OLD = """                        # If self.mail_dir is unset, only metadata (size,
                         # truncated) is retained. Operators opt in to body
                         # retention by setting MAIL_DIR.
-                        session_log.append(body_entry)'''
+                        session_log.append(body_entry)"""
 
-BODY_NEW = '''                        # If self.mail_dir is unset, only metadata (size,
+BODY_NEW = """                        # If self.mail_dir is unset, only metadata (size,
                         # truncated) is retained. Operators opt in to body
                         # retention by setting MAIL_DIR.
                         session_log.append(body_entry)
@@ -249,7 +256,7 @@ BODY_NEW = '''                        # If self.mail_dir is unset, only metadata
                             truncated=body_entry.get("truncated"),
                             body_path=body_entry.get("body_path"),
                             body_preview=body[:512].decode("utf-8", "replace"),
-                        )'''
+                        )"""
 
 
 def _apply(text, old, new, label):

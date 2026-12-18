@@ -58,8 +58,11 @@ class TranscriptWriterTest(unittest.TestCase):
         rebuilt from the fixtures to be read back."""
         with self.writer() as writer:
             writer.record(
-                slot="ghidra", case="ransomware-like", workflow="program_triage",
-                model=MODEL, request_body=BODY,
+                slot="ghidra",
+                case="ransomware-like",
+                workflow="program_triage",
+                model=MODEL,
+                request_body=BODY,
                 reproducibility=Reproducibility(tier="B"),
                 response={"content": "raw answer", "wall_seconds": 1.5, "output_tokens": 42},
                 parsed={"family_guess": "ransomware"},
@@ -82,8 +85,11 @@ class TranscriptWriterTest(unittest.TestCase):
         is *the* measurement."""
         with self.writer() as writer:
             writer.record(
-                slot="revdeck", case="process-injection", workflow=None,
-                model=MODEL, request_body=BODY,
+                slot="revdeck",
+                case="process-injection",
+                workflow=None,
+                model=MODEL,
+                request_body=BODY,
                 reproducibility=Reproducibility(),
                 error="TimeoutError: timed out",
             )
@@ -98,8 +104,11 @@ class TranscriptWriterTest(unittest.TestCase):
         stored alongside the parse result rather than instead of it."""
         with self.writer() as writer:
             writer.record(
-                slot="sessions", case="cryptomining", workflow="session_analysis",
-                model=MODEL, request_body=BODY,
+                slot="sessions",
+                case="cryptomining",
+                workflow="session_analysis",
+                model=MODEL,
+                request_body=BODY,
                 reproducibility=Reproducibility(),
                 response={"content": "I cannot help with that."},
                 parsed=None,
@@ -113,13 +122,21 @@ class TranscriptWriterTest(unittest.TestCase):
         message = {"role": "assistant", "content": "", "tool_calls": []}
         with self.writer() as writer:
             writer.record(
-                slot="coder", case="empty", workflow="coder_generation",
-                model=MODEL, request_body=BODY, reproducibility=Reproducibility(),
+                slot="coder",
+                case="empty",
+                workflow="coder_generation",
+                model=MODEL,
+                request_body=BODY,
+                reproducibility=Reproducibility(),
                 response={"content": "", "message": message},
             )
             writer.record(
-                slot="coder", case="missing", workflow="coder_generation",
-                model=MODEL, request_body=BODY, reproducibility=Reproducibility(),
+                slot="coder",
+                case="missing",
+                workflow="coder_generation",
+                model=MODEL,
+                request_body=BODY,
+                reproducibility=Reproducibility(),
                 error="TimeoutError: timed out",
             )
         records = read_records(writer)
@@ -127,19 +144,32 @@ class TranscriptWriterTest(unittest.TestCase):
         self.assertIsNone(records[1]["response"]["message"])
 
     def test_tool_turns_are_always_stored(self):
-        tool_turns = [{
-            "tool": "read_file", "arguments": {"path": "src/main.rs"},
-            "status": "ok", "reason": None, "result": "fn main() {}",
-        }]
+        tool_turns = [
+            {
+                "tool": "read_file",
+                "arguments": {"path": "src/main.rs"},
+                "status": "ok",
+                "reason": None,
+                "result": "fn main() {}",
+            }
+        ]
         with self.writer() as writer:
             writer.record(
-                slot="coder", case="with-tools", workflow="coder_generation",
-                model=MODEL, request_body=BODY, reproducibility=Reproducibility(),
+                slot="coder",
+                case="with-tools",
+                workflow="coder_generation",
+                model=MODEL,
+                request_body=BODY,
+                reproducibility=Reproducibility(),
                 response={"content": "done", "tool_turns": tool_turns},
             )
             writer.record(
-                slot="coder", case="without-tools", workflow="coder_generation",
-                model=MODEL, request_body=BODY, reproducibility=Reproducibility(),
+                slot="coder",
+                case="without-tools",
+                workflow="coder_generation",
+                model=MODEL,
+                request_body=BODY,
+                reproducibility=Reproducibility(),
                 response={"content": "done"},
             )
         records = read_records(writer)
@@ -147,15 +177,24 @@ class TranscriptWriterTest(unittest.TestCase):
         self.assertEqual(records[1]["response"]["tool_turns"], [])
 
     def test_claude_conversation_and_backend_recovery_are_stored(self):
-        conversation = [{"role": "assistant", "content": [
-            {"type": "text", "text": "wrote source"}]}]
+        conversation = [
+            {"role": "assistant", "content": [{"type": "text", "text": "wrote source"}]}
+        ]
         with self.writer() as writer:
             writer.record(
-                slot="coder", case="case", workflow="coder_generation",
-                model=MODEL, request_body=BODY, reproducibility=Reproducibility(),
+                slot="coder",
+                case="case",
+                workflow="coder_generation",
+                model=MODEL,
+                request_body=BODY,
+                reproducibility=Reproducibility(),
                 response={
-                    "content": "done", "cli_conversation": conversation,
-                    "cli_control_model": "sonnet", "backend_done_reasons": ["length", "stop"]})
+                    "content": "done",
+                    "cli_conversation": conversation,
+                    "cli_control_model": "sonnet",
+                    "backend_done_reasons": ["length", "stop"],
+                },
+            )
         records = read_records(writer)
         self.assertEqual(records[0]["response"]["cli_conversation"], conversation)
         self.assertEqual(records[0]["response"]["cli_control_model"], "sonnet")
@@ -165,8 +204,12 @@ class TranscriptWriterTest(unittest.TestCase):
         writer = self.writer()
         for case in ("a", "b", "c"):
             writer.record(
-                slot="ghidra", case=case, workflow="program_triage", model=MODEL,
-                request_body=BODY, reproducibility=Reproducibility(),
+                slot="ghidra",
+                case=case,
+                workflow="program_triage",
+                model=MODEL,
+                request_body=BODY,
+                reproducibility=Reproducibility(),
                 response={"content": case},
             )
         summary = writer.close()
@@ -182,8 +225,13 @@ class TranscriptWriterTest(unittest.TestCase):
         scores depend on the original text."""
         first = self.writer()
         first.record(
-            slot="ghidra", case="a", workflow=None, model=MODEL, request_body=BODY,
-            reproducibility=Reproducibility(), response={"content": "x"},
+            slot="ghidra",
+            case="a",
+            workflow=None,
+            model=MODEL,
+            request_body=BODY,
+            reproducibility=Reproducibility(),
+            response={"content": "x"},
         )
         first.close()
         run_id = first.run.run_id
@@ -239,15 +287,27 @@ class TranscriptWriterTest(unittest.TestCase):
         the shape is fixed so two rows compare, and the values are not invented
         to fill it.
         """
-        for field in ("gpu_layers", "layers_total", "vram_mib", "kv_cache_mib",
-                      "n_ctx", "ram_offloaded"):
+        for field in (
+            "gpu_layers",
+            "layers_total",
+            "vram_mib",
+            "kv_cache_mib",
+            "n_ctx",
+            "ram_offloaded",
+        ):
             with self.subTest(field=field):
                 self.assertIn(field, Reproducibility().as_dict())
                 self.assertIsNone(Reproducibility().as_dict()[field])
 
     def test_a_measured_placement_is_carried_through_verbatim(self):
-        measured = {"gpu_layers": 41, "layers_total": 42, "vram_mib": 17880.66,
-                    "kv_cache_mib": 480.00, "n_ctx": 24576, "ram_offloaded": True}
+        measured = {
+            "gpu_layers": 41,
+            "layers_total": 42,
+            "vram_mib": 17880.66,
+            "kv_cache_mib": 480.00,
+            "n_ctx": 24576,
+            "ram_offloaded": True,
+        }
         stored = Reproducibility(residency=measured).as_dict()
         for field, value in measured.items():
             with self.subTest(field=field):
@@ -274,8 +334,12 @@ class TranscriptWriterTest(unittest.TestCase):
         against `options.num_ctx: 24576` with nothing stating which was which.
         """
         provenance = {
-            "gpu_layers": 33, "layers_total": 33, "vram_mib": 5871.99,
-            "kv_cache_mib": 12256.00, "n_ctx": 98048, "ram_offloaded": False,
+            "gpu_layers": 33,
+            "layers_total": 33,
+            "vram_mib": 5871.99,
+            "kv_cache_mib": 12256.00,
+            "n_ctx": 98048,
+            "ram_offloaded": False,
             "n_ctx_requested": 24576,
         }
         stored = Reproducibility(
@@ -307,11 +371,18 @@ class SlotRecorderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             writer = TranscriptWriter(tmp, RunMetadata(benchmark="test"))
             recorder = SlotRecorder(
-                writer=writer, slot="sessions", model=MODEL,
+                writer=writer,
+                slot="sessions",
+                model=MODEL,
                 reproducibility=Reproducibility(tier="C", claim_pool_version="pool-v3"),
             )
-            recorder.record(case="recon", workflow="session_analysis", request_body=BODY,
-                            response={"content": "answer"}, parsed={"intent": "reconnaissance"})
+            recorder.record(
+                case="recon",
+                workflow="session_analysis",
+                request_body=BODY,
+                response={"content": "answer"},
+                parsed={"intent": "reconnaissance"},
+            )
             writer.close()
             record = read_records(writer)[0]
         self.assertEqual(record["slot"], "sessions")
@@ -331,32 +402,60 @@ class RawCaptureTest(unittest.TestCase):
         ev = _load_evaluator()
         ev.request_json = lambda url, body=None, timeout=None: response
         return ev.chat(
-            "http://x/api/chat", "qwen3:8b", "sys", "prompt", 4096, False,
-            num_predict=1024, case="c", workflow="coder_generation",
+            "http://x/api/chat",
+            "qwen3:8b",
+            "sys",
+            "prompt",
+            4096,
+            False,
+            num_predict=1024,
+            case="c",
+            workflow="coder_generation",
         )
 
     def test_tool_call_turn_is_stored_not_dropped(self):
         with tempfile.TemporaryDirectory() as tmp:
             writer = TranscriptWriter(tmp, RunMetadata(benchmark="test"))
             recorder = SlotRecorder(
-                writer=writer, slot="coder", model=MODEL,
+                writer=writer,
+                slot="coder",
+                model=MODEL,
                 reproducibility=Reproducibility(),
             )
             ev = _load_evaluator()
             ev.request_json = lambda url, body=None, timeout=None: {
-                "message": {"content": "", "tool_calls": [
-                    {"function": {"name": "write_file",
-                                  "arguments": '{"path": "main.rs", "content": "fn main(){}"}'}}]},
-                "done_reason": "stop", "prompt_eval_count": 900, "eval_count": 640,
+                "message": {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "function": {
+                                "name": "write_file",
+                                "arguments": '{"path": "main.rs", "content": "fn main(){}"}',
+                            }
+                        }
+                    ],
+                },
+                "done_reason": "stop",
+                "prompt_eval_count": 900,
+                "eval_count": 640,
                 "eval_duration": 10_000_000_000,
             }
             with tempfile.TemporaryDirectory() as sandbox:
                 import bench_tools as bt
+
                 bt.set_file_root(Path(sandbox))
                 ev.chat(
-                    "http://x/api/chat", "qwen3:8b", "sys", "prompt", 4096, False,
-                    num_predict=1024, recorder=recorder, case="c",
-                    workflow="coder_generation", tools=list(bt.FILE_TOOLS),
+                    "http://x/api/chat",
+                    "qwen3:8b",
+                    "sys",
+                    "prompt",
+                    4096,
+                    False,
+                    num_predict=1024,
+                    recorder=recorder,
+                    case="c",
+                    workflow="coder_generation",
+                    tools=list(bt.FILE_TOOLS),
                 )
                 bt.set_file_root(None)
             writer.close()
@@ -364,19 +463,24 @@ class RawCaptureTest(unittest.TestCase):
         self.assertEqual(record["outcome"], "ok")
         self.assertTrue(record["response"]["raw"], "tool-call turn stored an empty raw")
         self.assertIn("main.rs", record["response"]["raw"])
-        self.assertEqual(record["response"]["message"]["tool_calls"][0]["function"]["name"],
-                         "write_file")
+        self.assertEqual(
+            record["response"]["message"]["tool_calls"][0]["function"]["name"], "write_file"
+        )
 
     def test_plain_text_turn_is_unchanged(self):
-        result = self._chat({"message": {"content": "here is the answer"},
-                             "done_reason": "stop", "eval_count": 10})
+        result = self._chat(
+            {"message": {"content": "here is the answer"}, "done_reason": "stop", "eval_count": 10}
+        )
         self.assertEqual(result["content"], "here is the answer")
 
     def test_legacy_record_with_empty_raw_still_loads(self):
         """Backward compatibility: an old run directory is never rewritten."""
-        line = json.dumps({
-            "schema_version": SCHEMA_VERSION, "response": {
-                "parse_ok": False, "parsed": None, "raw": ""}})
+        line = json.dumps(
+            {
+                "schema_version": SCHEMA_VERSION,
+                "response": {"parse_ok": False, "parsed": None, "raw": ""},
+            }
+        )
         parsed = json.loads(line)
         self.assertEqual(parsed["response"]["raw"], "")
 
@@ -384,6 +488,7 @@ class RawCaptureTest(unittest.TestCase):
 def _load_evaluator():
     """evaluate-models.py is not importable by name (hyphen); load by path."""
     import importlib.util
+
     path = Path(__file__).resolve().parents[1] / "evaluate-models.py"
     spec = importlib.util.spec_from_file_location("bench_evaluator", str(path))
     if spec is None or spec.loader is None:

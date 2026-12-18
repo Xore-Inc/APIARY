@@ -45,6 +45,9 @@ pub struct Relation {
     pub key: String,
     pub total: u64,
     pub rows: Vec<RelatedEvent>,
+    /// The same events as the events list's rows (apiary-dashboard#578 PR 7),
+    /// so the page's relation tabs render them without a second read.
+    pub events: Vec<crate::events::EventRow>,
 }
 
 #[derive(Serialize)]
@@ -61,6 +64,9 @@ pub struct EventPage {
     pub hashes: Vec<String>,
     /// The complete document, exactly as indexed.
     pub record: Value,
+    /// This event as the events list writes its row (port, protocol,
+    /// detail, pivots), so the page needs no list read for it (#578 PR 7).
+    pub row: crate::events::EventRow,
     /// Other events in the same session.
     pub session_events: Relation,
     /// Other events on the same flow — the community_id every sensor
@@ -129,6 +135,15 @@ fn related_row(hit: &Value) -> RelatedEvent {
     }
 }
 
+/// The event itself and the events list's noise: what a relation leaves out.
+fn must_not(exclude_id: &str) -> Value {
+    let mut clauses = vec![json!({"ids": {"values": [exclude_id]}})];
+    if let Value::Array(noise) = crate::events::suricata_noise_exclusion() {
+        clauses.extend(noise);
+    }
+    Value::Array(clauses)
+}
+
 /// One relation: count everything that matches, return the newest few.
 async fn relation(state: &AppState, key: &str, filter: Value, exclude_id: &str) -> Relation {
     if key.is_empty() {
@@ -138,26 +153,25 @@ async fn relation(state: &AppState, key: &str, filter: Value, exclude_id: &str) 
         "size": RELATED_SAMPLE,
         "track_total_hits": true,
         "sort": [{"@timestamp": {"order": "desc"}}],
+        // The list's own exclusions (flow records, the fleet probing
+        // itself), so a relation shows what the events list would.
         "query": {"bool": {
             "filter": [filter],
-            "must_not": [{"ids": {"values": [exclude_id]}}]
+            "must_not": must_not(exclude_id)
         }}
     });
     let Ok(result) = state.es.search(body).await else {
         return Relation { key: key.to_string(), ..Default::default() };
     };
+    let hits: Vec<&Value> = result["hits"]["hits"]
+        .as_array()
+        .map(|hits| hits.iter().filter(|hit| !crate::events::fleet_sourced(&hit["_source"])).collect())
+        .unwrap_or_default();
     Relation {
         key: key.to_string(),
         total: result["hits"]["total"]["value"].as_u64().unwrap_or(0),
-        rows: result["hits"]["hits"]
-            .as_array()
-            .map(|hits| {
-                hits.iter()
-                    .filter(|hit| !crate::events::fleet_sourced(&hit["_source"]))
-                    .map(related_row)
-                    .collect()
-            })
-            .unwrap_or_default(),
+        rows: hits.iter().map(|hit| related_row(hit)).collect(),
+        events: hits.iter().map(|hit| crate::events::row_from_hit(hit)).collect(),
     }
 }
 
@@ -200,6 +214,7 @@ pub async fn get(
         .cloned()
         .ok_or((StatusCode::NOT_FOUND, "no such event".to_string()))?;
     let source = hit["_source"].clone();
+    let row = crate::events::row_from_hit(&hit);
 
     let sensor = first(&source, &[&["event", "sensor"], &["honeypot", "sensor"]]);
     // #1873: the same guard the list applies, for the same reason.
@@ -299,6 +314,7 @@ pub async fn get(
         community_id,
         hashes,
         record,
+        row,
         session_events,
         flow_events,
         source_events,
@@ -309,6 +325,19 @@ pub async fn get(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relation_leaves_out_the_event_and_the_lists_noise() {
+        // #578 PR 7: the relation's rows are the page's tabs now, so they
+        // leave out what the events list leaves out.
+        let clauses = must_not("evt-1");
+        let clauses = clauses.as_array().unwrap();
+        assert_eq!(clauses[0], json!({"ids": {"values": ["evt-1"]}}));
+        assert_eq!(
+            clauses.len(),
+            1 + crate::events::suricata_noise_exclusion().as_array().unwrap().len()
+        );
+    }
 
     #[test]
     fn collect_hashes_finds_hashes_by_shape_not_by_field_name() {

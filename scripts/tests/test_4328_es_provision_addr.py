@@ -15,7 +15,9 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("es_security_provision", ROOT / "scripts" / "es-security-provision.py")
+spec = importlib.util.spec_from_file_location(
+    "es_security_provision", ROOT / "scripts" / "es-security-provision.py"
+)
 prov = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prov)
 
@@ -31,17 +33,26 @@ class Candidates(unittest.TestCase):
     def test_the_clients_bridge_comes_first_and_the_overlay_last(self):
         self.assertEqual(
             prov.shim_candidates(LIVE),
-            [("apiary-es-clients", "172.16.45.6"), ("honeypot-llm-data", "172.16.4.2"), ("apiary-es", "10.200.101.115")],
+            [
+                ("apiary-es-clients", "172.16.45.6"),
+                ("honeypot-llm-data", "172.16.4.2"),
+                ("apiary-es", "10.200.101.115"),
+            ],
         )
 
     def test_a_network_without_an_address_is_skipped(self):
-        nets = {"apiary-es-clients": {"IPAddress": ""}, "honeypot-llm-data": {"IPAddress": "172.16.4.2"}}
+        nets = {
+            "apiary-es-clients": {"IPAddress": ""},
+            "honeypot-llm-data": {"IPAddress": "172.16.4.2"},
+        }
         self.assertEqual(prov.shim_candidates(nets), [("honeypot-llm-data", "172.16.4.2")])
 
     def test_an_unknown_network_sorts_after_the_known_bridges_and_before_the_overlay(self):
         nets = {**LIVE, "zzz-new": {"IPAddress": "172.16.9.9"}}
-        self.assertEqual([n for n, _ in prov.shim_candidates(nets)],
-                         ["apiary-es-clients", "honeypot-llm-data", "zzz-new", "apiary-es"])
+        self.assertEqual(
+            [n for n, _ in prov.shim_candidates(nets)],
+            ["apiary-es-clients", "honeypot-llm-data", "zzz-new", "apiary-es"],
+        )
 
 
 class Pick(unittest.TestCase):
@@ -76,16 +87,23 @@ class Pick(unittest.TestCase):
 
 class Address(unittest.TestCase):
     def test_the_override_is_used_verbatim_without_dialling(self):
-        with mock.patch.dict(os.environ, {"ES_PROVISION_ADDR": "172.16.45.6:9243"}), \
-                mock.patch.object(prov.subprocess, "run", side_effect=AssertionError("docker must not run")):
+        with (
+            mock.patch.dict(os.environ, {"ES_PROVISION_ADDR": "172.16.45.6:9243"}),
+            mock.patch.object(
+                prov.subprocess, "run", side_effect=AssertionError("docker must not run")
+            ),
+        ):
             self.assertEqual(prov.shim_address(), ("172.16.45.6", 9243))
 
     def test_docker_inspect_json_is_parsed_and_the_reachable_bridge_chosen(self):
         import json
+
         out = mock.Mock(stdout=json.dumps(LIVE))
-        with mock.patch.dict(os.environ, {}, clear=False), \
-                mock.patch.object(prov.subprocess, "run", return_value=out), \
-                mock.patch.object(prov.socket, "create_connection") as conn:
+        with (
+            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.object(prov.subprocess, "run", return_value=out),
+            mock.patch.object(prov.socket, "create_connection") as conn,
+        ):
             os.environ.pop("ES_PROVISION_ADDR", None)
             self.assertEqual(prov.shim_address(), ("172.16.45.6", 9243))
             conn.assert_called_once_with(("172.16.45.6", 9243), timeout=prov.CONNECT_TIMEOUT)

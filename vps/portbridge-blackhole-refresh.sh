@@ -25,7 +25,7 @@ set -eu
 
 url="${BLACKHOLE_LIST_URL:-https://raw.githubusercontent.com/stamparm/maltrail/master/trails/static/mass_scanner.txt}"
 dest="${BLACKHOLE_LIST:-/blackhole/mass_scanner.txt}"
-interval="${REFRESH_INTERVAL_SECONDS:-86400}"  # 24h -- the upstream list does not churn faster than this
+interval="${REFRESH_INTERVAL_SECONDS:-86400}" # 24h -- the upstream list does not churn faster than this
 
 mkdir -p "$(dirname "$dest")"
 

@@ -41,10 +41,15 @@ rm -f /etc/resolv.conf
 printf 'nameserver 10.20.30.1\noptions attempts:1 timeout:2\n' >/etc/resolv.conf
 
 {
-  echo "--- ip addr ---"; ip addr
-  echo "--- ip route ---"; ip route
-  echo "--- resolv.conf (before) ---"; ls -la /etc/resolv.conf; cat /etc/resolv.conf 2>&1
-  echo "--- route to 10.20.30.1 ---"; ip route get 10.20.30.1 2>&1
+  echo "--- ip addr ---"
+  ip addr
+  echo "--- ip route ---"
+  ip route
+  echo "--- resolv.conf (before) ---"
+  ls -la /etc/resolv.conf
+  cat /etc/resolv.conf 2>&1
+  echo "--- route to 10.20.30.1 ---"
+  ip route get 10.20.30.1 2>&1
   echo "--- manual /dev/tcp attempt to 10.20.30.1:5000 ---"
   timeout 5 bash -c 'exec 3<>/dev/tcp/10.20.30.1/5000' 2>&1
   echo "exit: $?"
@@ -55,7 +60,8 @@ tcp_open() {
 }
 
 check() {
-  desc=$1; expect=$2; shift 2
+  desc=$1
+  expect=$2; shift 2
   if "$@" >/dev/null 2>&1; then got=pass; else got=fail; fi
   if [ "$got" = "$expect" ]; then
     echo "PASS: $desc" >>"$result"

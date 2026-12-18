@@ -66,8 +66,11 @@ unmeas_fatal=0
 warns=0
 expected=0
 unmeas=0
-ok()   { printf '  OK      %s\n' "$*"; }
-bad()  { printf '  FAIL    %s\n' "$*"; fails=$((fails + 1)); }
+ok() { printf '  OK      %s\n' "$*"; }
+bad() {
+  printf '  FAIL    %s\n' "$*"
+  fails=$((fails + 1))
+}
 # A known, triaged gap with a named owner issue: visible on every run, but it
 # does NOT fail the job. diagnostics.yml exits on this script's status, so a
 # finding nobody can act on today would make the whole isolation audit
@@ -75,11 +78,17 @@ bad()  { printf '  FAIL    %s\n' "$*"; fails=$((fails + 1)); }
 # stop reading, which is the exact failure mode #2366 exists to end. WARN is
 # for "triaged, tracked, not yet done"; FAIL stays for "nobody has looked at
 # this", which is always actionable.
-warn() { printf '  WARN    %s\n' "$*"; warns=$((warns + 1)); }
+warn() {
+  printf '  WARN    %s\n' "$*"
+  warns=$((warns + 1))
+}
 # Declared-absent, and therefore not a fault. The message always carries the
 # owner issue and the expiry, so a reader never has to go looking for why a
 # line is not red.
-expect() { printf '  EXPECT  %s\n' "$*"; expected=$((expected + 1)); }
+expect() {
+  printf '  EXPECT  %s\n' "$*"
+  expected=$((expected + 1))
+}
 # Could not be measured. $1 = '1' when that must fail the run anyway (an
 # isolation barrier whose silence would be read as safety), anything else for
 # the report-only observations.
@@ -158,7 +167,7 @@ standdown_state() {
     STANDDOWN_STALE="expired $sd_until ($sd_issue) -- a window that has run out excuses nothing"
     return 0
   fi
-  if [ "$until_epoch" -gt $(( now + STANDDOWN_MAX_DAYS * 86400 )) ]; then
+  if [ "$until_epoch" -gt $((now + STANDDOWN_MAX_DAYS * 86400)) ]; then
     STANDDOWN_STALE="$sd_issue declares a stand-down to $sd_until, more than $STANDDOWN_MAX_DAYS days out -- that is a permanent posture change, not a stand-down"
     return 0
   fi
@@ -310,8 +319,8 @@ default_dev=$(ip route show default 2>/dev/null | awk '/^default/ {print $5; exi
 for entry in "${GUARDED_BRIDGES[@]}"; do
   read -r _ bridge subnet probe_ip bridge_mode <<<"$entry"
   authorized=0
-  if [ "$bridge_mode" = "forensic-egress" ] && command -v systemctl >/dev/null 2>&1 \
-     && systemctl is-active --quiet honeypot-sandbox-egress-network.service 2>/dev/null; then
+  if [ "$bridge_mode" = "forensic-egress" ] && command -v systemctl >/dev/null 2>&1 &&
+    systemctl is-active --quiet honeypot-sandbox-egress-network.service 2>/dev/null; then
     authorized=1
   fi
   route_out=$(ip route get "$probe_ip" 2>/dev/null)
@@ -388,7 +397,7 @@ if [ -n "$containers" ]; then
         # same real-traffic-capture role sbx-zeek/sbx-suricata/sbx-tcpdump
         # play for sandbox-detonation traffic -- not a regression, a
         # fourth member of the same class this list already exists for.
-        sbx-zeek|sbx-suricata|sbx-tcpdump|hp-zeek-proxy) : ;;
+        sbx-zeek | sbx-suricata | sbx-tcpdump | hp-zeek-proxy) : ;;
         *) cap_offenders="$cap_offenders $name" ;;
       esac
     fi
@@ -628,9 +637,9 @@ if [ -S "$sock_path" ]; then
   other_bits=${mode: -1}
   if [ "$owner" = "root:libvirt" ] && [ "$other_bits" = "0" ]; then
     ok "libvirt socket is $mode $owner (root:libvirt, no world access)"
-  elif systemctl is-active --quiet polkit 2>/dev/null \
-    && [ -f /usr/share/polkit-1/rules.d/50-libvirt.rules ] \
-    && grep -q 'org.libvirt.unix.manage' /usr/share/polkit-1/rules.d/50-libvirt.rules 2>/dev/null; then
+  elif systemctl is-active --quiet polkit 2>/dev/null &&
+    [ -f /usr/share/polkit-1/rules.d/50-libvirt.rules ] &&
+    grep -q 'org.libvirt.unix.manage' /usr/share/polkit-1/rules.d/50-libvirt.rules 2>/dev/null; then
     ok "libvirt socket is $mode $owner, write/manage access gated by the active polkit org.libvirt.unix.manage rule (RHEL-family default, not a Unix-permission boundary; the read-only socket below is a separate object this rule does not cover)"
   else
     bad "libvirt socket is $mode $owner -- expected root:libvirt with no world access, or an active polkit rule gating org.libvirt.unix.manage"
@@ -696,7 +705,7 @@ printf '\n'
 # not be read at all. Both are faults, and the second is the more dangerous of
 # the two -- an unread FORWARD chain tells you nothing about whether the
 # default policy is still DROP.
-faults=$(( fails + unmeas_fatal ))
+faults=$((fails + unmeas_fatal))
 printf 'isolation-audit: categories -- %d unmeasured, %d expected-by-declaration, %d triaged gap(s), %d fault(s)\n' \
   "$unmeas" "$expected" "$warns" "$faults"
 if [ "$STANDDOWN_ACTIVE" = "1" ]; then

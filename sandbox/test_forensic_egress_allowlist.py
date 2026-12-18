@@ -26,11 +26,7 @@ def _covers(a: str, b: str) -> bool:
     """True if squid's leading-dot ACL for `a` also matches `b` (or vice
     versa): equal domains, or one is a subdomain of the other."""
     bare_a, bare_b = _bare(a), _bare(b)
-    return (
-        bare_a == bare_b
-        or bare_a.endswith("." + bare_b)
-        or bare_b.endswith("." + bare_a)
-    )
+    return bare_a == bare_b or bare_a.endswith("." + bare_b) or bare_b.endswith("." + bare_a)
 
 
 # #3072: the read/write split only means something if the two files are
@@ -43,9 +39,7 @@ def _covers(a: str, b: str) -> bool:
 class AllowlistSplitTest(unittest.TestCase):
     def test_read_and_write_classes_are_disjoint(self):
         read_domains, write_domains = _domains(READ_FILE), _domains(WRITE_FILE)
-        overlap = {
-            (r, w) for r in read_domains for w in write_domains if _covers(r, w)
-        }
+        overlap = {(r, w) for r in read_domains for w in write_domains if _covers(r, w)}
         self.assertEqual(overlap, set(), f"domains covered by both classes: {overlap}")
 
     def test_both_classes_non_empty(self):
@@ -64,7 +58,9 @@ class AllowlistSplitTest(unittest.TestCase):
             (tmp_path / "squid.conf").write_text(conf)
             result = subprocess.run(
                 [squid, "-k", "parse", "-f", str(tmp_path / "squid.conf")],
-                capture_output=True, text=True, timeout=30,
+                capture_output=True,
+                text=True,
+                timeout=30,
             )
             combined = (result.stdout + result.stderr).lower()
             self.assertNotIn("warning", combined, combined)

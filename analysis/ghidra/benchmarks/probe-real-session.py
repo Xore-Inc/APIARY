@@ -104,20 +104,26 @@ def main() -> int:
     sessions = raw.get("sessions", [])
 
     if not sessions:
-        print(json.dumps({
-            "warning": raw.get("warning", "no sessions in stage 0 input -- this is itself "
-                       "a valid finding, not a script failure"),
-            "prompts": [],
-        }, indent=2))
+        print(
+            json.dumps(
+                {
+                    "warning": raw.get(
+                        "warning",
+                        "no sessions in stage 0 input -- this is itself "
+                        "a valid finding, not a script failure",
+                    ),
+                    "prompts": [],
+                },
+                indent=2,
+            )
+        )
         return 0
 
     prompts: list[dict] = []
     skipped: list[dict] = []
 
     for session in sessions:
-        transcript, original_count = sanitize_commands(
-            session["commands"], max_content_chars
-        )
+        transcript, original_count = sanitize_commands(session["commands"], max_content_chars)
         missing = _unresolvable_fields(session)
         if missing:
             # #2387: refusing to pin auth_success=False / duration=0.0 means
@@ -125,13 +131,15 @@ def main() -> int:
             # make it into the probe window. Say which fields, keep the
             # transcript count visible, and skip -- no synthetic framing of
             # what was actually a successful authenticated intrusion.
-            skipped.append({
-                "session_id": session["session_id"],
-                "command_count_seen": original_count,
-                "last_seen": session.get("last_seen"),
-                "unresolvable_fields": missing,
-                "note": "; ".join(session.get("metadata_gaps") or []),
-            })
+            skipped.append(
+                {
+                    "session_id": session["session_id"],
+                    "command_count_seen": original_count,
+                    "last_seen": session.get("last_seen"),
+                    "unresolvable_fields": missing,
+                    "note": "; ".join(session.get("metadata_gaps") or []),
+                }
+            )
             continue
 
         gap_notes = session.get("metadata_gaps") or []

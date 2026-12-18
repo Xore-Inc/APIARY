@@ -83,11 +83,121 @@ For each type: create → plant/open → observe the fire → confirm it lands.
    and it is never a reason to escalate on its own. Only an origin *outside*
    the list is an unexplained event.
 
+## Benchmark runs: self-test tokens (APIARY#4522)
+
+A token minted for a benchmark or this checklist must not alert or count. Mint
+it as a **self-test token**: `POST /api/v1/canarytokens` with
+`"self_test": true` (admin only). Then:
+
+- The backend prefixes the memo with `[apiary self-test] ` and stores
+  `self_test: true` on the record. A normal mint whose memo starts with that
+  prefix is refused, so a real token cannot pose as a test.
+- When the token fires, `canarytokens-adapter` sees the prefix on the memo,
+  which upstream fixed at mint time. It writes the line with
+  `self_test: "canary-benchmark"`.
+- Filebeat routes any line with `honeypot.self_test` to
+  `canary-selftest-v1-<yyyy.MM>.01`, never to `honeypot-v2-*`. No alert,
+  correlation or statistic reads that family. Retention is the ILM policy
+  `canary-selftest-60d`.
+- Benchmark fires are read with `GET /api/v1/canarytokens/self-tests?token=<id>`
+  (admin only). `time` is when upstream saw the fire and `shipped_at` is when
+  Filebeat read the line.
+- When the run is over, retire every token with
+  `POST /api/v1/canarytokens/<id>/retire` (self-test tokens only). This calls
+  upstream `/delete` with the sealed management credential, and the record
+  keeps `retired_at` and `retired_by`. Retiring real tokens is APIARY#4475.
+
+`scripts/canary-benchmark.py` does all four steps (`mint`, `carrier`, `fires`,
+`retire`) as a signed dev actor (#3866). For a `web_image` token it also
+writes the HTML carrier page that loads the image.
+
+`canary-benchmark.py cell TYPE ROUTE GUEST MODE` runs one matrix cell end to
+end:
+1. It mints a fresh self-test token and builds its carrier.
+2. It queues a sandbox run through the payload workbench. This is a file run;
+   `web_image`, `web` and `dns` get a URL run.
+3. It waits for the run, then reads the fires.
+4. It retires the token and archives the run, so the account's run limit is
+   not used up.
+
+The verdict depends on the network mode:
+- In a mode that delivers (guarded, tor, proxy), the token must fire.
+- In any other mode, it must not fire.
+
+`captured` records whether the run's DNS tab names the token's hostname or
+its HTTP tab the token id. It is not part of the verdict:
+- An Office or URL token calls the apex domain with the id in the path, so
+  its hostname is never resolved.
+- An isolated guest resolves nothing.
+
+Each cell also keeps a receipt and an outcome, apart from the verdict, so a
+missing fire is never ambiguous:
+- **Receipt:** `minted_at`, `queued_at`, `opened_at`, `first_fire` and
+  `retired_at`, plus `open_to_fire_s`, the latency from display to trigger.
+- **`opened_by`:** the client that displayed the carrier. It is the first
+  process in the run's process capture, other than a shell or launcher, whose
+  command line names the staged sample or the token URL.
+- **`outcome`:** one of
+  - `signal-observed`: the token fired;
+  - `opened-without-signal`: the carrier was displayed but did not call back,
+    for example an Office file opened in LibreOffice, or any carrier in a mode
+    that does not deliver;
+  - `failed-to-open`: no client displayed it;
+  - `run-failed`: the run did not complete.
+
+`matrix CELLS_FILE` runs every cell of a file and exits 1 on a FAIL.
+- Its last line is a summary: the outcomes, fires per eligible (delivering)
+  cell and fires per confirmed open.
+- Before the first cell it retires benchmark tokens that an interrupted run
+  left live: self-test tokens with a `bench ` memo, older than six hours.
+- A SIGTERM still retires the current cell's token and archives its run. When
+  the timer unit is stopped (`KillMode=mixed`), only the timer script gets the
+  signal. It hands it on to the benchmark and closes the ssh tunnel only after
+  the benchmark exits.
+
+Where the results show:
+- The canarytokens page lists benchmark fires beside the real ones, marked
+  `selfTest`. A token's detail counts the fires that carry its id.
+- The run viewer's DNS tab gets a Canarytoken column on a run whose guest
+  resolved a token hostname. It says whether and when that token fired.
+
+**Scheduled rerun.** `scripts/install-canary-benchmark.sh` installs a weekly
+user timer, `apiary-canary-benchmark.timer` (Sunday 04:20 UTC), on the
+workstation that holds the dev credential pair. It needs
+`loginctl enable-linger` for the user.
+- `canary-benchmark-timer.sh` runs `matrix` over `scripts/canary-benchmark.cells`
+  through ssh tunnels to the homeserver's backend.
+- That file holds four win11 cells: Word, PDF and URL tokens in guarded, and
+  Word in isolated. DNS waits for APIARY#4779.
+- Each cell is one JSON line in
+  `~/.local/state/apiary/canary-benchmark/<UTC stamp>.jsonl`.
+- A FAIL makes the service fail, so `systemctl --user --failed` shows it.
+
+A fire in `honeypot-v2-*` from a token whose memo carries the prefix is a
+routing failure. Report it; never delete the record.
+
+Two things suppress a repeat fire, and a benchmark has to allow for both:
+
+- Upstream alerts at most once a minute per token. A second hit inside the
+  minute is logged by the switchboard as "not alertable at this stage" and
+  sends no webhook. Space repeat fires of one token more than 60 s apart.
+- Before APIARY#4613, no public trigger reached canarytokens. The token-host
+  router on the VPS still held the template placeholder, and the apex URL that
+  Word, Excel, web-image and QR carriers embed
+  (`https://<domain>/<words>/<token>/<page>`) went to the hellpot decoy.
+  Cloudflare cached the decoy's answer for paths with a static extension. Now
+  the token-host router matches the real domain, a second router sends apex
+  paths that carry a token id to canarytokens, and both send
+  `Cache-Control: no-store` (the `canary-no-store` middleware), so every hit
+  reaches the origin (`cf-cache-status: BYPASS`). A URL requested before the
+  fix can still be cached at the edge for up to four hours: fire a fresh path
+  on the token host (`https://<token host>/<anything>`) or wait.
+
 ## Types to cover
 
 The authoritative list is `TYPES` in
 `arcane/home/honeypot-dashboard/backend-service/src/canarytokens.rs`. As of
-2026-09-01 it is six:
+2026-12-14 it is eight (`web` and `dns` added for APIARY#4522):
 
 | id | what fires it | notes |
 |---|---|---|
@@ -97,6 +207,17 @@ The authoritative list is `TYPES` in
 | `web_image` | loading the image from a page or client that fetches it | requires an upload at creation time |
 | `windows_dir` | opening the extracted folder in Windows Explorer | `desktop.ini` + icon bundle; needs a real Explorer, not a file manager |
 | `qr_code` | scanning the PNG and following the URL | |
+| `web` | anything fetching the URL: a browser, a link in a document or a mail, a script | no artifact; the URL is the bait |
+| `dns` | anything resolving the hostname, even without connecting | no artifact; the hostname is the bait. A resolver that already cached the name does not ask again. **Does not fire in this deployment yet:** the token zone is answered by the public DNS provider, not delegated to the canarytokens DNS server, so no query reaches it (APIARY#4779) |
+
+Office files only fire in Office itself. On guests where Office is not
+activated (win10, server2025), and on the Linux desktop, documents open in
+LibreOffice. LibreOffice does not load a token's remote resource, so `ms_word`
+and `ms_excel` cells there are a known limit, not a failure (APIARY#4522).
+
+Not offered: `aws_keys` and `kubeconfig`. Upstream mints them only with its AWS
+infrastructure (`AWSID_URL`) and its mTLS Kubernetes channel (port 6443), and
+this deployment has neither (APIARY#4522).
 
 ## Known origins
 

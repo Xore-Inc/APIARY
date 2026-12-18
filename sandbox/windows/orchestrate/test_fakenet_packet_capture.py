@@ -25,9 +25,7 @@ class FakeNetPacketCaptureWiringTest(unittest.TestCase):
         parser = self._read_ini()
         self.assertEqual(parser.get("Diverter", "DumpPackets"), "Yes")
         self.assertTrue(
-            parser.get("Diverter", "DumpPacketsFilePrefix").startswith(
-                "C:\\Logs\\fakenet_packets"
-            )
+            parser.get("Diverter", "DumpPacketsFilePrefix").startswith("C:\\Logs\\fakenet_packets")
         )
 
     def test_dump_packets_keys_are_not_in_fakenet_section(self):
@@ -58,7 +56,7 @@ class FakeNetPacketCaptureWiringTest(unittest.TestCase):
         # The primary FakeNet log (listener startup, diversion decisions)
         # must also be collected -- this was the other half of #2563.
         text = RUN_SAMPLE_PY.read_text()
-        self.assertIn("'fakenet_log.txt'", text)
+        self.assertRegex(text, r"""['"]fakenet_log\.txt['"]""")
 
 
 if __name__ == "__main__":

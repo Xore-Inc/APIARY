@@ -31,7 +31,15 @@ install -d -m 0700 -o root -g root "$request_dir" "$rejected_dir" "$samples_dir"
 setfacl -m u:65534:rwx,mask::rwx "$request_dir" 2>/dev/null || true
 
 exec 9>/run/lock/honeypot-ghosts-sandbox-web-requests.lock
-flock -n 9 || exit 0
+# #4459: a second trigger that found the lock held used to exit 0 at once. The
+# holder had already listed the spool, so a request written after that was never
+# resolved, and the worker then dropped it as a missing sample. Wait for the
+# holder instead (it needs only seconds, the unit allows 2 min); the waiter then
+# lists the spool afresh and sees the new request.
+if ! flock -w "${WEB_REQUESTS_LOCK_WAIT_SECS:-45}" 9; then
+  echo "web-requests lock busy for ${WEB_REQUESTS_LOCK_WAIT_SECS:-45}s; the next trigger resolves the spool" >&2
+  exit 0
+fi
 
 # Same capture roots sandbox/windows/process-windows-web-requests.sh and
 # sandbox/submit-capture.sh use -- keep this list in sync with both if either
@@ -40,15 +48,23 @@ roots=(/opt/stacks/apiary/logs/cowrie/downloads)
 labels=(cowrie)
 dionaea_root="$(docker volume inspect dionaea-lib --format '{{.Mountpoint}}' 2>/dev/null || true)/binaries"
 scripts_root="$(docker volume inspect dashboard-state --format '{{.Mountpoint}}' 2>/dev/null || true)/script-payloads"
-[[ $dionaea_root == /* && -d $dionaea_root ]] && { roots+=("$dionaea_root"); labels+=(dionaea); }
-[[ $scripts_root == /* && -d $scripts_root ]] && { roots+=("$scripts_root"); labels+=(scripts); }
+[[ $dionaea_root == /* && -d $dionaea_root ]] && {
+  roots+=("$dionaea_root")
+  labels+=(dionaea)
+}
+[[ $scripts_root == /* && -d $scripts_root ]] && {
+  roots+=("$scripts_root")
+  labels+=(scripts)
+}
 
 resolve_sample() {
   local hash=$1 index root found path
   for index in "${!roots[@]}"; do
     root=${roots[$index]}
     found=$(find "$root" -xdev -type f -name "$hash" -print -quit 2>/dev/null || true)
-    if [[ -n $found ]]; then echo "$found"; return 0; fi
+    if [[ -n $found ]]; then
+      echo "$found"; return 0
+    fi
   done
   if [[ ${#hash} -eq 64 ]]; then
     for index in "${!roots[@]}"; do

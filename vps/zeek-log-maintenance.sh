@@ -30,7 +30,7 @@ set -eu
 # searchable history; this is only the on-disk copy, which needs to outlive
 # Filebeat's ingest lag by a comfortable margin, not last forever.
 
-retention_min="${RETENTION_MINUTES:-$(( ${HONEYPOT_RETENTION_DAYS:-30} * 1440 / 10 ))}"
+retention_min="${RETENTION_MINUTES:-$((${HONEYPOT_RETENTION_DAYS:-30} * 1440 / 10))}"
 interval="${CHECK_INTERVAL:-3600}"
 start_delay="${START_DELAY:-60}"
 log_dir="${LOG_DIR:-/opt/stacks/apiary/logs/zeek}"

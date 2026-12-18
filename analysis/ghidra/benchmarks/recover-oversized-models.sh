@@ -25,18 +25,28 @@ only_aliases=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --container) container="$2"; shift 2 ;;
-    --cache-dir) cache_dir="$2"; shift 2 ;;
-    --mapping) mapping="$2"; shift 2 ;;
-    -h|--help)
+    --container)
+      container="$2"; shift 2
+      ;;
+    --cache-dir)
+      cache_dir="$2"; shift 2
+      ;;
+    --mapping)
+      mapping="$2"; shift 2
+      ;;
+    -h | --help)
       sed -n '2,20p' "$0" | sed 's/^# \?//'
       exit 0
       ;;
-    *) only_aliases+=("$1"); shift ;;
+    *)
+      only_aliases+=("$1"); shift
+      ;;
   esac
 done
 
-[[ -f "$mapping" ]] || { echo "FATAL: mapping file not found: $mapping" >&2; exit 1; }
+[[ -f "$mapping" ]] || {
+  echo "FATAL: mapping file not found: $mapping" >&2; exit 1
+}
 mkdir -p "$cache_dir"
 
 wanted() {
@@ -125,7 +135,7 @@ while IFS=$'\t' read -r alias upstream filename; do
     echo "FAIL: ollama create reported success but $alias is not in ollama list" >&2
     failed=$((failed + 1))
   fi
-done < "$mapping"
+done <"$mapping"
 
 echo "recovered=$recovered skipped=$skipped failed=$failed"
 [[ "$failed" -eq 0 ]]

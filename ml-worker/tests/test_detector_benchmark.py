@@ -40,14 +40,16 @@ def candidate(fn, *, abstains=True, trained=False, name="stub"):
 class TestAbstention:
     def test_accepts_a_detector_that_abstains(self):
         result = check_abstains_without_history(
-            candidate(lambda src, n: ABSENT), FIXTURES["single_event"])
+            candidate(lambda src, n: ABSENT), FIXTURES["single_event"]
+        )
         assert result.passed
 
     def test_rejects_a_low_score_standing_in_for_abstention(self):
         """0.01 asserts normality about a source barely seen. No accuracy
         metric would ever show this."""
         result = check_abstains_without_history(
-            candidate(lambda src, n: 0.01), FIXTURES["single_event"])
+            candidate(lambda src, n: 0.01), FIXTURES["single_event"]
+        )
         assert not result.passed
         assert "asserts normality" in result.detail
 
@@ -55,12 +57,14 @@ class TestAbstention:
         """v1 allowed a neutral 0.5 here; #1969 removed the placeholder
         entirely -- a constant IS a vote, just one cast from nothing."""
         result = check_abstains_without_history(
-            candidate(lambda src, n: 0.5), FIXTURES["single_event"])
+            candidate(lambda src, n: 0.5), FIXTURES["single_event"]
+        )
         assert not result.passed
 
     def test_skips_for_a_detector_that_declares_it_does_not_abstain(self):
         result = check_abstains_without_history(
-            candidate(lambda src, n: 0.5, abstains=False), FIXTURES["single_event"])
+            candidate(lambda src, n: 0.5, abstains=False), FIXTURES["single_event"]
+        )
         assert result.skipped
 
     def test_benchmark_version_is_v2(self):
@@ -72,16 +76,16 @@ class TestAbstention:
 class TestInferenceFailure:
     def test_accepts_absence_on_failure(self):
         result = check_abstains_on_inference_failure(
-            candidate(lambda src, n: ABSENT, trained=True),
-            FIXTURES["single_event"], lambda: None)
+            candidate(lambda src, n: ABSENT, trained=True), FIXTURES["single_event"], lambda: None
+        )
         assert result.passed
 
     def test_skips_an_untrained_candidate_rather_than_passing_vacuously(self):
         """On an untrained model pre-fault and post-fault are both None, so
         nothing was exercised -- a check that cannot run is not a passing one."""
         result = check_abstains_on_inference_failure(
-            candidate(lambda src, n: ABSENT, trained=False),
-            FIXTURES["single_event"], lambda: None)
+            candidate(lambda src, n: ABSENT, trained=False), FIXTURES["single_event"], lambda: None
+        )
         assert result.skipped
         assert "untrained" in result.detail
 
@@ -89,8 +93,8 @@ class TestInferenceFailure:
         """Returning ANY number through a broken forward pass claims knowledge
         it does not have; low scores additionally read as 'confirmed normal'."""
         result = check_abstains_on_inference_failure(
-            candidate(lambda src, n: 0.0, trained=True),
-            FIXTURES["single_event"], lambda: None)
+            candidate(lambda src, n: 0.0, trained=True), FIXTURES["single_event"], lambda: None
+        )
         assert not result.passed
 
     def test_rejects_propagating_the_exception(self):
@@ -98,24 +102,26 @@ class TestInferenceFailure:
             raise RuntimeError("cuda is on fire")
 
         result = check_abstains_on_inference_failure(
-            candidate(boom, trained=True), FIXTURES["single_event"], lambda: None)
+            candidate(boom, trained=True), FIXTURES["single_event"], lambda: None
+        )
         assert not result.passed
         assert "propagated" in result.detail
 
     def test_skips_when_no_fault_injector_is_supplied(self):
         result = check_abstains_on_inference_failure(
-            candidate(lambda src, n: ABSENT), FIXTURES["single_event"], None)
+            candidate(lambda src, n: ABSENT), FIXTURES["single_event"], None
+        )
         assert result.skipped
 
 
 class TestBounds:
     def test_accepts_scores_in_range(self):
         assert check_scores_are_bounded(
-            candidate(lambda src, n: 0.42), FIXTURES["documents"]).passed
+            candidate(lambda src, n: 0.42), FIXTURES["documents"]
+        ).passed
 
     def test_accepts_absence_and_reports_its_share(self):
-        result = check_scores_are_bounded(
-            candidate(lambda src, n: ABSENT), FIXTURES["documents"])
+        result = check_scores_are_bounded(candidate(lambda src, n: ABSENT), FIXTURES["documents"])
         assert result.passed
         assert "abstained as None" in result.detail
 
@@ -125,7 +131,8 @@ class TestBounds:
         than failing visibly. True is rejected too -- bool is an int subclass
         and would otherwise slip through as 1.0."""
         assert not check_scores_are_bounded(
-            candidate(lambda src, n: bad), FIXTURES["documents"]).passed
+            candidate(lambda src, n: bad), FIXTURES["documents"]
+        ).passed
 
 
 class TestCompositeRenormalisation:
@@ -141,9 +148,14 @@ class TestCompositeRenormalisation:
         the same way a regression would arrive."""
         import worker
 
-        monkeypatch.setattr(worker, "compute_composite",
-                            lambda scores: sum((0.4, 0.4, 0.2)[i] * (scores.get(k) or 0.5)
-                                               for i, k in enumerate(["isolation_forest", "lstm_ae", "hbos"])))
+        monkeypatch.setattr(
+            worker,
+            "compute_composite",
+            lambda scores: sum(
+                (0.4, 0.4, 0.2)[i] * (scores.get(k) or 0.5)
+                for i, k in enumerate(["isolation_forest", "lstm_ae", "hbos"])
+            ),
+        )
         result = check_composite_renormalises_over_present_detectors()
         assert not result.passed
 
@@ -151,7 +163,8 @@ class TestCompositeRenormalisation:
 class TestSchemaCoverage:
     def test_accepts_a_detector_that_handles_every_sensor(self):
         result = check_survives_every_sensor_schema(
-            candidate(lambda src, n: 0.5), FIXTURES["by_sensor"])
+            candidate(lambda src, n: 0.5), FIXTURES["by_sensor"]
+        )
         assert result.passed
         assert "dionaea-incident" in result.observed
         assert "conpot-modbus" in result.observed
@@ -159,6 +172,7 @@ class TestSchemaCoverage:
     def test_rejects_a_detector_that_throws_on_one_sensor(self):
         """A detector that throws on one sensor stops scoring it, and the alert
         count merely drops -- which looks like an improvement."""
+
         def picky(src, n):
             if "conpot" in str(src.get("event", {}).get("sensor", "")).lower():
                 raise KeyError("event.sensor")
@@ -173,21 +187,22 @@ class TestSchemaCoverage:
             return float(src["@timestamp"] is not None)
 
         assert not check_survives_malformed_document(
-            candidate(fragile), FIXTURES["malformed"]).passed
+            candidate(fragile), FIXTURES["malformed"]
+        ).passed
         assert check_survives_malformed_document(
-            candidate(lambda src, n: 0.5), FIXTURES["malformed"]).passed
+            candidate(lambda src, n: 0.5), FIXTURES["malformed"]
+        ).passed
         assert check_survives_malformed_document(
-            candidate(lambda src, n: ABSENT), FIXTURES["malformed"]).passed
+            candidate(lambda src, n: ABSENT), FIXTURES["malformed"]
+        ).passed
 
 
 class TestReport:
     def test_an_untrained_abstaining_candidate_passes_with_the_fault_check_skipped(self):
-        report = run_checks(
-            candidate(lambda src, n: ABSENT), FIXTURES, lambda: None)
+        report = run_checks(candidate(lambda src, n: ABSENT), FIXTURES, lambda: None)
         # Nothing exercised the fault path (the candidate is untrained), so
         # that check reports a skip -- visibly, not as a quiet pass.
-        assert any(c.name == "abstains_on_inference_failure" and c.skipped
-                   for c in report.checks)
+        assert any(c.name == "abstains_on_inference_failure" and c.skipped for c in report.checks)
         assert report.passed
         assert report.caps, "a run must state the bounds it applied"
         assert "does not measure accuracy" in report.caps[0]
@@ -197,8 +212,10 @@ class TestReport:
         report = run_checks(candidate(lambda src, n: 0.5, abstains=False), FIXTURES, None)
         summary = report.as_dict()
         assert summary["counts"]["skipped"] >= 2
-        assert summary["counts"]["passed"] + summary["counts"]["failed"] \
-            + summary["counts"]["skipped"] == summary["counts"]["total"]
+        assert (
+            summary["counts"]["passed"] + summary["counts"]["failed"] + summary["counts"]["skipped"]
+            == summary["counts"]["total"]
+        )
 
     def test_a_failing_candidate_fails_the_report(self):
         report = run_checks(candidate(lambda src, n: 99.0), FIXTURES, lambda: None)
@@ -215,6 +232,7 @@ class TestFixtures:
         """Same safety rule as the LLM fixtures: TEST-NET only, reviewed before
         commit."""
         import json as _json
+
         blob = _json.dumps(FIXTURES["documents"])
         for reserved in ("192.0.2.", "198.51.100.", "203.0.113."):
             if reserved in blob:

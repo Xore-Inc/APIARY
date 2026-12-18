@@ -31,6 +31,7 @@ running `cargo test -- fleet_attribution_tests dashboard::tests
 test crate suite (0 failures) -- so a future edit can't quietly
 reintroduce a second mutator of the same process-global variable.
 """
+
 import pathlib
 import re
 import sys
@@ -159,7 +160,7 @@ def test_sole_mutator_retains_the_relocated_configuration_dependent_assertions()
     text = _text(DASHBOARD_RS)
     body = _extract_fn_body(text, f"fn {SOLE_MUTATOR_FN}(", "dashboard.rs")
     assert body.count('is_fleet_address("203.0.113.4")') >= 2, (
-        'expected both the unconfigured (false) and configured (true) '
+        "expected both the unconfigured (false) and configured (true) "
         'is_fleet_address("203.0.113.4") checks inside the sole mutator'
     )
     assert "an unconfigured public address must not count as ours" in body
@@ -177,9 +178,13 @@ def test_events_rs_non_racing_tests_survive(fn_name):
 
 def test_events_rs_value_only_test_still_covers_its_original_values():
     text = _text(EVENTS_RS)
-    body = _extract_fn_body(text, "fn a_real_attacker_address_is_not_mistaken_for_ours(", "events.rs")
+    body = _extract_fn_body(
+        text, "fn a_real_attacker_address_is_not_mistaken_for_ours(", "events.rs"
+    )
     for value in ('"46.19.138.10"', '"8.8.8.8"', '"2606:4700::1111"', '""', '"not-an-ip"'):
-        assert value in body, f"a_real_attacker_address_is_not_mistaken_for_ours lost its {value} case"
+        assert value in body, (
+            f"a_real_attacker_address_is_not_mistaken_for_ours lost its {value} case"
+        )
 
 
 def test_production_self_addresses_still_reads_the_env_var_directly():

@@ -17,12 +17,16 @@ case "${1:-}" in
   --status)
     echo "core.hooksPath = $(git -C "$root" config --get core.hooksPath || echo '(unset)')"
     echo "installed dir  = $dest ($(grep -m1 '^VERSION' "$dest/aikido_hook.py" 2>/dev/null || echo 'not installed'))"
-    exec python3 "$src_py" status ;;
+    exec python3 "$src_py" status
+    ;;
   --remove)
     git -C "$root" config --unset core.hooksPath || true
-    echo "core.hooksPath unset for $root (hook files left in $dest)"; exit 0 ;;
-  "" ) ;;
-  *) echo "usage: $0 [--status|--remove]" >&2; exit 2 ;;
+    echo "core.hooksPath unset for $root (hook files left in $dest)"; exit 0
+    ;;
+  "") ;;
+  *)
+    echo "usage: $0 [--status|--remove]" >&2; exit 2
+    ;;
 esac
 
 current="$(git -C "$root" config --get core.hooksPath || true)"
@@ -33,7 +37,8 @@ if [ -n "$current" ] && [ "$current" != "$dest" ]; then
 fi
 
 ver() { sed -n 's/^VERSION = "\(.*\)"/\1/p' "$1" 2>/dev/null | head -1; }
-new="$(ver "$src_py")"; old="$(ver "$dest/aikido_hook.py" || true)"
+new="$(ver "$src_py")"
+old="$(ver "$dest/aikido_hook.py" || true)"
 mkdir -p "$dest"
 if [ -z "$old" ] || [ "$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -1)" = "$new" ]; then
   tmp="$(mktemp -d "$dest.XXXXXX")"

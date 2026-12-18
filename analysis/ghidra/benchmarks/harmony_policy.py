@@ -49,7 +49,8 @@ def evaluate_models():
         _evaluate_models = sys.modules.get(_EVALUATE_MODELS_NAME)
         if _evaluate_models is None:
             spec = importlib.util.spec_from_file_location(
-                _EVALUATE_MODELS_NAME, _EVALUATE_MODELS_PATH)
+                _EVALUATE_MODELS_NAME, _EVALUATE_MODELS_PATH
+            )
             module = importlib.util.module_from_spec(spec)
             assert spec.loader is not None
             # Registered before exec: dataclass processing inside it looks its
@@ -61,13 +62,11 @@ def evaluate_models():
     return _evaluate_models
 
 
-def refuse_harmony_model_without_adaptation(
-        model: str, *, producer: str, num_predict: int) -> None:
+def refuse_harmony_model_without_adaptation(model: str, *, producer: str, num_predict: int) -> None:
     """Refuse `model` if it is harmony-served and `producer` cannot serve it.
 
     A gate, not a value: it returns None for a model this producer can measure
     and raises SystemExit naming the producer, the budget that producer sends
     and the floor it falls short of, for anything it cannot.
     """
-    evaluate_models().require_no_harmony_serving(
-        model, producer=producer, num_predict=num_predict)
+    evaluate_models().require_no_harmony_serving(model, producer=producer, num_predict=num_predict)

@@ -51,6 +51,7 @@ thread serving this connection under v1.0.0's asyncio rewrite). Still a
 real resource exhaustion risk under the new model: enough stuck connections
 pin enough threads to starve the shared executor pool.
 """
+
 from pathlib import Path
 
 TARGET = Path(
@@ -77,7 +78,7 @@ else:
         )
 
     replacement = (
-        "                # --- {marker} (conpot/guardian_ast_patch.py) ---\n"
+        f"                # --- {MARKER_RESET} (conpot/guardian_ast_patch.py) ---\n"
         "                # See #333: an abrupt disconnect after the session's\n"
         "                # last command (this image's own healthcheck.py is one\n"
         "                # such peer) is ordinary teardown, not an error --\n"
@@ -86,16 +87,16 @@ else:
         "                # immediately since there is nothing left to read on a\n"
         "                # reset socket.\n"
         "                except (ConnectionResetError, BrokenPipeError):\n"
-        '                    logger.info(\n'
+        "                    logger.info(\n"
         '                        "GuardianAST connection reset %s:%d. (%s)",\n'
         "                        addr[0],\n"
         "                        addr[1],\n"
         "                        session.id,\n"
         "                    )\n"
         "                    break\n"
-        "                # --- end {marker} ---\n"
-        "{anchor}"
-    ).format(marker=MARKER_RESET, anchor=anchor)
+        f"                # --- end {MARKER_RESET} ---\n"
+        f"{anchor}"
+    )
 
     text = text.replace(anchor, replacement, 1)
     changed = True
@@ -105,7 +106,7 @@ if MARKER_DOS in text:
     print(f"guardian_ast_patch: {TARGET} recv(4096) EOF patch already applied, skipping")
 else:
     old = (
-        "                    while not (b\"\\n\" in request or b\"00\" in request):\n"
+        '                    while not (b"\\n" in request or b"00" in request):\n'
         "                        request += sock.recv(4096)"
     )
     if text.count(old) != 1:
@@ -113,20 +114,20 @@ else:
             "guardian_ast_patch: expected exactly one occurrence of the recv(4096) accumulation loop"
         )
     new = (
-        "                    # --- {marker} ---\n"
+        f"                    # --- {MARKER_DOS} ---\n"
         "                    # See #617 (same class as #111): a peer that sends a\n"
         "                    # partial command (no terminating \\n or 00) and then\n"
-        "                    # closes makes recv(4096) return b\"\" (EOF) forever.\n"
+        '                    # closes makes recv(4096) return b"" (EOF) forever.\n'
         "                    # That is a normal return value, not an exception, and\n"
         "                    # `request` never changes, so the loop spun at 100% CPU\n"
         "                    # with no blocking and no yield.\n"
-        "                    while not (b\"\\n\" in request or b\"00\" in request):\n"
+        '                    while not (b"\\n" in request or b"00" in request):\n'
         "                        new_data = sock.recv(4096)\n"
         "                        if not new_data:\n"
         "                            break\n"
         "                        request += new_data\n"
-        "                    # --- end {marker} ---"
-    ).format(marker=MARKER_DOS)
+        f"                    # --- end {MARKER_DOS} ---"
+    )
     text = text.replace(old, new, 1)
     changed = True
     print(f"guardian_ast_patch: fixed the recv(4096) EOF spin in {TARGET}")

@@ -4,9 +4,10 @@
 # does after its first minute; this starts each image the way netgw.py does (same user, capabilities,
 # pids and memory limits, no network) and checks what the network modes rely on:
 #
-#   inetsim  the DNS service answers a burst larger than the pids limit over UDP and over TCP, answers
-#            again afterwards, and leaves no defunct processes (the trixie Net::DNS patch once left one
-#            per query, so the resolver died after ~220 queries);
+#   inetsim  the DNS service answers a burst larger than the pids limit over UDP and over TCP, keeps
+#            its query children bounded under a flood (#4646: ~140 at once once ran the container out
+#            of memory), answers again afterwards, and leaves no defunct processes (the trixie Net::DNS
+#            patch once left one per query, so the resolver died after ~220 queries);
 #   netgw    the Tor client, dnsmasq (the logged resolver) and mitmproxy start, dnsmasq answers, the
 #            unprivileged accounts exist.
 #
@@ -22,11 +23,21 @@ netgw=honeypot-sandbox-netgw:local
 queries=600
 while (($#)); do
   case $1 in
-    --inetsim) inetsim=${2:?}; shift ;;
-    --netgw) netgw=${2:?}; shift ;;
-    --queries) queries=${2:?}; shift ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
-    *) echo "image-smoke: unknown argument $1" >&2; exit 2 ;;
+    --inetsim)
+      inetsim=${2:?}; shift
+      ;;
+    --netgw)
+      netgw=${2:?}; shift
+      ;;
+    --queries)
+      queries=${2:?}; shift
+      ;;
+    -h | --help)
+      sed -n '2,19p' "$0"; exit 0
+      ;;
+    *)
+      echo "image-smoke: unknown argument $1" >&2; exit 2
+      ;;
   esac
   shift
 done
@@ -42,7 +53,10 @@ cleanup() {
 trap cleanup EXIT
 
 pass() { echo "PASS  $*"; }
-fail() { echo "FAIL  $*"; fails=$((fails + 1)); }
+fail() {
+  echo "FAIL  $*"
+  fails=$((fails + 1))
+}
 
 echo "## inetsim image $inetsim"
 cat >"$work/inetsim.conf" <<'CONF'
@@ -62,20 +76,43 @@ docker run -d --name "$name" --init --network none --cap-drop ALL --cap-add NET_
   -v "$work/inetsim.conf:/etc/inetsim/inetsim.conf:ro" -v "$here/dns-burst.pl:/dns-burst.pl:ro" "$inetsim" >/dev/null
 ready=0
 for _ in $(seq 1 30); do
-  if docker exec "$name" perl /dns-burst.pl 1 1 udp 2>/dev/null | grep -q '^1 1$'; then ready=1; break; fi
+  if docker exec "$name" perl /dns-burst.pl 1 1 udp 2>/dev/null | grep -q '^1 1$'; then
+    ready=1; break
+  fi
   sleep 1
 done
-if [ "$ready" = 1 ]; then pass "dns-answers-a-first-query"; else fail "dns-answers-a-first-query (INetSim DNS never came up)"; docker logs "$name" 2>&1 | tail -20; fi
+if [ "$ready" = 1 ]; then pass "dns-answers-a-first-query"; else
+  fail "dns-answers-a-first-query (INetSim DNS never came up)"
+  docker logs "$name" 2>&1 | tail -20
+fi
 if [ "$ready" = 1 ]; then
   for proto in udp tcp udp; do
     out=$(docker exec "$name" perl /dns-burst.pl "$queries" 4 "$proto" 2>&1 | tail -1)
-    answered=${out%% *}; sent=${out##* }
+    answered=${out%% *}
+    sent=${out##* }
     if [[ $answered =~ ^[0-9]+$ && $sent =~ ^[0-9]+$ && $answered -ge $((sent * 99 / 100)) && $sent -gt 256 ]]; then
       pass "dns-burst-$proto ($answered/$sent answered, pids limit 256)"
     else
       fail "dns-burst-$proto (${out:-no output})"
     fi
   done
+  # #4646: a flood (queries sent without waiting, the way a guest's burst of reverse lookups
+  # arrives) once ran ~140 DNS children at once on the container's one CPU, each a copy of
+  # INetSim's Perl process, until the 512 MiB limit's OOM killer ended INetSim. The patched
+  # listeners answer in-process past 32 children: count the DNS processes while it floods.
+  docker exec "$name" sh -c 'm=0; for _ in $(seq 1 120); do n=$(ps -eo comm | grep -c "^inetsim_dns"); [ "$n" -gt "$m" ] && m=$n; sleep 0.1; done; echo "$m"' >"$work/dns-peak.txt" 2>&1 &
+  peak_pid=$!
+  out=$(docker exec "$name" perl /dns-burst.pl "$queries" 4 flood 2>&1 | tail -1)
+  wait "$peak_pid" || true
+  peak=$(tail -1 "$work/dns-peak.txt")
+  # 32 children plus the UDP and the TCP listener.
+  if [[ $peak =~ ^[0-9]+$ && $peak -ge 1 && $peak -le 34 ]]; then
+    pass "dns-flood-children-bounded (peak $peak DNS processes, ${out:-?} answered/sent)"
+  else
+    fail "dns-flood-children-bounded (peak ${peak:-?} DNS processes, limit 34; ${out:-no output})"
+  fi
+  oom=$(docker inspect -f '{{.State.OOMKilled}} {{.State.Running}}' "$name" 2>&1)
+  if [ "$oom" = "false true" ]; then pass "dns-flood-no-oom"; else fail "dns-flood-no-oom (OOMKilled/Running: $oom)"; fi
   out=$(docker exec "$name" perl /dns-burst.pl 1 1 udp 2>&1 | tail -1)
   if [ "$out" = "1 1" ]; then pass "dns-answers-after-the-bursts"; else fail "dns-answers-after-the-bursts (${out:-no output})"; fi
   sleep 1
@@ -96,7 +133,8 @@ if docker run --rm --network none --read-only --tmpfs /tmp --user 65534:65534 --
 ' >"$work/netgw-tools.txt" 2>&1; then
   pass "netgw-tools-run ($(tr '\n' ';' <"$work/netgw-tools.txt" | cut -c1-160))"
 else
-  fail "netgw-tools-run"; cat "$work/netgw-tools.txt"
+  fail "netgw-tools-run"
+  cat "$work/netgw-tools.txt"
 fi
 cat >"$work/dnsmasq-probe.py" <<'PY'
 import socket, struct, sys
@@ -114,8 +152,11 @@ if docker run --rm --network none --read-only --tmpfs /tmp --user "1101:1101" --
   exit 1' >"$work/dnsmasq.txt" 2>&1; then
   pass "netgw-dnsmasq-answers"
 else
-  fail "netgw-dnsmasq-answers"; cat "$work/dnsmasq.txt"
+  fail "netgw-dnsmasq-answers"
+  cat "$work/dnsmasq.txt"
 fi
 
 echo
-if [ "$fails" -eq 0 ]; then echo "image-smoke: PASS"; else echo "image-smoke: FAIL ($fails)"; exit 1; fi
+if [ "$fails" -eq 0 ]; then echo "image-smoke: PASS"; else
+  echo "image-smoke: FAIL ($fails)"; exit 1
+fi

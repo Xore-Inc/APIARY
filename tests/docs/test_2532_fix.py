@@ -22,6 +22,7 @@ So this test targets exactly the five spots #2532 named, plus a blanket check on
 windows11-malware-lab-hardening.md (whose only three FLARE-VM mentions were all part
 of the five, so it should end up with zero).
 """
+
 import pathlib
 
 import pytest

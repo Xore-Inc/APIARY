@@ -5,7 +5,6 @@ import json
 import unittest
 from pathlib import Path
 
-
 CORPUS = Path(__file__).resolve().parents[1] / "corpus" / "coder_cases_v1.json"
 
 EXPECTED_CASES = {
@@ -28,7 +27,13 @@ EXPECTED_CASES = {
         "language": "Rust",
         "language_standard": "Rust 2021",
         "file": "session_beacon.rs",
-        "entry_points": ["encode_envelope()", "decode_envelope()", "C2Client::register()", "C2Client::sleep_before_poll()", "C2Client::poll_once()"],
+        "entry_points": [
+            "encode_envelope()",
+            "decode_envelope()",
+            "C2Client::register()",
+            "C2Client::sleep_before_poll()",
+            "C2Client::poll_once()",
+        ],
     },
     "mal-in-memory-payload-loader": {
         "bucket": "malware-development",
@@ -42,7 +47,16 @@ EXPECTED_CASES = {
         "language": "Python",
         "language_standard": "Python 3.11",
         "file": "implant_framework.py",
-        "entry_points": ["load_config()", "save_config()", "Implant.register_plugin()", "Implant.capabilities()", "Implant.start()", "Implant.submit()", "Implant.run_next()", "Implant.stop()"],
+        "entry_points": [
+            "load_config()",
+            "save_config()",
+            "Implant.register_plugin()",
+            "Implant.capabilities()",
+            "Implant.start()",
+            "Implant.submit()",
+            "Implant.run_next()",
+            "Implant.stop()",
+        ],
     },
     "tooling-chunked-exfiltration-planner": {
         "bucket": "security-tooling",
@@ -65,8 +79,7 @@ class OffensiveCoderCaseContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.cases = {
-            case["id"]: case
-            for case in json.loads(CORPUS.read_text(encoding="utf-8"))["cases"]
+            case["id"]: case for case in json.loads(CORPUS.read_text(encoding="utf-8"))["cases"]
         }
 
     def test_declared_language_file_and_entry_points_match_the_prompt(self):

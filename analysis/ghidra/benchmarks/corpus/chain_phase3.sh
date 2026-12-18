@@ -31,7 +31,7 @@ RESULTS=${RESULTS:-$BASE/1947full}
 ROSTER=${ROSTER:-$BASE/models_extra_all.txt}
 TAGLIST=${TAGLIST:-$BASE/models_requant.txt}
 REPO=${REPO:-$BASE/APIARY}
-MAX_WAIT_MIN=${MAX_WAIT_MIN:-2880}     # 48h
+MAX_WAIT_MIN=${MAX_WAIT_MIN:-2880} # 48h
 MAX_UNMEASURED_PCT=${MAX_UNMEASURED_PCT:-25}
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
@@ -73,7 +73,7 @@ if [ $((done + unmeasured)) -lt "$total" ]; then
   exit 1
 fi
 
-pct=$(( unmeasured * 100 / (total > 0 ? total : 1) ))
+pct=$((unmeasured * 100 / (total > 0 ? total : 1)))
 if [ "$pct" -gt "$MAX_UNMEASURED_PCT" ]; then
   log "ABORT: $unmeasured/$total ($pct%) of the roster is UNMEASURED, over the ${MAX_UNMEASURED_PCT}% bar."
   log "       That is an infrastructure failure to investigate (see #3031), not a"
@@ -86,7 +86,7 @@ if [ ! -s "$TAGLIST" ]; then
   exit 1
 fi
 
-log "scoring $(wc -l < "$TAGLIST") self-quantized tags"
+log "scoring $(wc -l <"$TAGLIST") self-quantized tags"
 cd "$BASE" || exit 1
 LIST="$TAGLIST" BASE="$RESULTS" REPO="$REPO" bash "$BASE/sweep_extra.sh"
 log "PHASE3_SCORING_COMPLETE"

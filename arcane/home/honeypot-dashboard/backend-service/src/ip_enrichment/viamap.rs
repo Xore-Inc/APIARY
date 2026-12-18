@@ -17,7 +17,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use super::tail::read_new_lines;
@@ -605,6 +605,11 @@ fn previous_generation(dir: &Path) -> Option<(PathBuf, SystemTime, u64)> {
 pub struct ViaMapBuilder {
     portbridge_dir: PathBuf,
     map: ViaMap,
+    /// #4410: the last published copy of `map`, shared by every reader. A
+    /// refresh that read nothing new hands the same `Arc` out again instead
+    /// of deep-copying a map of roughly 80,000 entries.
+    snapshot: Arc<ViaMap>,
+    dirty: bool,
     live_offset: i64,
     /// Offset into `portbridge-udp.json` (#3573), the UDP refresh log.
     udp_offset: i64,
@@ -614,18 +619,36 @@ pub struct ViaMapBuilder {
 
 impl ViaMapBuilder {
     pub fn new(portbridge_dir: PathBuf) -> Self {
-        let mut b = Self { portbridge_dir, map: ViaMap::new(), live_offset: 0, udp_offset: 0, gen_mtime: None, gen_size: 0 };
+        let mut b = Self {
+            portbridge_dir,
+            map: ViaMap::new(),
+            snapshot: Arc::new(ViaMap::new()),
+            dirty: true,
+            live_offset: 0,
+            udp_offset: 0,
+            gen_mtime: None,
+            gen_size: 0,
+        };
         b.refresh();
         b
     }
 
-    /// Returns an independent snapshot each call — the builder's own map is
-    /// never handed out directly, so a caller publishing it behind an
-    /// `Arc`/`RwLock` never observes an in-progress mutation.
-    pub fn refresh(&mut self) -> ViaMap {
+    /// Returns a snapshot — the builder's own map is never handed out
+    /// directly, so a caller publishing it behind an `Arc`/`RwLock` never
+    /// observes an in-progress mutation.
+    ///
+    /// #4410: the snapshot is an `Arc`. This used to return `self.map.clone()`
+    /// on every call, and every source then cloned it again on every tick
+    /// (twenty sources, every two seconds): tens of megabytes of short-lived
+    /// copies per second across two runtime threads, which glibc malloc
+    /// fragmented into a resident set pinned at the 256 MiB container limit.
+    /// The map is now copied once per refresh that actually read something,
+    /// and readers share it.
+    pub fn refresh(&mut self) -> Arc<ViaMap> {
         if let Some((gen_path, mtime, size)) = previous_generation(&self.portbridge_dir) {
             if Some(mtime) != self.gen_mtime || size != self.gen_size {
                 read_portbridge_lines(&gen_path, &mut self.map);
+                self.dirty = true;
                 self.gen_mtime = Some(mtime);
                 self.gen_size = size;
             }
@@ -638,6 +661,7 @@ impl ViaMapBuilder {
                 for line in &lines {
                     parse_portbridge_line(line, &mut self.map);
                 }
+                self.dirty |= !lines.is_empty();
                 self.live_offset = new_offset;
             }
             Err(error) => note_readability(&live_path, Err(&error)),
@@ -651,10 +675,15 @@ impl ViaMapBuilder {
             for line in &lines {
                 parse_portbridge_line(line, &mut self.map);
             }
+            self.dirty |= !lines.is_empty();
             self.udp_offset = new_offset;
         }
 
-        self.map.clone()
+        if self.dirty {
+            self.snapshot = Arc::new(self.map.clone());
+            self.dirty = false;
+        }
+        self.snapshot.clone()
     }
 }
 
@@ -1111,6 +1140,28 @@ mod tests {
         let after = builder.refresh();
         assert_eq!(after[&40000].len(), 1);
         assert_eq!(after[&40000][0].end(), T + 90);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_refresh_that_read_nothing_hands_out_the_same_snapshot() {
+        // #4410: sources used to deep-copy the map every tick.
+        let dir = std::env::temp_dir().join(format!("viamap-snapshot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("portbridge.json"), format!("{}\n", pb_line("connect", "203.0.113.20", T, 40000))).unwrap();
+        let mut builder = ViaMapBuilder::new(dir.clone());
+        let first = builder.refresh();
+        let second = builder.refresh();
+        assert!(Arc::ptr_eq(&first, &second), "no new lines: no new copy");
+        let mut f = std::fs::OpenOptions::new().append(true).open(dir.join("portbridge.json")).unwrap();
+        use std::io::Write as _;
+        writeln!(f, "{}", pb_line("connect", "203.0.113.21", T + 5, 40001)).unwrap();
+        drop(f);
+        let third = builder.refresh();
+        assert!(!Arc::ptr_eq(&first, &third));
+        assert!(third.contains_key(&40001));
+        assert!(!first.contains_key(&40001), "a published snapshot never changes");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

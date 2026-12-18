@@ -229,6 +229,10 @@ pub type CallerRoute = (&'static str, &'static str);
 /// records the attempt, and decides access itself (the link's code).
 pub const SHARE_OPEN_ROUTE: &str = "/api/v1/workbench/runs/{id}/shares/{share_id}/open";
 
+/// The same open by the link's token (apiary-dashboard#578): the backend
+/// checks the token, so the BFF no longer holds the signing key.
+pub const SHARE_LINK_OPEN_ROUTE: &str = "/api/v1/workbench/shares/open";
+
 impl Caller {
     pub const ALL: &'static [Caller] = &[Caller::Diagnostics, Caller::Dashboard];
 
@@ -258,6 +262,7 @@ impl Caller {
                 ("GET", "/api/v1/live"),
                 ("GET", EXPORT_ROUTE),
                 ("POST", SHARE_OPEN_ROUTE),
+                ("POST", SHARE_LINK_OPEN_ROUTE),
             ],
         }
     }
@@ -350,10 +355,12 @@ pub struct DevCredential {
     pub key: Rotating<[u8; 32]>,
 }
 
-/// `/api/v1/workbench/runs/{id}/shares/{share_id}/open`, and nothing else.
+/// `/api/v1/workbench/runs/{id}/shares/{share_id}/open` and
+/// `/api/v1/workbench/shares/open`, and nothing else.
 pub(crate) fn is_share_open(path: &str) -> bool {
     let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
     matches!(parts.as_slice(), ["", "api", "v1", "workbench", "runs", run, "shares", share, "open"] if !run.is_empty() && !share.is_empty())
+        || parts.as_slice() == ["", "api", "v1", "workbench", "shares", "open"]
 }
 
 impl Trust {
@@ -804,12 +811,33 @@ const ADMIN_READ_ROUTES: &[&str] = &[
     // Credentials and bait: HoneyFS implants with their bait passwords, and
     // the credential pairs reused across addresses.
     "/api/v1/credentials",
+    "/api/v1/credentials/page",
     "/api/v1/cred-reuse",
     // Raw EML, run artifacts (captures, reports) and configuration history.
     "/api/v1/mail/{session_id}",
     "/api/v1/artifacts/{kind}/{key}",
     "/api/v1/artifacts/{kind}/{key}/{filename}",
+    // A sandbox run's guest output, written files and downloads (#4182).
+    "/api/v1/workbench/runs/{id}/records/{analyzer_id}",
+    // A run's whole data as one zip, with the sample (APIARY#4560).
+    "/api/v1/run-reports/{kind}/{id}/zip",
+    // The sandbox run viewer: its shell and its Results menu (apiary-dashboard#612).
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/results",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}/detail",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}/events/{kind}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}/behaviours/{behaviour}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/network/{tab}/{row}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/network/{tab}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/files",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/debug",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/pages",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/behaviours",
     "/api/v1/config/history",
+    // The canarytoken benchmark's self-test fires (APIARY#4522).
+    "/api/v1/canarytokens/self-tests",
 ];
 
 /// Stores behind `/api/v1/store/{name}` (and `/{name}/{id}`) only an
@@ -852,7 +880,7 @@ pub fn secret_pivot_read(method: &Method, matched: Option<&str>, path: &str, que
     let secret = |kind: &str| SECRET_INDICATOR_KINDS.contains(&kind.trim().to_ascii_lowercase().as_str());
     let segment = |prefix: &str| percent_decode(path.strip_prefix(prefix).unwrap_or("").split('/').next().unwrap_or(""));
     match matched {
-        Some("/api/v1/ioc/{kind}/{value}") => secret(&segment("/api/v1/ioc/")),
+        Some("/api/v1/ioc/{kind}/{value}") | Some("/api/v1/ioc/{kind}/{value}/members") => secret(&segment("/api/v1/ioc/")),
         Some("/api/v1/entities/{id}/related") | Some("/api/v1/entities/{id}/timeline") => {
             let id = segment("/api/v1/entities/");
             let id = id.trim();
@@ -1435,6 +1463,9 @@ mod tests {
         assert!(secret_pivot_read(&get, ioc, "/api/v1/ioc/password/toor", ""));
         assert!(secret_pivot_read(&get, ioc, "/api/v1/ioc/%70assword/toor", ""), "percent-encoded kind");
         assert!(!secret_pivot_read(&get, ioc, "/api/v1/ioc/username/root", ""));
+        let members = Some("/api/v1/ioc/{kind}/{value}/members");
+        assert!(secret_pivot_read(&get, members, "/api/v1/ioc/password/toor/members", ""));
+        assert!(!secret_pivot_read(&get, members, "/api/v1/ioc/technique/T1110/members", ""));
         let related = Some("/api/v1/entities/{id}/related");
         assert!(secret_pivot_read(&get, related, "/api/v1/entities/ioc%3Acredential%3Aroot%3Atoor/related", ""));
         assert!(secret_pivot_read(&get, Some("/api/v1/entities/{id}/timeline"), "/api/v1/entities/cluster:password:toor/timeline", ""));
@@ -2568,7 +2599,7 @@ mod tests {
             assert!(!caller.routes().is_empty(), "{caller:?} has no routes; drop the variant instead");
             for (method, route) in caller.routes() {
                 assert!(route.starts_with("/api/v1/"), "{caller:?}: {route}");
-                assert!(*method == "GET" || (*method == "POST" && *route == SHARE_OPEN_ROUTE), "{caller:?}: {method} {route} is a mutation");
+                assert!(*method == "GET" || (*method == "POST" && (*route == SHARE_OPEN_ROUTE || *route == SHARE_LINK_OPEN_ROUTE)), "{caller:?}: {method} {route} is a mutation");
                 assert!(!admin_only_read(&get, Some(route), route), "{caller:?} lists the admin-only read {route}");
                 assert!(!route.contains("/store/") && !route.contains("/ioc/") && !route.contains("/entities/"),
                     "{caller:?}: {route} can reach admin-only or secret data by parameter");
@@ -2576,6 +2607,9 @@ mod tests {
             assert!(caller.env().is_none_or(|env| env.ends_with("_TOKEN")), "{caller:?}");
         }
         assert!(is_share_open("/api/v1/workbench/runs/r/shares/s/open"));
+        assert!(is_share_open("/api/v1/workbench/shares/open"));
+        assert!(!is_share_open("/api/v1/workbench/shares/open/x"));
+        assert!(!is_share_open("/api/v1/workbench/shares"));
     }
 
     #[test]
@@ -2603,8 +2637,13 @@ mod tests {
         for route in ADMIN_READ_ROUTES {
             assert!(!caller_may(dash, &Method::GET, Some(route), route, ""), "{route}");
         }
+        // The open by token, the same way.
+        let link = SHARE_LINK_OPEN_ROUTE;
+        assert!(caller_may(dash, &Method::POST, Some(link), link, ""));
+        assert!(!caller_may(dash, &Method::GET, Some(link), link, ""));
         // And the diagnostics identity cannot open a share link.
         assert!(!caller_may(Caller::Diagnostics, &Method::POST, Some(SHARE_OPEN_ROUTE), open, ""));
+        assert!(!caller_may(Caller::Diagnostics, &Method::POST, Some(link), link, ""));
     }
 
     #[test]

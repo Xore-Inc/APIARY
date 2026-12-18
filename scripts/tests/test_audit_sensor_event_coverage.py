@@ -16,6 +16,7 @@ is isolated from the aggregation math already covered above.
 Usage: python3 -m unittest scripts.tests.test_audit_sensor_event_coverage
    or: python3 scripts/tests/test_audit_sensor_event_coverage.py
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -37,7 +38,9 @@ def _bucket(sensor, events, labelled, pipeline_labelled=None, kinds=()):
         "key": sensor,
         "doc_count": events,
         "labelled": {"doc_count": labelled},
-        "pipeline_labelled": {"doc_count": labelled if pipeline_labelled is None else pipeline_labelled},
+        "pipeline_labelled": {
+            "doc_count": labelled if pipeline_labelled is None else pipeline_labelled
+        },
         "kinds": {"buckets": [{"key": k} for k in kinds]},
     }
 
@@ -48,11 +51,13 @@ def _agg_response(buckets):
 
 class CoverageTest(unittest.TestCase):
     def test_computes_percent_and_sorts_worst_first(self):
-        response = _agg_response([
-            _bucket("cowrie", 100, 100, kinds=["telnet"]),
-            _bucket("dionaea", 200, 0),
-            _bucket("conpot", 50, 25),
-        ])
+        response = _agg_response(
+            [
+                _bucket("cowrie", 100, 100, kinds=["telnet"]),
+                _bucket("dionaea", 200, 0),
+                _bucket("conpot", 50, 25),
+            ]
+        )
         with mock.patch.object(mod, "search", return_value=response):
             rows = mod.coverage("24h")
         self.assertEqual([r["sensor"] for r in rows], ["dionaea", "conpot", "cowrie"])
@@ -76,9 +81,11 @@ class CoverageTest(unittest.TestCase):
 
 class MainTest(unittest.TestCase):
     def _run_main(self, argv, rows):
-        with mock.patch.object(mod, "coverage", return_value=rows), \
-             mock.patch.object(sys, "argv", ["audit-sensor-event-coverage.py", *argv]), \
-             redirect_stdout(io.StringIO()) as out:
+        with (
+            mock.patch.object(mod, "coverage", return_value=rows),
+            mock.patch.object(sys, "argv", ["audit-sensor-event-coverage.py", *argv]),
+            redirect_stdout(io.StringIO()) as out,
+        ):
             code = mod.main()
         return code, out.getvalue()
 
@@ -88,22 +95,46 @@ class MainTest(unittest.TestCase):
         self.assertIn("no sensor events", out)
 
     def test_uncovered_sensor_is_listed(self):
-        rows = [{"sensor": "dionaea", "events": 5, "labelled": 0, "percent": 0,
-                 "pipeline": 0, "kinds": []}]
+        rows = [
+            {
+                "sensor": "dionaea",
+                "events": 5,
+                "labelled": 0,
+                "percent": 0,
+                "pipeline": 0,
+                "kinds": [],
+            }
+        ]
         code, out = self._run_main([], rows)
         self.assertEqual(code, 0)
         self.assertIn("label nothing at all", out)
         self.assertIn("dionaea", out)
 
     def test_fail_under_trips_on_low_coverage(self):
-        rows = [{"sensor": "dionaea", "events": 5, "labelled": 1, "percent": 20,
-                 "pipeline": 1, "kinds": ["x"]}]
+        rows = [
+            {
+                "sensor": "dionaea",
+                "events": 5,
+                "labelled": 1,
+                "percent": 20,
+                "pipeline": 1,
+                "kinds": ["x"],
+            }
+        ]
         code, _ = self._run_main(["--fail-under", "50"], rows)
         self.assertEqual(code, 1)
 
     def test_fail_under_passes_above_threshold(self):
-        rows = [{"sensor": "cowrie", "events": 5, "labelled": 5, "percent": 100,
-                 "pipeline": 5, "kinds": ["x"]}]
+        rows = [
+            {
+                "sensor": "cowrie",
+                "events": 5,
+                "labelled": 5,
+                "percent": 100,
+                "pipeline": 5,
+                "kinds": ["x"],
+            }
+        ]
         code, _ = self._run_main(["--fail-under", "50"], rows)
         self.assertEqual(code, 0)
 

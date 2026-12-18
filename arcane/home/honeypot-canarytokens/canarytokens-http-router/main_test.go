@@ -152,3 +152,21 @@ func newTestRouter(t *testing.T, backendURL string) *router {
 		httpClient: &http.Client{},
 	}
 }
+
+func TestSnapshotHitPrefersCloudflareClientAddress(t *testing.T) {
+	r := httptest.NewRequest("GET", "/x", nil)
+	r.RemoteAddr = "172.16.36.9:4242"
+	r.Header.Set("X-Forwarded-For", "198.51.100.7, 104.23.0.1")
+	r.Header.Set("CF-Connecting-IP", " 203.0.113.9 ")
+	if got := snapshotHit(r).srcIP; got != "203.0.113.9" {
+		t.Fatalf("srcIP = %q, want the CF-Connecting-IP client", got)
+	}
+	r.Header.Del("CF-Connecting-IP")
+	if got := snapshotHit(r).srcIP; got != "198.51.100.7" {
+		t.Fatalf("srcIP = %q, want the leftmost X-Forwarded-For hop", got)
+	}
+	r.Header.Del("X-Forwarded-For")
+	if got := snapshotHit(r).srcIP; got != "172.16.36.9" {
+		t.Fatalf("srcIP = %q, want the peer address", got)
+	}
+}

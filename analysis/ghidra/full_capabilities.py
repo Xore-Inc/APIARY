@@ -37,6 +37,7 @@ Presets:
               comment lines and keys no pipeline source reads are left
               alone)
 """
+
 import argparse
 import os
 import re
@@ -75,8 +76,8 @@ DEFAULT_ENV_FILE = "/etc/default/honeypot-ghidra"
 # python-only constructs are never eval()'d against an operator's own
 # environment.
 ASSIGN_RE = re.compile(
-    r'^(?P<var>[A-Za-z_][A-Za-z0-9_.]*)\s*=\s*'
-    r'(?:[A-Za-z_][A-Za-z0-9_.]*\(\s*)*'
+    r"^(?P<var>[A-Za-z_][A-Za-z0-9_.]*)\s*=\s*"
+    r"(?:[A-Za-z_][A-Za-z0-9_.]*\(\s*)*"
     r'os\.(?:environ\.get|getenv)\(\s*["\'](?P<name>[A-Z][A-Z0-9_]*)["\']'
     r'(?:\s*,\s*(?P<default>"[^"]*"|\'[^\']*\'))?',
     re.MULTILINE,
@@ -135,8 +136,7 @@ def extract(path: Path):
         default = default_raw[1:-1] if default_raw else ""
         spans.append((match.start(), match.end()))
         line_no = text.count("\n", 0, match.start())
-        yield name, default, _comment_block(lines, line_no), \
-            _source_label(path)
+        yield name, default, _comment_block(lines, line_no), _source_label(path)
 
     for match in BARE_RE.finditer(text):
         start = match.start()
@@ -148,8 +148,7 @@ def extract(path: Path):
         name = match.group("name")
         default_raw = match.group("default")
         default = default_raw[1:-1] if default_raw else ""
-        yield name, default, _comment_block(lines, hit_line), \
-            _source_label(path)
+        yield name, default, _comment_block(lines, hit_line), _source_label(path)
 
 
 def load_env_file(path: Path):
@@ -290,7 +289,9 @@ def apply(env_file: Path, overrides: dict):
     for key, value in overrides.items():
         print(f"  {key}={value or '(empty)'}")
     if dropped_dupes:
-        print("  (removed stale duplicate lines; EnvironmentFile last-one-wins let them outrank the rewrite)")
+        print(
+            "  (removed stale duplicate lines; EnvironmentFile last-one-wins let them outrank the rewrite)"
+        )
     print(f"\nWrote {env_file}. Restart the worker for this to take effect:")
     print("  sudo systemctl restart honeypot-ghidra-worker.service")
 
@@ -315,7 +316,9 @@ def reset(env_file: Path, inv: dict):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--env-file", default=DEFAULT_ENV_FILE)
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("--preset", choices=["all-on", "minimal", "defaults"])

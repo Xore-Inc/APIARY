@@ -9,7 +9,9 @@
 #
 #   sudo antivm-compare.sh OUT_DIR
 set -euo pipefail
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 out=${1:?usage: antivm-compare.sh OUT_DIR}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 base=${SANDBOX_LINUX_DESKTOP_BASE:-/var/lib/honeypot-sandbox/base/ubuntu-desktop.qcow2}
@@ -17,7 +19,7 @@ persona=${base%.qcow2}.persona.json
 render="$here/../render-linux-domain.py"
 work=$(mktemp -d /var/lib/honeypot-sandbox/overlays/antivm.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
-setfacl -m u:qemu:x "$work"  # QEMU reaches the overlays, nothing else here
+setfacl -m u:qemu:x "$work" # QEMU reaches the overlays, nothing else here
 install -d -m 0700 "$out"
 export LIBGUESTFS_BACKEND=${LIBGUESTFS_BACKEND:-direct}
 # #4182: "persona" is the identity the runner gives a run (render-linux-domain.py
@@ -39,14 +41,17 @@ ExecStart=/bin/bash -c "sleep 20; /bin/bash /usr/local/sbin/antivm-check.sh > /v
 [Install]
 WantedBy=graphical.target
 ' --run-command 'ln -sf /etc/systemd/system/antivm.service /etc/systemd/system/graphical.target.wants/antivm.service'
-  chown root:qemu "$disk"; setfacl -m u:qemu:rw "$disk" 2>/dev/null || true
+  chown root:qemu "$disk"
+  setfacl -m u:qemu:rw "$disk" 2>/dev/null || true
   name="lsbx-antivm-$identity-$$"
   args=(--persona "$persona" --name "$name" --disk "$disk" --network none --memory-mib 8192)
   case $identity in
     plain) args+=(--plain) ;;
     persona) args+=(--type0-file "$type0") ;;
     persona-ramfb) args+=(--type0-file "$type0" --video ramfb) ;;
-    *) echo "unknown identity $identity" >&2; exit 2 ;;
+    *)
+      echo "unknown identity $identity" >&2; exit 2
+      ;;
   esac
   python3 -I "$render" "${args[@]}" >"$work/$identity.xml"
   cp "$work/$identity.xml" "$out/domain-$identity.xml"

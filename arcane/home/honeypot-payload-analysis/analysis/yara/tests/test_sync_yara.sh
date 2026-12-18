@@ -23,10 +23,13 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 pass() { echo "ok - $*"; }
 compile() {
-  if command -v yarac >/dev/null 2>&1; then yarac -w "$1" /dev/null
+  if command -v yarac >/dev/null 2>&1; then
+    yarac -w "$1" /dev/null
   else yara -w "$1" /dev/null >/dev/null; fi
 }
 
@@ -35,7 +38,7 @@ root="$tmp/root"
 mkdir -p "$root/analysis/yara/rules" "$root/scripts"
 cp "$yara_dir/sync-yara.sh" "$root/analysis/yara/"
 cp "$repo_root/scripts/check-yara-corpus.sh" "$root/scripts/"
-cat > "$root/analysis/yara/rules/honeypot.yar" <<'EOF'
+cat >"$root/analysis/yara/rules/honeypot.yar" <<'EOF'
 rule HP_Local_Marker {
   condition: uint16(0) == 0x5a4d
 }
@@ -44,22 +47,22 @@ EOF
 # ── A repository to sync from ────────────────────────────────────────────────
 up="$tmp/upstream"
 mkdir -p "$up/yara-rules/auto"
-cat > "$up/yara-rules/good.yar" <<'EOF'
+cat >"$up/yara-rules/good.yar" <<'EOF'
 rule Upstream_Good { strings: $a = "totally-benign" condition: $a }
 EOF
-cat > "$up/yara-rules/broken.yar" <<'EOF'
+cat >"$up/yara-rules/broken.yar" <<'EOF'
 rule Upstream_Broken { condition: this is not yara }
 EOF
-cat > "$up/yara-rules/collides.yar" <<'EOF'
+cat >"$up/yara-rules/collides.yar" <<'EOF'
 rule HP_Local_Marker { condition: uint16(0) == 0x4d5a }
 EOF
-cat > "$up/yara-rules/auto/generated.yar" <<'EOF'
+cat >"$up/yara-rules/auto/generated.yar" <<'EOF'
 rule AutoGen_Sample {
   meta: auto_generated = true
   strings: $a = "auto-generated-marker" condition: $a
 }
 EOF
-cat > "$up/yara-rules/README.md" <<'EOF'
+cat >"$up/yara-rules/README.md" <<'EOF'
 not a rule file
 EOF
 git -C "$up" init -q -b main
@@ -67,8 +70,8 @@ git -C "$up" -c user.email=t@example.invalid -c user.name=test add -A
 git -C "$up" -c user.email=t@example.invalid -c user.name=test commit -qm corpus
 upstream_commit="$(git -C "$up" rev-parse HEAD)"
 
-run_sync() { ( cd "$root" && YARA_UPSTREAM_REPO="$up" "$root/analysis/yara/sync-yara.sh" "$@" ); }
-run_check() { ( cd "$root" && "$root/scripts/check-yara-corpus.sh" "$root/analysis/yara/rules" ); }
+run_sync() { (cd "$root" && YARA_UPSTREAM_REPO="$up" "$root/analysis/yara/sync-yara.sh" "$@"); }
+run_check() { (cd "$root" && "$root/scripts/check-yara-corpus.sh" "$root/analysis/yara/rules"); }
 
 # ── check passes when nothing is vendored ────────────────────────────────────
 run_check >/dev/null || fail "check should skip cleanly with no corpus vendored"
@@ -124,7 +127,7 @@ run_check >/dev/null || fail "check failed on a freshly synced tree"
 pass "check passes on a freshly synced tree"
 
 # ── tampering is caught ──────────────────────────────────────────────────────
-echo "// local edit" >> "$rules/upstream/good.yar"
+echo "// local edit" >>"$rules/upstream/good.yar"
 run_check >/dev/null 2>&1 && fail "an edit to a vendored rule went undetected"
 pass "an edit to a vendored rule fails the check"
 run_sync >/dev/null 2>&1 || fail "re-sync after a local edit failed"
@@ -133,7 +136,7 @@ pass "re-syncing restores the vendored tree"
 
 # index.yar is outside the manifest, so an index that has lost an include passes
 # every hash check above while the rule it named silently stops being scanned.
-grep -v 'upstream/good.yar' "$rules/index.yar" > "$tmp/index.trimmed"
+grep -v 'upstream/good.yar' "$rules/index.yar" >"$tmp/index.trimmed"
 cp "$rules/index.yar" "$tmp/index.orig"
 cp "$tmp/index.trimmed" "$rules/index.yar"
 run_check >/dev/null 2>&1 && fail "a vendored rule that index.yar no longer includes went undetected"
@@ -149,7 +152,7 @@ cp "$up/yara-rules/broken.yar" "$bad/yara-rules/"
 git -C "$bad" init -q -b main
 git -C "$bad" -c user.email=t@example.invalid -c user.name=test add -A
 git -C "$bad" -c user.email=t@example.invalid -c user.name=test commit -qm broken
-( cd "$root" && YARA_UPSTREAM_REPO="$bad" "$root/analysis/yara/sync-yara.sh" >/dev/null 2>&1 ) &&
+(cd "$root" && YARA_UPSTREAM_REPO="$bad" "$root/analysis/yara/sync-yara.sh" >/dev/null 2>&1) &&
   fail "a wholly broken upstream was adopted"
 [ "$(sha256sum "$rules/upstream/good.yar" | cut -d' ' -f1)" = "$before" ] ||
   fail "a failed sync damaged the existing corpus"

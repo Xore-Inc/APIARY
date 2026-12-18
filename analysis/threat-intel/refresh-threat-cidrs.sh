@@ -53,14 +53,24 @@ DRY_RUN=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --dry-run) DRY_RUN=1; shift ;;
-    -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
-    *) echo "unknown argument: $1" >&2; exit 2 ;;
+    --dry-run)
+      DRY_RUN=1; shift
+      ;;
+    -h | --help)
+      sed -n '2,45p' "$0"; exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2; exit 2
+      ;;
   esac
 done
 
-command -v curl >/dev/null 2>&1 || { echo "curl is required" >&2; exit 1; }
-command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 1; }
+command -v curl >/dev/null 2>&1 || {
+  echo "curl is required" >&2; exit 1
+}
+command -v jq >/dev/null 2>&1 || {
+  echo "jq is required" >&2; exit 1
+}
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dest="$root/threat-cidrs.csv"
@@ -85,7 +95,7 @@ fetch() {
 }
 
 entries="$scratch/entries.csv"
-: > "$entries"
+: >"$entries"
 usable=0
 attribution=""
 
@@ -95,13 +105,13 @@ attribution=""
 # coverage until the next successful refresh -- a transient Spamhaus outage
 # must not mean zero reputation-blocklist protection for a day.
 old_entries="$scratch/old-entries.csv"
-: > "$old_entries"
+: >"$old_entries"
 if [ -f "$dest" ]; then
   awk '
     /^# END AUTO-FETCHED/ { exit }
     in_block && $0 !~ /^#/ { print }
     /^# BEGIN AUTO-FETCHED/ { in_block = 1 }
-  ' "$dest" > "$old_entries"
+  ' "$dest" >"$old_entries"
 fi
 
 # use_previous <label> -- appends the last successful refresh's entries for
@@ -124,15 +134,15 @@ if fetch spamhaus "$SPAMHAUS_URL" "$scratch/drop.txt"; then
   attribution="$(grep '^;' "$scratch/drop.txt" | head -5 || true)"
   # Data lines are "CIDR ; SBL-ref"; only the CIDR is kept -- the SBL
   # reference is Spamhaus's own bookkeeping, not part of this file's shape.
-  before=$(wc -l < "$entries")
+  before=$(wc -l <"$entries")
   # || true: a fetched-but-all-comments/empty response makes the leading
   # grep -v exit 1 (nothing selected), which -- under pipefail -- would
   # otherwise abort the whole script instead of degrading to "0 new entries,
   # fall back" like every other empty/malformed response below.
-  { grep -v '^;' "$scratch/drop.txt" | grep -v '^[[:space:]]*$' \
-    | awk -F';' '{gsub(/[ \t]/,"",$1); if ($1 != "") print $1 ",blocklist:spamhaus"}' \
-    >> "$entries"; } || true
-  after=$(wc -l < "$entries")
+  { grep -v '^;' "$scratch/drop.txt" | grep -v '^[[:space:]]*$' |
+    awk -F';' '{gsub(/[ \t]/,"",$1); if ($1 != "") print $1 ",blocklist:spamhaus"}' \
+      >>"$entries"; } || true
+  after=$(wc -l <"$entries")
   if [ "$after" -gt "$before" ]; then
     usable=$((usable + 1))
   else
@@ -145,15 +155,15 @@ fi
 
 # ── Tor bulk exit list ───────────────────────────────────────────────────────
 if fetch tor "$TOR_URL" "$scratch/tor.txt"; then
-  before=$(wc -l < "$entries")
+  before=$(wc -l <"$entries")
   { grep -v '^#' "$scratch/tor.txt" | grep -v '^[[:space:]]*$' | while read -r ip; do
-      case "$ip" in
-        *:*) bits=128 ;;
-        *) bits=32 ;;
-      esac
-      printf '%s/%s,tor-exit\n' "$ip" "$bits"
-    done >> "$entries"; } || true
-  after=$(wc -l < "$entries")
+    case "$ip" in
+      *:*) bits=128 ;;
+      *) bits=32 ;;
+    esac
+    printf '%s/%s,tor-exit\n' "$ip" "$bits"
+  done >>"$entries"; } || true
+  after=$(wc -l <"$entries")
   if [ "$after" -gt "$before" ]; then
     usable=$((usable + 1))
   else
@@ -166,15 +176,15 @@ fi
 
 # ── AWS published ranges ─────────────────────────────────────────────────────
 if fetch aws "$AWS_URL" "$scratch/aws.json"; then
-  before=$(wc -l < "$entries")
+  before=$(wc -l <"$entries")
   # || true: malformed/unparseable JSON makes jq exit non-zero, which --
   # under pipefail -- would otherwise abort the whole script instead of
   # degrading to "0 new entries, fall back to previous data" below.
-  { jq -r '(.prefixes[]?.ip_prefix), (.ipv6_prefixes[]?.ipv6_prefix)' "$scratch/aws.json" 2>/dev/null \
-    | while read -r cidr; do
-        [ -n "$cidr" ] && printf '%s,cloud:aws\n' "$cidr"
-      done >> "$entries"; } || true
-  after=$(wc -l < "$entries")
+  { jq -r '(.prefixes[]?.ip_prefix), (.ipv6_prefixes[]?.ipv6_prefix)' "$scratch/aws.json" 2>/dev/null |
+    while read -r cidr; do
+      [ -n "$cidr" ] && printf '%s,cloud:aws\n' "$cidr"
+    done >>"$entries"; } || true
+  after=$(wc -l <"$entries")
   if [ "$after" -gt "$before" ]; then
     usable=$((usable + 1))
   else
@@ -187,12 +197,12 @@ fi
 
 # ── GCP published ranges ─────────────────────────────────────────────────────
 if fetch gcp "$GCP_URL" "$scratch/gcp.json"; then
-  before=$(wc -l < "$entries")
-  { jq -r '.prefixes[]? | (.ipv4Prefix // .ipv6Prefix // empty)' "$scratch/gcp.json" 2>/dev/null \
-    | while read -r cidr; do
-        [ -n "$cidr" ] && printf '%s,cloud:gcp\n' "$cidr"
-      done >> "$entries"; } || true
-  after=$(wc -l < "$entries")
+  before=$(wc -l <"$entries")
+  { jq -r '.prefixes[]? | (.ipv4Prefix // .ipv6Prefix // empty)' "$scratch/gcp.json" 2>/dev/null |
+    while read -r cidr; do
+      [ -n "$cidr" ] && printf '%s,cloud:gcp\n' "$cidr"
+    done >>"$entries"; } || true
+  after=$(wc -l <"$entries")
   if [ "$after" -gt "$before" ]; then
     usable=$((usable + 1))
   else
@@ -214,11 +224,11 @@ fi
 # the tracked starter this seeds a first run from.
 manual="$scratch/manual.csv"
 if [ -f "$dest" ]; then
-  awk -v b="$begin_marker" 'index($0,"# BEGIN AUTO-FETCHED"){exit} {print}' "$dest" > "$manual"
+  awk -v b="$begin_marker" 'index($0,"# BEGIN AUTO-FETCHED"){exit} {print}' "$dest" >"$manual"
 elif [ -f "$dest.example" ]; then
-  awk -v b="$begin_marker" 'index($0,"# BEGIN AUTO-FETCHED"){exit} {print}' "$dest.example" > "$manual"
+  awk -v b="$begin_marker" 'index($0,"# BEGIN AUTO-FETCHED"){exit} {print}' "$dest.example" >"$manual"
 else
-  cat > "$manual" <<'HEADER'
+  cat >"$manual" <<'HEADER'
 # Optional local intelligence overlays. Format: CIDR,label
 # Manual entries go above the auto-fetched block below; refresh-threat-cidrs.sh
 # never touches this part of the file. Populate the block below by running
@@ -239,7 +249,7 @@ fi
   fi
   sort -u "$entries"
   echo "$end_marker"
-} > "$new"
+} >"$new"
 
 if [ "$DRY_RUN" = 1 ]; then
   echo "--- dry run: would write $dest ---"

@@ -467,7 +467,7 @@ while :; do
   sleep 1
 done
 
-elapsed=$(( $(date +%s) - started_at ))
+elapsed=$(($(date +%s) - started_at))
 if [ "$health_supported" -eq 0 ]; then
   # Degrade loudly rather than pretend. An image with no HEALTHCHECK is a
   # coverage gap for this check, not a pass -- compose's health is exactly

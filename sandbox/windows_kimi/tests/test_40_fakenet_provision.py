@@ -19,6 +19,7 @@ hours later at boot.
 
 Usage: sandbox/windows_kimi/tests/test_40_fakenet_provision.py
 """
+
 import re
 from pathlib import Path
 
@@ -38,7 +39,7 @@ def find_pip_install_lines(lines):
 
 
 def next_meaningful_line(lines, start):
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         stripped = line.strip()
         if stripped and not stripped.startswith("#"):
             return stripped
@@ -47,10 +48,7 @@ def next_meaningful_line(lines, start):
 
 def test_no_requirements_txt_install():
     lines = SCRIPT.read_text().splitlines()
-    broken = [
-        line for line in lines
-        if "pip install" in line and "requirements.txt" in line
-    ]
+    broken = [line for line in lines if "pip install" in line and "requirements.txt" in line]
     check(
         not broken,
         f"no pip install line references the nonexistent upstream requirements.txt, found: {broken}",
@@ -60,10 +58,14 @@ def test_no_requirements_txt_install():
 def test_fakenet_deps_installed_explicitly():
     lines = SCRIPT.read_text().splitlines()
     dep_lines = [
-        i for i in find_pip_install_lines(lines)
+        i
+        for i in find_pip_install_lines(lines)
         if "pydivert" in lines[i] or re.search(r'pip install --quiet "\$fn"', lines[i])
     ]
-    check(len(dep_lines) == 1, f"exactly one FakeNet dependency install line found (got {len(dep_lines)})")
+    check(
+        len(dep_lines) == 1,
+        f"exactly one FakeNet dependency install line found (got {len(dep_lines)})",
+    )
     if dep_lines:
         install_line = lines[dep_lines[0]]
         names_all_deps = "pydivert" in install_line
@@ -81,10 +83,14 @@ def test_fakenet_deps_installed_explicitly():
 def test_exit_code_checked_after_dep_install():
     lines = SCRIPT.read_text().splitlines()
     dep_lines = [
-        i for i in find_pip_install_lines(lines)
+        i
+        for i in find_pip_install_lines(lines)
         if "pydivert" in lines[i] or re.search(r'pip install --quiet "\$fn"', lines[i])
     ]
-    check(len(dep_lines) == 1, "found the FakeNet dependency install line to check for a LASTEXITCODE guard")
+    check(
+        len(dep_lines) == 1,
+        "found the FakeNet dependency install line to check for a LASTEXITCODE guard",
+    )
     if dep_lines:
         nxt = next_meaningful_line(lines, dep_lines[0])
         check(

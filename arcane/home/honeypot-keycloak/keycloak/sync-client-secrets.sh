@@ -55,11 +55,11 @@ ADMIN_ID="${KEYCLOAK_ADMIN_CLIENT_ID:-apiary-ops-admin}"
 # listed-but-decommissioned client aborts loudly before any writes instead
 # of quietly wedging the whole run again.
 declare -A CLIENT_CONTAINERS=(
-  [kibana]=oidc-kibana                # Kibana's oauth2-proxy gateway
-  [evebox]=oidc-evebox                # EveBox's oauth2-proxy gateway
-  [arkime]=oidc-arkime                # Arkime's oauth2-proxy gateway
-  [tanner]=oidc-tanner                # TANNER's oauth2-proxy gateway
-  [traefik-dashboard]=oidc-traefik    # Traefik dashboard's oauth2-proxy gateway
+  [kibana]=oidc-kibana               # Kibana's oauth2-proxy gateway
+  [evebox]=oidc-evebox               # EveBox's oauth2-proxy gateway
+  [arkime]=oidc-arkime               # Arkime's oauth2-proxy gateway
+  [tanner]=oidc-tanner               # TANNER's oauth2-proxy gateway
+  ["traefik-dashboard"]=oidc-traefik # Traefik dashboard's oauth2-proxy gateway
 )
 CLIENTS=("${!CLIENT_CONTAINERS[@]}")
 
@@ -114,7 +114,7 @@ for client in "${CLIENTS[@]}"; do
   ssh "$VPS_HOST" "install -d -m 750 '${VPS_SECRETS_DIR}/${client}' && \
     umask 077 && cat > '${VPS_SECRETS_DIR}/${client}/client-secret' && \
     chown root:65532 '${VPS_SECRETS_DIR}/${client}/client-secret' && \
-    chmod 440 '${VPS_SECRETS_DIR}/${client}/client-secret'" < "${kc_tmp}/${client}.secret"
+    chmod 440 '${VPS_SECRETS_DIR}/${client}/client-secret'" <"${kc_tmp}/${client}.secret"
   rm -f "${kc_tmp}/${client}.secret"
   synced_containers+=("${CLIENT_CONTAINERS[$client]}")
   echo "synced $client"

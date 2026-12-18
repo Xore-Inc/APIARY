@@ -25,7 +25,9 @@ SANDBOX_FIREWALLD_ZONE=drop
 # sysctl.d file and writes only the keys under the given prefixes.
 pin_bridge_sysctl() {
   local bridge=$1
-  [[ -r $SANDBOX_SYSCTL_DROPIN ]] || { echo "missing $SANDBOX_SYSCTL_DROPIN" >&2; return 1; }
+  [[ -r $SANDBOX_SYSCTL_DROPIN ]] || {
+    echo "missing $SANDBOX_SYSCTL_DROPIN" >&2; return 1
+  }
   [[ -d /proc/sys/net/ipv4/conf/$bridge ]] || return 0
   /usr/lib/systemd/systemd-sysctl \
     --prefix="/net/ipv4/conf/$bridge" --prefix="/net/ipv6/conf/$bridge"
@@ -181,7 +183,7 @@ redefine_idle_network() {
     done
   fi
   if [[ -n $(ls -A "/sys/class/net/$bridge/brif" 2>/dev/null) ]] ||
-     compgen -G "/sys/class/net/$bridge/upper_*" >/dev/null || ((docker_children > 0)); then
+    compgen -G "/sys/class/net/$bridge/upper_*" >/dev/null || ((docker_children > 0)); then
     echo "libvirt network $network has attached devices; the new definition applies at its next restart" >&2
     return 0
   fi

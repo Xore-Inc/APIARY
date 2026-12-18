@@ -33,6 +33,7 @@ or not authenticated).
 
 Requires the `gh` CLI, authenticated for the target repo.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -46,9 +47,15 @@ from datetime import date, timedelta
 # itself recognizes in a PR/commit body:
 # https://docs.github.com/en/issues/tracking-your-work-with-issues/linking-a-pull-request-to-an-issue
 CLOSING_KEYWORDS = (
-    "close", "closes", "closed",
-    "fix", "fixes", "fixed",
-    "resolve", "resolves", "resolved",
+    "close",
+    "closes",
+    "closed",
+    "fix",
+    "fixes",
+    "fixed",
+    "resolve",
+    "resolves",
+    "resolved",
 )
 
 # Matches "Closes #123", "fixes: #45", "Resolved GH-9" -- keyword, optional
@@ -65,7 +72,10 @@ CLOSING_RE = re.compile(
 def run_gh(args: list[str]) -> str:
     try:
         result = subprocess.run(
-            ["gh", *args], capture_output=True, text=True, check=True,
+            ["gh", *args],
+            capture_output=True,
+            text=True,
+            check=True,
         )
     except FileNotFoundError:
         print("error: `gh` CLI not found on PATH", file=sys.stderr)
@@ -77,20 +87,37 @@ def run_gh(args: list[str]) -> str:
 
 
 def merged_prs(repo: str, since: str) -> list[dict]:
-    out = run_gh([
-        "pr", "list", "--repo", repo, "--state", "merged",
-        "--search", f"merged:>={since}",
-        "--json", "number,title,body,baseRefName,mergedAt",
-        "--limit", "200",
-    ])
+    out = run_gh(
+        [
+            "pr",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "merged",
+            "--search",
+            f"merged:>={since}",
+            "--json",
+            "number,title,body,baseRefName,mergedAt",
+            "--limit",
+            "200",
+        ]
+    )
     return json.loads(out)
 
 
 def pr_by_number(repo: str, number: int) -> dict:
-    out = run_gh([
-        "pr", "view", str(number), "--repo", repo,
-        "--json", "number,title,body,baseRefName,mergedAt,state",
-    ])
+    out = run_gh(
+        [
+            "pr",
+            "view",
+            str(number),
+            "--repo",
+            repo,
+            "--json",
+            "number,title,body,baseRefName,mergedAt,state",
+        ]
+    )
     return json.loads(out)
 
 
@@ -107,10 +134,22 @@ def issue_state(repo: str, number: int) -> str | None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--repo", default="Xore/APIARY", help="owner/repo (default: Xore/APIARY)")
-    parser.add_argument("--since", default=None, help="only PRs merged on/after this date (YYYY-MM-DD); default 7 days ago")
-    parser.add_argument("--pr", type=int, action="append", default=None, help="check specific PR number(s) instead of a date window; repeatable")
+    parser.add_argument(
+        "--since",
+        default=None,
+        help="only PRs merged on/after this date (YYYY-MM-DD); default 7 days ago",
+    )
+    parser.add_argument(
+        "--pr",
+        type=int,
+        action="append",
+        default=None,
+        help="check specific PR number(s) instead of a date window; repeatable",
+    )
     args = parser.parse_args()
 
     if args.pr:
@@ -139,7 +178,8 @@ def main() -> int:
                 stacked_note = (
                     f" (base branch: {base} -- if this isn't `main`, this is "
                     f"exactly the stacked-PR Closes-drop #2922 describes)"
-                    if base not in ("main", "master") else ""
+                    if base not in ("main", "master")
+                    else ""
                 )
                 problems.append(
                     f"PR #{pr['number']} ({pr.get('title', '')!r}) claims to "
@@ -147,15 +187,20 @@ def main() -> int:
                 )
 
     if problems:
-        print(f"check-merged-prs-closed-issues: {len(problems)} problem(s) "
-              f"found across {len(prs)} merged PR(s), {checked_issues} claimed "
-              f"issue(s) checked:", file=sys.stderr)
+        print(
+            f"check-merged-prs-closed-issues: {len(problems)} problem(s) "
+            f"found across {len(prs)} merged PR(s), {checked_issues} claimed "
+            f"issue(s) checked:",
+            file=sys.stderr,
+        )
         for problem in problems:
             print(f"  - {problem}", file=sys.stderr)
         return 1
 
-    print(f"check-merged-prs-closed-issues: OK -- {len(prs)} merged PR(s), "
-          f"{checked_issues} claimed issue(s), all closed.")
+    print(
+        f"check-merged-prs-closed-issues: OK -- {len(prs)} merged PR(s), "
+        f"{checked_issues} claimed issue(s), all closed."
+    )
     return 0
 
 

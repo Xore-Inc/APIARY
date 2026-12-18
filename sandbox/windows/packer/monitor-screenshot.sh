@@ -11,9 +11,9 @@ ts="$(date -u +%Y%m%dT%H%M%SZ)"
 
 vnc_port="$(ss -ltnp 2>/dev/null | grep qemu | grep -oP '127\.0\.0\.1:\K59[0-9]{2}' | head -1 || true)"
 if [[ -z "$vnc_port" ]]; then
-  echo "$(date -u +%FT%TZ) no qemu VNC listener found, skipping" >> "$SHOTDIR/screenshot.log"
+  echo "$(date -u +%FT%TZ) no qemu VNC listener found, skipping" >>"$SHOTDIR/screenshot.log"
   exit 0
 fi
 
 vncsnapshot -allowblank "127.0.0.1:$((vnc_port - 5900))" "$SHOTDIR/shot-${ts}.jpg" \
-  >> "$SHOTDIR/screenshot.log" 2>&1 || echo "$(date -u +%FT%TZ) vncsnapshot failed for port $vnc_port" >> "$SHOTDIR/screenshot.log"
+  >>"$SHOTDIR/screenshot.log" 2>&1 || echo "$(date -u +%FT%TZ) vncsnapshot failed for port $vnc_port" >>"$SHOTDIR/screenshot.log"

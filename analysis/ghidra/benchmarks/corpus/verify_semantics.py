@@ -19,6 +19,7 @@ Usage: run inside the corpus-build container (needs every cross-compiler
 build_corpus.py needs, plus qemu-user):
     python3 /work/verify_semantics.py
 """
+
 import json
 import subprocess
 from pathlib import Path
@@ -91,8 +92,14 @@ def run_one(case: str, harness_src: Path, toolchain: dict, opt: str) -> dict:
     cmd = cc + [opt, "-g", "-Wno-format-security", str(harness_src), "-o", str(exe_path)]
     compile_result = subprocess.run(cmd, capture_output=True, text=True)
     if compile_result.returncode != 0:
-        return {"case": case, "toolchain": toolchain["name"], "opt_level": opt,
-                "stage": "compile", "passed": False, "output": compile_result.stderr}
+        return {
+            "case": case,
+            "toolchain": toolchain["name"],
+            "opt_level": opt,
+            "stage": "compile",
+            "passed": False,
+            "output": compile_result.stderr,
+        }
 
     runner = RUNNERS[toolchain["arch"]]
     if runner is None:
@@ -103,20 +110,32 @@ def run_one(case: str, harness_src: Path, toolchain: dict, opt: str) -> dict:
     try:
         run_result = subprocess.run(run_cmd, capture_output=True, text=True, timeout=30)
     except subprocess.TimeoutExpired:
-        return {"case": case, "toolchain": toolchain["name"], "opt_level": opt,
-                "stage": "execute", "passed": False, "output": "timed out after 30s"}
+        return {
+            "case": case,
+            "toolchain": toolchain["name"],
+            "opt_level": opt,
+            "stage": "execute",
+            "passed": False,
+            "output": "timed out after 30s",
+        }
 
     output = run_result.stdout + run_result.stderr
     passed = run_result.returncode == 0 and "PASS" in run_result.stdout
-    return {"case": case, "toolchain": toolchain["name"], "opt_level": opt,
-            "stage": "execute", "passed": passed,
-            "exit_code": run_result.returncode, "output": output.strip()}
+    return {
+        "case": case,
+        "toolchain": toolchain["name"],
+        "opt_level": opt,
+        "stage": "execute",
+        "passed": passed,
+        "exit_code": run_result.returncode,
+        "output": output.strip(),
+    }
 
 
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     harnesses = sorted(HARNESS_DIR.glob("*_harness.c"))
-    covered = {h.stem[:-len("_harness")] for h in harnesses}
+    covered = {h.stem[: -len("_harness")] for h in harnesses}
 
     all_sources = {p.stem for p in SRC_DIR.glob("*.c")}
     unaccounted = all_sources - covered - set(EXCLUDED)
@@ -147,8 +166,10 @@ def main():
     with open(OUT_DIR / "semantic_checks.json", "w") as f:
         json.dump(report, f, indent=2)
 
-    print(f"\n{len(results)} executions, {len(failed)} failed, "
-          f"{len(covered)} cases covered, {len(EXCLUDED)} cases excluded (see EXCLUDED)")
+    print(
+        f"\n{len(results)} executions, {len(failed)} failed, "
+        f"{len(covered)} cases covered, {len(EXCLUDED)} cases excluded (see EXCLUDED)"
+    )
     if failed:
         for r in failed:
             print(f"  FAIL {r['case']} {r['toolchain']} {r['opt_level']}: {r['output'][:200]}")

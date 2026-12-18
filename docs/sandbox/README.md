@@ -262,7 +262,7 @@ repository.
 | Sample process | uid 1500, `setpriv --no-new-privs`, under `strace -ff`, `timeout 120s` (TERM, then KILL 10 s later). The guest kernel is the only one the sample can attack. |
 | Host confinement | QEMU runs as `qemu` under SELinux sVirt (host is `Enforcing`); the libguestfs appliance that injects and extracts also uses the libvirt backend, so it is confined the same way. |
 | Time limit | 240 s host deadline, then `virsh destroy`. The worker unit has `TimeoutStartSec=20min`. |
-| Evidence | Host-side `tcpdump` on `virbr-hpsbx` filtered to the job's MAC (`network.pcap`), guest-side capture, strace per process, process/socket/file snapshots, INetSim's `service.log`. Since #4047 also `egress-any.pcap`: `tcpdump -i any` of the sandbox subnet on every host interface (256-byte snaplen, 200,000 packets), summarised per interface in `egress-summary.json` and `report.json` `egress` by `egress-summary.py`, which reads the interface index from each packet (the guest's tap is gone by the time `tcpdump -r` would name it). `off_bridge_packets` is the egress figure: packets on anything but the bridge and the guest's tap; an interface no snapshot names counts as egress. Raw results stay root-only in `results/` (30-day retention); a bounded JSON report goes to `export/`. |
+| Evidence | Host-side `tcpdump` on `virbr-hpsbx` filtered to the job's MAC (`network.pcap`, full frames, bounded to 2,000,000 packets per run, about 3 GB at most, `SANDBOX_PCAP_MAX_PACKETS`; #3985), guest-side capture, strace per process, process/socket/file snapshots, INetSim's `service.log`. Since #4047 also `egress-any.pcap`: `tcpdump -i any` of the sandbox subnet on every host interface (256-byte snaplen, 200,000 packets), summarised per interface in `egress-summary.json` and `report.json` `egress` by `egress-summary.py`, which reads the interface index from each packet (the guest's tap is gone by the time `tcpdump -r` would name it). `off_bridge_packets` is the egress figure: packets on anything but the bridge and the guest's tap; an interface no snapshot names counts as egress. Raw results stay root-only in `results/` (30-day retention); a bounded JSON report goes to `export/`. |
 
 ### Network
 
@@ -357,7 +357,7 @@ and the INetSim compose file and config. It enables, in this order:
 | `honeypot-sandbox-isolation.service` | oneshot, `RemainAfterExit`, loads `linux-isolation.nft` and the CAPE and Windows bridge tables (`bridge-isolation.sh apply cape|windows`); ordered before libvirt, the workers and CAPE |
 | `var-lib-honeypot\x2dsandbox-base.mount` | read-only bind mount of `base/` (`seal-linux-base.sh seal`) |
 | `honeypot-sandbox-web-requests.path` → `.service` | validates `{hash}.request` markers the dashboard drops in `requests/pending/`, resolves the capture, queues it |
-| `honeypot-sandbox-worker.path` → `.service` | drains `inbox/queued/`, one guest at a time, writes the export |
+| `honeypot-sandbox-worker.path` → `.service` | drains `inbox/queued/`, one guest at a time, writes the export. The path unit uses `PathExistsGlob=…/inbox/queued/*.json`, so systemd starts the worker again whenever it ends with a job still queued. A worker that finds its lock held (netgw gate, `grow-desktop-disk.sh`, a maintenance `flock`) waits up to `WORKER_LOCK_WAIT_SECS` (60 s), then leaves the job queued for the next trigger (#4443). A job is `<sha256>.json` for a capture queued without options, or `<sha256>-<run id>.json` for one workbench run, so several runs of one sample queued together each execute; their shared sample stays in `inbox/samples/` until no queued or running job needs it. Each export names its run (`run_id`), and the backend completes a run only from a result that names it (#4582) |
 | `honeypot-sandbox-cleanup.timer` | retention |
 
 `linux-runner.service` is **not** a host unit. It is copied into each guest
@@ -365,6 +365,17 @@ overlay and runs the sample inside the VM. Never install or enable it on the
 host.
 
 The dashboard backend and the ES importer read `export/` as uid 65534.
+The other spool workers follow the same rule (#4459). The CAPE and Ghidra path
+units use `PathExistsGlob=…/requests/pending/*.request`, their workers wait up to
+`CAPE_LOCK_WAIT_SECS` / `GHIDRA_LOCK_WAIT_SECS` (60 s) for a running drain, list the
+spool again after each pass, and pause `*_RETRY_PAUSE_SECS` (60 s) when they could not
+consume the queue (service not ready), so systemd retries about once a minute instead
+of in a hot loop. The Windows and GHOSTS chains keep `PathChanged`: their request
+stays in the spool by design while the worker runs, so a glob would restart the
+hand-off service in a tight loop. `run_pending.sh` waits `*_SANDBOX_LOCK_WAIT_SECS`
+(60 s) and lists the spool again after each pass; the web-requests handlers wait
+`WEB_REQUESTS_LOCK_WAIT_SECS` (45 s) for the resolver lock.
+
 `install-worker.sh`, `worker.sh` and `submit-capture.sh` grant that uid read
 on the directory with a default ACL (the #4024 pattern); `process-web-requests.sh`
 grants it write on `requests/pending/`.
@@ -616,6 +627,37 @@ fixture:
 ```bash
 sudo bash sandbox/verify-windows-sandbox.sh
 ```
+
+### Download all data (zip) (#4560)
+
+`GET /api/v1/run-reports/{kind}/{id}/zip` builds a run's whole data as one zip
+in the backend; the dashboard's "Download all data (zip)" entry only hands it
+on. It is an administrator's read. The archive holds the run's record
+(`report/run.json`), the local-LLM summary and the Sigma rules that passed the
+linter, every file the job exported (PCAPs, TLS key log, screen recording and
+frames, the recorded feed and connection streams, the diagnostics bundle with
+the guest's logs), and the sample. `manifest.json` and `README.txt` list every
+entry with its size and SHA-256 and say what was left out and why. The sample
+and everything carrying bytes the sample or its network produced (PCAPs, HTTP
+bodies, streams, bundles) are AES-256 encrypted with the password `infected`;
+the records, the AI output, the TLS key log and the screen images stay
+readable. The archive is built in a temporary file, one at a time, and capped
+at `RUN_ZIP_MAX_BYTES` (768 MiB) of input.
+
+The archive also carries the run's reports and exports, rendered by the backend
+from the stored record (`run_exports.rs`): `report/report.txt` (text report),
+`report/summary.json` (JSON summary), `report/iocs.json` and `report/iocs.csv`
+(hashes, public IPs, domains, URLs, mutexes, registry keys and file paths, each
+with where the run saw it), `report/stix-2.1.json` (a STIX 2.1 bundle: the
+malware analysis, ATT&CK techniques and one indicator per IOC) and
+`report/misp-event.json` (a MISP event, `tlp:amber`, unpublished). Their ids are
+UUIDv5 of the run's key and the generator version, and their times are the
+run's own, so the same record always gives the same files. Only IOCs the run
+observed in a malicious run are marked `to_ids`; ones the static analysis named
+are labelled `static`. CI validates the golden exports in
+`backend-service/src/run_exports_golden/` with the OASIS STIX 2.1 validator and
+MISP's event schema and type/category table (`scripts/validate-run-exports.py`),
+and a backend test keeps those files equal to what the code renders.
 
 ## Captured-payload queue and dashboard export
 

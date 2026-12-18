@@ -16,6 +16,7 @@ replayed the same deletion locally against a live, populated
 
 The fix adds --exclude 'secrets/' to step_stage_vps_dir's rsync invocation.
 """
+
 import pathlib
 import re
 import subprocess

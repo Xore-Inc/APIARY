@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fail when persona IDs collide, required metadata is missing, or Cowrie leaks its retired identity."""
+
 import json
 from pathlib import Path
 
@@ -15,14 +16,21 @@ for persona_id, persona in personas.items():
         errors.append(f"{persona_id}: missing {', '.join(missing)}")
     for service in persona.get("services", []):
         if service in seen_services:
-            errors.append(f"service {service} assigned to both {seen_services[service]} and {persona_id}")
+            errors.append(
+                f"service {service} assigned to both {seen_services[service]} and {persona_id}"
+            )
         seen_services[service] = persona_id
 
 # Cowrie is deliberately one coherent GPU-node story. These strings belonged
 # to the retired web-server persona and must never reappear in attacker-facing files.
 retired = (
-    "web-03", "Meridian Retail", "meridian-portal", "meridian.internal",
-    "meridian.example", "portal-noreply", "Debian 12",
+    "web-03",
+    "Meridian Retail",
+    "meridian-portal",
+    "meridian.internal",
+    "meridian.example",
+    "portal-noreply",
+    "Debian 12",
 )
 for path in (ROOT / "arcane/home/honeypot-cowrie/cowrie").rglob("*"):  # #1502
     if not path.is_file() or path.name == "README-fs.md":
@@ -45,7 +53,8 @@ surfaces = [
     # #1659 dropped honeypot-dashboard/dashboard/main.go (retired Go
     # dashboard) -- every persona ID already shows up in compose.yml or
     # filebeat.yml, confirmed empirically before removing it here.
-    compose_path, ROOT / "arcane/home/honeypot-elk/analysis/filebeat.yml",
+    compose_path,
+    ROOT / "arcane/home/honeypot-elk/analysis/filebeat.yml",
     ROOT / "arcane/home/honeypot-multipot/multipot/main.go",
     ROOT / "arcane/home/honeypot-http/http-honeypot/main.go",
     ROOT / "arcane/home/honeypot-dnp3/dnp3-honeypot/main.go",
@@ -56,7 +65,9 @@ for persona_id in personas:
         errors.append(f"{persona_id}: not wired into an event/enrichment surface")
 if "SNARE_TARGET" in compose_path.read_text(encoding="utf-8"):
     errors.append(f"{compose_path.name}: live-site SNARE_TARGET override is not allowed")
-if "portal.meridian.example" not in (ROOT / "arcane/home/honeypot-init/snare/Dockerfile").read_text(encoding="utf-8"):  # #1502
+if "portal.meridian.example" not in (ROOT / "arcane/home/honeypot-init/snare/Dockerfile").read_text(
+    encoding="utf-8"
+):  # #1502
     errors.append("snare/Dockerfile: canonical fictional portal is missing")
 
 if errors:

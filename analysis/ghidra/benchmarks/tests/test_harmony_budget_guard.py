@@ -79,10 +79,12 @@ class _FakeChatResponse:
     """The object urllib.request.urlopen returns, with a chosen finish_reason."""
 
     def __init__(self, text: str = "an answer", finish_reason: str = "stop"):
-        self._body = json.dumps({
-            "choices": [{"message": {"content": text}, "finish_reason": finish_reason}],
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
-        }).encode()
+        self._body = json.dumps(
+            {
+                "choices": [{"message": {"content": text}, "finish_reason": finish_reason}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        ).encode()
 
     def read(self):
         return self._body
@@ -116,9 +118,9 @@ class RecordBaselineCannotOverSendTest(unittest.TestCase):
         def fake_urlopen(req, timeout=None):
             self.sent.append(json.loads(req.data))
             return _FakeChatResponse()
+
         with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
-            return record_baseline.ask_model(
-                "http://stub:11434/v1", model, request, "user prompt")
+            return record_baseline.ask_model("http://stub:11434/v1", model, request, "user prompt")
 
     def test_a_harmony_cell_declaring_less_than_the_floor_puts_nothing_on_the_wire(self):
         """The refusal has to happen before the request, not after it. A cell
@@ -171,9 +173,9 @@ class OneCheckNotTwoTest(unittest.TestCase):
         def fake_urlopen(req, timeout=None):
             self.sent.append(json.loads(req.data))
             return _FakeChatResponse()
+
         with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
-            return record_baseline.ask_model(
-                "http://stub:11434/v1", model, request, "user prompt")
+            return record_baseline.ask_model("http://stub:11434/v1", model, request, "user prompt")
 
     def test_the_scorer_calls_evaluate_models_own_check(self):
         """Patched out, the scorer widens 2048 to the floor and sends it. That
@@ -236,13 +238,21 @@ class BothProducersRefuseTheSameCellTest(unittest.TestCase):
         try:
             with self.assertRaises(ValueError) as chat_caught:
                 evaluate_models.chat(
-                    "http://stub:11434", HARMONY_TAG, "system", "user", 16384,
-                    False, num_predict=2048)
+                    "http://stub:11434",
+                    HARMONY_TAG,
+                    "system",
+                    "user",
+                    16384,
+                    False,
+                    num_predict=2048,
+                )
             with self.assertRaises(ValueError) as scorer_caught:
-                with mock.patch("urllib.request.urlopen",
-                                side_effect=AssertionError("nothing may be sent")):
+                with mock.patch(
+                    "urllib.request.urlopen", side_effect=AssertionError("nothing may be sent")
+                ):
                     record_baseline.ask_model(
-                        "http://stub:11434/v1", HARMONY_TAG, BELOW_FLOOR, "user prompt")
+                        "http://stub:11434/v1", HARMONY_TAG, BELOW_FLOOR, "user prompt"
+                    )
         finally:
             evaluate_models.request_json = original
 

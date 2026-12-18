@@ -27,9 +27,7 @@ def needs(*pairs: tuple[str, str]) -> dict[str, object]:
 
 class ClassifyTest(unittest.TestCase):
     def test_bare_named_pair_becomes_one_lane(self):
-        lanes = ci_lane_summary.classify(
-            needs(("go-fmt", "success"), ("go-fmt-cloud", "skipped"))
-        )
+        lanes = ci_lane_summary.classify(needs(("go-fmt", "success"), ("go-fmt-cloud", "skipped")))
         self.assertEqual(len(lanes), 1)
         self.assertTrue(lanes[0]["pair"])
         self.assertEqual(lanes[0]["job"], "go-fmt")
@@ -69,9 +67,7 @@ class ClassifyTest(unittest.TestCase):
 
 class PairCellTest(unittest.TestCase):
     def _cell(self, home: str, cloud: str) -> tuple[str, str, str]:
-        lane = ci_lane_summary.classify(
-            needs(("go-fmt", home), ("go-fmt-cloud", cloud))
-        )[0]
+        lane = ci_lane_summary.classify(needs(("go-fmt", home), ("go-fmt-cloud", cloud)))[0]
         return ci_lane_summary._pair_cell(lane)
 
     def test_homeserver_win_names_the_executor(self):
@@ -130,9 +126,7 @@ class RenderTest(unittest.TestCase):
         self.assertNotIn("Not green", report)
 
     def test_unavailable_lane_is_called_out(self):
-        report = ci_lane_summary.render(
-            needs(("go-fmt", "skipped"), ("go-fmt-cloud", "skipped"))
-        )
+        report = ci_lane_summary.render(needs(("go-fmt", "skipped"), ("go-fmt-cloud", "skipped")))
         self.assertIn("Not green", report)
         self.assertIn("neither executor reported a result", report)
 
@@ -170,15 +164,14 @@ class MainExitCodeTest(unittest.TestCase):
 
     def test_all_green_exits_zero(self):
         self.assertEqual(
-            self._exit(needs(("ci-target", "success"), ("go-fmt", "success"),
-                             ("go-fmt-cloud", "skipped"))),
+            self._exit(
+                needs(("ci-target", "success"), ("go-fmt", "success"), ("go-fmt-cloud", "skipped"))
+            ),
             0,
         )
 
     def test_router_skip_with_passing_twin_exits_zero(self):
-        self.assertEqual(
-            self._exit(needs(("go-fmt", "skipped"), ("go-fmt-cloud", "success"))), 0
-        )
+        self.assertEqual(self._exit(needs(("go-fmt", "skipped"), ("go-fmt-cloud", "success"))), 0)
 
     def test_neither_twin_reported_exits_nonzero(self):
         self.assertNotEqual(

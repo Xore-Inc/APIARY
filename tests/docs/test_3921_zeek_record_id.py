@@ -13,15 +13,14 @@ so an edit cannot quietly drop them. The behaviour itself was proven against
 a live Filebeat 9.5.7 on a test index prefix (three live lines, one rotated
 copy, one new line, one malformed line): one document per record.
 """
+
 import pathlib
 import re
 
 import pytest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-FILEBEAT_YML = (
-    REPO_ROOT / "arcane" / "home" / "honeypot-elk" / "analysis" / "filebeat.yml"
-)
+FILEBEAT_YML = REPO_ROOT / "arcane" / "home" / "honeypot-elk" / "analysis" / "filebeat.yml"
 
 
 @pytest.fixture(scope="module")

@@ -40,7 +40,9 @@ if [ "${1:-}" = "--emit-expected-sensors" ]; then
 fi
 
 profile="${1:?Usage: $0 deploy-profiles/<name>.txt}"
-[ -f "$profile" ] || { echo "No such profile file: $profile" >&2; exit 1; }
+[ -f "$profile" ] || {
+  echo "No such profile file: $profile" >&2; exit 1
+}
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -55,10 +57,10 @@ declare -A STACK_TO_SENSORS=(
   [dionaea]="dionaea"
   [dnp3]="dnp3"
   [dicompot]="dicompot"
-  [dns-honeypot]="dns-honeypot"
-  [citrix-honeypot]="citrix-honeypot"
-  [cisco-asa-honeypot]="cisco-asa-honeypot"
-  [rdp-honeypot]="rdp-honeypot"
+  ["dns-honeypot"]="dns-honeypot"
+  ["citrix-honeypot"]="citrix-honeypot"
+  ["cisco-asa-honeypot"]="cisco-asa-honeypot"
+  ["rdp-honeypot"]="rdp-honeypot"
   [beelzebub]="beelzebub"
   [hellpot]="hellpot"
   [elasticpot]="elasticpot"
@@ -74,9 +76,15 @@ declare -A STACK_TO_SENSORS=(
 
 errors=0
 warnings=0
-fail()  { echo "FAIL: $*" >&2; errors=$((errors + 1)); }
-warn()  { echo "WARN: $*" >&2; warnings=$((warnings + 1)); }
-pass()  { echo "ok   - $*"; }
+fail() {
+  echo "FAIL: $*" >&2
+  errors=$((errors + 1))
+}
+warn() {
+  echo "WARN: $*" >&2
+  warnings=$((warnings + 1))
+}
+pass() { echo "ok   - $*"; }
 
 declare -A enabled
 while IFS= read -r line; do
@@ -87,7 +95,7 @@ while IFS= read -r line; do
     fail "profile enables '$line' but no arcane/home/honeypot-$line/ stack exists -- typo or retired stack? The authoritative roster is arcane/manifests/home-production.json (#1502)."
   fi
   enabled["$line"]=1
-done < "$profile"
+done <"$profile"
 
 has_sensor=false
 for stack in "${!STACK_TO_SENSORS[@]}"; do
@@ -97,7 +105,7 @@ done
 # ── structural dependencies ──────────────────────────────────────────────
 if $has_sensor; then
   [ -v "enabled[init]" ] || fail "at least one sensor stack is enabled but 'init' is not -- honeypot-init's log-init/persona-apply/elasticsearch-setup jobs are what every sensor's entrypoint waits on."
-  [ -v "enabled[elk]" ]  || fail "at least one sensor stack is enabled but 'elk' is not -- nothing ships events to Elasticsearch without Filebeat/honeypot-elk running."
+  [ -v "enabled[elk]" ] || fail "at least one sensor stack is enabled but 'elk' is not -- nothing ships events to Elasticsearch without Filebeat/honeypot-elk running."
 fi
 if [ -v "enabled[dashboard]" ]; then
   [ -v "enabled[elk]" ] || fail "'dashboard' is enabled but 'elk' is not -- the dashboard reads several sensors' events from Elasticsearch, not their log files (#403), and always needs it reachable."

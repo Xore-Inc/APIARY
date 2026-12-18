@@ -52,7 +52,8 @@ rex86_wait_for_gpu_drivers
 echo "=== BASE-MODEL QUEUE: GPU clear, starting $(date -u +%FT%TZ) ==="
 
 run() {
-  name="$1"; hf_repo="$2"; shift 2
+  name="$1"
+  hf_repo="$2"; shift 2
   specs=("$@")
   all_done=1
   for spec in "${specs[@]}"; do
@@ -87,23 +88,23 @@ run() {
 # retry (which only helps *load* failures) can fix -- the f16 GGUFs
 # themselves are still on disk if a slower host or a longer eval timeout
 # ever makes revisiting them worthwhile.
-run qwen-32b-instruct       "Qwen/Qwen2.5-Coder-32B-Instruct"         Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
-run deepseek-coder-33b      "deepseek-ai/deepseek-coder-33b-instruct" Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
-run codellama-34b-instruct  "codellama/CodeLlama-34b-Instruct-hf"     Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
-run wizardcoder-33b         "WizardLMTeam/WizardCoder-33B-V1.1"       Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
-run phind-codellama-34b     "Phind/Phind-CodeLlama-34B-v2"            Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
+run qwen-32b-instruct "Qwen/Qwen2.5-Coder-32B-Instruct" Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
+run deepseek-coder-33b "deepseek-ai/deepseek-coder-33b-instruct" Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
+run codellama-34b-instruct "codellama/CodeLlama-34b-Instruct-hf" Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
+run wizardcoder-33b "WizardLMTeam/WizardCoder-33B-V1.1" Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
+run phind-codellama-34b "Phind/Phind-CodeLlama-34B-v2" Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
 
 # Mixtral-8x7B (46.7B total, MoE): f16 (~93GB) still exceeds the envelope,
 # everything Q6_K and below (~13-39GB) fits with varying offload.
-run mixtral-8x7b            "mistralai/Mixtral-8x7B-Instruct-v0.1" Q6_K:30 Q5_K_M:35 Q4_K_M:45 Q3_K_M:60 Q2_K:99
+run mixtral-8x7b "mistralai/Mixtral-8x7B-Instruct-v0.1" Q6_K:30 Q5_K_M:35 Q4_K_M:45 Q3_K_M:60 Q2_K:99
 
 # Qwen2.5-72B-Instruct: f16 (~145GB) and Q8_0 (~77GB, too close to the
 # envelope's edge to risk) excluded; Q6_K down to Q2_K (~30-60GB) fit.
-run qwen-72b-instruct       "Qwen/Qwen2.5-72B-Instruct" Q6_K:24 Q5_K_M:25 Q4_K_M:30 Q3_K_M:40 Q2_K:55
+run qwen-72b-instruct "Qwen/Qwen2.5-72B-Instruct" Q6_K:24 Q5_K_M:25 Q4_K_M:30 Q3_K_M:40 Q2_K:55
 
 # Llama-3.3-70B-Instruct: gate confirmed accepted for the operator's HF
 # token (see header comment). Same quant tier as Qwen2.5-72B, same reasoning.
-run llama-3.3-70b-instruct  "meta-llama/Llama-3.3-70B-Instruct" Q6_K:20 Q5_K_M:25 Q4_K_M:30 Q3_K_M:40 Q2_K:55
+run llama-3.3-70b-instruct "meta-llama/Llama-3.3-70B-Instruct" Q6_K:20 Q5_K_M:25 Q4_K_M:30 Q3_K_M:40 Q2_K:55
 
 # LLM4Decompile v2 (#847, HF research pass 2026-08-09): purpose-trained
 # specifically to refine Ghidra's own pseudocode output into readable
@@ -112,8 +113,8 @@ run llama-3.3-70b-instruct  "meta-llama/Llama-3.3-70B-Instruct" Q6_K:20 Q5_K_M:2
 # pipeline stage. Both ungated, public repos, no HF token needed. 6.7B/9B
 # fit the same envelope as the 7-9B tier already run (codegemma-7B etc.),
 # ngl:99 (full offload) accordingly.
-run llm4decompile-6-7b-v2   "LLM4Binary/llm4decompile-6.7b-v2" Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
-run llm4decompile-9b-v2     "LLM4Binary/llm4decompile-9b-v2"   Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
+run llm4decompile-6-7b-v2 "LLM4Binary/llm4decompile-6.7b-v2" Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
+run llm4decompile-9b-v2 "LLM4Binary/llm4decompile-9b-v2" Q6_K:99 Q5_K_M:99 Q4_K_M:99 Q3_K_M:99
 
 # DeepSeek-Coder-V2-Instruct FULL (235.74B, MoE) -- re-added per the
 # corrected feasibility check above, but NOT run from this queue: its

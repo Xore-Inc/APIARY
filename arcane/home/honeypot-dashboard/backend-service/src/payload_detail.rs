@@ -34,18 +34,19 @@ pub struct PayloadDetail {
     pub hex_preview: Vec<String>,
     /// The newest Workbench deterministic run for this payload, if any.
     pub workbench_static: Option<Value>,
+    pub sandbox: Option<Value>,
     /// False when neither an inventory row nor mirrored bytes exist: the
     /// captured file is not in the store, and only analysis records remain
     /// (#4078). The record is still served; the page says the file is absent.
     pub sample_in_store: bool,
     /// Which analyses hold a record for this hash, in a fixed order:
-    /// static, yara, workbench, ghidra, revdeck, cape, github.
+    /// static, yara, workbench, sandbox, ghidra, revdeck, cape, github.
     pub analyses: Vec<&'static str>,
 }
 
 /// Which analyses have a record for the hash. The order is the page's tab
 /// order, so a view with no captured file lists them the way the tabs read.
-fn present_analyses(flags: [(&'static str, bool); 7]) -> Vec<&'static str> {
+fn present_analyses<const N: usize>(flags: [(&'static str, bool); N]) -> Vec<&'static str> {
     flags.into_iter().filter_map(|(name, present)| present.then_some(name)).collect()
 }
 
@@ -101,7 +102,7 @@ fn workbench_static_from(runs: &Value) -> Option<Value> {
 }
 
 /// Best-effort: an Elasticsearch error costs this card, not the page.
-async fn workbench_static(state: &AppState, hash: &str) -> Option<Value> {
+pub(crate) async fn workbench_static(state: &AppState, hash: &str) -> Option<Value> {
     let runs = state
         .es
         .search_index(
@@ -113,7 +114,7 @@ async fn workbench_static(state: &AppState, hash: &str) -> Option<Value> {
     workbench_static_from(&runs)
 }
 
-fn hexdump(bytes: &[u8]) -> Vec<String> {
+pub(crate) fn hexdump(bytes: &[u8]) -> Vec<String> {
     bytes
         .chunks(16)
         .enumerate()
@@ -144,6 +145,8 @@ fn hexdump(bytes: &[u8]) -> Vec<String> {
 )]
 pub async fn detail(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    verified: Option<axum::Extension<crate::trust::VerifiedActor>>,
     Path(hash): Path<String>,
 ) -> Result<Json<PayloadDetail>, (StatusCode, String)> {
     let hash = crate::payload_paths::canonical_key(&hash);
@@ -222,11 +225,24 @@ pub async fn detail(
 
     let inventory = first_hit(&inventory);
     let analysis = first_hit(&analysis);
-    let workbench_static = workbench_static(&state, &hash).await;
+    let actor = crate::workbench_api::require_actor(&headers).ok();
+    let scope = actor
+        .as_deref()
+        .map(|name| crate::workbench_api::run_list_scope(verified.as_ref().map(|v| &v.0), name));
+    let (workbench_static, result) = tokio::join!(
+        workbench_static(&state, &hash),
+        crate::payload_sandbox::overview(&state, &hash, scope)
+    );
+    let unavailable = result.is_err();
+    let sandbox = result.unwrap_or_else(|error| {
+        tracing::warn!(%error, "payload sandbox lookup failed");
+        Some(json!({"display":"unavailable","tab":"sandbox"}))
+    });
     let analyses = present_analyses([
         ("static", analysis.is_some()),
         ("yara", !yara_rows.is_empty()),
         ("workbench", workbench_static.is_some()),
+        ("sandbox", !unavailable && sandbox.is_some()),
         ("ghidra", ghidra.is_some()),
         ("revdeck", revdeck.is_some()),
         ("cape", cape.is_some()),
@@ -234,10 +250,24 @@ pub async fn detail(
     ]);
     let sample_in_store = inventory.is_some() || bytes_source.is_some();
     if !sample_in_store && analyses.is_empty() {
+        if unavailable {
+            return Err((StatusCode::BAD_GATEWAY, "sandbox lookup unavailable".into()));
+        }
         return Err((StatusCode::NOT_FOUND, "no such payload".into()));
     }
 
-    Ok(Json(PayloadDetail { hash, inventory, analysis, yara: yara_rows, size_bytes, hex_preview, workbench_static, sample_in_store, analyses }))
+    Ok(Json(PayloadDetail {
+        hash,
+        inventory,
+        analysis,
+        yara: yara_rows,
+        size_bytes,
+        hex_preview,
+        workbench_static,
+        sandbox,
+        sample_in_store,
+        analyses,
+    }))
 }
 
 #[cfg(test)]

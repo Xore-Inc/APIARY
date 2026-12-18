@@ -37,6 +37,7 @@ Usage:
   python3 scripts/check-base-image-gate.py --mode full [--report FILE]
 Exit status: 0 when the gate passes, 1 when it fails.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -75,6 +76,7 @@ def _load_lister():
 # ---------------------------------------------------------------------------
 # Reference handling
 # ---------------------------------------------------------------------------
+
 
 def split_reference(ref: str) -> tuple[str, str | None]:
     """(repository, tag) for a reference; the digest is dropped.
@@ -119,6 +121,7 @@ def pair_references(added: list[str], base_refs: list[str]) -> list[tuple[str, s
 # Scan results
 # ---------------------------------------------------------------------------
 
+
 @dataclasses.dataclass(frozen=True)
 class ScanResult:
     ref: str
@@ -148,12 +151,14 @@ def scan_from_trivy_json(ref: str, report: dict) -> ScanResult:
             severity = (vuln.get("Severity") or "").upper()
             if severity not in GATED_SEVERITIES or not vuln.get("FixedVersion"):
                 continue
-            rows.append((
-                vuln.get("VulnerabilityID", "?"),
-                severity,
-                vuln.get("PkgName", "?"),
-                vuln.get("InstalledVersion", "?"),
-            ))
+            rows.append(
+                (
+                    vuln.get("VulnerabilityID", "?"),
+                    severity,
+                    vuln.get("PkgName", "?"),
+                    vuln.get("InstalledVersion", "?"),
+                )
+            )
     return ScanResult(ref=ref, measured=True, findings=tuple(sorted(rows)))
 
 
@@ -164,6 +169,7 @@ def unmeasured(ref: str, reason: str) -> ScanResult:
 # ---------------------------------------------------------------------------
 # The decision
 # ---------------------------------------------------------------------------
+
 
 def verdict(new: ScanResult, old: ScanResult | None) -> tuple[bool, str]:
     """Pass or fail for one reference. `old` is None for an ADDED reference."""
@@ -197,8 +203,14 @@ def full_verdict(new: ScanResult) -> tuple[bool, str]:
 # ---------------------------------------------------------------------------
 
 TRIVY_FLAGS = [
-    "--scanners", "vuln", "--severity", "CRITICAL,HIGH", "--ignore-unfixed",
-    "--no-progress", "--format", "json",
+    "--scanners",
+    "vuln",
+    "--severity",
+    "CRITICAL,HIGH",
+    "--ignore-unfixed",
+    "--no-progress",
+    "--format",
+    "json",
 ]
 
 
@@ -207,7 +219,8 @@ def scan(ref: str, workdir: Path) -> ScanResult:
     log = workdir / f"trivy-{abs(hash(ref))}.log"
     proc = subprocess.run(
         ["trivy", "image", *TRIVY_FLAGS, "--output", str(out), ref],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
     log.write_text(proc.stdout + proc.stderr)
     if proc.returncode != 0:
@@ -252,6 +265,7 @@ def describe(result: ScanResult) -> dict:
 # Modes
 # ---------------------------------------------------------------------------
 
+
 def run_pr(lister, base_rev: str, scanner: Scanner) -> list[dict]:
     head = lister.collect_images()
     base = lister.collect_images(base_rev)
@@ -262,13 +276,15 @@ def run_pr(lister, base_rev: str, scanner: Scanner) -> list[dict]:
         new = scanner(new_ref)
         old = scanner(old_ref) if old_ref else None
         ok, message = verdict(new, old)
-        entries.append({
-            "mode": "changed" if old_ref else "added",
-            "new": describe(new),
-            "old": describe(old) if old else None,
-            "pass": ok,
-            "message": message,
-        })
+        entries.append(
+            {
+                "mode": "changed" if old_ref else "added",
+                "new": describe(new),
+                "old": describe(old) if old else None,
+                "pass": ok,
+                "message": message,
+            }
+        )
     return entries
 
 
@@ -277,8 +293,9 @@ def run_full(lister, scanner: Scanner) -> list[dict]:
     for ref in sorted(lister.collect_images() - lister.UNSCANNABLE.keys()):
         result = scanner(ref)
         ok, message = full_verdict(result)
-        entries.append({"mode": "full", "new": describe(result), "old": None,
-                        "pass": ok, "message": message})
+        entries.append(
+            {"mode": "full", "new": describe(result), "old": None, "pass": ok, "message": message}
+        )
     return entries
 
 
@@ -300,7 +317,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode == "pr":
             entries = run_pr(lister, args.base_rev, scanner)
             if not entries:
-                print("::notice title=Base-image gate::This PR adds or changes no base image reference; nothing to measure.")
+                print(
+                    "::notice title=Base-image gate::This PR adds or changes no base image reference; nothing to measure."
+                )
         else:
             entries = run_full(lister, scanner)
 
@@ -312,11 +331,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::error title=Base-image gate::{entry['new']['ref']}: {entry['message']}")
         elif not entry["new"]["measured"]:
             # A coverage gap, not a finding: visible on the run, not a failure.
-            print(f"::warning title=Base-image not measured::{entry['new']['ref']}: {entry['message']}")
+            print(
+                f"::warning title=Base-image not measured::{entry['new']['ref']}: {entry['message']}"
+            )
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps({"mode": args.mode, "base_rev": args.base_rev,
-                                           "entries": entries}, indent=2) + "\n")
+        args.report.write_text(
+            json.dumps({"mode": args.mode, "base_rev": args.base_rev, "entries": entries}, indent=2)
+            + "\n"
+        )
     if failures:
         print(f"Base-image gate: {len(failures)} reference(s) failed.")
         return 1

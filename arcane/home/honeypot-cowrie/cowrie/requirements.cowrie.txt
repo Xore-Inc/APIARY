@@ -1,0 +1,22 @@
+# Runtime requirements of cowrie at the commit the Dockerfile clones
+# (ce7cbcb4, v3.1.10): upstream's requirements.txt, copied verbatim. On a
+# cowrie bump, copy it again and run scripts/python-locks.sh --write (#4460).
+#
+# requirements-output.txt (the optional output plugins: elasticsearch, mysql,
+# kafka, ...) is left out on purpose. The images built before #4460 never had
+# it either: their filtered copy in /tmp kept upstream's `-r requirements.txt`,
+# which pip resolved against /tmp, and the failure was swallowed because the
+# install ran inside an `if` whose status was its final `rm`. This stack's
+# cowrie.cfg enables only output_jsonlog and output_textlog, which need none
+# of those packages.
+attrs==26.1.0
+bcrypt==5.0.0
+cryptography==50.0.2
+hyperlink==21.0.0
+idna==3.20
+lark==1.3.1
+packaging==26.3
+pyasn1_modules==0.4.2
+service_identity==26.1.0
+treq==26.7.0
+twisted[conch]==26.10.0

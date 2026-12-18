@@ -71,7 +71,7 @@ install_common_require() {
   for var in INSTALLER_NAME LOG_DIR MARKER_DIR; do
     [[ -n "${!var:-}" ]] || missing+=("$var")
   done
-  if (( ${#missing[@]} )); then
+  if ((${#missing[@]})); then
     echo "install-common.sh: sourcing script did not set: ${missing[*]}" >&2
     exit 2
   fi
@@ -86,7 +86,7 @@ log() { printf '[%s] %s\n' "$(date -Iseconds)" "$*"; }
 with_retry() {
   local max="$1" base="$2"; shift 2
   local attempt=1 rc=0
-  while (( attempt <= max )); do
+  while ((attempt <= max)); do
     # Must be `"$@" && return 0`, NOT `if "$@"; then return 0; fi` -- when a
     # plain if/fi (no else) takes neither branch, POSIX defines the if
     # statement's own exit status as zero regardless of the condition's real
@@ -99,13 +99,13 @@ with_retry() {
     # following `rc=$?` captures the real code.
     "$@" && return 0
     rc=$?
-    if (( attempt == max )); then
+    if ((attempt == max)); then
       return "$rc"
     fi
-    local wait=$(( base * attempt ))
+    local wait=$((base * attempt))
     echo "attempt $attempt/$max failed (exit $rc), retrying in ${wait}s: $*" >&2
     sleep "$wait"
-    attempt=$(( attempt + 1 ))
+    attempt=$((attempt + 1))
   done
   return "$rc"
 }
@@ -138,7 +138,7 @@ run_step() {
     STEP_STATUS["$id"]="OK"
     log "    [$id] OK"
     mkdir -p "$MARKER_DIR"
-    date -Iseconds > "$marker"
+    date -Iseconds >"$marker"
   else
     local rc=$?
     STEP_STATUS["$id"]="FAILED (exit $rc)"
@@ -251,9 +251,15 @@ install_common_install_self() {
 install_common_parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --config) CONFIG_FILE="${2:-}"; shift 2 ;;
-      --force-rerun-from) FORCE_FROM="${2:-}"; shift 2 ;;
-      --reset-markers) RESET_MARKERS=1; shift ;;
+      --config)
+        CONFIG_FILE="${2:-}"; shift 2
+        ;;
+      --force-rerun-from)
+        FORCE_FROM="${2:-}"; shift 2
+        ;;
+      --reset-markers)
+        RESET_MARKERS=1; shift
+        ;;
       --install-self)
         if [[ $EUID -ne 0 ]]; then
           echo "--install-self writes to $INSTALL_SELF_DIR; run it with sudo." >&2
@@ -262,8 +268,12 @@ install_common_parse_args() {
         install_common_install_self "$INSTALLER_SELF_PATH" "${2:-}"
         exit $?
         ;;
-      -h|--help) install_common_usage; exit 0 ;;
-      *) echo "Unknown argument: $1" >&2; exit 2 ;;
+      -h | --help)
+        install_common_usage; exit 0
+        ;;
+      *)
+        echo "Unknown argument: $1" >&2; exit 2
+        ;;
     esac
   done
 }
@@ -296,13 +306,13 @@ install_common_detect_distro() {
   DISTRO_ID="$id"
   DISTRO_ID_LIKE="$id_like"
   case "$DISTRO_ID" in
-    ubuntu|debian)                      DISTRO_FAMILY=debian ;;
-    rocky|rhel|centos|almalinux|fedora) DISTRO_FAMILY=rhel ;;
+    ubuntu | debian) DISTRO_FAMILY=debian ;;
+    rocky | rhel | centos | almalinux | fedora) DISTRO_FAMILY=rhel ;;
     *)
       case " $DISTRO_ID_LIKE " in
-        *debian*)        DISTRO_FAMILY=debian ;;
-        *rhel*|*fedora*) DISTRO_FAMILY=rhel ;;
-        *)               DISTRO_FAMILY=unknown ;;
+        *debian*) DISTRO_FAMILY=debian ;;
+        *rhel* | *fedora*) DISTRO_FAMILY=rhel ;;
+        *) DISTRO_FAMILY=unknown ;;
       esac
       ;;
   esac

@@ -9,7 +9,9 @@
 # glob forever. No hypervisor, no network -- the orchestrator is stubbed.
 set -euo pipefail
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 pass() { echo "pass: $*"; }
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -32,12 +34,12 @@ sha_fail=$(printf 'failing-claim-fixture' | sha256sum | cut -d' ' -f1)
 # --- case 1: a claim older than the stale threshold is released -----------
 stale_claim="$WINDOWS_SANDBOX_REQUEST_DIR/$sha_stale.request.running"
 : >"$stale_claim"
-touch -d "@$(( $(date +%s) - 3600 ))" "$stale_claim"
+touch -d "@$(($(date +%s) - 3600))" "$stale_claim"
 
 # --- case 2: a claim younger than the threshold is left alone -------------
 fresh_claim="$WINDOWS_SANDBOX_REQUEST_DIR/$sha_fresh.request.running"
 : >"$fresh_claim"
-touch -d "@$(( $(date +%s) - 60 ))" "$fresh_claim"
+touch -d "@$(($(date +%s) - 60))" "$fresh_claim"
 
 # --- case 3: claim-on-failure path, driven end-to-end ----------------------
 printf 'not a real sample' >"$WINDOWS_SANDBOX_SAMPLES_DIR/$sha_fail"

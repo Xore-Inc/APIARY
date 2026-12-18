@@ -142,9 +142,15 @@ fetch_and_check() {
 
 main() {
   [[ $# -eq 1 ]] || usage
-  [[ ${EUID} -eq 0 ]] || { echo "Run as root (reads Arcane's sqlite db and docker inspect)" >&2; exit 1; }
-  command -v sqlite3 >/dev/null || { echo "sqlite3 is required" >&2; exit 1; }
-  [[ -r $ARCANE_DB ]] || { echo "cannot read $ARCANE_DB" >&2; exit 1; }
+  [[ ${EUID} -eq 0 ]] || {
+    echo "Run as root (reads Arcane's sqlite db and docker inspect)" >&2; exit 1
+  }
+  command -v sqlite3 >/dev/null || {
+    echo "sqlite3 is required" >&2; exit 1
+  }
+  [[ -r $ARCANE_DB ]] || {
+    echo "cannot read $ARCANE_DB" >&2; exit 1
+  }
 
   local overall=0
   if [[ $1 == "--all" ]]; then

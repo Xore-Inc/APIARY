@@ -28,7 +28,7 @@ import hashlib
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 MAX_FLOWS = 3000
 MAX_BODY = 4 * 1024 * 1024
@@ -52,18 +52,24 @@ def headers(message):
 
 def pseudo(request):
     """HTTP/2 and HTTP/3 pseudo-headers as the client sent them."""
-    if not request.http_version.startswith("HTTP/2") and not request.http_version.startswith("HTTP/3"):
+    if not request.http_version.startswith("HTTP/2") and not request.http_version.startswith(
+        "HTTP/3"
+    ):
         return []
-    return [[":method", request.method], [":authority", request.authority or request.pretty_host],
-            [":scheme", request.scheme], [":path", request.path]]
+    return [
+        [":method", request.method],
+        [":authority", request.authority or request.pretty_host],
+        [":scheme", request.scheme],
+        [":path", request.path],
+    ]
 
 
 def iso(dt) -> str:
     if dt is None:
         return ""
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def cert_facts(cert) -> dict:
@@ -88,9 +94,15 @@ def cert_facts(cert) -> dict:
         "subject": name(x.subject),
         "issuer": name(x.issuer),
         "cn": text(cert.cn, 512),
-        "issuer_cn": next((text(a.value, 512) for a in x.issuer if a.oid._name == "commonName"), ""),
-        "organization": next((text(a.value, 512) for a in x.subject if a.oid._name == "organizationName"), ""),
-        "issuer_organization": next((text(a.value, 512) for a in x.issuer if a.oid._name == "organizationName"), ""),
+        "issuer_cn": next(
+            (text(a.value, 512) for a in x.issuer if a.oid._name == "commonName"), ""
+        ),
+        "organization": next(
+            (text(a.value, 512) for a in x.subject if a.oid._name == "organizationName"), ""
+        ),
+        "issuer_organization": next(
+            (text(a.value, 512) for a in x.issuer if a.oid._name == "organizationName"), ""
+        ),
         "sans": sans,
         "not_before": iso(x.not_valid_before_utc),
         "not_after": iso(x.not_valid_after_utc),
@@ -105,14 +117,16 @@ def verify_chain(chain, server_name: str, at: float) -> dict:
     """The chain checked against the Mozilla roots for `server_name` at the
     time of the exchange: {valid, error}. Never raises."""
     try:
+        import ipaddress
+
         import certifi
         from cryptography import x509
         from cryptography.x509.verification import PolicyBuilder, Store
-        import ipaddress
+
         with open(certifi.where(), "rb") as handle:
             roots = x509.load_pem_x509_certificates(handle.read())
         certs = [c.to_cryptography() for c in chain]
-        when = datetime.fromtimestamp(at or 0, timezone.utc) if at else datetime.now(timezone.utc)
+        when = datetime.fromtimestamp(at or 0, UTC) if at else datetime.now(UTC)
         builder = PolicyBuilder().store(Store(roots)).time(when)
         try:
             subject = x509.IPAddress(ipaddress.ip_address(server_name))
@@ -120,7 +134,7 @@ def verify_chain(chain, server_name: str, at: float) -> dict:
             subject = x509.DNSName(server_name)
         builder.build_server_verifier(subject).verify(certs[0], certs[1:])
         return {"valid": True, "error": ""}
-    except Exception as exc:  # noqa: BLE001: every failure is the verdict "invalid", with its reason
+    except Exception as exc:  # noqa: BLE001 - every failure is the verdict "invalid", with its reason
         return {"valid": False, "error": text(exc, 512) or type(exc).__name__}
 
 
@@ -140,12 +154,23 @@ def main() -> int:
             return {"offset": None, "len": 0, "size": 0, "truncated": False}
         part = raw[:MAX_BODY]
         if total + len(part) > MAX_BODIES:
-            return {"offset": None, "len": 0, "size": len(raw), "truncated": True, "sha256": hashlib.sha256(raw).hexdigest()}
+            return {
+                "offset": None,
+                "len": 0,
+                "size": len(raw),
+                "truncated": True,
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
         offset = total
         blob.write(part)
         total += len(part)
-        return {"offset": offset, "len": len(part), "size": len(raw), "truncated": len(part) < len(raw),
-                "sha256": hashlib.sha256(raw).hexdigest()}
+        return {
+            "offset": offset,
+            "len": len(part),
+            "size": len(raw),
+            "truncated": len(part) < len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        }
 
     errors = 0
     try:
@@ -163,15 +188,18 @@ def main() -> int:
                     for cert in cert_list[:8]:
                         try:
                             facts = cert_facts(cert)
-                        except Exception:  # noqa: BLE001: a certificate that cannot be read is skipped
+                        except Exception:  # noqa: BLE001 - a certificate that cannot be read is skipped
                             continue
                         if facts["sha256"] not in certs and len(certs) < MAX_CERTS:
                             certs[facts["sha256"]] = facts
                         chain_ids.append(facts["sha256"])
                     key = f"{server_name}|{chain_ids[0] if chain_ids else ''}"
                     if key not in chains and chain_ids:
-                        chains[key] = {"server_name": server_name, "chain": chain_ids,
-                                       **verify_chain(cert_list, server_name, req.timestamp_start)}
+                        chains[key] = {
+                            "server_name": server_name,
+                            "chain": chain_ids,
+                            **verify_chain(cert_list, server_name, req.timestamp_start),
+                        }
                 try:
                     req_raw = req.get_content(strict=False) or b""
                 except Exception:  # noqa: BLE001
@@ -183,43 +211,61 @@ def main() -> int:
                     except Exception:  # noqa: BLE001
                         resp_raw = resp.raw_content or b""
                 peer = server.peername or server.address or ("", 0)
-                flows.append({
-                    "i": len(flows),
-                    "ts_start": req.timestamp_start,
-                    "ts_end": (resp.timestamp_end if resp else None) or req.timestamp_end,
-                    "method": text(req.method, 16),
-                    "url": text(req.pretty_url, 16384),
-                    "scheme": text(req.scheme, 8),
-                    "host": text(req.pretty_host, 253),
-                    "port": req.port,
-                    "path": text(req.path, 16384),
-                    "http_version": text(req.http_version, 16),
-                    "pseudo_headers": pseudo(req),
-                    "request_headers": headers(req),
-                    "status": resp.status_code if resp else 0,
-                    "reason": text(resp.reason, 256) if resp else "",
-                    "response_headers": headers(resp) if resp else [],
-                    "content_type": text(resp.headers.get("content-type", ""), 256) if resp else "",
-                    "server_ip": text(peer[0], 64) if peer else "",
-                    "server_port": peer[1] if peer and len(peer) > 1 else 0,
-                    "sni": text(server.sni, 253),
-                    "tls_version": text(server.tls_version, 32),
-                    "alpn": text(server.alpn, 32),
-                    "chain": f"{server_name}|{chain_ids[0]}" if chain_ids else "",
-                    "request_body": keep(req_raw),
-                    "response_body": keep(resp_raw),
-                    "response_raw_size": len(resp.raw_content or b"") if resp else 0,
-                    "error": text(flow.error.msg, 512) if flow.error else "",
-                })
+                flows.append(
+                    {
+                        "i": len(flows),
+                        "ts_start": req.timestamp_start,
+                        "ts_end": (resp.timestamp_end if resp else None) or req.timestamp_end,
+                        "method": text(req.method, 16),
+                        "url": text(req.pretty_url, 16384),
+                        "scheme": text(req.scheme, 8),
+                        "host": text(req.pretty_host, 253),
+                        "port": req.port,
+                        "path": text(req.path, 16384),
+                        "http_version": text(req.http_version, 16),
+                        "pseudo_headers": pseudo(req),
+                        "request_headers": headers(req),
+                        "status": resp.status_code if resp else 0,
+                        "reason": text(resp.reason, 256) if resp else "",
+                        "response_headers": headers(resp) if resp else [],
+                        "content_type": text(resp.headers.get("content-type", ""), 256)
+                        if resp
+                        else "",
+                        "server_ip": text(peer[0], 64) if peer else "",
+                        "server_port": peer[1] if peer and len(peer) > 1 else 0,
+                        "sni": text(server.sni, 253),
+                        "tls_version": text(server.tls_version, 32),
+                        "alpn": text(server.alpn, 32),
+                        "chain": f"{server_name}|{chain_ids[0]}" if chain_ids else "",
+                        "request_body": keep(req_raw),
+                        "response_body": keep(resp_raw),
+                        "response_raw_size": len(resp.raw_content or b"") if resp else 0,
+                        "error": text(flow.error.msg, 512) if flow.error else "",
+                    }
+                )
     except FlowReadException as exc:
         errors += 1
         print(f"flow dump cut short: {exc}", file=sys.stderr)
     finally:
         blob.close()
     with open(os.path.join(out_dir, "mitm-extract.json"), "w", encoding="utf-8") as handle:
-        json.dump({"version": 1, "flows": flows, "certs": certs, "chains": chains, "body_bytes": total,
-                   "cut_short": bool(errors)}, handle, ensure_ascii=False)
-    print(json.dumps({"flows": len(flows), "certs": len(certs), "chains": len(chains), "body_bytes": total}))
+        json.dump(
+            {
+                "version": 1,
+                "flows": flows,
+                "certs": certs,
+                "chains": chains,
+                "body_bytes": total,
+                "cut_short": bool(errors),
+            },
+            handle,
+            ensure_ascii=False,
+        )
+    print(
+        json.dumps(
+            {"flows": len(flows), "certs": len(certs), "chains": len(chains), "body_bytes": total}
+        )
+    )
     return 0
 
 

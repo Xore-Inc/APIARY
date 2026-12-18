@@ -38,7 +38,7 @@ image="apiary-sigma:$tag"
 if ! sudo -n docker image inspect "$image" >/dev/null 2>&1; then
   sudo -n docker build -q -t "$image" "$repo/analysis/sigma" >/dev/null
 fi
-printf '%s\n' "$image" > "/tmp/apiary-sigma-image.$$"
+printf '%s\n' "$image" >"/tmp/apiary-sigma-image.$$"
 backup_install 0644 "/tmp/apiary-sigma-image.$$" "$bin/sigma-image"
 rm -f "/tmp/apiary-sigma-image.$$"
 
@@ -49,10 +49,13 @@ rm -f "/tmp/apiary-sigma-image.$$"
 # our own fleet; the files are not secret but are not committed either.
 # /etc/apiary/feeds-own-ips.extra is the operator's own list (the VPS's public
 # addresses, which no stack on this host knows) and is never touched here.
-own_ips=$( { ip -o addr show scope global | awk '{print $4}'; sudo -n sh -c 'cat /var/dockge/stacks/*/.env 2>/dev/null'; } | sed -n -E 's/^(HONEYPOT_SELF_IPS|ES_HOME_NET|PUBLIC_IP)=(.*)$/\2/p;/^[0-9a-fA-F:.]+\/[0-9]+$/s#/.*##p' | tr ',' '\n' | sed 's/ //g; s#/.*##' | grep -E '^[0-9a-fA-F:.]+$' | sort -u || true)
+own_ips=$({
+  ip -o addr show scope global | awk '{print $4}'
+  sudo -n sh -c 'cat /var/dockge/stacks/*/.env 2>/dev/null'
+} | sed -n -E 's/^(HONEYPOT_SELF_IPS|ES_HOME_NET|PUBLIC_IP)=(.*)$/\2/p;/^[0-9a-fA-F:.]+\/[0-9]+$/s#/.*##p' | tr ',' '\n' | sed 's/ //g; s#/.*##' | grep -E '^[0-9a-fA-F:.]+$' | sort -u || true)
 own_domains=$(sudo -n sh -c 'cat /var/dockge/stacks/*/.env 2>/dev/null' | sed -n -E 's/^(HONEYPOT_DOMAIN|KEYCLOAK_PUBLIC_DOMAIN|CANARY_PUBLIC_HOSTNAME)=(.*)$/\2/p' | grep -E '^[A-Za-z0-9.-]+\.[A-Za-z]+$' | tr 'A-Z' 'a-z' | sort -u || true)
-printf '%s\n' "$own_ips" > "/tmp/apiary-own-ips.$$"
-printf '%s\n' "$own_domains" > "/tmp/apiary-own-domains.$$"
+printf '%s\n' "$own_ips" >"/tmp/apiary-own-ips.$$"
+printf '%s\n' "$own_domains" >"/tmp/apiary-own-domains.$$"
 backup_install 0644 "/tmp/apiary-own-ips.$$" /etc/apiary/feeds-own-ips
 backup_install 0644 "/tmp/apiary-own-domains.$$" /etc/apiary/feeds-own-domains
 rm -f "/tmp/apiary-own-ips.$$" "/tmp/apiary-own-domains.$$"

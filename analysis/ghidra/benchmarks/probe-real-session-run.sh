@@ -28,7 +28,9 @@ base_url="${3:-http://127.0.0.1:11434}"
 # headroom left for the response; override for a larger MAX_CONTENT_CHARS.
 num_ctx="${PROBE_REAL_SESSION_NUM_CTX:-8192}"
 
-command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 1; }
+command -v jq >/dev/null 2>&1 || {
+  echo "jq is required" >&2; exit 1
+}
 
 count=$(jq '.prompts | length' "$input")
 if [ "$count" -eq 0 ]; then
@@ -56,8 +58,8 @@ for i in $(seq 0 $((count - 1))); do
       stream: false,
       think: false,
       options: {temperature: 0, seed: 144, num_ctx: $num_ctx}
-    }' \
-  | curl -s "$base_url/api/chat" -d @-)
+    }' |
+    curl -s "$base_url/api/chat" -d @-)
 
   # Ollama drops the head of an over-length prompt and keeps generating
   # rather than raising an HTTP error, so a truncated transcript would
@@ -68,9 +70,9 @@ for i in $(seq 0 $((count - 1))); do
   ollama_truncated=$(jq -r '.truncated' <<<"$response")
   if [ "$ollama_done" = "false" ] || [ "$ollama_truncated" = "true" ]; then
     echo "ERROR: session $session_id: Ollama signaled context truncation" \
-         "(done=$ollama_done, truncated=$ollama_truncated) -- refusing to" \
-         "hand a partial transcript to the judge. Raise num_ctx (currently" \
-         "$num_ctx via PROBE_REAL_SESSION_NUM_CTX) or lower MAX_CONTENT_CHARS." >&2
+      "(done=$ollama_done, truncated=$ollama_truncated) -- refusing to" \
+      "hand a partial transcript to the judge. Raise num_ctx (currently" \
+      "$num_ctx via PROBE_REAL_SESSION_NUM_CTX) or lower MAX_CONTENT_CHARS." >&2
     exit 1
   fi
 

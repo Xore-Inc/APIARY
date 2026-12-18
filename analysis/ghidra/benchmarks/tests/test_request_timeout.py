@@ -112,13 +112,17 @@ class RequestTimeoutFollowsTheOutputBudgetTest(unittest.TestCase):
         # hundreds of times the work of an 8-token one, so equal wall-clock
         # allowances are the defect.
         self.assertGreater(
-            large, small,
+            large,
+            small,
             "a full-budget request is given no more time than an 8-token one, so "
             "any model slower than ~7 tok/s is excluded by the transport",
         )
         # Sized from the request's own budget at the measured floor rate, not
         # hand-picked: num_predict / 2.0 tok/s.
-        self.assertEqual(large, int(evaluate_models.CODER_NUM_PREDICT / evaluate_models.FLOOR_DECODE_TOKENS_PER_SECOND))
+        self.assertEqual(
+            large,
+            int(evaluate_models.CODER_NUM_PREDICT / evaluate_models.FLOOR_DECODE_TOKENS_PER_SECOND),
+        )
         # And enough for the model the defect actually excluded: the slowest
         # rate measured on the homeserver (Trendyol Qwen3-32B Q8_0, 2.45 tok/s)
         # needs the budget / 2.45 of decode. An allowance at or below that is
@@ -127,7 +131,8 @@ class RequestTimeoutFollowsTheOutputBudgetTest(unittest.TestCase):
         # The coder budget is the largest in OUTPUT_BUDGETS, so a max that
         # clamps it would be a ceiling that reproduces the defect at one slot.
         self.assertLess(
-            large, evaluate_models.MAX_REQUEST_TIMEOUT_SECONDS,
+            large,
+            evaluate_models.MAX_REQUEST_TIMEOUT_SECONDS,
             "the coder slot's real budget is clamped by the ceiling",
         )
 
@@ -139,7 +144,7 @@ class RequestTimeoutFollowsTheOutputBudgetTest(unittest.TestCase):
 
         # Clamped high: no caller may buy an unbounded wait by asking for a
         # budget no slot declares.
-        absurd = _timeout_for(_chat_body(10 ** 6))
+        absurd = _timeout_for(_chat_body(10**6))
         self.assertEqual(absurd, evaluate_models.MAX_REQUEST_TIMEOUT_SECONDS)
 
     def test_installed_model_chat_recovers_from_transient_404(self):
@@ -148,10 +153,15 @@ class RequestTimeoutFollowsTheOutputBudgetTest(unittest.TestCase):
         def fake_urlopen(req, timeout=None):
             calls.append((req.full_url, timeout))
             if len(calls) == 1:
-                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO(b'{"error":"model not found"}'))
+                raise urllib.error.HTTPError(
+                    req.full_url, 404, "Not Found", {}, io.BytesIO(b'{"error":"model not found"}')
+                )
             return _FakeResponse()
 
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), mock.patch.object(evaluate_models.time, "sleep") as sleep:
+        with (
+            mock.patch("urllib.request.urlopen", side_effect=fake_urlopen),
+            mock.patch.object(evaluate_models.time, "sleep") as sleep,
+        ):
             result = evaluate_models.request_json("http://stub:11434/api/chat", _chat_body(8))
         self.assertTrue(result["done"])
         self.assertEqual(len(calls), 2)
@@ -163,9 +173,14 @@ class RequestTimeoutFollowsTheOutputBudgetTest(unittest.TestCase):
 
         def missing(req, timeout=None):
             calls.append(req.full_url)
-            raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO(b'{"error":"model not found"}'))
+            raise urllib.error.HTTPError(
+                req.full_url, 404, "Not Found", {}, io.BytesIO(b'{"error":"model not found"}')
+            )
 
-        with mock.patch("urllib.request.urlopen", side_effect=missing), mock.patch.object(evaluate_models.time, "sleep"):
+        with (
+            mock.patch("urllib.request.urlopen", side_effect=missing),
+            mock.patch.object(evaluate_models.time, "sleep"),
+        ):
             with self.assertRaises(urllib.error.HTTPError):
                 evaluate_models.request_json("http://stub:11434/api/chat", _chat_body(8))
             self.assertEqual(len(calls), 3)

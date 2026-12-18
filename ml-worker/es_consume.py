@@ -104,14 +104,21 @@ def build_since_query(since, page_size=500):
     drift; covered shape-wise by each language's own unit tests."""
     return {
         "query": {"range": {"@timestamp": {"gte": since}}},
-        "sort":  [{"@timestamp": {"order": "asc"}}],
-        "size":  page_size,
+        "sort": [{"@timestamp": {"order": "asc"}}],
+        "size": page_size,
     }
 
 
-def fetch_events_since(search, scroll_next, clear_scroll, since,
-                       page_size=500, max_total=None, exclude_ids=None,
-                       warn=None):
+def fetch_events_since(
+    search,
+    scroll_next,
+    clear_scroll,
+    since,
+    page_size=500,
+    max_total=None,
+    exclude_ids=None,
+    warn=None,
+):
     """Scroll events at or after `since` (inclusive) through the injected
     transport. Returns (events, ok) -- ok is False when any transport call
     raised, distinct from a genuinely empty (events=[], ok=True) poll (#188:
@@ -146,8 +153,10 @@ def fetch_events_since(search, scroll_next, clear_scroll, since,
     rather than silently pretending the poll fully succeeded.
     """
     if warn is None:
+
         def warn(_message):
             pass
+
     exclude_ids = exclude_ids or set()
     events = []
     try:

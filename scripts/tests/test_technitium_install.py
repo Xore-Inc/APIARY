@@ -10,12 +10,11 @@ installer depends on (LAN-bind-only ports, healthcheck, no dnscrypt sidecar).
 from __future__ import annotations
 
 import os
-from pathlib import Path
-from typing import Any
 import subprocess
 import tempfile
 import unittest
-
+from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "technitium" / "compose.yml"
@@ -90,7 +89,8 @@ class TechnitiumInstallSmokeTest(unittest.TestCase):
         for p in dns:
             host_ip = p.get("host_ip", "")
             self.assertEqual(
-                host_ip, TEST_LAN_IP,
+                host_ip,
+                TEST_LAN_IP,
                 f":53 not bound to the LAN IP (got {host_ip!r})",
             )
 
@@ -109,7 +109,9 @@ class TechnitiumInstallSmokeTest(unittest.TestCase):
         # #3923: built from the tagged sources (./image), every FROM digest-pinned.
         svc = self.compose["services"]["technitium"]
         # `docker compose config` resolves the context to an absolute path.
-        self.assertTrue(str(svc["build"]["context"]).endswith("/image"), "technitium must build from ./image")
+        self.assertTrue(
+            str(svc["build"]["context"]).endswith("/image"), "technitium must build from ./image"
+        )
         dockerfile = (ROOT / "technitium" / "image" / "Dockerfile").read_text()
         froms = [ln.split()[1] for ln in dockerfile.splitlines() if ln.startswith("FROM ")]
         self.assertTrue(froms)
@@ -121,9 +123,7 @@ class TechnitiumInstallSmokeTest(unittest.TestCase):
     def test_manifest_references_technitium(self) -> None:
         import json
 
-        manifest = json.loads(
-            (ROOT / "arcane" / "manifests" / "home-production.json").read_text()
-        )
+        manifest = json.loads((ROOT / "arcane" / "manifests" / "home-production.json").read_text())
         entries = manifest if isinstance(manifest, list) else manifest.get("syncs", [])
         names = [e.get("syncName") for e in entries if isinstance(e, dict)]
         self.assertIn("technitium", names)

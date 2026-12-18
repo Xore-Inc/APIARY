@@ -73,12 +73,15 @@ run_direct() {
     echo "=== ${name} (${tag}): result already exists, skipping ==="
     return 0
   fi
-  free_gpu; wait_gpu_free
+  free_gpu
+  wait_gpu_free
   echo "=== ${name} (${tag}): launching at -ngl ${ngl} ==="
   docker exec -d rex86-eval bash -lc "cd /work && ./llama.cpp/build/bin/llama-server -m ${gguf} -ngl ${ngl} --port 8080 --host 0.0.0.0 > /tmp/${name}_${tag}_extra_server.log 2>&1"
   local up=0
   for i in $(seq 1 60); do
-    if docker exec rex86-eval curl -sf http://127.0.0.1:8080/health >/dev/null 2>&1; then up=1; break; fi
+    if docker exec rex86-eval curl -sf http://127.0.0.1:8080/health >/dev/null 2>&1; then
+      up=1; break
+    fi
     sleep 3
   done
   if [[ "$up" -ne 1 ]]; then

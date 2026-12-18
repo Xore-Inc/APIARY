@@ -12,6 +12,7 @@
 
 Each case runs the real scripts copied into a throwaway git repository.
 """
+
 from __future__ import annotations
 
 import json
@@ -38,8 +39,9 @@ MANIFEST = """images:
 
 
 def git(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=repo, check=True,
-                          capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
 
 
 def write(repo: Path, rel: str, text: str) -> None:
@@ -54,8 +56,9 @@ def commit(repo: Path) -> None:
 
 
 def run(repo: Path, *args: str) -> str:
-    return subprocess.run(["python3", *args], cwd=repo, check=True,
-                          capture_output=True, text=True).stdout
+    return subprocess.run(
+        ["python3", *args], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout
 
 
 @pytest.fixture
@@ -69,8 +72,11 @@ def repo(tmp_path: Path) -> Path:
     for name in ("base-images.py", "list-docker-base-images.py"):
         shutil.copy(SCRIPTS / name, repo / "scripts" / name)
     write(repo, "base-images/images.yml", MANIFEST)
-    write(repo, "base-images/golang-1.27-alpine/Dockerfile",
-          f"FROM {UP_OLD}\nRUN apk --no-cache -U upgrade\n")
+    write(
+        repo,
+        "base-images/golang-1.27-alpine/Dockerfile",
+        f"FROM {UP_OLD}\nRUN apk --no-cache -U upgrade\n",
+    )
     write(repo, "svc-a/Dockerfile", f"FROM {UP_OLD} AS build\nFROM scratch\n")
     write(repo, "svc-b/Dockerfile", f"FROM docker.io/library/{UP_OLD2} AS build\nFROM scratch\n")
     write(repo, "svc-c/compose.yml", f"services:\n  x:\n    image: {UP_OLD}\n")
@@ -137,8 +143,11 @@ def test_adopted_definition_is_measured_at_its_output(repo):
 
 def test_bump_upstream_rewrites_only_the_definition(repo):
     run(repo, "scripts/base-images.py", "bump-upstream", "golang-1.27-alpine", f"sha256:{D_NEW}")
-    assert (repo / "base-images/golang-1.27-alpine/Dockerfile").read_text().startswith(
-        f"FROM golang:1.27-alpine@sha256:{D_NEW}\n")
+    assert (
+        (repo / "base-images/golang-1.27-alpine/Dockerfile")
+        .read_text()
+        .startswith(f"FROM golang:1.27-alpine@sha256:{D_NEW}\n")
+    )
     assert UP_OLD in (repo / "svc-a/Dockerfile").read_text()
 
 
@@ -146,6 +155,7 @@ def test_label_lookup_drops_the_tag_skopeo_refuses(monkeypatch):
     # skopeo rejects `repo:tag@digest`; plan read every pinned output as
     # not-measured and rebuilt all of them on each run until this was fixed.
     import importlib.util
+
     spec = importlib.util.spec_from_file_location("base_images", SCRIPTS / "base-images.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -156,8 +166,13 @@ def test_label_lookup_drops_the_tag_skopeo_refuses(monkeypatch):
         stdout = json.dumps({"Labels": {"apiary.base-image.definition": "abc"}})
 
     monkeypatch.setattr(mod.subprocess, "run", lambda cmd, **kw: seen.append(cmd) or Done())
-    assert mod.image_label(f"ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:{D_NEW}",
-                           "apiary.base-image.definition") == "abc"
+    assert (
+        mod.image_label(
+            f"ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:{D_NEW}",
+            "apiary.base-image.definition",
+        )
+        == "abc"
+    )
     assert seen[-1][-1] == f"docker://ghcr.io/xore-inc/base-golang@sha256:{D_NEW}"
     mod.image_label(f"localhost:5000/base-x@sha256:{D_NEW}", "k")
     assert seen[-1][-1] == f"docker://localhost:5000/base-x@sha256:{D_NEW}"

@@ -1,0 +1,11 @@
+# Runtime requirements of mailoney at the ref the Dockerfile clones: the
+# first six lines of upstream's requirements.txt. Its remaining lines (pytest,
+# pytest-cov, black, isort, mypy) are development tools nothing in the image
+# runs, so the lock leaves them out (#4460). On a mailoney bump, re-read
+# upstream's file and run scripts/python-locks.sh --write.
+sqlalchemy>=2.0.0
+psycopg2-binary>=2.9.0
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+alembic>=1.7.0
+python-dotenv>=0.19.0
