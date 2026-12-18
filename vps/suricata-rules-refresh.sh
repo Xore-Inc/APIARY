@@ -66,7 +66,11 @@ write_status() { # write_status <ok|failed> <reloaded true|false> [error]
 enable_live_reload="${ENABLE_LIVE_RELOAD:-}"
 
 interval="${REFRESH_INTERVAL_SECONDS:-21600}" # 6h -- ET Open and friends do not publish more often than this
-start_delay="${START_DELAY:-21600}"           # first refresh well after the deploy-time suricata-update already ran
+# #4791: one source timing out (abuse.ch ja3, 2026-12-18) fails the whole run,
+# and waiting the full 6 h to try again left the feed row failed for hours. A
+# failed run is retried after this much shorter wait instead.
+retry_interval="${RETRY_INTERVAL_SECONDS:-1800}"
+start_delay="${START_DELAY:-21600}" # first refresh well after the deploy-time suricata-update already ran
 
 reload_suricata() {
   if [ -z "$enable_live_reload" ]; then
@@ -106,7 +110,9 @@ while true; do
     fi
   else
     write_status failed false "suricata-update failed"
-    echo "suricata-rules-refresh: suricata-update failed; will retry next interval" >&2
+    echo "suricata-rules-refresh: suricata-update failed; retrying in ${retry_interval}s" >&2
+    sleep "$retry_interval"
+    continue
   fi
   sleep "$interval"
 done

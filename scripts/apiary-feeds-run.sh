@@ -152,8 +152,11 @@ out = {"source": "suricata-et-open", "kind": "ids-rules", "upstream": "Suricata 
        "upstream_release": row.get("rules_sha256", "")[:12], "counts": {"rules": row.get("rules", 0)},
        "last_error": row.get("error", ""), "licence": {"name": "per source (ET Open: MIT / GPLv2)", "url": "https://rules.emergingthreats.net/OPEN_download_instructions.html"},
        "loaded_in_engine": row.get("reloaded", False)}
-if row.get("status") == "ok":
-    out["synced_at"] = row.get("updated_at", "")
+# updated_at only moves on a successful refresh (the VPS script keeps the last
+# good one through failed runs), so a failed run still shows when the rules were
+# last good instead of "never" (#4791).
+if row.get("updated_at"):
+    out["synced_at"] = row["updated_at"]
 os.makedirs(os.path.dirname(dst), exist_ok=True)
 tmp = dst + ".tmp"
 json.dump(out, open(tmp, "w"), indent=1, sort_keys=True)
