@@ -122,21 +122,42 @@ class Tree:
     def flush(self, dest: Path | None = None) -> list[str]:
         dest = dest or self.root
         done = []
-        base = dest.resolve()
         for path, (_, new) in sorted(self.changes().items()):
-            f = (dest / path).resolve()
-            # Every path is repo-relative and built from fixed names or schema-checked
-            # manifest fields; refuse anything that would land outside the tree anyway.
-            if not f.is_relative_to(base):
-                raise Problem(f"refusing to write outside {base}: {path}")
             if new is None:
-                if f.is_file():
-                    f.unlink()
+                remove_file(dest, path)
             else:
-                f.parent.mkdir(parents=True, exist_ok=True)
-                f.write_text(new, encoding="utf-8")
+                write_file(dest, path, new)
             done.append(path)
         return done
+
+
+def safe_path(base: Path, rel: str) -> Path:
+    """The one place a repo-relative path becomes a filesystem path.
+
+    Every path this tool writes is built from fixed names or schema-checked
+    manifest fields; resolve it anyway and refuse anything that would land
+    outside base (an absolute path, `..`, or a symlink pointing out).
+    """
+    root = base.resolve()
+    if Path(rel).is_absolute():
+        raise Problem(f"refusing an absolute path: {rel}")
+    target = (root / rel).resolve()
+    if target == root or not target.is_relative_to(root):
+        raise Problem(f"refusing to write outside {root}: {rel}")
+    return target
+
+
+def write_file(base: Path, rel: str, text: str) -> None:
+    target = safe_path(base, rel)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def remove_file(base: Path, rel: str) -> None:
+    target = safe_path(base, rel)
+    if target.is_file():
+        target.unlink()
 
 
 def diff_text(path: str, old: str | None, new: str | None) -> str:
@@ -1255,9 +1276,8 @@ def cmd_new(tree: Tree, name: str) -> int:
     if dest.exists():
         print(f"{dest} already exists", file=sys.stderr)
         return 1
-    text = tree.need(TEMPLATE).replace("__NAME__", name)
-    dest.mkdir(parents=True)
-    (dest / "addon.yaml").write_text(text, encoding="utf-8")
+    tree.write(f"{ADDONS}/{name}/addon.yaml", tree.need(TEMPLATE).replace("__NAME__", name))
+    tree.flush()
     print(
         f"created {ADDONS}/{name}/addon.yaml (status: example).\n"
         f"Fill it in, then: scripts/apiary addon validate {name} && scripts/apiary addon render"

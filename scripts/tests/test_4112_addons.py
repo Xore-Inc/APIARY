@@ -463,6 +463,26 @@ class InstallCycle(unittest.TestCase):
             shutil.rmtree(out_dir)
 
 
+class SafeWrites(unittest.TestCase):
+    """Every write goes through safe_path: nothing lands outside the tree."""
+
+    def test_refuses_paths_outside_the_tree(self):
+        root = Path(tempfile.mkdtemp(prefix="addon-safe-"))
+        try:
+            for bad in ("../escape.txt", "/tmp/escape.txt", "addons/../../escape.txt", "."):
+                with self.assertRaises(addon.Problem, msg=bad):
+                    addon.write_file(root, bad, "x")
+            (root / "link").symlink_to(root.parent)
+            with self.assertRaises(addon.Problem):
+                addon.write_file(root, "link/escape.txt", "x")
+            addon.write_file(root, "addons/ok/addon.yaml", "ok\n")
+            self.assertEqual((root / "addons/ok/addon.yaml").read_text(), "ok\n")
+            addon.remove_file(root, "addons/ok/addon.yaml")
+            self.assertFalse((root / "addons/ok/addon.yaml").exists())
+        finally:
+            shutil.rmtree(root)
+
+
 class CustomIndex(unittest.TestCase):
     """The template and pipeline generators (rendered for examples, refused by enable)."""
 
