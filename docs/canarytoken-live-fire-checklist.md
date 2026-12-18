@@ -130,7 +130,28 @@ its HTTP tab the token id. It is not part of the verdict:
   its hostname is never resolved.
 - An isolated guest resolves nothing.
 
+Each cell also keeps a receipt and an outcome, apart from the verdict, so a
+missing fire is never ambiguous:
+- **Receipt:** `minted_at`, `queued_at`, `opened_at`, `first_fire` and
+  `retired_at`, plus `open_to_fire_s`, the latency from display to trigger.
+- **`opened_by`:** the client that displayed the carrier. It is the first
+  process in the run's process capture, other than a shell or launcher, whose
+  command line names the staged sample or the token URL.
+- **`outcome`:** one of
+  - `signal-observed`: the token fired;
+  - `opened-without-signal`: the carrier was displayed but did not call back,
+    for example an Office file opened in LibreOffice, or any carrier in a mode
+    that does not deliver;
+  - `failed-to-open`: no client displayed it;
+  - `run-failed`: the run did not complete.
+
 `matrix CELLS_FILE` runs every cell of a file and exits 1 on a FAIL.
+- Its last line is a summary: the outcomes, fires per eligible (delivering)
+  cell and fires per confirmed open.
+- Before the first cell it retires benchmark tokens that an interrupted run
+  left live: self-test tokens with a `bench ` memo, older than six hours.
+- A SIGTERM, as when the timer unit is stopped, still retires the current
+  cell's token and archives its run.
 
 Where the results show:
 - The canarytokens page lists benchmark fires beside the real ones, marked
@@ -144,8 +165,8 @@ workstation that holds the dev credential pair. It needs
 `loginctl enable-linger` for the user.
 - `canary-benchmark-timer.sh` runs `matrix` over `scripts/canary-benchmark.cells`
   through ssh tunnels to the homeserver's backend.
-- That file holds five win11 cells: Word, PDF, URL and DNS tokens in guarded,
-  and Word in isolated.
+- That file holds four win11 cells: Word, PDF and URL tokens in guarded, and
+  Word in isolated. DNS waits for APIARY#4779.
 - Each cell is one JSON line in
   `~/.local/state/apiary/canary-benchmark/<UTC stamp>.jsonl`.
 - A FAIL makes the service fail, so `systemctl --user --failed` shows it.
