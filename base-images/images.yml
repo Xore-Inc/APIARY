@@ -82,15 +82,7 @@ images:
     name: dionaea
     tag: "0.11.0"
     upstream: dinotools/dionaea:latest
-  - dir: python-3.14-slim
-    name: python
-    tag: "3.14-slim"
-    upstream: python:3.14-slim
-  - dir: python-3.15-slim
-    name: python
-    tag: "3.15-slim"
-    upstream: python:3.15-slim
-  - dir: python-3.15-alpine
-    name: python
-    tag: "3.15-alpine"
-    upstream: python:3.15-alpine
+  - dir: oauth2-proxy-v7.15.6
+    name: oauth2-proxy
+    tag: "v7.15.6"
+    upstream: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
