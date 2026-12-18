@@ -2,43 +2,46 @@
 """apiary addon: sensor add-on manifests (#4112).
 
 One manifest, addons/<name>/addon.yaml (schema addons/schema/addon.schema.json),
-describes one sensor. This tool turns it into the files a sensor needs and checks
-the ones it cannot own yet. docs/addons/EXAMPLE.md walks through it end to end.
+describes one sensor. This tool renders it into every file a sensor touches and
+checks that each of those items has exactly one owner. docs/addons/EXAMPLE.md
+walks through it end to end; docs/addons/INVENTORY.md lists where every sensor is
+wired today.
 
-  new NAME            scaffold addons/NAME/addon.yaml from addons/_template (status: example)
-  validate [NAME...]  schema plus cross-checks (see below); exit 1 on any problem
-  render [--check]    write the generated files; --check writes nothing and exits 1 on drift (CI)
-  enable NAME         add NAME's portbridge RULES tokens, VPS firewall ports and guard rows to
-                      the given files (default: the repo copies). Dry run by default, printing
-                      the diff; --apply writes, after a .bak-addon-<ts> copy of each file.
+  new NAME             scaffold addons/NAME/addon.yaml from addons/_template (status: example)
+  validate [NAME...]   schema, uniqueness and ownership checks; exit 1 on any problem
+  render [--check]     write the files the manifests own; --check writes nothing, exit 1 on drift
+  render --out DIR     write the cutover preview: every pilot rendered as if enabled, into DIR
+  parity [NAME...]     compare each pilot's rendering with the hand-written files on this tree
+  check                validate + render --check + parity (what CI runs)
+  enable NAME          install NAME into the repo files (nothing live); a pilot needs --adopt
+  disable NAME         uninstall NAME from the repo files; logs and indexed history are untouched
+  inventory            print the per-sensor wiring tables of docs/addons/INVENTORY.md
 
-Generated (render owns these, CI fails when they drift):
-  swarm/stacks/<stack>/stack.yml           whole file, for status: live
-  addons/<name>/generated/*                whole files, for status: example (never deployed)
-  ops/firewall/hosts/homeserver-swarm-host-ports.txt   region "guard-rows"
-  arcane/home/honeypot-elk/analysis/filebeat.yml       regions "filebeat-paths", "filebeat-personas"
-  addons/catalog.json                      dashboard catalog (payload of the planned
-                                           GET /api/v1/sensors/catalog)
+Manifest status, and who owns the deployed items (stack file, portbridge RULES token,
+VPS firewall port, guard row, Filebeat path, persona processor):
+  example   documentation only; renders under addons/<name>/generated/, never deployed
+  pilot     ported but not cut over: the hand-written files on main own every item, and
+            `parity` proves the manifest renders the same. The image digest stays in the
+            stack file (the re-pin flow is unchanged), so the manifest names the repository.
+  enabled   the manifest owns every item: swarm/stacks/<stack>/stack.yml is generated whole,
+            guard rows and Filebeat entries sit in GENERATED regions, RULES tokens and
+            firewall ports are added by `enable` and removed by `disable`.
+  disabled  uninstalled: no item exists, the catalog keeps the entry for its history
 
-Checked, not generated (a single shared string or a Rust table cannot hold a region):
-  vps/docker-compose.yml RULES     proto:public:10.8.0.2:host[:pp], :pp iff attribution proxy-protocol
-  vps/honeypot-firewall.sh         public port in TCP_PORTS / UDP_PORTS
-  ip_enrichment/mod.rs roster      enriched add-ons are in discover_sources with the manifest's
-                                   function; raw add-ons are not
-  topology.rs EXPOSURE             the sensor's row has the manifest's public/host ports and PROXY flag
-  filebeat.yml                     an enriched add-on's raw directory is never tailed (no double shipping)
+Checked, not generated (owned by code): the enrichment roster in ip_enrichment/mod.rs
+and the EXPOSURE row in topology.rs.
 
-Needs PyYAML; jsonschema when installed (CI installs it), else a reduced structural check.
+Needs PyYAML and jsonschema.
 """
+
 from __future__ import annotations
 
 import argparse
-import datetime as dt
+import copy
 import difflib
 import ipaddress
 import json
 import re
-import shutil
 import sys
 from pathlib import Path
 
@@ -53,38 +56,124 @@ GUARD = "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
 FILEBEAT = "arcane/home/honeypot-elk/analysis/filebeat.yml"
 VPS_COMPOSE = "vps/docker-compose.yml"
 FIREWALL = "vps/honeypot-firewall.sh"
-ROSTER = "arcane/home/honeypot-dashboard/backend-service/src/ip_enrichment/mod.rs"
-TOPOLOGY = "arcane/home/honeypot-dashboard/backend-service/src/topology.rs"
+BACKEND = "arcane/home/honeypot-dashboard/backend-service/src"
+ROSTER = f"{BACKEND}/ip_enrichment/mod.rs"
+TOPOLOGY = f"{BACKEND}/topology.rs"
 HUB_ADDR = "10.8.0.2"
 LOG_ROOT = "/opt/stacks/apiary/logs"
 MARKERS = "/opt/stacks/apiary/state/init-markers"
 NOT_ADDONS = {"schema", "tests"}
+STATUSES = ("example", "pilot", "enabled", "disabled")
+# Shared honeypot-v2 route: the index family, its default pipeline and ILM policy
+# (arcane/home/honeypot-init/analysis/elasticsearch-setup.sh installs all three).
+SHARED_INGEST = {
+    "index": "honeypot-v2-%{+yyyy.MM.dd}",
+    "logset": "sensors",
+    "default_pipeline": "geoip-honeypot",
+    "ilm_policy": "honeypot-30d",
+    "filebeat_input": "honeypot-json",
+}
 
-GENERATED_NOTE = "GENERATED by scripts/apiary addon render from {src}. Do not edit; edit the manifest."
+GENERATED_NOTE = "GENERATED by scripts/apiary addon from {src}. Do not edit; edit the manifest."
 
 
 class Problem(Exception):
     pass
 
 
+# ----------------------------------------------------------------------------- tree
+
+
+class Tree:
+    """Repo files read from disk, with pending edits held in memory.
+
+    Every command computes its edits against a Tree and writes them in one go
+    (or not at all), so a failed check never leaves a half-edited repo.
+    """
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.edits: dict[str, str | None] = {}
+
+    def read(self, path: str) -> str | None:
+        if path in self.edits:
+            return self.edits[path]
+        f = self.root / path
+        return f.read_text(encoding="utf-8") if f.is_file() else None
+
+    def need(self, path: str) -> str:
+        text = self.read(path)
+        if text is None:
+            raise Problem(f"{path}: missing")
+        return text
+
+    def write(self, path: str, text: str | None) -> None:
+        self.edits[path] = text
+
+    def changes(self) -> dict[str, tuple[str | None, str | None]]:
+        out = {}
+        for path, new in self.edits.items():
+            f = self.root / path
+            old = f.read_text(encoding="utf-8") if f.is_file() else None
+            if old != new:
+                out[path] = (old, new)
+        return out
+
+    def flush(self, dest: Path | None = None) -> list[str]:
+        dest = dest or self.root
+        done = []
+        base = dest.resolve()
+        for path, (_, new) in sorted(self.changes().items()):
+            f = (dest / path).resolve()
+            # Every path is repo-relative and built from fixed names or schema-checked
+            # manifest fields; refuse anything that would land outside the tree anyway.
+            if not f.is_relative_to(base):
+                raise Problem(f"refusing to write outside {base}: {path}")
+            if new is None:
+                if f.is_file():
+                    f.unlink()
+            else:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(new, encoding="utf-8")
+            done.append(path)
+        return done
+
+
+def diff_text(path: str, old: str | None, new: str | None) -> str:
+    return "".join(
+        difflib.unified_diff(
+            (old or "").splitlines(keepends=True),
+            (new or "").splitlines(keepends=True),
+            f"a/{path}",
+            f"b/{path}",
+        )
+    )
+
+
 # ----------------------------------------------------------------------------- loading
 
-def addon_dirs(root: Path) -> list[Path]:
-    base = root / ADDONS
+
+def manifest_paths(tree: Tree) -> list[str]:
+    base = tree.root / ADDONS
     if not base.is_dir():
         return []
-    return sorted(p for p in base.iterdir()
-                  if p.is_dir() and not p.name.startswith((".", "_")) and p.name not in NOT_ADDONS
-                  and (p / "addon.yaml").is_file())
-
-
-def load(root: Path, names: list[str] | None = None) -> list[dict]:
     out = []
-    for d in addon_dirs(root):
-        doc = yaml.safe_load((d / "addon.yaml").read_text(encoding="utf-8"))
+    for p in sorted(base.iterdir()):
+        if p.is_dir() and not p.name.startswith((".", "_")) and p.name not in NOT_ADDONS:
+            rel = f"{ADDONS}/{p.name}/addon.yaml"
+            if tree.read(rel) is not None:
+                out.append(rel)
+    return out
+
+
+def load(tree: Tree, names: list[str] | None = None) -> list[dict]:
+    out = []
+    for rel in manifest_paths(tree):
+        doc = yaml.safe_load(tree.need(rel))
         if not isinstance(doc, dict):
-            raise Problem(f"{d}/addon.yaml: not a mapping")
-        doc["_dir"] = d.relative_to(root).as_posix()
+            raise Problem(f"{rel}: not a mapping")
+        doc["_file"] = rel
+        doc["_dir"] = rel.rsplit("/", 1)[0]
         out.append(doc)
     if names:
         known = {a.get("name") for a in out}
@@ -99,44 +188,92 @@ def public(addon: dict) -> dict:
     return {k: v for k, v in addon.items() if not k.startswith("_")}
 
 
-def live(addons: list[dict]) -> list[dict]:
-    return [a for a in addons if a.get("status") == "live"]
+def deployed(addons: list[dict]) -> list[dict]:
+    """Add-ons whose items exist in the deployed files (pilot: hand-owned, enabled: generated)."""
+    return [a for a in addons if a.get("status") in ("pilot", "enabled")]
+
+
+def enabled(addons: list[dict]) -> list[dict]:
+    return [a for a in addons if a.get("status") == "enabled"]
 
 
 # ----------------------------------------------------------------------------- schema
 
-def schema_problems(root: Path, addon: dict) -> list[str]:
-    schema = json.loads((root / SCHEMA).read_text(encoding="utf-8"))
-    doc = public(addon)
-    where = f"{addon['_dir']}/addon.yaml"
+
+def schema_problems(tree: Tree, addon: dict) -> list[str]:
     try:
-        import jsonschema  # type: ignore
-    except ImportError:
-        missing = [k for k in schema["required"] if k not in doc]
-        extra = [k for k in doc if k not in schema["properties"]]
-        return ([f"{where}: missing required key {k!r}" for k in missing]
-                + [f"{where}: unknown key {k!r}" for k in extra])
+        import jsonschema
+    except ImportError as e:  # pragma: no cover - CI installs it
+        raise Problem("jsonschema is not installed (pip install jsonschema)") from e
+    schema = json.loads(tree.need(SCHEMA))
     validator = jsonschema.Draft202012Validator(schema)
-    return [f"{where}: {'/'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message}"
-            for e in sorted(validator.iter_errors(doc), key=lambda e: list(map(str, e.absolute_path)))]
+    where = addon["_file"]
+    return [
+        f"{where}: {'/'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message}"
+        for e in sorted(
+            validator.iter_errors(public(addon)), key=lambda e: list(map(str, e.absolute_path))
+        )
+    ]
 
 
-# ----------------------------------------------------------------------------- rendering
+# ----------------------------------------------------------------------------- image
+
+
+def has_digest(ref: str) -> bool:
+    return "@sha256:" in ref
+
+
+def stack_path(a: dict) -> str:
+    if a["status"] == "example":
+        return f"{a['_dir']}/generated/stack.yml"
+    return f"swarm/stacks/{a['stack']['name']}/stack.yml"
+
+
+def hand_stack(tree: Tree, a: dict) -> dict | None:
+    text = tree.read(f"swarm/stacks/{a['stack']['name']}/stack.yml")
+    return yaml.safe_load(text) if text is not None else None
+
+
+def image_ref(tree: Tree, a: dict) -> str:
+    """The pinned image. A pilot's pin is owned by its hand-written stack file."""
+    ref = a["image"]["ref"]
+    if has_digest(ref):
+        return ref
+    doc = hand_stack(tree, a)
+    svc = ((doc or {}).get("services") or {}).get(a["stack"]["service"]) or {}
+    pinned = str(svc.get("image") or "")
+    if pinned.split("@", 1)[0] != ref:
+        raise Problem(
+            f"{a['name']}: image repository {ref!r} does not match the stack file's {pinned!r}"
+        )
+    return pinned
+
+
+# ----------------------------------------------------------------------------- generators
+
 
 def _yaml(data) -> str:
-    return yaml.safe_dump(data, sort_keys=False, default_flow_style=False, width=1000, allow_unicode=True)
+    return yaml.safe_dump(
+        data, sort_keys=False, default_flow_style=False, width=1000, allow_unicode=True
+    )
 
 
-def stack_doc(a: dict) -> dict:
+def stack_doc(a: dict, image: str) -> dict:
     s = a["stack"]
     logs = a["logs"]
-    ports = [{"target": p["container"], "published": p["host"], "protocol": p["proto"], "mode": "host"}
-             for p in a["ports"]]
+    ports = [
+        {"target": p["container"], "published": p["host"], "protocol": p["proto"], "mode": "host"}
+        for p in a["ports"]
+    ]
     volumes = [
-        {"type": "bind", "source": f"{LOG_ROOT}/{logs['dir']}", "target": logs.get("mount", "/var/log/honeypot")},
+        {
+            "type": "bind",
+            "source": f"{LOG_ROOT}/{logs['dir']}",
+            "target": logs.get("mount", "/var/log/honeypot"),
+        },
         {"type": "bind", "source": MARKERS, "target": "/markers", "read_only": True},
     ] + [dict(v) for v in s.get("volumes", [])]
-    svc: dict = {"image": a["image"]["ref"], "ports": ports, "volumes": volumes}
+    svc: dict = {"image": image, "ports": ports, "volumes": volumes}
     if s.get("environment"):
         svc["environment"] = dict(s["environment"])
     if s.get("user"):
@@ -153,23 +290,38 @@ def stack_doc(a: dict) -> dict:
         "mode": "replicated",
         "replicas": 1,
         "placement": {"constraints": ["node.labels.sensor == true"]},
-        "resources": {"limits": {"cpus": s["resources"]["cpus"], "memory": s["resources"]["memory"]}},
+        "resources": {
+            "limits": {"cpus": s["resources"]["cpus"], "memory": s["resources"]["memory"]}
+        },
         "restart_policy": {"condition": "any", "delay": "5s", "window": "60s"},
         # Host-mode ports: two tasks must never contend for the same port, so
         # every update and rollback is stop-first.
-        "update_config": {"parallelism": 1, "delay": "5s", "monitor": "100s", "failure_action": "rollback",
-                          "max_failure_ratio": 0, "order": "stop-first"},
-        "rollback_config": {"parallelism": 1, "delay": "0s", "monitor": "100s", "failure_action": "pause",
-                            "order": "stop-first"},
+        "update_config": {
+            "parallelism": 1,
+            "delay": "5s",
+            "monitor": "100s",
+            "failure_action": "rollback",
+            "max_failure_ratio": 0,
+            "order": "stop-first",
+        },
+        "rollback_config": {
+            "parallelism": 1,
+            "delay": "0s",
+            "monitor": "100s",
+            "failure_action": "pause",
+            "order": "stop-first",
+        },
         "labels": {"apiary.pause": "safe", "apiary.pause.reason": s["pause_reason"]},
     }
     return {
         "services": {s["service"]: svc},
-        "networks": {"decoy": {
-            "driver": "overlay",
-            "ipam": {"config": [{"subnet": s["subnet"]}]},
-            "driver_opts": {"com.docker.network.driver.mtu": "1310"},
-        }},
+        "networks": {
+            "decoy": {
+                "driver": "overlay",
+                "ipam": {"config": [{"subnet": s["subnet"]}]},
+                "driver_opts": {"com.docker.network.driver.mtu": "1310"},
+            }
+        },
     }
 
 
@@ -177,59 +329,147 @@ def _comment(text: str) -> str:
     return "".join(f"# {line}".rstrip() + "\n" for line in text.rstrip("\n").splitlines())
 
 
-def render_stack(a: dict) -> str:
-    head = _comment(GENERATED_NOTE.format(src=f"{a['_dir']}/addon.yaml"))
+def render_stack(a: dict, image: str) -> str:
+    head = _comment(GENERATED_NOTE.format(src=a["_file"]))
     if a["stack"].get("header"):
         head += "#\n" + _comment(a["stack"]["header"])
-    return head + _yaml(stack_doc(a))
+    return head + _yaml(stack_doc(a, image))
 
 
-def stack_path(a: dict) -> str:
-    if a["status"] == "live":
-        return f"swarm/stacks/{a['stack']['name']}/stack.yml"
-    return f"{a['_dir']}/generated/stack.yml"
+def rules_tokens(a: dict) -> list[str]:
+    return [
+        f"{p['proto']}:{p['public']}:{HUB_ADDR}:{p['host']}"
+        + (":pp" if p["attribution"] == "proxy-protocol" else "")
+        for p in a["ports"]
+    ]
 
 
-def guard_rows(addons: list[dict]) -> list[str]:
-    out = []
-    for a in addons:
-        out.append(f"# addon {a['name']} ({stack_path(a)})")
-        out += [f"{p['proto']} {p['host']}" for p in a["ports"]]
-    return out
+def guard_rows(a: dict) -> list[str]:
+    return [f"{p['proto']} {p['host']}" for p in a["ports"]]
 
 
-def filebeat_paths(addons: list[dict]) -> list[str]:
-    return [f"- /logs/{a['logs']['dir']}/*.json" for a in addons if a["ingest"]["read_from"] == "raw"]
+def raw_path(a: dict) -> str:
+    return f"/logs/{a['logs']['dir']}/*.json"
+
+
+def filebeat_paths(a: dict) -> list[str]:
+    return [f"- {raw_path(a)}"] if a["ingest"]["read_from"] == "raw" else []
 
 
 def _flow(d: dict) -> str:
     return "{" + ", ".join(f"{k}: {v}" for k, v in d.items()) + "}"
 
 
-def filebeat_personas(addons: list[dict]) -> list[str]:
-    out = []
-    for a in addons:
-        persona = a["ingest"].get("persona")
-        if not persona:
-            continue
-        name = a["name"] if a["ingest"]["read_from"] == "enriched" else None
-        path = f"enriched/{name}.json" if name else f"{a['logs']['dir']}/{a['logs']['file']}"
-        out += ["- add_fields:", "    target: honeypot", f"    fields: {_flow(persona)}",
-                f"    when.contains: {{log.file.path: \"{path}\"}}"]
-    return out
+def read_path(a: dict) -> str:
+    """The file Filebeat reads this sensor from (as log.file.path contains it)."""
+    if a["ingest"]["read_from"] == "enriched":
+        return f"enriched/{a['name']}.json"
+    return f"{a['logs']['dir']}/{a['logs']['file']}"
+
+
+def filebeat_personas(a: dict) -> list[str]:
+    persona = a["ingest"].get("persona")
+    if not persona:
+        return []
+    return [
+        "- add_fields:",
+        "    target: honeypot",
+        f"    fields: {_flow(persona)}",
+        f'    when.contains: {{log.file.path: "{read_path(a)}"}}',
+    ]
+
+
+def ingest_route(a: dict) -> dict:
+    ing = a["ingest"]
+    if ing["index"] == "honeypot-v2":
+        route = dict(SHARED_INGEST)
+    else:
+        c = ing["custom"]
+        route = {
+            "index": f"{c['index']}-%{{+yyyy.MM.dd}}",
+            "logset": c["logset"],
+            "default_pipeline": f"{c['index']}-pipeline",
+            "ilm_policy": c["ilm_policy"],
+            "filebeat_input": f"{c['index']}-raw",
+        }
+    route["reads"] = f"/logs/{read_path(a)}"
+    route["enrichment"] = a["enrichment"]["roster"]
+    return route
+
+
+def index_template(a: dict) -> dict:
+    """Index template for a custom-index add-on (the shared honeypot-v2 template otherwise)."""
+    c = a["ingest"]["custom"]
+    return {
+        "index_patterns": [f"{c['index']}-*"],
+        "priority": c["priority"],
+        "template": {
+            "settings": {
+                "index.lifecycle.name": c["ilm_policy"],
+                "index.default_pipeline": f"{c['index']}-pipeline",
+                "index.number_of_replicas": 0,
+                "index.mapping.total_fields.limit": c.get("total_fields_limit", 200),
+                "index.mapping.ignore_malformed": True,
+                "index.refresh_interval": "5s",
+            },
+            "mappings": {"properties": c["mappings"]},
+        },
+        "_meta": {"apiary_addon": a["name"], "generated": GENERATED_NOTE.format(src=a["_file"])},
+    }
+
+
+def ingest_pipeline(a: dict) -> dict:
+    c = a["ingest"]["custom"]
+    processors = copy.deepcopy(c.get("processors", []))
+    # Every custom pipeline stamps the sensor id the way geoip-honeypot does for
+    # the shared stream, so cross-index queries on event.sensor keep working.
+    processors.append({"set": {"field": "event.sensor", "value": a["name"], "override": False}})
+    return {
+        "description": f"{a['name']} add-on default pipeline. "
+        + GENERATED_NOTE.format(src=a["_file"]),
+        "processors": processors,
+        "on_failure": [
+            {"set": {"field": "event.kind", "value": "pipeline_error"}},
+            {"set": {"field": "error.message", "value": "{{ _ingest.on_failure_message }}"}},
+        ],
+    }
+
+
+def filebeat_custom_input(a: dict) -> str:
+    c = a["ingest"]["custom"]
+    doc = [
+        {
+            "type": "filestream",
+            "id": f"{c['index']}-raw",
+            "file_identity.fingerprint": None,
+            "prospector.scanner.fingerprint.enabled": True,
+            "paths": [f"/logs/{read_path(a)}"],
+            "parsers": [{"ndjson": {"overwrite_keys": True, "add_error_key": True}}],
+            "fields": {"logset": c["logset"], "sensor": a["name"]},
+            "fields_under_root": True,
+        }
+    ]
+    route = [{"index": f"{c['index']}-%{{+yyyy.MM.dd}}", "when.equals": {"logset": c["logset"]}}]
+    return (
+        "# " + GENERATED_NOTE.format(src=a["_file"]) + "\n"
+        "# filebeat.inputs entry:\n" + _yaml(doc) + "# output.elasticsearch.indices entry:\n"
+        "" + _yaml(route)
+    )
 
 
 def catalog_entry(a: dict) -> dict:
     d = a["dashboard"]
     return {
         "id": a["name"],
+        "status": a["status"],
+        "active": a["status"] in ("pilot", "enabled"),
         "kind": d["kind"],
         "what": d["what"],
         "protocols": d["protocols"],
         "ports": [{"proto": p["proto"], "port": p["public"]} for p in a["ports"]],
         "ingress": d["ingress"],
         "attribution": sorted({p["attribution"] for p in a["ports"]}),
-        "index": a["ingest"]["index"],
+        "ingest": {k: v for k, v in ingest_route(a).items() if k in ("index", "default_pipeline")},
         "columns": d["columns"],
         "artefacts": d["artefacts"],
         "tops": d["tops"],
@@ -241,144 +481,92 @@ def render_catalog(addons: list[dict]) -> str:
     doc = {
         "_generated": GENERATED_NOTE.format(src="addons/*/addon.yaml"),
         "version": 1,
-        "sensors": [catalog_entry(a) for a in live(addons)],
+        # Disabled add-ons stay listed (active: false): their indexed history
+        # is kept and still has to render.
+        "sensors": [catalog_entry(a) for a in addons if a["status"] != "example"],
     }
     return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
 
 
-# ----------------------------------------------------------------------------- regions
-
-def _markers(region: str) -> tuple[str, str]:
-    return (f"# BEGIN GENERATED apiary-addon:{region}", f"# END GENERATED apiary-addon:{region}")
-
-
-def replace_region(text: str, region: str, body: list[str], path: str) -> str:
-    begin, end = _markers(region)
-    lines = text.splitlines(keepends=True)
-    starts = [i for i, l in enumerate(lines) if l.strip().startswith(begin)]
-    ends = [i for i, l in enumerate(lines) if l.strip() == end]
-    if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
-        raise Problem(f"{path}: needs exactly one '{begin}' ... '{end}' region")
-    indent = lines[starts[0]][: len(lines[starts[0]]) - len(lines[starts[0]].lstrip())]
-    new = [indent + b + "\n" if b else "\n" for b in body]
-    return "".join(lines[: starts[0] + 1] + new + lines[ends[0]:])
-
-
-def region_body(text: str, region: str) -> list[str]:
-    begin, end = _markers(region)
-    lines = text.splitlines()
-    s = next(i for i, l in enumerate(lines) if l.strip().startswith(begin))
-    e = next(i for i, l in enumerate(lines) if l.strip() == end)
-    return [l.strip() for l in lines[s + 1:e]]
-
-
-# ----------------------------------------------------------------------------- render
-
-def planned_files(root: Path, addons: list[dict]) -> dict[str, str]:
-    """path -> desired content for every file render owns (whole files and region hosts)."""
-    files: dict[str, str] = {}
-    for a in addons:
-        files[stack_path(a)] = render_stack(a)
-        if a["status"] == "example":
-            gen = a["_dir"] + "/generated"
-            files[f"{gen}/guard-rows.txt"] = "\n".join(guard_rows([a])) + "\n"
-            fb = filebeat_paths([a]) + filebeat_personas([a])
-            files[f"{gen}/filebeat.yml"] = (
-                "# " + GENERATED_NOTE.format(src=f"{a['_dir']}/addon.yaml") + "\n"
-                "# What render would add to filebeat.yml's honeypot-json input and processors.\n"
-                + ("\n".join(fb) + "\n" if fb else "# (nothing: the enriched glob already covers it)\n"))
-            files[f"{gen}/catalog-entry.json"] = json.dumps(catalog_entry(a), indent=2, ensure_ascii=False) + "\n"
-            files[f"{gen}/portbridge-rules.txt"] = " ".join(rules_tokens(a)) + "\n"
-    lv = live(addons)
-    guard = (root / GUARD).read_text(encoding="utf-8")
-    files[GUARD] = replace_region(guard, "guard-rows", guard_rows(lv), GUARD)
-    fb = (root / FILEBEAT).read_text(encoding="utf-8")
-    fb = replace_region(fb, "filebeat-paths", filebeat_paths(lv), FILEBEAT)
-    fb = replace_region(fb, "filebeat-personas", filebeat_personas(lv), FILEBEAT)
-    files[FILEBEAT] = fb
-    files[CATALOG] = render_catalog(addons)
+def example_files(tree: Tree, a: dict) -> dict[str, str]:
+    """Everything `enable` would write, rendered next to an example manifest instead."""
+    gen = a["_dir"] + "/generated"
+    note = "# " + GENERATED_NOTE.format(src=a["_file"]) + "\n"
+    files = {
+        f"{gen}/stack.yml": render_stack(a, image_ref(tree, a)),
+        f"{gen}/portbridge-rules.txt": note
+        + "# tokens enable adds to the RULES string in vps/docker-compose.yml\n"
+        + " ".join(rules_tokens(a))
+        + "\n",
+        f"{gen}/firewall-ports.txt": note
+        + "# public ports enable adds to TCP_PORTS / UDP_PORTS in vps/honeypot-firewall.sh\n"
+        + "".join(f"{p['proto']} {p['public']}\n" for p in a["ports"]),
+        f"{gen}/guard-rows.txt": note
+        + "# rows enable renders into the guard-rows region of the homeserver guard list\n"
+        + "\n".join(guard_rows(a))
+        + "\n",
+        f"{gen}/catalog-entry.json": json.dumps(catalog_entry(a), indent=2, ensure_ascii=False)
+        + "\n",
+        f"{gen}/ingest-route.json": json.dumps(ingest_route(a), indent=2) + "\n",
+    }
+    fb = filebeat_paths(a) + filebeat_personas(a)
+    if a["ingest"]["index"] == "custom":
+        files[f"{gen}/filebeat.yml"] = filebeat_custom_input(a)
+        files[f"{gen}/index-template.json"] = json.dumps(index_template(a), indent=2) + "\n"
+        files[f"{gen}/ingest-pipeline.json"] = json.dumps(ingest_pipeline(a), indent=2) + "\n"
+    else:
+        files[f"{gen}/filebeat.yml"] = (
+            note + "# entries enable renders into filebeat.yml's honeypot-json regions\n"
+            "" + ("\n".join(fb) + "\n" if fb else "# (none: /logs/enriched/*.json covers it)\n")
+        )
     return files
 
 
-def cmd_render(root: Path, check: bool) -> int:
-    addons = load(root)
-    problems = [p for a in addons for p in schema_problems(root, a)]
-    if problems:
-        print("\n".join(problems), file=sys.stderr)
-        return 1
-    drift = []
-    for path, want in planned_files(root, addons).items():
-        f = root / path
-        have = f.read_text(encoding="utf-8") if f.is_file() else None
-        if have == want:
-            continue
-        drift.append(path)
-        if check:
-            sys.stdout.writelines(difflib.unified_diff(
-                (have or "").splitlines(keepends=True), want.splitlines(keepends=True),
-                f"a/{path}", f"b/{path}"))
-        else:
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(want, encoding="utf-8")
-            print(f"rendered {path}")
-    if check and drift:
-        print(f"\n{len(drift)} generated file(s) out of sync: run scripts/apiary addon render", file=sys.stderr)
-        return 1
-    if not drift:
-        print("generated files in sync")
-    return 0
-
-
-# ----------------------------------------------------------------------------- cross-checks
-
-def rules_tokens(a: dict) -> list[str]:
-    return [f"{p['proto']}:{p['public']}:{HUB_ADDR}:{p['host']}" + (":pp" if p["attribution"] == "proxy-protocol" else "")
-            for p in a["ports"]]
-
+# ----------------------------------------------------------------------------- shared-file parsers
 
 RULES_LINE = re.compile(r'^(\s*-\s*"RULES=)([^"]*)(")\s*$', re.M)
+FW_LIST = re.compile(r'^(TCP_PORTS|UDP_PORTS)="([^"]*)"', re.M)
+ROSTER_ADD = re.compile(
+    r'add\(\s*"([a-z0-9-]+)"\s*,\s*logs_dir\.join\("([^"]+)"\)\.join\("([^"]+)"\)\s*,\s*(enrich_[a-z_]+)\s*\)'
+)
+EXPOSURE_ROW = re.compile(r'sensor:\s*"([a-z0-9-]+)".*?ports:\s*&\[([^\]]*)\]', re.S)
+EXPOSURE_PORT = re.compile(r"(tcpx|tcp|udp)\(\s*(\d+)\s*,\s*(\d+)\s*\)")
 
 
-def compose_rules(text: str, path: str) -> list[str]:
+def compose_rules(text: str) -> list[str]:
     m = RULES_LINE.findall(text)
     if len(m) != 1:
-        raise Problem(f"{path}: expected exactly one '- \"RULES=...\"' line, found {len(m)}")
+        raise Problem(f"{VPS_COMPOSE}: expected exactly one '- \"RULES=...\"' line, found {len(m)}")
     return m[0][1].split()
 
 
-FW_LIST = re.compile(r'^(TCP_PORTS|UDP_PORTS)="([^"]*)"', re.M)
-
-
-def firewall_ports(text: str) -> dict[str, set[int]]:
-    out = {"tcp": set(), "udp": set()}
+def firewall_lists(text: str) -> dict[str, list[int]]:
+    out: dict[str, list[int]] = {"tcp": [], "udp": []}
     for key, val in FW_LIST.findall(text):
-        out["tcp" if key == "TCP_PORTS" else "udp"] |= {int(x) for x in val.split()}
+        out["tcp" if key == "TCP_PORTS" else "udp"] += [int(x) for x in val.split()]
     return out
 
 
-ROSTER_ADD = re.compile(r'add\(\s*"([a-z0-9-]+)"\s*,\s*logs_dir\.join\("([^"]+)"\)\.join\("([^"]+)"\)\s*,\s*(enrich_[a-z_]+)\s*\)')
+def roster_entries(text: str) -> list[tuple[str, str, str, str]]:
+    return ROSTER_ADD.findall(text)
 
 
-def roster(text: str) -> dict[str, tuple[str, str, str]]:
-    return {n: (d, f, fn) for n, d, f, fn in ROSTER_ADD.findall(text)}
-
-
-EXPOSURE_ROW = re.compile(r'sensor:\s*"([a-z0-9-]+)".*?ports:\s*&\[([^\]]*)\]', re.S)
-EXPOSURE_PORT = re.compile(r'(tcpx|tcp|udp)\(\s*(\d+)\s*,\s*(\d+)\s*\)')
-
-
-def exposure(text: str) -> dict[str, list[tuple[str, int, int, bool]]]:
+def exposure(text: str) -> dict[str, list[list[tuple[str, int, int, bool]]]]:
+    """sensor -> list of rows (a sensor listed twice shows up as two rows)."""
     out: dict[str, list] = {}
     body = text.split("const EXPOSURE", 1)[1] if "const EXPOSURE" in text else text
     body = body.split("\n];", 1)[0]
     for name, ports in EXPOSURE_ROW.findall(body):
-        out[name] = [("udp" if k == "udp" else "tcp", int(pub), int(host), k == "tcpx")
-                     for k, pub, host in EXPOSURE_PORT.findall(ports)]
+        row = [
+            ("udp" if k == "udp" else "tcp", int(pub), int(host), k == "tcpx")
+            for k, pub, host in EXPOSURE_PORT.findall(ports)
+        ]
+        out.setdefault(name, []).append(row)
     return out
 
 
-def filebeat_tailed(text: str) -> list[str]:
-    """Every path in the honeypot-json input, regions included (comment lines skipped)."""
+def honeypot_json_paths(text: str) -> list[str]:
+    """Every path in Filebeat's honeypot-json input, generated regions included."""
     out, inside = [], False
     for line in text.splitlines():
         s = line.strip()
@@ -392,239 +580,840 @@ def filebeat_tailed(text: str) -> list[str]:
     return out
 
 
-def other_stack_ports(root: Path, mine: set[str]) -> dict[tuple[str, int], str]:
-    out = {}
-    for f in sorted((root / "swarm" / "stacks").glob("*/stack.yml")):
-        if f.parent.name in mine:
-            continue
-        doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
-        for svc in (doc.get("services") or {}).values():
-            for p in (svc or {}).get("ports") or []:
-                if isinstance(p, dict) and p.get("published") is not None:
-                    out[(str(p.get("protocol", "tcp")), int(p["published"]))] = f.parent.name
+def guard_row_list(text: str) -> list[tuple[str, int]]:
+    out = []
+    for line in text.splitlines():
+        s = line.strip()
+        if s and not s.startswith("#"):
+            proto, port = s.split()[:2]
+            out.append((proto, int(port)))
     return out
 
 
-def other_stack_subnets(root: Path, mine: set[str]) -> dict[str, str]:
-    out = {}
-    for f in sorted((root / "swarm" / "stacks").glob("*/stack.yml")):
-        if f.parent.name in mine:
-            continue
-        doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
-        for net in (doc.get("networks") or {}).values():
-            for c in ((net or {}).get("ipam") or {}).get("config") or []:
-                if c.get("subnet"):
-                    out[c["subnet"]] = f.parent.name
+def persona_blocks(text: str) -> list[str]:
+    """Each top-level persona add_fields processor of filebeat.yml, as 4 stripped lines."""
+    lines = [line.strip() for line in text.splitlines()]
+    out = []
+    for i, s in enumerate(lines):
+        if s == "- add_fields:" and i + 3 < len(lines) and lines[i + 1] == "target: honeypot":
+            body = [s, lines[i + 1]] + [
+                x for x in lines[i + 2 : i + 6] if x.startswith(("fields:", "when.contains:"))
+            ]
+            out.append("\n".join(body))
     return out
 
 
-def cross_problems(root: Path, addons: list[dict], everything: list[dict]) -> list[str]:
-    problems: list[str] = []
-    rules = set(compose_rules((root / VPS_COMPOSE).read_text(encoding="utf-8"), VPS_COMPOSE))
-    rule_by_public = {}
-    for t in rules:
-        parts = t.split(":")
-        rule_by_public[(parts[0], int(parts[1]))] = t
-    fw = firewall_ports((root / FIREWALL).read_text(encoding="utf-8"))
-    rost = roster((root / ROSTER).read_text(encoding="utf-8"))
-    expo = exposure((root / TOPOLOGY).read_text(encoding="utf-8"))
-    tailed = filebeat_tailed((root / FILEBEAT).read_text(encoding="utf-8"))
-    mine = {a["stack"]["name"] for a in live(everything)}
-    others = other_stack_ports(root, mine)
-    subnets = other_stack_subnets(root, mine)
+# ----------------------------------------------------------------------------- regions
 
-    seen_host: dict[tuple[str, int], str] = {}
-    seen_public: dict[tuple[str, int], str] = {}
-    seen_subnet: dict[str, str] = {}
-    seen_stack: dict[str, str] = {}
-    for a in everything:
-        n = a["name"]
-        if a["stack"]["name"] in seen_stack:
-            problems.append(f"{n}: stack name {a['stack']['name']} also used by {seen_stack[a['stack']['name']]}")
-        seen_stack[a["stack"]["name"]] = n
-        if a["status"] != "live":
+
+def _markers(region: str) -> tuple[str, str]:
+    return (
+        f"# BEGIN GENERATED apiary-addon:{region} (scripts/apiary addon; edit addons/*/addon.yaml)",
+        f"# END GENERATED apiary-addon:{region}",
+    )
+
+
+def _region_span(lines: list[str], region: str) -> tuple[int, int] | None:
+    begin, end = _markers(region)
+    starts = [i for i, s in enumerate(lines) if s.strip() == begin]
+    ends = [i for i, s in enumerate(lines) if s.strip() == end]
+    if not starts and not ends:
+        return None
+    if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
+        raise Problem(f"region apiary-addon:{region} is malformed")
+    return starts[0], ends[0]
+
+
+def region_lines(text: str, region: str) -> list[str]:
+    lines = text.splitlines()
+    span = _region_span(lines, region)
+    return [] if span is None else [s.strip() for s in lines[span[0] + 1 : span[1]]]
+
+
+def set_region(text: str, region: str, body: list[str], anchor) -> str:
+    """Replace the region's body; create it at anchor(lines) -> (index, indent) when missing;
+    drop it entirely when the body is empty (so an uninstall restores the file byte for byte)."""
+    lines = text.splitlines(keepends=True)
+    span = _region_span([s.rstrip("\n") for s in lines], region)
+    begin, end = _markers(region)
+    if span is None:
+        if not body:
+            return text
+        at, indent = anchor([s.rstrip("\n") for s in lines])
+        start, stop = at, at
+    else:
+        start, stop = span[0], span[1] + 1
+        indent = lines[span[0]][: len(lines[span[0]]) - len(lines[span[0]].lstrip())]
+    block = []
+    if body:
+        block = [indent + begin + "\n"] + [indent + b + "\n" for b in body] + [indent + end + "\n"]
+    return "".join(lines[:start] + block + lines[stop:])
+
+
+def _anchor_end(lines: list[str]) -> tuple[int, str]:
+    return len(lines), ""
+
+
+def _anchor_before_enriched(lines: list[str]) -> tuple[int, str]:
+    inside = False
+    for i, s in enumerate(lines):
+        if s.strip().startswith("id: honeypot-json"):
+            inside = True
+        elif inside and s.strip() == "- /logs/enriched/*.json":
+            return i, s[: len(s) - len(s.lstrip())]
+    raise Problem(f"{FILEBEAT}: no '- /logs/enriched/*.json' path in the honeypot-json input")
+
+
+def _anchor_after_processors(lines: list[str]) -> tuple[int, str]:
+    for i, s in enumerate(lines):
+        if s == "processors:":
+            return i + 1, "  "
+    raise Problem(f"{FILEBEAT}: no top-level 'processors:' list")
+
+
+def remove_lines_outside(text: str, wanted: list[str], regions: list[str]) -> tuple[str, int]:
+    """Remove lines whose stripped text equals one of wanted, outside the named regions."""
+    lines = text.splitlines(keepends=True)
+    spans = [s for r in regions if (s := _region_span([x.rstrip("\n") for x in lines], r))]
+    keep, removed = [], 0
+    for i, line in enumerate(lines):
+        inside = any(a <= i <= b for a, b in spans)
+        if not inside and line.strip() in wanted:
+            removed += 1
             continue
-        for p in a["ports"]:
-            for key, seen, what in (((p["proto"], p["host"]), seen_host, "host"),
-                                    ((p["proto"], p["public"]), seen_public, "public")):
-                if key in seen and seen[key] != n:
-                    problems.append(f"{n}: {what} port {key[0]}/{key[1]} also claimed by add-on {seen[key]}")
-                seen[key] = n
-            if (p["proto"], p["host"]) in others:
-                problems.append(f"{n}: host port {p['proto']}/{p['host']} also published by stack "
-                                f"{others[(p['proto'], p['host'])]}")
-        sn = a["stack"]["subnet"]
-        if sn in seen_subnet or sn in subnets:
-            problems.append(f"{n}: subnet {sn} also used by {seen_subnet.get(sn) or subnets.get(sn)}")
-        seen_subnet[sn] = n
-        ipaddress.ip_network(sn)
-
-    for a in addons:
-        n = a["name"]
-        if a["ingest"]["index"] != "honeypot-v2":
-            problems.append(f"{n}: ingest.index {a['ingest']['index']!r} is reserved for phase 2; "
-                            "the phase-1 renderer only knows the shared honeypot-v2 stream")
-        if a["status"] != "live":
-            continue
-        for p, token in zip(a["ports"], rules_tokens(a)):
-            have = rule_by_public.get((p["proto"], p["public"]))
-            if have != token:
-                problems.append(f"{n}: {VPS_COMPOSE} RULES needs {token!r}, has {have!r} "
-                                f"(scripts/apiary addon enable {n})")
-            if p["public"] not in fw[p["proto"]]:
-                problems.append(f"{n}: {FIREWALL} {p['proto'].upper()}_PORTS lacks {p['public']} "
-                                f"(scripts/apiary addon enable {n})")
-        want_expo = sorted((p["proto"], p["public"], p["host"], p["attribution"] == "proxy-protocol")
-                           for p in a["ports"])
-        if sorted(expo.get(n, [])) != want_expo:
-            problems.append(f"{n}: {TOPOLOGY} EXPOSURE row is {sorted(expo.get(n, []))}, manifest says {want_expo}")
-        raw_glob = f"/logs/{a['logs']['dir']}/*.json"
-        roster_fn = a["enrichment"]["roster"]
-        if a["ingest"]["read_from"] == "enriched":
-            if roster_fn == "none":
-                problems.append(f"{n}: read_from enriched needs an enrichment.roster function")
-            got = rost.get(n)
-            want = (a["logs"]["dir"], a["logs"]["file"], roster_fn)
-            if got != want:
-                problems.append(f"{n}: {ROSTER} discover_sources has {got}, manifest says {want}")
-            if any(t.startswith(f"/logs/{a['logs']['dir']}/") for t in tailed):
-                problems.append(f"{n}: {FILEBEAT} tails {raw_glob} although the sensor is read from "
-                                f"/logs/enriched/{n}.json (every event would ship twice)")
-        else:
-            if roster_fn != "none" or n in rost:
-                problems.append(f"{n}: read_from raw, but the enrichment roster has it "
-                                f"({rost.get(n)}); its enriched copy would ship as well")
-    return problems
+        keep.append(line)
+    return "".join(keep), removed
 
 
-def cmd_validate(root: Path, names: list[str]) -> int:
-    everything = load(root)
-    addons = load(root, names or None)
-    problems = [p for a in everything for p in schema_problems(root, a)]
-    if not problems:
-        problems = cross_problems(root, addons, everything)
-    if problems:
-        print("\n".join(problems), file=sys.stderr)
-        return 1
-    print(f"{len(addons)} add-on(s) valid: {', '.join(a['name'] for a in addons)}")
-    return 0
+def drop_orphan_comment(text: str, name: str, stack: str) -> str:
+    """Drop a guard-list comment block that only introduced rows now removed."""
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].lstrip().startswith("#") and (name in lines[i] or stack in lines[i]):
+            j = i
+            while j < len(lines) and lines[j].lstrip().startswith("#"):
+                j += 1
+            nxt = lines[j] if j < len(lines) else ""
+            if not nxt.strip() or nxt.lstrip().startswith("#"):
+                i = j
+                continue
+        out.append(lines[i])
+        i += 1
+    return "".join(out)
 
 
-# ----------------------------------------------------------------------------- new / enable
-
-def cmd_new(root: Path, name: str) -> int:
-    if not re.fullmatch(r"[a-z][a-z0-9-]{1,40}", name):
-        print(f"invalid add-on name {name!r}", file=sys.stderr)
-        return 2
-    dest = root / ADDONS / name
-    if dest.exists():
-        print(f"{dest} already exists", file=sys.stderr)
-        return 1
-    text = (root / TEMPLATE).read_text(encoding="utf-8").replace("__NAME__", name)
-    dest.mkdir(parents=True)
-    (dest / "addon.yaml").write_text(text, encoding="utf-8")
-    print(f"created {dest.relative_to(root)}/addon.yaml (status: example).\n"
-          "Fill it in, then: scripts/apiary addon validate " + name + " && scripts/apiary addon render")
-    return 0
+# ----------------------------------------------------------------------------- shared-file edits
 
 
-def enable_edits(a: dict, compose: str, firewall: str, guard: str) -> tuple[str, str, str]:
-    """Return the three texts with a's tokens, ports and rows added (idempotent, nothing else touched)."""
-    m = RULES_LINE.search(compose)
-    if not m or len(RULES_LINE.findall(compose)) != 1:
-        raise Problem("compose file: expected exactly one '- \"RULES=...\"' line")
-    tokens = m.group(2).split()
+def add_rules(text: str, a: dict) -> str:
+    m = RULES_LINE.search(text)
+    tokens = compose_rules(text)
+    if m is None:
+        raise Problem(f"{VPS_COMPOSE}: no RULES line")
     for t in rules_tokens(a):
         key = t.split(":")[:2]
         clash = [x for x in tokens if x.split(":")[:2] == key and x != t]
         if clash:
-            raise Problem(f"RULES already maps {key[0]}/{key[1]} differently: {clash[0]} (want {t})")
+            raise Problem(
+                f"RULES already maps {key[0]}/{key[1]} differently: {clash[0]} (want {t})"
+            )
         if t not in tokens:
             tokens.append(t)
-    compose = compose[:m.start(2)] + " ".join(tokens) + compose[m.end(2):]
-
-    for proto in ("tcp", "udp"):
-        key = "TCP_PORTS" if proto == "tcp" else "UDP_PORTS"
-        fm = re.search(rf'^{key}="([^"]*)"', firewall, re.M)
-        if not fm:
-            raise Problem(f"firewall file: no {key}= line")
-        ports = fm.group(1).split()
-        for p in a["ports"]:
-            if p["proto"] == proto and str(p["public"]) not in ports:
-                ports.append(str(p["public"]))
-        ports = sorted(set(ports), key=int)
-        firewall = firewall[:fm.start(1)] + " ".join(ports) + firewall[fm.end(1):]
-
-    have = {tuple(l.split()) for l in guard.splitlines() if l.strip() and not l.lstrip().startswith("#")}
-    add = [f"{p['proto']} {p['host']}" for p in a["ports"] if (p["proto"], str(p["host"])) not in have]
-    if add:
-        guard = guard.rstrip("\n") + "\n" + f"# addon {a['name']} (scripts/apiary addon enable)\n" + "\n".join(add) + "\n"
-    return compose, firewall, guard
+    return text[: m.start(2)] + " ".join(tokens) + text[m.end(2) :]
 
 
-def cmd_enable(root: Path, name: str, compose_file: str, firewall_file: str, guard_file: str, apply: bool) -> int:
-    a = load(root, [name])[0]
-    paths = [Path(compose_file), Path(firewall_file), Path(guard_file)]
-    old = [p.read_text(encoding="utf-8") for p in paths]
-    new = enable_edits(a, *old)
-    changed = False
-    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    for p, o, n in zip(paths, old, new):
-        if o == n:
-            print(f"{p}: already has {name}")
-            continue
-        changed = True
-        sys.stdout.writelines(difflib.unified_diff(o.splitlines(keepends=True), n.splitlines(keepends=True),
-                                                   f"a/{p}", f"b/{p}"))
-        if apply:
-            backup = p.with_name(f"{p.name}.bak-addon-{stamp}")
-            shutil.copy2(p, backup)
-            # Write in place (same inode): a bind-mounted single file keeps
-            # pointing at the old inode when a file is replaced by rename.
-            with open(p, "r+", encoding="utf-8") as fh:
-                fh.seek(0)
-                fh.write(n)
-                fh.truncate()
-            print(f"{p}: written (backup {backup.name})")
-    if changed and not apply:
-        print("\ndry run: nothing written; add --apply")
-    if apply and changed:
-        print(f"\nnext: recreate portbridge on the VPS if RULES changed, re-apply the host guard "
-              f"(home-swarm-host-guard.sh rollback && apply) if its rows changed, then "
-              f"ops/swarm/stackctl.py ensure {a['stack']['name']}")
+def remove_rules(text: str, a: dict) -> str:
+    m = RULES_LINE.search(text)
+    tokens = compose_rules(text)
+    if m is None:
+        raise Problem(f"{VPS_COMPOSE}: no RULES line")
+    drop = set(rules_tokens(a))
+    return text[: m.start(2)] + " ".join(t for t in tokens if t not in drop) + text[m.end(2) :]
+
+
+def _edit_fw(text: str, proto: str, fn) -> str:
+    key = "TCP_PORTS" if proto == "tcp" else "UDP_PORTS"
+    m = re.search(rf'^{key}="([^"]*)"', text, re.M)
+    if not m:
+        raise Problem(f"{FIREWALL}: no {key}= line")
+    ports = fn(m.group(1).split())
+    return text[: m.start(1)] + " ".join(ports) + text[m.end(1) :]
+
+
+def add_firewall(text: str, a: dict) -> str:
+    for p in a["ports"]:
+
+        def ins(ports: list[str], port: int = p["public"]) -> list[str]:
+            if str(port) in ports:
+                return ports
+            # Insert in numeric position without reordering anything else.
+            at = next((i for i, x in enumerate(ports) if int(x) > port), len(ports))
+            return ports[:at] + [str(port)] + ports[at:]
+
+        text = _edit_fw(text, p["proto"], ins)
+    return text
+
+
+def remove_firewall(text: str, a: dict, rules_left: list[str]) -> str:
+    still = {(t.split(":")[0], int(t.split(":")[1])) for t in rules_left}
+    for p in a["ports"]:
+        if (p["proto"], p["public"]) in still:
+            continue  # another RULES token still needs the public port open
+        text = _edit_fw(
+            text, p["proto"], lambda ports, port=p["public"]: [x for x in ports if x != str(port)]
+        )
+    return text
+
+
+def set_manifest_field(text: str, key: str, value: str, indent: str = "") -> str:
+    """Rewrite one scalar line of a manifest in place, keeping every comment."""
+    pat = re.compile(rf"^({re.escape(indent)}{re.escape(key)}:\s*)(\S.*?)\s*$", re.M)
+    if not pat.search(text):
+        raise Problem(f"manifest has no '{indent}{key}:' line")
+    return pat.sub(lambda m: m.group(1) + value, text, count=1)
+
+
+# ----------------------------------------------------------------------------- render
+
+
+def render_regions(tree: Tree, addons: list[dict]) -> None:
+    """Re-render the GENERATED regions from the enabled add-ons."""
+    on = enabled(addons)
+    guard_body: list[str] = []
+    for a in on:
+        guard_body.append(f"# addon {a['name']} ({stack_path(a)})")
+        guard_body += guard_rows(a)
+    tree.write(GUARD, set_region(tree.need(GUARD), "guard-rows", guard_body, _anchor_end))
+    fb = tree.need(FILEBEAT)
+    fb = set_region(
+        fb,
+        "filebeat-paths",
+        [x for a in on for x in filebeat_paths(a)],
+        _anchor_before_enriched,
+    )
+    fb = set_region(
+        fb,
+        "filebeat-personas",
+        [x for a in on for x in filebeat_personas(a)],
+        _anchor_after_processors,
+    )
+    tree.write(FILEBEAT, fb)
+
+
+def render_all(tree: Tree, addons: list[dict]) -> None:
+    for a in addons:
+        if a["status"] == "example":
+            for path, text in example_files(tree, a).items():
+                tree.write(path, text)
+        else:
+            # Only examples keep a generated/ directory; drop a stale one.
+            for f in sorted((tree.root / a["_dir"] / "generated").glob("*")):
+                tree.write(f.relative_to(tree.root).as_posix(), None)
+            if a["status"] == "enabled":
+                tree.write(stack_path(a), render_stack(a, image_ref(tree, a)))
+    render_regions(tree, addons)
+    tree.write(CATALOG, render_catalog(addons))
+
+
+def cmd_render(tree: Tree, check: bool, out: Path | None) -> int:
+    addons = load(tree)
+    problems = [p for a in addons for p in schema_problems(tree, a)]
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        return 1
+    if out is not None:
+        for a in [a for a in addons if a["status"] == "pilot"]:
+            enable(tree, a["name"], adopt=True)
+        written = tree.flush(out)
+        print(f"cutover preview: {len(written)} file(s) under {out}")
+        for path in written:
+            print(f"  {path}")
+        return 0
+    render_all(tree, addons)
+    changes = tree.changes()
+    if check:
+        for path, (old, new) in sorted(changes.items()):
+            sys.stdout.write(diff_text(path, old, new))
+        if changes:
+            print(
+                f"\n{len(changes)} generated file(s) out of sync: run scripts/apiary addon render",
+                file=sys.stderr,
+            )
+            return 1
+        print("generated files in sync")
+        return 0
+    for path in tree.flush():
+        print(f"rendered {path}")
+    if not changes:
+        print("generated files in sync")
     return 0
+
+
+# ----------------------------------------------------------------------------- enable / disable
+
+
+def stack_parity(tree: Tree, a: dict) -> list[str]:
+    """Semantic comparison of the rendered stack with the stack file on the tree."""
+    have = hand_stack(tree, a)
+    path = f"swarm/stacks/{a['stack']['name']}/stack.yml"
+    if have is None:
+        return [f"{a['name']}: {path} missing"]
+    want = stack_doc(a, image_ref(tree, a))
+    if have == want:
+        return []
+    d = diff_text(path, _yaml(have), _yaml(want))
+    return [f"{a['name']}: {path} differs from the manifest's rendering (- file, + manifest):\n{d}"]
+
+
+def enable(tree: Tree, name: str, adopt: bool = False, allow_example: bool = False) -> dict:
+    """Install an add-on into the repo files held by tree. Returns the updated manifest."""
+    addons = load(tree)
+    a = next(x for x in addons if x["name"] == name)
+    status = a["status"]
+    if status == "example" and not allow_example:
+        raise Problem(f"{name} is an example add-on: it is never deployed")
+    if status == "pilot" and not adopt:
+        raise Problem(
+            f"{name} is a pilot: the hand-written files own it. Enabling it is the cutover "
+            "(docs/addons/EXAMPLE.md, 'Cutover'); pass --adopt to hand ownership to the manifest"
+        )
+    if a["ingest"]["index"] == "custom":
+        raise Problem(
+            f"{name}: a custom index needs its template and pipeline installed by "
+            "elasticsearch-setup.sh, which reads no add-on files yet (phase 2)"
+        )
+    text = tree.need(a["_file"])
+    if status == "pilot":
+        problems = stack_parity(tree, a)
+        if problems:
+            raise Problem("cannot adopt: " + "\n".join(problems))
+        pinned = image_ref(tree, a)  # the pin moves from the stack file into the manifest
+        text = set_manifest_field(text, "ref", pinned, indent="  ")
+        a["image"]["ref"] = pinned
+    elif not has_digest(a["image"]["ref"]):
+        raise Problem(f"{name}: image.ref must be pinned by digest to be enabled")
+    text = set_manifest_field(text, "status", "enabled")
+    tree.write(a["_file"], text)
+    a["status"] = "enabled"
+    for other in addons:
+        if other["name"] == name:
+            other.update(a)
+
+    tree.write(stack_path(a), render_stack(a, a["image"]["ref"]))
+    tree.write(VPS_COMPOSE, add_rules(tree.need(VPS_COMPOSE), a))
+    tree.write(FIREWALL, add_firewall(tree.need(FIREWALL), a))
+    if status == "pilot":
+        # Ownership moves: the hand-kept rows and paths go, the regions get them.
+        guard, _ = remove_lines_outside(tree.need(GUARD), guard_rows(a), ["guard-rows"])
+        tree.write(GUARD, drop_orphan_comment(guard, a["name"], a["stack"]["name"]))
+        fb = tree.need(FILEBEAT)
+        fb, _ = remove_lines_outside(fb, filebeat_paths(a), ["filebeat-paths"])
+        if filebeat_personas(a):
+            want = "\n".join(x.strip() for x in filebeat_personas(a))
+            if want in persona_blocks(fb):
+                fb = _remove_persona(fb, a)
+        tree.write(FILEBEAT, fb)
+    render_regions(tree, addons)
+    tree.write(CATALOG, render_catalog(addons))
+    return a
+
+
+def _remove_persona(text: str, a: dict) -> str:
+    lines = text.splitlines(keepends=True)
+    want = [x.strip() for x in filebeat_personas(a)]
+    span = _region_span([x.rstrip("\n") for x in lines], "filebeat-personas")
+    for i in range(len(lines)):
+        if span and span[0] <= i <= span[1]:
+            continue
+        window = [x.strip() for x in lines[i : i + len(want)]]
+        if window == want:
+            return "".join(lines[:i] + lines[i + len(want) :])
+    return text
+
+
+def disable(tree: Tree, name: str) -> dict:
+    addons = load(tree)
+    a = next(x for x in addons if x["name"] == name)
+    if a["status"] != "enabled":
+        raise Problem(f"{name} is {a['status']}, not enabled: nothing to uninstall")
+    text = set_manifest_field(tree.need(a["_file"]), "status", "disabled")
+    tree.write(a["_file"], text)
+    a["status"] = "disabled"
+    tree.write(f"swarm/stacks/{a['stack']['name']}/stack.yml", None)
+    rules = remove_rules(tree.need(VPS_COMPOSE), a)
+    tree.write(VPS_COMPOSE, rules)
+    tree.write(FIREWALL, remove_firewall(tree.need(FIREWALL), a, compose_rules(rules)))
+    render_regions(tree, addons)
+    tree.write(CATALOG, render_catalog(addons))
+    return a
+
+
+def cmd_enable_disable(tree: Tree, cmd: str, name: str, adopt: bool, dry_run: bool) -> int:
+    if cmd == "enable":
+        a = enable(tree, name, adopt=adopt)
+    else:
+        a = disable(tree, name)
+    changes = tree.changes()
+    for path, (old, new) in sorted(changes.items()):
+        sys.stdout.write(diff_text(path, old, new))
+    if dry_run:
+        print(f"\ndry run: {len(changes)} file(s) would change; nothing written")
+        return 0
+    for path in tree.flush():
+        print(f"wrote {path}")
+    print(
+        f"\n{name} is {a['status']} in the repo. Nothing changed live. Deploying it is a "
+        "separate, coordinated step (docs/addons/EXAMPLE.md, 'Going live')."
+    )
+    return 0
+
+
+# ----------------------------------------------------------------------------- checks
+
+
+def uniqueness_problems(tree: Tree, addons: list[dict]) -> list[str]:
+    """No two add-ons, and no add-on and a hand-written stack, claim the same thing."""
+    problems: list[str] = []
+    claimed: dict[tuple, str] = {}
+    mine = {a["stack"]["name"] for a in addons if a["status"] != "example"}
+
+    def claim(key: tuple, who: str) -> None:
+        if key in claimed and claimed[key] != who:
+            problems.append(f"{who}: {key[0]} {key[1:]} also claimed by {claimed[key]}")
+        claimed.setdefault(key, who)
+
+    for a in addons:
+        n = a["name"]
+        claim(("name", n), a["_file"])
+        claim(("stack", a["stack"]["name"]), n)
+        if a["status"] == "example":
+            continue
+        claim(("subnet", a["stack"]["subnet"]), n)
+        ipaddress.ip_network(a["stack"]["subnet"])
+        for p in a["ports"]:
+            claim(("host port", p["proto"], p["host"]), n)
+            claim(("public port", p["proto"], p["public"]), n)
+    # Hand-written stacks (not add-ons) must not collide with an add-on either.
+    for f in sorted((tree.root / "swarm" / "stacks").glob("*/stack.yml")):
+        if f.parent.name in mine:
+            continue
+        doc = yaml.safe_load(tree.read(f.relative_to(tree.root).as_posix()) or "") or {}
+        for svc in (doc.get("services") or {}).values():
+            for p in (svc or {}).get("ports") or []:
+                if isinstance(p, dict) and p.get("published") is not None:
+                    key = ("host port", str(p.get("protocol", "tcp")), int(p["published"]))
+                    if key in claimed:
+                        problems.append(f"{claimed[key]}: {key} also published by {f.parent.name}")
+        for net in (doc.get("networks") or {}).values():
+            for c in ((net or {}).get("ipam") or {}).get("config") or []:
+                key = ("subnet", c.get("subnet"))
+                if key in claimed:
+                    problems.append(f"{claimed[key]}: subnet {key[1]} also used by {f.parent.name}")
+    return problems
+
+
+def manifest_problems(a: dict) -> list[str]:
+    """Rules the schema cannot express."""
+    n, out = a["name"], []
+    ref = a["image"]["ref"]
+    if a["status"] == "pilot" and has_digest(ref):
+        out.append(
+            f"{n}: a pilot names the image repository only; the digest is owned by "
+            f"swarm/stacks/{a['stack']['name']}/stack.yml until the cutover"
+        )
+    if a["status"] in ("enabled", "disabled", "example") and not has_digest(ref):
+        out.append(f"{n}: image.ref must be pinned by digest (status {a['status']})")
+    if a["ingest"]["read_from"] == "enriched" and a["enrichment"]["roster"] == "none":
+        out.append(f"{n}: read_from enriched needs an enrichment.roster function")
+    if a["ingest"]["read_from"] == "raw" and a["enrichment"]["roster"] != "none":
+        out.append(
+            f"{n}: read_from raw with roster {a['enrichment']['roster']}: it would ship twice"
+        )
+    if a["ingest"]["index"] == "custom" and "custom" not in a["ingest"]:
+        out.append(f"{n}: ingest.index custom needs an ingest.custom block")
+    if a["ingest"]["index"] != "custom" and "custom" in a["ingest"]:
+        out.append(f"{n}: ingest.custom is only read when ingest.index is custom")
+    return out
+
+
+def ownership(tree: Tree, a: dict) -> list[tuple[str, str, bool, str]]:
+    """One row per deployed item: (item, owner, ok, detail).
+
+    pilot: the item must exist exactly once, outside any generated region.
+    enabled: exactly once, inside the generated region (or the generated stack file).
+    disabled: absent.
+    """
+    rows: list[tuple[str, str, bool, str]] = []
+    status = a["status"]
+    present = status in ("pilot", "enabled")
+    owner = "manifest" if status == "enabled" else "hand-written" if status == "pilot" else "none"
+
+    def row(item: str, count: int, in_region: bool | None, detail: str = "") -> None:
+        want = 1 if present else 0
+        ok = count == want
+        if ok and present and in_region is not None:
+            ok = in_region == (status == "enabled")
+        where = "" if in_region is None else (" in region" if in_region else " hand-kept")
+        rows.append((item, owner, ok, f"{count}x{where if count else ''} {detail}".strip()))
+
+    spath = f"swarm/stacks/{a['stack']['name']}/stack.yml"
+    stext = tree.read(spath)
+    if stext is None:
+        row(f"stack {spath}", 0, None)
+    else:
+        generated = stext.startswith("# GENERATED by scripts/apiary addon")
+        row(f"stack {spath}", 1, generated)
+
+    rules = compose_rules(tree.need(VPS_COMPOSE))
+    for t in rules_tokens(a):
+        key = t.split(":")[:2]
+        same_key = [x for x in rules if x.split(":")[:2] == key]
+        exact = rules.count(t)
+        detail = "" if exact == len(same_key) else f"(other token on {key[0]}/{key[1]}: {same_key})"
+        if detail:
+            rows.append((f"RULES {t}", owner, False, f"{exact}x {detail}"))
+        else:
+            row(f"RULES {t}", exact, None)
+
+    fw = firewall_lists(tree.need(FIREWALL))
+    for p in a["ports"]:
+        row(f"firewall {p['proto']} {p['public']}", fw[p["proto"]].count(p["public"]), None)
+
+    guard = tree.need(GUARD)
+    in_region = [
+        tuple(x.split()) for x in region_lines(guard, "guard-rows") if x and not x.startswith("#")
+    ]
+    allrows = guard_row_list(guard)
+    for p in a["ports"]:
+        k = (p["proto"], p["host"])
+        n_all = allrows.count(k)
+        n_reg = in_region.count((p["proto"], str(p["host"])))
+        row(f"guard {p['proto']} {p['host']}", n_all, n_reg == n_all if n_all else None)
+
+    fb = tree.need(FILEBEAT)
+    tailed = honeypot_json_paths(fb)
+    reg_paths = [x[2:] for x in region_lines(fb, "filebeat-paths") if x.startswith("- ")]
+    raw = raw_path(a)
+    roster = [r for r in roster_entries(tree.need(ROSTER)) if r[0] == a["name"]]
+    if a["ingest"]["read_from"] == "raw":
+        n_all = tailed.count(raw)
+        row(f"filebeat path {raw}", n_all, reg_paths.count(raw) == n_all if n_all else None)
+        rows.append(
+            (
+                "enrichment roster",
+                "code",
+                not roster,
+                "absent (raw read)" if not roster else f"present {roster}: would ship twice",
+            )
+        )
+    else:
+        double = [x for x in tailed if x.startswith(f"/logs/{a['logs']['dir']}/")]
+        rows.append(
+            (
+                f"filebeat path {raw}",
+                "-",
+                not double,
+                "not tailed (read from enriched)"
+                if not double
+                else f"tailed {double}: ships twice",
+            )
+        )
+        want = (a["name"], a["logs"]["dir"], a["logs"]["file"], a["enrichment"]["roster"])
+        if present:
+            rows.append(("enrichment roster", "code", roster == [want], f"{len(roster)}x {roster}"))
+        else:
+            # Code, not generated: an uninstalled sensor's roster entry stays and idles
+            # (its raw file no longer grows); removing it is a backend change.
+            rows.append(
+                ("enrichment roster", "code", len(roster) <= 1, f"{len(roster)}x (kept, idle)")
+            )
+
+    personas = persona_blocks(fb)
+    if filebeat_personas(a):
+        want_p = "\n".join(x.strip() for x in filebeat_personas(a))
+        reg_text = "\n".join(region_lines(fb, "filebeat-personas"))
+        n_all = personas.count(want_p)
+        row("filebeat persona", n_all, (want_p in reg_text) if n_all else None)
+    else:
+        mine = [p for p in personas if f'"{read_path(a)}"' in p]
+        rows.append(
+            ("filebeat persona", "-", not mine, "none" if not mine else f"unexpected {mine}")
+        )
+
+    expo = exposure(tree.need(TOPOLOGY)).get(a["name"], [])
+    want_e = sorted(
+        (p["proto"], p["public"], p["host"], p["attribution"] == "proxy-protocol")
+        for p in a["ports"]
+    )
+    if present:
+        ok = len(expo) == 1 and sorted(expo[0]) == want_e
+    else:
+        ok = True  # the topology row describes history too; it stays
+    rows.append(("EXPOSURE row", "code", ok, f"{len(expo)}x {[sorted(r) for r in expo]}"))
+    return rows
+
+
+def ownership_problems(tree: Tree, a: dict) -> list[str]:
+    return [
+        f"{a['name']}: {item}: {detail} (owner: {owner})"
+        for item, owner, ok, detail in ownership(tree, a)
+        if not ok
+    ]
+
+
+def validate(tree: Tree, names: list[str] | None = None) -> list[str]:
+    everything = load(tree)
+    problems = [p for a in everything for p in schema_problems(tree, a)]
+    if problems:
+        return problems
+    chosen = load(tree, names or None)
+    problems += uniqueness_problems(tree, everything)
+    for a in chosen:
+        problems += manifest_problems(a)
+    if problems:
+        return problems
+    for a in chosen:
+        if a["status"] != "example":
+            problems += ownership_problems(tree, a)
+    return problems
+
+
+def cmd_validate(tree: Tree, names: list[str]) -> int:
+    problems = validate(tree, names)
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        return 1
+    chosen = load(tree, names or None)
+    print(f"{len(chosen)} add-on(s) valid: {', '.join(a['name'] for a in chosen)}")
+    return 0
+
+
+def parity_report(tree: Tree, a: dict) -> tuple[bool, list[str]]:
+    lines = [f"## {a['name']} ({a['status']})"]
+    ok = True
+    sp = stack_parity(tree, a)
+    if sp:
+        ok = False
+        lines += [f"FAIL stack: {p}" for p in sp]
+    else:
+        lines.append(
+            f"ok   stack swarm/stacks/{a['stack']['name']}/stack.yml: the manifest renders the same "
+            "service spec, network and deploy config (YAML-equal)"
+        )
+    for item, owner, good, detail in ownership(tree, a):
+        ok &= good
+        lines.append(f"{'ok  ' if good else 'FAIL'} {item}: {detail} (owner: {owner})")
+    return ok, lines
+
+
+def cmd_parity(tree: Tree, names: list[str]) -> int:
+    addons = [a for a in load(tree, names or None) if a["status"] in ("pilot", "enabled")]
+    if not addons:
+        print("no pilot or enabled add-ons")
+        return 0
+    failed = 0
+    for a in addons:
+        ok, lines = parity_report(tree, a)
+        print("\n".join(lines) + "\n")
+        failed += not ok
+    if failed:
+        print(f"{failed} add-on(s) out of parity", file=sys.stderr)
+        return 1
+    print(f"parity: {len(addons)} add-on(s), every item has exactly one owner and matches")
+    return 0
+
+
+def cmd_check(tree: Tree) -> int:
+    problems = validate(tree)
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        return 1
+    print("validate: ok")
+    rc = cmd_render(Tree(tree.root), check=True, out=None)
+    if rc:
+        return rc
+    for a in load(tree):
+        if a["status"] == "pilot":
+            sp = stack_parity(tree, a)
+            if sp:
+                print("\n".join(sp), file=sys.stderr)
+                return 1
+    print("parity: every pilot renders its hand-written stack")
+    return 0
+
+
+# ----------------------------------------------------------------------------- new
+
+
+def cmd_new(tree: Tree, name: str) -> int:
+    if not re.fullmatch(r"[a-z][a-z0-9-]{1,40}", name):
+        print(f"invalid add-on name {name!r}", file=sys.stderr)
+        return 2
+    dest = tree.root / ADDONS / name
+    if dest.exists():
+        print(f"{dest} already exists", file=sys.stderr)
+        return 1
+    text = tree.need(TEMPLATE).replace("__NAME__", name)
+    dest.mkdir(parents=True)
+    (dest / "addon.yaml").write_text(text, encoding="utf-8")
+    print(
+        f"created {ADDONS}/{name}/addon.yaml (status: example).\n"
+        f"Fill it in, then: scripts/apiary addon validate {name} && scripts/apiary addon render"
+    )
+    return 0
+
+
+# ----------------------------------------------------------------------------- inventory
+
+
+def references(tree: Tree, names: list[str], roster: dict, dashboard: Path | None) -> list[str]:
+    """Second inventory table: the code and scripts that name each sensor."""
+    backend = sorted(
+        p
+        for p in (tree.root / BACKEND).rglob("*.rs")
+        if not p.name.endswith("_tests.rs") and "/tests/" not in p.as_posix()
+    )
+    texts = {
+        p.relative_to(tree.root / BACKEND).as_posix(): p.read_text(encoding="utf-8")
+        for p in backend
+    }
+    setup = tree.need("arcane/home/honeypot-init/analysis/elasticsearch-setup.sh")
+    pause = tree.need("scripts/honeypot-pause.sh")
+    maint = tree.need("arcane/home/honeypot-utilities/analysis/log-maintenance.sh")
+    spec = dashboard.read_text(encoding="utf-8") if dashboard and dashboard.is_file() else None
+    head = "| sensor | backend files naming it | ingest pipeline | pause roster | log pruner |"
+    sep = "|---|---|---|---|---|"
+    if spec is not None:
+        head += " sensorSpecs.ts |"
+        sep += "---|"
+    out = [head, sep]
+    for n in names:
+        q = f'"{n}"'
+        files = [f for f, t in texts.items() if q in t and f != "topology.rs"]
+        logdir = roster[n][1] if n in roster else n
+        row = (
+            f"| {n} | {', '.join(f'`{f}`' for f in files) or '–'} | "
+            f"{'✓' if n in setup else '–'} | {'✓' if n in pause else '–'} | "
+            f"{'✓' if f'/{logdir}' in maint else '–'} |"
+        )
+        if spec is not None:
+            named = re.search("['\"]" + re.escape(n) + "['\"]", spec)
+            row += f" {'✓' if named else '–'} |"
+        out.append(row)
+    return out
+
+
+def inventory(tree: Tree, dashboard: Path | None = None) -> str:
+    """Per-sensor wiring, read from the tree (docs/addons/INVENTORY.md tables)."""
+    expo = exposure(tree.need(TOPOLOGY))
+    rules = compose_rules(tree.need(VPS_COMPOSE))
+    fw = firewall_lists(tree.need(FIREWALL))
+    guard = set(guard_row_list(tree.need(GUARD)))
+    fb = tree.need(FILEBEAT)
+    tailed = honeypot_json_paths(fb)
+    personas = persona_blocks(fb)
+    roster = {r[0]: r for r in roster_entries(tree.need(ROSTER))}
+    addons = {a["name"]: a for a in load(tree)}
+    stacks: dict[str, list[str]] = {}
+    for f in sorted((tree.root / "swarm" / "stacks").glob("sensor-*/stack.yml")):
+        doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        for svc in (doc.get("services") or {}).values():
+            for v in (svc or {}).get("volumes") or []:
+                src = v.get("source", "") if isinstance(v, dict) else str(v).split(":")[0]
+                if src.startswith(LOG_ROOT + "/"):
+                    stacks.setdefault(src[len(LOG_ROOT) + 1 :].split("/")[0], []).append(
+                        f.parent.name
+                    )
+    by_public = {(t.split(":")[0], int(t.split(":")[1])): t for t in rules}
+
+    out = [
+        "| sensor | stack | public → host (RULES) | firewall | guard | Filebeat reads | persona | add-on |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for name in sorted(expo):
+        for row in expo[name]:
+            ports, fwl, grd = [], [], []
+            for proto, pub, host, pp in sorted(row):
+                tok = by_public.get((proto, pub))
+                mark = (
+                    ""
+                    if tok == f"{proto}:{pub}:{HUB_ADDR}:{host}" + (":pp" if pp else "")
+                    else " ≠RULES"
+                )
+                if tok is None:
+                    mark = " (no RULES token)"
+                ports.append(f"{proto}/{pub}→{host}{':pp' if pp else ''}{mark}")
+                fwl.append("✓" if pub in fw[proto] else f"✗{proto}/{pub}")
+                grd.append("✓" if (proto, host) in guard else f"–{proto}/{host}")
+            r = roster.get(name)
+            if r:
+                reads = f"enriched ← `{r[1]}/{r[2]}` ({r[3]})"
+            else:
+                raw = [x for x in tailed if f"/{name}" in x or x.endswith(f"/{name}.json")]
+                reads = f"raw `{raw[0]}`" if raw else "see notes"
+            rp = f'"enriched/{name}.json"' if r else f"/{name}"
+            persona = "✓" if any(rp in p for p in personas) else ""
+            stack = ", ".join(sorted(set(stacks.get(r[1] if r else name, [])))) or "Compose"
+            addon = addons.get(name, {}).get("status", "")
+            fw_s = "✓" if all(x == "✓" for x in fwl) else " ".join(x for x in fwl if x != "✓")
+            gr_s = "✓" if all(x == "✓" for x in grd) else " ".join(x for x in grd if x != "✓")
+            out.append(
+                f"| {name} | {stack} | {'<br>'.join(ports) or '–'} | {fw_s} | {gr_s} | {reads} | {persona} | {addon} |"
+            )
+    out += ["", *references(tree, sorted(expo), roster, dashboard)]
+    extra = sorted(set(roster) - set(expo))
+    if extra:
+        out += ["", "Enrichment roster sources without an EXPOSURE row (no own public port):", ""]
+        out += [f"- `{n}` ← `{roster[n][1]}/{roster[n][2]}` ({roster[n][3]})" for n in extra]
+    return "\n".join(out) + "\n"
 
 
 # ----------------------------------------------------------------------------- main
 
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="apiary addon", description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(prog="apiary addon", description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--root", type=Path, default=REPO_ROOT, help=argparse.SUPPRESS)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("new", help="scaffold addons/NAME from the template")
     p.add_argument("name")
-    p = sub.add_parser("validate", help="schema and cross-checks")
+    p = sub.add_parser("validate", help="schema, uniqueness and ownership checks")
     p.add_argument("names", nargs="*")
-    p = sub.add_parser("render", help="write the generated files")
+    p = sub.add_parser("render", help="write the files the manifests own")
     p.add_argument("--check", action="store_true", help="write nothing, exit 1 on drift")
-    p = sub.add_parser("enable", help="add NAME's RULES tokens, firewall ports and guard rows")
-    p.add_argument("name")
-    p.add_argument("--compose-file", default=None)
-    p.add_argument("--firewall-file", default=None)
-    p.add_argument("--guard-file", default=None)
-    p.add_argument("--apply", action="store_true")
+    p.add_argument("--out", type=Path, help="write the cutover preview (pilots adopted) into OUT")
+    p = sub.add_parser("parity", help="compare pilots with the hand-written files")
+    p.add_argument("names", nargs="*")
+    sub.add_parser("check", help="validate + render --check + parity (CI)")
+    for name in ("enable", "disable"):
+        p = sub.add_parser(name, help=f"{name} NAME in the repo files (nothing live)")
+        p.add_argument("name")
+        p.add_argument("--dry-run", action="store_true", help="print the diff, write nothing")
+        if name == "enable":
+            p.add_argument("--adopt", action="store_true", help="cut a pilot over to the manifest")
+    p = sub.add_parser("inventory", help="print the per-sensor wiring tables")
+    p.add_argument("--dashboard", type=Path, help="apiary-dashboard's src/lib/sensorSpecs.ts")
     args = ap.parse_args(argv)
-    root = args.root.resolve()
+    tree = Tree(args.root.resolve())
     try:
         if args.cmd == "new":
-            return cmd_new(root, args.name)
+            return cmd_new(tree, args.name)
         if args.cmd == "validate":
-            return cmd_validate(root, args.names)
+            return cmd_validate(tree, args.names)
         if args.cmd == "render":
-            return cmd_render(root, args.check)
-        return cmd_enable(root, args.name, args.compose_file or str(root / VPS_COMPOSE),
-                          args.firewall_file or str(root / FIREWALL), args.guard_file or str(root / GUARD),
-                          args.apply)
+            return cmd_render(tree, args.check, args.out)
+        if args.cmd == "parity":
+            return cmd_parity(tree, args.names)
+        if args.cmd == "check":
+            return cmd_check(tree)
+        if args.cmd == "inventory":
+            sys.stdout.write(inventory(tree, args.dashboard))
+            return 0
+        return cmd_enable_disable(
+            tree, args.cmd, args.name, getattr(args, "adopt", False), args.dry_run
+        )
     except Problem as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

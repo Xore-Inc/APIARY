@@ -16,6 +16,7 @@ real ingest-pipeline output into canonical, comparable documents.
 Canonical form: one JSON object per line, keys sorted, no spaces, in input order.
 log.file.fingerprint stays: it is a hash of the file's first KiB, not per-run.
 """
+
 from __future__ import annotations
 
 import json
@@ -57,7 +58,7 @@ def filebeat(config_path: str, events_path: str) -> None:
         ev["@timestamp"] = FIXED_TS
         if isinstance(ev.get("host"), dict) and "name" in ev["host"]:
             ev["host"]["name"] = "<filebeat-container>"
-        f = ((ev.get("log") or {}).get("file") or {})
+        f = (ev.get("log") or {}).get("file") or {}
         for k in ("inode", "device_id"):
             if k in f:
                 f[k] = f"<{k}>"
@@ -79,7 +80,9 @@ def documents(path: str) -> None:
     resp = json.load(open(path, encoding="utf-8"))
     for d in resp["docs"]:
         if "error" in d:
-            print(canon({"_golden_error": d["error"].get("type"), "reason": d["error"].get("reason")}))
+            print(
+                canon({"_golden_error": d["error"].get("type"), "reason": d["error"].get("reason")})
+            )
             continue
         print(canon(d["doc"]["_source"]))
 

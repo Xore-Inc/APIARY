@@ -1,0 +1,11 @@
+Received: from [198.51.100.23] by mail01.nexusai.local
+From: "Service Desk" <service@relay.golden.example>
+To: <user@golden.example>
+Subject: [REDACTED] mailbox quota notice
+Date: Thu, 17 Dec 2026 04:10:05 +0000
+Content-Type: text/plain; charset=utf-8
+
+Dear user, your mailbox quota is exceeded. Confirm your account at
+hxxp://login.golden.example/verify within 24 hours.
+[REDACTED: remainder of the lure; recipient names and the live phishing URL removed]
+.

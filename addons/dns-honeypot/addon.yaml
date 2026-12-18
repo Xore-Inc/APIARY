@@ -1,10 +1,13 @@
 # dns-honeypot: the DNS reflection bait as an add-on (#4112, ported in #4457).
-# scripts/apiary addon render turns this file into swarm/stacks/sensor-dns-honeypot/stack.yml,
-# its guard-list rows and its catalog entry. Edit this file, not those.
+# status: pilot. The hand-written files on main (swarm/stacks/sensor-dns-honeypot/stack.yml, the
+# RULES token, the firewall and guard lists, filebeat.yml) still own every deployed item;
+# CI proves this manifest renders the same (scripts/apiary addon parity, addons/tests/
+# test_golden.sh). Change both until the cutover (`enable --adopt`, docs/addons/EXAMPLE.md).
+# image.ref names the repository only: the digest stays in the stack file until then.
 apiVersion: apiary.addon/v1
 name: dns-honeypot
 kind: sensor
-status: live
+status: pilot
 description: >-
   From-scratch UDP DNS reflection bait (#238, #415). Logs every query (name, type,
   recursion flag, request and response size) and malformed queries; the answer is
@@ -12,7 +15,7 @@ description: >-
   cannot be used for amplification.
 issues: [238, 415, 3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-dns-honeypot@sha256:94fc2f484ba92166f81a07f2cddc3f49481cf0565c942e7822db28a45409c7b3
+  ref: ghcr.io/xore-inc/honeypot-dns-honeypot
   source: arcane/home/honeypot-dns-honeypot/dns-honeypot
 stack:
   name: sensor-dns-honeypot

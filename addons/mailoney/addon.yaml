@@ -1,10 +1,13 @@
 # mailoney: the SMTP decoy as an add-on (#4112, ported in #4457).
-# scripts/apiary addon render turns this file into swarm/stacks/sensor-mailoney/stack.yml,
-# its guard-list rows and its catalog entry. Edit this file, not those.
+# status: pilot. The hand-written files on main (swarm/stacks/sensor-mailoney/stack.yml, the
+# RULES token, the firewall and guard lists, filebeat.yml) still own every deployed item;
+# CI proves this manifest renders the same (scripts/apiary addon parity, addons/tests/
+# test_golden.sh). Change both until the cutover (`enable --adopt`, docs/addons/EXAMPLE.md).
+# image.ref names the repository only: the digest stays in the stack file until then.
 apiVersion: apiary.addon/v1
 name: mailoney
 kind: sensor
-status: live
+status: pilot
 description: >-
   SMTP decoy, vendored awhitehatter/mailoney (#1422): EHLO and AUTH PLAIN credential
   capture (login events with username and password), MAIL FROM / RCPT TO envelopes
@@ -12,7 +15,7 @@ description: >-
   json_log_patch.py adds the JSON event sink.
 issues: [1422, 3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-mailoney@sha256:2b0d72380531bf3a8ac683428c663cb85b25d45b9e265912c26326bed2a08e2e
+  ref: ghcr.io/xore-inc/honeypot-mailoney
   source: arcane/home/honeypot-mailoney/mailoney
 stack:
   name: sensor-mailoney
