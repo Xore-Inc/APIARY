@@ -132,6 +132,19 @@ class TestRetrainAcceptanceGate:
         assert (tmp_path / "current_isoforest.joblib").exists()
         assert (tmp_path / "current_hbos.joblib").exists()
 
+    def test_unloadable_persisted_model_starts_untrained_and_retrains(self, tmp_path):
+        """A model pickled by another scikit-learn release fails to load; the
+        worker must come up untrained and retrain, not crash on start."""
+        (tmp_path / "isoforest_1.joblib").write_bytes(b"not a joblib file")
+        (tmp_path / "hbos_1.joblib").write_bytes(b"not a joblib file")
+        (tmp_path / "current_isoforest.joblib").symlink_to(tmp_path / "isoforest_1.joblib")
+        (tmp_path / "current_hbos.joblib").symlink_to(tmp_path / "hbos_1.joblib")
+
+        model = IsoForestModel(model_dir=str(tmp_path))
+
+        assert model.iso is None and model.hbos is None
+        assert model.retrain(self._sources()).accepted is True
+
     def test_rejected_candidate_does_not_replace_the_active_model(self, tmp_path, monkeypatch):
         model = IsoForestModel(model_dir=str(tmp_path))
         first = model.retrain(self._sources())
