@@ -523,6 +523,32 @@ def record_replay(state: dict, artifact_dir: Path, job: str, extra: list | None 
         return {"recorded": False, "reason": str(exc)[:300]}
 
 
+MAX_DOM_SHOT = 8 * 1024 * 1024
+
+
+def export_dom_shots(dom: Path, artifact_dir: Path, job: str) -> int:
+    """dash#612 item 26: the page screenshots the launcher took with its DOM
+    snapshots, beside the result as `<job>.dom-<NNN>-<target>.jpg`. Only plain
+    files with the launcher's own names and a JPEG header are kept."""
+    if not dom.is_dir() or dom.is_symlink():
+        return 0
+    kept = 0
+    for path in sorted(dom.glob("*.jpg"))[:64]:
+        if (
+            path.is_symlink()
+            or not path.is_file()
+            or not re.fullmatch(r"\d{3}-[A-Za-z0-9]{1,8}\.jpg", path.name)
+        ):
+            continue
+        if path.stat().st_size > MAX_DOM_SHOT or path.read_bytes()[:3] != b"\xff\xd8\xff":
+            continue
+        dest = artifact_dir / f"{job}.dom-{path.name}"
+        shutil.copyfile(path, dest)
+        dest.chmod(0o640)
+        kept += 1
+    return kept
+
+
 def web_page_analysis(
     out: Path, artifact_dir: Path, job: str, target: dict, browser: dict | None, frames: dict
 ) -> dict:
@@ -583,6 +609,7 @@ def web_page_analysis(
                 log(
                     f"web page analysis: flow dump not read ({proc.returncode}): {proc.stderr.strip()[-300:]}"
                 )
+        export_dom_shots(out / "browser" / "dom", artifact_dir, job)
         (work / "browser.json").write_text(json.dumps(browser or {}))
         (work / "frames.json").write_text(json.dumps(frames or {}))
         argv = [
@@ -1970,6 +1997,7 @@ DOM_SNAPSHOT_JS = (
 DOM_SNAPSHOT_FIRST = 8  # seconds after the browser starts
 DOM_SNAPSHOT_EVERY = 20
 DOM_SNAPSHOT_ROUNDS = 8  # plus one just before the browser is closed
+DOM_NAV_SNAPSHOTS = 8  # dash#612 item 26: at most this many taken on a navigation
 
 
 def _dom_snapshot_ps(port: int) -> list:
@@ -1992,7 +2020,7 @@ def _dom_snapshot_ps(port: int) -> list:
         "    }",
         "    throw 'no answer'",
         "}",
-        "function DomSnapshot($seq) {",
+        "function DomSnapshot($seq, $trigger) {",
         '    try { $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$cdpPort/json/list" -TimeoutSec 5 -UseBasicParsing } catch { Note "dom snapshot ${seq}: no DevTools answer"; return }',
         "    foreach ($t in @($targets | Where-Object { $_.type -eq 'page' -and $_.url -match '^https?://' } | Select-Object -First 3)) {",
         "        $ws = New-Object System.Net.WebSockets.ClientWebSocket",
@@ -2008,8 +2036,12 @@ def _dom_snapshot_ps(port: int) -> list:
         "            if (-not $ctx) { throw 'no isolated world' }",
         '            CdpSend $ws (\'{"id":3,"method":"Runtime.evaluate","params":{"expression":\' + $domExpr + \',"contextId":\' + $ctx + \',"returnByValue":true,"timeout":10000}}\') $cts.Token',
         "            $answer = CdpRecv $ws 3 $cts.Token",
+        # dash#612 item 26: the page as rendered at the same instant (JPEG, bounded by CdpRecv's 16 MB).
+        '            CdpSend $ws \'{"id":4,"method":"Page.captureScreenshot","params":{"format":"jpeg","quality":70}}\' $cts.Token',
+        '            $shot = $null; try { $shot = ([regex]\'"data":"([A-Za-z0-9+/=]+)"\').Match((CdpRecv $ws 4 $cts.Token)).Groups[1].Value } catch { Note "dom snapshot ${seq}: no screenshot: $($_.Exception.Message)" }',
         "            $tid = $t.id -replace '[^A-Za-z0-9]', ''; if ($tid.Length -gt 8) { $tid = $tid.Substring(0, 8) }",
-        "            $meta = '{\"seq\":' + $seq + ',\"t\":' + ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000).ToString([Globalization.CultureInfo]::InvariantCulture) + ',\"target\":\"' + $tid + '\"}'",
+        '            $meta = \'{"seq":\' + $seq + \',"t":\' + ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000).ToString([Globalization.CultureInfo]::InvariantCulture) + \',"target":"\' + $tid + \'","trigger":"\' + $trigger + \'"}\'',
+        '            if ($shot) { [IO.File]::WriteAllBytes(("$logs\\dom\\{0:D3}-{1}.jpg" -f $seq, $tid), [Convert]::FromBase64String($shot)) }',
         "            [IO.File]::WriteAllText((\"$logs\\dom\\{0:D3}-{1}.json\" -f $seq, $tid), ('{\"apiary\":' + $meta + ',' + $answer.Substring(1)), $utf8)",
         '        } catch { Note "dom snapshot ${seq}: $($_.Exception.Message)" } finally { $ws.Dispose(); $cts.Dispose() }',
         "    }",
@@ -2027,6 +2059,15 @@ def _nav_check_ps() -> list:
     URL; if none does, open the URL once more in a new tab. Edge sometimes
     cancels its start navigation and never retries it (#4793)."""
     return [
+        # dash#612 item 26: a DOM snapshot on each navigation, not only on the timer.
+        "$navSeen = @{}; $navSnaps = 0",
+        "function NavWatch {",
+        f"    if ($navSnaps -ge {DOM_NAV_SNAPSHOTS}) {{ return }}",
+        '    try { $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$cdpPort/json/list" -TimeoutSec 2 -UseBasicParsing } catch { return }',
+        "    $moved = $false",
+        "    foreach ($t in @($targets | Where-Object { $_.type -eq 'page' -and $_.url -match '^https?://' })) { if ($navSeen[$t.id] -ne $t.url) { $navSeen[$t.id] = $t.url; $moved = $true } }",
+        "    if ($moved) { $script:navSnaps++; $script:snapSeq++; DomSnapshot $script:snapSeq 'navigation' }",
+        "}",
         "function NavCheck {",
         '    try { $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$cdpPort/json/list" -TimeoutSec 5 -UseBasicParsing } catch { Note "navigation check: no DevTools answer"; return }',
         "    $pages = @($targets | Where-Object { $_.type -eq 'page' -and $_.url -match '^https?://' })",
@@ -2097,7 +2138,7 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
         f"$deadline = (Get-Date).AddSeconds({close_after})",
         f"$fallbackAt = (Get-Date).AddSeconds({min(45, max(10, close_after // 2))})",
         "$started = $null",
-        f"$snapAt = (Get-Date).AddSeconds({DOM_SNAPSHOT_FIRST}); $snapSeq = 0",
+        f"$snapAt = (Get-Date).AddSeconds({DOM_SNAPSHOT_FIRST}); $snapSeq = 0; $timerSnaps = 0",
         f"$navAt = (Get-Date).AddSeconds({NAV_CHECK_AFTER}); $navChecked = $false",
         "while ((Get-Date) -lt $deadline) {",
         "    Start-Sleep -Seconds 2",
@@ -2107,8 +2148,9 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
         lines.append(
             "    if (-not $navChecked -and (Get-Date) -gt $navAt) { $navChecked = $true; NavCheck }"
         )
+        lines.append("    NavWatch")
         lines.append(
-            f"    if ((Get-Date) -gt $snapAt -and $snapSeq -lt {DOM_SNAPSHOT_ROUNDS}) {{ $snapSeq++; DomSnapshot $snapSeq; $snapAt = (Get-Date).AddSeconds({DOM_SNAPSHOT_EVERY}) }}"
+            f"    if ((Get-Date) -gt $snapAt -and $timerSnaps -lt {DOM_SNAPSHOT_ROUNDS}) {{ $timerSnaps++; $snapSeq++; DomSnapshot $snapSeq 'timer'; $snapAt = (Get-Date).AddSeconds({DOM_SNAPSHOT_EVERY}) }}"
         )
     if mode == "download":
         lines += [
@@ -2132,7 +2174,7 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
     lines += [
         "}",
         "Get-ChildItem -LiteralPath $downloads -File -Force -ErrorAction SilentlyContinue | Where-Object { -not $before.ContainsKey($_.Name) -and $_.Name -ne 'open-link.ps1' } | ForEach-Object { $_.Name } | Set-Content -LiteralPath \"$logs\\downloads.txt\" -Encoding UTF8",
-        *(["$snapSeq++; DomSnapshot $snapSeq"] if chromium else []),
+        *(["$snapSeq++; DomSnapshot $snapSeq 'close'"] if chromium else []),
         "Note 'closing the browser'",
         # Close the windows (the browser then exits cleanly and finishes its
         # network log), then wait for it before anything is forced.
