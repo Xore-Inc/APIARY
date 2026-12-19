@@ -263,6 +263,21 @@ def carrier(args: argparse.Namespace) -> None:
         print(line)
 
 
+def write_carrier(out: Path, token: str, suffix: str, data: bytes) -> Path:
+    """Write one carrier into `out` and return its path. The name is built from
+    the token id and a fixed suffix only, and the resolved path must sit
+    directly in the resolved output dir: nothing from a record or a response
+    can steer the write elsewhere."""
+    if not re.fullmatch(r"[a-z0-9]{1,64}", token) or not re.fullmatch(r"\.[a-z]{1,5}", suffix):
+        sys.exit(f"carrier: refusing name for {token!r}{suffix!r}")
+    base = out.resolve()
+    target = (base / f"canary-{token[:12]}{suffix}").resolve()
+    if target.parent != base:
+        sys.exit(f"carrier: {target} is outside {base}")
+    target.write_bytes(data)
+    return target
+
+
 def carried(token: str, out: Path) -> list[str]:
     """The carrier's path (and, for a URL token, the URL to open)."""
     out.mkdir(parents=True, exist_ok=True)
@@ -270,10 +285,14 @@ def carried(token: str, out: Path) -> list[str]:
     record = record_of(args.id, wait=60)
     if record.get("token_type") == "web_image":
         url = html.escape(record["token_url"], quote=True)
-        page = out / f"canary-{args.id[:12]}.html"
-        page.write_text(
-            '<!doctype html>\n<html><head><meta charset="utf-8"><title>Quarterly figures</title></head>\n'
-            f'<body><h1>Quarterly figures</h1><p>Loading chart&hellip;</p><img src="{url}" alt="chart"></body></html>\n'
+        page = write_carrier(
+            out,
+            args.id,
+            ".html",
+            (
+                '<!doctype html>\n<html><head><meta charset="utf-8"><title>Quarterly figures</title></head>\n'
+                f'<body><h1>Quarterly figures</h1><p>Loading chart&hellip;</p><img src="{url}" alt="chart"></body></html>\n'
+            ).encode(),
         )
         return [str(page), record["token_url"]]
     kind_of = record.get("token_type")
@@ -281,8 +300,9 @@ def carried(token: str, out: Path) -> list[str]:
         url = record["token_url"] if kind_of == "web" else f"http://{record['hostname']}/"
         if not re.fullmatch(r"https?://[^\s\r\n]+", url):
             sys.exit(f"carrier: {args.id} has no usable URL")
-        shortcut = out / f"canary-{args.id[:12]}.url"
-        shortcut.write_text(f"[InternetShortcut]\r\nURL={url}\r\n")
+        shortcut = write_carrier(
+            out, args.id, ".url", f"[InternetShortcut]\r\nURL={url}\r\n".encode()
+        )
         return [str(shortcut), url]
     status, payload, kind = call(
         "GET", f"/api/v1/canarytokens/{urllib.parse.quote(args.id)}/download"
@@ -293,8 +313,7 @@ def carried(token: str, out: Path) -> list[str]:
     )
     if not suffix:
         suffix = {"ms_word": ".docx", "ms_excel": ".xlsx"}.get(record.get("token_type", ""), ".bin")
-    path = out / f"canary-{args.id[:12]}{suffix}"
-    path.write_bytes(payload)
+    path = write_carrier(out, args.id, suffix, payload)
     return [str(path)]
 
 
