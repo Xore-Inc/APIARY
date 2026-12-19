@@ -391,8 +391,19 @@ public static class ApiaryWin {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     // Idle clicks: a person clicks every second or two (focus, selection); a
     // sandbox that never clicks fails the "mouse click"/"double click" checks.
-    // Only where a click does nothing harmful: the desktop, or the left part of
-    // the foreground window's title bar.
+    // Only where a click does nothing harmful: the desktop, or an empty part of
+    // the foreground window's title bar. The window itself says which part is
+    // empty (WM_NCHITTEST answers HTCAPTION). A fixed spot is not safe: in a
+    // browser the title bar holds the tabs, and a click a quarter of the way in
+    // closed Edge's only tab, and with it the URL run's browser (#4793).
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+    static bool IsCaption(IntPtr h, int x, int y) {
+        IntPtr hit;
+        IntPtr at = (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+        // WM_NCHITTEST, SMTO_ABORTIFHUNG: a hung window gets no click
+        if (SendMessageTimeout(h, 0x0084, IntPtr.Zero, at, 0x0002, 200, out hit) == IntPtr.Zero) return false;
+        return hit.ToInt64() == 2;  // HTCAPTION: no tab, button, menu or text box
+    }
     static void IdleClick(Random rnd, bool dbl) {
         POINT p; GetCursorPos(out p);
         IntPtr root = GetAncestor(WindowFromPoint(p), 2);
@@ -401,7 +412,12 @@ public static class ApiaryWin {
         if (cls != "Progman" && cls != "WorkerW") {
             IntPtr fg = GetForegroundWindow(); RECT r;
             if (fg == IntPtr.Zero || !GetWindowRect(fg, out r) || r.R - r.L < 200) return;
-            x = r.L + (r.R - r.L) / 4 + rnd.Next(-20, 21); y = Math.Max(r.T, 0) + 10 + rnd.Next(0, 4);
+            bool found = false;
+            for (int k = 0; k < 6 && !found; k++) {
+                x = r.L + (r.R - r.L) / 4 + rnd.Next(0, (r.R - r.L) / 2); y = Math.Max(r.T, 0) + 10 + rnd.Next(0, 4);
+                found = IsCaption(fg, x, y);
+            }
+            if (!found) return;
             POINT at; at.X = x; at.Y = y;
             if (GetAncestor(WindowFromPoint(at), 2) != fg) return;
             // in small steps, never a jump (pafish's "mouse speed" check)
