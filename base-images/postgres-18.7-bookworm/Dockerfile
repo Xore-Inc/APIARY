@@ -12,7 +12,7 @@
 #
 # The first FROM is the upstream image (base-images.py reads it as the pinned
 # upstream); the build stage comes after it, the final stage reuses `upstream`.
-FROM postgres:18.7-bookworm@sha256:d61945156bb80d74caf2b77220d826eca2c1bc4e28fc8d9a4b3b7addd490ad3d AS upstream
+FROM postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0 AS upstream
 
 FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:70318abd95aac5fd9f24cc7dd7a7c72b400cdada7b8c750cd3088be61d285707 AS gosu
 ARG GOSU_VERSION=1.20

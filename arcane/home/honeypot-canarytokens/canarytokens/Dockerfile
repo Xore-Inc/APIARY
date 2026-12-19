@@ -27,7 +27,7 @@
 ARG ARCH=amd64
 # the build pins its target platform on purpose (ARCH above)
 # hadolint ignore=DL3029
-FROM --platform=linux/${ARCH} ghcr.io/xore-inc/base-python:3.15-slim@sha256:27ca39a8c485ade9f2cd596def9e6637fcd7ad1245897b76a16fbaa2d1a08fc8 AS builder
+FROM --platform=linux/${ARCH} ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7 AS builder
 # #4460: uv by digest (was the floating 0.11.24 tag). It stays in the image:
 # compose starts frontend and switchboard with `uv run --no-sync`. The
 # dependencies come from upstream's own uv.lock (hashes included) through
@@ -54,7 +54,7 @@ RUN wget -O archive.zip "https://github.com/thinkst/canarytokens/archive/${CANAR
     rm -rf /canarytokens-* archive.zip && \
     echo "${CANARY_PLATFORM_REF}" > /COMMIT_SHA
 
-FROM ghcr.io/xore-inc/base-node:26@sha256:045e7aa0ae55fd4f09fc033953b06b405c610bcb66dfd3228e948f2c02bb0b55 AS frontend-builder
+FROM ghcr.io/xore-inc/base-node:26@sha256:ef20d2524a3a9368141ffe48f8c244ea029be8e587ac31a36eeef2f577d100c6 AS frontend-builder
 # #3923: the derived node base image ships without npm (npm bundles a tar copy whose
 # findings are fixed only in tar 8, which breaks npm). The build fetches npm itself,
 # checked against the registry's published integrity, into this stage only: it never
