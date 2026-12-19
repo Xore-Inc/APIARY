@@ -94,6 +94,25 @@ accordingly: creating the sync *is* the cutover for that stack.
 
 ## A sync redeploys a running project, whatever redeployAfterSync says (#3891)
 
+**Fixed upstream in v3.3.0 (getarcaneapp/arcane#5190, PR #5202), pinned here
+since v3.4.0.** A sync now has `redeployPolicy`:
+
+- `running` (the default, and what every existing sync is migrated to): a
+  changed sync redeploys the project when it is running. That is the old
+  behaviour below.
+- `always`: redeploy even when stopped (what `redeployAfterSync: true` meant).
+- `never`: files only. No redeploy, nothing pending; the deploy is a separate
+  `POST /agents/{env}/projects/{id}/deploy?action=redeploy` (or `up`).
+
+`never` is the files-only path the projects that used to be "never sync"
+(honeypot-tanner, honeypot-cowrie, honeypot-elasticpot) move to under #3587
+phase F: set it with `PATCH /agents/0/gitops/syncs/{id}`
+`{"redeployPolicy":"never"}`, then sync and deploy as two steps. Swarm stack
+syncs (`targetType: swarm_stack`) keep `running`: `stackctl deploy` relies on
+the sync to submit the stack. The rest of this section is the pre-v3.3
+behaviour, still what `running` does, and the dry-run check below still
+applies to every project whose sync redeploys.
+
 Observed on Arcane v2 (#3891, 2026-11-20) and again on v3.2.0 (2026-11-30).
 With `redeployAfterSync: false` and `autoSync: false`, a sync on a project
 whose containers are running still runs `compose up` on that project. Compose
@@ -231,7 +250,7 @@ happened and the re-verification has not:** every item below was confirmed
 against `v2.8.0`–`v2.9.0` (including the no-`profiles:`-support finding,
 which cites the upstream issue as still open at `v2.8.1`), while
 `docker-compose.arcane.yml` now pins `ghcr.io/getarcaneapp/manager:v3.4.0`
-by digest (2026-12-01, #3941 B7; v3.2.0 from 2026-11-28, B11 / #3875; `v2.17.3` from the 2026-11-17 maintenance
+by digest (2026-12-18, #4852 / #3891 / #3587 phase F; v3.2.1 from 2026-12-01, #3941 B7; v3.2.0 from 2026-11-28, B11 / #3875; `v2.17.3` from the 2026-11-17 maintenance
 window, `v2.17.0` from 2026-10-24, #3720; previously `v2.16.1` from #3697,
 `v2.15.1`, before that `v2.11.1`). The agents on precision and the VPS run the
 matching `ghcr.io/getarcaneapp/agent:v3.4.0` (v3 dropped the

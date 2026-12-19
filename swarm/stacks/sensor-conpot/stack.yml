@@ -1,0 +1,131 @@
+# #3593 (phase 6, #3587 phase A): the base Conpot persona hp-conpot (template
+# s7_200, the flagship ICS surface) as a sensor stack, pinned to the
+# homeserver. Same container as the conpot service in
+# arcane/home/honeypot-conpot/compose.yml, which stays defined as the rollback
+# under the legacy profile (see README.md next to this file).
+#
+# Differences a stack forces, and what covers them:
+# - The ports publish in `mode: host` on every node address (Compose bound
+#   10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to them unless
+#   they come from the VPS hub on wg0; the ports are listed in
+#   ops/firewall/hosts/homeserver-swarm-host-ports.txt. The guard matches
+#   only DNATed flows (#3769), so container traffic to 102/502/623 etc. on
+#   the homeserver is unaffected, and no other service binds these ports.
+#   The host ports are the Compose ones, so portbridge on the VPS is unchanged.
+# - `security_opt` is not supported. The homeserver runs daemon-wide
+#   no-new-privileges (#3760); the image carries no setuid/setgid file
+#   (#4797); non-root (conpot, 2000), cap_drop ALL, read_only.
+# - cap_add NET_BIND_SERVICE as on the five persona stacks (the template binds
+#   internal 102/161/502/623 listeners).
+# - Compose's tmpfs `uid=2000,gid=2000` option has no swarm equivalent; the
+#   tmpfs keeps Docker's default mode 1777 (as on the personas).
+# - autoheal does not act on swarm tasks; the restart policy and the
+#   healthcheck replace it.
+#
+# Reached from the VPS on public 102/502/44818 tcp and 161/623/47808 udp
+# (portbridge; the tcp rules carry a PROXY header, which the image's gevent
+# shim parses).
+services:
+  conpot:
+    image: ghcr.io/xore-inc/honeypot-conpot@sha256:ed2aa1daed1c44c1bb83ccd80aa2349a7636b62ba44cebc223ca2ac02c236670
+    command:
+      - sh
+      - -c
+      - >
+        until [ -f /markers/log-init.done ]; do sleep 3; done;
+        exec /usr/bin/conpot --mibcache $$CONPOT_TMP --temp_dir $$CONPOT_TMP
+        --template $$CONPOT_TEMPLATE --logfile $$CONPOT_LOG --config $$CONPOT_CONFIG
+    ports:
+      - target: 102
+        published: 102
+        protocol: tcp
+        mode: host
+      - target: 502
+        published: 502
+        protocol: tcp
+        mode: host
+      - target: 44818
+        published: 44818
+        protocol: tcp
+        mode: host
+      - target: 161
+        published: 19161
+        protocol: udp
+        mode: host
+      - target: 47808
+        published: 47808
+        protocol: udp
+        mode: host
+      - target: 623
+        published: 623
+        protocol: udp
+        mode: host
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/conpot
+        target: /var/log/conpot
+      - type: bind
+        source: /opt/stacks/apiary/state/init-markers
+        target: /markers
+        read_only: true
+      # Docker's default tmpfs mode is 1777, writable for uid 2000.
+      - type: tmpfs
+        target: /tmp/conpot
+    environment:
+      CONPOT_CONFIG: /etc/conpot/conpot.cfg
+      CONPOT_TEMPLATE: s7_200
+      CONPOT_LOG: /var/log/conpot/conpot.log
+      CONPOT_JSON_LOG: /var/log/conpot/conpot.json
+      CONPOT_TMP: /tmp/conpot
+      CONPOT_PROXY_PROTOCOL: "1"
+      TZ: Europe/Berlin
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    networks: [decoy]
+    healthcheck:
+      test: ["CMD", "python3", "/usr/local/bin/conpot-healthcheck.py", "modbus"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 120s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # Host-mode ports: two tasks must never contend for them.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 120s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "standalone ICS persona, no dependents (scripts/honeypot-pause.sh)"
+networks:
+  decoy:
+    driver: overlay
+    # Pinned inside the fleet pool (#3763); unique across stacks.
+    ipam:
+      config:
+        - subnet: 10.200.43.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
