@@ -175,7 +175,8 @@ stay disabled, and the reason names what each image has installed.
 
 `sandbox/install-run-targets.sh` (`--check` compares) installs the upload and
 inventory directories and the Linux and Windows runner files. It also installs
-the purge script and unit, the inventory tool, the golden-status unit and the
+the purge script and unit, the inventory tool, the golden-status unit, the
+Windows domain renderer (`windows/setup/render-domain.py`, #4859) and the
 CAPE worker, keeping a `.bak-runtargets-<stamp>` backup of every file it
 replaces. The statictools units come with
 `analysis/ghidra/install-analysis-host.sh --host-files-only`, and the probe with
