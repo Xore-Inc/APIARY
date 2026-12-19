@@ -45,7 +45,7 @@ x-runtime-defaults: &runtime-defaults
 services:
   elasticsearch:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-elasticsearch:9.5.7@sha256:137defeca0f8f4f2ab279e2173ef632e8e4c800b462c9427432ea4c7341d6328
+    image: ghcr.io/xore-inc/base-elasticsearch:9.5.7@sha256:a6fc2149c6f86d669eceef7ba0ed32b09ec3107a3ce7bfc3aae353068e43c189
     container_name: hp-elasticsearch
     # #3596 (swarm phase 9 leg D): Elasticsearch runs as
     # swarm/stacks/elasticsearch on the same volume. This container is the
@@ -213,7 +213,7 @@ services:
           memory: 128M
   kibana:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-kibana:9.5.7@sha256:d1eab925200ab605ba056615c3a217d4819a3bfd9a30eaf4b5c5c7ef508f059e
+    image: ghcr.io/xore-inc/base-kibana:9.5.7@sha256:f567c001392f34c00f20b93bbffa30821e34ae7822cc985fa993475c73a3e713
     container_name: hp-kibana
     # #3596 (swarm phase 9): Kibana runs as swarm/stacks/kibana. This
     # container is the rollback only: kept stopped, never started by a
