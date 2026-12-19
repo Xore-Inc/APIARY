@@ -167,8 +167,8 @@ workstation that holds the dev credential pair. It needs
 `loginctl enable-linger` for the user.
 - `canary-benchmark-timer.sh` runs `matrix` over `scripts/canary-benchmark.cells`
   through ssh tunnels to the homeserver's backend.
-- That file holds four win11 cells: Word, PDF and URL tokens in guarded, and
-  Word in isolated. DNS waits for APIARY#4779.
+- That file holds five win11 cells: Word, PDF, URL and DNS tokens in guarded,
+  and Word in isolated.
 - Each cell is one JSON line in
   `~/.local/state/apiary/canary-benchmark/<UTC stamp>.jsonl`.
 - A FAIL makes the service fail, so `systemctl --user --failed` shows it.
