@@ -198,6 +198,34 @@ def virsh(cmd: list, timeout: int = 120) -> str:
     return result.stdout.strip()
 
 
+# #4787: libvirt's nwfilter setup can lose an ebtables race when several runs
+# start close together ("RULE_DELETE failed"). One more start after a short
+# pause absorbs it; a second failure ends the run with libvirt's own error.
+VM_START_RETRY_SECS = int(os.environ.get("WINDOWS_SANDBOX_VM_START_RETRY_SECS", "5"))
+
+
+def start_domain(domain: str) -> None:
+    """Start `domain`, retrying once after a transient libvirt failure."""
+    try:
+        virsh(["start", domain])
+        return
+    except RuntimeError as first:
+        state = subprocess.run(
+            [VIRSH_PATH, "--connect", LIBVIRT_URI, "domstate", domain],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if state.returncode == 0 and state.stdout.strip() == "running":
+            return
+        log.warning(f"{first}; retrying the start once in {VM_START_RETRY_SECS}s")
+    time.sleep(VM_START_RETRY_SECS)
+    try:
+        virsh(["start", domain])
+    except RuntimeError as second:
+        raise RuntimeError(f"guest {domain} did not start (retried once): {second}") from None
+
+
 BRIDGE_ISOLATION = os.environ.get(
     "BRIDGE_ISOLATION", "/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh"
 )
@@ -1929,7 +1957,7 @@ def detonate_inguest(
         # (the tap capture below) and has no network of its own.
         ids = winsbx.Ids(out, out / "guest.pcap", job or f"windows-{sha[:12]}")
         shots = winsbx.Screenshots(VM_DOMAIN, out)
-        virsh(["start", VM_DOMAIN])
+        start_domain(VM_DOMAIN)
         if telemetry:
             pump = start_telemetry_pump(
                 telemetry,
@@ -2585,6 +2613,19 @@ def detonate_legacy_winrm(sample_path: Path, sha: str, out: Path):
         post_process(out, sample_path)
 
 
+def failure_extra(options: dict) -> dict:
+    """The extra.json keys a failed run's result needs to name its run (#4787)."""
+    target = options.get("target") or {}
+    url_run = target.get("kind") == "url"
+    return {
+        "route": target.get("route") or "windows-sandbox",
+        "run_id": options.get("run_id", ""),
+        "target": {"kind": "url", "url": target.get("url", ""), "mode": target.get("mode", "")}
+        if url_run
+        else {"kind": "file"},
+    }
+
+
 def detonate(
     sample_path: Path,
     results_dir: Path = None,
@@ -2658,6 +2699,12 @@ def detonate(
                 meta["run_status"] = "failed"
                 meta["run_status_detail"] = str(e)[:500]
                 (out / "metadata.json").write_text(json.dumps(meta, indent=2))
+                # #4787: a run that failed before its result was assembled
+                # (the guest never started) still names its workbench run, so
+                # the backend fails that run at once with this reason instead
+                # of waiting for a result that never comes.
+                if not (out / "extra.json").exists():
+                    (out / "extra.json").write_text(json.dumps(failure_extra(options)))
                 if not probe:
                     post_process(out, sample_path)
         except Exception:
