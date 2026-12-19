@@ -240,3 +240,14 @@ a shell and apt, the default user root (the `app` user, uid 1654, exists
 but is not selected), and the same .NET 10.0 line. A future bump can
 return to the plain `10.0` tag once its noble build no longer carries the
 finding.
+
+## Base-image pins on the derived dotnet images (2026-12-18, #3923)
+
+The Microsoft sdk, runtime and aspnet images lag the distributions and carry a
+Go helper (`/usr/bin/pebble`) and the SDK's `dotnet-user-jwts` tool with
+findings no package upgrade touches, so the base-image gate counted them. The
+repository now derives them (`base-images/dotnet-*`): OS upgrade, `pebble` removed
+from the resolute images and `dotnet-user-jwts` from the SDK. The vendored files'
+`FROM` lines moved to the 10.0.405 SDK and the 10.0.16 resolute runtime/aspnet
+upstream refs, and base-images.yml re-points them to the derived images. Nothing
+else in `Dockerfile-api` or `Dockerfile-client-universal` changed.
