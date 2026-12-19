@@ -17334,7 +17334,7 @@
             }
           },
           {
-            "description": "pcap, sslkeys, feed, webpages, bodies, stream-<conn> or shot-NN.",
+            "description": "pcap, sslkeys, feed, webpages, bodies, stream-<conn>, shot-NN or dom-NNN-<target> (Windows).",
             "in": "path",
             "name": "kind",
             "required": true,

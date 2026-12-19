@@ -8,7 +8,7 @@
 # have cp315 wheels or are pure Python, and compatibility_patch.py carries the
 # few source changes 3.14+/aiohttp 3.14 need (an explicit event loop, ssl=False
 # instead of the removed-in-4 verify_ssl).
-FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:27ca39a8c485ade9f2cd596def9e6637fcd7ad1245897b76a16fbaa2d1a08fc8
 
 # #4579: `apt-get -y upgrade` takes the trixie-security fixes the pinned base
 # digest has not picked up yet (shadow's passwd/login.defs at the time of

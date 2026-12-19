@@ -296,6 +296,13 @@ major release node-gyp rejects). Review trigger: a Node 22 security release
 (bump `NODE_VERSION` and `NODE_SHA256`), a zeek release on a newer libnode, or
 a node-gyp release that accepts tar 8.
 
+**Rebuilt binary (#3923).** `oauth2-proxy` has no package manager and its newest
+release (v7.15.6) is built with an old Go, x/net and go-jose, so the definition
+builds the same tag from source with the current Go (`base-golang`) and the
+fixed x/net and go-jose, with upstream's build flags and version string, and
+replaces `/bin/oauth2-proxy` in the upstream image. Review trigger: a new
+oauth2-proxy release built with a fixed Go.
+
 **What the gate measures.** A definition's own upstream `FROM` is measured at
 its output: once a consumer pins `ghcr.io/xore-inc/base-<name>:<tag>@sha256:...`,
 the full scan lists and scans that derived ref instead of the definition's
@@ -716,6 +723,11 @@ gh run list --workflow containers.yml --branch main --status success -L 1
 gh run download <run-id> -n image-digests
 jq -r '.images["ghosts-api"].ref' image-digests.json
 ```
+
+Sensor add-ons (#4112) that are cut over (`status: enabled` in `addons/<name>/addon.yaml`)
+own their pin in the manifest and their `stack.yml` is generated, so they are re-pinned
+from this file with `scripts/apiary addon repin --digests image-digests.json`, not by
+editing the stack file ([addons/EXAMPLE.md](addons/EXAMPLE.md), "Re-pins").
 
 Shape (`schema` is bumped on any breaking change):
 

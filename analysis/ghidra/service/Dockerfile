@@ -14,7 +14,7 @@
 # own repository, not a third party) and checksum-verified, the same
 # pin-by-digest convention statictools/Dockerfile already uses for its own
 # third-party artifacts (capa-rules/capa-sigs).
-FROM eclipse-temurin:27-jdk@sha256:aa7488aba88894cbf34bd8f278353741e7382aaa8e53599a21b74dde45bf5351
+FROM ghcr.io/xore-inc/base-eclipse-temurin:27-jdk@sha256:3e7d5e4abe9d2e0625989551a9c64744867979fc8ee31e8c7c896374f4495b97
 
 # #4574: `apt-get -y upgrade` takes the Ubuntu security updates the pinned base
 # digest has not picked up yet (the #3923 stopgap). /usr/bin/pebble is the

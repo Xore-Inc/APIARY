@@ -4,10 +4,6 @@
 # the derived image by digest; scripts/base-images.py re-points every consumer
 # ref of `upstream` (any digest) and of the derived image to the new digest.
 # See docs/CI-CD.md ("Derived base images").
-# Not derived yet, because a package upgrade does not clear them (tracked on
-# #3923): python 3.14/3.15 (pip vendors setuptools 70.3.0, CVE-2025-47273,
-# pypa/pip#14031) and node 26 (npm bundles tar 7, npm/cli#10404). Add the
-# definition back when the upstream release ships the fix.
 images:
   - dir: alpine-3.24
     name: alpine
@@ -65,10 +61,6 @@ images:
     name: suricata
     tag: "8.0.8"
     upstream: jasonish/suricata:8.0.8
-  - dir: traefik-v3.8.0
-    name: traefik
-    tag: "v3.8.0"
-    upstream: traefik:v3.8.0
   - dir: alpine-edge
     name: alpine
     tag: "edge"
@@ -85,3 +77,75 @@ images:
     name: dionaea
     tag: "0.11.0"
     upstream: dinotools/dionaea:latest
+  - dir: traefik-v3.8.3
+    name: traefik
+    tag: "v3.8.3"
+    upstream: traefik:v3.8.3
+  - dir: python-3.14-slim
+    name: python
+    tag: "3.14-slim"
+    upstream: python:3.14-slim
+  - dir: python-3.15-slim
+    name: python
+    tag: "3.15-slim"
+    upstream: python:3.15-slim
+  - dir: python-3.15-alpine
+    name: python
+    tag: "3.15-alpine"
+    upstream: python:3.15-alpine
+  - dir: oauth2-proxy-v7.15.6
+    name: oauth2-proxy
+    tag: "v7.15.6"
+    upstream: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+  - dir: dotnet-aspnet-10.0.16-resolute
+    name: dotnet-aspnet
+    tag: "10.0.16-resolute"
+    upstream: mcr.microsoft.com/dotnet/aspnet:10.0.16-resolute
+  - dir: dotnet-runtime-10.0.16-resolute
+    name: dotnet-runtime
+    tag: "10.0.16-resolute"
+    upstream: mcr.microsoft.com/dotnet/runtime:10.0.16-resolute
+  - dir: dotnet-sdk-10.0.405
+    name: dotnet-sdk
+    tag: "10.0.405"
+    upstream: mcr.microsoft.com/dotnet/sdk:10.0.405
+  - dir: dotnet-aspnet-10.0.16-azurelinux3.0
+    name: dotnet-aspnet
+    tag: "10.0.16-azurelinux3.0"
+    upstream: mcr.microsoft.com/dotnet/aspnet:10.0.16-azurelinux3.0
+  - dir: mongo-7.0
+    name: mongo
+    tag: "7.0"
+    upstream: mongo:7.0
+  - dir: ollama-0.40.24
+    name: ollama
+    tag: "0.40.24"
+    upstream: ollama/ollama:0.40.24
+  - dir: eclipse-temurin-27-jdk
+    name: eclipse-temurin
+    tag: "27-jdk"
+    upstream: eclipse-temurin:27-jdk
+  - dir: cuda-13.5.1-devel-ubuntu24.04
+    name: cuda
+    tag: "13.5.1-devel-ubuntu24.04"
+    upstream: nvidia/cuda:13.5.1-devel-ubuntu24.04
+  - dir: elasticsearch-9.5.7
+    name: elasticsearch
+    tag: "9.5.7"
+    upstream: docker.elastic.co/elasticsearch/elasticsearch:9.5.7
+  - dir: kibana-9.5.7
+    name: kibana
+    tag: "9.5.7"
+    upstream: docker.elastic.co/kibana/kibana:9.5.7
+  - dir: filebeat-9.5.7
+    name: filebeat
+    tag: "9.5.7"
+    upstream: docker.elastic.co/beats/filebeat:9.5.7
+  - dir: node-26
+    name: node
+    tag: "26"
+    upstream: node:26
+  - dir: docker-29.10.2-dind
+    name: docker
+    tag: "29.10.2-dind"
+    upstream: docker:29.10.2-dind

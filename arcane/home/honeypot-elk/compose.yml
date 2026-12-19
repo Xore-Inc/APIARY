@@ -45,7 +45,7 @@ x-runtime-defaults: &runtime-defaults
 services:
   elasticsearch:
     <<: *runtime-defaults
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.7@sha256:8aa3b18f6a26880f4c2fa1ffb37a48213e201b0b6a1a47412c66b1f5d533de91
+    image: ghcr.io/xore-inc/base-elasticsearch:9.5.7@sha256:a6fc2149c6f86d669eceef7ba0ed32b09ec3107a3ce7bfc3aae353068e43c189
     container_name: hp-elasticsearch
     # #3596 (swarm phase 9 leg D): Elasticsearch runs as
     # swarm/stacks/elasticsearch on the same volume. This container is the
@@ -213,7 +213,7 @@ services:
           memory: 128M
   kibana:
     <<: *runtime-defaults
-    image: docker.elastic.co/kibana/kibana:9.5.7@sha256:e34ecf8da9b5d858cbdff21a9049b4f21ee99e1039933b20c4fbdf8b500eabf5
+    image: ghcr.io/xore-inc/base-kibana:9.5.7@sha256:f567c001392f34c00f20b93bbffa30821e34ae7822cc985fa993475c73a3e713
     container_name: hp-kibana
     # #3596 (swarm phase 9): Kibana runs as swarm/stacks/kibana. This
     # container is the rollback only: kept stopped, never started by a
@@ -277,7 +277,7 @@ services:
           memory: 2G
   filebeat:
     <<: *runtime-defaults
-    image: docker.elastic.co/beats/filebeat:9.5.7@sha256:6249b9ebe009870253817e73276ada580751aba41844bbb7923f9b764d3e94ad
+    image: ghcr.io/xore-inc/base-filebeat:9.5.7@sha256:add55777b8acda4fe0e0af3857cc60d71c671b9d95965793d24e9c49562725ac
     container_name: hp-filebeat
     restart: unless-stopped
     user: root
@@ -952,7 +952,7 @@ services:
   # Networkless except for Elasticsearch: it reads two local paths and posts.
   # It never fetches anything, and it never executes what it reads.
   extracted-file-importer:
-    image: docker.io/library/python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+    image: ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165
     container_name: hp-extracted-file-importer
     restart: unless-stopped
     read_only: true

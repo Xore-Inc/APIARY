@@ -15,7 +15,7 @@
 #         /opt/stacks/apiary/logs/suricata -o ro,allow_other
 
 x-oidc-gateway: &oidc-gateway
-  image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+  image: ghcr.io/xore-inc/base-oauth2-proxy:v7.15.6@sha256:4ceacc7c9324ed8c232c814d065b5c9250479319f6a719f86655577876a53154
   restart: unless-stopped
   read_only: true
   security_opt: [no-new-privileges:true]
@@ -124,7 +124,7 @@ services:
 
   # ===== TRAEFIK =====
   traefik:
-    image: ghcr.io/xore-inc/base-traefik:v3.8.0@sha256:1b48b3ddde007e690d1c36a115f4100e82f8d12062a87e6c475382694f71d11a
+    image: ghcr.io/xore-inc/base-traefik:v3.8.3@sha256:713c0f76800ecd5f2cc98ad1f0d6999e120cdb772ce3a1eb577129d3e0ec2a9f
     container_name: traefik
     restart: unless-stopped
     ports:
@@ -654,6 +654,32 @@ services:
     restart: unless-stopped
     command: TCP4-LISTEN:8083,fork,reuseaddr TCP4:10.8.0.2:19427
     networks: [proxy]
+
+  # #4779: DNS-type canarytokens. Their zone (CANARY_DNS_TOKEN_ZONE in
+  # arcane/home/honeypot-canarytokens) is delegated by NS record to an
+  # AAAA-only host for this VPS, because public 53/udp on the IPv4 address
+  # belongs to portbridge -> dns-honeypot. This bridges IPv6 53/udp only
+  # (ipv6only, beside portbridge's 0.0.0.0:53) to the switchboard's DNS
+  # channel on the WireGuard address. UDP only: the channel has no TCP
+  # listener and its single-A answers never truncate. The switchboard sees
+  # this host as the source, not the resolver. The firewall already admits
+  # 53/udp for both families; the switchboard refuses names outside the
+  # token domain, so this is no open resolver.
+  # No max-children: socat ignores it for UDP6-RECVFROM and then fails
+  # every forked child ("option(s) remained unused"); -T 5 ends each one.
+  # The homeserver admits 19354/udp from the VPS only (homeserver-wg-ports.txt).
+  socat-hp-canarytokens-dns:
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    container_name: socat-hp-canarytokens-dns
+    restart: unless-stopped
+    network_mode: host
+    # Port 53 needs root's bind capability; everything else is dropped.
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    command: -T 5 UDP6-RECVFROM:53,ipv6only=1,reuseaddr,fork UDP4:10.8.0.2:19354
 
   # #1509: deliberately routes the bare/www/static hostnames straight into
   # HellPot's own tarpit, replacing a dead `socat-static` bridge that has

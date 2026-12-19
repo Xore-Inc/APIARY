@@ -312,5 +312,111 @@ class Launcher(unittest.TestCase):
         self.assertNotIn("DomSnapshot", firefox)
 
 
+class SnapshotTimelineTests(unittest.TestCase):
+    """dash#612 item 26: each DOM snapshot with its time, trigger and screenshot."""
+
+    def snap(self, seq, t, trigger="timer", shot="", html="<html></html>"):
+        return {
+            "seq": seq,
+            "t": t,
+            "trigger": trigger,
+            "shot": shot,
+            "target": "abcd",
+            "url": "https://a.example/",
+            "title": "A",
+            "html": html,
+        }
+
+    def test_the_launchers_screenshot_wins_then_the_nearest_frame_then_none(self):
+        frames = [
+            {"index": 0, "at": "1970-01-01T00:01:40Z"},
+            {"index": 3, "at": "1970-01-01T00:02:10Z"},
+        ]
+        timeline = webpage.snapshot_timeline(
+            [
+                self.snap(1, 101.0, "navigation", "001-abcd.jpg"),
+                self.snap(2, 128.0),
+                self.snap(3, 400.0, "close"),
+            ],
+            "windows-x",
+            frames,
+        )
+        self.assertEqual(timeline[0]["screenshot_file"], "windows-x.dom-001-abcd.jpg")
+        self.assertEqual(timeline[0]["trigger"], "navigation")
+        self.assertEqual(timeline[0]["at"], "1970-01-01T00:01:41Z")
+        self.assertEqual(timeline[1]["screenshot_file"], "windows-x.shot-03.png")
+        self.assertIsNone(timeline[2]["screenshot_file"])
+
+    def test_a_frame_is_never_borrowed_across_a_navigation(self):
+        frames = [
+            {"index": 1, "at": "1970-01-01T00:01:45Z"},
+            {"index": 2, "at": "1970-01-01T00:01:35Z"},
+        ]
+        timeline = webpage.snapshot_timeline(
+            [self.snap(1, 100.0), self.snap(2, 104.0, "navigation"), self.snap(3, 110.0)],
+            "j",
+            frames,
+        )
+        # 1 (t=100) may not take frame 1 (t=105): page 2 had already loaded.
+        self.assertEqual(
+            [e["screenshot_file"] for e in timeline],
+            ["j.shot-02.png", "j.shot-01.png", "j.shot-01.png"],
+        )
+
+    def test_the_html_is_bounded_and_says_so(self):
+        big = "x" * (webpage.MAX_TIMELINE_HTML + 5)
+        entry = webpage.snapshot_timeline([self.snap(1, 1.0, html=big)], "j", [])[0]
+        self.assertEqual(len(entry["html"]), webpage.MAX_TIMELINE_HTML)
+        self.assertTrue(entry["html_truncated"])
+        self.assertEqual(entry["html_size"], len(big))
+
+    def test_a_snapshot_file_carries_its_trigger_and_screenshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dom = Path(tmp) / "dom"
+            dom.mkdir()
+            value = json.dumps({"url": "https://a.example/", "title": "A", "html": "<p>"})
+            answer = {"result": {"result": {"value": value}}}
+            (dom / "001-abcd.json").write_text(
+                json.dumps(
+                    {
+                        "apiary": {"seq": 1, "t": 5.0, "target": "abcd", "trigger": "navigation"},
+                        **answer,
+                    }
+                )
+            )
+            (dom / "001-abcd.jpg").write_bytes(b"\xff\xd8\xff\xe0")
+            (dom / "002-abcd.json").write_text(
+                json.dumps(
+                    {"apiary": {"seq": 2, "t": 9.0, "target": "abcd", "trigger": "bogus"}, **answer}
+                )
+            )
+            snaps = webpage.dom_snapshots(Path(tmp))
+            self.assertEqual(
+                [(s["trigger"], s["shot"]) for s in snaps],
+                [("navigation", "001-abcd.jpg"), ("timer", "")],
+            )
+
+    def test_only_the_launchers_jpegs_are_exported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dom, results = Path(tmp) / "dom", Path(tmp) / "results"
+            dom.mkdir()
+            results.mkdir()
+            (dom / "001-abcd.jpg").write_bytes(b"\xff\xd8\xff\xe0rest")
+            (dom / "002-abcd.jpg").write_bytes(b"<html>not a jpeg")
+            (dom / "evil name.jpg").write_bytes(b"\xff\xd8\xff")
+            (dom / "003-abcd.jpg").symlink_to(dom / "001-abcd.jpg")
+            self.assertEqual(winsbx.export_dom_shots(dom, results, "windows-x"), 1)
+            self.assertEqual([p.name for p in results.iterdir()], ["windows-x.dom-001-abcd.jpg"])
+
+    def test_the_launcher_snapshots_on_navigation_with_a_screenshot(self):
+        script = winsbx.url_launcher("https://example.com/", "edge", "open", 290)
+        self.assertIn("Page.captureScreenshot", script)
+        self.assertIn("function NavWatch", script)
+        self.assertIn("DomSnapshot $script:snapSeq 'navigation'", script)
+        self.assertIn("DomSnapshot $snapSeq 'timer'", script)
+        self.assertIn("DomSnapshot $snapSeq 'close'", script)
+        self.assertIn('"trigger":"\' + $trigger', script)
+
+
 if __name__ == "__main__":
     unittest.main()

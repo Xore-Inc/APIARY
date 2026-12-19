@@ -32,10 +32,16 @@
 #   ports (mailoney, dns-honeypot, and this repo's own real WireGuard
 #   tunnel respectively -- confirmed directly against vps/docker-compose.yml's
 #   RULES, not assumed) and stay unpublished. Only the HTTP channel is
-#   exposed. Real DNS-type tokens (a token whose trigger IS a DNS lookup,
-#   e.g. #1487's Windows-folder/UNC-path type) and true passive-DNS
-#   NXDOMAIN monitoring remain a separate, not-yet-decided design question
-#   (would need a real subdomain/zone delegation through dns-honeypot).
+#   exposed. Exception (#4779): DNS-type tokens (a token whose trigger IS a
+#   DNS lookup, e.g. #1487's Windows-folder/UNC-path type) live in a
+#   delegated subdomain, CANARY_DNS_TOKEN_ZONE (e.g. t.<apex>). Its NS
+#   record names CANARY_DNS_TOKEN_NS, an AAAA-only host on the VPS: public
+#   53/udp on the VPS's IPv4 stays the dns-honeypot's, and the VPS's
+#   socat-hp-canarytokens-dns bridges IPv6 53/udp to the switchboard's DNS
+#   channel, published below on the WireGuard address only. Token names
+#   resolve to the VPS's public addresses (CANARY_DNS_TOKEN_A/_AAAA), the
+#   ones the HTTP channel is served on. True passive-DNS
+#   NXDOMAIN monitoring remains a separate, not-yet-decided question.
 #   That's a different thing from CANARY_NXDOMAINS below, which several
 #   *HTTP-triggered* token types (PDF, signed exe/dll) also consume for
 #   their embedded action -- see that var's own comment for why it's
@@ -174,6 +180,9 @@ services:
       # fires over HTTP; this makes the domain-split distinction inert
       # rather than broken.
       - CANARY_NXDOMAINS=${CANARY_PUBLIC_HOSTNAME:-honeypot.example}
+      # #4779: new token hostnames (the DNS-fired types) are minted in the
+      # delegated zone (dns_token_zone_patch.py). Empty = upstream (apex).
+      - APIARY_CANARY_DNS_ZONE=${CANARY_DNS_TOKEN_ZONE:-}
       - LOG_FILE=/logs/frontend.log
       - CANARY_REDIS_HOST=canarytokens-redis
       - CANARY_SWITCHBOARD_HOSTNAME=canarytokens-switchboard
@@ -273,9 +282,18 @@ services:
       # fires over HTTP; this makes the domain-split distinction inert
       # rather than broken.
       - CANARY_NXDOMAINS=${CANARY_PUBLIC_HOSTNAME:-honeypot.example}
-      # SMTP(25)/DNS(53)/WireGuard(51820) channels stay enabled inside the
-      # container (upstream default) but are deliberately not published as
-      # host ports below -- see the file header for why.
+      # #4779: the delegation's nameserver host, named in NS answers for the
+      # zone instead of ns1.<zone> at the WireGuard-side PUBLIC_IP.
+      - APIARY_CANARY_NS_HOST=${CANARY_DNS_TOKEN_NS:-}
+      # #4779: what a token name resolves to, the VPS's public addresses (the
+      # ones that serve the HTTP channel), not the WireGuard-side PUBLIC_IP.
+      # Empty = upstream (A = PUBLIC_IP, no AAAA).
+      - APIARY_CANARY_DNS_A=${CANARY_DNS_TOKEN_A:-}
+      - APIARY_CANARY_DNS_AAAA=${CANARY_DNS_TOKEN_AAAA:-}
+      # SMTP(25)/WireGuard(51820) channels stay enabled inside the container
+      # (upstream default) but are deliberately not published -- see the file
+      # header for why. DNS (5354/udp) is published on the WireGuard address
+      # only, for the VPS's IPv6 bridge (#4779).
     # No host port here anymore -- canarytokens-http-router below now owns
     # the published 19427, sitting in front of this container's 8083 so it
     # can rewrite the Host-header-embedded token into the URL path before
@@ -283,6 +301,8 @@ services:
     # comment, and canarytokens-http-router/main.go's package doc, for
     # why: a direct port mapping here left every real trigger unfindable
     # ("Failed to find drop for: <mangled path>", confirmed live).
+    ports:
+      - ${HP_BIND:-10.8.0.2}:19354:5354/udp
     volumes:
       - canarytokens-uploads:/uploads
       - /opt/stacks/apiary/logs/canarytokens/switchboard:/logs
