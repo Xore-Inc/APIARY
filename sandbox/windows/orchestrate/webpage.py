@@ -22,12 +22,14 @@ backend, on demand, with the domain name only). Output is one JSON file per run
 from __future__ import annotations
 
 import argparse
+import calendar
 import difflib
 import hashlib
 import html as htmllib
 import json
 import re
 import sys
+import time
 from pathlib import Path
 from urllib.parse import parse_qsl, urljoin, urlsplit
 
@@ -38,6 +40,12 @@ if len(Path(__file__).resolve().parents) > 2:
 MAX_PAGES = 12
 MAX_SNAPSHOT = 4 * 1024 * 1024
 MAX_SNAPSHOTS = 24
+SNAPSHOT_TRIGGERS = ("timer", "navigation", "close")
+# A guest frame counts as the snapshot's screenshot when it is this close in time.
+FRAME_PAIR_SECONDS = 15
+# The timeline carries each snapshot's HTML; bounded per snapshot and per page.
+MAX_TIMELINE_HTML = 1024 * 1024
+MAX_TIMELINE_TOTAL = 12 * 1024 * 1024
 MAX_DIFF_LINES = 4000
 MAX_DIFF_BYTES = 512 * 1024
 MAX_ROWS = 1500
@@ -164,11 +172,16 @@ def dom_snapshots(browser_dir: Path | None) -> list[dict]:
         if not isinstance(snap, dict):
             continue
         meta = answer.get("apiary") if isinstance(answer.get("apiary"), dict) else {}
+        trigger = str(meta.get("trigger") or "timer")
+        shot = path.with_suffix(".jpg")
         out.append(
             {
                 "file": path.name,
                 "t": float(meta.get("t") or 0) or None,
                 "seq": int(meta.get("seq") or len(out)),
+                "trigger": trigger if trigger in SNAPSHOT_TRIGGERS else "timer",
+                # dash#612 item 26: the page screenshot the launcher took with it.
+                "shot": shot.name if shot.is_file() and not shot.is_symlink() else "",
                 "target": str(meta.get("target", ""))[:64],
                 "url": str(snap.get("url", ""))[:8192],
                 "title": str(snap.get("title", ""))[:1024],
@@ -186,6 +199,55 @@ def dom_snapshots(browser_dir: Path | None) -> list[dict]:
         )
     out.sort(key=lambda s: (s["t"] or 0, s["seq"]))
     return out[:MAX_SNAPSHOTS]
+
+
+def iso_at(t: float | None) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) if t else ""
+
+
+def snapshot_timeline(snaps: list[dict], job: str, frames: list[dict]) -> list[dict]:
+    """dash#612 item 26: each DOM snapshot of a page with its time, trigger and
+    screenshot, ready to show. The screenshot is the one the launcher took at
+    the same instant (`<job>.dom-<NNN>-<target>.jpg`). Without one it is the
+    guest frame (`<job>.shot-NN.png`) nearest in time within
+    FRAME_PAIR_SECONDS that lies between the navigations around the snapshot
+    (never a frame of the page before or after), else null."""
+    stamps = []
+    for frame in frames:
+        try:
+            at = calendar.timegm(time.strptime(str(frame.get("at", "")), "%Y-%m-%dT%H:%M:%SZ"))
+            stamps.append((at, int(frame["index"])))
+        except (ValueError, KeyError, TypeError):
+            continue
+    navs = sorted(s["t"] for s in snaps if s["trigger"] == "navigation" and s["t"])
+    out = []
+    budget = MAX_TIMELINE_TOTAL
+    for s in snaps:
+        html = s["html"][: min(MAX_TIMELINE_HTML, budget)]
+        budget -= len(html)
+        shot = f"{job}.dom-{s['shot']}" if s.get("shot") else None
+        if not shot and s["t"] and stamps:
+            low = max([s["t"] - FRAME_PAIR_SECONDS] + [n for n in navs if n <= s["t"]])
+            high = min([s["t"] + FRAME_PAIR_SECONDS] + [n for n in navs if n > s["t"]])
+            near = [(abs(at - s["t"]), index) for at, index in stamps if low <= at < high]
+            if near:
+                shot = f"{job}.shot-{min(near)[1]:02d}.png"
+        out.append(
+            {
+                "seq": s["seq"],
+                "t": s["t"],
+                "at": iso_at(s["t"]),
+                "trigger": s["trigger"],
+                "target": s["target"],
+                "url": s["url"],
+                "title": s["title"],
+                "html": html,
+                "html_size": len(s["html"]),
+                "html_truncated": len(html) < len(s["html"]),
+                "screenshot_file": shot,
+            }
+        )
+    return out
 
 
 def html_lines(html: str) -> list[str]:
@@ -694,7 +756,11 @@ def build(args) -> dict:
                         "size": len(served),
                         "sha256": hashlib.sha256(served.encode()).hexdigest() if served else "",
                     },
-                    "snapshots": len(page_snaps),
+                    # dash#612 item 26: the snapshots themselves, in time order.
+                    "snapshots": snapshot_timeline(
+                        page_snaps, args.job, frames.get("frames") or []
+                    ),
+                    "snapshot_count": len(page_snaps),
                     "changes": sum(d["changes"] for d in diffs),
                     "diffs": diffs,
                 },
