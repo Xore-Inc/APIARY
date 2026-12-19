@@ -206,17 +206,6 @@ TryStep "attachment_policy" {
     Set-ItemProperty $k LowRiskFileTypes ".exe;.dll;.msi;.bat;.cmd;.ps1;.js;.jse;.vbs;.vbe;.wsf;.hta;.scr;.com;.lnk"
 }
 
-# #4862: a URL run starts Edge with --log-net-log (its network capture), and
-# Edge then shows "You're using an unsupported command-line flag", a tell on
-# the page and in every screenshot. The images are already policy-managed
-# (edge-policies.reg); this policy turns that warning off. Images built from
-# now on carry it too; this covers the ones that predate it.
-TryStep "edge_flag_warning_policy" {
-    $k = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
-    New-Item -Path $k -Force | Out-Null
-    Set-ItemProperty $k -Name CommandLineFlagSecurityWarningsEnabled -Value 0 -Type DWord
-}
-
 if ($job.auto_confirm_uac) {
     TryStep "uac_auto_confirm" {
         $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
