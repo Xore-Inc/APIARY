@@ -682,13 +682,65 @@ def mitm_summary(mitm_dir: Path, artifact_dir: Path, job: str, probe: bool = Fal
                     body["preview_b64"] = body["preview_b64"][:MAX_PREVIEW_B64]
                     body["truncated"] = True
             flows.append(flow)
-    keys = mitm_dir / "sslkeys.log"
-    ssl = None
-    if keys.is_file() and not keys.is_symlink() and 0 < keys.stat().st_size <= 16 * 1024 * 1024:
-        ssl = {"file": f"{job}.sslkeys.log", "bytes": keys.stat().st_size}
-        if job and not probe:
-            shutil.copyfile(keys, artifact_dir / ssl["file"])
+    # dash#612 item 19: the key log beside the result is written by
+    # export_ssl_keys (the gateway's keys and the guest's together).
+    keys = key_lines(mitm_dir / "sslkeys.log")
+    ssl = {"file": f"{job}.sslkeys.log", "lines": len(keys)} if keys else None
     return {"flow_count": total, "flows": flows, "ssl_keys": ssl}
+
+
+MAX_KEY_LOG = 16 * 1024 * 1024
+# NSS key log labels (TLS 1.2 and 1.3); a line is LABEL <client random hex> <secret hex>.
+KEY_LINE = re.compile(
+    rb"(CLIENT_RANDOM|CLIENT_EARLY_TRAFFIC_SECRET|CLIENT_HANDSHAKE_TRAFFIC_SECRET"
+    rb"|SERVER_HANDSHAKE_TRAFFIC_SECRET|CLIENT_TRAFFIC_SECRET_0|SERVER_TRAFFIC_SECRET_0"
+    rb"|EARLY_EXPORTER_SECRET|EXPORTER_SECRET) [0-9a-fA-F]{64} [0-9a-fA-F]{32,256}"
+)
+KEY_LOG_LIMITS = (
+    "Windows' own TLS (schannel: WinINet, WinHTTP, .NET, PowerShell) does not honour "
+    "SSLKEYLOGFILE, so those connections have no keys unless the run intercepts TLS."
+)
+
+
+def key_lines(path: Path) -> list[bytes]:
+    """The well-formed NSS key log lines of `path` (a plain file of at most
+    MAX_KEY_LOG bytes); anything else in it is dropped. The guest's file is
+    the sample's to write, so nothing in it is trusted beyond that shape."""
+    if not path.is_file() or path.is_symlink() or path.stat().st_size > MAX_KEY_LOG:
+        return []
+    return [
+        line.strip() for line in path.read_bytes().splitlines() if KEY_LINE.fullmatch(line.strip())
+    ][:200_000]
+
+
+def export_ssl_keys(
+    out: Path, artifact_dir: Path, job: str, mode: str, url_run: bool, probe: bool = False
+) -> dict | None:
+    """dash#612 item 19: one TLS key log per run, every mode
+    (<job>.sslkeys.log beside the result), from the gateway's interception
+    (`mitm`) and the guest's SSLKEYLOGFILE (`browser` for a URL run, `guest`
+    for a sample run). None when neither wrote a key."""
+    parts = [
+        ("mitm", key_lines(out / "netgw" / "mitm" / "sslkeys.log")),
+        ("browser" if url_run else "guest", key_lines(out / "sslkeys-guest.log")),
+    ]
+    lines = list(dict.fromkeys(line for _, found in parts for line in found))
+    if not lines or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", job or ""):
+        return None
+    data = b"\n".join(lines) + b"\n"
+    ssl = {
+        "file": f"{job}.sslkeys.log",
+        "bytes": len(data),
+        "mode": mode,
+        "sources": [name for name, found in parts if found],
+        "lines": {name: len(found) for name, found in parts if found},
+        "limits": KEY_LOG_LIMITS,
+    }
+    if not probe:
+        dest = artifact_dir / ssl["file"]
+        dest.write_bytes(data)
+        dest.chmod(0o640)
+    return ssl
 
 
 def live_modules():

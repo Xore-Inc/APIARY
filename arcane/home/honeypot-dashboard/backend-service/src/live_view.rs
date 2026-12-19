@@ -443,7 +443,10 @@ pub fn missing_reason(child: &WorkbenchChild, kind: &str) -> (&'static str, Stri
     if !crate::workbench_domain::is_terminal_state(&child.state) {
         return ("pending", format!("The run has not ended yet: its {what} is written when it ends."));
     }
-    if kind == "webpages" || kind == "bodies" || kind == "sslkeys" {
+    if kind == "sslkeys" {
+        return ("not_captured", format!("This run kept no {what}: it did not intercept TLS, and the sample's TLS (Windows' own schannel does not honour SSLKEYLOGFILE) logged no key."));
+    }
+    if kind == "webpages" || kind == "bodies" {
         return ("not_captured", format!("This run kept no {what}: only URL runs on the TLS-intercepting route keep one."));
     }
     ("not_captured", format!("This run kept no {what}: runs from before it was recorded, and runs whose capture held no data, have none."))

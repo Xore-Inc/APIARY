@@ -167,6 +167,18 @@ shows the decoded flows, the request drawer every header in full, and the SSL ke
 next to the PCAP. A sample that pins its certificate refuses the handshake: that is a
 `tls_failed_client` row, not a gap.
 
+Windows runs keep a TLS key log in **every** mode (apiary-dashboard#612 item 19). The guest
+sets `SSLKEYLOGFILE` for the sample's own start only, never machine-wide: in the elevated launch
+in the orchestrator's environment, in the medium-IL launch in the user's registry environment for
+the two seconds the one-shot task takes to start, then removed. The file is a random name in the
+user's temp folder, and the guest copies it to `Logs\sslkeys-guest.log` at the end. The host
+keeps only well-formed NSS key log lines, adds the gateway's keys when the run intercepts, and
+writes one `<job>.sslkeys.log`. The result carries `ssl_keys {file, bytes, mode, sources, lines,
+limits}`, where `sources` is any of `mitm`, `guest` (a sample run) and `browser` (a URL run,
+whose launcher is the sample and passes it on to Edge or Chrome); it is `null` when no key was
+written. Limit: Windows' own TLS (schannel: WinINet, WinHTTP, .NET, PowerShell) does not honour
+`SSLKEYLOGFILE`, so those connections have keys only when the run intercepts TLS.
+
 ### Proxy / VPN provider (disabled until configured)
 
 Nothing is bought or signed up for. A provider is a file `/etc/honeypot-sandbox/providers.d/<name>.conf`:

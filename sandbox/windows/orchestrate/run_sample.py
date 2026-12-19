@@ -2137,6 +2137,7 @@ def detonate_inguest(
             netgw_summary["mitm"] = winsbx.mitm_summary(
                 out / "netgw" / "mitm", ARTIFACT_DIR, job, probe
             )
+    ssl_keys = winsbx.export_ssl_keys(out, ARTIFACT_DIR, job, mode, bool(target.get("url")), probe)
     _write_json(
         out / "extra.json",
         {
@@ -2147,6 +2148,8 @@ def detonate_inguest(
                 "requested": {k: v for k, v in options.items() if k != "command_line_argv"},
                 "applied": {"applied": applied},
             },
+            # dash#612 item 19: every mode; null when no key was written.
+            "ssl_keys": ssl_keys,
             "process_tree": behaviour["process_tree"],
             "files_written": behaviour["files_written"],
             "registry_changes": behaviour["registry_changes"],

@@ -159,6 +159,10 @@ if ($kind -eq "probe" -and -not $resume) {
 # ---- where the sample runs from --------------------------------------------------
 $user = $env:USERNAME
 $profileDir = $env:USERPROFILE
+# dash#612 item 19: the sample's TLS libraries write their session keys here
+# (SSLKEYLOGFILE, set for the sample's process tree only, never machine-wide).
+# A random name in the user's temp folder, which the medium-IL sample can write.
+$keylog = if ($resume -and $resume.keylog) { [string]$resume.keylog } else { Join-Path $env:TEMP ("~DF" + [guid]::NewGuid().ToString("N").Substring(0, 12).ToUpper() + ".tmp") }
 if ($resume) {
     $dir = [string]$resume.dir
     $target = [string]$resume.target
@@ -634,8 +638,12 @@ Step "sample_launch file=$file args=$argLine elevated=$elevated"
 $launchedPid = 0
 try {
     if ($elevated) {
-        if ($file) { $p = Start-Process -FilePath $file -ArgumentList $argLine -WorkingDirectory $dir -PassThru }
-        else { $p = Start-Process -FilePath $target -WorkingDirectory $dir -PassThru }
+        # Inherited by the sample from this process only, and cleared right after.
+        $env:SSLKEYLOGFILE = $keylog
+        try {
+            if ($file) { $p = Start-Process -FilePath $file -ArgumentList $argLine -WorkingDirectory $dir -PassThru }
+            else { $p = Start-Process -FilePath $target -WorkingDirectory $dir -PassThru }
+        } finally { Remove-Item Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue }
         if ($p) { $launchedPid = $p.Id }
     } else {
         # Medium IL: a one-shot task for the logged-on user with a limited token
@@ -645,8 +653,15 @@ try {
         $action = if ($argLine) { New-ScheduledTaskAction -Execute $file -Argument $argLine -WorkingDirectory $dir } else { New-ScheduledTaskAction -Execute $file -WorkingDirectory $dir }
         $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
         Register-ScheduledTask -TaskName "OneDrive Standalone Update Task-S-1-5-21" -Action $action -Principal $principal -Force | Out-Null
-        Start-ScheduledTask -TaskName "OneDrive Standalone Update Task-S-1-5-21"
-        Start-Sleep -Seconds 2
+        # The task's environment is built from the user's registry when it
+        # starts: the variable is there for that start only (no settings
+        # broadcast, so running programs never see it) and removed after.
+        $envKey = "HKCU:\Environment"
+        Set-ItemProperty -LiteralPath $envKey -Name SSLKEYLOGFILE -Value $keylog
+        try {
+            Start-ScheduledTask -TaskName "OneDrive Standalone Update Task-S-1-5-21"
+            Start-Sleep -Seconds 2
+        } finally { Remove-ItemProperty -LiteralPath $envKey -Name SSLKEYLOGFILE -ErrorAction SilentlyContinue }
         Unregister-ScheduledTask -TaskName "OneDrive Standalone Update Task-S-1-5-21" -Confirm:$false
     }
     Step "sample_launched pid=$launchedPid"
@@ -667,7 +682,7 @@ function Invoke-Reboot {
     Add-Content "$logs\interaction.log" "$(Get-Date -Format o) rebooted the guest (automation profile; boot $boot -> $($boot + 1))"
     if ($human) { Stop-Process -Id $human.Id -Force -ErrorAction SilentlyContinue }
     Snapshot "boot$boot"
-    @{ boot = $boot + 1; started = $started.ToString("o"); dir = $dir; target = $target; before = @($before.Keys); rebooted_at = (Get-Date).ToString("o") } |
+    @{ boot = $boot + 1; started = $started.ToString("o"); dir = $dir; target = $target; before = @($before.Keys); keylog = $keylog; rebooted_at = (Get-Date).ToString("o") } |
         ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $resumePath -Encoding UTF8
     Restart-Computer -Force
     exit 0
@@ -722,6 +737,13 @@ TryStep "startdir_files" {
     Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue |
         Where-Object { -not $before.ContainsKey($_.Name) -and $_.Extension -in ".log", ".txt", ".csv", ".json" -and $_.Length -le 1MB } |
         Select-Object -First 20 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination "$logs\startdir\" -Force }
+}
+TryStep "tls_key_log" {
+    if (Test-Path -LiteralPath $keylog) {
+        $item = Get-Item -LiteralPath $keylog -Force
+        if ($item.Length -gt 16MB) { Step "tls key log: $($item.Length) bytes, over 16 MB: not kept" }
+        else { Copy-Item -LiteralPath $keylog -Destination "$logs\sslkeys-guest.log" -Force; Step "tls key log: $($item.Length) bytes" }
+    } else { Step "tls key log: none written (no TLS library of the sample honours SSLKEYLOGFILE, or no TLS)" }
 }
 TryStep "sysmon_evtx_export" { wevtutil epl Microsoft-Windows-Sysmon/Operational "$logs\sysmon.evtx" }
 # The same events as JSON lines (event id, record id, UTC time, EventData), so
