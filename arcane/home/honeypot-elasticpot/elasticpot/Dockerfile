@@ -32,7 +32,7 @@
 # build stage only; the final image gets the venv, not uv.
 FROM ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 AS uv
 
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS build
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:27ca39a8c485ade9f2cd596def9e6637fcd7ad1245897b76a16fbaa2d1a08fc8 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 ARG ELASTICPOT_REF=8f827e68377181db7680e0b04830f49c24148bac
@@ -54,7 +54,7 @@ RUN /opt/uv/uv venv --python /usr/local/bin/python3 /elasticpot-env \
       --python /elasticpot-env/bin/python -r /tmp/requirements.elasticpot.lock \
  && /opt/uv/uv pip install --no-cache --no-deps --python /elasticpot-env/bin/python .
 
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:27ca39a8c485ade9f2cd596def9e6637fcd7ad1245897b76a16fbaa2d1a08fc8
 # apt-get upgrade (not just install): trivy flags libzstd1 HIGH
 # (CVE-2026-124851) in this base's own Debian package set, fixed in a point
 # release the base image's pin predates.

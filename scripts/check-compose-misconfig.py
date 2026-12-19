@@ -114,6 +114,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ): "owns the public ports and forwards over WireGuard to the sensors",
     (
         "vps/docker-compose.yml",
+        "socat-hp-canarytokens-dns",
+        "C002",
+    ): "#4779: the token zone's nameserver is the VPS's public IPv6 address, which only the host namespace has; binds [::]:53/udp v6-only beside portbridge's IPv4 :53 and relays to canarytokens over WireGuard",
+    (
+        "vps/docker-compose.yml",
         "huginn-sidecar",
         "C002",
     ): "reads the public-side traffic next to portbridge",
