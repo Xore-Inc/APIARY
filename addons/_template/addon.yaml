@@ -1,0 +1,68 @@
+# __NAME__: a sensor add-on (#4112). Scaffolded by `scripts/apiary addon new __NAME__`.
+# Schema: addons/schema/addon.schema.json. Walkthrough: docs/addons/EXAMPLE.md.
+#
+# Fill in every TODO, then:
+#   scripts/apiary addon validate __NAME__   # schema, uniqueness, ownership
+#   scripts/apiary addon render              # addons/__NAME__/generated/ and addons/catalog.json
+# While status is `example` nothing outside addons/__NAME__/ is touched. `enable` installs
+# it into the repo files (stack, RULES, firewall, guard, Filebeat), never anything live.
+apiVersion: apiary.addon/v1
+name: __NAME__
+kind: sensor
+status: example
+description: >-
+  TODO: what the sensor emulates, what it records, and anything that limits it.
+issues: []
+image:
+  # Pinned by digest. The Containers workflow builds image.source; take the digest from
+  # its image-digest manifest. The zero digest is a placeholder until the first build.
+  ref: ghcr.io/xore-inc/honeypot-__NAME__@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  source: arcane/home/honeypot-__NAME__/__NAME__
+stack:
+  name: sensor-__NAME__
+  service: __NAME__
+  # TODO: a free /24 in 10.200.0.0/16 (validate rejects a subnet another stack uses).
+  subnet: 10.200.250.0/24
+  header: |
+    TODO: why this sensor runs the way it does (rendered at the top of stack.yml).
+  environment:
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: ["CMD", "/__NAME__", "-healthcheck"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 5s
+  resources:
+    cpus: "1.0"
+    memory: 256M
+  pause_reason: standalone decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  # attribution: proxy-protocol when the sensor parses a PROXY v1/v2 header (portbridge
+  # adds :pp), tunnel-join when it does not (then ingest.read_from must be enriched).
+  - proto: tcp
+    public: 0  # TODO: the port attackers reach on the VPS
+    host: 0  # TODO: the homeserver host port portbridge dials
+    container: 0  # TODO: the port the container listens on
+    attribution: proxy-protocol
+logs:
+  dir: __NAME__
+  file: __NAME__.json
+ingest:
+  read_from: raw
+  index: honeypot-v2
+enrichment:
+  roster: none
+dashboard:
+  kind: TODO
+  what: "TODO: one line for the sensor page"
+  protocols: []
+  ingress: [portbridge]
+  columns:
+    - { header: event, field: event, mono: true }
+  artefacts: []
+  tops:
+    - { label: events, field: event }
+  measures: []
