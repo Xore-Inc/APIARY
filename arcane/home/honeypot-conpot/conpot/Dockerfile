@@ -106,6 +106,15 @@ RUN rm -rf /usr/local/lib/python3.15/site-packages/pip \
 
 COPY conpot.cfg /etc/conpot/conpot.cfg
 
+# #4797: python:3.15-slim brings Debian's setuid/setgid set (chage chfn chsh
+# expiry gpasswd mount newgrp passwd su umount). conpot runs as uid 2000 and
+# never execs any of them, so the bits only matter as an escalation path. The
+# swarm sensor gate (#3593) wants none in the image, independent of the
+# host's daemon-wide no-new-privileges. Strip them and fail the build if any
+# survive (a later base or package could add new ones).
+RUN find / -xdev -type f -perm /6000 -exec chmod a-s,g-s {} + \
+    && test -z "$(find / -xdev -type f -perm /6000)"
+
 USER conpot
 
 ENTRYPOINT []

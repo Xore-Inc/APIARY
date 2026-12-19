@@ -208,7 +208,7 @@ services:
 
   elasticsearch-setup:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-elasticsearch:9.5.7@sha256:137defeca0f8f4f2ab279e2173ef632e8e4c800b462c9427432ea4c7341d6328
+    image: ghcr.io/xore-inc/base-elasticsearch:9.5.7@sha256:a6fc2149c6f86d669eceef7ba0ed32b09ec3107a3ce7bfc3aae353068e43c189
     container_name: hp-elasticsearch-setup
     restart: no
     entrypoint:

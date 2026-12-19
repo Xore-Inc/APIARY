@@ -79,6 +79,9 @@ COPY --from=frontend-builder /build/dist /srv/dist
 COPY webhook_ssrf_allowlist_patch.py /srv/apply_patches.py
 RUN cd /srv && python3 apply_patches.py && rm apply_patches.py
 # #4575: the FastAPI/Starlette releases below drop two call forms app.py uses.
+# #4779: DNS-type tokens are minted in the delegated zone and NS answers name its nameserver.
+COPY dns_token_zone_patch.py /srv/dns_token_zone_patch.py
+RUN cd /srv && python3 dns_token_zone_patch.py && rm dns_token_zone_patch.py
 COPY starlette_1_patch.py /srv/starlette_1_patch.py
 RUN cd /srv && python3 starlette_1_patch.py && rm starlette_1_patch.py
 WORKDIR /srv

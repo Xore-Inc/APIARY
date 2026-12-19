@@ -6,7 +6,7 @@ to the homeserver (`node.labels.sensor == true`), publishing host port(s)
 there with a PROXY header. The image is the GHCR build of the same source as
 the Compose service (`arcane/home/honeypot-conpot/conpot`), pinned by digest
 from the `image-digests` manifest of Containers run 42260963789 (`main`
-cba48317). The base `hp-conpot` (low/shared ports 102/161/502/44818/47808) stays on Compose (#3769).
+cba48317). The base `hp-conpot` runs as the `sensor-conpot` stack (#3593, #3587 phase A).
 
 `/usr/bin/python3.12` in the image has the file capability
 `cap_net_bind_service=ep`. Xore accepted it on 2026-11-06: the task's bounding

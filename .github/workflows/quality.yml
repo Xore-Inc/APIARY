@@ -1970,6 +1970,31 @@ jobs:
             home: true
             run: analysis/tests/test_dionaea_incidents_index.sh
 
+          # #4112: sensor add-on manifests (addons/*/addon.yaml). `check` runs the
+          # schema, uniqueness and one-owner checks, `render --check` (generated
+          # files in sync) and the pilots' stack parity; the pytest file covers
+          # invalid manifests, uninstall/reinstall on a scratch tree and the
+          # redaction of the golden fixtures.
+          - name: Sensor add-ons, manifests and ownership (#4112)
+            home: true
+            fc: true
+            run: |
+              uv pip install -q pytest pyyaml jsonschema==4.26.0
+              python3 scripts/apiary_addon.py check
+              python3 scripts/apiary_addon.py parity
+              python3 -m pytest scripts/tests/test_4112_addons.py -v
+
+          # #4112: the ingest half of the add-on parity proof. Real Filebeat (the
+          # honeypot-elk pin) and the real geoip-honeypot pipeline on a throwaway
+          # Elasticsearch, once with the repo's filebeat.yml and once with the
+          # cutover preview (`apiary addon render --out`); both byte-equal to the
+          # committed golden documents.
+          - name: Sensor add-ons, golden ingest parity (#4112)
+            home: true
+            run: |
+              uv pip install -q pyyaml jsonschema==4.26.0
+              addons/tests/test_golden.sh
+
           - name: conpot persona extraction in geoip-honeypot pipeline (#567)
             home: true
             run: analysis/tests/test_conpot_persona_pipeline.sh
