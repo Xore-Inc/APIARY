@@ -42,3 +42,12 @@ def test_the_download_policies_a_url_run_needs_are_present():
 
 def test_patch_golden_merges_the_reg():
     assert "edge-policies.reg" in (PACKER / "patch-golden.sh").read_text(encoding="utf-8")
+
+
+def test_the_unsupported_flag_warning_is_off():
+    # #4862: URL runs start Edge with --log-net-log; its warning infobar is a tell.
+    assert _reg()["CommandLineFlagSecurityWarningsEnabled"] == 0
+    orchestrator = PACKER.parent / "orchestrate" / "guest-orchestrator.ps1"
+    assert "CommandLineFlagSecurityWarningsEnabled -Value 0" in orchestrator.read_text(
+        encoding="utf-8"
+    )
