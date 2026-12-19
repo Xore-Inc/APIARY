@@ -31,6 +31,12 @@ services:
     <<: *runtime-defaults
     build: ./cowrie
     container_name: hp-cowrie
+    # #3956 / #3593: Compose rollback copy of the swarm stack sensor-cowrie; it
+    # is not started by a plain `up`. Only `docker compose --profile legacy up`
+    # recreates it. Until #3587 phase B moved the implant to its own stack,
+    # this service couldn't take the profile, because honeyfs-implant depended
+    # on it.
+    profiles: ["legacy"]
     restart: unless-stopped
     # #128: waits on the marker directly instead of depends_on-ing
     # init-wait-log (same-project-only mechanism). Reproduces the
@@ -171,8 +177,13 @@ services:
     <<: *runtime-defaults
     build: ./honeyfs-implant
     container_name: hp-honeyfs-implant
+    # #3593 (#3587 phase B): Compose rollback copy of the swarm stack
+    # honeyfs-implant. No depends_on on cowrie any more: the implant only
+    # writes the shared honeyfs/marker paths, and cowrie runs as the
+    # sensor-cowrie stack, so a rollback is
+    # `docker compose --profile legacy up -d --no-deps honeyfs-implant`.
+    profiles: ["legacy"]
     restart: unless-stopped
-    depends_on: [cowrie]
     environment:
       - HONEYFS_DIR=/data/honeyfs
       - MARKER_PATH=/data/lib/.implant-pending
