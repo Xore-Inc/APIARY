@@ -259,6 +259,12 @@ off, as for the rest of the sandbox. The browser then saves the file itself;
 the launcher's PowerShell fetch stays as a fallback and records in the run log
 when it was used.
 
+`CommandLineFlagSecurityWarningsEnabled=0` (#4862) hides Edge's "You're using an
+unsupported command-line flag" infobar, which the launcher's `--log-net-log`
+(the run's browser net log) would otherwise show on the page and in every
+screenshot. The guest orchestrator also sets it at the start of each run, so
+images patched before #4862 get it too.
+
 ## Install
 
 ```bash

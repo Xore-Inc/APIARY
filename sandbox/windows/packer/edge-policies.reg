@@ -27,4 +27,5 @@ Windows Registry Editor Version 5.00
 "AutoImportAtFirstRun"=dword:00000004
 "ShowRecommendationsEnabled"=dword:00000000
 "HubsSidebarEnabled"=dword:00000000
+"CommandLineFlagSecurityWarningsEnabled"=dword:00000000
 "DownloadDirectory"="${user_profile}\\Downloads"
