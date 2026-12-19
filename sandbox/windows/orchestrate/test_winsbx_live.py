@@ -92,7 +92,13 @@ KEY13 = f"CLIENT_TRAFFIC_SECRET_0 {'c' * 64} {'d' * 64}"
 class SslKeyExportTests(unittest.TestCase):
     """dash#612 item 19: one TLS key log per run, every mode."""
 
-    def run_dir(self, root, mitm="", guest=""):
+    def run_dir(self, mitm="", guest=""):
+        """A scratch run directory of this test's own, with the given key logs."""
+        import tempfile
+
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
         if mitm:
             (root / "netgw" / "mitm").mkdir(parents=True)
             (root / "netgw" / "mitm" / "sslkeys.log").write_text(mitm)
@@ -101,44 +107,32 @@ class SslKeyExportTests(unittest.TestCase):
         return root
 
     def test_the_gateway_and_the_guest_keys_land_in_one_file(self):
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as d:
-            root = self.run_dir(Path(d), mitm=KEY + "\n", guest=f"{KEY}\n{KEY13}\n")
-            ssl = winsbx.export_ssl_keys(root, root, "windows-job", "guarded", url_run=False)
-            self.assertEqual(ssl["sources"], ["mitm", "guest"])
-            self.assertEqual(ssl["lines"], {"mitm": 1, "guest": 2})
-            self.assertEqual(ssl["mode"], "guarded")
-            self.assertIn("schannel", ssl["limits"])
-            # the duplicate line is written once
-            self.assertEqual((root / "windows-job.sslkeys.log").read_text(), f"{KEY}\n{KEY13}\n")
+        root = self.run_dir(mitm=KEY + "\n", guest=f"{KEY}\n{KEY13}\n")
+        ssl = winsbx.export_ssl_keys(root, root, "windows-job", "guarded", url_run=False)
+        self.assertEqual(ssl["sources"], ["mitm", "guest"])
+        self.assertEqual(ssl["lines"], {"mitm": 1, "guest": 2})
+        self.assertEqual(ssl["mode"], "guarded")
+        self.assertIn("schannel", ssl["limits"])
+        # the duplicate line is written once
+        self.assertEqual((root / "windows-job.sslkeys.log").read_text(), f"{KEY}\n{KEY13}\n")
 
     def test_a_url_runs_guest_keys_are_the_browsers(self):
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as d:
-            root = self.run_dir(Path(d), guest=KEY13 + "\n")
-            ssl = winsbx.export_ssl_keys(root, root, "j", "tor", url_run=True)
-            self.assertEqual(ssl["sources"], ["browser"])
+        root = self.run_dir(guest=KEY13 + "\n")
+        ssl = winsbx.export_ssl_keys(root, root, "j", "tor", url_run=True)
+        self.assertEqual(ssl["sources"], ["browser"])
 
     def test_only_key_lines_are_kept_and_nothing_is_none(self):
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as d:
-            root = self.run_dir(Path(d), guest="# comment\nCLIENT_RANDOM aa bb\n<script>\n")
-            self.assertIsNone(winsbx.export_ssl_keys(root, root, "j", "isolated", url_run=False))
-            self.assertFalse((root / "j.sslkeys.log").exists())
-            (root / "sslkeys-guest.log").unlink()
-            (root / "sslkeys-guest.log").symlink_to("/etc/hostname")
-            self.assertIsNone(winsbx.export_ssl_keys(root, root, "j", "isolated", url_run=False))
+        root = self.run_dir(guest="# comment\nCLIENT_RANDOM aa bb\n<script>\n")
+        self.assertIsNone(winsbx.export_ssl_keys(root, root, "j", "isolated", url_run=False))
+        self.assertFalse((root / "j.sslkeys.log").exists())
+        (root / "sslkeys-guest.log").unlink()
+        (root / "sslkeys-guest.log").symlink_to("/etc/hostname")
+        self.assertIsNone(winsbx.export_ssl_keys(root, root, "j", "isolated", url_run=False))
 
     def test_a_probe_writes_no_file(self):
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as d:
-            root = self.run_dir(Path(d), guest=KEY + "\n")
-            self.assertIsNotNone(winsbx.export_ssl_keys(root, root, "j", "mitm", False, probe=True))
-            self.assertFalse((root / "j.sslkeys.log").exists())
+        root = self.run_dir(guest=KEY + "\n")
+        self.assertIsNotNone(winsbx.export_ssl_keys(root, root, "j", "mitm", False, probe=True))
+        self.assertFalse((root / "j.sslkeys.log").exists())
 
 
 class GuestKeyLogTests(unittest.TestCase):
