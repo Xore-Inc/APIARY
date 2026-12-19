@@ -29,7 +29,7 @@
 # (socat-hp-galah -> 8890).
 services:
   galah:
-    image: ghcr.io/xore-inc/honeypot-galah@sha256:b0e156fc63bd8544ffae241f945e7ce93b7c0bc886e9a745584d14ab0e3b140a
+    image: ghcr.io/xore-inc/honeypot-galah@sha256:ee974492dc40a80b79f5c1800816d06b6d1172662dbd5f3c400053f89e7a1df7
     ports:
       - target: 8888
         published: 8888
