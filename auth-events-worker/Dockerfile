@@ -4,13 +4,13 @@ FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7
 
 # The packages from the hash-pinned lock (scripts/python-locks.sh), installed
 # under /install; the final stage copies that tree over /usr/local.
-FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS deps
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:27ca39a8c485ade9f2cd596def9e6637fcd7ad1245897b76a16fbaa2d1a08fc8 AS deps
 COPY --from=uv /uv /opt/uv/uv
 COPY requirements.lock /tmp/requirements.lock
 RUN /opt/uv/uv pip install --no-cache --require-hashes \
     --python /usr/local/bin/python3 --prefix /install -r /tmp/requirements.lock
 
-FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:27ca39a8c485ade9f2cd596def9e6637fcd7ad1245897b76a16fbaa2d1a08fc8
 
 # #4579: the base digest above already carries the Debian security updates
 # Aikido flagged (openssl 3.5.10-1~deb13u1, glibc 2.41-12+deb13u6); the upgrade

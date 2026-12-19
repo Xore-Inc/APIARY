@@ -95,3 +95,5 @@ tcp 19555
 tcp 19590
 # phase 6 (#3593): dns-honeypot swarm stack, remapped port
 udp 19053
+# #4779: canarytokens switchboard DNS channel (the DNS-token zone, from the VPS IPv6 :53 bridge)
+udp 19354

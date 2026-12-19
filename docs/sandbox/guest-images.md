@@ -99,7 +99,10 @@ interaction module. Evidence: `evidence/images-4182-*/antivm/`.
   a new dialog's affirmative button, moves the cursor there in small steps and
   clicks with real input (pafish's two reverse-Turing dialog checks, 3 s each, and
   their cursor-in-window plausibility check), plus idle clicks and double clicks
-  on harmless spots every second or two (pafish's click/double-click checks).
+  on harmless spots every second or two (pafish's click/double-click checks):
+  the desktop, or a spot on the foreground window's title bar that the window
+  itself reports as empty caption (`WM_NCHITTEST` = `HTCAPTION`), never a tab
+  or a button (a fixed spot closed Edge's only tab, #4793).
 - **Linux desktop**: 8 GiB RAM and 4 vCPUs in runs; VMware VMCI/vsock modules
   blacklisted (`blacklist-hypervisor.conf`); the disk grows to 120 GB
   (`grow-desktop-disk.sh`, new builds start at 120 GB).

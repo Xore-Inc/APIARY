@@ -1,4 +1,4 @@
-FROM python:3.15-slim@sha256:63bb298d2b7b88f176f51b5189f54ce6535c997682ea70885d2132f5d473a8a5
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:27ca39a8c485ade9f2cd596def9e6637fcd7ad1245897b76a16fbaa2d1a08fc8
 
 LABEL maintainer="honeypot-stack"
 LABEL description="Narrow, allowlisted Docker control adapter for the dashboard's Services pane (#197)"
