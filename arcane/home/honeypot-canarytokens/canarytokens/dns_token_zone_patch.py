@@ -20,7 +20,16 @@ e.g. `t.<apex>`).
    With `APIARY_CANARY_NS_HOST` set, the answer names the delegation's own
    nameserver host and adds no address (the parent zone serves it).
 
-Both are off when the variable is unset: upstream behaviour is unchanged.
+3. canarytokens/channel_dns.py: a token name's A answer was CANARY_PUBLIC_IP,
+   the WireGuard-side address, a tell to whoever resolves it, and AAAA
+   queries got no data. With `APIARY_CANARY_DNS_A` / `APIARY_CANARY_DNS_AAAA`
+   set (the VPS's public addresses, which also serve the HTTP channel), the
+   answers are those: the name looks like an ordinary hosted name, and an
+   HTTP follow-up reaches the token server. Only an A query fires a token,
+   as upstream. CANARY_PUBLIC_IP keeps its other uses (WireGuard and
+   kubeconfig token configs).
+
+Each is off when its variable is unset: upstream behaviour is unchanged.
 Exact-match replace + idempotency marker, as webhook_ssrf_allowlist_patch.py.
 """
 
@@ -59,6 +68,37 @@ PATCHES = [
         "            ]\n"
         "            additional = []\n"
         "        return answers, authority, additional\n",
+    ),
+    (
+        pathlib.Path("/srv/canarytokens/channel_dns.py"),
+        "# apiary-patch: APIARY_CANARY_DNS_A (#4779)",
+        '        log.info(f"Building A record: ip = {self.frontend_settings.PUBLIC_IP}")\n',
+        "        # apiary-patch: APIARY_CANARY_DNS_A (#4779)\n"
+        '        answer_ip = __import__("os").environ.get("APIARY_CANARY_DNS_A") or self.frontend_settings.PUBLIC_IP\n'
+        '        log.info(f"Building A record: ip = {answer_ip}")\n',
+    ),
+    (
+        pathlib.Path("/srv/canarytokens/channel_dns.py"),
+        "# apiary-patch: APIARY_CANARY_DNS_A record",
+        "        payload = dns.Record_A(ttl=ttl, address=self.frontend_settings.PUBLIC_IP)\n",
+        "        # apiary-patch: APIARY_CANARY_DNS_A record\n"
+        "        payload = dns.Record_A(ttl=ttl, address=answer_ip)\n",
+    ),
+    (
+        pathlib.Path("/srv/canarytokens/channel_dns.py"),
+        "# apiary-patch: APIARY_CANARY_DNS_AAAA (#4779)",
+        "        if query.type != dns.A:\n"
+        "            return defer.succeed(self._do_no_response(query=query))\n",
+        "        # apiary-patch: APIARY_CANARY_DNS_AAAA (#4779)\n"
+        '        aaaa = __import__("os").environ.get("APIARY_CANARY_DNS_AAAA", "")\n'
+        "        if query.type == dns.AAAA and aaaa:\n"
+        "            record = dns.Record_AAAA(ttl=10, address=aaaa)\n"
+        "            answer = dns.RRHeader(\n"
+        "                name=query.name.name, payload=record, type=dns.AAAA, auth=True, ttl=10\n"
+        "            )\n"
+        "            return defer.succeed(([answer], [], []))\n"
+        "        if query.type != dns.A:\n"
+        "            return defer.succeed(self._do_no_response(query=query))\n",
     ),
 ]
 

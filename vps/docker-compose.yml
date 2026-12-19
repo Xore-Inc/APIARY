@@ -665,6 +665,9 @@ services:
   # this host as the source, not the resolver. The firewall already admits
   # 53/udp for both families; the switchboard refuses names outside the
   # token domain, so this is no open resolver.
+  # No max-children: socat ignores it for UDP6-RECVFROM and then fails
+  # every forked child ("option(s) remained unused"); -T 5 ends each one.
+  # The homeserver admits 19354/udp from the VPS only (homeserver-wg-ports.txt).
   socat-hp-canarytokens-dns:
     image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
     container_name: socat-hp-canarytokens-dns
@@ -676,7 +679,7 @@ services:
     cap_add: [NET_BIND_SERVICE]
     read_only: true
     security_opt: ["no-new-privileges:true"]
-    command: -T 5 UDP6-RECVFROM:53,ipv6only=1,reuseaddr,fork,max-children=64 UDP4:10.8.0.2:19354
+    command: -T 5 UDP6-RECVFROM:53,ipv6only=1,reuseaddr,fork UDP4:10.8.0.2:19354
 
   # #1509: deliberately routes the bare/www/static hostnames straight into
   # HellPot's own tarpit, replacing a dead `socat-static` bridge that has
