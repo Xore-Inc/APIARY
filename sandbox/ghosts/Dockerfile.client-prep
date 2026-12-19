@@ -17,9 +17,14 @@ COPY vendor/ghosts-src/Ghosts.Client.Universal/. /app/Ghosts.Client.Universal
 COPY vendor/ghosts-src/Ghosts.Domain/. /app/Ghosts.Domain
 
 WORKDIR /app/Ghosts.Client.Universal
-# #4782: SSH.NET 2025.0.0 pulls BouncyCastle.Cryptography 2.6.2 (fixed in
-# 2.7.0). Override it on the build copy; the vendored tree stays untouched.
-RUN dotnet add package BouncyCastle.Cryptography --version 2.7.0 --no-restore
+# #4782: transitive packages with fixed releases, overridden on the build copy
+# (the vendored tree stays untouched): SSH.NET 2025.0.0 -> 2026.0.0 (CVE-2026-48798,
+# CVE-2026-85756), BouncyCastle.Cryptography 2.6.2 -> 2.7.0, SignalR.Common 10.0.0 and
+# System.Security.Cryptography.Pkcs 10.0.0 -> 10.0.13 (CVE-2026-70159, CVE-2026-84008).
+RUN dotnet add package BouncyCastle.Cryptography --version 2.7.0 --no-restore \
+    && dotnet add package SSH.NET --version 2026.0.0 --no-restore \
+    && dotnet add package Microsoft.AspNetCore.SignalR.Common --version 10.0.13 --no-restore \
+    && dotnet add package System.Security.Cryptography.Pkcs --version 10.0.13 --no-restore
 RUN dotnet publish -c Release -o /app/dist
 
 FROM ghcr.io/xore-inc/base-dotnet-aspnet:10.0.16-azurelinux3.0@sha256:fd15703809a3ac4d81bdd16f546e08415878d3310aa8d5bc6aad46011b584b4b
