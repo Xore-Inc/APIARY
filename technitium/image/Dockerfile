@@ -8,7 +8,8 @@
 # The commits are the tagged releases: DnsServer v15.6.2 and TechnitiumLibrary
 # dns-server-v15.6.2. This node is the secondary of a cluster whose members must
 # agree on the major version (see compose.yml); a release bump changes both
-# commits together.
+# commits together. #4783: Microsoft.Bcl.Cryptography 10.0.2 (transitive) is raised to
+# 10.0.16, the release that fixes CVE-2026-128145.
 FROM ghcr.io/xore-inc/base-dotnet-sdk:10.0.405@sha256:a2db738625b6ebd7e91aa90dfa4903522854006c11be8b0d0e1a48cd69136453 AS build
 ARG DNSSERVER_COMMIT=0dd592aad21eced4221a9a46204cb1a299972ca0
 ARG LIBRARY_COMMIT=4a5a530ac6c4114e72216e0b9c74208a7a5e3fa0
@@ -26,6 +27,7 @@ RUN for r in "TechnitiumLibrary:${LIBRARY_COMMIT}" "DnsServer:${DNSSERVER_COMMIT
 RUN dotnet build TechnitiumLibrary/TechnitiumLibrary.ByteTree/TechnitiumLibrary.ByteTree.csproj -c Release \
     && dotnet build TechnitiumLibrary/TechnitiumLibrary.Net/TechnitiumLibrary.Net.csproj -c Release \
     && dotnet build TechnitiumLibrary/TechnitiumLibrary.Security.OTP/TechnitiumLibrary.Security.OTP.csproj -c Release \
+    && dotnet add DnsServer/DnsServerApp/DnsServerApp.csproj package Microsoft.Bcl.Cryptography --version 10.0.16 --no-restore \
     && dotnet publish DnsServer/DnsServerApp/DnsServerApp.csproj -c Release
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.16@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4
