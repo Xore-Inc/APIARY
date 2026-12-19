@@ -2017,6 +2017,26 @@ def _dom_snapshot_ps(port: int) -> list:
     ]
 
 
+# #4793: when the start navigation has not committed this long after the
+# browser started (the PASS runs fired 5-7 s in), it is re-issued once.
+NAV_CHECK_AFTER = 12
+
+
+def _nav_check_ps() -> list:
+    """PowerShell (5.1): confirm over DevTools that a page shows an http(s)
+    URL; if none does, open the URL once more in a new tab. Edge sometimes
+    cancels its start navigation and never retries it (#4793)."""
+    return [
+        "function NavCheck {",
+        '    try { $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$cdpPort/json/list" -TimeoutSec 5 -UseBasicParsing } catch { Note "navigation check: no DevTools answer"; return }',
+        "    $pages = @($targets | Where-Object { $_.type -eq 'page' -and $_.url -match '^https?://' })",
+        '    if ($pages.Count -gt 0) { Note "start navigation confirmed: $($pages[0].url)"; return }',
+        "    Note 'start navigation not committed; opening the URL again'",
+        '    try { [void](Invoke-RestMethod -Method Put -Uri ("http://127.0.0.1:$cdpPort/json/new?" + [uri]::EscapeDataString($url)) -TimeoutSec 5 -UseBasicParsing) } catch { Note "re-open failed: $($_.Exception.Message)" }',
+        "}",
+    ]
+
+
 def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
     """The PowerShell script the guest runs (as the signed-in user, Medium IL,
     through the orchestrator's ordinary .ps1 path) for a URL run: start the
@@ -2042,6 +2062,10 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
         "$logs = 'C:\\Analysis\\Logs\\browser'",
         "New-Item -ItemType Directory -Force -Path $logs | Out-Null",
         'function Note($m) { Add-Content -LiteralPath "$logs\\launcher.log" "$(Get-Date -Format o) $m" }',
+        # #4793: no proxy auto-detection for this script's own requests (the
+        # DevTools calls on loopback). WPAD discovery in the guest takes longer
+        # than their 5 s timeout, so every DOM snapshot logged "no DevTools answer".
+        "[System.Net.WebRequest]::DefaultWebProxy = New-Object System.Net.WebProxy",
         f"$exe = @({paths}) | Where-Object {{ Test-Path -LiteralPath $_ }} | Select-Object -First 1",
         f"if (-not $exe) {{ Note 'browser {browser} is not installed'; exit 2 }}",
         "$downloads = Join-Path $env:USERPROFILE 'Downloads'",
@@ -2056,9 +2080,10 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
     ]
     if chromium:
         lines += _dom_snapshot_ps(random.SystemRandom().randint(20000, 60000))
+        lines += _nav_check_ps()
     if chromium:
         lines.append(
-            "$argv = @(\"--user-data-dir=$bdir\", '--no-first-run', '--no-default-browser-check', '--disable-background-mode', '--disable-features=msEdgeStartupBoost,msEdgeFREOnboarding', \"--log-net-log=$logs\\netlog.json\", '--net-log-capture-mode=Everything', \"--remote-debugging-port=$cdpPort\", '--new-window', $url)"
+            "$argv = @(\"--user-data-dir=$bdir\", '--no-first-run', '--no-default-browser-check', '--disable-background-mode', '--disable-features=msEdgeStartupBoost,msEdgeFREOnboarding', '--no-proxy-server', \"--log-net-log=$logs\\netlog.json\", '--net-log-capture-mode=Everything', \"--remote-debugging-port=$cdpPort\", '--new-window', $url)"
         )
     else:
         lines += [
@@ -2073,11 +2098,15 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
         f"$fallbackAt = (Get-Date).AddSeconds({min(45, max(10, close_after // 2))})",
         "$started = $null",
         f"$snapAt = (Get-Date).AddSeconds({DOM_SNAPSHOT_FIRST}); $snapSeq = 0",
+        f"$navAt = (Get-Date).AddSeconds({NAV_CHECK_AFTER}); $navChecked = $false",
         "while ((Get-Date) -lt $deadline) {",
         "    Start-Sleep -Seconds 2",
         "    if (Test-Path -LiteralPath 'C:\\Analysis\\stop.flag') { Note 'stop flag: closing early'; break }",
     ]
     if chromium:
+        lines.append(
+            "    if (-not $navChecked -and (Get-Date) -gt $navAt) { $navChecked = $true; NavCheck }"
+        )
         lines.append(
             f"    if ((Get-Date) -gt $snapAt -and $snapSeq -lt {DOM_SNAPSHOT_ROUNDS}) {{ $snapSeq++; DomSnapshot $snapSeq; $snapAt = (Get-Date).AddSeconds({DOM_SNAPSHOT_EVERY}) }}"
         )
