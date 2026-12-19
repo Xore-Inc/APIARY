@@ -45,7 +45,9 @@ RUN sed -i '/AM_LDFLAGS=/d' Makefile.am
 RUN ./bootstrap.sh
 RUN ./configure
 RUN make
-RUN make check
+# #4864: upstream sip::tests::test_listen races on the shared TLS test cert under the
+# parallel Rust test runner; run the Rust tests single-threaded (the step stays).
+RUN RUST_TEST_THREADS=1 make check
 RUN make install
 
 FROM ghcr.io/xore-inc/base-alpine:edge@sha256:7ecd12fd0ab96c19a7d28458a1cf707f3b39941baabe6eeb70cb02423fb33847
