@@ -80,7 +80,7 @@ pub struct Part {
 /// Whether a captured file is malicious content (encrypted in the archive).
 /// Only the plain records are left readable; anything unknown is encrypted.
 pub fn malicious_capture(name: &str) -> bool {
-    const PLAIN: [&str; 7] = [".sslkeys.log", ".feed.jsonl", ".webpages.jsonl", ".png", ".screen.webm", ".screen.meta", ".screenshots.zip"];
+    const PLAIN: [&str; 8] = [".sslkeys.log", ".feed.jsonl", ".webpages.jsonl", ".png", ".jpg", ".screen.webm", ".screen.meta", ".screenshots.zip"];
     !PLAIN.iter().any(|suffix| name.ends_with(suffix))
 }
 
@@ -98,6 +98,7 @@ pub fn capture_label(name: &str) -> &'static str {
         n if n.ends_with(".screen.webm") => "screen recording",
         n if n.ends_with(".screen.meta") => "screen recording facts",
         n if n.ends_with(".png") => "screen frame",
+        n if n.contains(".dom-") && n.ends_with(".jpg") => "page screenshot taken with a DOM snapshot",
         n if n.ends_with(".screenshots.zip") => "screenshots",
         n if n.ends_with(".diagnostics.zip") => "the run's logs: guest output, processes, sockets, strings, console, Zeek and Suricata",
         _ => "exported file",

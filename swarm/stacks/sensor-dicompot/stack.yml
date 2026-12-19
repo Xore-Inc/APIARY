@@ -14,7 +14,7 @@
 #   the lint requires it in the stack.
 services:
   dicompot:
-    image: ghcr.io/xore-inc/honeypot-dicompot@sha256:03569b9d1e97029a499186504e626cdc98cbd04479b05939525dc1e551b2f959
+    image: ghcr.io/xore-inc/honeypot-dicompot@sha256:c221f0e7c1c9e52c0a6c2a2d9b371f7a8523ad087f966eebb7311f5c1faac429
     ports:
       - target: 11112
         published: 11112

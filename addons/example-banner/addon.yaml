@@ -1,0 +1,80 @@
+# example-banner: the worked example add-on (#4112, docs/addons/EXAMPLE.md).
+# status: example, so it is validated and rendered by CI but never deployed: its files
+# render under addons/example-banner/generated/ instead of swarm/stacks/ and the shared
+# lists. The image digest is a placeholder; no such image is built.
+apiVersion: apiary.addon/v1
+name: example-banner
+kind: sensor
+status: example
+description: >-
+  Example TCP banner decoy: answers every connection with a fake embedded-device login
+  banner, records the first line the client sends (credentials or a command) and closes.
+  It reads a PROXY v2 header, so it logs the attacker address itself.
+issues: [4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-example-banner@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  source: addons/example-banner/src
+stack:
+  name: sensor-example-banner
+  service: example-banner
+  subnet: 10.200.249.0/24
+  header: |
+    The example add-on's stack (#4112): a single replicated service pinned to the
+    homeserver (node.labels.sensor == true), its port published in mode: host and
+    kept off the LAN by the guard list, read-only, cap_drop ALL, non-root.
+    Rendered by scripts/apiary addon from addons/example-banner/addon.yaml.
+  environment:
+    LISTEN_ADDR: ":2323"
+    LOG_PATH: /var/log/honeypot/example-banner.json
+    PROXY_PROTOCOL: "1"
+    BANNER: "BusyBox v1.36.1 built-in shell (ash)"
+    TZ: Europe/Berlin
+  user: "65534:65534"
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: ["CMD", "/example-banner", "-healthcheck"]
+    interval: 30s
+    timeout: 3s
+    retries: 3
+    start_period: 5s
+  resources:
+    cpus: "0.5"
+    memory: 128M
+  pause_reason: standalone example decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 8023
+    host: 19623
+    container: 2323
+    attribution: proxy-protocol
+logs:
+  dir: example-banner
+  file: example-banner.json
+ingest:
+  # PROXY protocol gives the attacker address, so Filebeat tails the raw file and the
+  # enrichment roster does not list it.
+  read_from: raw
+  index: honeypot-v2
+  persona:
+    persona_id: meridian-iot-gw
+    site_id: meridian-hamburg-dc1
+    asset_id: iot-gw-07
+    organization: Meridian Retail Systems Ltd.
+enrichment:
+  roster: none
+dashboard:
+  kind: Banner
+  what: "Telnet-style banner: the first line a client sends to an embedded login"
+  protocols: [telnet]
+  ingress: [portbridge]
+  columns:
+    - { header: event, field: event, mono: true }
+    - { header: first line, field: line, mono: true }
+  artefacts:
+    - { label: first line, field: line }
+  tops:
+    - { label: first lines, field: line }
+  measures:
+    - { label: connections, match: { eq: { field: event, values: [connect] } } }
+    - { label: lines captured, match: { has: line } }

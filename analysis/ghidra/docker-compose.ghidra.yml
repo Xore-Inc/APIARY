@@ -61,8 +61,12 @@ services:
     # (swarm/stacks/llm). Not started by default; `docker compose up -d
     # ollama` names it and starts it. Before that, pause the stack
     # (`ops/swarm/stackctl.py pause llm`) and stop ollama-loopback: both
-    # want the GPU or 127.0.0.1:11434. This container keeps 0.34.4 and the
-    # volume ghidra_ollama_models, shared with the #3706 benchmark.
+    # want the GPU or 127.0.0.1:11434. This container runs Ollama 0.40.24 (derived
+    # base image, #3923; requalified against the live 0.40.21 on the same models and
+    # the ghidra-v3 cases, identical outputs, see #3923). The rollback to the previous
+    # runtime is the 0.34.4 image ollama/ollama@sha256:8262851b2846b87c649eddf3e76beb270c52f4d1bc94559f47efde16b0841551,
+    # kept on the homeserver. It uses the volume ghidra_ollama_models, shared with the
+    # #3706 benchmark; Ollama 0.40 migrates a store it starts on.
     profiles: ['legacy']
     # Backs ai_triage in the Ghidra worker (#103). The worker speaks the
     # OpenAI-compatible dialect at /v1, so any local server of that shape can
@@ -80,7 +84,7 @@ services:
     # model-governance.py check-runtime compares the live container against
     # that manifest and reports drift on every mismatched field -- that is
     # working as intended, not a check to silence.
-    image: ollama/ollama:0.34.4@sha256:8262851b2846b87c649eddf3e76beb270c52f4d1bc94559f47efde16b0841551
+    image: ghcr.io/xore-inc/base-ollama:0.40.24@sha256:27f6633f95b087846d642e5bf717a65ad51d26b0c91ce4afa2f49c7498193ecd
     restart: unless-stopped
     ports:
       # Loopback only. The prompts carry strings, imports and function names
@@ -190,7 +194,7 @@ services:
     # llm_ollama. Same loopback-only rule as the legacy ollama above.
     # Stop it while anything else owns 127.0.0.1:11434 (the #3706 benchmark
     # container, or the legacy ollama).
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:e065084a74db16434db19687c3e3ca5a16e299c42b4fa4ba627531347e057813
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
     command: ['TCP4-LISTEN:11434,fork,reuseaddr', 'TCP4:ollama:11434']
     restart: unless-stopped
     ports:

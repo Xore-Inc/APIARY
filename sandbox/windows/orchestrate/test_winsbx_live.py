@@ -69,12 +69,11 @@ class MitmSummaryTests(unittest.TestCase):
                 json.dumps({"host": "example.com", "request_body": {"preview_b64": "x" * 3000}})
                 + "\nnot json\n"
             )
-            (mitm / "sslkeys.log").write_text("CLIENT_RANDOM aa bb\n")
+            (mitm / "sslkeys.log").write_text(f"CLIENT_RANDOM {'a' * 64} {'b' * 96}\n")
             out = winsbx.mitm_summary(mitm, root, "windows-job")
             self.assertEqual(out["flow_count"], 1)
             self.assertTrue(out["flows"][0]["request_body"]["truncated"])
-            self.assertEqual(out["ssl_keys"]["file"], "windows-job.sslkeys.log")
-            self.assertTrue((root / "windows-job.sslkeys.log").exists())
+            self.assertEqual(out["ssl_keys"], {"file": "windows-job.sslkeys.log", "lines": 1})
 
     def test_nothing_intercepted(self):
         import tempfile
@@ -84,3 +83,69 @@ class MitmSummaryTests(unittest.TestCase):
                 winsbx.mitm_summary(Path(d) / "none", Path(d), "j"),
                 {"flow_count": 0, "flows": [], "ssl_keys": None},
             )
+
+
+KEY = f"CLIENT_RANDOM {'a' * 64} {'b' * 96}"
+KEY13 = f"CLIENT_TRAFFIC_SECRET_0 {'c' * 64} {'d' * 64}"
+
+
+class SslKeyExportTests(unittest.TestCase):
+    """dash#612 item 19: one TLS key log per run, every mode."""
+
+    def run_dir(self, mitm="", guest=""):
+        """A scratch run directory of this test's own, with the given key logs."""
+        import tempfile
+
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        if mitm:
+            (root / "netgw" / "mitm").mkdir(parents=True)
+            (root / "netgw" / "mitm" / "sslkeys.log").write_text(mitm)
+        if guest:
+            (root / "sslkeys-guest.log").write_text(guest)
+        return root
+
+    def test_the_gateway_and_the_guest_keys_land_in_one_file(self):
+        root = self.run_dir(mitm=KEY + "\n", guest=f"{KEY}\n{KEY13}\n")
+        ssl = winsbx.export_ssl_keys(root, root, "windows-job", "guarded", url_run=False)
+        self.assertEqual(ssl["sources"], ["mitm", "guest"])
+        self.assertEqual(ssl["lines"], {"mitm": 1, "guest": 2})
+        self.assertEqual(ssl["mode"], "guarded")
+        self.assertIn("schannel", ssl["limits"])
+        # the duplicate line is written once
+        self.assertEqual((root / "windows-job.sslkeys.log").read_text(), f"{KEY}\n{KEY13}\n")
+
+    def test_a_url_runs_guest_keys_are_the_browsers(self):
+        root = self.run_dir(guest=KEY13 + "\n")
+        ssl = winsbx.export_ssl_keys(root, root, "j", "tor", url_run=True)
+        self.assertEqual(ssl["sources"], ["browser"])
+
+    def test_only_key_lines_are_kept_and_nothing_is_none(self):
+        root = self.run_dir(guest="# comment\nCLIENT_RANDOM aa bb\n<script>\n")
+        self.assertIsNone(winsbx.export_ssl_keys(root, root, "j", "isolated", url_run=False))
+        self.assertFalse((root / "j.sslkeys.log").exists())
+        (root / "sslkeys-guest.log").unlink()
+        (root / "sslkeys-guest.log").symlink_to("/etc/hostname")
+        self.assertIsNone(winsbx.export_ssl_keys(root, root, "j", "isolated", url_run=False))
+
+    def test_a_probe_writes_no_file(self):
+        root = self.run_dir(guest=KEY + "\n")
+        self.assertIsNotNone(winsbx.export_ssl_keys(root, root, "j", "mitm", False, probe=True))
+        self.assertFalse((root / "j.sslkeys.log").exists())
+
+
+class GuestKeyLogTests(unittest.TestCase):
+    def test_the_sample_gets_sslkeylogfile_for_its_start_only(self):
+        text = (Path(__file__).resolve().parent / "guest-orchestrator.ps1").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("$env:SSLKEYLOGFILE = $keylog", text)
+        self.assertIn("Remove-Item Env:SSLKEYLOGFILE", text)
+        self.assertIn(
+            "Set-ItemProperty -LiteralPath $envKey -Name SSLKEYLOGFILE -Value $keylog", text
+        )
+        self.assertIn("Remove-ItemProperty -LiteralPath $envKey -Name SSLKEYLOGFILE", text)
+        self.assertIn("keylog = $keylog", text)
+        self.assertIn('"$logs\\sslkeys-guest.log"', text)
+        self.assertNotIn("'Machine'", text)

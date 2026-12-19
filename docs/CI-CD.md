@@ -283,11 +283,25 @@ the application itself (arkime, zeek, zkg) is kept as shipped. `arkime`
 rebuilds `geoipupdate` (v7 line, current Go via `base-golang`), upgrades the
 bundled npm and updates the flagged node modules in place, with a require smoke
 test at build time. `zeek` replaces Debian's python3-git with GitPython 3.2.1
-(`/usr/local`). Left as upstream, with the reason in each Dockerfile header:
-Debian's nodejs 20.19.2 in zeek (the zeek binary links libnode.so.115) and tar
-inside node-gyp in arkime (the fix is a major release node-gyp rejects). Review
-trigger: a Debian nodejs 20 security update, a zeek release on a newer libnode,
-or a node-gyp release that accepts tar 8.
+(`/usr/local`) and rebuilds the JavaScript runtime: the zeek binary links
+libnode, Debian only ships nodejs 20.19.2 (libnode.so.115), so the definition
+compiles Node.js 22 as a shared libnode (checksum pinned) and builds the same
+zeek 9.0.2 release against it with the official image's configure flags. The
+result replaces `/usr/local/zeek`, Debian's nodejs and libnode115 are purged,
+and libnode.so.127 sits in `/opt/node/lib` (the binary's rpath); a build-time
+smoke test runs a JavaScript script. That row takes about an hour on a hosted
+runner, so the build job's timeout is 240 minutes. Left as upstream, with the
+reason in the Dockerfile header: tar inside node-gyp in arkime (the fix is a
+major release node-gyp rejects). Review trigger: a Node 22 security release
+(bump `NODE_VERSION` and `NODE_SHA256`), a zeek release on a newer libnode, or
+a node-gyp release that accepts tar 8.
+
+**Rebuilt binary (#3923).** `oauth2-proxy` has no package manager and its newest
+release (v7.15.6) is built with an old Go, x/net and go-jose, so the definition
+builds the same tag from source with the current Go (`base-golang`) and the
+fixed x/net and go-jose, with upstream's build flags and version string, and
+replaces `/bin/oauth2-proxy` in the upstream image. Review trigger: a new
+oauth2-proxy release built with a fixed Go.
 
 **What the gate measures.** A definition's own upstream `FROM` is measured at
 its output: once a consumer pins `ghcr.io/xore-inc/base-<name>:<tag>@sha256:...`,
@@ -709,6 +723,11 @@ gh run list --workflow containers.yml --branch main --status success -L 1
 gh run download <run-id> -n image-digests
 jq -r '.images["ghosts-api"].ref' image-digests.json
 ```
+
+Sensor add-ons (#4112) that are cut over (`status: enabled` in `addons/<name>/addon.yaml`)
+own their pin in the manifest and their `stack.yml` is generated, so they are re-pinned
+from this file with `scripts/apiary addon repin --digests image-digests.json`, not by
+editing the stack file ([addons/EXAMPLE.md](addons/EXAMPLE.md), "Re-pins").
 
 Shape (`schema` is bumped on any breaking change):
 
