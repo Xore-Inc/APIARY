@@ -89,6 +89,27 @@ class UrlTests(unittest.TestCase):
         with self.assertRaises(winsbx.RunOptionError):
             winsbx.url_launcher("https://x.example/';calc;'", "edge", "open", 60)
 
+    def test_edge_starts_without_proxy_discovery_and_confirms_its_navigation(self):
+        # #4793: Edge cancelled its start navigation while WPAD discovery ran.
+        script = winsbx.url_launcher(URL, "edge", "open", 120)
+        self.assertIn("'--no-proxy-server'", script)
+        self.assertIn(
+            "[System.Net.WebRequest]::DefaultWebProxy = New-Object System.Net.WebProxy", script
+        )
+        self.assertIn(f"$navAt = (Get-Date).AddSeconds({winsbx.NAV_CHECK_AFTER})", script)
+        self.assertEqual(script.count("NavCheck }"), 1)
+        self.assertIn(
+            '-Method Put -Uri ("http://127.0.0.1:$cdpPort/json/new?" + [uri]::EscapeDataString($url))',
+            script,
+        )
+        # The check runs once, before the first DOM snapshot's successor.
+        self.assertLess(
+            script.index("function NavCheck"), script.index("Start-Process -FilePath $exe")
+        )
+        firefox = winsbx.url_launcher(URL, "firefox", "open", 120)
+        self.assertNotIn("NavCheck", firefox)
+        self.assertNotIn("--no-proxy-server", firefox)
+
     def test_tools_are_checked(self):
         tools = winsbx.parse_tools([{"sha256": "a" * 64, "name": "procmon.exe"}])
         self.assertEqual(tools[0]["name"], "procmon.exe")

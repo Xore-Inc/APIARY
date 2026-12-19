@@ -76,7 +76,7 @@
 # The vendored tree itself is never modified.
 
 # multi-stage target: dev
-FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS dev
+FROM ghcr.io/xore-inc/base-dotnet-sdk:10.0.405@sha256:a2db738625b6ebd7e91aa90dfa4903522854006c11be8b0d0e1a48cd69136453 AS dev
 
 COPY vendor/ghosts-src/Ghosts.Api/. /app/Ghosts.Api
 COPY vendor/ghosts-src/Ghosts.Domain/. /app/Ghosts.Domain
@@ -115,7 +115,7 @@ COPY vendor/ghosts-src/Ghosts.Api/config /app/dist/config
 CMD ["dotnet", "run"]
 
 # multi-stage target: prod
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-azurelinux3.0@sha256:1d1cc18e4952d44d45a89efb21b4f70bc8a1a9b64eccea575dcf5c1b2c99b2ea AS prod
+FROM ghcr.io/xore-inc/base-dotnet-aspnet:10.0.16-azurelinux3.0@sha256:fd15703809a3ac4d81bdd16f546e08415878d3310aa8d5bc6aad46011b584b4b AS prod
 # #4573: Azure Linux 3.0 rather than Ubuntu resolute. Every Debian/Ubuntu
 # aspnet 10.0.16 digest still carries the glibc CVE-2026-136270 that the base
 # image gate (#3964) counts; this one scans clean. `tdnf upgrade` takes the

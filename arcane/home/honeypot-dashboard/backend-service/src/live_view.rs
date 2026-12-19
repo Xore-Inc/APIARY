@@ -335,7 +335,9 @@ pub async fn create_control_token(
 /// `stream-<conn>` (`<job>.stream-<conn>.jsonl`, one connection's bytes),
 /// `webpages` (`<job>.webpages.jsonl`), `bodies` (`<job>.bodies.bin`, the
 /// decoded HTTP bodies the web-page analysis points into by offset; served
-/// with Range) and `shot-NN` (`<job>.shot-NN.png`, one screen frame).
+/// with Range), `shot-NN` (`<job>.shot-NN.png`, one screen frame) and
+/// `dom-NNN-<target>` (`<job>.dom-NNN-<target>.jpg`, the page as rendered
+/// with one DOM snapshot, apiary-dashboard#612 item 26).
 ///
 /// APIARY#4429: a CAPE child keeps its replay (`feed` and `stream-<conn>`)
 /// in the CAPE results directory under the job its worker gave the live
@@ -361,6 +363,7 @@ pub fn artifact_candidates(child: &WorkbenchChild, kind: &str) -> Option<(Root, 
         ("bodies", _) => vec![format!("{job}.bodies.bin")],
         (k, _) if stream_conn(k).is_some() => vec![format!("{job}.{k}.jsonl")],
         (k, _) if shot_index(k).is_some() => vec![format!("{job}.{k}.png")],
+        (k, WINDOWS_ROUTE) if dom_shot(k) => vec![format!("{job}.{k}.jpg")],
         _ => return None,
     };
     Some((root, names))
@@ -427,6 +430,7 @@ pub fn missing_reason(child: &WorkbenchChild, kind: &str) -> (&'static str, Stri
         "bodies" => "HTTP bodies file",
         k if stream_conn(k).is_some() => "stream of this connection",
         k if shot_index(k).is_some() => "screen frame",
+        k if dom_shot(k) => "page screenshot",
         _ => return ("not_captured", format!("A sandbox run keeps no file of kind {kind}.")),
     };
     let replay = kind == "feed" || stream_conn(kind).is_some() || shot_index(kind).is_some();
@@ -461,6 +465,13 @@ fn shot_index(kind: &str) -> Option<u8> {
     (n.len() == 2 && n.chars().all(|c| c.is_ascii_digit())).then(|| n.parse().ok()).flatten()
 }
 
+/// `dom-001-abcd1234`: a DOM snapshot's page screenshot (three-digit
+/// sequence, the launcher's target id of up to 8 letters and digits).
+fn dom_shot(kind: &str) -> bool {
+    let Some((seq, target)) = kind.strip_prefix("dom-").and_then(|rest| rest.split_once('-')) else { return false };
+    seq.len() == 3 && seq.chars().all(|c| c.is_ascii_digit()) && (1..=8).contains(&target.len()) && target.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
 /// The content type and disposition a served artifact gets, by its file name.
 fn artifact_media(name: &str) -> (&'static str, bool) {
     if name.ends_with(".pcap") {
@@ -473,13 +484,15 @@ fn artifact_media(name: &str) -> (&'static str, bool) {
         ("application/octet-stream", true)
     } else if name.ends_with(".png") {
         ("image/png", false)
+    } else if name.ends_with(".jpg") {
+        ("image/jpeg", false)
     } else {
         ("application/json", false)
     }
 }
 
 // Never ".json": the results importer takes every *.json in the export dir for a run result.
-const ARTIFACT_SUFFIXES: [&str; 6] = [".pcap", ".sslkeys.log", ".feed.jsonl", ".webpages.jsonl", ".bodies.bin", ".png"];
+const ARTIFACT_SUFFIXES: [&str; 7] = [".pcap", ".sslkeys.log", ".feed.jsonl", ".webpages.jsonl", ".bodies.bin", ".png", ".jpg"];
 
 fn artifact_path(dirs: &host_fs::Dirs, root: Root, name: &str) -> Option<std::path::PathBuf> {
     let stream = name.contains(".stream-") && name.ends_with(".jsonl");
@@ -541,7 +554,7 @@ pub(crate) async fn stream_files(child: &WorkbenchChild) -> Result<Vec<(String, 
     params(
         ("id" = inline(String), Path, description = "Workbench run id."),
         ("analyzer_id" = inline(String), Path, description = "The sandbox child: windows-sandbox, linux-sandbox or cape (its replay only: feed and stream-<conn>, APIARY#4429)."),
-        ("kind" = inline(String), Path, description = "pcap, sslkeys, feed, webpages, bodies, stream-<conn> or shot-NN."),
+        ("kind" = inline(String), Path, description = "pcap, sslkeys, feed, webpages, bodies, stream-<conn>, shot-NN or dom-NNN-<target> (Windows)."),
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
     ),
     responses(
@@ -945,6 +958,12 @@ mod tests {
         assert_eq!(root, Root::WindowsSandboxResults);
         assert_eq!(names[0], "windows-20261202T010101-bbbbbbbbbbbb.guest.pcap");
         assert!(artifact_candidates(&run.children[0], "memory").is_none());
+        // apiary-dashboard#612 item 26: a DOM snapshot's page screenshot.
+        let (_, names) = artifact_candidates(&run.children[0], "dom-003-abcd1234").unwrap();
+        assert_eq!(names, vec!["windows-20261202T010101-bbbbbbbbbbbb.dom-003-abcd1234.jpg".to_string()]);
+        for odd in ["dom-03-abcd", "dom-003-", "dom-003-abcd12345", "dom-003-ab/cd", "dom-003-ab.cd"] {
+            assert!(artifact_candidates(&run.children[0], odd).is_none(), "{odd}");
+        }
         let mut bad = run.children[0].clone();
         bad.job = "../x".into();
         assert!(artifact_candidates(&bad, "pcap").is_none());
@@ -961,6 +980,7 @@ mod tests {
         }
         assert_eq!(artifact_media("j.feed.jsonl"), ("application/x-ndjson", false));
         assert_eq!(artifact_media("j.shot-01.png"), ("image/png", false));
+        assert_eq!(artifact_media("j.dom-001-abcd1234.jpg"), ("image/jpeg", false));
         assert!(artifact_media("j.pcap").1);
         let dirs = host_fs::Dirs::empty();
         assert!(artifact_path(&dirs, Root::WindowsSandboxResults, "../a.pcap").is_none());
