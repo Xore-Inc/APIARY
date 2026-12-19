@@ -717,6 +717,11 @@ gh run download <run-id> -n image-digests
 jq -r '.images["ghosts-api"].ref' image-digests.json
 ```
 
+Sensor add-ons (#4112) that are cut over (`status: enabled` in `addons/<name>/addon.yaml`)
+own their pin in the manifest and their `stack.yml` is generated, so they are re-pinned
+from this file with `scripts/apiary addon repin --digests image-digests.json`, not by
+editing the stack file ([addons/EXAMPLE.md](addons/EXAMPLE.md), "Re-pins").
+
 Shape (`schema` is bumped on any breaking change):
 
 ```json

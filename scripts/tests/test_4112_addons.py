@@ -463,6 +463,83 @@ class InstallCycle(unittest.TestCase):
             shutil.rmtree(out_dir)
 
 
+class Repin(unittest.TestCase):
+    """After the cutover the manifest owns the digest: re-pins edit it and render."""
+
+    def setUp(self):
+        self.root = scratch()
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def digests(self, refs: dict[str, str]) -> Path:
+        f = self.root / "image-digests.json"
+        images = {
+            repo.rsplit("/", 1)[1]: {"repository": repo, "digest": ref.split("@")[1], "ref": ref}
+            for repo, ref in refs.items()
+        }
+        f.write_text(json.dumps({"schema": 1, "commit": "0" * 40, "images": images}))
+        return f
+
+    def test_enabled_addon_follows_the_digest_list(self):
+        self.assertEqual(run(self.root, "enable", "endlessh", "--adopt")[0], 0)
+        repo = "ghcr.io/xore-inc/honeypot-endlessh-honeypot"
+        new = f"{repo}@sha256:{'c' * 64}"
+        mail = "ghcr.io/xore-inc/honeypot-mailoney"
+        mail_before = (self.root / "swarm/stacks/sensor-mailoney/stack.yml").read_bytes()
+        f = self.digests({repo: new, mail: f"{mail}@sha256:{'d' * 64}"})
+        rc, out, err = run(self.root, "repin", "--digests", str(f))
+        self.assertEqual(rc, 0, err)
+        self.assertRegex(out, r"endlessh\s+re-pinned")
+        self.assertRegex(out, r"mailoney\s+skipped\s+pilot")
+        man = yaml.safe_load((self.root / "addons/endlessh/addon.yaml").read_text())
+        self.assertEqual(man["image"]["ref"], new)
+        stack = yaml.safe_load((self.root / "swarm/stacks/sensor-endlessh/stack.yml").read_text())
+        self.assertEqual(stack["services"]["endlessh"]["image"], new)
+        # A pilot's pin stays with its stack file; repin never touches it.
+        self.assertEqual(
+            (self.root / "swarm/stacks/sensor-mailoney/stack.yml").read_bytes(), mail_before
+        )
+        rc, out, err = run(self.root, "check")
+        self.assertEqual(rc, 0, out + err)
+        rc, out, err = run(self.root, "repin", "--digests", str(f))
+        self.assertRegex(out, r"endlessh\s+unchanged\s+already pinned")
+
+    def test_hand_edit_of_a_generated_stack_is_caught(self):
+        self.assertEqual(run(self.root, "enable", "endlessh", "--adopt")[0], 0)
+        edit(
+            self.root,
+            "swarm/stacks/sensor-endlessh/stack.yml",
+            lambda t: re.sub(r"@sha256:[0-9a-f]{64}", "@sha256:" + "e" * 64, t),
+        )
+        rc, out, err = run(self.root, "check")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("addon repin", err)
+
+    def test_single_ref_and_dry_run(self):
+        good = f"ghcr.io/xore-inc/honeypot-example-banner@sha256:{'a' * 64}"
+        before = snapshot(self.root)
+        rc, out, err = run(self.root, "repin", EXAMPLE, "--ref", good, "--dry-run")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("re-pinned", out)
+        self.assertEqual(snapshot(self.root), before)
+        rc, out, err = run(self.root, "repin", EXAMPLE, "--ref", good)
+        self.assertEqual(rc, 0, err)
+        gen = (self.root / f"addons/{EXAMPLE}/generated/stack.yml").read_text()
+        self.assertIn(good, gen)
+        self.assertEqual(run(self.root, "check")[0], 0)
+
+    def test_wrong_repository_or_tag_is_refused(self):
+        for bad in (
+            f"ghcr.io/xore-inc/honeypot-other@sha256:{'a' * 64}",
+            "ghcr.io/xore-inc/honeypot-example-banner:latest",
+        ):
+            rc, out, err = run(self.root, "repin", EXAMPLE, "--ref", bad)
+            self.assertNotEqual(rc, 0, bad)
+        rc, out, err = run(self.root, "repin", EXAMPLE)
+        self.assertEqual(rc, 2)
+
+
 class SafeWrites(unittest.TestCase):
     """Every write goes through safe_path: nothing lands outside the tree."""
 

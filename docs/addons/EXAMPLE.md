@@ -28,7 +28,9 @@ more are checked but stay code: the enrichment roster entry in `ip_enrichment/mo
 A pilot's manifest names the image repository only (`image.ref` without a digest). The pin
 stays in the stack file, so the re-pin flow (one commit per Containers run touching
 `swarm/stacks/*/stack.yml`) does not have to edit two places. At the cutover `enable
---adopt` copies the digest into the manifest and the stack file becomes generated.
+--adopt` copies the digest into the manifest and the stack file becomes generated; from
+then on the manifest owns the pin (decided 2026-12-18) and re-pins go through `repin`
+(below).
 
 ## 1. Scaffold
 
@@ -129,6 +131,27 @@ they stay until a backend change removes them (an idle roster entry costs nothin
 `enable` again renders the same bytes as the first install; only a re-added RULES token
 lands at the end of the string (portbridge opens one listener per token, order carries
 no meaning).
+
+## Re-pins
+
+Once an add-on is `enabled`, its stack file is generated: a hand edit of its `image:` line
+makes `check` (and CI) fail with a pointer here. Re-pin the manifest instead, from the
+`image-digests` artifact of the Containers run for the commit being pinned
+([CI-CD.md](../CI-CD.md), "The digest manifest"):
+
+```sh
+gh run download <run-id> -n image-digests
+scripts/apiary addon repin --digests image-digests.json --dry-run   # what would move
+scripts/apiary addon repin --digests image-digests.json             # every add-on, or name some
+scripts/apiary addon repin endlessh --ref ghcr.io/xore-inc/honeypot-endlessh-honeypot@sha256:...
+```
+
+`repin` rewrites `image.ref` in each manifest whose repository is in the list and
+re-renders, so the manifest and the generated stack file change in the same commit.
+A `--ref` must be a digest-pinned ref of the add-on's own repository. Pilots are skipped:
+until their cutover the pin is still the hand-written stack file's, re-pinned there as
+before. Commit the result together with the hand re-pins of the stacks that are not
+add-ons yet.
 
 ## Parity (pilots)
 
