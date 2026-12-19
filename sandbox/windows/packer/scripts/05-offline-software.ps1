@@ -143,7 +143,6 @@ $edgePolicies = [ordered]@{
     StartupBoostEnabled = 0; BackgroundModeEnabled = 0; PromptForDownloadLocation = 0; DownloadRestrictions = 0
     SmartScreenEnabled = 0; SmartScreenPuaEnabled = 0; SmartScreenForTrustedDownloadsEnabled = 0
     AutoImportAtFirstRun = 4; ShowRecommendationsEnabled = 0; HubsSidebarEnabled = 0
-    CommandLineFlagSecurityWarningsEnabled = 0
 }
 foreach ($name in $edgePolicies.Keys) { Set-ItemProperty $edge $name $edgePolicies[$name] -Type DWord }
 Set-ItemProperty $edge DownloadDirectory '${user_profile}\Downloads' -Type String

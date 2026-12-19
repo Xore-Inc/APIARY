@@ -2175,8 +2175,13 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
         lines += _dom_snapshot_ps(random.SystemRandom().randint(20000, 60000))
         lines += _nav_check_ps()
     if chromium:
+        # #4862: --log-net-log makes Edge show "You're using an unsupported
+        # command-line flag", a tell on the page and in every screenshot. Its
+        # policy (CommandLineFlagSecurityWarningsEnabled) only takes effect on
+        # managed Windows; --test-type is what Chromium checks before that
+        # infobar, and the guests showed none with it (2026-12-19).
         lines.append(
-            "$argv = @(\"--user-data-dir=$bdir\", '--no-first-run', '--no-default-browser-check', '--disable-background-mode', '--disable-features=msEdgeStartupBoost,msEdgeFREOnboarding', '--no-proxy-server', \"--log-net-log=$logs\\netlog.json\", '--net-log-capture-mode=Everything', \"--remote-debugging-port=$cdpPort\", '--new-window', $url)"
+            "$argv = @(\"--user-data-dir=$bdir\", '--no-first-run', '--no-default-browser-check', '--disable-background-mode', '--disable-features=msEdgeStartupBoost,msEdgeFREOnboarding', '--no-proxy-server', '--test-type', \"--log-net-log=$logs\\netlog.json\", '--net-log-capture-mode=Everything', \"--remote-debugging-port=$cdpPort\", '--new-window', $url)"
         )
     else:
         lines += [

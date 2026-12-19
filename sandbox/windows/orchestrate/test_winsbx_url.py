@@ -89,6 +89,12 @@ class UrlTests(unittest.TestCase):
         with self.assertRaises(winsbx.RunOptionError):
             winsbx.url_launcher("https://x.example/';calc;'", "edge", "open", 60)
 
+    def test_edge_shows_no_unsupported_flag_infobar(self):
+        # #4862: --log-net-log's infobar was a tell; --test-type suppresses it.
+        script = winsbx.url_launcher(URL, "edge", "open", 120)
+        self.assertIn("'--test-type'", script)
+        self.assertNotIn("--test-type", winsbx.url_launcher(URL, "firefox", "open", 60))
+
     def test_edge_starts_without_proxy_discovery_and_confirms_its_navigation(self):
         # #4793: Edge cancelled its start navigation while WPAD discovery ran.
         script = winsbx.url_launcher(URL, "edge", "open", 120)
