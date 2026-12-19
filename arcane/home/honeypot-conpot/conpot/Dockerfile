@@ -20,7 +20,7 @@
 # pyproject pin over anything already on the interpreter; --override is the
 # one install-time lever that wins over an exact a==b dependency pin without
 # patching pyproject.toml itself.
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS build
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:27ca39a8c485ade9f2cd596def9e6637fcd7ad1245897b76a16fbaa2d1a08fc8 AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
@@ -71,7 +71,7 @@ RUN python3 /tmp/json_log_rotation_patch.py && rm /tmp/json_log_rotation_patch.p
 COPY healthcheck.py /usr/local/bin/conpot-healthcheck.py
 RUN chmod 755 /usr/local/bin/conpot-healthcheck.py
 
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:27ca39a8c485ade9f2cd596def9e6637fcd7ad1245897b76a16fbaa2d1a08fc8
 
 # apt-get upgrade (not just install): trivy flagged libzstd1 HIGH
 # (CVE-2026-124851) in this base's own Debian package set, fixed in a point

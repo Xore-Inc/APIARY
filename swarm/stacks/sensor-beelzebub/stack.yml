@@ -28,7 +28,7 @@
 # Reached from the VPS on public 2200, 389, 8000 and 8880 (plain relay, no PROXY).
 services:
   beelzebub:
-    image: ghcr.io/xore-inc/honeypot-beelzebub@sha256:aaf29b5950dc7e2661c923accbd622ec1b0fe0bfa825b4bb93c13f2b97adbcf4
+    image: ghcr.io/xore-inc/honeypot-beelzebub@sha256:97e32e73571e5b725124013853031eb9393d1f74269fa5f77feda822bdb82443
     ports:
       - target: 2200
         published: 19220
