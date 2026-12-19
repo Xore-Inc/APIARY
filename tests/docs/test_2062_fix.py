@@ -86,6 +86,11 @@ def _manifest() -> dict:
     return governance.read_json(MANIFEST_PATH)
 
 
+def _image_repository(image_ref: str) -> str:
+    """The pinned repository (the derived base image since #3923, not ollama/ollama)."""
+    return image_ref.split("@")[0].rsplit(":", 1)[0]
+
+
 def _split_image_ref(image_ref: str) -> tuple[str, str]:
     tag_part, digest = image_ref.split("@")
     return tag_part.split(":")[-1], digest
@@ -117,7 +122,7 @@ def _snapshot_for(manifest: dict, image_ref: str) -> dict:
             "ollama_version": version,
             "image_reference": image_ref,
             "image_id": digest,
-            "repo_digests": [f"ollama/ollama@{digest}"],
+            "repo_digests": [f"{_image_repository(image_ref)}@{digest}"],
             "environment": [
                 f"{key}={value}" for key, value in manifest["runtime"]["environment"].items()
             ],
@@ -186,7 +191,7 @@ def test_approved_models_ollama_entry_matches_compose_pin():
         f"match docker-compose.ghidra.yml's pinned image {image_ref!r}"
     )
     assert runtime["ollama_image_id"] == digest
-    assert runtime["ollama_repo_digest"] == f"ollama/ollama@{digest}"
+    assert runtime["ollama_repo_digest"] == f"{_image_repository(image_ref)}@{digest}"
 
 
 def test_check_runtime_cli_is_clean_for_a_host_on_the_pinned_compose_image(tmp_path):

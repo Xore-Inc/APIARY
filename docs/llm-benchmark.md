@@ -844,8 +844,15 @@ recommended none on another; verdicts, facts and tool validity are unchanged.
 The live Rev·Deck run after the switch is the deciding check; rollback is the
 previous pin (`ollama/ollama:0.40.16@sha256:910d0d81...`) and a deploy of the
 `llm` stack. The legacy rollback Ollama in `analysis/ghidra/docker-compose.ghidra.yml`
-stays on 0.34.4: it is bound to the governance manifest's runtime block, which
-#4331 re-bases.
+moved to 0.40.24 (the derived base image) on 2026-12-18 under #3923: the live models
+CyberBuddy-CyberOps-9B and qwen3:14b ran the same eight ghidra-v3 cases on a one-off
+0.40.21 and a one-off 0.40.24 with the live model store mounted read-only; quality 99.7 and
+100.0 on both, schema 1.0, and every output was identical. Decode speed (57.3 / 57.7 and
+33.3 / 33.2 tok/s), time to first token and VRAM (5,478 and 11,494 / 11,474 MiB) were the same
+within noise. The governance manifest's runtime block now names that image. Starting this
+legacy container on `ghidra_ollama_models` lets Ollama 0.40 migrate that store, so the
+0.34.4 image (kept on the homeserver) is a rollback only for a store that was not started
+on 0.40.
 
 ## 16. Qwen4-35B-A3B uncensored variants (2026-12-05)
 
