@@ -53,9 +53,8 @@ CONPOT_DOCKERFILE = f"{CONPOT_DIR}/Dockerfile"
 BANNED_REPOSITORY = "dtagdevsec/conpot"
 
 # The pinned base every stage of the new Dockerfile uses.
-PYTHON_REPOSITORY = "python"
+PYTHON_REPOSITORY = "ghcr.io/xore-inc/base-python"  # derived since #3923
 PYTHON_TAG = "3.15-slim"
-PYTHON_DIGEST = "sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e"
 
 CONPOT_REPO_URL = "https://github.com/mushorg/conpot"
 CONPOT_REF_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -229,11 +228,17 @@ def test_every_stage_pins_the_expected_python_base_by_digest():
     instructions = _dockerfile_instructions()
     refs = _from_refs(instructions)
     assert refs, "no FROM instructions found"
+    digests = set()
     for ref in refs:
         repo, tag, digest = _parse_image_ref(ref)
         assert repo == PYTHON_REPOSITORY, f"unexpected base repository: {ref}"
         assert tag == PYTHON_TAG, f"unexpected base tag: {ref}"
-        assert digest == PYTHON_DIGEST, f"base digest drifted (expected {PYTHON_DIGEST}): {ref}"
+        assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest or ""), (
+            f"base is not digest-pinned: {ref}"
+        )
+        digests.add(digest)
+    # The re-pin tool moves the digest (#3923); every stage must still agree on one.
+    assert len(digests) == 1, f"stages pin different base digests: {sorted(digests)}"
 
 
 def test_conpot_is_built_from_the_real_upstream_at_a_pinned_commit():

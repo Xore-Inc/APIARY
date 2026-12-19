@@ -27,7 +27,7 @@
 ARG ARCH=amd64
 # the build pins its target platform on purpose (ARCH above)
 # hadolint ignore=DL3029
-FROM --platform=linux/${ARCH} python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
+FROM --platform=linux/${ARCH} ghcr.io/xore-inc/base-python:3.15-slim@sha256:27ca39a8c485ade9f2cd596def9e6637fcd7ad1245897b76a16fbaa2d1a08fc8 AS builder
 # #4460: uv by digest (was the floating 0.11.24 tag). It stays in the image:
 # compose starts frontend and switchboard with `uv run --no-sync`. The
 # dependencies come from upstream's own uv.lock (hashes included) through
@@ -54,7 +54,21 @@ RUN wget -O archive.zip "https://github.com/thinkst/canarytokens/archive/${CANAR
     rm -rf /canarytokens-* archive.zip && \
     echo "${CANARY_PLATFORM_REF}" > /COMMIT_SHA
 
-FROM node:26@sha256:7cac8c49096be811e6fd4b965ace0998580f863837b09ad882cc236c461ac48a AS frontend-builder
+FROM ghcr.io/xore-inc/base-node:26@sha256:045e7aa0ae55fd4f09fc033953b06b405c610bcb66dfd3228e948f2c02bb0b55 AS frontend-builder
+# #3923: the derived node base image ships without npm (npm bundles a tar copy whose
+# findings are fixed only in tar 8, which breaks npm). The build fetches npm itself,
+# checked against the registry's published integrity, into this stage only: it never
+# reaches a scanned or shipped image. Same npm release the node 26 image carried.
+ARG NPM_VERSION=11.21.3
+ARG NPM_INTEGRITY=sha512-5Cf+jE+XctbhH/zjOOqXC+ity7eec/Tkk4Ql38tf6w+1htp2wYPHmE4c1R1Es3DY227Ac14+SLrlYJwkBicbTg==
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN set -eu; \
+    curl -fsSL -o /tmp/npm.tgz "https://registry.npmjs.org/npm/-/npm-${NPM_VERSION}.tgz"; \
+    test "sha512-$(openssl dgst -sha512 -binary /tmp/npm.tgz | openssl base64 -A)" = "${NPM_INTEGRITY}"; \
+    mkdir -p /usr/local/lib/node_modules/npm; \
+    tar -xzf /tmp/npm.tgz -C /usr/local/lib/node_modules/npm --strip-components=1; \
+    ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm; \
+    rm /tmp/npm.tgz; npm --version
 WORKDIR /build
 COPY --from=builder /srv/frontend_vue /build/frontend
 WORKDIR /build/frontend

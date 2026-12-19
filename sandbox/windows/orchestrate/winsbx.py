@@ -1314,7 +1314,10 @@ class Screenshots:
 
     def stop(self):
         self.stop_event.set()
-        self.thread.join(timeout=40)
+        # #4787: a guest that never started never started this thread either;
+        # joining it then raised and replaced the run's real failure.
+        if self.thread.ident is not None:
+            self.thread.join(timeout=40)
 
     def keep_frames(self, limit: int = 16) -> list[tuple[Path, str]]:
         """At most `limit` frames, evenly spread, always the first and the last."""
