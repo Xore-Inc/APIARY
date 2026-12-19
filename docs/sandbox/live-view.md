@@ -418,6 +418,7 @@ A URL run also gets its dynamic web-page analysis:
 | `<job>.webpages.jsonl` | pages (from the target's first navigation on), per page: verdict, detections with severity and evidence, statistics, the parsed URL, the upstream certificate chain and whether it verifies, DNS A/AAAA answers with country, DOM snapshots and diffs against the served HTML, technologies with confidence, screen frames; plus every intercepted request with all headers (HTTP/2 pseudo-headers included) and where its bodies are |
 | `<job>.bodies.bin` | the decoded request and response bodies the requests point into (offset, length); 4 MiB per body, 64 MiB per run |
 | `<job>.shot-NN.png` | each kept screen frame on its own (the screenshot timeline) |
+| `<job>.dom-NNN-<target>.jpg` | the page as rendered when its DOM snapshot NNN was taken (Chromium only) |
 
 Where the data comes from, all captured inside the run, nothing fetched
 afterwards:
@@ -435,7 +436,17 @@ afterwards:
   before it closes the browser: URL, title, the rendered HTML (4 MB), counts,
   forms, script and link URLs, `document.cookie`. It evaluates in an isolated
   world, so a page that replaced its own built-ins neither sees nor steers it.
-  Files: `Logs\browser\dom\NNN-<target>.json`. Firefox runs have none.
+  It also takes a snapshot whenever a page's URL changes (checked every 2 s,
+  at most 8), and with every snapshot a JPEG screenshot of that page over
+  DevTools (apiary-dashboard#612 item 26). Each snapshot records its trigger
+  (`timer`, `navigation`, `close`).
+  Files: `Logs\browser\dom\NNN-<target>.json` and `.jpg`. Firefox runs have none.
+  In `webpages.jsonl` each page's `dom.snapshots[]` is
+  `{seq, t, at, trigger, target, url, title, html, html_size, html_truncated, screenshot_file}`
+  in time order (HTML 1 MiB a snapshot, 12 MiB a page; `dom.snapshot_count`
+  counts them). `screenshot_file` is the launcher's screenshot, else the
+  screen frame nearest in time (15 s) between the navigations around the
+  snapshot, else null.
 - **Technologies.** `webtech.py` (ours) matches HTTP Archive's Wappalyzer
   technology definitions (github.com/HTTPArchive/wappalyzer, **GPL-3.0**)
   against headers, cookies, HTML, meta tags, script URLs and the URL. The
@@ -459,7 +470,8 @@ explicitly, `es_importer::is_run_side_file`).
 
 The backend serves all of it through
 `GET /api/v1/workbench/runs/{id}/artifacts/{analyzer_id}/{kind}` with kinds
-`feed`, `webpages`, `bodies` (Range honoured), `stream-<conn>` and `shot-NN`,
+`feed`, `webpages`, `bodies` (Range honoured), `stream-<conn>`, `shot-NN` and
+`dom-NNN-<target>` (Windows, `image/jpeg`),
 under the same rules as the PCAP (owner or admin; viewers 403).
 
 Install: `sandbox/install-run-targets.sh` (webpage.py, webpage_mitm.py,
