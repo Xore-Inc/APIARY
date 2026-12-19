@@ -289,6 +289,13 @@ inside node-gyp in arkime (the fix is a major release node-gyp rejects). Review
 trigger: a Debian nodejs 20 security update, a zeek release on a newer libnode,
 or a node-gyp release that accepts tar 8.
 
+**Rebuilt binary (#3923).** `oauth2-proxy` has no package manager and its newest
+release (v7.15.6) is built with an old Go, x/net and go-jose, so the definition
+builds the same tag from source with the current Go (`base-golang`) and the
+fixed x/net and go-jose, with upstream's build flags and version string, and
+replaces `/bin/oauth2-proxy` in the upstream image. Review trigger: a new
+oauth2-proxy release built with a fixed Go.
+
 **What the gate measures.** A definition's own upstream `FROM` is measured at
 its output: once a consumer pins `ghcr.io/xore-inc/base-<name>:<tag>@sha256:...`,
 the full scan lists and scans that derived ref instead of the definition's

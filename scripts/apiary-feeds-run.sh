@@ -29,7 +29,7 @@ knowledge=${APIARY_KNOWLEDGE_ROOT:-/var/lib/apiary/knowledge}
 rules=${APIARY_RULES_ROOT:-/var/lib/apiary/rules}
 es_ca=/etc/apiary/es-ca.crt
 es_net=apiary-es-clients
-py_image=docker.io/library/python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+py_image=ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165
 sigma_image=$(cat "$bin/sigma-image" 2>/dev/null || echo apiary-sigma:latest)
 # The acceptance sample (#4339): WannaCry, matched by upstream rules on every build.
 expect_sha=ca076102fad87da50fd422d479fd2c8f0ed5ec8466b6d4282a36c99b236b7354

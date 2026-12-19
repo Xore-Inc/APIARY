@@ -11,15 +11,23 @@
 # ghosts_net, so it has no CA to trust. The vendored files stay byte-for-byte
 # upstream (see vendor/ghosts-src/VENDORED.md). Build context is
 # sandbox/ghosts, like Dockerfile.api-prep.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff AS dev
+FROM ghcr.io/xore-inc/base-dotnet-sdk:10.0.405@sha256:a2db738625b6ebd7e91aa90dfa4903522854006c11be8b0d0e1a48cd69136453 AS dev
 
 COPY vendor/ghosts-src/Ghosts.Client.Universal/. /app/Ghosts.Client.Universal
 COPY vendor/ghosts-src/Ghosts.Domain/. /app/Ghosts.Domain
 
 WORKDIR /app/Ghosts.Client.Universal
+# #4782: SSH.NET 2025.0.0 pulls BouncyCastle.Cryptography 2.6.2 (fixed in
+# 2.7.0). Override it on the build copy; the vendored tree stays untouched.
+RUN dotnet add package BouncyCastle.Cryptography --version 2.7.0 --no-restore
 RUN dotnet publish -c Release -o /app/dist
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0.15-resolute@sha256:3b3aedbd7eec474410df3e094fdbc614b92122273f0cb84a15bb7e1651cbd005
+FROM ghcr.io/xore-inc/base-dotnet-aspnet:10.0.16-azurelinux3.0@sha256:fd15703809a3ac4d81bdd16f546e08415878d3310aa8d5bc6aad46011b584b4b
+# #4782: .NET 10.0.16 on Azure Linux 3.0 (the derived aspnet image, which carries the same
+# NETCore.App runtime), as Dockerfile.api-prep does (#4573): the Ubuntu runtime digests carried
+# fixable libc, openssl and util-linux findings the base image gate counts. The derived image
+# is already upgraded; `tdnf upgrade` takes anything published after it was built.
+RUN tdnf -y upgrade && tdnf clean all
 COPY --from=dev /app/dist /app
 WORKDIR /app
 
