@@ -69,7 +69,7 @@
 # the golang:1.23 build stage, zero compatibility risk) plus
 # netcat-openbsd for the same `nc -z` HEALTHCHECK convention alpine gives
 # every other sensor here via busybox-extras.
-FROM ghcr.io/xore-inc/base-golang:1.27-trixie@sha256:b39d86163150719970886801de13655eb91c37706ae417f7c9b84e49c9ef1792 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-trixie@sha256:d1dd2a4f461efe57dbd43dc75c75b417752de3db45a8ae87f7f0127a35d2abb4 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends python3 git \
  && rm -rf /var/lib/apt/lists/*
 ARG GALAH_REF=8f77b85e892731cf1402963d8121c79fef0e59c7
@@ -94,7 +94,7 @@ RUN CGO_ENABLED=1 GOOS=linux go build -trimpath \
     -ldflags "-s -w -X main.version=$GALAH_REF" \
     -o /galah ./cmd/galah
 
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:338964a640f6493365ac87471dcefbfda409729f482a53cdafbff36690367971
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:04559031762db41d0db094f917c797d4f7b30c613f4d7ce668ec8055f59735b9
 # #3964: upgrade the packages this layer inherits from the trixie-slim digest to
 # the Debian security fixes it predates (zlib1g CVE-2026-85091 and libzstd1
 # CVE-2026-124851 are fixable in the pinned digest). A fix we can apply
