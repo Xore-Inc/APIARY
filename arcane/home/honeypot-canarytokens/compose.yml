@@ -38,7 +38,9 @@
 #   record names CANARY_DNS_TOKEN_NS, an AAAA-only host on the VPS: public
 #   53/udp on the VPS's IPv4 stays the dns-honeypot's, and the VPS's
 #   socat-hp-canarytokens-dns bridges IPv6 53/udp to the switchboard's DNS
-#   channel, published below on the WireGuard address only. True passive-DNS
+#   channel, published below on the WireGuard address only. Token names
+#   resolve to the VPS's public addresses (CANARY_DNS_TOKEN_A/_AAAA), the
+#   ones the HTTP channel is served on. True passive-DNS
 #   NXDOMAIN monitoring remains a separate, not-yet-decided question.
 #   That's a different thing from CANARY_NXDOMAINS below, which several
 #   *HTTP-triggered* token types (PDF, signed exe/dll) also consume for
@@ -283,6 +285,11 @@ services:
       # #4779: the delegation's nameserver host, named in NS answers for the
       # zone instead of ns1.<zone> at the WireGuard-side PUBLIC_IP.
       - APIARY_CANARY_NS_HOST=${CANARY_DNS_TOKEN_NS:-}
+      # #4779: what a token name resolves to, the VPS's public addresses (the
+      # ones that serve the HTTP channel), not the WireGuard-side PUBLIC_IP.
+      # Empty = upstream (A = PUBLIC_IP, no AAAA).
+      - APIARY_CANARY_DNS_A=${CANARY_DNS_TOKEN_A:-}
+      - APIARY_CANARY_DNS_AAAA=${CANARY_DNS_TOKEN_AAAA:-}
       # SMTP(25)/WireGuard(51820) channels stay enabled inside the container
       # (upstream default) but are deliberately not published -- see the file
       # header for why. DNS (5354/udp) is published on the WireGuard address
