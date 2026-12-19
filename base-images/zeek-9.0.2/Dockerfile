@@ -35,6 +35,7 @@ FROM toolchain AS pylib
 RUN pip install --break-system-packages --no-cache-dir --no-compile --target /out 'GitPython==3.2.1'
 
 FROM toolchain AS node
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG NODE_VERSION=22.24.0
 ARG NODE_SHA256=96126a642227a60dc2c2b30d8ded771141da9e126903618e6ce2a6ac6d452102
 RUN curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}.tar.xz" \
@@ -46,6 +47,7 @@ RUN ./configure --ninja --shared --prefix=/opt/node \
     && make install
 
 FROM toolchain AS zeek-build
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY --from=node /opt/node /opt/node
 ARG ZEEK_VERSION=9.0.2
 ARG ZEEK_SHA256=6436585307912d539ebc57b6bc78e579bc8c5bbed189b56c87ad8f24010a316a
@@ -60,6 +62,7 @@ RUN ./configure --build-dir=build --generator=Ninja --build-type=Release \
     && ninja -C build -j"$(nproc)" install
 
 FROM upstream
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
