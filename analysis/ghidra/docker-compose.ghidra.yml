@@ -194,7 +194,7 @@ services:
     # llm_ollama. Same loopback-only rule as the legacy ollama above.
     # Stop it while anything else owns 127.0.0.1:11434 (the #3706 benchmark
     # container, or the legacy ollama).
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     command: ['TCP4-LISTEN:11434,fork,reuseaddr', 'TCP4:ollama:11434']
     restart: unless-stopped
     ports:

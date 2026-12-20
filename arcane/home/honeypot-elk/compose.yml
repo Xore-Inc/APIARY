@@ -174,7 +174,7 @@ services:
   # Never a published port (portbridge forwards the public 9200 to 10.8.0.2).
   elasticsearch-shim:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: hp-elasticsearch-shim
     restart: unless-stopped
     # #3981: TLS end to end. The shim only passes TCP through to ES's own
