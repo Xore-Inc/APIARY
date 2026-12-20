@@ -151,7 +151,8 @@ services:
   log-maintenance:
     image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
     command: ["sh", "/usr/local/bin/suricata-log-maintenance.sh"]
-    networks: [nonet]
+    # No network use at all; swarm has no `none`, so an internal overlay.
+    networks: [isolated]
     environment:
       HONEYPOT_RETENTION_DAYS: "30"
       CHECK_INTERVAL: "3600"
@@ -182,9 +183,16 @@ networks:
   hostnet:
     external: true
     name: host
-  nonet:
-    external: true
-    name: none
+  # Swarm cannot attach a service to the predefined `none` network (the first
+  # deploy failed on it), so log-maintenance gets an internal overlay of its own.
+  isolated:
+    driver: overlay
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.200.58.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
 
 volumes:
   rules:
