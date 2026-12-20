@@ -1,0 +1,688 @@
+# #4806 (#3587 phase D, step 4): the ingest and analysis services of
+# honeypot-elk as a stack pinned to the homeserver: filebeat, evebox,
+# pcap-sync, arkime-capture, arkime-viewer, extracted-file-importer and
+# zeek-proxy. Their Compose services stay defined
+# behind `profiles: [legacy]` as the rollback (see README.md next to this
+# file). Elasticsearch and Kibana are their own stacks already (#3596);
+# hp-elasticsearch-shim stays Compose until the last Compose consumer of
+# elasticsearch:9200/9243 has moved (#3592).
+#
+# Differences a stack forces, and what covers them:
+# - Elasticsearch is `https://elasticsearch:9200` on the apiary-es overlay
+#   instead of the Compose es-shim on 9243.
+# - Credentials come from external secrets instead of .env interpolation;
+#   each entrypoint exports them for its process, never on a command line.
+#   `arkime_password_secret_v1` is the one arkime-init (the init stack)
+#   uses: capture, viewer and init must agree on it.
+# - filebeat.yml, the importer, the Zeek scripts and Arkime's config.ini are
+#   versioned configs (configs/, copies of the Compose files; a test keeps them
+#   equal). Bump `_vN` when one changes.
+# - zeek-proxy joins the host network (the external network `host`), as
+#   `network_mode: host` did, and is the GHCR build of vps/zeek (the
+#   `vps-zeek` row) instead of the local `xore-zeek:local` tag built from the
+#   same context.
+# - filebeat's monitoring endpoint (:5066), which the Compose backend and
+#   worker poll as `http://filebeat:5066`, is on the attachable `metrics`
+#   overlay. hp-filebeat-relay (Compose, in honeypot-elk) answers as
+#   `filebeat` on honeynet and forwards to it, until those two move (#3592).
+# - evebox and arkime-viewer publish host-mode ports (19636, 19080), so
+#   both are in the homeserver guard list; the VPS edge stacks reach them
+#   over the hub as before. The viewer keeps the alias `honeypot-vps`, which
+#   it calls itself by to fetch packets.
+# - The arkime-capture healthcheck is what runs live: Compose's `>` block
+#   folded a comment into the middle of its one line, so only the
+#   `pgrep -x capture` part ever ran (the stuck-index part is #4908).
+# - arkime-pcap-init stays a Compose one-shot in honeypot-elk: swarm jobs
+#   re-run forever on this cluster (#4910). The chown it does is persistent,
+#   so only a brand-new volume sees capture start first, fail and restart.
+# - No autoheal labels; healthcheck + restart policy replace them.
+
+x-deploy: &deploy
+  mode: replicated
+  replicas: 1
+  placement:
+    constraints:
+      # The log tree, the registry, the pcap spool and wg0 are the homeserver's.
+      - node.hostname == supermicro
+  restart_policy:
+    condition: any
+    delay: 10s
+    window: 120s
+  update_config:
+    parallelism: 1
+    delay: 5s
+    monitor: 120s
+    failure_action: rollback
+    max_failure_ratio: 0
+    # Never two readers of one registry, spool or state file.
+    order: stop-first
+  rollback_config:
+    parallelism: 1
+    delay: 0s
+    monitor: 120s
+    failure_action: pause
+    order: stop-first
+
+x-labels: &labels
+  apiary.pause: never
+  apiary.pause.reason: "ingest and capture path: a paused reader leaves a gap that is never back-filled"
+
+x-markers: &markers
+  type: bind
+  source: /opt/stacks/apiary/state/init-markers
+  target: /markers
+  read_only: true
+
+x-es-ca: &es-ca
+  type: bind
+  source: /etc/apiary/es-ca
+  target: /etc/apiary/es-ca
+  read_only: true
+
+x-geoip: &geoip
+  type: bind
+  source: /opt/stacks/apiary/analysis/geoip
+  target: /opt/arkime/geo
+  read_only: true
+
+x-arkime-raw: &arkime-raw
+  type: bind
+  source: /opt/stacks/apiary/logs/arkime-raw
+  target: /opt/arkime/raw
+  read_only: true
+
+x-arkime-pcap: &arkime-pcap
+  type: volume
+  source: arkime-pcap
+  target: /opt/arkime/pcap
+
+x-arkime-env: &arkime-env
+  TZ: Europe/Berlin
+  ARKIME__elasticsearch: https://elasticsearch:9200
+  ARKIME__caTrustFile: /etc/apiary/es-ca/ca.crt
+  CURL_CA_BUNDLE: /etc/apiary/es-ca/ca.crt
+  PERL_LWP_SSL_CA_FILE: /etc/apiary/es-ca/ca.crt
+  NODE_EXTRA_CA_CERTS: /etc/apiary/es-ca/ca.crt
+
+services:
+  filebeat:
+    image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:3671243afc8617c5dccc47c7e15ac9837927040b92937347f722cb912c69283b
+    user: root
+    command:
+      - sh
+      - -c
+      - |
+        until [ -f /markers/elasticsearch-setup.done ]; do sleep 3; done
+        ES_USERNAME="$$(cat /run/secrets/es_username)"
+        ES_PASSWORD="$$(cat /run/secrets/es_password)"
+        export ES_USERNAME ES_PASSWORD
+        exec filebeat -e --strict.perms=false
+    environment:
+      ES_HOSTS: https://elasticsearch:9200
+    secrets:
+      - {source: filebeat_es_username, target: es_username, mode: 0400}
+      - {source: filebeat_es_password, target: es_password, mode: 0400}
+    configs:
+      - source: filebeat_config
+        target: /usr/share/filebeat/filebeat.yml
+        mode: 0444
+    volumes:
+      - *es-ca
+      # The registry: one reader only (stop-first, never next to hp-filebeat).
+      - type: bind
+        source: /opt/stacks/apiary/state/filebeat
+        target: /usr/share/filebeat/data
+      - type: bind
+        source: /opt/stacks/apiary/logs
+        target: /logs
+        read_only: true
+      - type: bind
+        source: /opt/stacks/apiary/logs/suricata
+        target: /var/log/suricata
+        read_only: true
+      - *markers
+    networks:
+      es: {}
+      metrics:
+        aliases: [filebeat]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "-o", "/dev/null", "http://127.0.0.1:5066/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "6.0"
+          memory: 2G
+      labels: *labels
+
+  evebox:
+    image: ghcr.io/xore-inc/base-evebox:0.32.0@sha256:44269e34984cccc449c3db8479f51da397f0c0a593d10440f4a5c961501af111
+    command:
+      - sh
+      - -c
+      - |
+        EVEBOX_ELASTICSEARCH_USERNAME="$$(cat /run/secrets/es_username)"
+        EVEBOX_ELASTICSEARCH_PASSWORD="$$(cat /run/secrets/es_password)"
+        export EVEBOX_ELASTICSEARCH_USERNAME EVEBOX_ELASTICSEARCH_PASSWORD
+        exec evebox server --database elasticsearch --elasticsearch https://elasticsearch:9200 --index suricata-v2 --ecs --host 0.0.0.0 --port 5636 --no-tls --no-auth
+    environment:
+      EVEBOX_ELASTICSEARCH_CACERT: /etc/apiary/es-ca/ca.crt
+    secrets:
+      - {source: evebox_es_username, target: es_username, mode: 0400}
+      - {source: evebox_es_password, target: es_password, mode: 0400}
+    ports:
+      # Host mode binds every address of the node; home-swarm-host-guard
+      # admits only the VPS hub (the edge-evebox stack).
+      - target: 5636
+        published: 19636
+        protocol: tcp
+        mode: host
+    volumes:
+      - type: volume
+        source: evebox-config
+        target: /var/lib/evebox
+      - *es-ca
+    networks: [es, front]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "-o", "/dev/null", "http://127.0.0.1:5636/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "Suricata alert UI behind the VPS edge-evebox stack"
+
+  pcap-sync:
+    image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command:
+      - sh
+      - -c
+      - |
+        until [ -f /markers/log-init.done ]; do sleep 3; done
+        # #3170: seed before the loop so a cold start against a large
+        # backlog never reads as dead before the first pass can finish.
+        touch /tmp/.pcap-sync-heartbeat
+        while true; do
+          newest=$$(ls -t /src 2>/dev/null | head -1)
+          for f in /src/*.pcap.*; do
+            # #3170: per-file, not per-pass -- a long in-flight pass must
+            # never read as a wedged loop.
+            touch /tmp/.pcap-sync-heartbeat
+            [ -e "$$f" ] || continue
+            n=$$(basename "$$f")
+            [ "$$n" = "$$newest" ] && continue
+            [ -e "/dst/$$n" ] && continue
+            # #2584: a plain single-shot `cp` of a multi-GB rotated pcap
+            # from /src (sshfs-backed on the host, see the #1409 comment
+            # above) can run for minutes. While it does, it monopolizes the
+            # same sshfs channel the healthcheck's own /src reads use below,
+            # so the healthcheck exceeds its timeout and this container gets
+            # SIGKILLed mid-copy -- confirmed the live incident, not
+            # hypothetical. Stage the risky read in the container's own
+            # /tmp (never bind-mounted, so arkime-capture cannot see it) in
+            # short timeout-bounded dd chunks that resume across loop passes
+            # by size -- no single /src read can block longer than the
+            # per-chunk timeout below. Only the final /tmp-to-/dst copy ever
+            # touches the watched final name, and it happens in one shot
+            # once the staged copy is byte-complete, so IN_CLOSE_WRITE still
+            # fires exactly once on a whole file -- chunking straight onto
+            # the final name would instead fire it once per chunk on a
+            # still-partial file, which arkime-capture's --monitor would
+            # try to import.
+            stage="/tmp/sync.$$n"
+            size=$$(stat -c %s "$$f" 2>/dev/null) || continue
+            if [ "$$size" -eq 0 ]; then
+              # #3170: a zero-byte rotated pcap made "have -ge size" true
+              # below with $$stage never created (dd only runs when have
+              # <size, and 0<0 is never true) -- cp then failed to stat a
+              # file that was never staged, every pass forever, since a
+              # failed cp never creates /dst/$$n to mark the file done.
+              # Nothing to stage for an empty file; write it directly.
+              : > "/dst/$$n"
+              touch -r "$$f" "/dst/$$n" 2>/dev/null
+              continue
+            fi
+            have=0
+            [ -e "$$stage" ] && have=$$(stat -c %s "$$stage" 2>/dev/null || echo 0)
+            if [ "$$have" -lt "$$size" ]; then
+              timeout 8 dd if="$$f" of="$$stage" bs=1M \
+                skip=$$((have / 1048576)) seek=$$((have / 1048576)) \
+                conv=notrunc 2>/dev/null
+              have=$$(stat -c %s "$$stage" 2>/dev/null || echo 0)
+            fi
+            # #3170: require $$stage to actually exist before trusting the
+            # size compare -- belt-and-suspenders for any other case where
+            # dd exits without producing it; falls through to retry next
+            # pass instead of cp failing against a path never created.
+            if [ -e "$$stage" ] && [ "$$have" -ge "$$size" ]; then
+              cp -p "$$stage" "/dst/$$n" && touch -r "$$f" "/dst/$$n" 2>/dev/null
+              rm -f "$$stage"
+            fi
+          done
+          # Retention: an age ceiling, then a size ceiling that actually
+          # binds. #1737 -- what looked like a 14-day policy was really "the
+          # store has only existed for 14 days": at ~13 GB/day the old
+          # -mtime +50 rule would not have deleted anything until the store
+          # reached roughly 650 GB, against 780 GB free. It was a limit that
+          # had never once fired.
+          #
+          # Age first, because it is what an operator reasons about. Size
+          # second, because it is what the disk enforces: a traffic spike is
+          # exactly when a day-based rule overruns, and exactly when the
+          # packets matter most, so the guard has to be the thing that cannot
+          # be outrun.
+          find /dst -type f -name 'log.pcap.*' -mtime "+$${PCAP_RETENTION_DAYS:-14}" -delete
+          # Oldest-first until under the cap. du -k for busybox portability;
+          # the loop deletes one file per pass rather than a batch so it can
+          # never overshoot into deleting a store it has already trimmed.
+          cap_kb=$$(( $${PCAP_MAX_GB:-200} * 1024 * 1024 ))
+          while [ "$$(du -sk /dst 2>/dev/null | cut -f1)" -gt "$$cap_kb" ]; do
+            oldest=$$(ls -tr /dst 2>/dev/null | head -1)
+            [ -n "$$oldest" ] || break
+            rm -f "/dst/$$oldest" || break
+          done
+          # #3170: proves this loop itself completed a pass, not just that
+          # /src is fresh -- /src freshness alone can't tell a live sync
+          # loop from one wedged mid-pass (e.g. on a stuck du/mount), so a
+          # hang here previously read healthy forever.
+          touch /tmp/.pcap-sync-heartbeat
+          sleep 30
+        done
+    environment:
+      PCAP_RETENTION_DAYS: "14"
+      PCAP_MAX_GB: "200"
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/suricata/pcap
+        target: /src
+        read_only: true
+      - type: bind
+        source: /opt/stacks/apiary/logs/arkime-raw
+        target: /dst
+      - *markers
+    networks: [isolated]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >
+          newest=$$(ls -t /src 2>/dev/null | head -1); [ -n "$$newest" ] || exit 1; mtime=$$(stat -c %Y "/src/$$newest" 2>/dev/null) || exit 1; now=$$(date +%s); [ $$((now - mtime)) -lt 900 ] || exit 1; hb=$$(stat -c %Y /tmp/.pcap-sync-heartbeat 2>/dev/null) || exit 1; [ $$((now - hb)) -lt 180 ]
+      interval: 120s
+      timeout: 20s
+      retries: 3
+      start_period: 60s
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    deploy:
+      <<: *deploy
+      update_config:
+        parallelism: 1
+        delay: 5s
+        # Longer than start_period + interval x retries (420s).
+        monitor: 480s
+        failure_action: rollback
+        max_failure_ratio: 0
+        order: stop-first
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+      labels: *labels
+
+  arkime-capture:
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
+    user: "nobody:daemon"
+    command:
+      - sh
+      - -c
+      - |
+        until [ -f /markers/arkime-init.done ] && [ -f /markers/log-init.done ]; do sleep 3; done
+        ARKIME__elasticsearchBasicAuth="$$(cat /run/secrets/arkime_es_basic_auth)"
+        ARKIME__passwordSecret="$$(cat /run/secrets/arkime_password_secret)"
+        export ARKIME__elasticsearchBasicAuth ARKIME__passwordSecret
+        exec /opt/arkime/bin/docker.sh capture --wait-for-db https://elasticsearch:9200 --db 'https://elasticsearch:9200 upgradenoprompt --ifneeded' -- -R file:///opt/arkime/raw --monitor --skip --host honeypot-vps --nolockpcap
+    environment: *arkime-env
+    secrets:
+      # nobody:daemon (65534:1) in the Arkime image.
+      - {source: arkime_capture_es_basic_auth, target: arkime_es_basic_auth, uid: "65534", gid: "1", mode: 0400}
+      - {source: arkime_password_secret, target: arkime_password_secret, uid: "65534", gid: "1", mode: 0400}
+    configs:
+      - source: arkime_config
+        target: /opt/arkime/etc/config.ini
+        mode: 0444
+    volumes:
+      - *es-ca
+      - *geoip
+      - *arkime-raw
+      - *arkime-pcap
+      - *markers
+      - type: bind
+        source: /var/lib/honeypot-sandbox/export
+        target: /opt/arkime/sandbox-import
+        read_only: true
+    networks: [es]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -x capture >/dev/null 2>&1"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    deploy:
+      <<: *deploy
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 360s
+        failure_action: rollback
+        max_failure_ratio: 0
+        order: stop-first
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 4G
+      labels: *labels
+
+  arkime-viewer:
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
+    command:
+      - sh
+      - -c
+      - |
+        until [ -f /markers/arkime-init.done ]; do sleep 3; done
+        ARKIME__elasticsearchBasicAuth="$$(cat /run/secrets/arkime_es_basic_auth)"
+        ARKIME__passwordSecret="$$(cat /run/secrets/arkime_password_secret)"
+        export ARKIME__elasticsearchBasicAuth ARKIME__passwordSecret
+        exec /opt/arkime/bin/docker.sh viewer --wait-for-db https://elasticsearch:9200 --host honeypot-vps
+    environment:
+      <<: *arkime-env
+      ARKIME__pcapDir: /opt/arkime/raw
+    secrets:
+      - {source: arkime_viewer_es_basic_auth, target: arkime_es_basic_auth, mode: 0400}
+      - {source: arkime_password_secret, target: arkime_password_secret, mode: 0400}
+    configs:
+      - source: arkime_config
+        target: /opt/arkime/etc/config.ini
+        mode: 0444
+    ports:
+      - target: 8005
+        published: 19080
+        protocol: tcp
+        mode: host
+    volumes:
+      - *es-ca
+      - *geoip
+      - *arkime-raw
+      - *arkime-pcap
+      - *markers
+    networks:
+      es: {}
+      front:
+        # Arkime fetches a session's packets from "<node host>:8005", and
+        # capture registers the node as honeypot-vps: that is this viewer.
+        aliases: [honeypot-vps]
+    cap_drop: [ALL]
+    healthcheck:
+      # No login: 403 means the viewer serves.
+      test: ["CMD-SHELL", "code=$$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8005/); [ \"$$code\" = 403 ] || [ \"$$code\" = 200 ] || [ \"$$code\" = 401 ]"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    deploy:
+      <<: *deploy
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 240s
+        failure_action: rollback
+        max_failure_ratio: 0
+        order: stop-first
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "packet viewer behind the VPS edge-arkime stack"
+
+  extracted-file-importer:
+    image: ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165
+    read_only: true
+    command:
+      - sh
+      - -c
+      - |
+        ES_USERNAME="$$(cat /run/secrets/es_username)"
+        ES_PASSWORD="$$(cat /run/secrets/es_password)"
+        export ES_USERNAME ES_PASSWORD
+        exec python3 /app/extracted-file-importer.py
+    environment:
+      TZ: Europe/Berlin
+      ES_URL: https://elasticsearch:9200
+      ES_CA_CERT: /etc/apiary/es-ca/ca.crt
+      ZEEK_LOG_DIR: /logs/zeek-proxy
+      ZEEK_EXTRACT_DIR: /logs/zeek-proxy-extract
+      STATE_PATH: /state/extracted-files.json
+      IMPORT_INTERVAL: "60"
+    secrets:
+      - {source: extracted_files_es_username, target: es_username, mode: 0400}
+      - {source: extracted_files_es_password, target: es_password, mode: 0400}
+    configs:
+      - source: importer_script
+        target: /app/extracted-file-importer.py
+        mode: 0444
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/zeek-proxy
+        target: /logs/zeek-proxy
+        read_only: true
+      - type: bind
+        source: /opt/stacks/apiary/logs/zeek-proxy-extract
+        target: /logs/zeek-proxy-extract
+        read_only: true
+      - type: bind
+        source: /opt/stacks/apiary/state/extracted-files
+        target: /state
+      - *es-ca
+    networks: [es]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "sh", "-c", "kill -0 1"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+      labels: *labels
+
+  zeek-proxy:
+    image: ghcr.io/xore-inc/honeypot-vps-zeek@sha256:f5d95168f4a1451da8c87c0c491245fdb76126eed7134cabcc2e1f031c59181a
+    networks: [hostnet]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_ADMIN]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        iface="$${ZEEK_PROXY_IFACE:-}"
+        if [ -z "$$iface" ]; then
+          echo "zeek-proxy: ZEEK_PROXY_IFACE is unset -- refusing to start rather than sniff nothing" >&2
+          exit 1
+        fi
+        if [ ! -e "/sys/class/net/$$iface" ]; then
+          echo "zeek-proxy: interface $$iface does not exist -- honeynet may have been recreated" >&2
+          exit 1
+        fi
+        # af_packet is the fast path, but it assumes Ethernet framing. wg0 is
+        # ARPHRD_NONE (bare IP, no link header) and af_packet silently fails to
+        # parse it: measured live, it took 10795 packets off wg0 and reported
+        # 10790 (99.95%) "not processed", writing 10 conn records where plain
+        # libpcap wrote 71 over the same window. It does not error -- it just
+        # reports an interface it is barely reading, which is the worst way for
+        # a sensor to fail.
+        #
+        # ARPHRD_ETHER is 1; anything else here is a tunnel or point-to-point
+        # link, so fall back to libpcap, which handles the DLT correctly.
+        iftype=$$(cat "/sys/class/net/$$iface/type" 2>/dev/null || echo 0)
+        if [ "$$iftype" = "1" ]; then
+          spec="af_packet::$$iface"
+        else
+          spec="$$iface"
+          echo "zeek-proxy: $$iface is not Ethernet (type $$iftype) -- using libpcap, not af_packet" >&2
+        fi
+        exec /usr/local/zeek/bin/zeek -i "$$spec" \
+             /usr/local/share/zeek-site/proxy-local.zeek
+    environment:
+      TZ: Europe/Berlin
+      # The live .env value: Zeek reads the hub tunnel, where the decoy
+      # traffic arrives in plaintext.
+      ZEEK_PROXY_IFACE: wg0
+    configs:
+      - source: zeek_local
+        target: /usr/local/share/zeek-site/proxy-local.zeek
+        mode: 0444
+      - source: zeek_extract
+        target: /usr/local/share/zeek-site/proxy-extract.zeek
+        mode: 0444
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/zeek-proxy
+        target: /logs/zeek
+      - type: bind
+        source: /opt/stacks/apiary/logs/zeek-proxy-extract
+        target: /logs/zeek/extract_files
+    working_dir: /logs/zeek
+    healthcheck:
+      test: ["CMD", "sh", "-c", "kill -0 1"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+      labels: *labels
+
+configs:
+  filebeat_config:
+    external: true
+    name: elk_filebeat_config_v1
+    x-apiary-file: ./configs/filebeat.yml
+  importer_script:
+    external: true
+    name: elk_importer_script_v1
+    x-apiary-file: ./configs/extracted-file-importer.py
+  arkime_config:
+    external: true
+    name: elk_arkime_config_v1
+    x-apiary-file: ./configs/arkime-config.ini
+  zeek_local:
+    external: true
+    name: elk_zeek_local_v1
+    x-apiary-file: ./configs/local.zeek
+  zeek_extract:
+    external: true
+    name: elk_zeek_extract_v1
+    x-apiary-file: ./configs/extract.zeek
+
+secrets:
+  # Created once from stdin out of the Compose project's .env (README.md).
+  filebeat_es_username:
+    external: true
+    name: elk_filebeat_es_username_v1
+  filebeat_es_password:
+    external: true
+    name: elk_filebeat_es_password_v1
+  evebox_es_username:
+    external: true
+    name: elk_evebox_es_username_v1
+  evebox_es_password:
+    external: true
+    name: elk_evebox_es_password_v1
+  extracted_files_es_username:
+    external: true
+    name: elk_extracted_files_es_username_v1
+  extracted_files_es_password:
+    external: true
+    name: elk_extracted_files_es_password_v1
+  arkime_capture_es_basic_auth:
+    external: true
+    name: elk_arkime_capture_es_basic_auth_v1
+  arkime_viewer_es_basic_auth:
+    external: true
+    name: elk_arkime_viewer_es_basic_auth_v1
+  arkime_password_secret:
+    external: true
+    name: arkime_password_secret_v1
+
+volumes:
+  # The Compose project's volumes, reused in place.
+  evebox-config:
+    external: true
+    name: honeypot-elk_evebox-config
+  arkime-pcap:
+    external: true
+    name: honeypot-elk_arkime-pcap
+
+networks:
+  es:
+    # The D2 overlay (#3582), created by hand once, not by any stack.
+    external: true
+    name: apiary-es
+  front:
+    # Not internal: a task whose only networks are internal overlays does not
+    # get its host-mode port published at all (phase 9 gate G1).
+    driver: overlay
+    ipam:
+      config:
+        - subnet: 10.200.55.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  metrics:
+    # filebeat's :5066 for hp-filebeat-relay (Compose) until #3592.
+    driver: overlay
+    internal: true
+    attachable: true
+    ipam:
+      config:
+        - subnet: 10.200.56.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  isolated:
+    driver: overlay
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.200.57.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  hostnet:
+    external: true
+    name: host

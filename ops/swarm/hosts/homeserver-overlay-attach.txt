@@ -59,3 +59,7 @@ start hp-apiary-backend llm_ollama
 # `connect hp-elasticsearch apiary-es elasticsearch` (the Compose ES is the
 # stopped rollback now; re-add that line only together with a rollback).
 start hp-elasticsearch-shim apiary-es
+
+# #4806: filebeat runs in the elk stack; this relay serves http://filebeat:5066
+# to the Compose backend and worker until #3592.
+start hp-filebeat-relay elk_metrics

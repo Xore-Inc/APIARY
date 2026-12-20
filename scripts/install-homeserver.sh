@@ -1737,13 +1737,27 @@ step_build_zeek_image() {
 step_start_elasticsearch_first() {
   cd /var/dockge/stacks/honeypot-elk || return 1
   if docker service inspect elasticsearch_es >/dev/null 2>&1; then
-    with_retry 3 15 docker compose -f compose.yml up -d
+    # #4806 (#3587 phase D step 4): with the elk stack, filebeat, evebox,
+    # Arkime, pcap-sync and zeek-proxy are its tasks; Compose runs only the
+    # shim and filebeat-relay (which joins the stack's overlay). Without it,
+    # their legacy Compose services come up next to the shim instead, never
+    # the legacy elasticsearch or kibana (stacks) and never the relay.
+    if docker service inspect elk_filebeat >/dev/null 2>&1; then
+      with_retry 3 15 docker compose -f compose.yml up -d
+    else
+      local legacy=()
+      mapfile -t legacy < <(docker compose -f compose.yml --profile legacy config --services |
+        grep -vx -e elasticsearch -e kibana -e filebeat-relay)
+      # --no-deps: evebox's depends_on would otherwise start the legacy ES
+      # (enabled by the same profile) next to the stack's node.
+      with_retry 3 15 docker compose -f compose.yml --profile legacy up -d --no-deps "${legacy[@]}"
+    fi
     with_retry 3 15 docker compose -f compose.yml up -d --wait --no-recreate elasticsearch-shim
     return
   fi
   local services=()
   mapfile -t services < <(docker compose -f compose.yml --profile legacy config --services |
-    grep -vx -e elasticsearch-shim -e kibana)
+    grep -vx -e elasticsearch-shim -e kibana -e filebeat-relay)
   with_retry 3 15 docker compose -f compose.yml --profile legacy up -d "${services[@]}"
   with_retry 3 15 docker compose -f compose.yml --profile legacy up -d --wait --no-recreate elasticsearch
 }

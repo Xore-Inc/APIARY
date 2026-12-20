@@ -275,10 +275,51 @@ services:
         limits:
           cpus: "4.0"
           memory: 2G
+  # #4806 (#3587 phase D step 4): filebeat runs in the swarm stack elk. The
+  # Compose backend and worker still poll its monitoring endpoint as
+  # http://filebeat:5066 on honeynet; this relay answers there and forwards to
+  # the stack's filebeat on the attachable overlay elk_metrics. Retires when
+  # those two move to swarm (#3592). Started after the stack (the overlay must
+  # exist); ops/swarm/hosts/homeserver-overlay-attach.txt finishes its start
+  # after a dockerd restart (#3837). For a rollback to the legacy filebeat,
+  # stop this first: both answer as `filebeat` on honeynet.
+  filebeat-relay:
+    <<: *runtime-defaults
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
+    container_name: hp-filebeat-relay
+    restart: unless-stopped
+    command: ['TCP4-LISTEN:5066,fork,reuseaddr', 'TCP4:elk_filebeat:5066,connect-timeout=5']
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # busybox nc in this image has no -z; socat probes its own listener.
+      test: ['CMD', 'socat', '-u', '/dev/null', 'TCP4:127.0.0.1:5066,connect-timeout=2']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    labels:
+      - autoheal=true
+    read_only: true
+    networks:
+      honeynet:
+        aliases: [filebeat]
+      metrics: {}
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 32M
+
   filebeat:
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:3671243afc8617c5dccc47c7e15ac9837927040b92937347f722cb912c69283b
     container_name: hp-filebeat
+    # #4806 (#3587 phase D step 4): LEGACY, the rollback for the swarm
+    # stack elk (filebeat); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     user: root
     # #125: init-wait-elasticsearch-setup used to gate this via same-project
@@ -376,6 +417,9 @@ services:
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/base-evebox:0.32.0@sha256:44269e34984cccc449c3db8479f51da397f0c0a593d10440f4a5c961501af111
     container_name: hp-evebox
+    # #4806 (#3587 phase D step 4): LEGACY, the rollback for the swarm
+    # stack elk (evebox); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     command:
       - evebox
@@ -498,6 +542,9 @@ services:
     <<: *runtime-defaults
     image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
     container_name: hp-pcap-sync
+    # #4806 (#3587 phase D step 4): LEGACY, the rollback for the swarm
+    # stack elk (pcap-sync); not started by a plain `up`.
+    profiles: ['legacy']
     # #4353: `always`, not `unless-stopped`. Neither restarts a container that
     # was stopped through the API (autoheal's restart, a health kill), which is
     # how it stayed down for two hours after the 2026-12-04 VPS outage; `always`
@@ -681,6 +728,7 @@ services:
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
     container_name: hp-arkime-pcap-init
+    # #4806: stays a default one-shot; swarm jobs loop on this cluster (#4910).
     restart: "no"
     entrypoint: ["/bin/sh", "-c"]
     command:
@@ -703,6 +751,9 @@ services:
     # restarted. v6.8.0 is the latest stable release and includes it.
     image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
     container_name: hp-arkime-capture
+    # #4806 (#3587 phase D step 4): LEGACY, the rollback for the swarm
+    # stack elk (arkime-capture); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     # Offline import mode: -R watches the locally synced pcap dir (see
     # pcap-sync above), --monitor keeps watching for new files via inotify,
@@ -858,6 +909,9 @@ services:
     # both in lockstep, same image either way.
     image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
     container_name: hp-arkime-viewer
+    # #4806 (#3587 phase D step 4): LEGACY, the rollback for the swarm
+    # stack elk (arkime-viewer); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     # #126: waits on the marker directly instead of depends_on-ing
     # init-wait-arkime-init (same-project-only mechanism). No ENTRYPOINT on
@@ -954,6 +1008,9 @@ services:
   extracted-file-importer:
     image: ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165
     container_name: hp-extracted-file-importer
+    # #4806 (#3587 phase D step 4): LEGACY, the rollback for the swarm
+    # stack elk (extracted-file-importer); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     read_only: true
     security_opt: [no-new-privileges:true]
@@ -1023,6 +1080,9 @@ services:
     # honeypot-elk deploy down with it, Elasticsearch included, not just Zeek.
     pull_policy: never
     container_name: hp-zeek-proxy
+    # #4806 (#3587 phase D step 4): LEGACY, the rollback for the swarm
+    # stack elk (zeek-proxy); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     network_mode: host
     security_opt: [no-new-privileges:true]
@@ -1104,6 +1164,11 @@ networks:
   # only elasticsearch-shim joins it.
   es:
     name: apiary-es
+    external: true
+  # #4806: the elk stack's attachable overlay for filebeat's :5066; only
+  # filebeat-relay joins it.
+  metrics:
+    name: elk_metrics
     external: true
 
 volumes:

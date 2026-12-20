@@ -20,6 +20,14 @@ def rules(svc):
 def test_each_rule_fires():
     assert rules({"privileged": True}) == ["C001"]
     assert rules({"network_mode": "host"}) == ["C002"]
+    # #4806: a swarm stack joins the host network as a network named `host`.
+    assert sorted(r for r, _ in ccm.service_findings({"networks": ["hostnet"]}, {"hostnet"})) == [
+        "C002"
+    ]
+    assert ccm._host_network_keys({"hostnet": {"external": True, "name": "host"}, "es": {}}) == {
+        "hostnet"
+    }
+    assert ccm.service_findings({"networks": {"es": {}}}, {"hostnet"}) == []
     assert rules({"pid": "host", "ipc": "host"}) == ["C003", "C003"]
     assert rules({"volumes": ["/var/run/docker.sock:/var/run/docker.sock"]}) == ["C004"]
     assert rules({"volumes": [{"type": "bind", "source": "/", "target": "/host"}]}) == ["C004"]
