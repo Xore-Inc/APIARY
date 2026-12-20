@@ -991,6 +991,9 @@ services:
   suricata:
     image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:bace05214c642985ac645130840c0b010be45b17c83b344f06a94f257cc3fa72
     container_name: hp-suricata
+    # #3595 (#3587 phase H step 2): LEGACY, the rollback for the swarm stack
+    # vps-suricata; not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     network_mode: host
     cap_add: [NET_ADMIN, NET_RAW, SYS_NICE]
@@ -1049,6 +1052,9 @@ services:
   suricata-rules-refresh:
     image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:bace05214c642985ac645130840c0b010be45b17c83b344f06a94f257cc3fa72
     container_name: hp-suricata-rules-refresh
+    # #3595 (#3587 phase H step 2): LEGACY, the rollback for the swarm stack
+    # vps-suricata; not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     network_mode: host
     # Shares Suricata's PID namespace so this can signal it directly
@@ -1085,6 +1091,9 @@ services:
   suricata-log-maintenance:
     image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
     container_name: hp-suricata-log-maintenance
+    # #3595 (#3587 phase H step 2): LEGACY, the rollback for the swarm stack
+    # vps-suricata; not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     command: ["sh", "/usr/local/bin/suricata-log-maintenance.sh"]
     environment:

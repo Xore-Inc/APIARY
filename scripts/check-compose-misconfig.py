@@ -103,6 +103,12 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "passive fingerprints of the public interface (#3595)"
     ),
     ("vps/docker-compose.yml", "suricata", "C002"): "the VPS sensor captures the public interface",
+    ("swarm/stacks/vps-suricata/stack.yml", "suricata", "C002"): (
+        "the VPS sensor captures the public interface (#3595)"
+    ),
+    ("swarm/stacks/vps-suricata/stack.yml", "rules-refresh", "C002"): (
+        "fetches rule sources over the VPS's own network path, as the Compose service did (#3595)"
+    ),
     (
         "vps/docker-compose.yml",
         "suricata-update",
