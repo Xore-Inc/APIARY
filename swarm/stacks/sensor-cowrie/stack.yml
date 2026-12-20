@@ -1,8 +1,9 @@
 # #3593 (phase 6): the SSH/Telnet decoy hp-cowrie as a sensor stack, pinned to
 # the homeserver. Same container as arcane/home/honeypot-cowrie/compose.yml,
 # which stays defined as the rollback (see README.md next to this file).
-# hp-honeyfs-implant stays in that Compose project: it only writes the shared
-# honeyfs/marker paths below, it never talks to cowrie over the network.
+# hp-honeyfs-implant runs as its own stack (swarm/stacks/honeyfs-implant,
+# #3587 phase B): it only writes the shared honeyfs/marker paths below, it
+# never talks to cowrie over the network.
 #
 # Differences a stack forces, and what covers them:
 # - The ports publish in `mode: host` on every node address (Compose bound
@@ -124,7 +125,7 @@ services:
         order: stop-first
       labels:
         apiary.pause: unit
-        apiary.pause.reason: "pauses with hp-honeyfs-implant (Compose): cowrie first, implant second (scripts/honeypot-pause.sh)"
+        apiary.pause.reason: "pauses with the honeyfs-implant stack: cowrie first, implant second (scripts/honeypot-pause.sh)"
 networks:
   decoy:
     driver: overlay

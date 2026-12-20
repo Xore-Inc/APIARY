@@ -11,8 +11,12 @@
 #   anchor-image IMAGE                   local image for the throwaway attachment
 anchor-image busybox:1.38.0
 
-# arcane/home/honeypot-tanner: snare (swarm) reaches tanner on this overlay (#3593)
+# arcane/home/honeypot-tanner: rollback only since the tanner stack (#4838); stopped,
+# so it stays down unless dockerd itself was starting it
 start hp-tanner sensor-snare_decoy
+# arcane/home/honeypot-tanner: the privileged nested daemon the tanner stack
+# reaches as `tanner_docker` (#4838)
+start hp-tanner-docker tanner_sandbox
 # arcane/home/honeypot-dionaea: the TFTP relay reaches sensor-dionaea (#3593)
 start hp-tftp-relay sensor-dionaea_decoy
 # arcane/home/honeypot-galah: rollback only since sensor-galah (#3593); stopped,
@@ -37,7 +41,8 @@ start hp-apiary-dashboard-oidc-sessions-relay dashboard-sessions_store
 start hp-canarytokens-redis-relay canarytokens-redis_store
 
 # arcane/home/honeypot-tanner: the relay that answers as `tanner_redis` and
-# forwards to the tanner-redis stack (#3596)
+# forwards to the tanner-redis stack (#3596); rollback only since the tanner
+# stack joins the store itself (#4838)
 start hp-tanner-redis-relay tanner-redis_store
 
 # arcane/home/honeypot-dashboard-backend: LLM search / vault RAG reach the llm

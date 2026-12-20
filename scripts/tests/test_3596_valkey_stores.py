@@ -229,6 +229,31 @@ class TannerRedisTest(StoreStackMixin, RelayMixin, unittest.TestCase):
             "honeypot-tanner) store_service=tanner-redis_redis relay=tanner_redis_relay", text
         )
 
+    # #4838 (#3587 phase F): the tanner group runs as the `tanner` stack and
+    # joins `store` itself; the store answers there as `tanner_redis`. The
+    # Compose relay is a stopped legacy rollback copy (its start line stays:
+    # overlay-attach only starts a container whose dockerd start failed).
+    def test_no_port_and_internal_attachable_store_overlay(self) -> None:
+        self.assertNotIn("ports", self.svc)
+        self.assertEqual(self.svc["networks"], {"store": {"aliases": [self.alias]}})
+        net = self.stack["networks"]["store"]
+        self.assertTrue(net["internal"])
+        self.assertTrue(net["attachable"], "the legacy Compose relay attaches to it")
+        self.assertIn("encrypted", net["driver_opts"])
+
+    def test_relay_is_a_legacy_rollback_copy(self) -> None:
+        _, relay = self.relay()
+        self.assertEqual(relay.get("profiles"), ["legacy"])
+
+    def test_tanner_stack_joins_the_store(self) -> None:
+        tanner = load("swarm/stacks/tanner/stack.yml")
+        self.assertEqual(
+            tanner["networks"]["redis_store"], {"external": True, "name": "tanner-redis_store"}
+        )
+        for name in ("tanner", "tanner_api", "tanner_web"):
+            self.assertIn("redis_store", tanner["services"][name]["networks"], name)
+        self.assertNotIn("redis_store", tanner["services"]["tanner_phpox"]["networks"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -175,6 +175,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "C005",
     ): "reads root-owned captured payloads; DAC_READ_SEARCH only",
     (
+        "swarm/stacks/payload-analysis/stack.yml",
+        "yara-scanner",
+        "C005",
+    ): "the same scanner as a stack (#4806): reads root-owned captured payloads; DAC_READ_SEARCH only",
+    (
         "arcane/home/honeypot-utilities/compose.yml",
         "reporter",
         "C005",
