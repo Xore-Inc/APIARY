@@ -30,7 +30,7 @@ shift 5
 
 for value in "$home_net" "$external_net" "$threshold"; do
   case "$value" in
-    "" | *'|'* | *'&'* | *'\'* | *'"'* | *"
+    "" | *'|'* | *'&'* | *\\* | *'"'* | *"
 "*)
       echo "suricata-runtime-conf: refusing an empty value or one with | & \\ \" or a newline" >&2
       exit 1
