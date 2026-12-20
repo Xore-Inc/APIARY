@@ -96,6 +96,12 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "C002",
     ): "sandbox sniffers watch the sandbox bridge, which lives in the host's network namespace",
     ("vps/docker-compose.yml", "zeek", "C002"): "the VPS sensor captures the public interface",
+    ("swarm/stacks/vps-capture/stack.yml", "zeek", "C002"): (
+        "the VPS sensor captures the public interface (#3595)"
+    ),
+    ("swarm/stacks/vps-capture/stack.yml", "huginn-sidecar", "C002"): (
+        "passive fingerprints of the public interface (#3595)"
+    ),
     ("vps/docker-compose.yml", "suricata", "C002"): "the VPS sensor captures the public interface",
     (
         "vps/docker-compose.yml",
