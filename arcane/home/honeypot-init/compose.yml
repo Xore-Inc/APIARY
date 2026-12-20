@@ -371,13 +371,26 @@ services:
 
         # again rather than wedge the deploy permanently.
 
+        # #4911: `init` deletes and recreates every Arkime index, so it runs
+        # only on positive proof of a fresh install: db.pl prints
+        # "DB Version: -1" only when ES answers 404 for its templates. Any
+        # other failure prints no version line and fails this attempt (the
+        # retry loop below), instead of wiping the DB.
+
         arkime_db_run() {
-          if /opt/arkime/db/db.pl "$$ARKIME__elasticsearch" info 2>/dev/null \
-               | grep 'DB Version' | grep -vq -- '-1'; then
-            echo RED | /opt/arkime/db/db.pl "$$ARKIME__elasticsearch" upgradenoprompt
-          else
-            echo INIT | /opt/arkime/db/db.pl "$$ARKIME__elasticsearch" init
-          fi
+          /opt/arkime/db/db.pl "$$ARKIME__elasticsearch" info 2>/dev/null \
+            | sed -n 's/^DB Version: *//p' | head -n1 > /tmp/arkime-db-version
+          arkime_db_version=
+          read -r arkime_db_version < /tmp/arkime-db-version || true
+          case "$$arkime_db_version" in
+            -1)
+              echo INIT | /opt/arkime/db/db.pl "$$ARKIME__elasticsearch" init ;;
+            [0-9]*)
+              echo RED | /opt/arkime/db/db.pl "$$ARKIME__elasticsearch" upgradenoprompt ;;
+            *)
+              echo "arkime-init: db.pl info gave no DB version -- not touching the DB"
+              return 1 ;;
+          esac
         }
 
         arkime_db_runs=0
