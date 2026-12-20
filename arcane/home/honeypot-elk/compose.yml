@@ -740,6 +740,35 @@ services:
     cap_add:
       - CHOWN
       - FOWNER
+
+  # Same sentinel as honeypot-init's (#4072): Arcane deploys with --wait, and a
+  # one-shot that exits 0 fails that wait unless something depends on it
+  # completing ("container hp-arkime-pcap-init exited (0)"). This idles once
+  # arkime-pcap-init has exited 0, so an Arcane up/redeploy ends green.
+  elk-init-complete:
+    <<: *runtime-defaults
+    image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    container_name: hp-elk-init-complete
+    restart: unless-stopped
+    depends_on:
+      arkime-pcap-init:
+        condition: service_completed_successfully
+    user: "65534:65534"
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    stop_grace_period: 5s
+    command:
+      - sh
+      - -c
+      - trap 'exit 0' TERM INT; while :; do sleep 86400 & wait $$!; done
+    deploy:
+      resources:
+        limits:
+          cpus: "0.05"
+          memory: 16M
+
   arkime-capture:
     <<: *runtime-defaults
     # #1497: was the floating v6-latest tag -- pinned per docs/CONTAINER-UPDATES.md's

@@ -72,7 +72,7 @@ scripts/deploy-profile-sizing.py
 
 | profile | stacks | declared cpus | declared memory |
 |---|---|---|---|
-| `full` | 27 | 128.1 | 77.5 GiB |
+| `full` | 27 | 128.2 | 77.6 GiB |
 | `minimal-web` | 8 | 87.4 | 59.3 GiB |
 | `ics-focused` | 8 | 79.9 | 54.5 GiB |
 
