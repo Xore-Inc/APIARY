@@ -19,9 +19,10 @@ With the implant gone from the Compose project, both of its services carry
 copies, and a plain `up` of `honeypot-cowrie` starts nothing, so a sync or
 redeploy can't start anything next to the stacks. That removes one reason for
 the old "never sync honeypot-cowrie through Arcane" workaround. The other
-reason, #3891, gets checked under #3587 phase F (#4838). Once both are
-cleared, the project is synced through Arcane like every other one, and the
-two copies are dropped from the compose file after the stacks are proven.
+reason, #3891, is fixed by Arcane v3.4's `redeployPolicy: never` (#4838): the
+`honeypot-cowrie` sync only writes files, and a deploy is a separate Arcane
+call. The project is synced through Arcane like every other one, and the two
+copies are dropped from the compose file after the stacks are proven.
 
 ## Cutover
 
@@ -29,7 +30,9 @@ two copies are dropped from the compose file after the stacks are proven.
    `/etc/apiary/homeserver-swarm-host-ports.txt` (install the list from `main`,
    backup first, `systemctl restart home-swarm-host-guard` under a rollback
    timer).
-2. The live `honeypot-cowrie/compose.yml` gets the merged diff (backup first).
+2. The `honeypot-cowrie` sync is set to `redeployPolicy: never`
+   (`PATCH /agents/0/gitops/syncs/{id}`), then synced from `main` through
+   Arcane: files only, the container ids before and after are identical.
 3. `docker stop hp-honeyfs-implant` on the homeserver (kept as the rollback).
 4. `ops/swarm/stackctl.py ensure honeyfs-implant` (creation deploys).
 5. Prove:
