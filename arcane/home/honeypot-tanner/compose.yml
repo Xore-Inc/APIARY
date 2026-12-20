@@ -16,6 +16,14 @@
 # trust boundary autoheal/services-adapter deliberately keep narrow.
 #
 # Deployed as /opt/stacks/honeypot-tanner.
+#
+# #4838 (#3587 phase F): tanner, tanner_api, tanner_web and tanner_phpox run
+# as the swarm stack `tanner` (swarm/stacks/tanner); their services below are
+# legacy rollback copies, not started by a plain `up`. tanner_docker is the
+# one service this project still runs: it is privileged, which a swarm service
+# can't express. It joins the stack's attachable overlay `tanner_sandbox` as
+# `tanner_docker`. The project is deployed only through Arcane: the sync is
+# files-only (redeployPolicy never, #3891), the deploy a separate Arcane call.
 
 name: honeypot-tanner
 
@@ -60,8 +68,13 @@ services:
     labels:
       - autoheal=true
     read_only: true
+    # tanner_local: the legacy Compose tanner reaches it there. sandbox: the
+    # `tanner` stack reaches it there (#4838); apiary-overlay-attach starts
+    # it if dockerd's own start fails before the swarm is up (#3837).
     networks:
-      - tanner_local
+      tanner_local: {}
+      sandbox:
+        aliases: [tanner_docker]
     deploy:
       resources:
         limits:
@@ -108,15 +121,16 @@ services:
   # #3596 (swarm phase 9 leg C): the cache is the swarm stack tanner-redis.
   # This relay answers as `tanner_redis` on tanner_local (the host in
   # tanner/tanner/config.yaml) and forwards over that stack's overlay, so no
-  # tanner service joins it (#3837). apiary-overlay-attach starts the relay
-  # after a dockerd restart (ops/swarm/hosts/homeserver-overlay-attach.txt).
-  # The stack uses endpoint_mode dnsrr; socat resolves the name per
-  # connection. Deploy with `docker compose up -d --no-deps
-  # tanner_redis_relay`, never an Arcane sync of this project (#3878).
+  # tanner service joins it (#3837). The stack uses endpoint_mode dnsrr;
+  # socat resolves the name per connection.
+  # #4838: LEGACY, the rollback for the legacy tanner services below. The
+  # `tanner` stack joins tanner-redis_store itself, where the store answers
+  # as `tanner_redis`.
   tanner_redis_relay:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: hp-tanner-redis-relay
+    profiles: ['legacy']
     restart: unless-stopped
     command: ['TCP4-LISTEN:6379,fork,reuseaddr', 'TCP4:tanner-redis_redis:6379,connect-timeout=5']
     cap_drop:
@@ -147,6 +161,8 @@ services:
     <<: *runtime-defaults
     build: ./tanner/phpox
     container_name: hp-tanner-phpox
+    # #4838: LEGACY, the rollback for the `tanner` stack's tanner_phpox (swarm/stacks/tanner).
+    profiles: ['legacy']
     # Measured against the live baseline (2026-07-31): this service binds only
     # unprivileged ports and needs no capability at all, so nothing is added
     # back. Verified by recreating it and comparing its listening port against
@@ -188,6 +204,8 @@ services:
     <<: *runtime-defaults
     build: ./tanner/tanner
     container_name: hp-tanner-api
+    # #4838: LEGACY, the rollback for the `tanner` stack's tanner_api (swarm/stacks/tanner).
+    profiles: ['legacy']
     # Measured against the live baseline (2026-07-31): this service binds only
     # unprivileged ports and needs no capability at all, so nothing is added
     # back. Verified by recreating it and comparing its listening port against
@@ -221,6 +239,8 @@ services:
     <<: *runtime-defaults
     build: ./tanner/tanner
     container_name: hp-tanner-web
+    # #4838: LEGACY, the rollback for the `tanner` stack's tanner_web (swarm/stacks/tanner).
+    profiles: ['legacy']
     # Measured against the live baseline (2026-07-31): this service binds only
     # unprivileged ports and needs no capability at all, so nothing is added
     # back. Verified by recreating it and comparing its listening port against
@@ -256,6 +276,8 @@ services:
     <<: *runtime-defaults
     build: ./tanner/tanner
     container_name: hp-tanner
+    # #4838: LEGACY, the rollback for the `tanner` stack's tanner (swarm/stacks/tanner).
+    profiles: ['legacy']
     # Measured against the live baseline (2026-07-31): this service binds only
     # unprivileged ports and needs no capability at all, so nothing is added
     # back. Verified by recreating it and comparing its listening port against
@@ -363,6 +385,12 @@ networks:
   # Only tanner_redis_relay joins it.
   redis_store:
     name: tanner-redis_store
+    external: true
+  # #4838: the `tanner` stack's attachable internal overlay (10.200.47.0/24).
+  # Only tanner_docker joins it from Compose. Exists once
+  # `ops/swarm/stackctl.py ensure tanner` has run.
+  sandbox:
+    name: tanner_sandbox
     external: true
 
 volumes:
