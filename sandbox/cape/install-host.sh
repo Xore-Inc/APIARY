@@ -24,7 +24,7 @@
 #                   (docs/sandbox/cape/golden-image-rebuild.md).
 #
 # Pins (bump deliberately):
-#   CAPE_COMMIT  CAPEv2 commit (upstream master, 2026-11-28)
+#   CAPE_COMMIT  CAPEv2 commit (upstream master, 2026-12-18)
 #   UV_VERSION   uv release; CAPEv2 >= 2026-10 needs Python 3.14, which EL10
 #                does not ship, so uv installs a managed CPython 3.14
 
@@ -35,7 +35,7 @@ set -euo pipefail
 }
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 sandbox_dir=$(cd -- "$script_dir/.." && pwd)
-CAPE_COMMIT=${CAPE_COMMIT:-76ea2a63cf5a828a51d28d9f1dfbe136d7281734}
+CAPE_COMMIT=${CAPE_COMMIT:-358794afa1c664152fb6ad56650b364f584d3134}
 UV_VERSION=${UV_VERSION:-0.13.10}
 cape_root=/opt/CAPEv2
 uv_python=/usr/local/share/uv/python

@@ -1,4 +1,4 @@
-# CAPEv2's systemd/cape.service (uv era, upstream 76ea2a63), with two
+# CAPEv2's systemd/cape.service (uv era, upstream 358794af), with two
 # additions for this host (#4049):
 #   * Requires= and After= the detonation-bridge isolation unit, so the
 #     scheduler never starts without the virbr-cape host table loaded. The
