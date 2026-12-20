@@ -244,10 +244,11 @@ services:
         read_only: true
     networks:
       canary:
-        # A dotted name: the frontend's webhook_url validation (Pydantic
-        # HttpUrl) refuses a bare service name. Every existing token's
-        # webhook points here.
-        aliases: [canarytokens-adapter.internal]
+        # Both webhook names tokens carry: the backend mints with
+        # CANARYTOKENS_ADAPTER_WEBHOOK_URL (http://canarytokens-adapter:8090/),
+        # older tokens and the http-router use the dotted
+        # canarytokens-adapter.internal.
+        aliases: [canarytokens-adapter, canarytokens-adapter.internal]
     read_only: true
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]

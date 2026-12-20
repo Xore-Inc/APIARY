@@ -197,6 +197,9 @@ class CanarytokensRedisTest(StoreStackMixin, RelayMixin, unittest.TestCase):
         self.assertNotIn("redis_store", stack["services"]["adapter"]["networks"])
         env = stack["services"]["http-router"]["environment"]
         self.assertEqual(env["REDIS_ADDR"], "canarytokens-redis_redis:6379")
+        # Every webhook name an issued token can carry must resolve.
+        aliases = stack["services"]["adapter"]["networks"]["canary"]["aliases"]
+        self.assertEqual(set(aliases), {"canarytokens-adapter", "canarytokens-adapter.internal"})
 
 
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
