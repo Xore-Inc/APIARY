@@ -19,7 +19,7 @@
 # 9201 -> container 9200, exactly as under Compose.
 services:
   elasticpot:
-    image: ghcr.io/xore-inc/honeypot-elasticpot@sha256:0009bea1ae383ef874661da2a5f1e7d93c2aa202ffabae38a86c30194c6f34e8
+    image: ghcr.io/xore-inc/honeypot-elasticpot@sha256:fe378abe1c0c4f949118211852b16f6705d50978beff8b175aaa577df6910d8d
     ports:
       - target: 9200
         published: 9201
