@@ -595,7 +595,7 @@ services:
   # up either way, it just polls BLACKHOLE_LIST on a timer (blackhole.go).
   # See portbridge-blackhole-refresh.sh for the full reasoning.
   portbridge-blackhole-refresh:
-    image: ghcr.io/xore-inc/base-curl:8.23.0@sha256:63470d4c69a7d2a6b16afeedf61d1b6e5a829b859003b11959e0de5731cc9bda
+    image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
     container_name: hp-portbridge-blackhole-refresh
     restart: unless-stopped
     user: root
@@ -955,7 +955,7 @@ services:
   # mounted yaml is ignored entirely and pcap-log never activates.
   # =====================================================================
   suricata-update:
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:562f3ed537b84603820575b19d069c31a0f1496c586e5ad22fa10ebcfba37d05
+    image: jasonish/suricata:8.0.9@sha256:95cdabc09d8b52c0c783e421793e9434568b7bafba3b8cf9e192e00593f39cdf
     container_name: hp-suricata-update
     restart: "no"
     network_mode: host
@@ -983,7 +983,7 @@ services:
           --no-reload
 
   suricata:
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:562f3ed537b84603820575b19d069c31a0f1496c586e5ad22fa10ebcfba37d05
+    image: jasonish/suricata:8.0.9@sha256:95cdabc09d8b52c0c783e421793e9434568b7bafba3b8cf9e192e00593f39cdf
     container_name: hp-suricata
     restart: unless-stopped
     network_mode: host
@@ -1041,7 +1041,7 @@ services:
   # cold-start guarantee -- it only keeps an already-running Suricata's
   # rules current. See suricata-rules-refresh.sh for the reload mechanism.
   suricata-rules-refresh:
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:562f3ed537b84603820575b19d069c31a0f1496c586e5ad22fa10ebcfba37d05
+    image: jasonish/suricata:8.0.9@sha256:95cdabc09d8b52c0c783e421793e9434568b7bafba3b8cf9e192e00593f39cdf
     container_name: hp-suricata-rules-refresh
     restart: unless-stopped
     network_mode: host

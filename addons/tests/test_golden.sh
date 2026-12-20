@@ -48,7 +48,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-ES_IMAGE="docker.elastic.co/elasticsearch/elasticsearch:9.5.7@sha256:8aa3b18f6a26880f4c2fa1ffb37a48213e201b0b6a1a47412c66b1f5d533de91"
+ES_IMAGE="docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17"
 # The stack runs the derived base image (#3923, base-images/filebeat-*) or, before
 # that, the upstream one; either is the same Filebeat.
 FB_IMAGE="$(grep -oE '(ghcr\.io/xore-inc/base-filebeat|docker\.elastic\.co/beats/filebeat):[^ "]*' \

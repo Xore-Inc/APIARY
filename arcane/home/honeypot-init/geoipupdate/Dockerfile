@@ -18,7 +18,7 @@ RUN go install -ldflags "-s -w" "github.com/maxmind/geoipupdate/v8/cmd/geoipupda
     && cp "$src/docker/entry.sh" "$src/docker/healthcheck.sh" /out/ \
     && chmod 0755 /out/entry.sh /out/healthcheck.sh
 
-FROM ghcr.io/xore-inc/base-alpine:3.24@sha256:3f829d39fe4f1ea58ea5d2936dcbaaad738862229b8ba7608e30920c4e0fad6c
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk --no-cache add jq
 COPY --from=build /out/geoipupdate /usr/bin/geoipupdate
 COPY --from=build /out/entry.sh /usr/bin/entry.sh

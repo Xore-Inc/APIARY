@@ -208,7 +208,7 @@ services:
 
   elasticsearch-setup:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-elasticsearch:9.5.7@sha256:a6fc2149c6f86d669eceef7ba0ed32b09ec3107a3ce7bfc3aae353068e43c189
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
     container_name: hp-elasticsearch-setup
     restart: no
     entrypoint:
@@ -274,7 +274,7 @@ services:
 
   honeypot-kibana-setup:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-curl:8.23.0@sha256:63470d4c69a7d2a6b16afeedf61d1b6e5a829b859003b11959e0de5731cc9bda
+    image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
     container_name: hp-honeypot-kibana-setup
     restart: no
     entrypoint: ["sh", "/usr/local/bin/honeypot-kibana-setup.sh"]
@@ -307,7 +307,7 @@ services:
 
   arkime-init:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:95ba5d5b958884fad72d261ca704f08e062fc248424051ba6532a9994d10f88f
+    image: ghcr.io/arkime/arkime/arkime:v6.9.3@sha256:bb3b51700c62c372e1b59e849be3f2a8e9dd3fc7a0943aee29d1724a64590b3e
     container_name: hp-arkime-init
     restart: no
     command:
@@ -671,7 +671,7 @@ services:
   # refresh to take effect (#1659; previously geoip.go's
   # threatIntelReloadLoop, retired with the Go dashboard).
   threat-cidrs-refresh:
-    image: ghcr.io/xore-inc/base-alpine:3.24@sha256:3f829d39fe4f1ea58ea5d2936dcbaaad738862229b8ba7608e30920c4e0fad6c
+    image: alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
     container_name: hp-threat-cidrs-refresh
     profiles: [threat-intel]
     restart: unless-stopped

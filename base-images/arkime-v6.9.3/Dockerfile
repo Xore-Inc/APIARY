@@ -1,4 +1,4 @@
-# Derived base image (#3923): ghcr.io/xore-inc/base-arkime:v6.9.2.
+# Derived base image (#3923): ghcr.io/xore-inc/base-arkime:v6.9.3.
 # Same image as the upstream ref below, with every package fix its
 # distribution already ships applied at build time. base-images.yml rebuilds
 # it on a schedule, scans it and opens the re-pin PR. See docs/CI-CD.md, "Derived base images".
@@ -11,13 +11,13 @@
 #   from the same module line (v7, what upstream ships) with the current Go.
 # - the bundled npm carries tar 7 (22 findings, fix is tar 8, which npm does not
 #   accept) and nothing at runtime uses npm: it is used once here, then removed.
-# - arkime's node_modules pin vulnerable cross-spawn, net-snmp, thrift,
+# - arkime's node_modules pin vulnerable cross-spawn (v6.9.3 ships 7.1.2, kept), net-snmp, thrift,
 #   basic-ftp, ws and vite. Updated in place (no package.json change, no
 #   install scripts), then the loaders arkime needs are required once as a
 #   build-time smoke test. get-uri's private basic-ftp 5 copy is removed so it
 #   resolves the top-level 6.2.1 (ftp:// fetches only). node-gyp and its tar (build tool of re2, whose binary is
 #   already built) are removed with npm.
-FROM ghcr.io/arkime/arkime/arkime:v6.9.2@sha256:8994622b07ba70db426f5405bede0614a54f339117b745e2cd56ac5eeac21b75 AS upstream
+FROM ghcr.io/arkime/arkime/arkime:v6.9.3@sha256:bb3b51700c62c372e1b59e849be3f2a8e9dd3fc7a0943aee29d1724a64590b3e AS upstream
 
 FROM ghcr.io/xore-inc/base-golang:1.27-trixie@sha256:b39d86163150719970886801de13655eb91c37706ae417f7c9b84e49c9ef1792 AS geoipupdate
 ARG GEOIPUPDATE_VERSION=v7.1.1
@@ -39,7 +39,7 @@ RUN set -eux; \
     cd /opt/arkime; \
     npm update --no-save --ignore-scripts --omit=dev --no-audit --no-fund brace-expansion picomatch basic-ftp; \
     npm install --no-save --ignore-scripts --omit=dev --no-audit --no-fund \
-        cross-spawn@7.1.1 net-snmp@3.29.3 thrift@0.25.0 basic-ftp@6.2.1 ws@5.2.8 vite@8; \
+        cross-spawn@7.1.2 net-snmp@3.29.3 thrift@0.25.0 basic-ftp@6.2.1 ws@5.2.8 vite@8; \
     node -e 'for (const m of ["cross-spawn","net-snmp","thrift","basic-ftp","ws","vite","better-sqlite3","re2","express","@elastic/elasticsearch"]) require.resolve(m, {paths: ["/opt/arkime"]}); require("/opt/arkime/node_modules/re2"); require("/opt/arkime/node_modules/better-sqlite3")'; \
     rm -rf /opt/arkime/node_modules/get-uri/node_modules/basic-ftp \
         /opt/arkime/node_modules/node-gyp /opt/arkime/node_modules/tar \

@@ -5,14 +5,14 @@
 # ref of `upstream` (any digest) and of the derived image to the new digest.
 # See docs/CI-CD.md ("Derived base images").
 images:
-  - dir: alpine-3.24
+  - dir: alpine-3.25
     name: alpine
-    tag: "3.24"
-    upstream: alpine:3.24
-  - dir: curl-8.23.0
+    tag: "3.25"
+    upstream: alpine:3.25
+  - dir: curl-8.24.0
     name: curl
-    tag: "8.23.0"
-    upstream: curlimages/curl:8.23.0
+    tag: "8.24.0"
+    upstream: curlimages/curl:8.24.0
   - dir: debian-trixie-slim
     name: debian
     tag: "trixie-slim"
@@ -21,10 +21,6 @@ images:
     name: docker-socket-proxy
     tag: "3.4"
     upstream: tecnativa/docker-socket-proxy:3.4
-  - dir: docker-socket-proxy-v0.5.0
-    name: docker-socket-proxy
-    tag: "v0.5.0"
-    upstream: tecnativa/docker-socket-proxy:v0.5.0
   - dir: evebox-0.32.0
     name: evebox
     tag: "0.32.0"
@@ -45,10 +41,10 @@ images:
     name: postgres
     tag: "18.7-bookworm"
     upstream: postgres:18.7-bookworm
-  - dir: redis-8.12.0-alpine3.23
+  - dir: redis-8.12.2-alpine3.23
     name: redis
-    tag: "8.12.0-alpine3.23"
-    upstream: redis:8.12.0-alpine3.23
+    tag: "8.12.2-alpine3.23"
+    upstream: redis:8.12.2-alpine3.23
   - dir: rust-1-slim-trixie
     name: rust
     tag: "1-slim-trixie"
@@ -57,10 +53,10 @@ images:
     name: rust
     tag: "1-trixie"
     upstream: rust:1-trixie
-  - dir: suricata-8.0.8
+  - dir: suricata-8.0.9
     name: suricata
-    tag: "8.0.8"
-    upstream: jasonish/suricata:8.0.8
+    tag: "8.0.9"
+    upstream: jasonish/suricata:8.0.9
   - dir: alpine-edge
     name: alpine
     tag: "edge"
@@ -69,10 +65,10 @@ images:
     name: zeek
     tag: "9.0.2"
     upstream: zeek/zeek:9.0.2
-  - dir: arkime-v6.9.2
+  - dir: arkime-v6.9.3
     name: arkime
-    tag: "v6.9.2"
-    upstream: ghcr.io/arkime/arkime/arkime:v6.9.2
+    tag: "v6.9.3"
+    upstream: ghcr.io/arkime/arkime/arkime:v6.9.3
   - dir: dionaea-0.11.0
     name: dionaea
     tag: "0.11.0"
@@ -113,10 +109,10 @@ images:
     name: dotnet-aspnet
     tag: "10.0.16-azurelinux3.0"
     upstream: mcr.microsoft.com/dotnet/aspnet:10.0.16-azurelinux3.0
-  - dir: mongo-7.0
+  - dir: mongo-9.0
     name: mongo
-    tag: "7.0"
-    upstream: mongo:7.0
+    tag: "9.0"
+    upstream: mongo:9.0
   - dir: ollama-0.40.24
     name: ollama
     tag: "0.40.24"
@@ -129,18 +125,18 @@ images:
     name: cuda
     tag: "13.5.1-devel-ubuntu24.04"
     upstream: nvidia/cuda:13.5.1-devel-ubuntu24.04
-  - dir: elasticsearch-9.5.7
+  - dir: elasticsearch-9.6.0
     name: elasticsearch
-    tag: "9.5.7"
-    upstream: docker.elastic.co/elasticsearch/elasticsearch:9.5.7
-  - dir: kibana-9.5.7
+    tag: "9.6.0"
+    upstream: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+  - dir: kibana-9.6.0
     name: kibana
-    tag: "9.5.7"
-    upstream: docker.elastic.co/kibana/kibana:9.5.7
-  - dir: filebeat-9.5.7
+    tag: "9.6.0"
+    upstream: docker.elastic.co/kibana/kibana:9.6.0
+  - dir: filebeat-9.6.0
     name: filebeat
-    tag: "9.5.7"
-    upstream: docker.elastic.co/beats/filebeat:9.5.7
+    tag: "9.6.0"
+    upstream: docker.elastic.co/beats/filebeat:9.6.0
   - dir: node-26
     name: node
     tag: "26"

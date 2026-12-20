@@ -1,5 +1,5 @@
 # Elasticsearch client, 9.5.1 (B5b, #3941): the newest stable 9.x, matching the
-# deployed server (ES 9.5.7, digest-pinned in arcane/home/honeypot-init and
+# deployed server (ES 9.6.0, digest-pinned in arcane/home/honeypot-init and
 # honeypot-elk compose). The ES-client components move together in one wave:
 # a 9.x client against an 8.x server is unsupported. Dependabot ignores majors
 # of this package for this directory (.github/dependabot.yml); 9.x minors and

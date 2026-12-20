@@ -50,4 +50,4 @@ def test_every_elasticsearch_pin_in_the_repo_agrees():
     assert len(files) >= 8, f"expected every ES pin to be seen, got {sorted(files)}"
     assert len({ref for _, _, ref in pins}) == 1, "elasticsearch upstream pins disagree"
     assert len({ref for _, _, ref in derived}) == 1, "elasticsearch derived pins disagree"
-    assert {v for _, v, _ in pins + derived} == {"9.5.7"}
+    assert {v for _, v, _ in pins + derived} == {"9.6.0"}

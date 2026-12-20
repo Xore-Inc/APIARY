@@ -1,6 +1,6 @@
-# Derived base image (#3923): ghcr.io/xore-inc/base-mongo:7.0.
+# Derived base image (#3923): ghcr.io/xore-inc/base-mongo:9.0.
 # The upstream image below with the Ubuntu fixes applied at build time, plus the
-# three parts upstream ships that a package upgrade does not touch:
+# four parts upstream ships that a package upgrade does not touch:
 # - gosu is built with Go 1.24.6: rebuilt from source with the current Go
 #   (base-golang), same version and `go install` path as the upstream Dockerfile.
 # - /js-yaml.js and /opt/js-yaml (js-yaml 3.13.1, used by docker-entrypoint.sh
@@ -11,9 +11,12 @@
 #   packages stay) (mongodump, mongorestore, ... : Go binaries
 #   with old x/net and compress). Nothing in this repository runs them (CAPE only
 #   needs mongod and the mongosh health check), so the package is removed.
-# mongod, mongosh and the entrypoint are unchanged. Review trigger: a mongo 7.0
+# - /usr/bin/pebble, which the Ubuntu 26.04 base ships (a Go binary no package owns,
+#   built with an old Go; the gate flags its stdlib). Nothing in a mongo image
+#   starts it, so it is removed, as in the dotnet resolute definitions.
+# mongod, mongosh and the entrypoint are unchanged. Review trigger: a mongo 9.0
 # release that ships these parts fixed. See docs/CI-CD.md, "Derived base images".
-FROM mongo:7.0@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208 AS upstream
+FROM mongo:9.0@sha256:798193aa1672bb8afd04afd2d1cca5db88e9f2f4a269215e984fbb9ecebcdee5 AS upstream
 
 FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:70318abd95aac5fd9f24cc7dd7a7c72b400cdada7b8c750cd3088be61d285707 AS tools
 ARG GOSU_VERSION=1.20
@@ -34,7 +37,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
     && dpkg --purge mongodb-org mongodb-org-tools mongodb-database-tools \
-    && rm -rf /var/lib/apt/lists/* /opt/js-yaml
+    && rm -rf /var/lib/apt/lists/* /opt/js-yaml /usr/bin/pebble /var/lib/pebble
 COPY --from=tools /go/bin/gosu /usr/local/bin/gosu
 COPY --from=tools /out/opt/js-yaml /opt/js-yaml
 RUN test -s /js-yaml.js \

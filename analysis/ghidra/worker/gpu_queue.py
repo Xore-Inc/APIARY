@@ -161,7 +161,7 @@ def _raw_request(es_host: str, method: str, path: str, data: bytes | None) -> tu
         cmd += ["-v", f"{ca}:/run/apiary-es-ca.crt:ro"]
         tail += ["--cacert", "/run/apiary-es-ca.crt"]
     cmd += [
-        "ghcr.io/xore-inc/base-curl:8.23.0@sha256:63470d4c69a7d2a6b16afeedf61d1b6e5a829b859003b11959e0de5731cc9bda",
+        "curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c",
         "-s",
     ] + tail
     if method == "HEAD":
