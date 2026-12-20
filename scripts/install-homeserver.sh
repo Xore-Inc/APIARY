@@ -1816,14 +1816,14 @@ step_geoip_reload_elasticsearch() {
 }
 
 step_start_init() {
-  # #4806 (#3587 phase D step 3): with the init stack, its jobs and the two
-  # updaters are swarm services and every Compose service here is the legacy
-  # rollback, so Compose starts nothing (an explicitly named service would run
-  # even behind the profile and duplicate the stack's). Without the stack (a
-  # fresh install), the legacy services come up as before.
+  # The bootstrap one-shots and the init-complete sentinel are this Compose
+  # project's default services and always run here: swarm jobs re-run forever
+  # on this cluster (#4910). The two updaters run in the init stack (#4806);
+  # their Compose copies are the legacy rollback and start only when the stack
+  # is absent (a fresh install). Naming a profiled service starts it.
+  local init_stack=0
   if docker service inspect init_threat-cidrs-refresh >/dev/null 2>&1; then
-    echo "honeypot-init: the init stack runs the bootstrap jobs and updaters (#4806); Compose stays down."
-    return 0
+    init_stack=1
   fi
   # #1255's investigation: honeypot-init.env.example already carries
   # MAXMIND_ACCOUNT_ID/MAXMIND_LICENSE_KEY placeholders (optional, empty by
@@ -1845,20 +1845,23 @@ step_start_init() {
   # to classify against.
   local -a services=()
   mapfile -t services < <(cd /var/dockge/stacks/honeypot-init &&
-    docker compose -f compose.yml --profile legacy config --services)
-  if [[ -f "$init_env" ]] &&
+    docker compose -f compose.yml config --services)
+  if ((init_stack)); then
+    echo "honeypot-init: the init stack runs geoipupdate and threat-cidrs-refresh (#4806)."
+  elif [[ -f "$init_env" ]] &&
     grep -qE '^MAXMIND_ACCOUNT_ID=.+' "$init_env" &&
     grep -qE '^MAXMIND_LICENSE_KEY=.+' "$init_env"; then
+    services+=(threat-cidrs-refresh geoipupdate)
     echo "honeypot-init: MAXMIND_ACCOUNT_ID/LICENSE_KEY are set — starting geoipupdate."
   else
-    mapfile -t services < <(printf '%s\n' "${services[@]}" | grep -vx geoipupdate)
+    services+=(threat-cidrs-refresh)
     echo "honeypot-init: MAXMIND_ACCOUNT_ID/MAXMIND_LICENSE_KEY not set in $init_env —"
     echo "  skipping GeoIP database provisioning. The attack-origin map and every"
     echo "  GeoIP-derived field will stay empty until you fill those in (a free"
     echo "  MaxMind account + license key, see docs/GEOIP-THREAT-INTEL.md)"
     echo "  and re-run: cd /var/dockge/stacks/honeypot-init && docker compose -f compose.yml --profile legacy up -d geoipupdate"
   fi
-  if ! (cd /var/dockge/stacks/honeypot-init && with_retry 3 15 docker compose -f compose.yml --profile legacy up -d "${services[@]}"); then
+  if ! (cd /var/dockge/stacks/honeypot-init && with_retry 3 15 docker compose -f compose.yml up -d "${services[@]}"); then
     echo "honeypot-init: docker compose up -d failed" >&2
     return 1
   fi
