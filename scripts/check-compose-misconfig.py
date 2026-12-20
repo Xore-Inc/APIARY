@@ -11,7 +11,7 @@ over this repository reports Dockerfile findings only. This script is the compos
 
 Rules (per service):
   C001 privileged: true
-  C002 network_mode: host
+  C002 network_mode: host, or (a swarm stack) a network whose name is `host`
   C003 pid / ipc / userns_mode / uts: host
   C004 a bind mount of a host path that hands over the host: `/`, the Docker socket,
        /etc, /root, /proc, /sys, /dev, /boot, /var/lib/docker, /var/run
@@ -75,6 +75,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "zeek-proxy",
         "C002",
     ): "Zeek sniffs the host's capture interface",
+    (
+        "swarm/stacks/elk/stack.yml",
+        "zeek-proxy",
+        "C002",
+    ): "the same Zeek as a stack (#4806): sniffs the host's capture interface",
     (
         "docker-compose.sandbox.yml",
         "zeek",
@@ -258,12 +263,31 @@ def _volume_source(volume) -> str | None:
     return source if text.count(":") >= 1 and source.startswith("/") else None
 
 
-def service_findings(svc: dict) -> list[tuple[str, str]]:
+def _host_network_keys(networks) -> set[str]:
+    """Top-level network keys that are the host network (`name: host`).
+
+    A swarm stack has no network_mode; it joins the host network as an
+    external network named `host` (#4806).
+    """
+    if not isinstance(networks, dict):
+        return set()
+    return {
+        str(key)
+        for key, net in networks.items()
+        if str((net or {}).get("name", "") if isinstance(net, dict) else "").lower() == "host"
+    }
+
+
+def service_findings(svc: dict, host_networks: set[str] | None = None) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     if svc.get("privileged") in (True, "true", "True"):
         found.append(("C001", "privileged: true"))
     if str(svc.get("network_mode", "")).lower() == "host":
         found.append(("C002", "network_mode: host"))
+    joined = svc.get("networks")
+    joined = list(joined) if isinstance(joined, (dict, list)) else []
+    if host_networks and any(str(n) in host_networks for n in joined):
+        found.append(("C002", "joins the host network (a network named `host`)"))
     for key in ("pid", "ipc", "userns_mode", "uts"):
         if str(svc.get(key, "")).lower() == "host":
             found.append(("C003", f"{key}: host"))
@@ -305,10 +329,11 @@ def scan() -> list[tuple[str, str, str, str]]:
         services = (doc or {}).get("services") if isinstance(doc, dict) else None
         if not isinstance(services, dict):
             continue
+        host_networks = _host_network_keys(doc.get("networks"))
         for name, svc in services.items():
             if not isinstance(svc, dict):
                 continue
-            for rule, detail in service_findings(svc):
+            for rule, detail in service_findings(svc, host_networks):
                 findings.append((rel, str(name), rule, detail))
     return findings
 

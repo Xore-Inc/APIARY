@@ -144,6 +144,10 @@ class ElasticsearchStackTest(unittest.TestCase):
         stack_branch = body[start : body.index("    return\n", start)]
         self.assertIn("--wait --no-recreate elasticsearch-shim", stack_branch)
         self.assertNotIn("--no-recreate elasticsearch\n", stack_branch)
+        # #4806: without the elk stack, its legacy services start next to the
+        # ES stack, never the legacy ES itself, not even as a dependency.
+        self.assertIn("grep -vx -e elasticsearch -e kibana -e filebeat-relay", stack_branch)
+        self.assertIn("--profile legacy up -d --no-deps", stack_branch)
 
 
 if __name__ == "__main__":

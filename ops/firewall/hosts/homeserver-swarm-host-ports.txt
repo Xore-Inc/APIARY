@@ -99,3 +99,7 @@ udp 1069
 tcp 19426
 tcp 19427
 udp 19354
+# #4806 (#3587 phase D step 4): evebox and arkime-viewer (swarm/stacks/elk), reached
+# by the VPS edge-evebox and edge-arkime stacks over the hub
+tcp 19636
+tcp 19080
