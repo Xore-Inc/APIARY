@@ -29,6 +29,7 @@ COPIES = {
     "honeypot-web.rules": ROOT / "vps/suricata/rules/honeypot-web.rules",
     "suricata-rules-refresh.sh": ROOT / "vps/suricata-rules-refresh.sh",
     "suricata-log-maintenance.sh": ROOT / "vps/suricata-log-maintenance.sh",
+    "suricata-runtime-conf.sh": ROOT / "vps/suricata-runtime-conf.sh",
 }
 
 
@@ -63,13 +64,39 @@ class VpsSuricataStackTest(unittest.TestCase):
         for arg in cs["command"]:
             if arg.startswith("app-layer."):
                 self.assertIn(f"--set {arg}", line)
-        self.assertIn("--set threshold-file=/etc/suricata-conf/threshold.config", line)
-        self.assertIn("-c /etc/suricata-conf/suricata.yaml", line)
+        self.assertIn(
+            "suricata-runtime-conf.sh /etc/suricata-conf/suricata.yaml"
+            " /etc/suricata/suricata-runtime.yaml",
+            line,
+        )
+        self.assertIn("/etc/suricata-conf/threshold.config /docker-entrypoint.sh", line)
+        self.assertIn("-c /etc/suricata/suricata-runtime.yaml", line)
         self.assertIn("-i eth0", line)
         self.assertEqual(
             s["deploy"]["resources"]["limits"]["memory"],
             cs["deploy"]["resources"]["limits"]["memory"],
         )
+
+    def test_home_net_is_never_a_command_line_override(self) -> None:
+        """#4921: a live reload drops `--set`, so the address groups and the
+        threshold file must live in the rendered `-c` file of both engines."""
+        stack_line = SS["suricata"]["command"][0]
+        compose_args = COMPOSE["suricata"]["command"]
+        for text in (stack_line, " ".join(compose_args)):
+            self.assertNotIn("vars.address-groups", text)
+            self.assertNotIn("threshold-file=", text)
+        self.assertEqual(
+            COMPOSE["suricata"]["entrypoint"],
+            ["/bin/sh", "/usr/local/bin/suricata-runtime-conf.sh"],
+        )
+        self.assertEqual(compose_args[1], "/etc/suricata/suricata-runtime.yaml")
+        self.assertEqual(compose_args[5:8], ["/docker-entrypoint.sh", "-c", compose_args[1]])
+        self.assertIn(
+            "./suricata-runtime-conf.sh:/usr/local/bin/suricata-runtime-conf.sh:ro",
+            COMPOSE["suricata"]["volumes"],
+        )
+        mounts = {c["source"]: c["target"] for c in SS["suricata"]["configs"]}
+        self.assertEqual(mounts["runtime_conf_script"], "/usr/local/bin/suricata-runtime-conf.sh")
 
     def test_pinned_to_the_edge_node_on_the_host_network(self) -> None:
         self.assertEqual(STACK["networks"]["hostnet"], {"external": True, "name": "host"})
@@ -95,6 +122,77 @@ class VpsSuricataStackTest(unittest.TestCase):
             STACK["volumes"]["rules"], {"external": True, "name": "vps_suricata-rules"}
         )
         self.assertIn(sock, SS["suricata"]["healthcheck"]["test"])
+
+
+class RuntimeConfTest(unittest.TestCase):
+    """vps/suricata-runtime-conf.sh renders the values into the yaml (#4921)."""
+
+    def render(self, *values: str, src: Path | None = None, cmd: tuple[str, ...] = ()):
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "runtime.yaml"
+            proc = subprocess.run(
+                [
+                    "sh",
+                    str(ROOT / "vps/suricata-runtime-conf.sh"),
+                    str(src or ROOT / "vps/suricata/suricata.yaml"),
+                    str(dst),
+                    *values,
+                    *cmd,
+                ],
+                capture_output=True,
+                text=True,
+            )
+            text = dst.read_text() if dst.exists() else None
+            leftovers = [p.name for p in Path(tmp).iterdir() if p != dst]
+            return proc, text, leftovers
+
+    def test_renders_address_groups_and_threshold_file(self) -> None:
+        proc, text, _ = self.render(
+            "203.0.113.7/32", "!203.0.113.7/32", "/etc/suricata-conf/threshold.config"
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        conf = yaml.safe_load(text)
+        groups = conf["vars"]["address-groups"]
+        self.assertEqual(groups["HOME_NET"], "203.0.113.7/32")
+        self.assertEqual(groups["EXTERNAL_NET"], "!203.0.113.7/32")
+        self.assertEqual(groups["HTTP_SERVERS"], "$HOME_NET")
+        self.assertEqual(conf["threshold-file"], "/etc/suricata-conf/threshold.config")
+        source = yaml.safe_load((ROOT / "vps/suricata/suricata.yaml").read_text())
+        for key in ("af-packet", "outputs", "rule-files", "unix-command", "app-layer"):
+            self.assertEqual(conf[key], source[key], key)
+
+    def test_list_values_and_exec(self) -> None:
+        proc, text, _ = self.render(
+            "[203.0.113.7/32,10.8.0.0/24]",
+            "![203.0.113.7/32,10.8.0.0/24]",
+            "/t",
+            cmd=("echo", "engine-started"),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "engine-started")
+        groups = yaml.safe_load(text)["vars"]["address-groups"]
+        self.assertEqual(groups["HOME_NET"], "[203.0.113.7/32,10.8.0.0/24]")
+
+    def test_refuses_unsafe_or_empty_values(self) -> None:
+        for bad in ("", 'a"b', "a|b", "a&b", "a\\nb"):
+            proc, text, leftovers = self.render(bad, "!x", "/t", cmd=("echo", "ran"))
+            self.assertNotEqual(proc.returncode, 0, bad)
+            self.assertNotIn("ran", proc.stdout)
+            self.assertIsNone(text)
+            self.assertEqual(leftovers, [])
+
+    def test_fails_when_the_layout_has_no_line_to_render(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "other.yaml"
+            src.write_text("vars:\n  address-groups:\n    HOME_NET: x\n")
+            proc, text, leftovers = self.render(
+                "203.0.113.7/32", "!x", "/t", src=src, cmd=("echo", "ran")
+            )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("ran", proc.stdout)
+        self.assertIn("no line to render", proc.stderr)
+        self.assertIsNone(text)
+        self.assertEqual(leftovers, [])
 
 
 FAKE_SURICATASC = """#!/bin/sh

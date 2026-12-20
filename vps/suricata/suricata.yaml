@@ -7,8 +7,11 @@
 #
 # IMPORTANT: HOME_NET must never be "any". Rules using !$HOME_NET with
 # HOME_NET=any produce a NIL address range and fail to parse at startup.
-# Set HOME_NET to the actual VPS public IP via SURICATA_HOME_NET in .env.
-# The --set override in docker-compose.yml injects it at runtime.
+# Set HOME_NET to the actual VPS public IP via SURICATA_HOME_NET in .env
+# (the stack: secret vps-suricata_home_net_vN). vps/suricata-runtime-conf.sh
+# writes it into a runtime copy of this file at start. Never pass it as
+# `--set`: a live rule reload re-reads this file without the command-line
+# overrides and falls back to the placeholder below (#4921).
 #
 # pcap subdir: Suricata will NOT create pcap/ automatically.
 # Run once on the host before starting the container:
@@ -24,7 +27,7 @@ host-mode: router
 
 vars:
   address-groups:
-    # Overridden at runtime by --set vars.address-groups.HOME_NET in compose.
+    # Replaced at start by vps/suricata-runtime-conf.sh (#4921, see the top).
     # Fallback value here must be a real CIDR, never "any".
     HOME_NET:        "[192.168.0.0/16]"
     EXTERNAL_NET:    "!$HOME_NET"
