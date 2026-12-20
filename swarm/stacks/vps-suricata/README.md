@@ -28,8 +28,13 @@ command line:
 ```bash
 # on the VPS
 sed -n 's/^SURICATA_HOME_NET=//p' /root/vps/.env | tr -d '\n' | docker secret create vps-suricata_home_net_v1 -
-sed -n 's/^SURICATA_EXTERNAL_NET=//p' /root/vps/.env | tr -d '\n' | docker secret create vps-suricata_external_net_v1 -
+# SURICATA_EXTERNAL_NET in that .env is `!$SURICATA_HOME_NET`, which Compose
+# interpolates; the secret holds the rendered value.
+printf '!%s' "$(sed -n 's/^SURICATA_HOME_NET=//p' /root/vps/.env)" | docker secret create vps-suricata_external_net_v1 -
 ```
+
+Compare both with the running Compose arguments
+(`docker inspect hp-suricata --format '{{json .Args}}'`) before the cutover.
 
 ## Cutover
 
