@@ -228,6 +228,14 @@ def network_subnets(doc: dict) -> tuple[dict[str, str], list[str]]:
     problems: list[str] = []
     for name, net in (doc.get("networks") or {}).items():
         net = net or {}
+        if net.get("external") and str(net.get("name", "")) == "none":
+            # #3595: `docker stack deploy` fails ("could not find the
+            # corresponding predefined swarm network: network none not found").
+            problems.append(
+                f"network {name}: swarm services cannot join the predefined `none` network; "
+                "use an `internal: true` overlay with a pinned subnet"
+            )
+            continue
         if net.get("external") or net.get("driver", "overlay") != "overlay":
             continue
         opts = net.get("driver_opts") or {}

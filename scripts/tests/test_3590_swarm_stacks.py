@@ -373,6 +373,13 @@ class LintTest(unittest.TestCase):
         )
         self.assertFlags(devices, "ignored by swarm")
 
+    def test_external_none_network_refused(self):
+        # #3595: swarm has no `none` network; the first vps-suricata deploy failed on it.
+        self.assertFlags(
+            good_stack(top="networks:\n  nonet: {external: true, name: none}\n"),
+            "predefined `none` network",
+        )
+
     def test_overlay_subnet_pinned_in_pool(self):
         # #3763: overlays pin a /24 inside 10.200.0.0/16.
         net = "networks:\n  n:\n    driver: overlay\n"
