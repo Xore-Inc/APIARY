@@ -347,7 +347,10 @@ def stack_configs(
 
 
 def config_list(api: Arcane) -> list[dict]:
-    return api.call("GET", "/agents/{env}/swarm/configs").get("data") or []
+    # Paged: the list answers 20 rows by default, so an unpaged call missed
+    # every config past the 20th and push_configs tried to create one that
+    # already existed (409 on vps-suricata_threshold_config_v1, #4921).
+    return api.paged("/agents/{env}/swarm/configs")
 
 
 def push_configs(
@@ -935,7 +938,8 @@ def cmd_prune(api: Arcane, args, runner: Callable = ssh_run) -> int:
 
 
 def list_swarm_entries(api: Arcane) -> list[dict]:
-    return api.call("GET", "/agents/{env}/swarm/secrets").get("data") or []
+    # Paged for the same reason as config_list.
+    return api.paged("/agents/{env}/swarm/secrets")
 
 
 def cmd_secret(api: Arcane, args, stdin=None) -> int:
