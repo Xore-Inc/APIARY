@@ -17,7 +17,8 @@ start hp-tanner sensor-snare_decoy
 # arcane/home/honeypot-tanner: the privileged nested daemon the tanner stack
 # reaches as `tanner_docker` (#4838)
 start hp-tanner-docker tanner_sandbox
-# arcane/home/honeypot-dionaea: the TFTP relay reaches sensor-dionaea (#3593)
+# arcane/home/honeypot-dionaea: rollback only since sensor-dionaea's tftp-relay
+# service (#3587); stopped, so it stays down unless dockerd itself was starting it
 start hp-tftp-relay sensor-dionaea_decoy
 # arcane/home/honeypot-galah: rollback only since sensor-galah (#3593); stopped,
 # so it stays down unless dockerd itself was starting it
