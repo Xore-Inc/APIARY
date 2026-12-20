@@ -6,7 +6,7 @@
 # so the tar copy never lands in an image that is scanned or shipped. Checked: node starts and
 # runs a script, and the canarytokens frontend builds with the stage-local npm.
 # See docs/CI-CD.md, "Derived base images".
-FROM node:26@sha256:649bf8f021a612ea9e7f65ca019962367d0da8a51eda87f42ea53ccd2f280a5f
+FROM node:26@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
     && rm -rf /var/lib/apt/lists/* /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \

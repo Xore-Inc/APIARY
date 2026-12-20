@@ -46,7 +46,7 @@ RUN go get golang.org/x/net@v0.65.0 golang.org/x/crypto@v0.61.0 golang.org/x/sys
 # compiling declared plugins in -- skipped here, plugins.yaml is empty.
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /beelzebub .
 
-FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+FROM ghcr.io/xore-inc/base-alpine:3.25@sha256:83acee8b1bd9a26708d36049f5e762f10b5a9b83dcd8292453dd30a5ca151e74
 RUN apk add --no-cache ca-certificates busybox-extras
 COPY --from=build /beelzebub /usr/local/bin/beelzebub
 COPY configurations /etc/beelzebub/configurations

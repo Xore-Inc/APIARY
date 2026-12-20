@@ -62,7 +62,7 @@ HERE = Path(__file__).resolve().parent
 # re-pinned by base-images.yml in every consumer, this one included).
 IMAGE = os.environ.get(
     "SANDBOX_IDS_IMAGE",
-    "jasonish/suricata:8.0.9@sha256:95cdabc09d8b52c0c783e421793e9434568b7bafba3b8cf9e192e00593f39cdf",
+    "ghcr.io/xore-inc/base-suricata:8.0.9@sha256:bace05214c642985ac645130840c0b010be45b17c83b344f06a94f257cc3fa72",
 )
 ENGINE_VERSION = (
     re.search(r":(\d+\.\d+\.\d+)@", IMAGE).group(1)

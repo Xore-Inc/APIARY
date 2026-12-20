@@ -45,7 +45,7 @@ x-runtime-defaults: &runtime-defaults
 services:
   elasticsearch:
     <<: *runtime-defaults
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
+    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:c0cab173f756cfbb131ac7bf9b75804e38bf4b092120403f0b3473346ced185a
     container_name: hp-elasticsearch
     # #3596 (swarm phase 9 leg D): Elasticsearch runs as
     # swarm/stacks/elasticsearch on the same volume. This container is the
@@ -213,7 +213,7 @@ services:
           memory: 128M
   kibana:
     <<: *runtime-defaults
-    image: docker.elastic.co/kibana/kibana:9.6.0@sha256:3f5058edf5156bd99aa0c0fb0dac50a662f46e87b56fbbc64a98aa4b21a1e3d4
+    image: ghcr.io/xore-inc/base-kibana:9.6.0@sha256:0f2aca632609447417085bac215a979834a563c63b300dd3858e1a6298a41e7b
     container_name: hp-kibana
     # #3596 (swarm phase 9): Kibana runs as swarm/stacks/kibana. This
     # container is the rollback only: kept stopped, never started by a
@@ -277,7 +277,7 @@ services:
           memory: 2G
   filebeat:
     <<: *runtime-defaults
-    image: docker.elastic.co/beats/filebeat:9.6.0@sha256:b7b0986a3f50ad0973e7ddf5bb2ecf05d833530b12ed0580266dc07798af4b86
+    image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:3671243afc8617c5dccc47c7e15ac9837927040b92937347f722cb912c69283b
     container_name: hp-filebeat
     restart: unless-stopped
     user: root
@@ -679,7 +679,7 @@ services:
   # needed for the chmod once root no longer owns the path post-chown).
   arkime-pcap-init:
     <<: *runtime-defaults
-    image: ghcr.io/arkime/arkime/arkime:v6.9.3@sha256:bb3b51700c62c372e1b59e849be3f2a8e9dd3fc7a0943aee29d1724a64590b3e
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
     container_name: hp-arkime-pcap-init
     restart: "no"
     entrypoint: ["/bin/sh", "-c"]
@@ -701,7 +701,7 @@ services:
     # the exact deadlock this container hit live -- "Waiting for reader
     # slot N to drain, finishWaiting=255" repeating forever until manually
     # restarted. v6.8.0 is the latest stable release and includes it.
-    image: ghcr.io/arkime/arkime/arkime:v6.9.3@sha256:bb3b51700c62c372e1b59e849be3f2a8e9dd3fc7a0943aee29d1724a64590b3e
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
     container_name: hp-arkime-capture
     restart: unless-stopped
     # Offline import mode: -R watches the locally synced pcap dir (see
@@ -856,7 +856,7 @@ services:
     <<: *runtime-defaults
     # #1497: pinned for the same reason as arkime-capture above -- keep
     # both in lockstep, same image either way.
-    image: ghcr.io/arkime/arkime/arkime:v6.9.3@sha256:bb3b51700c62c372e1b59e849be3f2a8e9dd3fc7a0943aee29d1724a64590b3e
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
     container_name: hp-arkime-viewer
     restart: unless-stopped
     # #126: waits on the marker directly instead of depends_on-ing

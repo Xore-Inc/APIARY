@@ -54,7 +54,7 @@ RUN wget -O archive.zip "https://github.com/thinkst/canarytokens/archive/${CANAR
     rm -rf /canarytokens-* archive.zip && \
     echo "${CANARY_PLATFORM_REF}" > /COMMIT_SHA
 
-FROM ghcr.io/xore-inc/base-node:26@sha256:ef20d2524a3a9368141ffe48f8c244ea029be8e587ac31a36eeef2f577d100c6 AS frontend-builder
+FROM ghcr.io/xore-inc/base-node:26@sha256:53df2f8b68da04831ad60b70b703d9cd4336181554969238ef76922b71e9b6ed AS frontend-builder
 # #3923: the derived node base image ships without npm (npm bundles a tar copy whose
 # findings are fixed only in tar 8, which breaks npm). The build fetches npm itself,
 # checked against the registry's published integrity, into this stage only: it never
