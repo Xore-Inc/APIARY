@@ -15,6 +15,16 @@ stack volume `run`, mounted at `/var/run/suricata` in both tasks. The Compose
 pair shared a PID namespace for `SIGUSR2` instead; swarm has no such option.
 The script keeps the signal path for the Compose rollback.
 
+HOME_NET, EXTERNAL_NET and `threshold-file` are written into a runtime copy
+of `suricata.yaml` (`/etc/suricata/suricata-runtime.yaml`, rendered by
+`suricata-runtime-conf.sh` before the image entrypoint runs) and never passed
+as `--set` (#4921). A live reload re-reads the `-c` file without command-line
+overrides: with `--set`, every reload put the `192.168.0.0/16` placeholder
+back, so no `-> $HOME_NET` rule (all local 920xxxxx rules, most ET rules)
+matched after the first refresh, and the suppressions were gone. After a
+reload the engine log must say `Threshold config parsed: 8 rule(s) found`,
+not `0`.
+
 `configs/` holds byte-identical copies of `vps/suricata/*` and the two
 scripts (`scripts/tests/test_3595_vps_suricata_stack.py`). After changing one
 of them, copy it again and bump its `vps-suricata_*_vN` name.
@@ -51,7 +61,11 @@ Compare both with the running Compose arguments
 6. Prove: the three tasks `healthy` on `vps`; eve.json and the pcap ring grow;
    `suricata-v2-*` ingest returns to the baseline; a forced
    `suricatasc -c reload-rules` from the rules-refresh task answers `OK`,
-   and alerts still reach ES after it.
+   and alerts still reach ES after it. Probe a local rule after that reload,
+   not only before it (#4921): an HTTP request to a VPS honeypot port with
+   `Authorization: Basic YWRtaW46YWRtaW4=` must raise sid 92040001, found in
+   ES under `suricata.eve.alert.signature_id` (Filebeat nests EVE under
+   `suricata.eve.*`).
 
 ## Rollback
 

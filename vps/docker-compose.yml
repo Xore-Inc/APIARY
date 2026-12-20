@@ -997,9 +997,22 @@ services:
     restart: unless-stopped
     network_mode: host
     cap_add: [NET_ADMIN, NET_RAW, SYS_NICE]
+    # #4921: HOME_NET, EXTERNAL_NET and threshold-file are written into a
+    # runtime copy of suricata.yaml (suricata-runtime-conf.sh), not passed as
+    # `--set`: a live rule reload (SIGUSR2 from suricata-rules-refresh)
+    # re-reads the `-c` file without command-line overrides, so with `--set`
+    # every reload fell back to the 192.168.0.0/16 placeholder and the local
+    # 920xxxxx rules stopped alerting.
+    entrypoint: ["/bin/sh", "/usr/local/bin/suricata-runtime-conf.sh"]
     command:
-      - "-c"
       - "/etc/suricata/suricata.yaml"
+      - "/etc/suricata/suricata-runtime.yaml"
+      - "${SURICATA_HOME_NET:-any}"
+      - "${SURICATA_EXTERNAL_NET:-any}"
+      - "/etc/suricata/threshold.config"
+      - "/docker-entrypoint.sh"
+      - "-c"
+      - "/etc/suricata/suricata-runtime.yaml"
       - "-i"
       # #1929: one variable for one fact. This was SURICATA_IFACE while
       # Zeek and huginn used CAPTURE_INTERFACE, so the two could disagree
@@ -1008,10 +1021,6 @@ services:
       # real name at boot; SURICATA_IFACE is still honoured so an existing
       # .env keeps working.
       - "${CAPTURE_INTERFACE:-${SURICATA_IFACE:-eth0}}"
-      - "--set"
-      - "vars.address-groups.HOME_NET=${SURICATA_HOME_NET:-any}"
-      - "--set"
-      - "vars.address-groups.EXTERNAL_NET=${SURICATA_EXTERNAL_NET:-any}"
       - "--set"
       - "app-layer.protocols.modbus.enabled=yes"
       - "--set"
@@ -1029,6 +1038,7 @@ services:
       # crash-loop. The entrypoint does not modify file contents.
       - ./suricata/threshold.config:/etc/suricata/threshold.config
       - ./suricata/suricata.yaml:/etc/suricata/suricata.yaml
+      - ./suricata-runtime-conf.sh:/usr/local/bin/suricata-runtime-conf.sh:ro
     environment: [TZ=Europe/Berlin]
     depends_on:
       suricata-update:

@@ -22,6 +22,10 @@
 # - HOME_NET / EXTERNAL_NET came from the VPS .env (${SURICATA_HOME_NET},
 #   ${SURICATA_EXTERNAL_NET}); they name the VPS address, so they are
 #   secrets created once from that .env (README.md), read at start.
+#   #4921: they (and threshold-file) are written into a runtime copy of
+#   suricata.yaml (configs/suricata-runtime-conf.sh), never passed as `--set`:
+#   a live reload re-reads the `-c` file without command-line overrides, and
+#   with `--set` every reload put the 192.168.0.0/16 placeholder back.
 # - ${CAPTURE_INTERFACE} came from the VPS .env (eth0); it is fixed here.
 # - The rules volume is the Compose project's `vps_suricata-rules`, shared
 #   with the suricata-update one-shot.
@@ -56,15 +60,18 @@ services:
     entrypoint: ["/bin/bash", "-c"]
     command:
       - >-
-        exec /docker-entrypoint.sh
-        -c /etc/suricata-conf/suricata.yaml
+        exec /bin/sh /usr/local/bin/suricata-runtime-conf.sh
+        /etc/suricata-conf/suricata.yaml
+        /etc/suricata/suricata-runtime.yaml
+        "$$(cat /run/secrets/home_net)"
+        "$$(cat /run/secrets/external_net)"
+        /etc/suricata-conf/threshold.config
+        /docker-entrypoint.sh
+        -c /etc/suricata/suricata-runtime.yaml
         -i eth0
-        --set "vars.address-groups.HOME_NET=$$(cat /run/secrets/home_net)"
-        --set "vars.address-groups.EXTERNAL_NET=$$(cat /run/secrets/external_net)"
         --set app-layer.protocols.modbus.enabled=yes
         --set app-layer.protocols.enip.enabled=yes
         --set app-layer.protocols.dnp3.enabled=yes
-        --set threshold-file=/etc/suricata-conf/threshold.config
     networks: [hostnet]
     cap_add: [NET_ADMIN, NET_RAW, SYS_NICE]
     environment:
@@ -75,6 +82,7 @@ services:
     configs:
       - {source: suricata_yaml, target: /etc/suricata-conf/suricata.yaml, mode: 0444}
       - {source: threshold_config, target: /etc/suricata-conf/threshold.config, mode: 0444}
+      - {source: runtime_conf_script, target: /usr/local/bin/suricata-runtime-conf.sh, mode: 0555}
     volumes:
       - type: bind
         source: /opt/stacks/apiary/logs/suricata
@@ -212,7 +220,7 @@ secrets:
 configs:
   suricata_yaml:
     external: true
-    name: vps-suricata_suricata_yaml_v1
+    name: vps-suricata_suricata_yaml_v2
     x-apiary-file: ./configs/suricata.yaml
   threshold_config:
     external: true
@@ -242,3 +250,7 @@ configs:
     external: true
     name: vps-suricata_log_maintenance_script_v1
     x-apiary-file: ./configs/suricata-log-maintenance.sh
+  runtime_conf_script:
+    external: true
+    name: vps-suricata_runtime_conf_script_v1
+    x-apiary-file: ./configs/suricata-runtime-conf.sh
