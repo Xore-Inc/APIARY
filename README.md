@@ -42,9 +42,9 @@ flowchart LR
   wg --> home["home APIARY stacks<br/>@ 10.8.0.2"]
 ```
 
-**All core sensors run without compose profiles.** The only profiles are the
-optional on-demand maintenance jobs `geoip-update` and `threat-intel` (both in
-`honeypot-init`); the four `["legacy"]` worker stacks are defined for rollback
+**All core sensors run without compose profiles.** The maintenance updaters
+`geoipupdate` and `threat-cidrs-refresh` run in the swarm stack `init` (#4806);
+the four `["legacy"]` worker stacks are defined for rollback
 but do not run, and `sandbox/ghosts`'s `["test"]` client is not a sensor.
 39 deployment pieces —
 33 independent Arcane-managed stacks under `arcane/home/` plus 6 more at

@@ -31,6 +31,11 @@ Per service:
   - deploy.labels apiary.pause in safe|unit|never (default deny, as in
     scripts/honeypot-pause.sh), with apiary.pause.reason. safe/unit services
     must be replicated (a global service cannot be scaled to 0).
+  - run-to-completion jobs (`mode: replicated-job` / `global-job`, #4806) are
+    the exception to the three rules above: swarm has no rolling update or
+    health-based rollback for a job, so a job has no update_config or
+    rollback_config, needs no healthcheck, restarts `on-failure` (or `none`)
+    and is `apiary.pause: never`. A job runs again only when its spec changes.
   - no plain secret-looking environment value: PASSWORD/TOKEN/SECRET/API_KEY
     variables use the `_FILE` form pointing into /run/secrets/.
   - an explicit homeserver placement (#3722). The homeserver (labels
@@ -114,6 +119,26 @@ SECRETISH_ENV = re.compile(r"(^|_)(PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|P
 PAUSE_VERDICTS = {"safe", "unit", "never"}
 RESTART_CONDITIONS = {"any", "on-failure", "none"}
 UPDATE_ORDERS = {"start-first", "stop-first"}
+JOB_MODES = {"replicated-job", "global-job"}
+JOB_RESTART_CONDITIONS = {"on-failure", "none"}
+
+
+def check_job(where: str, deploy: dict, dlabels: dict, err) -> None:
+    """The per-service rules for a run-to-completion job (#4806)."""
+    for key in ("update_config", "rollback_config"):
+        if key in deploy:
+            err(f"{where}: a job has no rolling update; drop deploy.{key}")
+    rp = deploy.get("restart_policy") or {}
+    if rp.get("condition") not in JOB_RESTART_CONDITIONS:
+        err(
+            f"{where}: a job's deploy.restart_policy.condition must be one of {sorted(JOB_RESTART_CONDITIONS)}"
+        )
+    if dlabels.get("apiary.pause") != "never":
+        err(f"{where}: a job is apiary.pause: never (there is nothing to scale to 0)")
+    elif not dlabels.get("apiary.pause.reason"):
+        err(f"{where}: deploy.labels apiary.pause.reason must say why")
+
+
 GPU_KIND = "NVIDIA-GPU"
 GPU_PIN = re.compile(r"^node\.labels\.gpu\s*==\s*true$")
 # Constraints that settle whether a task may run on the homeserver (#3722).
@@ -321,48 +346,51 @@ def check_file(path: Path, root: Path, *, template: bool = False) -> list[str]:
                 f"{where}: autoheal labels do not belong in a swarm stack; swarm restart_policy + healthcheck replace it (#3585)"
             )
 
-        hc = svc.get("healthcheck")
-        if not isinstance(hc, dict) or hc.get("disable") or not hc.get("test"):
-            err(
-                f"{where}: needs a healthcheck with `test:`; failure_action: rollback only works on health"
-            )
+        if deploy.get("mode") in JOB_MODES:
+            check_job(where, deploy, dlabels, err)
+        else:
+            hc = svc.get("healthcheck")
+            if not isinstance(hc, dict) or hc.get("disable") or not hc.get("test"):
+                err(
+                    f"{where}: needs a healthcheck with `test:`; failure_action: rollback only works on health"
+                )
 
-        rp = deploy.get("restart_policy") or {}
-        if rp.get("condition") not in RESTART_CONDITIONS:
-            err(
-                f"{where}: deploy.restart_policy.condition must be one of {sorted(RESTART_CONDITIONS)}"
-            )
+            rp = deploy.get("restart_policy") or {}
+            if rp.get("condition") not in RESTART_CONDITIONS:
+                err(
+                    f"{where}: deploy.restart_policy.condition must be one of {sorted(RESTART_CONDITIONS)}"
+                )
 
-        uc = deploy.get("update_config") or {}
-        if uc.get("failure_action") != "rollback":
-            err(f"{where}: deploy.update_config.failure_action must be `rollback`")
-        if uc.get("order") not in UPDATE_ORDERS:
-            err(
-                f"{where}: deploy.update_config.order must be start-first or stop-first (stop-first for host-mode ports)"
-            )
-        if not uc.get("monitor"):
-            err(
-                f"{where}: deploy.update_config.monitor must be set (longer than healthcheck start_period + interval x retries)"
-            )
-        rc = deploy.get("rollback_config") or {}
-        if rc.get("order") not in UPDATE_ORDERS:
-            err(f"{where}: deploy.rollback_config.order must be start-first or stop-first")
-        if rc.get("failure_action") != "pause":
-            err(
-                f"{where}: deploy.rollback_config.failure_action must be `pause` (a failed rollback stops for a human)"
-            )
+            uc = deploy.get("update_config") or {}
+            if uc.get("failure_action") != "rollback":
+                err(f"{where}: deploy.update_config.failure_action must be `rollback`")
+            if uc.get("order") not in UPDATE_ORDERS:
+                err(
+                    f"{where}: deploy.update_config.order must be start-first or stop-first (stop-first for host-mode ports)"
+                )
+            if not uc.get("monitor"):
+                err(
+                    f"{where}: deploy.update_config.monitor must be set (longer than healthcheck start_period + interval x retries)"
+                )
+            rc = deploy.get("rollback_config") or {}
+            if rc.get("order") not in UPDATE_ORDERS:
+                err(f"{where}: deploy.rollback_config.order must be start-first or stop-first")
+            if rc.get("failure_action") != "pause":
+                err(
+                    f"{where}: deploy.rollback_config.failure_action must be `pause` (a failed rollback stops for a human)"
+                )
 
-        verdict = dlabels.get("apiary.pause")
-        if verdict not in PAUSE_VERDICTS:
-            err(
-                f"{where}: deploy.labels apiary.pause must be one of safe|unit|never (default deny)"
-            )
-        elif not dlabels.get("apiary.pause.reason"):
-            err(f"{where}: deploy.labels apiary.pause.reason must say why")
-        if verdict in {"safe", "unit"} and deploy.get("mode", "replicated") != "replicated":
-            err(
-                f"{where}: apiary.pause={verdict} needs mode replicated; a global service cannot be scaled to 0"
-            )
+            verdict = dlabels.get("apiary.pause")
+            if verdict not in PAUSE_VERDICTS:
+                err(
+                    f"{where}: deploy.labels apiary.pause must be one of safe|unit|never (default deny)"
+                )
+            elif not dlabels.get("apiary.pause.reason"):
+                err(f"{where}: deploy.labels apiary.pause.reason must say why")
+            if verdict in {"safe", "unit"} and deploy.get("mode", "replicated") != "replicated":
+                err(
+                    f"{where}: apiary.pause={verdict} needs mode replicated; a global service cannot be scaled to 0"
+                )
         constraints = [
             str(c).strip() for c in ((deploy.get("placement") or {}).get("constraints") or [])
         ]

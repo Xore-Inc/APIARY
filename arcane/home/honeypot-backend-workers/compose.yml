@@ -87,7 +87,8 @@ services:
       # two siblings above), so it fits this stateless loop container too.
       # threat-intel (#1659): reads THREAT_CIDRS_FILE off the mount below —
       # kept fresh by the threat-cidrs-refresh container in the honeypot-
-      # init stack (profiles: [threat-intel], both bind the same host path).
+      # init stack (the swarm stack `init` since #4806; both bind the same
+      # host path).
       # zeek-proxy-attribution joins the list: it needs Elasticsearch and
       # nothing else -- no host mounts, no local state -- so it belongs on the
       # stateless worker tier rather than the mounted one.

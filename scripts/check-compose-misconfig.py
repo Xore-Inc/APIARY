@@ -154,6 +154,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "C004",
     ): "the one holder of the socket; clients get a filtered API through it",
     (
+        "swarm/stacks/utilities/stack.yml",
+        "docker-socket-proxy",
+        "C004",
+    ): "the same proxy as a stack (#4806): the one holder of the socket; clients get a filtered API through it",
+    (
         "vps/docker-compose.yml",
         "docker-socket-proxy",
         "C004",
@@ -189,6 +194,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "reporter",
         "C005",
     ): "reads root-owned logs for the report; DAC_READ_SEARCH only",
+    (
+        "swarm/stacks/utilities/stack.yml",
+        "reporter",
+        "C005",
+    ): "the same reporter as a stack (#4806): reads root-owned logs for the report; DAC_READ_SEARCH only",
     # --- privileged on purpose ---
     (
         "arcane/home/honeypot-tanner/compose.yml",
