@@ -6,14 +6,13 @@
 # external volume. One writer only: two Redis on one AOF directory corrupt
 # it, so this landed with replicas: 0, and updates are stop-first.
 #
-# The canarytokens services (frontend, switchboard, http-router) stay on
-# Compose and do not join this overlay. Their project runs
-# `canarytokens-redis-relay`, a socat that answers as `canarytokens-redis`
-# on canarytokens_net and forwards to `canarytokens-redis_redis:6379` here,
-# so no canarytokens service depends on the swarm at boot (#3837). 6379 is
-# never published: portbridge forwards that public port to 10.8.0.2 for the
-# decoys. No password, as before: the overlay is internal and encrypted, and
-# the relay is its only other member.
+# Since #4839 the canarytokens services are the `canarytokens` stack: its
+# frontend, switchboard and http-router join this overlay and call the store
+# `canarytokens-redis_redis`. The Compose `canarytokens-redis-relay` (a socat
+# answering as `canarytokens-redis` on canarytokens_net) only serves the
+# legacy Compose copies now. 6379 is never published: portbridge forwards
+# that public port to 10.8.0.2 for the decoys. No password, as before: the
+# overlay is internal and encrypted, and only those services join it.
 #
 # The Compose Redis stays as the rollback (profile legacy, container
 # hp-canarytokens-redis kept stopped). README.md has the cutover and rollback.

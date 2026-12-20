@@ -92,3 +92,10 @@ tcp 19091
 # #3587: sensor-dionaea's tftp-relay service, reached by portbridge udp 69 from
 # the VPS hub; the same host port as the Compose hp-tftp-relay
 udp 1069
+# #4839 (#3587 phase G): the canarytokens stack (swarm/stacks/canarytokens):
+# frontend (the backend's create API), http-router (VPS socat-hp-canarytokens)
+# and the switchboard's DNS channel (VPS IPv6 53/udp bridge); the same host
+# ports as Compose
+tcp 19426
+tcp 19427
+udp 19354
