@@ -1,0 +1,203 @@
+# #4806 (#3587 phase D, step 1): honeypot-payload-analysis (payload-dedupe and
+# yara-scanner) as a stack pinned to the homeserver. Same containers as the
+# services of the same names in arcane/home/honeypot-payload-analysis/compose.yml,
+# which stay defined there as the rollback under the legacy profile (see
+# README.md next to this file).
+#
+# Differences a stack forces, and what covers them:
+# - `network_mode: none` has no swarm equivalent (a service can't join `none`,
+#   tested on precision 2026-12-18, #4806). Both services sit on the stack's
+#   own `isolated` overlay instead: internal (no gateway, so no route out and
+#   no docker_gwbridge leg) and joined by nothing else, so a task has no peer
+#   and no path off the host, the same isolation in practice.
+# - dedupe-payloads.py is a versioned swarm config (configs/, a copy of
+#   arcane/home/honeypot-payload-analysis/analysis/dedupe-payloads.py; a test
+#   keeps the two equal) instead of a bind from the project directory.
+# - yara-scanner is the GHCR build of analysis/yara instead of a local build.
+# - Compose's /tmp tmpfs options (noexec,nosuid,nodev,uid=0) have no stack
+#   equivalent; the long-syntax tmpfs keeps a 64 MiB size and mode 1777. The
+#   scanner only reads samples, it never executes them, and the root
+#   filesystem stays read-only.
+# - The environment is the live one (the project .env pins
+#   BISTREAMS_RETENTION_DAYS=30, the rest are the defaults), written out.
+# - Neither service had a healthcheck. Both are long-running loops whose
+#   process is PID 1; the check is that the interpreter still answers, and
+#   the restart policy replaces a task whose loop exited.
+x-deploy: &deploy
+  mode: replicated
+  replicas: 1
+  placement:
+    constraints:
+      - node.labels.sensor == true
+  restart_policy:
+    condition: any
+    delay: 10s
+    window: 60s
+  update_config:
+    parallelism: 1
+    delay: 5s
+    monitor: 60s
+    failure_action: rollback
+    max_failure_ratio: 0
+    # Never two writers on the same state / results file.
+    order: stop-first
+  rollback_config:
+    parallelism: 1
+    delay: 0s
+    monitor: 60s
+    failure_action: pause
+    order: stop-first
+
+services:
+  payload-dedupe:
+    image: ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165
+    command:
+      - sh
+      - -c
+      - >
+        until [ -f /markers/log-init.done ]; do sleep 3; done;
+        exec python3 /app/dedupe-payloads.py
+    environment:
+      PAYLOAD_DEDUPE_INTERVAL: "3600"
+      PAYLOAD_ROOTS: /payloads/cowrie:/payloads/dionaea/binaries:/payloads/scripts/script-payloads:/payloads/dionaea/bistreams
+      DEDUPE_STATE: /state/payload-dedupe.json
+      BISTREAMS_ROOT: /payloads/dionaea/bistreams
+      BISTREAMS_RETENTION_DAYS: "30"
+    configs:
+      - source: dedupe_script
+        target: /app/dedupe-payloads.py
+        mode: 0444
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/cowrie/downloads
+        target: /payloads/cowrie
+      - type: volume
+        source: dionaea-lib
+        target: /payloads/dionaea
+      - type: volume
+        source: dashboard-state
+        target: /payloads/scripts
+      - type: bind
+        source: /opt/stacks/apiary/state/dedupe
+        target: /state
+      - type: bind
+        source: /opt/stacks/apiary/state/init-markers
+        target: /markers
+        read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    networks: [isolated]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import os; os.kill(1, 0)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 2048M
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "pipeline stage, not a decoy; NEVER in scripts/honeypot-pause.sh"
+
+  yara-scanner:
+    image: ghcr.io/xore-inc/honeypot-yara-scanner@sha256:5248aa23b5ae9305ecee8b1db103731d2d8a55ffd794926c65d9f47be311d028
+    user: "0:0"
+    read_only: true
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >
+        until [ -f /markers/log-init.done ]; do sleep 3; done;
+        exec python3 /app/scanner.py
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    environment:
+      YARA_SCAN_INTERVAL: "900"
+      YARA_MAX_BYTES: "67108864"
+      YARA_PAYLOAD_ROOTS: /payloads/dionaea:/payloads/cowrie:/payloads/scripts/script-payloads:/payloads/zeek
+      YARA_RESULTS: /results/results.json
+      YARA_FEED_DIR: /feeds
+      YARA_THREADS: "4"
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 67108864
+      - type: volume
+        source: dionaea-lib
+        target: /payloads/dionaea
+        read_only: true
+      - type: bind
+        source: /opt/stacks/apiary/logs/cowrie/downloads
+        target: /payloads/cowrie
+        read_only: true
+      - type: volume
+        source: dashboard-state
+        target: /payloads/scripts
+        read_only: true
+      - type: bind
+        source: /opt/stacks/apiary/logs/zeek-extract
+        target: /payloads/zeek
+        read_only: true
+      - type: volume
+        source: yara-results
+        target: /results
+      - type: bind
+        source: /opt/stacks/apiary/state/init-markers
+        target: /markers
+        read_only: true
+      - type: bind
+        source: /var/lib/apiary/rules/yara
+        target: /feeds
+        read_only: true
+    networks: [isolated]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import os; os.kill(1, 0)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 2G
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "pipeline stage, not a decoy; NEVER in scripts/honeypot-pause.sh"
+
+configs:
+  dedupe_script:
+    external: true
+    name: payload-analysis_dedupe_script_v1
+    x-apiary-file: ./configs/dedupe-payloads.py
+
+volumes:
+  # Owned elsewhere (dionaea, the backend's dashboard state) or by the Compose
+  # project before the move; reused as they are, never copied.
+  dionaea-lib:
+    external: true
+    name: dionaea-lib
+  dashboard-state:
+    external: true
+    name: dashboard-state
+  yara-results:
+    external: true
+    name: yara-results
+
+networks:
+  # Stands in for `network_mode: none`: internal, no other member.
+  isolated:
+    driver: overlay
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.200.48.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"

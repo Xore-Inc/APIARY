@@ -35,6 +35,9 @@ services:
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165
     container_name: hp-payload-dedupe
+    # #4806 (#3587 phase D): LEGACY, the rollback for the swarm stack
+    # payload-analysis (payload-dedupe); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     # #127: waits on the marker directly instead of depends_on-ing
     # init-wait-log (same-project-only mechanism).
@@ -123,6 +126,9 @@ services:
     <<: *runtime-defaults
     build: ./analysis/yara
     container_name: hp-yara-scanner
+    # #4806 (#3587 phase D): LEGACY, the rollback for the swarm stack
+    # payload-analysis (yara-scanner); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     network_mode: none
     user: "0:0"
