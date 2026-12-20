@@ -1,0 +1,358 @@
+# #4806 (#3587 phase D, step 2): the host watchdogs of honeypot-utilities as a
+# stack pinned to the homeserver. Same six containers as
+# arcane/home/honeypot-utilities/compose.yml, which keeps them defined behind
+# `profiles: [legacy]` as the rollback (see README.md next to this file).
+#
+# Differences a stack forces, and what covers them:
+# - The three scripts and the reporter whitelist are versioned swarm configs
+#   (configs/, copies of the Compose files; a test keeps them equal) instead
+#   of binds from the project directory. Bump `_vN` when one changes.
+# - Networks: each service gets only what it uses.
+#   - `proxy` (internal): docker-socket-proxy and its two clients, autoheal
+#     and docker-hygiene, which call it as `docker-socket-proxy:2375`.
+#   - `isolated` (internal, no other member): log-maintenance, which needs no
+#     network (under Compose it sat on honeynet without using it).
+#   - `apiary-es` (external, the D2 overlay): disk-space-monitor reads
+#     _cat/allocation from `https://elasticsearch:9200` directly instead of
+#     through the Compose es-shim on 9243.
+#   - `egress` (not internal): the reporter, for AbuseIPDB/Blocklist.de once
+#     it is live. It talks to nothing on the host.
+# - disk-space-monitor's own ES user (#3981) comes from two external secrets
+#   instead of .env interpolation; the entrypoint exports them for the
+#   script, whose curl reads them with --variable (never on a command line).
+# - The reporter's reporting credentials and REPORTER_LIVE are unset in the
+#   live .env (it runs dry-run), so the stack sets none. Going live is a
+#   change here: add the keys as secrets, never as plain values.
+# - Healthchecks: none of the six had one under Compose except autoheal. The
+#   shell loops check that PID 1 answers; the proxy answers /_ping; the
+#   reporter checks its own metrics snapshot (`-healthcheck`, #4904).
+# - autoheal keeps restarting the unhealthy Compose containers labelled
+#   autoheal=true; swarm tasks are covered by their own healthcheck and
+#   restart policy. It retires with the last such Compose container.
+
+x-deploy: &deploy
+  mode: replicated
+  replicas: 1
+  placement:
+    constraints:
+      # The socket, the log tree and reporter-data are the homeserver's.
+      - node.hostname == supermicro
+  restart_policy:
+    condition: any
+    delay: 10s
+    window: 60s
+  update_config:
+    parallelism: 1
+    delay: 5s
+    monitor: 60s
+    failure_action: rollback
+    max_failure_ratio: 0
+    # One writer per state file and log tree.
+    order: stop-first
+  rollback_config:
+    parallelism: 1
+    delay: 0s
+    monitor: 60s
+    failure_action: pause
+    order: stop-first
+
+x-pid1-alive: &pid1-alive
+  test: ["CMD", "sh", "-c", "kill -0 1"]
+  interval: 60s
+  timeout: 10s
+  retries: 3
+  start_period: 30s
+
+services:
+  log-maintenance:
+    image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command:
+      - sh
+      - -c
+      - >
+        until [ -f /markers/log-init.done ]; do sleep 3; done;
+        exec sh /usr/local/bin/log-maintenance.sh
+    environment:
+      MAX_LOG_BYTES: "268435456"
+      CHECK_INTERVAL: "300"
+      ROTATIONS: "4"
+      START_DELAY: "120"
+      # The live .env value (Compose default 30).
+      HONEYPOT_RETENTION_DAYS: "21"
+      JSON_RETENTION_MINUTES: ""
+      MAILONEY_MAIL_RETENTION_DAYS: ""
+    configs:
+      - source: log_maintenance_script
+        target: /usr/local/bin/log-maintenance.sh
+        mode: 0444
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs
+        target: /logs
+      - type: bind
+        source: /opt/stacks/apiary/state/init-markers
+        target: /markers
+        read_only: true
+    networks: [isolated]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    healthcheck: *pid1-alive
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "host watchdog, NEVER in scripts/honeypot-pause.sh"
+
+  docker-socket-proxy:
+    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:14628306cfcb898c0222e8ef82d6f99ecf5cfe9e5b9c57d47df0f5a11531cab3
+    environment:
+      CONTAINERS: "1"
+      IMAGES: "1"
+      POST: "1"
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        read_only: true
+    networks: [proxy]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "host watchdog, NEVER in scripts/honeypot-pause.sh"
+
+  disk-space-monitor:
+    image: ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e
+    user: "0:0"
+    entrypoint:
+      - sh
+      - -c
+      - |
+        ES_USERNAME="$$(cat /run/secrets/es_username)"
+        ES_PASSWORD="$$(cat /run/secrets/es_password)"
+        export ES_USERNAME ES_PASSWORD
+        exec sh /usr/local/bin/disk-space-check.sh
+    environment:
+      CHECK_INTERVAL: "300"
+      START_DELAY: "120"
+      DISK_WARN_PERCENT_FREE: "15"
+      ELASTICSEARCH_URL: https://elasticsearch:9200
+      ES_CA_CERT: /etc/apiary/es-ca/ca.crt
+      DISK_CHECK_PATHS: honeypot-logs=/logs:honeypot-state=/state:dionaea-payloads=/dionaea-lib
+    secrets:
+      - source: es_username
+        target: es_username
+        mode: 0400
+      - source: es_password
+        target: es_password
+        mode: 0400
+    configs:
+      - source: disk_space_script
+        target: /usr/local/bin/disk-space-check.sh
+        mode: 0444
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs
+        target: /logs
+      - type: bind
+        source: /opt/stacks/apiary/state
+        target: /state
+        read_only: true
+      - type: volume
+        source: dionaea-lib
+        target: /dionaea-lib
+        read_only: true
+      - type: bind
+        source: /etc/apiary/es-ca
+        target: /etc/apiary/es-ca
+        read_only: true
+    networks: [es]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    healthcheck: *pid1-alive
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 64M
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "host watchdog, NEVER in scripts/honeypot-pause.sh"
+
+  autoheal:
+    image: willfarrell/autoheal@sha256:32c8af3a84e4fbdb71e6081d51725204aa357c53b0e2ef2c3b168ed79d34942e
+    environment:
+      DOCKER_SOCK: tcp://docker-socket-proxy:2375
+      AUTOHEAL_CONTAINER_LABEL: autoheal
+      AUTOHEAL_INTERVAL: "30"
+      AUTOHEAL_START_PERIOD: "60"
+    networks: [proxy]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    healthcheck:
+      # The image's own check.
+      test: ["CMD-SHELL", "pgrep -f autoheal || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "host watchdog, NEVER in scripts/honeypot-pause.sh"
+
+  docker-hygiene:
+    image: ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e
+    entrypoint: ["sh", "/usr/local/bin/docker-hygiene.sh"]
+    environment:
+      DOCKER_PROXY_URL: http://docker-socket-proxy:2375
+      HYGIENE_INTERVAL: "604800"
+      HYGIENE_IMAGE_MAX_AGE_HOURS: "168"
+    configs:
+      - source: docker_hygiene_script
+        target: /usr/local/bin/docker-hygiene.sh
+        mode: 0444
+    networks: [proxy]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    healthcheck: *pid1-alive
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 64M
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "host watchdog, NEVER in scripts/honeypot-pause.sh"
+
+  reporter:
+    image: ghcr.io/xore-inc/honeypot-reporter@sha256:db687286f5628701997c90206eb3fb6a60b9aa37db72b85879dff9d26768e998
+    user: "0:0"
+    environment:
+      REPORTER_COOLDOWN_HOURS: "24"
+      REPORTER_MIN_EVENTS: "3"
+      REPORTER_POLL_SECONDS: "30"
+      REPORTER_AUDIT_MAX_BYTES: "268435456"
+      REPORTER_AUDIT_ROTATIONS: "4"
+      GREYNOISE_ENABLED: "0"
+      GREYNOISE_FAIL_MODE: open
+      GREYNOISE_CACHE_HOURS: "24"
+    configs:
+      - source: reporter_whitelist
+        target: /config/whitelist.txt
+        mode: 0444
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs
+        target: /logs
+        read_only: true
+      - type: volume
+        source: reporter-data
+        target: /data
+    networks: [egress]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    healthcheck:
+      test: ["CMD", "/reporter", "-healthcheck"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "host watchdog, NEVER in scripts/honeypot-pause.sh"
+
+configs:
+  log_maintenance_script:
+    external: true
+    name: utilities_log_maintenance_script_v1
+    x-apiary-file: ./configs/log-maintenance.sh
+  disk_space_script:
+    external: true
+    name: utilities_disk_space_script_v1
+    x-apiary-file: ./configs/disk-space-check.sh
+  docker_hygiene_script:
+    external: true
+    name: utilities_docker_hygiene_script_v1
+    x-apiary-file: ./configs/docker-hygiene.sh
+  reporter_whitelist:
+    external: true
+    name: utilities_reporter_whitelist_v1
+    x-apiary-file: ./configs/whitelist.txt
+
+secrets:
+  # disk-space-monitor's ES user (#3981), created from stdin (README.md).
+  es_username:
+    external: true
+    name: utilities_disk_monitor_es_username_v1
+  es_password:
+    external: true
+    name: utilities_disk_monitor_es_password_v1
+
+volumes:
+  # Reused in place, never copied.
+  dionaea-lib:
+    external: true
+    name: dionaea-lib
+  reporter-data:
+    external: true
+    name: reporter-data
+
+networks:
+  proxy:
+    driver: overlay
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.200.50.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  isolated:
+    driver: overlay
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.200.51.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  egress:
+    driver: overlay
+    ipam:
+      config:
+        - subnet: 10.200.52.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  es:
+    # The D2 overlay (#3582), created by hand once, not by any stack.
+    external: true
+    name: apiary-es
