@@ -1,55 +1,22 @@
-# #4806 (#3587 phase D, step 3): honeypot-init as a stack pinned to the
-# homeserver. Same work as arcane/home/honeypot-init/compose.yml, whose
-# services stay defined behind `profiles: [legacy]` as the rollback (see
-# README.md next to this file).
+# #4806 (#3587 phase D, step 3): the two long-running updaters of
+# honeypot-init as a stack pinned to the homeserver. Their Compose services in
+# arcane/home/honeypot-init/compose.yml stay defined behind
+# `profiles: [legacy]` as the rollback (see README.md next to this file).
 #
-# The one-shot bootstrap jobs are `mode: replicated-job`: swarm runs them
-# when the stack is first deployed and again whenever their spec changes, the
-# same "on deploy" behaviour the Compose project had. They keep the
-# init-markers protocol (state/init-markers/<job>.done, removed at the start
-# and written on success) that every sensor and the elk services poll.
+# The project's bootstrap one-shots (persona-apply, log-init,
+# elasticsearch-setup, honeypot-kibana-setup, arkime-init, snare-clone) and
+# its init-complete sentinel stay Compose: swarm `replicated-job` services
+# re-run forever on this cluster (#4910; on 2026-12-20 the first deploy of
+# this stack ran them hundreds of times in four minutes). Move them here only
+# once a bare busybox job completes exactly once.
 #
 # Differences a stack forces, and what covers them:
-# - No depends_on. Of the two Compose edges, only one carries meaning:
-#   log-init ran after persona-apply, so an invalid persona manifest stopped
-#   log-init.done from being written and kept every sensor from starting. The
-#   job `persona-log-init` keeps that by running both in order in one task
-#   (the base-python image has the busybox tools log-init uses). The other
-#   edge (kibana-setup after elasticsearch-setup) is dropped:
-#   honeypot-kibana-setup.sh only talks to Kibana and waits until Kibana is
-#   available itself. The init-complete sentinel only existed to satisfy
-#   Compose's --wait and has no stack counterpart.
-# - Scripts and Arkime files are versioned swarm configs (configs/). Most are
-#   copies of the Compose files; log-init.sh and arkime-init.cmd are the
-#   Compose inline commands, the second with Compose's $$ escapes resolved
-#   and the admin password read at run time instead of interpolated at
-#   deploy time. scripts/tests/test_4806_init_stack.py keeps all of them
-#   equal to their Compose source. Bump `_vN` when one changes.
-# - Credentials and the two fleet addresses (ES_HOME_NET, PUBLIC_IP) come
-#   from external secrets instead of .env interpolation; each entrypoint
-#   exports them for its script and the values never reach a command line.
-# - Elasticsearch is `https://elasticsearch:9200` on the apiary-es overlay
-#   instead of the Compose es-shim on 9243; Kibana is the kibana stack's
-#   service on the same overlay.
-# - Networks: the jobs that need none (persona-log-init, snare-clone) sit on
-#   an internal overlay with no other member; the two updaters, which fetch
-#   from the internet, on `egress`.
+# - MaxMind credentials come from external secrets read through the image's
+#   *_FILE variables instead of .env interpolation.
+# - Both updaters fetch from the internet, so they sit on `egress`.
 # - geoipupdate and threat-cidrs-refresh were optional Compose profiles; both
 #   run live today, so the stack runs them. geoipupdate keeps its image's
 #   healthcheck; threat-cidrs-refresh checks that its loop (PID 1) answers.
-
-x-job: &job
-  mode: replicated-job
-  replicas: 1
-  placement:
-    constraints:
-      # The markers, the log tree and the persona state are the homeserver's.
-      - node.hostname == supermicro
-  restart_policy:
-    condition: on-failure
-    delay: 30s
-    max_attempts: 3
-    window: 120s
 
 x-deploy: &deploy
   mode: replicated
@@ -76,218 +43,7 @@ x-deploy: &deploy
     failure_action: pause
     order: stop-first
 
-x-job-labels: &job-labels
-  apiary.pause: never
-  apiary.pause.reason: "run-to-completion bootstrap job; nothing to pause"
-
-x-markers: &markers
-  type: bind
-  source: /opt/stacks/apiary/state/init-markers
-  target: /markers
-
-x-es-ca: &es-ca
-  type: bind
-  source: /etc/apiary/es-ca
-  target: /etc/apiary/es-ca
-  read_only: true
-
 services:
-  persona-log-init:
-    image: ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165
-    working_dir: /stack
-    command:
-      - sh
-      - -c
-      - python3 /stack/personas/apply_personas.py && exec sh /usr/local/bin/log-init.sh
-    configs:
-      - source: log_init_script
-        target: /usr/local/bin/log-init.sh
-        mode: 0444
-    volumes:
-      - type: bind
-        source: /opt/stacks/apiary
-        target: /stack
-        read_only: true
-      - type: volume
-        source: dionaea-lib
-        target: /dionaea
-      - type: bind
-        source: /opt/stacks/apiary/state/personas
-        target: /state
-      - type: bind
-        source: /opt/stacks/apiary/logs
-        target: /logs
-      - type: volume
-        source: snare-pages
-        target: /snare-pages
-      - type: bind
-        source: /opt/stacks/apiary/state/elasticsearch-snapshots
-        target: /snapshots
-      - type: volume
-        source: yara-results
-        target: /yara-results
-      - *markers
-    networks: [isolated]
-    cap_drop: [ALL]
-    # persona-apply's DAC_OVERRIDE + FOWNER and log-init's CHOWN + FOWNER.
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
-    deploy:
-      <<: *job
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 256M
-      labels: *job-labels
-
-  elasticsearch-setup:
-    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:c0cab173f756cfbb131ac7bf9b75804e38bf4b092120403f0b3473346ced185a
-    entrypoint:
-      - sh
-      - -c
-      - |
-        set -e
-        ES_USERNAME="$$(cat /run/secrets/es_username)"
-        ES_PASSWORD="$$(cat /run/secrets/es_password)"
-        ES_HOME_NET="$$(cat /run/secrets/es_home_net)"
-        PUBLIC_IP="$$(cat /run/secrets/public_ip)"
-        export ES_USERNAME ES_PASSWORD ES_HOME_NET PUBLIC_IP
-        rm -f /markers/elasticsearch-setup.done
-        sh /usr/local/bin/elasticsearch-setup.sh
-        mkdir -p /markers && touch /markers/elasticsearch-setup.done
-    environment:
-      ELASTICSEARCH_URL: https://elasticsearch:9200
-      ES_CA_CERT: /etc/apiary/es-ca/ca.crt
-      # The live .env value (Compose default 30).
-      HONEYPOT_RETENTION_DAYS: "21"
-    secrets:
-      - {source: es_setup_username, target: es_username, uid: "1000", gid: "0", mode: 0400}
-      - {source: es_setup_password, target: es_password, uid: "1000", gid: "0", mode: 0400}
-      - {source: es_home_net, target: es_home_net, uid: "1000", gid: "0", mode: 0400}
-      - {source: public_ip, target: public_ip, uid: "1000", gid: "0", mode: 0400}
-    configs:
-      - source: elasticsearch_setup_script
-        target: /usr/local/bin/elasticsearch-setup.sh
-        mode: 0444
-    volumes:
-      - *es-ca
-      - *markers
-    networks: [es]
-    cap_drop: [ALL]
-    deploy:
-      <<: *job
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 512M
-      labels: *job-labels
-
-  honeypot-kibana-setup:
-    image: ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e
-    entrypoint:
-      - sh
-      - -c
-      - |
-        set -e
-        KIBANA_USERNAME="$$(cat /run/secrets/kibana_username)"
-        KIBANA_PASSWORD="$$(cat /run/secrets/kibana_password)"
-        export KIBANA_USERNAME KIBANA_PASSWORD
-        exec sh /usr/local/bin/honeypot-kibana-setup.sh
-    environment:
-      # The kibana stack's service on the apiary-es overlay.
-      KIBANA_URL: http://kibana_kibana:5601
-    secrets:
-      # curl_user (100) in base-curl.
-      - {source: kibana_setup_username, target: kibana_username, uid: "100", gid: "101", mode: 0400}
-      - {source: kibana_setup_password, target: kibana_password, uid: "100", gid: "101", mode: 0400}
-    configs:
-      - source: kibana_setup_script
-        target: /usr/local/bin/honeypot-kibana-setup.sh
-        mode: 0444
-    networks: [es]
-    cap_drop: [ALL]
-    deploy:
-      <<: *job
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 256M
-      labels: *job-labels
-
-  arkime-init:
-    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        set -e
-        ARKIME_ADMIN_PASSWORD="$$(cat /run/secrets/arkime_admin_password)"
-        ARKIME__elasticsearchBasicAuth="$$(cat /run/secrets/arkime_es_basic_auth)"
-        ARKIME__passwordSecret="$$(cat /run/secrets/arkime_password_secret)"
-        export ARKIME_ADMIN_PASSWORD ARKIME__elasticsearchBasicAuth ARKIME__passwordSecret
-        exec /bin/sh /usr/local/bin/arkime-init.sh
-    environment:
-      TZ: Europe/Berlin
-      ARKIME__elasticsearch: https://elasticsearch:9200
-      CURL_CA_BUNDLE: /etc/apiary/es-ca/ca.crt
-      PERL_LWP_SSL_CA_FILE: /etc/apiary/es-ca/ca.crt
-      NODE_EXTRA_CA_CERTS: /etc/apiary/es-ca/ca.crt
-      HONEYPOT_RETENTION_DAYS: "21"
-    secrets:
-      - {source: arkime_admin_password, target: arkime_admin_password, mode: 0400}
-      - {source: arkime_init_es_basic_auth, target: arkime_es_basic_auth, mode: 0400}
-      # Must equal the value Arkime capture/viewer use; the elk stack (#4806
-      # step 4) mounts the same secret.
-      - {source: arkime_password_secret, target: arkime_password_secret, mode: 0400}
-    configs:
-      - source: arkime_init_script
-        target: /usr/local/bin/arkime-init.sh
-        mode: 0444
-      - source: arkime_config
-        target: /opt/arkime/etc/config.ini
-        mode: 0444
-      - source: arkime_composable_templates
-        target: /opt/arkime/composable-templates.js
-        mode: 0444
-    volumes:
-      - *markers
-      - *es-ca
-    networks: [es]
-    cap_drop: [ALL]
-    deploy:
-      <<: *job
-      resources:
-        limits:
-          cpus: "4.0"
-          memory: 1G
-      labels: *job-labels
-
-  snare-clone:
-    # The GHCR build of arcane/home/honeypot-init/snare (a byte-identical
-    # copy of the tanner snare context, the containers.yml `snare` row).
-    image: ghcr.io/xore-inc/honeypot-snare@sha256:ff5c3bb3e0d1bd1d30168b94293522c59bc2cc188ce53f74fba6adfe56526698
-    command:
-      - sh
-      - -c
-      - |
-        rm -f /markers/snare-clone.done
-        cp -a /opt/persona-pages/. /opt/snare/pages/
-        mkdir -p /markers && touch /markers/snare-clone.done
-    volumes:
-      - type: volume
-        source: snare-pages
-        target: /opt/snare/pages
-      - *markers
-    networks: [isolated]
-    cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
-    deploy:
-      <<: *job
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 1G
-      labels: *job-labels
-
   geoipupdate:
     image: ghcr.io/xore-inc/honeypot-geoipupdate@sha256:4b48bd1a83515ea2be6060e2f28d8355febee83ffd22541a9e01069ecc10f4bc
     environment:
@@ -362,61 +118,8 @@ services:
         apiary.pause: never
         apiary.pause.reason: "periodic updater of the threat-intel CIDR lists"
 
-configs:
-  log_init_script:
-    external: true
-    name: init_log_init_script_v1
-    x-apiary-file: ./configs/log-init.sh
-  elasticsearch_setup_script:
-    external: true
-    name: init_elasticsearch_setup_script_v1
-    x-apiary-file: ./configs/elasticsearch-setup.sh
-  kibana_setup_script:
-    external: true
-    name: init_kibana_setup_script_v1
-    x-apiary-file: ./configs/honeypot-kibana-setup.sh
-  arkime_init_script:
-    external: true
-    name: init_arkime_init_script_v1
-    x-apiary-file: ./configs/arkime-init.cmd
-  arkime_config:
-    external: true
-    name: init_arkime_config_v1
-    x-apiary-file: ./configs/config.ini
-  arkime_composable_templates:
-    external: true
-    name: init_arkime_composable_templates_v1
-    x-apiary-file: ./configs/composable-templates.js
-
 secrets:
   # Created once from stdin out of the Compose project's .env (README.md).
-  es_setup_username:
-    external: true
-    name: init_es_setup_username_v1
-  es_setup_password:
-    external: true
-    name: init_es_setup_password_v1
-  es_home_net:
-    external: true
-    name: init_es_home_net_v1
-  public_ip:
-    external: true
-    name: init_public_ip_v1
-  kibana_setup_username:
-    external: true
-    name: init_kibana_setup_username_v1
-  kibana_setup_password:
-    external: true
-    name: init_kibana_setup_password_v1
-  arkime_admin_password:
-    external: true
-    name: init_arkime_admin_password_v1
-  arkime_init_es_basic_auth:
-    external: true
-    name: init_arkime_init_es_basic_auth_v1
-  arkime_password_secret:
-    external: true
-    name: arkime_password_secret_v1
   maxmind_account_id:
     external: true
     name: init_maxmind_account_id_v1
@@ -424,27 +127,7 @@ secrets:
     external: true
     name: init_maxmind_license_key_v1
 
-volumes:
-  # Reused in place, never copied.
-  dionaea-lib:
-    external: true
-    name: dionaea-lib
-  yara-results:
-    external: true
-    name: yara-results
-  snare-pages:
-    external: true
-    name: snare-pages
-
 networks:
-  isolated:
-    driver: overlay
-    internal: true
-    ipam:
-      config:
-        - subnet: 10.200.53.0/24
-    driver_opts:
-      com.docker.network.driver.mtu: "1310"
   egress:
     driver: overlay
     ipam:
@@ -452,7 +135,3 @@ networks:
         - subnet: 10.200.54.0/24
     driver_opts:
       com.docker.network.driver.mtu: "1310"
-  es:
-    # The D2 overlay (#3582), created by hand once, not by any stack.
-    external: true
-    name: apiary-es
