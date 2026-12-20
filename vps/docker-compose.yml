@@ -1223,7 +1223,7 @@ services:
           memory: 64M
 
   autoheal:
-    image: willfarrell/autoheal@sha256:a3a8d26e8605146ce9c8a16dbd82efe2a6353c0dfa7d43549424c310ad2f9a56
+    image: willfarrell/autoheal@sha256:32c8af3a84e4fbdb71e6081d51725204aa357c53b0e2ef2c3b168ed79d34942e
     container_name: autoheal
     restart: unless-stopped
     environment:
