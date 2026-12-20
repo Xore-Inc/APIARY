@@ -156,6 +156,18 @@ that try to restore replicas. See [the pause procedure](../../docs/OPERATIONS.md
 For node maintenance use [drain](#runbook-node-maintenance-drain--work--active),
 then restore the node's recorded availability.
 
+## What stays Compose: decided exceptions (#3587)
+
+Every APIARY Compose project becomes a stack (#3587) except these, each
+decided by Xore. Nothing else is an exception; a container that seems hard to
+stack is a question on #3587, not a silent exception.
+
+| What | Defined in | Why it stays Compose | Decided |
+|---|---|---|---|
+| The Arcane manager `hp-arcane` and the Arcane edge agents (`arcane-edge-agent`) | `docker-compose.arcane.yml`, `ops/arcane-agent/compose.yml` | They are the deploy control plane that submits every stack. As a stack, a failed stack deploy or a swarm outage would take down the tool that repairs it. Permanent. | 2026-12-20 |
+| Sandbox per-run containers: what a detonation starts and removes again, such as the `docker run --rm` helpers of `sandbox/windows/orchestrate/` | created at run time by the sandbox workers and orchestrators | Short-lived by design, created and removed per run. A swarm service is the wrong shape for that. The sandbox workers themselves, and every long-running sandbox service, follow the normal rule and become stacks. | 2026-12-20 |
+| Non-APIARY socats on the VPS | the VPS Arcane agent's projects | Not part of APIARY. They are deployed through the VPS Arcane agent, still never by hand. | 2026-12-11 |
+
 ## Phase 9: stateful services (#3596)
 
 Plan and decisions: the 2026-11-17 plan and decision comments on #3596. Legs, one at a time: A Kibana, B Keycloak + Postgres, C the valkey/redis stores (Compose apps reach them through a Compose relay on their own bridge), D Elasticsearch.
