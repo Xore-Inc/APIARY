@@ -88,10 +88,14 @@ fi
 [[ "$url" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/export/portbridge-manual-blackhole\.txt$ ]] || {
   echo "unexpected URL" >&2; exit 2
 }
-# The directory portbridge reads the list from: its own /blackhole mount.
-data=$(docker inspect hp-portbridge --format '{{range .Mounts}}{{if eq .Destination "/blackhole"}}{{.Source}}{{end}}{{end}}')
+# The directory portbridge reads the list from: the volume behind its
+# /blackhole mount. #3595: portbridge runs as the vps-portbridge stack, which
+# mounts the Compose project's volume vps_portbridge-blackhole by name, so the
+# volume is looked up directly rather than through the (stopped, eventually
+# removed) hp-portbridge container.
+data=$(docker volume inspect vps_portbridge-blackhole --format '{{.Mountpoint}}')
 [[ -n "$data" && -d "$data" && "$data" == /* ]] || {
-  echo "hp-portbridge has no /blackhole mount on this host" >&2; exit 2
+  echo "no vps_portbridge-blackhole volume on this host" >&2; exit 2
 }
 [[ "$data" =~ ^[A-Za-z0-9/_.-]+$ ]] || {
   echo "unexpected volume path" >&2; exit 2

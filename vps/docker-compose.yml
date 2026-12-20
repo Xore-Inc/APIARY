@@ -438,6 +438,9 @@ services:
     build: ./portbridge
     image: xore-portbridge:local
     container_name: hp-portbridge
+    # #3595 (#3587 phase H step 3): LEGACY, the rollback for the swarm stack
+    # vps-portbridge; not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     network_mode: host
     # PROXY protocol (":pp" suffix) preserves the real attacker IP across the
@@ -612,6 +615,9 @@ services:
     volumes:
       - ./portbridge-blackhole-refresh.sh:/usr/local/bin/portbridge-blackhole-refresh.sh:ro
       - portbridge-blackhole:/blackhole
+    # #3595 (#3587 phase H step 3): the vps-portbridge stack carries this as
+    # blackhole-refresh (0 replicas; scale to 1 to opt in). This profile stays
+    # the opt-in for the Compose rollback only.
     profiles: ["blackhole"]
     deploy:
       resources: { limits: { cpus: "0.25", memory: 128M } }
@@ -1135,6 +1141,9 @@ services:
     build: ./p0f
     image: apiary-p0f:latest
     container_name: hp-p0f
+    # #3595 (#3587 phase H step 3): LEGACY, the rollback for the swarm stack
+    # vps-portbridge; not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     network_mode: host
     # p0f's own binary already carries cap_sys_chroot/cap_setgid/cap_net_raw
@@ -1199,6 +1208,9 @@ services:
   portbridge-log-maintenance:
     image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
     container_name: hp-portbridge-log-maintenance
+    # #3595 (#3587 phase H step 3): LEGACY, the rollback for the swarm stack
+    # vps-portbridge; not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     command: ["sh", "/usr/local/bin/portbridge-log-maintenance.sh"]
     environment:
