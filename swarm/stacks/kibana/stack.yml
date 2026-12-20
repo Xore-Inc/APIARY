@@ -107,7 +107,7 @@ networks:
 configs:
   kibana_yml:
     external: true
-    name: kibana_yml_v1
+    name: kibana_yml_v2
     x-apiary-file: ./configs/kibana.yml
 secrets:
   # Created out of band on a manager (ops/swarm/stackctl.py secret create),
