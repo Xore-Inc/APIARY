@@ -536,7 +536,7 @@ jobs:
                stat -c "%n: %s bytes, compiled %y" "$rules"
                echo "Age: ${age}s"
                if [ "$age" -gt 43200 ]; then
-                 echo "That is over twelve hours old -- check hp-suricata-rules-refresh (docker logs hp-suricata-rules-refresh)."
+                 echo "That is over twelve hours old -- check the rules refresh (docker service logs vps-suricata_rules-refresh; Compose rollback: docker logs hp-suricata-rules-refresh)."
                fi
              else
                echo "No compiled suricata.rules found at $rules"

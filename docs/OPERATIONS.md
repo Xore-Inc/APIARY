@@ -561,8 +561,10 @@ as `/var/lib/apiary/rules/suricata-sandbox/releases/<UTC stamp>-<sha12>`
 alerts. By hand: `sudo python3 -I /usr/local/libexec/honeypot-sandbox/ids/sbx_ids.py update-rules`.
 
 **Suricata ET Open** on the honeypot traffic runs on the VPS only:
-`hp-suricata-rules-refresh` runs `suricata-update` every 6 h and live-reloads
-Suricata (SIGUSR2; its limit is 1536M for the reload), and writes
+the `vps-suricata_rules-refresh` swarm task (#3595) runs `suricata-update`
+every 6 h and live-reloads Suricata over its unix command socket
+(`suricatasc -c reload-rules`; its limit is 1536M for the reload; the Compose
+rollback `hp-suricata-rules-refresh` uses SIGUSR2), and writes
 `logs/suricata/feeds/rules-refresh.json`, which the daily, weekly and 15 min
 Sigma runs turn into the `suricata-et-open` freshness row (the daily copy alone
 let the row age past its 18 h window every day, #4403).

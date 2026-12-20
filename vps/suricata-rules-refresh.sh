@@ -72,13 +72,32 @@ interval="${REFRESH_INTERVAL_SECONDS:-21600}" # 6h -- ET Open and friends do not
 retry_interval="${RETRY_INTERVAL_SECONDS:-1800}"
 start_delay="${START_DELAY:-21600}" # first refresh well after the deploy-time suricata-update already ran
 
+# #3595: the swarm stack vps-suricata cannot share Suricata's PID namespace,
+# so there the reload goes over Suricata's unix command socket on a volume
+# both tasks mount (suricata.yaml `unix-command`). `reload-rules` returns
+# once the new rules are loaded, so success here means the engine runs them.
+# The Compose service (pid: service:suricata) keeps the SIGUSR2 path when
+# there is no socket.
+command_socket="${SURICATA_COMMAND_SOCKET:-/var/run/suricata/suricata-command.socket}"
+
 reload_suricata() {
   if [ -z "$enable_live_reload" ]; then
     echo "suricata-rules-refresh: rules on disk refreshed; live reload is disabled (ENABLE_LIVE_RELOAD unset) -- see this script's header" >&2
     return 0
   fi
-  if ! kill -0 1 2>/dev/null; then
-    echo "suricata-rules-refresh: no process visible at PID 1, skipping reload" >&2
+  if [ -S "$command_socket" ]; then
+    if out=$(suricatasc -c reload-rules "$command_socket" 2>&1) &&
+      printf '%s' "$out" | grep -q '"return": *"OK"'; then
+      echo "suricata-rules-refresh: live rule reload over $command_socket: $out" >&2
+      return 0
+    fi
+    echo "suricata-rules-refresh: reload-rules over $command_socket failed: $out" >&2
+    return 1
+  fi
+  # PID 1 is this script itself when no namespace is shared (the stack
+  # without its socket): never signal ourselves.
+  if [ "$$" = 1 ] || ! kill -0 1 2>/dev/null; then
+    echo "suricata-rules-refresh: no command socket at $command_socket and no shared PID namespace, skipping reload" >&2
     return 1
   fi
   kill -USR2 1

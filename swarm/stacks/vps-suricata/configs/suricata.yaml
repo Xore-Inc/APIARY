@@ -1,0 +1,251 @@
+%YAML 1.1
+---
+# Minimal Suricata config for the VPS honeypot.
+# All values not listed here fall back to Suricata compiled-in defaults.
+# The jasonish/suricata image default config is NOT included — this file
+# replaces it.
+#
+# IMPORTANT: HOME_NET must never be "any". Rules using !$HOME_NET with
+# HOME_NET=any produce a NIL address range and fail to parse at startup.
+# Set HOME_NET to the actual VPS public IP via SURICATA_HOME_NET in .env.
+# The --set override in docker-compose.yml injects it at runtime.
+#
+# pcap subdir: Suricata will NOT create pcap/ automatically.
+# Run once on the host before starting the container:
+#   mkdir -p /opt/stacks/apiary/logs/suricata/pcap
+
+# ── Host mode ────────────────────────────────────────────────────────────────
+# router: VPS sees both inbound and outbound traffic on the public interface.
+#         Suricata inspects all packets regardless of direction, which is
+#         correct for a single-NIC host that is both origin and destination.
+#         (sniffer-only is the default and only inspects packets destined for
+#         the local host, missing outbound flows from honeypot services.)
+host-mode: router
+
+vars:
+  address-groups:
+    # Overridden at runtime by --set vars.address-groups.HOME_NET in compose.
+    # Fallback value here must be a real CIDR, never "any".
+    HOME_NET:        "[192.168.0.0/16]"
+    EXTERNAL_NET:    "!$HOME_NET"
+    HTTP_SERVERS:    "$HOME_NET"
+    SMTP_SERVERS:    "$HOME_NET"
+    SQL_SERVERS:     "$HOME_NET"
+    DNS_SERVERS:     "$HOME_NET"
+    TELNET_SERVERS:  "$HOME_NET"
+    AIM_SERVERS:     "$EXTERNAL_NET"
+    DC_SERVERS:      "$HOME_NET"
+    DNP3_CLIENT:     "$HOME_NET"
+    DNP3_SERVER:     "$HOME_NET"
+    MODBUS_CLIENT:   "$HOME_NET"
+    MODBUS_SERVER:   "$HOME_NET"
+    ENIP_CLIENT:     "$HOME_NET"
+    ENIP_SERVER:     "$HOME_NET"
+  port-groups:
+    HTTP_PORTS:      "80"
+    SHELLCODE_PORTS: "!80"
+    ORACLE_PORTS:    1521
+    SSH_PORTS:       22
+    DNP3_PORTS:      20000
+    MODBUS_PORTS:    502
+    FILE_DATA_PORTS: "[$HTTP_PORTS,110,143]"
+    FTP_PORTS:       21
+    VXLAN_PORTS:     4789
+    TEREDO_PORTS:    3544
+
+default-log-dir: /var/log/suricata
+
+stats:
+  enabled: yes
+  interval: 8
+
+outputs:
+  # ── EVE JSON (primary log for EveBox + filebeat) ──────────────────────
+  # #79: eve.json had no rotation from any side and grew ~1GB/day forever.
+  # logrotate+copytruncate was rejected — Filebeat tracks by inode/offset,
+  # and a truncate-in-place under an open harvester loses data. Suricata's
+  # own rotate-interval closes the current file, renames it (the timestamp
+  # baked into filename below), and opens a fresh one -- the suricata-eve
+  # input in analysis/filebeat.yml pins file_identity.fingerprint (#1776/
+  # #2189: Filebeat 9 changed the filestream default from inode/device to
+  # fingerprint, so this can no longer be left implicit), which keeps its
+  # harvester attached to the renamed file through EOF regardless of the
+  # name change, then picks up the new file via the paths glob in
+  # analysis/filebeat.yml. Retention of the rotated files themselves is
+  # handled by the suricata-log-maintenance service below, not by Suricata.
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve-%Y-%m-%d-%H.json
+      rotate-interval: hour
+      community-id: true
+      community-id-seed: 0
+      types:
+        - alert:
+            payload: yes
+            payload-printable: yes
+            packet: yes
+            metadata: yes
+            http-body: yes
+            http-body-printable: yes
+            tagged-packets: yes
+        - anomaly:
+            enabled: yes
+        - http:
+            extended: yes
+        - dns:
+            query: yes
+            answer: yes
+        - tls:
+            extended: yes
+        - files:
+            force-magic: yes
+        - smtp: {}
+        - ssh: {}
+        # #1741: flow and netflow were removed here. They were 80.1% of
+        # Suricata's entire document volume (netflow 3,665,604 + flow 1,931,139
+        # of 6,984,568 over seven days) and the thinnest records it writes --
+        # packets and bytes and little else.
+        #
+        # Zeek's conn.log covers the same ground and more: duration,
+        # bidirectional bytes and packets, conn_state, the history string, the
+        # inferred service, and the fingerprints. The dashboard's traffic
+        # charts read Zeek's ECS-promoted source.bytes/destination.bytes and
+        # source.packets/destination.packets, verified serving from Zeek before
+        # these were deleted.
+        #
+        # Note for anyone reducing Suricata further: pcap-log below is NOT part
+        # of this and must stay. It is Arkime's only packet source (#1737), the
+        # coupling is invisible from both ends, and disabling it does not fail
+        # loudly -- the viewer stays up and silently stops gaining sessions.
+        - dhcp:
+            enabled: no
+            extended: no
+
+  # ── PCAP log — full packet capture, rotated by size ──────────────────
+  #
+  # DO NOT DISABLE. This is the ONLY source of packets for Arkime, and the
+  # coupling is invisible from both ends: nothing here mentions Arkime, and
+  # Arkime just reads a directory with no idea Suricata fills it.
+  #
+  # The chain (#1737):
+  #
+  #   this pcap-log  ->  /opt/stacks/apiary/logs/suricata/pcap/log.pcap.*
+  #                  ->  homeserver sshfs mount of this log dir
+  #                  ->  hp-pcap-sync (copies all but the newest, still-open file)
+  #                  ->  hp-arkime-capture -R file:///opt/arkime/raw --monitor
+  #                  ->  Elasticsearch, then hp-arkime-viewer
+  #
+  # Because Suricata runs here, on the internet-facing NIC, these captures
+  # carry real attacker addresses rather than tunnel addresses. That is why
+  # capture belongs on this host and the import belongs on the other one --
+  # only the homeserver can reach the real Elasticsearch.
+  #
+  # Turning this off does not fail loudly. The viewer stays up and simply
+  # stops gaining sessions, which can go unnoticed for weeks. Any future
+  # proposal to retire Suricata (as the S5 research floated) must first move
+  # pcap capture to another writer on this NIC and confirm Arkime is still
+  # gaining sessions.
+  #
+  # Files land in /var/log/suricata/pcap/ on the host.
+  # The pcap/ subdir must exist before the container starts — Suricata
+  # will NOT create it. If missing it falls back to the root log dir.
+  # Run once on the host: mkdir -p .../logs/suricata/pcap
+  - pcap-log:
+      enabled: yes
+      filename: pcap/log.pcap
+      # 4mb is Suricata's hard minimum (values below crash pcap-log with
+      # "limit less than allowed minimum of 4194304 bytes"). Small limit =
+      # low Arkime ingest latency, since a file is only importable once
+      # rotated/closed. 12500 files gives ~50GB retention.
+      limit: 4mb
+      max-files: 12500
+      compression: none
+      mode: normal
+      use-stream-depth: no
+      honor-pass-rules: no
+
+  # ── Fast log (human-readable alert summary) ───────────────────────────
+  - fast:
+      enabled: yes
+      filename: fast.log
+      append: yes
+
+  # ── Stats log ─────────────────────────────────────────────────────────
+  - stats:
+      enabled: yes
+      filename: stats.log
+      totals: yes
+      threads: no
+
+  - syslog:
+      enabled: no
+
+# ── App-layer parsers (ICS enabled for Conpot traffic) ───────────────────
+app-layer:
+  protocols:
+    modbus:
+      enabled: yes
+      detection-ports:
+        dp: 502
+    enip:
+      enabled: yes
+    dnp3:
+      enabled: yes
+      detection-ports:
+        dp: 20000
+    tls:
+      enabled: yes
+      detection-ports:
+        dp: 443
+    http:
+      enabled: yes
+    ftp:
+      enabled: yes
+    ssh:
+      enabled: yes
+    smtp:
+      enabled: yes
+    dns:
+      tcp:
+        enabled: yes
+      udp:
+        enabled: yes
+
+# ── Rule / classification files ──────────────────────────────────────────
+default-rule-path: /var/lib/suricata/rules
+rule-files:
+  - suricata.rules
+
+classification-file: /etc/suricata/classification.config
+reference-config-file: /etc/suricata/reference.config
+threshold-file: /etc/suricata/threshold.config
+
+# ── Capture (af-packet) ──────────────────────────────────────────────────
+# bpf-filter excludes the WireGuard tunnel to the home server. Without it,
+# Suricata captures its own log traffic (sshfs reads of pcap/eve.json ride
+# the tunnel on this interface) creating a feedback loop that fills
+# pcap-log with 100MB every few seconds. The command-line positional BPF
+# form is ignored in this setup, so it must live here.
+#
+# #2307: the filter must sit on the `default` stanza, not a named one.
+# af-packet matches stanzas by literal interface name, but the real capture
+# NIC is runtime-derived (CAPTURE_INTERFACE, detect-capture-interface.service,
+# #1929/#1932) and has already been renamed once by a reboot (ens6 -> eth0).
+# A named entry here goes stale the moment the NIC is renamed again, and
+# Suricata silently falls back to the unfiltered default instead of erroring.
+# `default` matches whatever `-i` is given, by construction, so there is
+# nothing left here to drift.
+af-packet:
+  - interface: default
+    bpf-filter: "not udp port 51820"
+
+# ── Unix command socket (#3595) ──────────────────────────────────────────
+# The rules refresh asks the running engine for a live reload over this
+# socket (`suricatasc -c reload-rules`) instead of a SIGUSR2 across a shared
+# PID namespace, which swarm services cannot have. The vps-suricata stack
+# shares /var/run/suricata between the two tasks as a volume; the image's
+# entrypoint chowns it to the suricata user.
+unix-command:
+  enabled: yes
+  filename: /var/run/suricata/suricata-command.socket

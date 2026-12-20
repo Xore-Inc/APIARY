@@ -239,3 +239,13 @@ threshold-file: /etc/suricata/threshold.config
 af-packet:
   - interface: default
     bpf-filter: "not udp port 51820"
+
+# ── Unix command socket (#3595) ──────────────────────────────────────────
+# The rules refresh asks the running engine for a live reload over this
+# socket (`suricatasc -c reload-rules`) instead of a SIGUSR2 across a shared
+# PID namespace, which swarm services cannot have. The vps-suricata stack
+# shares /var/run/suricata between the two tasks as a volume; the image's
+# entrypoint chowns it to the suricata user.
+unix-command:
+  enabled: yes
+  filename: /var/run/suricata/suricata-command.socket
