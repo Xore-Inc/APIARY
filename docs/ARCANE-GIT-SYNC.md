@@ -152,6 +152,18 @@ Treat every sync of a running project as a deploy:
    `redeployAfterSync: false` (the flags do not stop this), and sync only in a
    window. Rollback copies of swarm-replaced services are `legacy`-profiled and
    not started by `up`, but check the list before a sync.
+
+   **Stopping a rollback copy (#4918):** `docker stop <name>` plus
+   `docker update --restart=no <name>`, and the live project file must carry
+   the service under `profiles: ['legacy']` (a files-only sync of the merged
+   change). Host tooling that starts containers must not start it either: the
+   VPS `apiary-container-watchdog` skips any Compose service outside its
+   project's default profile, and the homeserver pcap-sync watchdog and
+   `honeypot-log-mounts` refresh the `elk_*` swarm services, never the copies.
+   On 2026-12-20 both watchdogs still started copies (`hp-pcap-sync`,
+   `hp-zeek`, `hp-huginn-sidecar`) next to their stack services, and Arkime
+   imported 124 pcaps twice. Audit: for every running Compose container, its
+   service must be in `docker compose config --services` of its own project.
 3. **Verify after the sync.** Confirm the containers that should have
    restarted are healthy, the one that should be gone is gone, and the
    container that should stay stopped is still stopped (`hp-tanner-redis`

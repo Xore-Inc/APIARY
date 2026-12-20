@@ -94,7 +94,11 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/honeypot-log-mounts
-ExecStartPost=/bin/sh -c 'for container in hp-evebox hp-filebeat hp-pcap-sync; do docker inspect "\$container" >/dev/null 2>&1 && docker restart "\$container" >/dev/null || true; done'
+# #4918: the elk stack's services re-bind the fresh mounts with a new task.
+# A Compose copy is only restarted when it is the one running (before the
+# cutover or after a rollback); a stopped rollback copy stays stopped.
+# \$\$ in the unit is systemd's literal dollar.
+ExecStartPost=/bin/sh -c 'for svc in evebox filebeat pcap-sync; do if docker service inspect "elk_\$\$svc" >/dev/null 2>&1; then docker service update --force --detach --quiet "elk_\$\$svc" >/dev/null || true; elif [ "\$\$(docker inspect -f "{{.State.Running}}" "hp-\$\$svc" 2>/dev/null)" = true ]; then docker restart "hp-\$\$svc" >/dev/null || true; fi; done'
 RemainAfterExit=yes
 Restart=on-failure
 RestartSec=15s

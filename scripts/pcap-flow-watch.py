@@ -85,7 +85,7 @@ def pcap_body(p: dict) -> str:
             f"- newest pcap in arkime-raw: {p['dest_age_min']} min old (window {p['max_age_min']} min)",
             f"- reading: {p['reason']}",
             "",
-            "Check `docker ps -a --filter name=hp-pcap-sync`, `systemctl status apiary-pcap-sync-watchdog` and the sshfs mount "
+            "Check `docker service ps elk_pcap-sync`, `systemctl status apiary-pcap-sync-watchdog` and the sshfs mount "
             "(docs/SENSORS.md, pcap-sync).",
         ]
     )

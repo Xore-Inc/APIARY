@@ -47,6 +47,14 @@ case "$1" in
     exit 1
     ;;
   compose)
+    case "$*" in
+      *"config --services"*)
+        # #4918: the project's default-profile services
+        [ "${CONFIG_EXIT:-0}" = 0 ] || exit "$CONFIG_EXIT"
+        printf '%s\n' $DEFAULT_SERVICES
+        exit 0
+        ;;
+    esac
     exit "${COMPOSE_EXIT:-0}"
     ;;
 esac
@@ -67,6 +75,8 @@ class WatchdogEscalationTest(unittest.TestCase):
         labels: dict[str, str] | None = None,
         compose_exit: int = 0,
         compose_file_exists: bool = True,
+        default_services: str = "traefik traefik-log-rotate",
+        config_exit: int = 0,
     ) -> tuple[int, str, list[str]]:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -96,6 +106,8 @@ class WatchdogEscalationTest(unittest.TestCase):
                 CALL_LOG=str(call_log),
                 START_ERROR=start_error,
                 COMPOSE_EXIT=str(compose_exit),
+                DEFAULT_SERVICES=default_services,
+                CONFIG_EXIT=str(config_exit),
                 # an hour ago, well past GRACE_SECONDS
                 FINISHED_AT=subprocess.run(
                     ["date", "-u", "-d", "1 hour ago", "-Iseconds"],
@@ -113,7 +125,12 @@ class WatchdogEscalationTest(unittest.TestCase):
 
     @staticmethod
     def compose_calls(calls: list[str]) -> list[str]:
-        return [c for c in calls if c.startswith("compose ")]
+        """The recreates (`compose ... up`), not the read-only profile lookups."""
+        return [c for c in calls if c.startswith("compose ") and " up " in c]
+
+    @staticmethod
+    def start_calls(calls: list[str]) -> list[str]:
+        return [c for c in calls if c.startswith("start ")]
 
     def test_a_stale_namespace_binding_is_escalated_to_a_compose_recreate(self) -> None:
         code, stderr, calls = self.run_watchdog(start_error=NAMESPACE_ERROR)
@@ -169,6 +186,29 @@ class WatchdogEscalationTest(unittest.TestCase):
         self.assertEqual(len(self.compose_calls(calls)), 1)
         self.assertIn("needs manual attention", stderr)
         self.assertNotIn("recreated --", stderr)
+
+    def test_a_rollback_copy_outside_the_default_profile_stays_stopped(self) -> None:
+        # #4918: hp-zeek's service sits under `profiles: ['legacy']` once the
+        # vps-capture stack runs it; a plain `up` would not start it, so the
+        # watchdog must not either.
+        code, stderr, calls = self.run_watchdog(default_services="traefik oidc-arkime")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.start_calls(calls), [], "a rollback copy must never be started")
+        self.assertEqual(self.compose_calls(calls), [])
+        self.assertIn("left stopped", stderr)
+        self.assertIn("#4918", stderr)
+
+    def test_an_undecidable_profile_keeps_the_old_behaviour(self) -> None:
+        # A compose config error must not silently disable the safety net.
+        code, stderr, calls = self.run_watchdog(config_exit=1)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.start_calls(calls)), 1)
+        self.assertIn("restarted", stderr)
+
+    def test_a_default_profile_service_is_still_started(self) -> None:
+        code, stderr, calls = self.run_watchdog()
+        self.assertEqual(len(self.start_calls(calls)), 1)
+        self.assertNotIn("left stopped", stderr)
 
 
 if __name__ == "__main__":

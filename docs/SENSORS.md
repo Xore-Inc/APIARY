@@ -257,12 +257,16 @@ mount to the local `logs/arkime-raw/`, where inotify works and
 seconds after it lands. It deliberately uses plain `cp` to the final name —
 Arkime reacts to `IN_CLOSE_WRITE` only, so a rename would be invisible.
 
-If pcap-sync stops (#4353: it exited 137 in a VPS outage on 2026-12-04 and
-stayed down for two hours, because Docker treats an API stop as a stop for
-every restart policy), `apiary-pcap-sync-watchdog.timer`
-(`scripts/install-pcap-sync-watchdog.sh`) starts it again within five minutes
-once the sshfs source answers, and restarts it when the VPS side has fresh
-pcaps but arkime-raw has had nothing for 30 minutes. `scripts/pcap-flow-watch.py`
+pcap-sync runs as the swarm service `elk_pcap-sync` (#4806); Swarm replaces a
+stopped or unhealthy task. `apiary-pcap-sync-watchdog.timer`
+(`scripts/install-pcap-sync-watchdog.sh`, #4353) forces a new task when the
+VPS side has fresh pcaps but arkime-raw has had nothing for 30 minutes. It
+never touches the Compose copy `hp-pcap-sync` while the service exists: two
+copiers make Arkime import every pcap twice, because each `cp` fires
+`IN_CLOSE_WRITE` again (#4918, 124 pcaps on 2026-12-20). Only without the
+service (before the cutover, or after a rollback to Compose) does it start a
+stopped `hp-pcap-sync` once the sshfs source answers, as it did after the
+2026-12-04 VPS outage that left the container down for two hours. `scripts/pcap-flow-watch.py`
 (hourly, `feed-freshness-watch.yml`) opens a `pcap-flow-alarm` issue when no
 pcap reached arkime-raw for an hour.
 
