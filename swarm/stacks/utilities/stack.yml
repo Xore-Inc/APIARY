@@ -249,7 +249,7 @@ services:
         apiary.pause.reason: "host watchdog, NEVER in scripts/honeypot-pause.sh"
 
   reporter:
-    image: ghcr.io/xore-inc/honeypot-reporter@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    image: ghcr.io/xore-inc/honeypot-reporter@sha256:db687286f5628701997c90206eb3fb6a60b9aa37db72b85879dff9d26768e998
     user: "0:0"
     environment:
       REPORTER_COOLDOWN_HOURS: "24"

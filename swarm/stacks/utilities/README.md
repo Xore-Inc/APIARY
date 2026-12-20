@@ -24,12 +24,15 @@ The Compose services stay as `legacy` rollback copies.
 
 ## Secrets (once, from stdin)
 
+The values come from the Compose project's `.env` on the homeserver and are
+piped into `stackctl secret create`, never put on a command line or printed:
+
 ```bash
-# on the homeserver; the values come from the project .env, never a command line
-sudo grep -m1 '^DISK_MONITOR_ES_USERNAME=' /var/dockge/stacks/honeypot-utilities/.env \
-  | cut -d= -f2- | tr -d '\n' | docker secret create utilities_disk_monitor_es_username_v1 -
-sudo grep -m1 '^DISK_MONITOR_ES_PASSWORD=' /var/dockge/stacks/honeypot-utilities/.env \
-  | cut -d= -f2- | tr -d '\n' | docker secret create utilities_disk_monitor_es_password_v1 -
+for k in USERNAME PASSWORD; do
+  n=$(echo "$k" | tr 'A-Z' 'a-z')
+  ssh homeserver "sudo -n grep -m1 '^DISK_MONITOR_ES_$k=' /var/dockge/stacks/honeypot-utilities/.env | cut -d= -f2- | tr -d '\n'" \
+    | python3 ops/swarm/stackctl.py secret create "utilities_disk_monitor_es_${n}_v1"
+done
 ```
 
 ## Cutover
