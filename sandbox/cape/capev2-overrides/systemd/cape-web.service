@@ -1,12 +1,12 @@
-# CAPEv2's systemd/cape-web.service (Granian, uv era, upstream 76ea2a63). The
+# CAPEv2's systemd/cape-web.service (Granian, uv era, upstream 358794af). The
 # one change: GRANIAN_HOST is loopback, not 0.0.0.0. CAPE's web/API is
 # consumed only by the host-side worker (sandbox/cape/worker, CAPE_API_BASE);
 # nothing else needs to reach it (#314).
 [Unit]
 Description=CAPE Web UI (Granian WSGI)
 Documentation=https://github.com/kevoreilly/CAPEv2
-Wants=cape-rooter.service
-After=cape-rooter.service
+Wants=network-online.target cape-rooter.service
+After=network-online.target postgresql.service pgbouncer.service cape-rooter.service
 
 [Service]
 Type=exec

@@ -1,4 +1,4 @@
-# CAPEv2's systemd/cape-processor.service (uv era, upstream 76ea2a63).
+# CAPEv2's systemd/cape-processor.service (uv era, upstream 358794af).
 # Unmodified apart from the uv environment: report post-processing needs no
 # elevated access, only /opt/CAPEv2/storage. CAPE_PARALLEL lowered from 7 to 2:
 # one KVM detonation runs at a time on this host (#320).
