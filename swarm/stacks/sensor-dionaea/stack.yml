@@ -3,12 +3,13 @@
 # arcane/home/honeypot-dionaea/compose.yml, which keeps the dionaea service
 # defined as the rollback (see README.md next to this file).
 #
-# hp-tftp-relay stays a Compose service (no PROXY header on TFTP, so its
-# source attribution cannot move yet). Option 1 on #3593 (Xore, 2026-11-08):
-# this stack owns the attachable overlay `decoy` (10.200.28.0/24) and the
-# relay joins it as the external network sensor-dionaea_decoy, keeping
-# TFTP_TARGET=dionaea:69. Arcane aliases the service by its short name
-# (`dionaea`), so the relay finds it by the same name as under Compose.
+# The TFTP relay is the second service of this stack (#3587, 2026-12-20;
+# before that hp-tftp-relay was a Compose container joining the `decoy`
+# overlay, option 1 on #3593). It reaches dionaea as `dionaea:69` on `decoy`,
+# the same name as under Compose. Its attribution does not change: TFTP has
+# no PROXY header, and the relay's host-mode udp 1069 port is DNATed exactly
+# like the Compose port was, so the relay still sees the portbridge peer and
+# logs {relay_port, client_ip} per session for ip-enrichment-worker (#747).
 #
 # endpoint_mode dnsrr, not the default VIP (smoke 2026-11-08): through the VIP
 # the request reaches dionaea, but dionaea answers from a new TFTP port (TID)
@@ -49,7 +50,7 @@
 #
 # Reached from the VPS on the public ports (portbridge, no PROXY header; the
 # ip_enrichment tunnel join attributes by via_port, which host mode keeps) and
-# on public udp 69 via portbridge -> 10.8.0.2:1069 -> hp-tftp-relay.
+# on public udp 69 via portbridge -> 10.8.0.2:1069 -> the tftp-relay service.
 services:
   dionaea:
     image: ghcr.io/xore-inc/honeypot-dionaea@sha256:71ff02cbae5dc7cc8daf2c6a314bcd52eb734b8a541c6c9887220587f39e4d22
@@ -241,11 +242,76 @@ services:
         order: stop-first
       labels:
         apiary.pause: unit
-        apiary.pause.reason: "UNIT with hp-tftp-relay (Compose) in scripts/honeypot-pause.sh: dionaea first, relay second"
+        apiary.pause.reason: "UNIT with the tftp-relay service in scripts/honeypot-pause.sh: dionaea first, relay second"
+
+  # TFTP picks a new server port (TID) after the request. The relay keeps the
+  # exchange inside the overlay so the edge needs one stable UDP port. Same
+  # container as arcane/home/honeypot-dionaea/compose.yml's tftp-relay, which
+  # stays defined behind `profiles: [legacy]` as the rollback.
+  tftp-relay:
+    image: ghcr.io/xore-inc/honeypot-tftp-relay@sha256:6e01b314b9466f6cdc6dd12da284ea964a209d4ae5be7a4703e8161d00906fd1
+    environment:
+      # dnsrr: the name is the dionaea task address, so dionaea's reply from a
+      # new TFTP port is accepted. Re-resolved per new session, so it follows
+      # a replaced task.
+      TFTP_TARGET: dionaea:69
+    ports:
+      - target: 1069
+        published: 1069
+        protocol: udp
+        mode: host
+    volumes:
+      # #747: {relay_port, client_ip} per session for ip-enrichment-worker.
+      - type: bind
+        source: /opt/stacks/apiary/logs/tftp-relay
+        target: /logs
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [decoy]
+    healthcheck:
+      # FROM scratch: the binary checks that its own listener is up (#3587).
+      test: ["CMD", "/tftp-relay", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 30s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # Host-mode port: two tasks must never contend for it.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 30s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: unit
+        apiary.pause.reason: "UNIT with dionaea in scripts/honeypot-pause.sh: dionaea first, relay second"
 networks:
   decoy:
     driver: overlay
-    # Attachable: hp-tftp-relay (Compose) joins it (#3593 option 1).
+    # Attachable: the Compose hp-tftp-relay, now the rollback copy, joins it
+    # (#3593 option 1). The tftp-relay service above uses it directly.
     attachable: true
     # Pinned inside the fleet pool (#3763); unique across stacks.
     ipam:
