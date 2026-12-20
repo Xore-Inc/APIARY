@@ -1,7 +1,11 @@
-"""#4806 (#3587 phase D step 3): the init stack does what honeypot-init does."""
+"""#4806 (#3587 phase D step 3): the init stack runs honeypot-init's two updaters.
+
+The bootstrap one-shots stay Compose while swarm jobs loop on this cluster (#4910).
+"""
 
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -15,14 +19,9 @@ except ImportError:  # pragma: no cover
 ROOT = Path(__file__).resolve().parents[2]
 STACK = ROOT / "swarm/stacks/init"
 COMPOSE = ROOT / "arcane/home/honeypot-init"
-JOBS = (
-    "persona-log-init",
-    "elasticsearch-setup",
-    "honeypot-kibana-setup",
-    "arkime-init",
-    "snare-clone",
-)
-COMPOSE_SERVICES = (
+INSTALLER = ROOT / "scripts/install-homeserver.sh"
+UPDATERS = ("geoipupdate", "threat-cidrs-refresh")
+ONE_SHOTS = (
     "persona-apply",
     "log-init",
     "elasticsearch-setup",
@@ -30,31 +29,7 @@ COMPOSE_SERVICES = (
     "arkime-init",
     "snare-clone",
     "init-complete",
-    "geoipupdate",
-    "threat-cidrs-refresh",
 )
-COPIES = {
-    "elasticsearch-setup.sh": COMPOSE / "analysis/elasticsearch-setup.sh",
-    "honeypot-kibana-setup.sh": COMPOSE / "analysis/honeypot-kibana-setup.sh",
-    "config.ini": COMPOSE / "arkime/config.ini",
-    "composable-templates.js": COMPOSE / "arkime/composable-templates.js",
-}
-# The Compose comment that only explains Compose's `$$` escape.
-DOLLAR_COMMENT = (
-    "  # A doubled dollar sign is compose's escape for a literal one; a bare\n"
-    "  # reference would be interpolated by compose instead, warning that the\n"
-    "  # variable is not set (this is a shell counter, not an .env one) --\n"
-    "  # including here in the comment, which is interpolated too.\n"
-)
-
-
-def arkime_from_compose(text: str) -> str:
-    """The Compose arkime-init command as the shell runs it, password from a secret."""
-    text = text.replace(DOLLAR_COMMENT, "").replace("$$", "$")
-    return text.replace(
-        '"${ARKIME_ADMIN_PASSWORD:-change-me-arkime}"',
-        '"${ARKIME_ADMIN_PASSWORD:?ARKIME_ADMIN_PASSWORD is required}"',
-    )
 
 
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
@@ -64,80 +39,63 @@ class InitStackTest(unittest.TestCase):
         self.compose = yaml.safe_load((COMPOSE / "compose.yml").read_text())
         self.cs = self.compose["services"]
 
-    def test_config_copies_match_compose(self) -> None:
-        for name, source in COPIES.items():
-            self.assertEqual(
-                (STACK / "configs" / name).read_bytes(),
-                source.read_bytes(),
-                f"{name}: bump its init_*_vN config and copy it again",
-            )
+    def test_stack_runs_only_the_updaters(self) -> None:
+        self.assertEqual(sorted(self.stack["services"]), sorted(UPDATERS))
+        self.assertFalse((STACK / "configs").exists())
 
-    def test_inline_commands_match_compose(self) -> None:
-        self.assertEqual(
-            (STACK / "configs/log-init.sh").read_text(), self.cs["log-init"]["command"][2]
-        )
-        compose_arkime = self.cs["arkime-init"]["command"][2]
-        self.assertIn(DOLLAR_COMMENT, compose_arkime)
-        self.assertEqual(
-            (STACK / "configs/arkime-init.cmd").read_text(), arkime_from_compose(compose_arkime)
-        )
-        self.assertEqual(
-            self.stack["services"]["snare-clone"]["command"], self.cs["snare-clone"]["command"]
-        )
+    def test_no_swarm_jobs_anywhere(self) -> None:
+        # #4910: replicated-job services re-run forever on this cluster.
+        for stack_file in sorted((ROOT / "swarm/stacks").glob("*/stack.yml")):
+            doc = yaml.safe_load(stack_file.read_text()) or {}
+            for name, svc in (doc.get("services") or {}).items():
+                mode = ((svc or {}).get("deploy") or {}).get("mode", "replicated")
+                self.assertNotIn(mode, ("replicated-job", "global-job"), f"{stack_file}: {name}")
 
-    def test_persona_apply_gates_log_init(self) -> None:
-        # An invalid persona manifest must keep log-init.done from being written.
-        cmd = self.stack["services"]["persona-log-init"]["command"][2]
-        self.assertTrue(cmd.startswith(" ".join(self.cs["persona-apply"]["command"]) + " && "))
-        self.assertIn(" && exec sh /usr/local/bin/log-init.sh", cmd)
-
-    def test_jobs_are_jobs_with_markers_where_compose_had_them(self) -> None:
-        for name, svc in self.stack["services"].items():
-            mode = svc["deploy"]["mode"]
-            self.assertEqual(mode == "replicated-job", name in JOBS, name)
-        for name in ("persona-log-init", "elasticsearch-setup", "arkime-init", "snare-clone"):
-            targets = [v["target"] for v in self.stack["services"][name]["volumes"]]
-            self.assertIn("/markers", targets, name)
-
-    def test_compose_services_are_legacy(self) -> None:
-        self.assertEqual(sorted(self.cs), sorted(COMPOSE_SERVICES))
-        for name in COMPOSE_SERVICES:
+    def test_one_shots_are_default_compose_services(self) -> None:
+        self.assertEqual(sorted(self.cs), sorted(ONE_SHOTS + UPDATERS))
+        for name in ONE_SHOTS:
+            self.assertNotIn("profiles", self.cs[name], name)
+        for name in UPDATERS:
             self.assertEqual(self.cs[name].get("profiles"), ["legacy"], name)
 
+    def test_updaters_match_compose(self) -> None:
+        # Compose builds ./geoipupdate; the stack runs CI's build of it.
+        geo = self.stack["services"]["geoipupdate"]
+        self.assertEqual(self.cs["geoipupdate"]["build"], "./geoipupdate")
+        self.assertTrue(geo["image"].startswith("ghcr.io/xore-inc/honeypot-geoipupdate@sha256:"))
+        threat = self.stack["services"]["threat-cidrs-refresh"]
+        self.assertEqual(threat["image"], self.cs["threat-cidrs-refresh"]["image"])
+        compose_cmd = self.cs["threat-cidrs-refresh"]["command"]
+        for cmd in (" ".join(threat["command"]), compose_cmd):
+            self.assertIn("bash /geoip/refresh-threat-cidrs.sh", cmd)
+
     def test_credentials_only_as_secrets(self) -> None:
-        names = (
-            "ES_USERNAME",
-            "ES_PASSWORD",
-            "ES_HOME_NET",
-            "PUBLIC_IP",
-            "KIBANA_USERNAME",
-            "KIBANA_PASSWORD",
-            "ARKIME_ADMIN_PASSWORD",
-            "ARKIME__elasticsearchBasicAuth",
-            "ARKIME__passwordSecret",
-            "GEOIPUPDATE_ACCOUNT_ID",
-            "GEOIPUPDATE_LICENSE_KEY",
-        )
-        for svc_name, svc in self.stack["services"].items():
-            env = svc.get("environment") or {}
-            for name in names:
-                self.assertNotIn(name, env, svc_name)
+        env = self.stack["services"]["geoipupdate"]["environment"]
+        self.assertNotIn("GEOIPUPDATE_ACCOUNT_ID", env)
+        self.assertNotIn("GEOIPUPDATE_LICENSE_KEY", env)
+        self.assertEqual(env["GEOIPUPDATE_ACCOUNT_ID_FILE"], "/run/secrets/maxmind_account_id")
+        self.assertEqual(env["GEOIPUPDATE_LICENSE_KEY_FILE"], "/run/secrets/maxmind_license_key")
         for secret in self.stack["secrets"].values():
             self.assertIs(secret["external"], True)
-        self.assertEqual(
-            self.stack["secrets"]["arkime_password_secret"]["name"], "arkime_password_secret_v1"
-        )
 
-    def test_secret_files_readable_by_the_image_user(self) -> None:
-        uids = {"elasticsearch-setup": "1000", "honeypot-kibana-setup": "100"}
-        for name, uid in uids.items():
-            for secret in self.stack["services"][name]["secrets"]:
-                self.assertEqual(secret["uid"], uid, (name, secret["source"]))
 
-    def test_volumes_are_reused_not_created(self) -> None:
-        for name, vol in self.stack["volumes"].items():
-            self.assertIs(vol["external"], True, name)
-            self.assertEqual(vol["name"], name)
+class InstallerTest(unittest.TestCase):
+    def setUp(self) -> None:
+        text = INSTALLER.read_text()
+        start = text.index("step_start_init() {")
+        self.body = text[start : text.index("\n}\n", start)]
+
+    def test_one_shots_always_start(self) -> None:
+        # No early return when the init stack exists: the bootstrap still runs.
+        self.assertNotIn("return 0\n  fi\n  # #1255", self.body)
+        self.assertIn("docker compose -f compose.yml config --services", self.body)
+        self.assertIn('docker compose -f compose.yml up -d "${services[@]}"', self.body)
+
+    def test_legacy_updaters_only_without_the_stack(self) -> None:
+        self.assertIn("docker service inspect init_threat-cidrs-refresh", self.body)
+        added = re.findall(r"services\+=\(([^)]*)\)", self.body)
+        self.assertEqual(added, ["threat-cidrs-refresh geoipupdate", "threat-cidrs-refresh"])
+        self.assertRegex(self.body, r"if \(\(init_stack\)\); then\n\s+echo")
 
 
 if __name__ == "__main__":
