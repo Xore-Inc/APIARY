@@ -45,7 +45,7 @@ x-runtime-defaults: &runtime-defaults
 services:
   elasticsearch:
     <<: *runtime-defaults
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.7@sha256:8aa3b18f6a26880f4c2fa1ffb37a48213e201b0b6a1a47412c66b1f5d533de91
+    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:c0cab173f756cfbb131ac7bf9b75804e38bf4b092120403f0b3473346ced185a
     container_name: hp-elasticsearch
     # #3596 (swarm phase 9 leg D): Elasticsearch runs as
     # swarm/stacks/elasticsearch on the same volume. This container is the
@@ -174,7 +174,7 @@ services:
   # Never a published port (portbridge forwards the public 9200 to 10.8.0.2).
   elasticsearch-shim:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: hp-elasticsearch-shim
     restart: unless-stopped
     # #3981: TLS end to end. The shim only passes TCP through to ES's own
@@ -213,7 +213,7 @@ services:
           memory: 128M
   kibana:
     <<: *runtime-defaults
-    image: docker.elastic.co/kibana/kibana:9.5.7@sha256:e34ecf8da9b5d858cbdff21a9049b4f21ee99e1039933b20c4fbdf8b500eabf5
+    image: ghcr.io/xore-inc/base-kibana:9.6.0@sha256:0f2aca632609447417085bac215a979834a563c63b300dd3858e1a6298a41e7b
     container_name: hp-kibana
     # #3596 (swarm phase 9): Kibana runs as swarm/stacks/kibana. This
     # container is the rollback only: kept stopped, never started by a
@@ -277,7 +277,7 @@ services:
           memory: 2G
   filebeat:
     <<: *runtime-defaults
-    image: docker.elastic.co/beats/filebeat:9.5.7@sha256:6249b9ebe009870253817e73276ada580751aba41844bbb7923f9b764d3e94ad
+    image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:3671243afc8617c5dccc47c7e15ac9837927040b92937347f722cb912c69283b
     container_name: hp-filebeat
     restart: unless-stopped
     user: root
@@ -438,7 +438,7 @@ services:
           memory: 1G
   # ===================== Arkime — full PCAP search & analysis =====================
   #
-  # Image: ghcr.io/arkime/arkime/arkime:v6.9.2 (pinned by digest below)
+  # Image: ghcr.io/arkime/arkime/arkime:v6.9.3 (pinned by digest below)
   #   NOTE: three path segments (arkime/arkime/arkime) — the two-segment path
   #   ghcr.io/arkime/arkime is the repository namespace and returns 'denied'
   #   without authentication. The correct pullable image is the three-segment form.
@@ -679,7 +679,7 @@ services:
   # needed for the chmod once root no longer owns the path post-chown).
   arkime-pcap-init:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:95ba5d5b958884fad72d261ca704f08e062fc248424051ba6532a9994d10f88f
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
     container_name: hp-arkime-pcap-init
     restart: "no"
     entrypoint: ["/bin/sh", "-c"]
@@ -701,7 +701,7 @@ services:
     # the exact deadlock this container hit live -- "Waiting for reader
     # slot N to drain, finishWaiting=255" repeating forever until manually
     # restarted. v6.8.0 is the latest stable release and includes it.
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:95ba5d5b958884fad72d261ca704f08e062fc248424051ba6532a9994d10f88f
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
     container_name: hp-arkime-capture
     restart: unless-stopped
     # Offline import mode: -R watches the locally synced pcap dir (see
@@ -856,7 +856,7 @@ services:
     <<: *runtime-defaults
     # #1497: pinned for the same reason as arkime-capture above -- keep
     # both in lockstep, same image either way.
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:95ba5d5b958884fad72d261ca704f08e062fc248424051ba6532a9994d10f88f
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
     container_name: hp-arkime-viewer
     restart: unless-stopped
     # #126: waits on the marker directly instead of depends_on-ing
@@ -952,7 +952,7 @@ services:
   # Networkless except for Elasticsearch: it reads two local paths and posts.
   # It never fetches anything, and it never executes what it reads.
   extracted-file-importer:
-    image: docker.io/library/python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+    image: ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165
     container_name: hp-extracted-file-importer
     restart: unless-stopped
     read_only: true

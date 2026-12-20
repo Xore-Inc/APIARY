@@ -63,7 +63,10 @@ FAMILIES = [
     "huginn-v1-*",
     "extracted-files-v1-*",
     "arkime_sessions3-*",
-    "dead-letter-honeypot",
+    # Wildcard on purpose: dead-letter-60d deletes the index when its last
+    # document ages out, and a concrete name that no longer exists makes
+    # _ilm/explain answer 404 (the whole watch then reads as "ES unreadable").
+    "dead-letter-honeypot*",
 ]
 DURATION = re.compile(r"^(\d+)(ms|s|m|h|d)$")
 UNIT_MS = {"ms": 1, "s": 1000, "m": 60_000, "h": 3_600_000, "d": 86_400_000}

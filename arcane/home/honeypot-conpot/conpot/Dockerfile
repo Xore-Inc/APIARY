@@ -20,7 +20,7 @@
 # pyproject pin over anything already on the interpreter; --override is the
 # one install-time lever that wins over an exact a==b dependency pin without
 # patching pyproject.toml itself.
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS build
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7 AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
@@ -71,7 +71,7 @@ RUN python3 /tmp/json_log_rotation_patch.py && rm /tmp/json_log_rotation_patch.p
 COPY healthcheck.py /usr/local/bin/conpot-healthcheck.py
 RUN chmod 755 /usr/local/bin/conpot-healthcheck.py
 
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7
 
 # apt-get upgrade (not just install): trivy flagged libzstd1 HIGH
 # (CVE-2026-124851) in this base's own Debian package set, fixed in a point
@@ -105,6 +105,15 @@ RUN rm -rf /usr/local/lib/python3.15/site-packages/pip \
            /usr/local/lib/python3.15/site-packages/pip-*.dist-info
 
 COPY conpot.cfg /etc/conpot/conpot.cfg
+
+# #4797: python:3.15-slim brings Debian's setuid/setgid set (chage chfn chsh
+# expiry gpasswd mount newgrp passwd su umount). conpot runs as uid 2000 and
+# never execs any of them, so the bits only matter as an escalation path. The
+# swarm sensor gate (#3593) wants none in the image, independent of the
+# host's daemon-wide no-new-privileges. Strip them and fail the build if any
+# survive (a later base or package could add new ones).
+RUN find / -xdev -type f -perm /6000 -exec chmod a-s,g-s {} + \
+    && test -z "$(find / -xdev -type f -perm /6000)"
 
 USER conpot
 

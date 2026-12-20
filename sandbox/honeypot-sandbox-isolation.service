@@ -5,7 +5,9 @@ Description=Host egress-deny for the detonation bridges virbr-hpsbx, virbr-cape,
 # bridge sysctls are applied by udev when libvirt creates each bridge
 # (90-apiary-sandbox-bridges.conf) and re-pinned by every runner before a boot.
 After=nftables.service firewalld.service
-Before=libvirtd.service virtqemud.service virtnetworkd.service honeypot-sandbox-worker.service honeypot-sandbox-worker.path honeypot-cape-worker.path cape.service
+# Ordered before the queue workers' services, not their .path units: a .path unit
+# comes before basic.target, so Before= on it closes a boot cycle (#3742).
+Before=libvirtd.service virtqemud.service virtnetworkd.service honeypot-sandbox-worker.service honeypot-cape-worker.service cape.service
 
 [Service]
 Type=oneshot

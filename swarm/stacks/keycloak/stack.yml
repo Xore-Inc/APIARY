@@ -26,7 +26,7 @@ services:
   postgres:
     # Same digest as the Compose rollback: the same PGDATA is opened by the
     # same server version either way, no conversion.
-    image: ghcr.io/xore-inc/base-postgres:18.7-bookworm@sha256:3663958aad2a15cec355a7070a95e6e5eac5a0106f908920c4681d77db8adbe6
+    image: ghcr.io/xore-inc/base-postgres:18.7-bookworm@sha256:17e7842defd9bf098a7e5817dbec8a6b13c681c113e72863129687ba84eff742
     labels:
       apiary.swarm.migration: keycloak
     environment:
@@ -94,7 +94,7 @@ services:
         apiary.pause.reason: "identity tier (scripts/honeypot-pause.sh NEVER): the dashboard, Arcane and every oidc-* gateway authenticate through it"
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    image: quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
     labels:
       apiary.swarm.migration: keycloak
     entrypoint: ["/bin/bash", "-ec"]

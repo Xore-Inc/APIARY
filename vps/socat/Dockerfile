@@ -12,7 +12,7 @@
 # alpine/socat it does not run as root. Every relay only listens on an
 # unprivileged TCP port and dials out, and Docker gives containers
 # net.ipv4.ip_unprivileged_port_start=0 anyway.
-FROM ghcr.io/xore-inc/base-alpine:3.24@sha256:3f829d39fe4f1ea58ea5d2936dcbaaad738862229b8ba7608e30920c4e0fad6c
+FROM ghcr.io/xore-inc/base-alpine:3.25@sha256:83acee8b1bd9a26708d36049f5e762f10b5a9b83dcd8292453dd30a5ca151e74
 
 RUN apk --no-cache -U upgrade \
     && apk --no-cache add socat \

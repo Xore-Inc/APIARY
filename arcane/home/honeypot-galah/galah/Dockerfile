@@ -69,7 +69,7 @@
 # the golang:1.23 build stage, zero compatibility risk) plus
 # netcat-openbsd for the same `nc -z` HEALTHCHECK convention alpine gives
 # every other sensor here via busybox-extras.
-FROM ghcr.io/xore-inc/base-golang:1.27-trixie@sha256:b39d86163150719970886801de13655eb91c37706ae417f7c9b84e49c9ef1792 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-trixie@sha256:0b10e2948815f16be19fba62138f958d48d3fbfaa76e0aca70aedfdbe5e66ce6 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends python3 git \
  && rm -rf /var/lib/apt/lists/*
 ARG GALAH_REF=8f77b85e892731cf1402963d8121c79fef0e59c7
@@ -81,11 +81,20 @@ RUN python3 /tmp/timeout_patch.py
 COPY json_log_rotation_patch.py /tmp/json_log_rotation_patch.py
 RUN python3 /tmp/json_log_rotation_patch.py
 RUN go mod download
+# #4776: upstream's go.mod at GALAH_REF pins golang.org/x/crypto v0.23.0,
+# golang.org/x/net v0.25.0 and google.golang.org/grpc v1.62.1, with 19 critical
+# and further high advisories fixed in x/crypto 0.52.0, x/net 0.60.0 and grpc
+# 1.79.3. Raise the three modules (and what they pull) to their newest
+# releases here, as a recorded deviation from upstream until its go.mod moves;
+# drop this step once the pinned ref already requires these versions or newer.
+RUN go get golang.org/x/crypto@v0.62.0 golang.org/x/net@v0.65.0 \
+      google.golang.org/grpc@v1.86.0 \
+ && go mod tidy
 RUN CGO_ENABLED=1 GOOS=linux go build -trimpath \
     -ldflags "-s -w -X main.version=$GALAH_REF" \
     -o /galah ./cmd/galah
 
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:338964a640f6493365ac87471dcefbfda409729f482a53cdafbff36690367971
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:04559031762db41d0db094f917c797d4f7b30c613f4d7ce668ec8055f59735b9
 # #3964: upgrade the packages this layer inherits from the trixie-slim digest to
 # the Debian security fixes it predates (zlib1g CVE-2026-85091 and libzstd1
 # CVE-2026-124851 are fixable in the pinned digest). A fix we can apply

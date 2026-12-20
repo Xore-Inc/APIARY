@@ -33,3 +33,14 @@ xpack.security.authc.providers:
 xpack.fleet.enabled: false
 telemetry.enabled: false
 monitoring.ui.container.elasticsearch.enabled: true
+
+# #4840: with Fleet off, Kibana also disables securitySolution (it requires
+# fleet), so that plugin's saved-object types are not registered. Four of its
+# default objects (watchlist-config, watchlist-entity-source x2,
+# security:reference-data) were written on the first start (2026-10-18) before
+# Fleet was turned off. 9.5.x tolerated them; the 9.6.0 migration stops with
+# "unknown saved object types". Superuser cannot delete from the restricted
+# .kibana_security_solution index, so the migration drops them itself. The
+# setting only applies while migrating to 9.6.0; remove it with the next
+# Kibana version bump.
+migrations.discardUnknownObjects: "9.6.0"

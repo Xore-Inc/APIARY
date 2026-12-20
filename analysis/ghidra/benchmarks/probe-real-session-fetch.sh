@@ -55,7 +55,7 @@ es_host="${PROBE_REAL_SESSION_ES_HOST:-http://elasticsearch:9200}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 fetch_hits() { # $1: ES query body -- read-only _search, nothing written
-  docker run --rm --network honeynet ghcr.io/xore-inc/base-curl:8.23.0@sha256:63470d4c69a7d2a6b16afeedf61d1b6e5a829b859003b11959e0de5731cc9bda -s \
+  docker run --rm --network honeynet ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e -s \
     -H 'Content-Type: application/json' \
     "$es_host/honeypot-v2-*/_search" -d "$1" |
     jq '.hits.hits'

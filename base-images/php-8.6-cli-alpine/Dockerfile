@@ -2,6 +2,6 @@
 # Same image as the upstream ref below, with every package fix its
 # distribution already ships applied at build time. base-images.yml rebuilds
 # it on a schedule, scans it and opens the re-pin PR. See docs/CI-CD.md, "Derived base images".
-FROM php:8.6-cli-alpine@sha256:d233e7d29ceec08025f014a2c3ca72b05447efd979e4e52d2d51731fc629adb5
+FROM php:8.6-cli-alpine@sha256:f8de47c5fe9444c5f58d92e16955465c31a6fe7667e0324eaf6d72ac8e54905a
 
 RUN apk --no-cache -U upgrade

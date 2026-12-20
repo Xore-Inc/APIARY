@@ -566,7 +566,7 @@ fn captures(job: &str, artifacts: &[Value]) -> Vec<Value> {
         link("host_pcap", "PCAP: full capture (host side)", "host_pcap", "The run exported no host-side capture."),
         link("guest_pcap", "PCAP: guest interface", "guest_pcap", "The run exported no guest-interface capture."),
         json!({"id": "process_pcap", "label": "PCAP: the run's processes only", "href": null, "enabled": false, "reason": "Needs connections with their PID (dash#612 capture need 1).", "size": ""}),
-        link("ssl_keys", "TLS key log", "ssl_keys", "Only runs on the TLS-intercepting route keep a TLS key log."),
+        link("ssl_keys", "TLS key log", "ssl_keys", "No TLS key was written in this run: it did not intercept TLS, and the sample's TLS (Windows' own schannel does not honour SSLKEYLOGFILE) logged none."),
     ]
 }
 
@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(captures[0]["size"], "2.0 KB");
         assert_eq!(captures[1]["enabled"], false);
         assert_eq!(captures[2]["enabled"], false);
-        assert_eq!(captures[3]["reason"], "Only runs on the TLS-intercepting route keep a TLS key log.");
+        assert_eq!(captures[3]["reason"], "No TLS key was written in this run: it did not intercept TLS, and the sample's TLS (Windows' own schannel does not honour SSLKEYLOGFILE) logged none.");
     }
 
     #[test]

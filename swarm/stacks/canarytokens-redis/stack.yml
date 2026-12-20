@@ -21,7 +21,7 @@ services:
   redis:
     # Same digest as the Compose rollback: the same AOF is opened by the same
     # server version either way.
-    image: ghcr.io/xore-inc/base-redis:8.12.0-alpine3.23@sha256:279da91dbe6e87194d3dd9b448d93ff3215d84bdbb4b0d1aafb7e002fa8849e8
+    image: ghcr.io/xore-inc/base-redis:8.12.2-alpine3.23@sha256:e44f95c12d3f2456181748288a3f4481b619bbdb30bd86d08b9d5700313c3d67
     labels:
       apiary.swarm.migration: canarytokens-redis
     command: ["redis-server", "--appendonly", "yes", "--protected-mode", "no", "--save", "60", "1"]

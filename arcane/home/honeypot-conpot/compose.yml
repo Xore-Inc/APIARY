@@ -63,6 +63,10 @@ services:
     <<: *runtime-defaults
     build: ./conpot
     container_name: hp-conpot
+    # #3956 / #3593: Compose rollback copy of the swarm stack sensor-conpot; it is
+    # not started by a plain `up`. Only `docker compose --profile legacy up`
+    # recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     # #127: waits on the marker directly instead of depends_on-ing
     # init-wait-log (same-project-only mechanism). Reproduces the base

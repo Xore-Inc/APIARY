@@ -27,7 +27,7 @@
 ARG ARCH=amd64
 # the build pins its target platform on purpose (ARCH above)
 # hadolint ignore=DL3029
-FROM --platform=linux/${ARCH} python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
+FROM --platform=linux/${ARCH} ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7 AS builder
 # #4460: uv by digest (was the floating 0.11.24 tag). It stays in the image:
 # compose starts frontend and switchboard with `uv run --no-sync`. The
 # dependencies come from upstream's own uv.lock (hashes included) through
@@ -54,7 +54,21 @@ RUN wget -O archive.zip "https://github.com/thinkst/canarytokens/archive/${CANAR
     rm -rf /canarytokens-* archive.zip && \
     echo "${CANARY_PLATFORM_REF}" > /COMMIT_SHA
 
-FROM node:26@sha256:7cac8c49096be811e6fd4b965ace0998580f863837b09ad882cc236c461ac48a AS frontend-builder
+FROM ghcr.io/xore-inc/base-node:26@sha256:53df2f8b68da04831ad60b70b703d9cd4336181554969238ef76922b71e9b6ed AS frontend-builder
+# #3923: the derived node base image ships without npm (npm bundles a tar copy whose
+# findings are fixed only in tar 8, which breaks npm). The build fetches npm itself,
+# checked against the registry's published integrity, into this stage only: it never
+# reaches a scanned or shipped image. Same npm release the node 26 image carried.
+ARG NPM_VERSION=11.21.3
+ARG NPM_INTEGRITY=sha512-5Cf+jE+XctbhH/zjOOqXC+ity7eec/Tkk4Ql38tf6w+1htp2wYPHmE4c1R1Es3DY227Ac14+SLrlYJwkBicbTg==
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN set -eu; \
+    curl -fsSL -o /tmp/npm.tgz "https://registry.npmjs.org/npm/-/npm-${NPM_VERSION}.tgz"; \
+    test "sha512-$(openssl dgst -sha512 -binary /tmp/npm.tgz | openssl base64 -A)" = "${NPM_INTEGRITY}"; \
+    mkdir -p /usr/local/lib/node_modules/npm; \
+    tar -xzf /tmp/npm.tgz -C /usr/local/lib/node_modules/npm --strip-components=1; \
+    ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm; \
+    rm /tmp/npm.tgz; npm --version
 WORKDIR /build
 COPY --from=builder /srv/frontend_vue /build/frontend
 WORKDIR /build/frontend
@@ -65,6 +79,9 @@ COPY --from=frontend-builder /build/dist /srv/dist
 COPY webhook_ssrf_allowlist_patch.py /srv/apply_patches.py
 RUN cd /srv && python3 apply_patches.py && rm apply_patches.py
 # #4575: the FastAPI/Starlette releases below drop two call forms app.py uses.
+# #4779: DNS-type tokens are minted in the delegated zone and NS answers name its nameserver.
+COPY dns_token_zone_patch.py /srv/dns_token_zone_patch.py
+RUN cd /srv && python3 dns_token_zone_patch.py && rm dns_token_zone_patch.py
 COPY starlette_1_patch.py /srv/starlette_1_patch.py
 RUN cd /srv && python3 starlette_1_patch.py && rm starlette_1_patch.py
 WORKDIR /srv

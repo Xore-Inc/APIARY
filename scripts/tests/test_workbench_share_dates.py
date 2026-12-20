@@ -70,7 +70,7 @@ def cluster():
             "path.repo=/tmp/snapshots",
             "-e",
             "ES_JAVA_OPTS=-Xms768m -Xmx768m",
-            "docker.elastic.co/elasticsearch/elasticsearch:9.5.7",
+            "docker.elastic.co/elasticsearch/elasticsearch:9.6.0",
         ],
         text=True,
     ).strip()

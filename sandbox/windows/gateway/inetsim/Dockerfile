@@ -11,7 +11,7 @@
 # Build on a host WITH internet. The container runs with none: it is attached
 # to an internal macvlan on the isolated sandbox bridge, which has no route off
 # the box. See docker-compose.sandbox.yml.
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:338964a640f6493365ac87471dcefbfda409729f482a53cdafbff36690367971
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:04559031762db41d0db094f917c797d4f7b30c613f4d7ce668ec8055f59735b9
 
 # procps for the entrypoint's process check; ca-certificates so the build step
 # itself can talk to the Debian mirror over TLS. The upgrade applies the

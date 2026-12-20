@@ -9,7 +9,7 @@ import time
 
 import requests
 
-IMAGE = "docker.elastic.co/elasticsearch/elasticsearch:9.5.7"
+IMAGE = "docker.elastic.co/elasticsearch/elasticsearch:9.6.0"
 
 
 def check(condition):

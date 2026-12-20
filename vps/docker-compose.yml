@@ -15,7 +15,7 @@
 #         /opt/stacks/apiary/logs/suricata -o ro,allow_other
 
 x-oidc-gateway: &oidc-gateway
-  image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+  image: ghcr.io/xore-inc/base-oauth2-proxy:v7.15.6@sha256:4ceacc7c9324ed8c232c814d065b5c9250479319f6a719f86655577876a53154
   restart: unless-stopped
   read_only: true
   security_opt: [no-new-privileges:true]
@@ -124,7 +124,7 @@ services:
 
   # ===== TRAEFIK =====
   traefik:
-    image: ghcr.io/xore-inc/base-traefik:v3.8.0@sha256:1b48b3ddde007e690d1c36a115f4100e82f8d12062a87e6c475382694f71d11a
+    image: ghcr.io/xore-inc/base-traefik:v3.8.3@sha256:713c0f76800ecd5f2cc98ad1f0d6999e120cdb772ce3a1eb577129d3e0ec2a9f
     container_name: traefik
     restart: unless-stopped
     ports:
@@ -342,84 +342,84 @@ services:
           memory: 32M
 
   socat-python-api:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-python-api
     restart: unless-stopped
     command: TCP4-LISTEN:5000,fork,reuseaddr TCP4:10.8.0.2:5000
     networks: [proxy]
 
   socat-redis-api:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-redis-api
     restart: unless-stopped
     command: TCP4-LISTEN:5001,fork,reuseaddr TCP4:10.8.0.2:5001
     networks: [proxy]
 
   socat-node-api:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-node-api
     restart: unless-stopped
     command: TCP4-LISTEN:3000,fork,reuseaddr TCP4:10.8.0.2:3000
     networks: [proxy]
 
   socat-uptime-kuma:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-uptime-kuma
     restart: unless-stopped
     command: TCP4-LISTEN:3001,fork,reuseaddr TCP4:10.8.0.2:3001
     networks: [proxy]
 
   socat-filebrowser:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-filebrowser
     restart: unless-stopped
     command: TCP4-LISTEN:8070,fork,reuseaddr TCP4:10.8.0.2:8070
     networks: [proxy]
 
   socat-vui-blog:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-vui-blog
     restart: unless-stopped
     command: TCP4-LISTEN:3000,fork,reuseaddr TCP4:10.8.0.2:3000
     networks: [proxy]
 
   socat-vui-blog-auth:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-vui-blog-auth
     restart: unless-stopped
     command: TCP4-LISTEN:3000,fork,reuseaddr TCP4:10.8.0.2:3000
     networks: [proxy]
 
   socat-svelte-blog:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-svelte-blog
     restart: unless-stopped
     command: TCP4-LISTEN:4174,fork,reuseaddr TCP4:10.8.0.2:4174
     networks: [proxy]
 
   socat-csharp-api:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-csharp-api
     restart: unless-stopped
     command: TCP4-LISTEN:5002,fork,reuseaddr TCP4:10.8.0.2:5002
     networks: [proxy]
 
   socat-go-api:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-go-api
     restart: unless-stopped
     command: TCP4-LISTEN:5003,fork,reuseaddr TCP4:10.8.0.2:5003
     networks: [proxy]
 
   socat-rust-api:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-rust-api
     restart: unless-stopped
     command: TCP4-LISTEN:5004,fork,reuseaddr TCP4:10.8.0.2:5004
     networks: [proxy]
 
   socat-upstream:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-upstream
     restart: unless-stopped
     command: TCP4-LISTEN:8123,fork,reuseaddr TCP4:10.8.0.2:8123
@@ -595,7 +595,7 @@ services:
   # up either way, it just polls BLACKHOLE_LIST on a timer (blackhole.go).
   # See portbridge-blackhole-refresh.sh for the full reasoning.
   portbridge-blackhole-refresh:
-    image: ghcr.io/xore-inc/base-curl:8.23.0@sha256:63470d4c69a7d2a6b16afeedf61d1b6e5a829b859003b11959e0de5731cc9bda
+    image: ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e
     container_name: hp-portbridge-blackhole-refresh
     restart: unless-stopped
     user: root
@@ -628,14 +628,14 @@ services:
   # join window spans a rotation instead of restarting from empty.
 
   socat-hp-http:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-http
     restart: unless-stopped
     command: TCP4-LISTEN:8081,fork,reuseaddr TCP4:10.8.0.2:19081
     networks: [proxy]
 
   socat-hp-snare:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-snare
     restart: unless-stopped
     command: TCP4-LISTEN:8082,fork,reuseaddr TCP4:10.8.0.2:19082
@@ -649,11 +649,37 @@ services:
   # (not the oidc-* gateway pattern below) -- a token's trigger request comes
   # from whoever opened the planted artifact, not an operator.
   socat-hp-canarytokens:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-canarytokens
     restart: unless-stopped
     command: TCP4-LISTEN:8083,fork,reuseaddr TCP4:10.8.0.2:19427
     networks: [proxy]
+
+  # #4779: DNS-type canarytokens. Their zone (CANARY_DNS_TOKEN_ZONE in
+  # arcane/home/honeypot-canarytokens) is delegated by NS record to an
+  # AAAA-only host for this VPS, because public 53/udp on the IPv4 address
+  # belongs to portbridge -> dns-honeypot. This bridges IPv6 53/udp only
+  # (ipv6only, beside portbridge's 0.0.0.0:53) to the switchboard's DNS
+  # channel on the WireGuard address. UDP only: the channel has no TCP
+  # listener and its single-A answers never truncate. The switchboard sees
+  # this host as the source, not the resolver. The firewall already admits
+  # 53/udp for both families; the switchboard refuses names outside the
+  # token domain, so this is no open resolver.
+  # No max-children: socat ignores it for UDP6-RECVFROM and then fails
+  # every forked child ("option(s) remained unused"); -T 5 ends each one.
+  # The homeserver admits 19354/udp from the VPS only (homeserver-wg-ports.txt).
+  socat-hp-canarytokens-dns:
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
+    container_name: socat-hp-canarytokens-dns
+    restart: unless-stopped
+    network_mode: host
+    # Port 53 needs root's bind capability; everything else is dropped.
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    command: -T 5 UDP6-RECVFROM:53,ipv6only=1,reuseaddr,fork UDP4:10.8.0.2:19354
 
   # #1509: deliberately routes the bare/www/static hostnames straight into
   # HellPot's own tarpit, replacing a dead `socat-static` bridge that has
@@ -668,7 +694,7 @@ services:
   # gives it -- this is just a second, HTTP-hostname-routed path to the same
   # intentional destination, not a new capability.
   socat-hp-hellpot:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-hellpot
     restart: unless-stopped
     # #1908: 8090 (hellpot's Traefik-only listener), not the raw 8080 --
@@ -698,7 +724,7 @@ services:
   # edge addresses. The enrichment worker decides now, off the listen port
   # below.
   socat-hp-galah:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-galah
     restart: unless-stopped
     # #1891: 8890, not 8888. Both this and portbridge used to land on
@@ -722,7 +748,7 @@ services:
   # since 2026-10-30. The legacy socat-hp-dashboard bridge to dashboard-next
   # (19090) left with it. The container keeps its historical name.
   socat-hp-dashboard-next:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-dashboard-next
     restart: unless-stopped
     command: TCP4-LISTEN:8092,fork,reuseaddr TCP4:${DASHBOARD_CANDIDATE_HOST:-10.8.0.2}:${DASHBOARD_CANDIDATE_PORT:-19092}
@@ -733,7 +759,7 @@ services:
   # vps/traefik/dynamic.yml), which is the live issuer/admin path -- no
   # legacy auth-backend service exists any more.
   socat-hp-keycloak:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-keycloak
     restart: unless-stopped
     command: TCP4-LISTEN:8080,fork,reuseaddr TCP4:10.8.0.2:18080
@@ -743,7 +769,7 @@ services:
     # #3595: replaced by the swarm stack swarm/stacks/edge-kibana. Kept for
     # rollback behind the legacy profile: a plain `up` no longer starts it.
     profiles: [legacy]
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-kibana
     restart: unless-stopped
     command: TCP4-LISTEN:5601,fork,reuseaddr TCP4:10.8.0.2:19601
@@ -775,7 +801,7 @@ services:
     # #3595: replaced by the swarm stack swarm/stacks/edge-tanner. Kept for
     # rollback behind the legacy profile: a plain `up` no longer starts it.
     profiles: [legacy]
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-tanner
     restart: unless-stopped
     command: TCP4-LISTEN:8091,fork,reuseaddr TCP4:10.8.0.2:19091
@@ -807,7 +833,7 @@ services:
     # #3595: replaced by the swarm stack swarm/stacks/edge-evebox. Kept for
     # rollback behind the legacy profile: a plain `up` no longer starts it.
     profiles: [legacy]
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-evebox
     restart: unless-stopped
     command: TCP4-LISTEN:5636,fork,reuseaddr TCP4:10.8.0.2:19636
@@ -839,7 +865,7 @@ services:
     # #3595: replaced by the swarm stack swarm/stacks/edge-arkime. Kept for
     # rollback behind the legacy profile: a plain `up` no longer starts it.
     profiles: [legacy]
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-arkime
     restart: unless-stopped
     command: TCP4-LISTEN:8005,fork,reuseaddr TCP4:10.8.0.2:19080
@@ -879,7 +905,7 @@ services:
   # same as every other non-gated app (svelte-blog etc.), instead of an
   # isolated oidc-<app> network.
   socat-hp-arcane:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0ea476347b9db5960d0b82425df799780621ab8eed20cb6f3e8a77789debaa9c
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-arcane
     restart: unless-stopped
     command: TCP4-LISTEN:3552,fork,reuseaddr TCP4:10.8.0.2:3552
@@ -929,7 +955,7 @@ services:
   # mounted yaml is ignored entirely and pcap-log never activates.
   # =====================================================================
   suricata-update:
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:562f3ed537b84603820575b19d069c31a0f1496c586e5ad22fa10ebcfba37d05
+    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:bace05214c642985ac645130840c0b010be45b17c83b344f06a94f257cc3fa72
     container_name: hp-suricata-update
     restart: "no"
     network_mode: host
@@ -957,7 +983,7 @@ services:
           --no-reload
 
   suricata:
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:562f3ed537b84603820575b19d069c31a0f1496c586e5ad22fa10ebcfba37d05
+    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:bace05214c642985ac645130840c0b010be45b17c83b344f06a94f257cc3fa72
     container_name: hp-suricata
     restart: unless-stopped
     network_mode: host
@@ -1015,7 +1041,7 @@ services:
   # cold-start guarantee -- it only keeps an already-running Suricata's
   # rules current. See suricata-rules-refresh.sh for the reload mechanism.
   suricata-rules-refresh:
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:562f3ed537b84603820575b19d069c31a0f1496c586e5ad22fa10ebcfba37d05
+    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:bace05214c642985ac645130840c0b010be45b17c83b344f06a94f257cc3fa72
     container_name: hp-suricata-rules-refresh
     restart: unless-stopped
     network_mode: host
@@ -1176,7 +1202,7 @@ services:
   # still 403 through it -- same check honeypot-utilities' own comment
   # documents having done for that instance.
   docker-socket-proxy:
-    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:737e9187cc20935f43704d5ef90b9ddaad6d638ace99f42b4bd3ff12d8941c2f
+    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:14628306cfcb898c0222e8ef82d6f99ecf5cfe9e5b9c57d47df0f5a11531cab3
     container_name: docker-socket-proxy
     restart: unless-stopped
     environment:
@@ -1197,7 +1223,7 @@ services:
           memory: 64M
 
   autoheal:
-    image: willfarrell/autoheal@sha256:a3a8d26e8605146ce9c8a16dbd82efe2a6353c0dfa7d43549424c310ad2f9a56
+    image: willfarrell/autoheal@sha256:32c8af3a84e4fbdb71e6081d51725204aa357c53b0e2ef2c3b168ed79d34942e
     container_name: autoheal
     restart: unless-stopped
     environment:

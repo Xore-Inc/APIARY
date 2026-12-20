@@ -45,6 +45,9 @@ def test_docs_are_not_scanned():
 def test_every_elasticsearch_pin_in_the_repo_agrees():
     watch = _load()
     pins = watch.find_pins("elasticsearch/elasticsearch")
-    files = _rel(p for p, _, _ in pins)
+    derived = watch.find_derived_pins("elasticsearch")
+    files = _rel(p for p, _, _ in pins + derived)
     assert len(files) >= 8, f"expected every ES pin to be seen, got {sorted(files)}"
-    assert len({ref for _, _, ref in pins}) == 1, "elasticsearch pins disagree"
+    assert len({ref for _, _, ref in pins}) == 1, "elasticsearch upstream pins disagree"
+    assert len({ref for _, _, ref in derived}) == 1, "elasticsearch derived pins disagree"
+    assert {v for _, v, _ in pins + derived} == {"9.6.0"}

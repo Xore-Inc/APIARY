@@ -2,7 +2,7 @@
 #
 # Two stages because huginn-net pulls in a full Rust toolchain and ~200 crates
 # to build, none of which belong on a VPS that also fronts every honeypot.
-FROM ghcr.io/xore-inc/base-rust:1-trixie@sha256:969e1260abbd93c01f64080b44a11a63c0f4098544614a6ac90c8dd8e73a08ae AS build
+FROM ghcr.io/xore-inc/base-rust:1-trixie@sha256:81bdd9a52186ecadf567985e0d5ff5efe1618e058e4c8be3d30bda3420efcf6a AS build
 
 # libpcap headers: huginn-net captures through libpcap, and the slim base has
 # the runtime library but not the headers.
@@ -15,7 +15,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 RUN cargo build --release --locked
 
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:338964a640f6493365ac87471dcefbfda409729f482a53cdafbff36690367971
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:04559031762db41d0db094f917c797d4f7b30c613f4d7ce668ec8055f59735b9
 
 # libpcap0.8 for capture; ca-certificates is not needed -- this talks to
 # nothing, it only reads packets and writes stdout.

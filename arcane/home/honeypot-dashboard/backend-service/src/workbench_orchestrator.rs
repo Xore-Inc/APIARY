@@ -1199,6 +1199,27 @@ fn reconcile_observations(mut run: WorkbenchRun, sandbox_results: &[Value], stat
                     };
                     child.cancelable = false;
                 }
+                // #4787: a request the host could not run (its guest never
+                // started, or the runner died before writing a result) is
+                // renamed `.request.failed`. Fail the child at once instead of
+                // keeping it waiting until its deadline.
+                if matches!(child.analyzer_id.as_str(), "windows-sandbox" | "browser-check")
+                    && matches!(child.state.as_str(), "queued" | "claimed" | "running")
+                {
+                    let name = format!("{}.request.failed", run.payload_sha256);
+                    let failed = host().stat(Root::WindowsSandboxRequests, &name).ok().and_then(|entry| {
+                        let value = host().read_json(Root::WindowsSandboxRequests, &name, MAX_MARKER_READ_BYTES)?;
+                        windows_host_failure(&value, entry.modified_ms, &run.id, &child.analyzer_id, &child.created_at)
+                    });
+                    if let Some(reason) = failed {
+                        child.state = "failed".into();
+                        child.reason = reason.into();
+                        child.retryable = child.attempts <= child.options.retry_limit;
+                        child.cancelable = false;
+                        child.updated_at = now_str.clone();
+                        continue;
+                    }
+                }
                 if child.state == "queued"
                     && !marker_root(&child.analyzer_id).is_some_and(|root| {
                         host().configured(root) && marker_exists(root, &run.payload_sha256, ".request")
@@ -1460,6 +1481,30 @@ fn windows_rejection(value: &Value, run: &str, route: &str) -> Option<&'static s
         "invalid" => "host rejected the request or the sample did not match its SHA-256",
         _ => return None,
     })
+}
+
+/// The most of a request marker the reconcile reads (its options and tools).
+const MAX_MARKER_READ_BYTES: u64 = 64 * 1024;
+
+/// #4787: whether a `.request.failed` marker is this attempt's: it names this
+/// run and route, and it is not older than the attempt (a retry of the same
+/// run writes a new marker after the earlier attempt's failed one).
+fn windows_host_failure(
+    value: &Value,
+    modified_ms: Option<i64>,
+    run: &str,
+    route: &str,
+    created_at: &str,
+) -> Option<&'static str> {
+    if value["run_id"] != run || value["route"] != route {
+        return None;
+    }
+    let modified = chrono::DateTime::from_timestamp_millis(modified_ms?)?;
+    let created = chrono::DateTime::parse_from_rfc3339(created_at).ok()?;
+    if modified < created - chrono::Duration::seconds(2) {
+        return None;
+    }
+    Some("the Windows sandbox host could not run this request and wrote no result; see the host worker journal")
 }
 
 const MARKER_STATES: &[(&str, &str, &str)] = &[
@@ -2017,6 +2062,20 @@ async fn sweep_once(state: &AppState) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_host_failed_request_fails_only_its_own_attempt() {
+        let marker = json!({"run_id": "run_a", "route": "windows-sandbox", "sha256": "ab"});
+        let created = "2026-12-18T13:58:56Z";
+        let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp_millis();
+        let written = Some(at("2026-12-18T13:58:56.400Z"));
+        assert!(windows_host_failure(&marker, written, "run_a", "windows-sandbox", created).is_some());
+        assert_eq!(windows_host_failure(&marker, written, "run_b", "windows-sandbox", created), None);
+        assert_eq!(windows_host_failure(&marker, written, "run_a", "browser-check", created), None);
+        // A retry of the same run: the earlier attempt's failed marker predates it.
+        assert_eq!(windows_host_failure(&marker, written, "run_a", "windows-sandbox", "2026-12-18T14:30:00Z"), None);
+        assert_eq!(windows_host_failure(&marker, None, "run_a", "windows-sandbox", created), None);
+    }
 
     #[test]
     fn windows_rejections_belong_to_one_run_and_route() {
