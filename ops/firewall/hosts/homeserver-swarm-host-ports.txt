@@ -89,3 +89,6 @@ tcp 19428
 # #3587 phase F (#4838): tanner_web (swarm/stacks/tanner), reached by the VPS
 # edge-tanner socat; the same host port as Compose
 tcp 19091
+# #3587: sensor-dionaea's tftp-relay service, reached by portbridge udp 69 from
+# the VPS hub; the same host port as the Compose hp-tftp-relay
+udp 1069
