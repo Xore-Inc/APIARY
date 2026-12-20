@@ -264,7 +264,7 @@ services:
   snare-clone:
     # The GHCR build of arcane/home/honeypot-init/snare (a byte-identical
     # copy of the tanner snare context, the containers.yml `snare` row).
-    image: ghcr.io/xore-inc/honeypot-snare@sha256:c60bd804bc9b9527a7387acd7329ebaa637da79b3cba132c5446294bec744bda
+    image: ghcr.io/xore-inc/honeypot-snare@sha256:ff5c3bb3e0d1bd1d30168b94293522c59bc2cc188ce53f74fba6adfe56526698
     command:
       - sh
       - -c
@@ -289,7 +289,7 @@ services:
       labels: *job-labels
 
   geoipupdate:
-    image: ghcr.io/xore-inc/honeypot-geoipupdate@sha256:97d6c8b52fdac35a7ea77ce525096c83c520cb87c78350da9db5af5f40a75472
+    image: ghcr.io/xore-inc/honeypot-geoipupdate@sha256:4b48bd1a83515ea2be6060e2f28d8355febee83ffd22541a9e01069ecc10f4bc
     environment:
       GEOIPUPDATE_ACCOUNT_ID_FILE: /run/secrets/maxmind_account_id
       GEOIPUPDATE_LICENSE_KEY_FILE: /run/secrets/maxmind_license_key
