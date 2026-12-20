@@ -17,6 +17,7 @@ package main
 import (
 	"log"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 )
@@ -42,6 +43,13 @@ func getenvBool(k string) bool {
 }
 
 func main() {
+	// #4806: the image is FROM scratch, so a swarm healthcheck has nothing to
+	// run but the binary itself.
+	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
+		dataDir := getenv("REPORTER_DATA_DIR", "/data")
+		every := time.Duration(getenvInt("REPORTER_METRICS_SECONDS", 60)) * time.Second
+		os.Exit(healthcheck(filepath.Join(dataDir, "metrics.json"), every, time.Now()))
+	}
 	logPaths := map[string]string{
 		"cowrie":        getenv("COWRIE_LOG", "/logs/cowrie/cowrie.json"),
 		"dionaea":       getenv("DIONAEA_LOG", "/logs/dionaea/dionaea.json"),
