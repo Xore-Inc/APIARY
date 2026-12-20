@@ -38,9 +38,21 @@
 # escalates to exactly that, and only for this error class; every other
 # start failure still surfaces as "needs manual attention" rather than
 # being silently papered over with a recreate.
+#
+# #4918: a Compose service that is not in its project's default profile is
+# never started here. Every service that moved to a swarm stack keeps its
+# Compose definition under `profiles: ['legacy']` as the stopped rollback
+# copy; a plain `docker compose up` / Arcane `up` leaves it alone, and so must
+# this. Starting it put a second zeek and huginn-sidecar next to the
+# vps-capture stack on 2026-12-20, writing into the same log files.
 set -euo pipefail
 
 GRACE_SECONDS="${GRACE_SECONDS:-300}"
+
+# Set by compose_project_of for the container it was last called on.
+service=""
+config_files=""
+compose_args=()
 
 compose_label() {
   docker inspect "$1" --format "{{index .Config.Labels \"$2\"}}" 2>/dev/null
@@ -60,7 +72,18 @@ recreate_stale_namespace_binding() {
     *) return 1 ;;
   esac
 
-  local service workdir config_files
+  compose_project_of "$cid" || return 1
+
+  echo "$(date -u -Iseconds) watchdog: $name has a stale namespace binding; recreating service $service from $config_files" >&2
+  docker compose "${compose_args[@]}" up -d --no-deps "$service" >/dev/null 2>&1
+}
+
+# Sets service, config_files and compose_args (the `docker compose` arguments
+# for the container's own project) from the container's labels. Returns
+# non-zero for a container compose did not create or whose project files are
+# gone.
+compose_project_of() {
+  local cid="$1" workdir file
   service="$(compose_label "$cid" com.docker.compose.service)"
   workdir="$(compose_label "$cid" com.docker.compose.project.working_dir)"
   config_files="$(compose_label "$cid" com.docker.compose.project.config_files)"
@@ -72,8 +95,7 @@ recreate_stale_namespace_binding() {
   fi
   [ -d "$workdir" ] || return 1
 
-  local -a compose_args=(--project-directory "$workdir")
-  local file
+  compose_args=(--project-directory "$workdir")
   # `project.config_files` is comma-separated when a stack is composed from
   # an overlay, and each entry is already an absolute path.
   while IFS= read -r file; do
@@ -81,9 +103,18 @@ recreate_stale_namespace_binding() {
     [ -f "$file" ] || return 1
     compose_args+=(-f "$file")
   done <<<"${config_files//,/$'\n'}"
+}
 
-  echo "$(date -u -Iseconds) watchdog: $name has a stale namespace binding; recreating service $service from $config_files" >&2
-  docker compose "${compose_args[@]}" up -d --no-deps "$service" >/dev/null 2>&1
+# #4918: 0 when the container's service is outside its project's default
+# profile (a stopped rollback copy). Anything that cannot be decided (not a
+# compose container, project files gone, config error) returns non-zero and
+# keeps the old behaviour.
+is_rollback_copy() {
+  local cid="$1" services
+  compose_project_of "$cid" || return 1
+  services="$(docker compose "${compose_args[@]}" config --services 2>/dev/null)" || return 1
+  [ -n "$services" ] || return 1
+  ! grep -qxF -- "$service" <<<"$services"
 }
 
 now_epoch="$(date -u +%s)"
@@ -114,6 +145,10 @@ docker ps -a \
     age=$((now_epoch - finished_epoch))
 
     if [ "$age" -ge "$GRACE_SECONDS" ]; then
+      if is_rollback_copy "$cid"; then
+        echo "$(date -u -Iseconds) watchdog: $name left stopped -- service $service is not in its project's default profile (rollback copy, #4918)" >&2
+        continue
+      fi
       echo "$(date -u -Iseconds) watchdog: $name exited $((age / 60))m ago (restart policy: $policy), forcing docker start" >&2
       if start_error="$(docker start "$cid" 2>&1 >/dev/null)"; then
         echo "$(date -u -Iseconds) watchdog: $name restarted" >&2

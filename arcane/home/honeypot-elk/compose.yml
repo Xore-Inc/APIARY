@@ -550,7 +550,9 @@ services:
     # how it stayed down for two hours after the 2026-12-04 VPS outage; `always`
     # at least brings it back after a dockerd restart, and the host's
     # apiary-pcap-sync-watchdog.timer (scripts/pcap-sync-watchdog.sh) starts it
-    # again as soon as the sshfs source answers. scripts/pcap-flow-watch.py
+    # again as soon as the sshfs source answers -- but only while the swarm
+    # service elk_pcap-sync does not exist (#4918); this rollback copy is
+    # stopped with `docker update --restart=no`. scripts/pcap-flow-watch.py
     # alarms when no pcap reaches arkime-raw for an hour.
     restart: always
     # #127: waits on the marker directly instead of depends_on-ing

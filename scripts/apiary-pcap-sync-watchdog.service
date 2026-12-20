@@ -1,5 +1,5 @@
 [Unit]
-Description=Start or restart hp-pcap-sync when it is down or wedged and the VPS source answers (#4353)
+Description=Restart pcap-sync (swarm service elk_pcap-sync) when it is wedged and the VPS source answers (#4353, #4918)
 Wants=docker.service
 After=docker.service
 

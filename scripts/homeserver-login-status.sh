@@ -225,7 +225,15 @@ EOF
         ;;
       5)
         if confirm 'Restart EveBox and Filebeat?'; then
-          docker restart hp-evebox hp-filebeat
+          # #4918: the elk stack's services; hp-evebox/hp-filebeat are the
+          # stopped Compose rollback copies and must stay stopped.
+          if docker service inspect elk_evebox elk_filebeat >/dev/null 2>&1; then
+            for svc in elk_evebox elk_filebeat; do
+              docker service update --force --detach --quiet "$svc"
+            done
+          else
+            docker restart hp-evebox hp-filebeat
+          fi
         fi
         ;;
       6)
