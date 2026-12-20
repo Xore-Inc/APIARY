@@ -49,8 +49,10 @@ The other Compose services (`tanner`, `tanner_api`, `tanner_web`,
    is up: run step 5 right away.
 5. `ops/swarm/stackctl.py ensure tanner` (creates the config, the overlays and
    the services).
-6. Arcane deploy of `honeypot-tanner` (`up`): recreates `hp-tanner-docker`
-   from the GHCR image, now also on `tanner_sandbox`; nothing else starts.
+6. Arcane build + deploy of `honeypot-tanner` (`up`): recreates
+   `hp-tanner-docker`, now also on `tanner_sandbox`; nothing else starts.
+   (It stays a local build: the GHCR `honeypot-tanner-sandbox` package is not
+   readable by the base-image gate or the host's own pulls.)
 7. `docker stop hp-tanner-redis-relay` (kept as a rollback copy) and the
    `apiary-overlay-attach` list from `main`.
 8. Prove:

@@ -39,8 +39,7 @@ services:
   # it with a bind mount of the homeserver's /var/run/docker.sock.
   tanner_docker:
     <<: *runtime-defaults
-    # GHCR build of ./tanner/sandbox (containers.yml row tanner-sandbox).
-    image: ghcr.io/xore-inc/honeypot-tanner-sandbox@sha256:acf99520eddaa6f19eacf844ffff210f3c080ae55ffc478a66c3b3554ad59381
+    build: ./tanner/sandbox
     container_name: hp-tanner-docker
     restart: unless-stopped
     privileged: true
