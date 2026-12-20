@@ -82,3 +82,24 @@ func writeMetricsSnapshot(path string, snap metricsSnapshot) error {
 	}
 	return os.Rename(tmp, path)
 }
+
+// healthcheck (#4806) is the reporter's liveness probe: healthy while the
+// metrics snapshot writeMetricsLoop rewrites every interval is fresh (at most
+// three intervals, and never less than three minutes, old). It runs as a
+// second process in the same container, so it reads the file the running
+// reporter writes. It deliberately does not track the poll loop: a long
+// catch-up pass over a large backlog is not a reason to restart.
+func healthcheck(path string, interval time.Duration, now time.Time) int {
+	st, err := os.Stat(path)
+	if err != nil {
+		return 1
+	}
+	stale := 3 * interval
+	if stale < 3*time.Minute {
+		stale = 3 * time.Minute
+	}
+	if now.Sub(st.ModTime()) > stale {
+		return 1
+	}
+	return 0
+}
