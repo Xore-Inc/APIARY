@@ -1,3 +1,9 @@
+# #4839 (#3587 phase G): every service below is a LEGACY rollback copy. The
+# platform runs as the swarm stack `canarytokens` (swarm/stacks/canarytokens)
+# and its store as `canarytokens-redis`. The Arcane sync of this project is
+# files-only (redeployPolicy: never). The comments below still describe the
+# design, which the stack keeps.
+#
 # honeypot-canarytokens -- #1426: self-hosted honeytoken platform
 # (github.com/thinkst/canarytokens, vendored -- see canarytokens/Dockerfile).
 # Deployed as /opt/stacks/honeypot-canarytokens.
@@ -136,6 +142,10 @@ services:
     <<: *runtime-defaults
     build: ./canarytokens
     container_name: hp-canarytokens-frontend
+    # #4839: LEGACY, the rollback for the canarytokens stack's frontend
+    # (swarm/stacks/canarytokens). Never started by a project deploy, which
+    # would take the stack's host ports; see that stack's README.
+    profiles: ['legacy']
     restart: unless-stopped
     command: bash -c "cd frontend; uv run --no-sync python -m uvicorn app:app --host 0.0.0.0 --port 8082"
     # The Compose Redis is the legacy rollback (#3596); the relay below
@@ -232,6 +242,10 @@ services:
     <<: *runtime-defaults
     build: ./canarytokens
     container_name: hp-canarytokens-switchboard
+    # #4839: LEGACY, the rollback for the canarytokens stack's switchboard
+    # (swarm/stacks/canarytokens). Never started by a project deploy, which
+    # would take the stack's host ports; see that stack's README.
+    profiles: ['legacy']
     restart: unless-stopped
     command: bash -c "cd switchboard; rm -f switchboard.pid; uv run --no-sync twistd -noy switchboard.tac --pidfile=switchboard.pid"
     # The Compose Redis is the legacy rollback (#3596); the relay below
@@ -344,6 +358,10 @@ services:
     <<: *runtime-defaults
     build: ./canarytokens-http-router
     container_name: hp-canarytokens-http-router
+    # #4839: LEGACY, the rollback for the canarytokens stack's http-router
+    # (swarm/stacks/canarytokens). Never started by a project deploy, which
+    # would take the stack's host ports; see that stack's README.
+    profiles: ['legacy']
     restart: unless-stopped
     depends_on:
       canarytokens-switchboard: {condition: service_started}
@@ -384,6 +402,9 @@ services:
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: hp-canarytokens-redis-relay
+    # #4839: LEGACY. The canarytokens stack joins the store overlay itself;
+    # this relay only serves the Compose rollback copies above.
+    profiles: ['legacy']
     restart: unless-stopped
     command: ['TCP4-LISTEN:6379,fork,reuseaddr', 'TCP4:canarytokens-redis_redis:6379,connect-timeout=5']
     networks:
@@ -414,6 +435,10 @@ services:
     <<: *runtime-defaults
     build: ./canarytokens-adapter
     container_name: hp-canarytokens-adapter
+    # #4839: LEGACY, the rollback for the canarytokens stack's adapter
+    # (swarm/stacks/canarytokens). Never started by a project deploy, which
+    # would take the stack's host ports; see that stack's README.
+    profiles: ['legacy']
     restart: unless-stopped
     environment:
       - TZ=Europe/Berlin

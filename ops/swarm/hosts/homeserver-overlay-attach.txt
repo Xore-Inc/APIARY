@@ -37,7 +37,8 @@ start ghidra-revdeck-1 llm_ollama
 start hp-apiary-dashboard-oidc-sessions-relay dashboard-sessions_store
 
 # arcane/home/honeypot-canarytokens: the relay that answers as
-# `canarytokens-redis` and forwards to the canarytokens-redis stack (#3596)
+# `canarytokens-redis` (#3596); rollback only since the canarytokens stack
+# (#4839), stopped, so it stays down unless dockerd itself was starting it
 start hp-canarytokens-redis-relay canarytokens-redis_store
 
 # arcane/home/honeypot-tanner: the relay that answers as `tanner_redis` and

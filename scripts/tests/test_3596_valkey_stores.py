@@ -182,6 +182,22 @@ class CanarytokensRedisTest(StoreStackMixin, RelayMixin, unittest.TestCase):
             text,
         )
 
+    def test_relay_is_a_legacy_rollback_copy(self) -> None:
+        _, relay = self.relay()
+        self.assertEqual(relay.get("profiles"), ["legacy"])
+
+    def test_canarytokens_stack_joins_the_store(self) -> None:
+        stack = load("swarm/stacks/canarytokens/stack.yml")
+        self.assertEqual(
+            stack["networks"]["redis_store"],
+            {"external": True, "name": "canarytokens-redis_store"},
+        )
+        for name in ("frontend", "switchboard", "http-router"):
+            self.assertIn("redis_store", stack["services"][name]["networks"], name)
+        self.assertNotIn("redis_store", stack["services"]["adapter"]["networks"])
+        env = stack["services"]["http-router"]["environment"]
+        self.assertEqual(env["REDIS_ADDR"], "canarytokens-redis_redis:6379")
+
 
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
 class TannerRedisTest(StoreStackMixin, RelayMixin, unittest.TestCase):

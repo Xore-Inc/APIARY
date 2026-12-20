@@ -114,8 +114,9 @@ new label.
 (honeypot-tanner, honeypot-cowrie, honeypot-elasticpot) move to under #3587
 phase F: set it with `PATCH /agents/0/gitops/syncs/{id}`
 `{"redeployPolicy":"never"}`, then sync and deploy as two steps. Live since
-2026-12-20 for `honeypot-tanner` and `honeypot-elasticpot` (#4838): a real
-sync from `main` left every container id and start time unchanged. Swarm stack
+2026-12-20 for `honeypot-tanner`, `honeypot-elasticpot`, `honeypot-cowrie`
+(#4838, #3593) and `honeypot-canarytokens` (#4839): a real sync from `main`
+left every container id and start time unchanged. Swarm stack
 syncs (`targetType: swarm_stack`) keep `running`: `stackctl deploy` relies on
 the sync to submit the stack. The rest of this section is the pre-v3.3
 behaviour, still what `running` does, and the dry-run check below still

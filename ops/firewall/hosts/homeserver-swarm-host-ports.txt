@@ -89,3 +89,10 @@ tcp 19428
 # #3587 phase F (#4838): tanner_web (swarm/stacks/tanner), reached by the VPS
 # edge-tanner socat; the same host port as Compose
 tcp 19091
+# #4839 (#3587 phase G): the canarytokens stack (swarm/stacks/canarytokens):
+# frontend (the backend's create API), http-router (VPS socat-hp-canarytokens)
+# and the switchboard's DNS channel (VPS IPv6 53/udp bridge); the same host
+# ports as Compose
+tcp 19426
+tcp 19427
+udp 19354
