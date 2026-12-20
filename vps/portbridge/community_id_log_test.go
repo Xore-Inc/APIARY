@@ -119,3 +119,45 @@ func TestLogPrefersSocketDestinationOverPublicIP(t *testing.T) {
 		t.Errorf("community_id = %v, want the value for the real destination", got)
 	}
 }
+
+// #3595: the stack hands the address over as a secret file, not an env value.
+func TestLogUsesPublicIPFileForUDP(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "public_ip")
+	if err := os.WriteFile(path, []byte("198.51.100.20\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PUBLIC_IP", "")
+	t.Setenv("PUBLIC_IP_FILE", path)
+
+	r := rule{proto: "udp", listenPort: "161", target: "10.8.0.2:19161"}
+	src := &net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: 5353}
+
+	rec := logOneAndDecode(t, r, src, nil, nil)
+
+	want := communityIDFromParts("udp", "203.0.113.9", 5353, "198.51.100.20", 161)
+	if rec["community_id"] != want {
+		t.Errorf("community_id = %v, want %v", rec["community_id"], want)
+	}
+}
+
+func TestPublicIPFromEnv(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good")
+	bad := filepath.Join(dir, "bad")
+	os.WriteFile(good, []byte(" 2001:db8::7 \nignored\n"), 0o400)
+	os.WriteFile(bad, []byte("not-an-ip"), 0o400)
+	for _, tc := range []struct{ env, file, want string }{
+		{"198.51.100.20", good, "198.51.100.20"}, // PUBLIC_IP wins over the file
+		{"", good, "2001:db8::7"},
+		{"", bad, ""},
+		{"", filepath.Join(dir, "missing"), ""},
+		{"not-an-ip", "", ""},
+		{"", "", ""},
+	} {
+		t.Setenv("PUBLIC_IP", tc.env)
+		t.Setenv("PUBLIC_IP_FILE", tc.file)
+		if got := publicIPFromEnv(); got != tc.want {
+			t.Errorf("PUBLIC_IP=%q PUBLIC_IP_FILE=%q: got %q, want %q", tc.env, tc.file, got, tc.want)
+		}
+	}
+}
