@@ -27,7 +27,7 @@
 # shim parses).
 services:
   conpot:
-    image: ghcr.io/xore-inc/honeypot-conpot@sha256:ed2aa1daed1c44c1bb83ccd80aa2349a7636b62ba44cebc223ca2ac02c236670
+    image: ghcr.io/xore-inc/honeypot-conpot@sha256:51aebb2632bb4abc43dc5b278eb41395175a4e6df82f65f7c6cddab495325d6d
     command:
       - sh
       - -c
