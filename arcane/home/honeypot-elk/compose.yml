@@ -45,7 +45,7 @@ x-runtime-defaults: &runtime-defaults
 services:
   elasticsearch:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-elasticsearch:9.5.7@sha256:a6fc2149c6f86d669eceef7ba0ed32b09ec3107a3ce7bfc3aae353068e43c189
+    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:c0cab173f756cfbb131ac7bf9b75804e38bf4b092120403f0b3473346ced185a
     container_name: hp-elasticsearch
     # #3596 (swarm phase 9 leg D): Elasticsearch runs as
     # swarm/stacks/elasticsearch on the same volume. This container is the
@@ -213,7 +213,7 @@ services:
           memory: 128M
   kibana:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-kibana:9.5.7@sha256:f567c001392f34c00f20b93bbffa30821e34ae7822cc985fa993475c73a3e713
+    image: ghcr.io/xore-inc/base-kibana:9.6.0@sha256:0f2aca632609447417085bac215a979834a563c63b300dd3858e1a6298a41e7b
     container_name: hp-kibana
     # #3596 (swarm phase 9): Kibana runs as swarm/stacks/kibana. This
     # container is the rollback only: kept stopped, never started by a
@@ -277,7 +277,7 @@ services:
           memory: 2G
   filebeat:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-filebeat:9.5.7@sha256:add55777b8acda4fe0e0af3857cc60d71c671b9d95965793d24e9c49562725ac
+    image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:3671243afc8617c5dccc47c7e15ac9837927040b92937347f722cb912c69283b
     container_name: hp-filebeat
     restart: unless-stopped
     user: root
@@ -438,7 +438,7 @@ services:
           memory: 1G
   # ===================== Arkime — full PCAP search & analysis =====================
   #
-  # Image: ghcr.io/arkime/arkime/arkime:v6.9.2 (pinned by digest below)
+  # Image: ghcr.io/arkime/arkime/arkime:v6.9.3 (pinned by digest below)
   #   NOTE: three path segments (arkime/arkime/arkime) — the two-segment path
   #   ghcr.io/arkime/arkime is the repository namespace and returns 'denied'
   #   without authentication. The correct pullable image is the three-segment form.
@@ -679,7 +679,7 @@ services:
   # needed for the chmod once root no longer owns the path post-chown).
   arkime-pcap-init:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:95ba5d5b958884fad72d261ca704f08e062fc248424051ba6532a9994d10f88f
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
     container_name: hp-arkime-pcap-init
     restart: "no"
     entrypoint: ["/bin/sh", "-c"]
@@ -701,7 +701,7 @@ services:
     # the exact deadlock this container hit live -- "Waiting for reader
     # slot N to drain, finishWaiting=255" repeating forever until manually
     # restarted. v6.8.0 is the latest stable release and includes it.
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:95ba5d5b958884fad72d261ca704f08e062fc248424051ba6532a9994d10f88f
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
     container_name: hp-arkime-capture
     restart: unless-stopped
     # Offline import mode: -R watches the locally synced pcap dir (see
@@ -856,7 +856,7 @@ services:
     <<: *runtime-defaults
     # #1497: pinned for the same reason as arkime-capture above -- keep
     # both in lockstep, same image either way.
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:95ba5d5b958884fad72d261ca704f08e062fc248424051ba6532a9994d10f88f
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
     container_name: hp-arkime-viewer
     restart: unless-stopped
     # #126: waits on the marker directly instead of depends_on-ing

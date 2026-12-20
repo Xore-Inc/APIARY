@@ -69,7 +69,7 @@
 # the golang:1.23 build stage, zero compatibility risk) plus
 # netcat-openbsd for the same `nc -z` HEALTHCHECK convention alpine gives
 # every other sensor here via busybox-extras.
-FROM ghcr.io/xore-inc/base-golang:1.27-trixie@sha256:d1dd2a4f461efe57dbd43dc75c75b417752de3db45a8ae87f7f0127a35d2abb4 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-trixie@sha256:0b10e2948815f16be19fba62138f958d48d3fbfaa76e0aca70aedfdbe5e66ce6 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends python3 git \
  && rm -rf /var/lib/apt/lists/*
 ARG GALAH_REF=8f77b85e892731cf1402963d8121c79fef0e59c7

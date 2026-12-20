@@ -166,7 +166,7 @@ services:
   # grant it.
   docker-socket-proxy:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-docker-socket-proxy:v0.5.0@sha256:cfc0bf2431faf7530d3ce0932f9417f8353a18d53f5acafd2167c6d4042d12e0
+    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:14628306cfcb898c0222e8ef82d6f99ecf5cfe9e5b9c57d47df0f5a11531cab3
     container_name: hp-docker-socket-proxy
     restart: unless-stopped
     environment:
@@ -218,7 +218,7 @@ services:
   # read-only here for the same reason.
   disk-space-monitor:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-curl:8.23.0@sha256:63470d4c69a7d2a6b16afeedf61d1b6e5a829b859003b11959e0de5731cc9bda
+    image: ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e
     container_name: hp-disk-space-monitor
     restart: unless-stopped
     entrypoint: ["sh", "/usr/local/bin/disk-space-check.sh"]
@@ -282,7 +282,7 @@ services:
     # a real docker-socket-proxy and a real unhealthy container locally
     # (see the proxy service's own comment above) -- it detects and
     # restarts correctly.
-    image: willfarrell/autoheal@sha256:a3a8d26e8605146ce9c8a16dbd82efe2a6353c0dfa7d43549424c310ad2f9a56
+    image: willfarrell/autoheal@sha256:32c8af3a84e4fbdb71e6081d51725204aa357c53b0e2ef2c3b168ed79d34942e
     container_name: hp-autoheal
     restart: unless-stopped
     environment:
@@ -328,7 +328,7 @@ services:
   # never the raw socket.
   docker-hygiene:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-curl:8.23.0@sha256:63470d4c69a7d2a6b16afeedf61d1b6e5a829b859003b11959e0de5731cc9bda
+    image: ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e
     container_name: hp-docker-hygiene
     restart: unless-stopped
     entrypoint: ["sh", "/usr/local/bin/docker-hygiene.sh"]

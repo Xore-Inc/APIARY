@@ -104,6 +104,12 @@ since v3.4.0 (now v3.4.1).** A sync now has `redeployPolicy`:
 - `never`: files only. No redeploy, nothing pending; the deploy is a separate
   `POST /agents/{env}/projects/{id}/deploy?action=redeploy` (or `up`).
 
+Proven live on v3.4.1 (2026-12-20, #4840) with a throwaway project: creating
+a `never` sync materialized the files and started nothing; after an `up`, a
+synced label change updated the file on disk while the container kept its id
+and start time; a separate `deploy?action=redeploy` then recreated it with the
+new label.
+
 `never` is the files-only path the projects that used to be "never sync"
 (honeypot-tanner, honeypot-cowrie, honeypot-elasticpot) move to under #3587
 phase F: set it with `PATCH /agents/0/gitops/syncs/{id}`
