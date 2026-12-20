@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -73,6 +75,11 @@ type relay struct {
 
 func main() {
 	listen := getenv("LISTEN_ADDR", ":1069")
+	// #3587: the image is FROM scratch, so a swarm healthcheck has no shell or
+	// client to run; the binary checks itself.
+	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
+		os.Exit(healthcheck(listen))
+	}
 	targetSpec := getenv("TFTP_TARGET", "dionaea:69")
 	resolve := func() (*net.UDPAddr, error) { return net.ResolveUDPAddr("udp4", targetSpec) }
 	// Not fatal (#3593): the target is a swarm task that can start after this
@@ -379,4 +386,25 @@ func getenvInt64(k string, def int64) int64 {
 		}
 	}
 	return def
+}
+
+// healthcheck (#3587) reports whether the relay's own listener is up. It runs
+// in the relay's network namespace, so binding the listen address again must
+// fail with "address in use". It does not check the TFTP target: a missing
+// dionaea task is not something a relay restart fixes, and the relay already
+// drops datagrams until the target resolves.
+func healthcheck(listen string) int {
+	address, err := net.ResolveUDPAddr("udp4", listen)
+	if err != nil {
+		return 1
+	}
+	conn, err := net.ListenUDP("udp4", address)
+	if err == nil {
+		conn.Close()
+		return 1
+	}
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return 0
+	}
+	return 1
 }
