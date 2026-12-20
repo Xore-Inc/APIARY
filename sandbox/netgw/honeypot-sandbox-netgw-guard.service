@@ -15,7 +15,9 @@ Description=Host egress guard for the sandbox network modes (#4102 phase 3)
 # which every run start, the gate and the readiness probe (every minute) run.
 Wants=network-online.target
 After=network-online.target NetworkManager-wait-online.service nftables.service firewalld.service honeypot-sandbox-isolation.service
-Before=honeypot-sandbox-worker.service honeypot-sandbox-worker.path honeypot-cape-worker.path
+# Ordered before the queue workers' services, not their .path units: a .path unit
+# comes before basic.target, so Before= on it closes a boot cycle (#3742).
+Before=honeypot-sandbox-worker.service honeypot-cape-worker.service
 
 [Service]
 Type=oneshot

@@ -1,7 +1,10 @@
 [Unit]
 Description=Watch for dashboard GHOSTS sandbox-analysis requests
 Documentation=file:/usr/local/libexec/honeypot-sandbox/ghosts/README.md
-After=libvirtd.service docker.service
+# No After= on services here: a .path unit is ordered Before=paths.target, which
+# basic.target waits for, so ordering it after docker or libvirtd makes a boot
+# cycle (#3742; on 2026-12-20 systemd broke it by dropping docker, wg-quick@wg0
+# and firewalld). The triggered service carries After=docker.service libvirtd.service.
 
 [Path]
 # Real host path, matching GHOSTS_SANDBOX_REQUEST_DIR in
