@@ -418,6 +418,15 @@ Without `init-markers` at 0777 every one-shot does its work and then dies on
 
 ### 7.3 honeypot-init
 
+Since #4806 the bootstrap jobs are the swarm stack `init`
+(`swarm/stacks/init/`, run-to-completion jobs). With the swarm back,
+`ops/swarm/stackctl.py ensure init` deploys it. The jobs run again only when
+their spec changes, so they are not re-run on a recovered host whose markers
+survived. To re-run one, bump the job's config or spec and deploy. Success is
+each job task `Complete` (`docker service ps init_<job>`) and its marker
+present. The rest of this part describes the Compose project, which is now
+the legacy rollback:
+
 Sync, then redeploy. One false failure is normal:
 
 - Before #4072, `failed to deploy project: container hp-log-init exited (0)`
@@ -432,21 +441,20 @@ Success is: the six one-shots `Exited (0)` (persona-apply, log-init,
 elasticsearch-setup, arkime-init, snare-clone, honeypot-kibana-setup), the
 markers present, and ES green with no unassigned shards.
 
-### 7.4 GeoIP and threat-intel (compose profiles)
+### 7.4 GeoIP and threat-intel
 
-`geoipupdate` and `threat-cidrs-refresh` are services of honeypot-init behind
-the `geoip-update` and `threat-intel` profiles. **Arcane's redeploy never
-starts a profile**, so a recovered host silently has no GeoIP/AS data (and no
-threat CIDRs). Start them by hand, as `step_start_init` does:
+`geoipupdate` and `threat-cidrs-refresh` are services of the swarm stack
+`init` (#4806). They come back with the swarm and need nothing by hand, as long
+as its MaxMind secrets exist (`init_maxmind_*_v1`). Without the stack, they are
+legacy services of honeypot-init, and `step_start_init` starts them:
 
 ```bash
 cd /var/dockge/stacks/honeypot-init
-docker compose -f compose.yml --profile geoip-update --profile threat-intel \
-  up -d geoipupdate threat-cidrs-refresh
+docker compose -f compose.yml --profile legacy up -d geoipupdate threat-cidrs-refresh
 ```
 
-`geoip-update` needs `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` in that
-stack's `.env` (restored). When the `.mmdb` files have appeared, test the
+The legacy `geoipupdate` needs `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` in
+the honeypot-init `.env` (restored). When the `.mmdb` files have appeared, test the
 pipeline; if it still answers `_geoip_database_unavailable`, restart the
 Elasticsearch container so the processors re-read their databases
 (`step_geoip_reload_elasticsearch`):
@@ -570,7 +578,7 @@ it; the script is the source of truth and this table is the index.
 | `step_provision_keycloak_secrets` | secret modes `0440`, dir `0750` | Keycloak or Postgres cannot read its secrets (part 3.2) |
 | `step_create_shared_resources` | `honeypot-llm` network, `dionaea-lib`, `yara-results`, `state/init-markers` 0777, cowrie honeyfs 2000:2000 | one-shots fail on `touch`, cowrie crash-loops (part 7.2) |
 | `step_build_zeek_image` | `xore-zeek:local` | elk redeploy fails on an unpullable tag (part 7.1) |
-| `step_start_init` | starts the `geoip-update` and `threat-intel` profiles | no GeoIP/AS data, no threat CIDRs (part 7.4) |
+| `step_start_init` | without the `init` stack (#4806): starts the legacy honeypot-init services, geoipupdate only with MaxMind credentials; with the stack: nothing | no GeoIP/AS data, no threat CIDRs (part 7.4) |
 | `step_geoip_reload_elasticsearch` | ES re-reads GeoIP databases | pipeline says `_geoip_database_unavailable` |
 | `step_fix_snare_ownership` | `logs/snare` owned by root | snare crash-loops (see [`STACK-REBUILD.md`](STACK-REBUILD.md)) |
 | `step_pin_deploy_runner_gid` | `logs/enriched` and `state/ip-enrichment-worker` at `2775 root:<deploy-runner GID>`, `DEPLOY_RUNNER_GID` pinned, services recreated | enrichment writes nothing while reporting healthy (see below) |

@@ -87,19 +87,15 @@ tracked starter. Get real coverage one of two ways:
 A refresh reaches previously-tagged and newly-seen documents within the
 worker's own reload/run interval (`threat_intel.rs`), no restart needed.
 
-The deployed stack already works with manually supplied MMDB files. For official
-automatic MaxMind updates, set `MAXMIND_ACCOUNT_ID` and
-`MAXMIND_LICENSE_KEY` in the `honeypot-init` stack's `.env` (Arcane's stack
-environment; Dockge was replaced by Arcane per
-[#1185](https://github.com/Xore/APIARY/issues/1185)), then enable the optional
-profile. `geoipupdate` is a service of the `honeypot-init` stack, which syncs to
-`/opt/stacks/honeypot-init`, not to the `/opt/stacks/apiary` checkout the `.mmdb`
-files themselves land in:
-
-```bash
-cd /opt/stacks/honeypot-init
-docker compose -f compose.yml --profile geoip-update up -d geoipupdate
-```
+The deployed stack already works with manually supplied MMDB files. Official
+automatic MaxMind updates come from `geoipupdate` in the swarm stack `init`
+(#4806, `swarm/stacks/init/`). Its account id and license key are the external
+secrets `init_maxmind_account_id_v1` and `init_maxmind_license_key_v1`; it
+writes the `.mmdb` files into `/opt/stacks/apiary/analysis/geoip` on the
+homeserver. To set or rotate them, create the next `_vN` from stdin
+(`ops/swarm/stackctl.py secret create`), bump the name in the stack, and deploy
+it (`ops/swarm/stackctl.py deploy init`). The Compose service of the same name
+in `honeypot-init` is the legacy rollback.
 
 As a compatibility fallback, `country.csv` may contain one IPv4 range per line:
 
