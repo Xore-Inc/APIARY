@@ -136,6 +136,11 @@ class Compare(unittest.TestCase):
             any(p.startswith(("flow-links", "cred-reuse", "campaigns")) for p in watch.FAMILIES)
         )
 
+    def test_every_target_is_a_wildcard(self):
+        # A concrete name that ILM deleted makes _ilm/explain answer 404 and
+        # turns the whole watch red; a wildcard resolves to nothing instead.
+        self.assertEqual([f for f in watch.FAMILIES if "*" not in f], [])
+
 
 class Report(unittest.TestCase):
     def test_the_issue_body_lists_each_finding_and_the_runbook(self):
