@@ -65,6 +65,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -152,7 +153,7 @@ func newConnLogger(path string) *connLogger {
 	if path == "" {
 		return nil
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "portbridge: CONN_LOG %s: %v (connection logging off)\n", path, err)
 		return nil
@@ -162,12 +163,37 @@ func newConnLogger(path string) *connLogger {
 		path:     path,
 		max:      getenvInt64("LOG_MAX_BYTES", 67108864),
 		p0fSock:  os.Getenv("P0F_API_SOCK"),
-		publicIP: os.Getenv("PUBLIC_IP"),
+		publicIP: publicIPFromEnv(),
 	}
 	if st, err := f.Stat(); err == nil {
 		c.size = st.Size()
 	}
 	return c
+}
+
+// publicIPFromEnv returns PUBLIC_IP, or else the first line of the file named
+// by PUBLIC_IP_FILE (#3595: the vps-edge stack mounts the address as a swarm
+// secret, and this scratch image has no shell to export it). A value that is
+// not an IP address is dropped with a warning, which only omits the UDP
+// Community ID, the same as leaving both unset.
+func publicIPFromEnv() string {
+	v := os.Getenv("PUBLIC_IP")
+	if v == "" {
+		if path := os.Getenv("PUBLIC_IP_FILE"); path != "" {
+			b, err := os.ReadFile(filepath.Clean(path))
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "portbridge: PUBLIC_IP_FILE %s: %v (UDP community_id off)\n", path, err)
+				return ""
+			}
+			v, _, _ = strings.Cut(string(b), "\n")
+		}
+	}
+	v = strings.TrimSpace(v)
+	if v != "" && net.ParseIP(v) == nil {
+		fmt.Fprintln(os.Stderr, "portbridge: PUBLIC_IP is not an IP address (UDP community_id off)")
+		return ""
+	}
+	return v
 }
 
 // rotate closes the current file, renames it aside with a timestamp suffix,
@@ -186,7 +212,7 @@ func (c *connLogger) rotate() {
 	c.f.Close()
 	stamp := time.Now().UTC().Format("20060102-150405")
 	os.Rename(c.path, c.path+"."+stamp)
-	f, err := os.OpenFile(c.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+	f, err := os.OpenFile(filepath.Clean(c.path), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 	if err != nil {
 		c.f = nil
 		return
