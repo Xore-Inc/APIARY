@@ -177,6 +177,45 @@ class LintTest(unittest.TestCase):
             "apiary.probe",
         )
 
+    def test_job_rules(self):
+        # #4806: a run-to-completion job has no rolling update, needs no
+        # healthcheck, restarts on failure and is never paused.
+        job = (
+            good_stack()
+            .replace('    healthcheck:\n      test: ["CMD", "true"]\n', "")
+            .replace("deploy:\n", "deploy:\n      mode: replicated-job\n")
+            .replace("restart_policy: {condition: any}", "restart_policy: {condition: on-failure}")
+            .replace(
+                "      update_config: {failure_action: rollback, order: start-first, monitor: 30s}\n"
+                "      rollback_config: {failure_action: pause, order: start-first}\n",
+                "",
+            )
+            .replace("apiary.pause: safe", "apiary.pause: never")
+        )
+        self.assertEqual(self.errors(job), [])
+        self.assertFlags(
+            job.replace(
+                "restart_policy: {condition: on-failure}", "restart_policy: {condition: any}"
+            ),
+            "a job's deploy.restart_policy",
+        )
+        self.assertFlags(
+            job.replace(
+                "      labels:\n",
+                "      update_config: {failure_action: rollback, order: start-first, monitor: 30s}\n"
+                "      labels:\n",
+            ),
+            "drop deploy.update_config",
+        )
+        self.assertFlags(
+            job.replace("apiary.pause: never", "apiary.pause: safe"), "a job is apiary.pause: never"
+        )
+        # The rest of the service rules still apply to a job.
+        self.assertFlags(
+            job.replace("APP_TOKEN_FILE: /run/secrets/app_token", "DB_PASSWORD: hunter2"),
+            "use DB_PASSWORD_FILE",
+        )
+
     def test_homeserver_placement_is_explicit(self):
         # #3722: the homeserver is an Active node; placement, not availability,
         # keeps generic services off it.
