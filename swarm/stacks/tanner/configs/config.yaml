@@ -1,0 +1,103 @@
+# Tanner configuration — mounted at /opt/tanner/data/config.yaml
+#
+# Every TANNER emulator is enabled. Docker-backed emulators connect only to the
+# isolated tanner_docker nested daemon; the homeserver Docker socket is never
+# mounted into an attacker-facing container.
+
+# #4278: the read-only data files are installed into /opt/tanner/data by the
+# Dockerfile. /opt/tanner/db is NOT one of them: it is the SQLite emulator's
+# writable working directory (EMULATORS.root_dir + "db/"), a tmpfs in compose.
+DATA:
+  db_config: /opt/tanner/data/db_config.json
+  dorks: /opt/tanner/data/dorks.pickle
+  user_dorks: /opt/tanner/data/user_dorks.pickle
+  crawler_stats: /opt/tanner/data/crawler_user_agents.txt
+  geo_db: /opt/tanner/data/GeoLite2-City.mmdb
+  tornado: /opt/tanner/data/tornado.py
+  mako: /opt/tanner/data/mako.py
+
+TANNER:
+  host: 0.0.0.0
+  port: 8090
+
+WEB:
+  host: 0.0.0.0
+  port: 8091
+
+API:
+  host: 0.0.0.0
+  port: 8092
+  auth: False
+  auth_signature: tanner_api_auth
+
+PHPOX:
+  host: tanner_phpox
+  port: 8088
+
+REDIS:
+  host: tanner_redis
+  port: 6379
+  poolsize: 80
+  timeout: 1
+
+EMULATORS:
+  root_dir: /opt/tanner
+
+EMULATOR_ENABLED:
+  sqli: True
+  rfi: True
+  lfi: True
+  xss: True
+  cmd_exec: True
+  php_code_injection: True
+  php_object_injection: True
+  crlf: True
+  xxe_injection: True
+  template_injection: True
+
+SQLI:
+  type: SQLITE
+  db_name: tanner_db
+  host: 127.0.0.1
+  user: root
+  password: user_pass
+
+XXE_INJECTION:
+  OUT_OF_BAND: False
+
+RFI:
+  allow_insecure: False
+
+DOCKER:
+  host_image: tanner-sandbox:latest
+
+# Logs go to /var/log/tanner — a host bind mount on the main tanner service
+# (so the dashboard can read tanner_report.json) and a tmpfs on api/web.
+LOGGER:
+  log_debug: /var/log/tanner/tanner.log
+  log_err: /var/log/tanner/tanner.err
+
+MONGO:
+  enabled: False
+  URI: mongodb://localhost
+
+HPFEEDS:
+  enabled: False
+  HOST: localhost
+  PORT: 10000
+  IDENT: ''
+  SECRET: ''
+  CHANNEL: tanner.events
+
+LOCALLOG:
+  enabled: True
+  PATH: /var/log/tanner/tanner_report.json
+
+CLEANLOG:
+  enabled: False
+
+REMOTE_DOCKERFILE:
+  GITHUB: "https://raw.githubusercontent.com/mushorg/tanner/master/docker/tanner/template_injection/Dockerfile"
+
+SESSIONS:
+  delete_timeout: 300

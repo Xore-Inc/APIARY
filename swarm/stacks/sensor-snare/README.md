@@ -18,12 +18,12 @@ none).
 
 ## Tanner (option 1, Xore 2026-11-08)
 
-Snare posts every request to `http://tanner:8090/event`. Tanner and its group
-stay on Compose. This stack owns the attachable overlay `sensor-snare_decoy`
-(`10.200.29.0/24`); only `hp-tanner` joins it, as an external network in
-`arcane/home/honeypot-tanner/compose.yml`, where Compose aliases it `tanner`.
-`tanner_local` stays first in its list and keeps its default route.
-`hp-tanner-docker` is untouched. Tanner never calls snare.
+Snare posts every request to `http://tanner:8090/event`. This stack owns the
+attachable overlay `sensor-snare_decoy` (`10.200.29.0/24`). Since #4838 the
+`tanner` service of the swarm stack `tanner` (swarm/stacks/tanner) joins it as
+an external network and answers there as `tanner`; before that it was the
+Compose `hp-tanner`, which is now a stopped legacy rollback copy that keeps
+the same attachment. Tanner never calls snare.
 
 Snare follows the tanner group's pause policy (`NEVER` in
 `scripts/honeypot-pause.sh`), so the stack is labelled `apiary.pause: never`

@@ -54,7 +54,12 @@ services:
       - 64mb
       - --maxmemory-policy
       - allkeys-lru
-    networks: [store]
+    # #4838: the tanner stack's services join `store` directly and reach
+    # this service by the name in tanner/config.yaml (`tanner_redis`), so
+    # no relay is needed in front of it.
+    networks:
+      store:
+        aliases: [tanner_redis]
     read_only: true
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
