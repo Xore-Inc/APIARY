@@ -95,7 +95,7 @@ accordingly: creating the sync *is* the cutover for that stack.
 ## A sync redeploys a running project, whatever redeployAfterSync says (#3891)
 
 **Fixed upstream in v3.3.0 (getarcaneapp/arcane#5190, PR #5202), pinned here
-since v3.4.0.** A sync now has `redeployPolicy`:
+since v3.4.0 (now v3.4.1).** A sync now has `redeployPolicy`:
 
 - `running` (the default, and what every existing sync is migrated to): a
   changed sync redeploys the project when it is running. That is the old
@@ -249,11 +249,11 @@ alone. Re-verify against whatever Arcane version is pinned in
 happened and the re-verification has not:** every item below was confirmed
 against `v2.8.0`–`v2.9.0` (including the no-`profiles:`-support finding,
 which cites the upstream issue as still open at `v2.8.1`), while
-`docker-compose.arcane.yml` now pins `ghcr.io/getarcaneapp/manager:v3.4.0`
-by digest (2026-12-18, #4852 / #3891 / #3587 phase F; v3.2.1 from 2026-12-01, #3941 B7; v3.2.0 from 2026-11-28, B11 / #3875; `v2.17.3` from the 2026-11-17 maintenance
+`docker-compose.arcane.yml` now pins `ghcr.io/getarcaneapp/manager:v3.4.1`
+by digest (2026-12-20, #4840; v3.4.0 from 2026-12-18, #4852 / #3891 / #3587 phase F; v3.2.1 from 2026-12-01, #3941 B7; v3.2.0 from 2026-11-28, B11 / #3875; `v2.17.3` from the 2026-11-17 maintenance
 window, `v2.17.0` from 2026-10-24, #3720; previously `v2.16.1` from #3697,
 `v2.15.1`, before that `v2.11.1`). The agents on precision and the VPS run the
-matching `ghcr.io/getarcaneapp/agent:v3.4.0` (v3 dropped the
+matching `ghcr.io/getarcaneapp/agent:v3.4.1` (v3 dropped the
 `arcane-headless` alias), digest-pinned in their host-local compose files;
 the template is `ops/arcane-agent/compose.yml`. v3 is a major: the API moved
 (see "Arcane v3 API" below) and the sync/redeploy behaviour in this section
