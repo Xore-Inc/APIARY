@@ -54,6 +54,9 @@
 // portbridge-manual-blackhole-refresh.sh — see blackhole.go's own doc
 // comment for why this is two files, not one.
 //
+// `portbridge -healthcheck` (health.go, #3595) exits 0 only when this
+// container's PID 1 holds a listening socket for every RULES port.
+//
 // Stdlib only; compiles to a tiny static binary.
 package main
 
@@ -330,6 +333,9 @@ func splitHostPort(a net.Addr) (string, int) {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "-healthcheck" {
+		os.Exit(healthcheck("/proc", os.Stdout))
+	}
 	listenIP := getenv("LISTEN_IP", "0.0.0.0")
 	rules := parseRules(os.Getenv("RULES"))
 	if len(rules) == 0 {
