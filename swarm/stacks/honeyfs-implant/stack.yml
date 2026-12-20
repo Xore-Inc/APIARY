@@ -1,0 +1,97 @@
+# #3593 (phase 6, #3587 phase B): hp-honeyfs-implant as a stack pinned to the
+# homeserver. Same container as the honeyfs-implant service in
+# arcane/home/honeypot-cowrie/compose.yml, which stays defined as the rollback
+# under the legacy profile (see README.md next to this file).
+#
+# The implant plants dashboard-created credentials into cowrie's live honeyfs
+# and sets the implant-pending marker that fails cowrie's healthcheck, so the
+# replacement cowrie task re-merges honeyfs. It shares two host directories
+# with the sensor-cowrie stack and never talks to cowrie over the network, so
+# it needs no shared overlay.
+#
+# Differences a stack forces, and what covers them:
+# - 19428 publishes in `mode: host` on every node address (Compose bound
+#   10.8.0.2 only). home-swarm-host-guard.sh drops NEW DNATed flows to it
+#   unless they come from the VPS hub on wg0 or a local Docker bridge (#3769),
+#   so the backend (Compose, HONEYFS_IMPLANT_URL=http://10.8.0.2:19428) keeps
+#   reaching it and the LAN doesn't.
+# - `security_opt` is not supported by `docker stack deploy`; the service sets
+#   it anyway (Arcane carries it into Privileges.NoNewPrivileges, as on
+#   sensor-cowrie), and the homeserver runs daemon-wide no-new-privileges
+#   (#3760). Scratch image, uid 2000 (cowrie's uid), cap_drop ALL, read_only.
+# - IMPLANT_TOKEN / IMPLANT_TOKEN_FILE stay unset, as on the live Compose
+#   service: network reachability is the trust boundary (#3690). Adding a token
+#   later means a swarm secret mounted at /run/secrets and IMPLANT_TOKEN_FILE.
+# - autoheal does not act on swarm tasks; the restart policy and the image's
+#   own healthcheck replace it.
+services:
+  implant:
+    image: ghcr.io/xore-inc/honeypot-honeyfs-implant@sha256:62c39966817fc2d179618a804cfcde5aa2cda4693a470053c1628f8bdd9758ad
+    ports:
+      - target: 8091
+        published: 19428
+        protocol: tcp
+        mode: host
+    volumes:
+      # Same host paths as sensor-cowrie's honeyfs and var/lib/cowrie binds.
+      - type: bind
+        source: /opt/stacks/apiary/state/honeyfs/cowrie
+        target: /data/honeyfs
+      - type: bind
+        source: /opt/stacks/apiary/logs/cowrie/lib-cowrie
+        target: /data/lib
+    environment:
+      HONEYFS_DIR: /data/honeyfs
+      MARKER_PATH: /data/lib/.implant-pending
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [api]
+    healthcheck:
+      test: ["CMD", "/honeyfs-implant", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # Host-mode port: two tasks must never contend for 19428.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: unit
+        apiary.pause.reason: "pauses with sensor-cowrie: cowrie first, implant second; resume implant first (scripts/honeypot-pause.sh)"
+networks:
+  # Not internal: a task whose networks are all internal gets no host-mode
+  # port (#3596 gate G1). The implant makes no outbound calls.
+  api:
+    driver: overlay
+    # Pinned inside the fleet pool (#3763); unique across stacks.
+    ipam:
+      config:
+        - subnet: 10.200.44.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"

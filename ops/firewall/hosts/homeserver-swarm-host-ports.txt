@@ -83,3 +83,6 @@ tcp 44818
 udp 623
 udp 47808
 udp 19161
+# #3593 (#3587 phase B): honeyfs-implant (swarm/stacks/honeyfs-implant), called by the
+# backend from a local Docker bridge only (the guard lets local bridges through)
+tcp 19428
