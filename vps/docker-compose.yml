@@ -192,6 +192,9 @@ services:
       dockerfile: Containerfile
     image: xore-zeek:local
     container_name: hp-zeek
+    # #3595 (#3587 phase H step 1): LEGACY, the rollback for the swarm stack
+    # vps-capture; not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     network_mode: host
     read_only: false          # Zeek writes its logs and state under /logs/zeek
@@ -277,6 +280,9 @@ services:
     build: ./huginn-sidecar
     image: xore-huginn-sidecar:local
     container_name: hp-huginn-sidecar
+    # #3595 (#3587 phase H step 1): LEGACY, the rollback for the swarm stack
+    # vps-capture; not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     network_mode: host
     read_only: true

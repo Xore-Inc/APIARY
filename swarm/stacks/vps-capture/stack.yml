@@ -1,0 +1,116 @@
+# #3595 (#3587 phase H, step 1): the VPS's passive capture sensors as a stack
+# pinned to the edge node: zeek (af_packet on the public interface) and
+# huginn-sidecar (passive fingerprints). Same work as the `zeek` and
+# `huginn-sidecar` services of vps/docker-compose.yml, which stay defined
+# behind `profiles: [legacy]` as the rollback (see README.md next to this
+# file).
+#
+# Differences a stack forces, and what covers them:
+# - network_mode: host is the external `host` network (`name: host`), the
+#   same form as elk's zeek-proxy; both still sniff the node's own interface.
+# - The Compose images were local builds of vps/zeek and vps/huginn-sidecar;
+#   the stack runs CI's GHCR builds of the same contexts, pinned by digest
+#   from the image-digests manifest.
+# - ${CAPTURE_INTERFACE} came from the VPS .env (eth0); it is fixed here.
+# - Health: each image's PID 1 is the sniffer itself, so `kill -0 1` answers
+#   for it (zeek exits on a capture error; huginn-sidecar the same).
+
+x-deploy: &deploy
+  mode: replicated
+  replicas: 1
+  placement:
+    constraints:
+      # The public interface and the log tree the homeserver syncs are the VPS's.
+      - node.labels.edge == true
+  restart_policy:
+    condition: any
+    delay: 10s
+    window: 120s
+  update_config:
+    parallelism: 1
+    delay: 5s
+    monitor: 60s
+    failure_action: rollback
+    max_failure_ratio: 0
+    # One writer per log file.
+    order: stop-first
+  rollback_config:
+    parallelism: 1
+    delay: 0s
+    monitor: 60s
+    failure_action: pause
+    order: stop-first
+
+services:
+  zeek:
+    image: ghcr.io/xore-inc/honeypot-vps-zeek@sha256:f5d95168f4a1451da8c87c0c491245fdb76126eed7134cabcc2e1f031c59181a
+    command:
+      - -i
+      - af_packet::eth0
+      - /usr/local/share/zeek-site/local.zeek
+    networks: [hostnet]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_ADMIN]
+    working_dir: /logs/zeek
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/zeek
+        target: /logs/zeek
+      - type: bind
+        source: /opt/stacks/apiary/logs/zeek-extract
+        target: /logs/zeek-extract
+    healthcheck:
+      test: ["CMD", "sh", "-c", "kill -0 1"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "passive sniffer: a pause only leaves a gap in the VPS conn/http logs"
+
+  huginn-sidecar:
+    image: ghcr.io/xore-inc/honeypot-vps-huginn-sidecar@sha256:070651f19fc78b1105c1c52ab03cfcb553325e252ae6513dbaeb238fd60a9acb
+    command:
+      - --interface
+      - eth0
+      - --out
+      - /logs/huginn/huginn.json
+      - --max-bytes
+      - "33554432"
+    networks: [hostnet]
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_ADMIN]
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/huginn
+        target: /logs/huginn
+    healthcheck:
+      test: ["CMD", "sh", "-c", "kill -0 1"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "passive fingerprinting sniffer: a pause only leaves a gap in huginn.json"
+
+networks:
+  hostnet:
+    external: true
+    name: host
