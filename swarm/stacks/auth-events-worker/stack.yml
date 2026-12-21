@@ -1,0 +1,114 @@
+# #3592 (#3587 phase E, group 2): the Compose project auth-events-worker as a
+# stack pinned to the homeserver. Same poller and settings as
+# auth-events-worker/docker-compose.yml, whose service stays there as the
+# rollback under the legacy profile (README.md next to this file).
+#
+# Differences a stack forces, and what covers them:
+# - The image is the CI build ghcr.io/xore-inc/honeypot-auth-events-worker,
+#   pinned by digest, instead of Arcane's local build of auth-events-worker/.
+# - Elasticsearch is reached as elasticsearch:9200 on the D2 overlay
+#   apiary-es instead of through apiary-es-clients and the shim (:9243).
+# - Keycloak is still read at its published port 10.8.0.2:18080, as before.
+#   Joining the keycloak stack's networks would update (recreate) Keycloak,
+#   which this move must not do. The task reaches the host port from the
+#   stack's own `egress` overlay (not internal, so it has a gateway). honeynet
+#   is dropped.
+# - The ES password and the Keycloak client secret are swarm secrets
+#   (ES_PASSWORD_FILE, KEYCLOAK_CLIENT_SECRET_FILE) instead of the .env and
+#   the bind of /var/dockge/stacks/auth-events-worker-secrets.
+services:
+  auth-events-worker:
+    image: ghcr.io/xore-inc/honeypot-auth-events-worker@sha256:11c9b42d8b6007baef59d18f06f337bf87e4a7bc1b5765d4cabf0610052ab68a
+    environment:
+      ES_HOST: https://elasticsearch:9200
+      ES_USERNAME: apiary-auth-events
+      ES_PASSWORD_FILE: /run/secrets/es_password
+      ES_CA_CERT: /etc/apiary/es-ca/ca.crt
+      POLL_INTERVAL: "60"
+      KEYCLOAK_ISSUER_URL: http://10.8.0.2:18080/realms/apiary
+      KEYCLOAK_REALM: apiary
+      KEYCLOAK_CLIENT_ID: auth-events-poller
+      KEYCLOAK_CLIENT_SECRET_FILE: /run/secrets/client-secret
+      LOG_LEVEL: INFO
+      AUTH_EVENTS_PAGE_SIZE: "1000"
+      AUTH_EVENTS_MAX_PAGES_PER_DAY: "100"
+    secrets:
+      - source: es_password
+        target: es_password
+        mode: 0400
+        uid: "10101"
+      - source: client_secret
+        target: client-secret
+        mode: 0400
+        uid: "10101"
+    volumes:
+      - type: bind
+        source: /etc/apiary/es-ca
+        target: /etc/apiary/es-ca
+        read_only: true
+      - type: tmpfs
+        target: /tmp
+    read_only: true
+    cap_drop: [ALL]
+    networks: [es, egress]
+    healthcheck:
+      # Heartbeat file written by the poll loop (#787).
+      test: ["CMD", "python", "worker.py", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+      restart_policy:
+        condition: any
+        delay: 10s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # One poller per Keycloak event cursor.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "Keycloak event poller; Keycloak keeps the events, the next poll after resume picks them up"
+
+secrets:
+  # Created from stdin (README.md).
+  es_password:
+    external: true
+    name: auth-events-worker_es_password_v1
+  client_secret:
+    external: true
+    name: auth-events-worker_client_secret_v1
+
+networks:
+  es:
+    # The D2 overlay (#3582), created by hand once, not by any stack.
+    external: true
+    name: apiary-es
+  egress:
+    driver: overlay
+    ipam:
+      config:
+        - subnet: 10.200.67.0/24
+    driver_opts:
+      encrypted: "true"
+      com.docker.network.driver.mtu: "1310"

@@ -37,6 +37,9 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: hp-ml-worker
+    # #3592 (#3587 phase E): LEGACY, the rollback for the swarm stack
+    # ml-worker (swarm/stacks/ml-worker); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     networks:
       - honeynet

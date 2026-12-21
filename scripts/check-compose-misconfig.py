@@ -236,6 +236,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "revdeck",
         "C007",
     ): "the placeholder 'ollama' an OpenAI-compatible client insists on; Ollama checks no key",
+    (
+        "swarm/stacks/llm-worker/stack.yml",
+        "llm-worker",
+        "C007",
+    ): "LLM_OUTPUT_TOKENS is the model's output-length limit (512), not a credential",
 }
 
 

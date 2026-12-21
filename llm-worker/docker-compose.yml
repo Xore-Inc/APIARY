@@ -28,6 +28,10 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: hp-llm-worker
+    # #3592 (#3587 phase E): LEGACY, the rollback for the swarm stack
+    # llm-worker (swarm/stacks/llm-worker); not started by a plain `up`
+    # (the canaries and the captured-data deploy need --profile legacy).
+    profiles: ['legacy']
     restart: unless-stopped
     env_file:
       - path: .env

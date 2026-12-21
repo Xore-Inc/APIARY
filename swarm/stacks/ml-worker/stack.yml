@@ -1,0 +1,118 @@
+# #3592 (#3587 phase E, group 1): the Compose project ml-worker as a stack
+# pinned to the homeserver. Same worker, settings and model volume as
+# ml-worker/docker-compose.yml, whose service stays there as the rollback under
+# the legacy profile (README.md next to this file).
+#
+# Differences a stack forces, and what covers them:
+# - The image is the CI build ghcr.io/xore-inc/honeypot-ml-worker, pinned by
+#   digest, instead of Arcane's local build of ml-worker/.
+# - Elasticsearch is reached as elasticsearch:9200 on the D2 overlay
+#   apiary-es instead of through apiary-es-clients and the shim (:9243).
+#   honeynet is dropped: the worker only talks to Elasticsearch.
+# - The ES password is a swarm secret read through ES_PASSWORD_FILE.
+#   ML_HOME_NET (the public address, kept out of git) is a swarm secret that
+#   the entrypoint exports before the worker starts.
+# - The worker has no healthcheck of its own. Its loop is PID 1; the check is
+#   that the interpreter still answers, and the restart policy replaces a task
+#   whose loop exited (the same as payload-analysis).
+services:
+  ml-worker:
+    image: ghcr.io/xore-inc/honeypot-ml-worker@sha256:cafacaf3379b821707948c96d9b2f8ea073411c18963a51daacd7e85e40064c8
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >
+        ML_HOME_NET="$$(cat /run/secrets/ml_home_net)";
+        export ML_HOME_NET;
+        exec python -u worker.py
+    environment:
+      ES_HOST: https://elasticsearch:9200
+      ES_USERNAME: apiary-ml-worker
+      ES_PASSWORD_FILE: /run/secrets/es_password
+      ES_CA_CERT: /etc/apiary/es-ca/ca.crt
+      POLL_INTERVAL: "30"
+      ML_ALERT_THRESHOLD: "0.75"
+      RETRAIN_SLOTS_UTC: "03:00,09:00,15:00,21:00"
+      ML_LOCAL_NETS: ""
+      MODEL_DIR: /models
+      LOG_LEVEL: INFO
+    secrets:
+      - source: es_password
+        target: es_password
+        mode: 0400
+        uid: "999"
+      - source: ml_home_net
+        target: ml_home_net
+        mode: 0400
+        uid: "999"
+    volumes:
+      - type: volume
+        source: models
+        target: /models
+      - type: bind
+        source: /etc/apiary/es-ca
+        target: /etc/apiary/es-ca
+        read_only: true
+      - type: tmpfs
+        target: /tmp
+    read_only: true
+    cap_drop: [ALL]
+    networks: [es]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; os.kill(1, 0)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+      restart_policy:
+        condition: any
+        delay: 10s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # One writer on the model volume and the alert index at a time.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "anomaly scorer reading Elasticsearch; while paused no new ml alerts, it catches up from its cursor on resume"
+
+secrets:
+  # Created from stdin (README.md).
+  es_password:
+    external: true
+    name: ml-worker_es_password_v1
+  ml_home_net:
+    external: true
+    name: ml-worker_home_net_v1
+
+volumes:
+  # The Compose volume, reused in place (never copied).
+  models:
+    external: true
+    name: ml-worker_ml-models
+
+networks:
+  es:
+    # The D2 overlay (#3582), created by hand once, not by any stack.
+    external: true
+    name: apiary-es

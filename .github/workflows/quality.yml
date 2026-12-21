@@ -2158,6 +2158,11 @@ jobs:
                 -f analysis/ghidra/docker-compose.ghidra.gpu.yml config --quiet
               # #66's base file is synthetic and network-isolated. Validate both
               # #83 overlays, but start neither worker nor model in CI.
+              # #3592: the Compose llm-worker is the legacy rollback of the swarm
+              # stack llm-worker (profiles: [legacy]). Without the profile
+              # `config` drops the service and the #2225 checks below see no
+              # llm-worker at all.
+              export COMPOSE_PROFILES=legacy
               docker compose -f llm-worker/docker-compose.yml config --quiet
               docker compose -f llm-worker/docker-compose.yml \
                 -f llm-worker/docker-compose.synthetic-canary.yml config --quiet
