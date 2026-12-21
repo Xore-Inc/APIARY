@@ -126,8 +126,8 @@ exporter to the homeserver with its remote script (the installer puts it
 beside the libexec copy as `apiary-es-operator-state-backup.py`); it does not
 use the homeserver's `/opt/stacks/apiary` checkout, which nothing updates. On
 the homeserver it runs as root and talks to ES through a throwaway pinned
-`curlimages/curl` container on the shim's internal network (`ES_NETWORK`,
-default `apiary-es-clients`) against `https://elasticsearch:9243`, reading the
+`curlimages/curl` container on the elasticsearch stack's internal overlay (`ES_NETWORK`,
+default `apiary-es`) against `https://elasticsearch:9200`, reading the
 response from the container's stdout. Its own
 credential, user `apiary-operator-backup` (read + view_index_metadata on the
 ledger indices, cluster `monitor`), is the curl config file

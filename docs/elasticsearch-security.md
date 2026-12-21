@@ -21,16 +21,16 @@ never change. Where it listens:
 | homeserver, WireGuard side | `10.8.0.2:19200` (container port 9200, Swarm stack `sensor-multipot`) |
 
 The **real cluster** has no host port and no unauthenticated endpoint. It is reached
-only through the shim, `https://elasticsearch:9243`, from a container on
-`apiary-es-clients`, with the CA and a user from the matrix below. Rules for people
+only as `https://elasticsearch:9200` from a container on the internal Swarm
+overlay `apiary-es`, with the CA and a user from the matrix below. Rules for people
 and agents:
 
 - Never point a tool at `:9200` or `:19200` on a WireGuard or public address, and never
   read what it returns as fleet data. A cluster that answers without credentials is
   not the real one.
 - `curl` against the cluster means `curl -K /etc/apiary/es-clients/<user>.curlrc
-  --cacert /etc/apiary/es-ca/ca.crt https://elasticsearch:9243/...` from a container
-  on `apiary-es-clients` (see "How consumers connect").
+  --cacert /etc/apiary/es-ca/ca.crt https://elasticsearch:9200/...` from a container
+  on `apiary-es` (see "How consumers connect").
 - Every script in `scripts/` that takes an ES URL refuses an endpoint that answers as
   the decoy (`scripts/lib/es_decoy_guard.py`, `scripts/lib/es-decoy-guard.sh`; copied
   into each script and kept identical by `scripts/tests/test_4012_es_decoy_guard.py`,
@@ -77,10 +77,12 @@ sudo python3 -I scripts/es-security-provision.py            # as apiary-admin
 sudo python3 -I scripts/es-security-provision.py --check    # every user authenticates
 ```
 
-The provisioner dials the shim on `apiary-es-clients`, then `honeypot-llm-data`,
-and the Swarm overlay `apiary-es` last: the host's root namespace cannot reach the
-overlay address, and Docker lists it first (#4328). It connects to each address
-in turn and, if none answers, says which ones it dialled. `ES_PROVISION_ADDR=<ip>:9243`
+Since #4892 the shim is a stopped rollback copy. When the shim isn't running
+(and `ES_PROVISION_ADDR` is unset), the provisioner runs itself in a throwaway
+container on `apiary-es`. It uses the same script, config, password and curl-config
+directories and CA, and talks to `https://elasticsearch:9200`. The host's root
+namespace cannot reach the overlay. With the shim running (a rollback), it dials
+the shim's bridge addresses as before (#4328). `ES_PROVISION_ADDR=<host>:<port>`
 forces one address.
 
 `--bootstrap` authenticates anonymously and only works while the stage-1
@@ -96,12 +98,16 @@ switch.
 ## How consumers connect
 
 - **Swarm** (Kibana): `https://elasticsearch:9200` on `apiary-es`, CA verified.
-- **Compose and host tools:** `https://elasticsearch:9243` through
-  `hp-elasticsearch-shim`, a TCP passthrough to ES's own TLS (it holds no key
-  and sees no plaintext), with the CA (`/etc/apiary/es-ca/ca.crt`) and their
-  own user. The shim is only on the internal bridges `apiary-es-clients`
-  (every consumer) and `honeypot-llm-data` (llm-worker) and the overlay;
-  honeynet, the sensor/decoy overlays and the host network have no ES port.
+- **Compose and host tools** (#4892): `https://elasticsearch:9200` from a
+  container on the attachable, internal overlay `apiary-es`. This covers the
+  homeserver timers (feeds, Sigma, reputation, sensor freshness), the
+  operator-state backup, the gpu-queue clients, the doc-count watch and
+  honeypot-init's one-shots. Each uses the CA (`/etc/apiary/es-ca/ca.crt`)
+  and its own user. Until #4892 they went through `hp-elasticsearch-shim`, a
+  TCP passthrough on `:9243` on the bridges `apiary-es-clients` and
+  `honeypot-llm-data`. The shim is now a stopped rollback copy (legacy
+  profile). Honeynet, the sensor/decoy overlays and the host network have no
+  ES port.
 - Credentials sit in the stack's `.env` (root 0600) or a root 0600 file,
   never in a compose `environment:` value in git and never on a command line.
 

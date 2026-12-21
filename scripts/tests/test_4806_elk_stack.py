@@ -53,9 +53,9 @@ class ElkStackTest(unittest.TestCase):
         self.assertEqual(sorted(self.ss), sorted(MOVED))
         for name in MOVED:
             self.assertEqual(self.cs[name].get("profiles"), ["legacy"], name)
-        # What stays Compose: the shim, default-on. The filebeat relay is a
-        # legacy rollback copy since its consumers became stacks (#3592, #4892).
-        self.assertNotIn("profiles", self.cs["elasticsearch-shim"])
+        # The filebeat relay and the ES shim are legacy rollback copies since
+        # their consumers became stacks or joined apiary-es (#3592, #4892).
+        self.assertEqual(self.cs["elasticsearch-shim"].get("profiles"), ["legacy"])
         self.assertEqual(self.cs["filebeat-relay"].get("profiles"), ["legacy"])
 
     def test_inline_scripts_are_the_compose_ones(self) -> None:

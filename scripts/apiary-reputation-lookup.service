@@ -7,7 +7,7 @@ After=docker.service network-online.target
 Type=oneshot
 # Root: reads the 0600 key files under /etc/apiary and writes
 # /var/lib/apiary/knowledge/reputation (SQLite cache + queue, JSONL export).
-# The candidate and load steps are throwaway containers on apiary-es-clients
+# The candidate and load steps are throwaway containers on the apiary-es overlay
 # as apiary-knowledge-sync; only the lookup step has internet, and it sends
 # IP addresses, SHA-256 hashes and DNS-decoy domains only (docs/OPERATIONS.md).
 EnvironmentFile=-/etc/default/apiary-feeds

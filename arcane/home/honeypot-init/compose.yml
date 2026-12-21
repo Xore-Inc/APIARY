@@ -219,7 +219,7 @@ services:
         sh /usr/local/bin/elasticsearch-setup.sh &&
         mkdir -p /markers && touch /markers/elasticsearch-setup.done
     environment:
-      - ELASTICSEARCH_URL=${ES_SETUP_ES_URL:-https://elasticsearch:9243}
+      - ELASTICSEARCH_URL=${ES_SETUP_ES_URL:-https://elasticsearch:9200}
       # #3981: own ES user apiary-es-setup (values only in the 0600 .env) and
       # the APIARY CA. ILM/SLM policies run with the headers of the user who
       # PUT them, so this user owns them after the switch.
@@ -256,7 +256,7 @@ services:
       - /opt/stacks/apiary/state/init-markers:/markers
     networks:
       - honeynet
-      - apiary-es-clients
+      - apiary-es
     # #3045 (#2825 repointed here on closure): measured, not assumed. The
     # only host-owned path this touches is /markers (world-writable
     # 777); everything else is either a read-only mount or this
@@ -498,7 +498,7 @@ services:
       # #1021: the Arkime admin account's real login password -- set this
       # to something real in .env, not the change-me-arkime default.
       - ARKIME_ADMIN_PASSWORD=${ARKIME_ADMIN_PASSWORD:-change-me-arkime}
-      - ARKIME__elasticsearch=${ARKIME_ES_URL:-https://elasticsearch:9243}
+      - ARKIME__elasticsearch=${ARKIME_ES_URL:-https://elasticsearch:9200}
       # #3981: arkime-init's own ES user (values only in the 0600 .env) and
       # the APIARY CA. db.pl and the Node scripts read the basic-auth
       # variable themselves; curl gets it on stdin (-K -), never in argv.
@@ -517,7 +517,7 @@ services:
       - HONEYPOT_RETENTION_DAYS=${HONEYPOT_RETENTION_DAYS:-30}
     networks:
       - honeynet
-      - apiary-es-clients
+      - apiary-es
     # #3045 (#2825 repointed here on closure): measured, not assumed.
     # Only bind mounts are a read-only config and /markers (world-writable
     # 777); db.pl's init/upgradenoprompt paths (both real code paths this
@@ -727,11 +727,12 @@ networks:
   honeynet:
     name: honeynet
     external: true
-  # #3981: Elasticsearch consumers + elasticsearch-shim only, internal.
-  apiary-es-clients:
-    name: apiary-es-clients
-    driver: bridge
-    internal: true
+  # The elasticsearch stack's overlay (internal, attachable): `elasticsearch`
+  # resolves to the stack's service on 9200. Replaces the apiary-es-clients
+  # bridge and hp-elasticsearch-shim (:9243), retired in #4892.
+  apiary-es:
+    name: apiary-es
+    external: true
 
 volumes:
   # Created by APIARY (name: overrides there too); referenced here

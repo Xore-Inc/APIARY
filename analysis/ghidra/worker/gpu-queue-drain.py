@@ -71,7 +71,7 @@ import gpu_queue  # noqa: E402
 import llm_rules  # noqa: E402
 import report_llm  # noqa: E402
 
-ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
+ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9200")
 
 # Staleness bound for the crash-recovery sweep below (#2075): well past the
 # longest legitimate run. run_triage_workflows() makes one TRIAGE_TIMEOUT-

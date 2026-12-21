@@ -364,14 +364,15 @@ class RepoTest(unittest.TestCase):
             for net in t.overlays:
                 self.assertIn(net, overlays, f"{t.name}: {net} is not a swarm stack overlay")
 
-    def test_d2_is_the_es_shim_start_line(self):
-        # Phase 9 leg D (#3596): the swarm ES is on apiary-es; the Compose
-        # side reaches it through hp-elasticsearch-shim, the only Compose
-        # member of the overlay. The D2 connect line is retired.
+    def test_d2_has_no_attach_line(self):
+        # Phase 9 leg D (#3596): the swarm ES is on apiary-es. The D2 connect
+        # line is retired, and so is the shim's start line (#4892): its
+        # clients join the overlay themselves, the shim is a rollback copy
+        # that stays the only Compose service of honeypot-elk on it.
         lines = CONFIG.read_text().splitlines()
         self.assertEqual(
             [ln for ln in lines if "apiary-es" in ln and not ln.startswith("#")],
-            ["start hp-elasticsearch-shim apiary-es"],
+            [],
         )
         self.assertNotIn("hp-elasticsearch", self.cfg.targets)
         compose = yaml.safe_load((ROOT / "arcane/home/honeypot-elk/compose.yml").read_text())

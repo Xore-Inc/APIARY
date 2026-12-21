@@ -32,18 +32,23 @@ not): CA, users, roles and the staged rollout are in
 
 - **Swarm** (the kibana stack, later backend-api): `https://elasticsearch:9200`
   on `apiary-es`, verified against the APIARY CA (#3981).
-- **Compose** (Filebeat, Arkime, EveBox, the extracted-file importer,
-  disk-space-monitor, ml-worker, auth-events-worker, llm-worker, the backend
-  and its workers, the honeypot-init one-shots) and host tools:
-  `https://elasticsearch:9243`, each with its own user and the APIARY CA
-  (#3981). `elasticsearch-shim` (`hp-elasticsearch-shim`, honeypot-elk) is a
-  read-only socat with `cap_drop: ALL` that passes TCP through to ES's TLS
-  port. It answers as `elasticsearch` on the internal bridges
-  `apiary-es-clients` and `honeypot-llm-data` only (not honeynet) and
-  forwards to `elasticsearch_es:9200`, the service name and not the alias,
-  so it can't resolve itself. Only the shim joins the overlay, so no consumer
-  depends on the swarm at boot (#3837), and `apiary-overlay-attach` starts it
-  after a dockerd restart (`start hp-elasticsearch-shim apiary-es`).
+- **Everything else** joins `apiary-es` (attachable) itself and uses
+  `https://elasticsearch:9200`, each with its own user and the APIARY CA
+  (#3981). That covers the stacks, the honeypot-init one-shots, and the host
+  tools' throwaway containers: the feed, Sigma and reputation timers, sensor
+  freshness, the operator-state backup, the gpu-queue clients and the
+  doc-count watch. `es-security-provision.py` runs itself in such a container
+  when the shim is down.
+- **Retired (#4892, 2026-12-21):** `elasticsearch-shim`
+  (`hp-elasticsearch-shim`, honeypot-elk), a read-only socat on `:9243` that
+  answered as `elasticsearch` on the bridges `apiary-es-clients` and
+  `honeypot-llm-data` and forwarded to `elasticsearch_es:9200`. It is a
+  stopped `restart=no` rollback copy under the `legacy` profile (#3956), and
+  its `apiary-overlay-attach` start line is gone. To roll back:
+  1. `docker start hp-elasticsearch-shim`.
+  2. Re-add `start hp-elasticsearch-shim apiary-es` to the attach list.
+  3. Point a client back with `ES_NETWORK=apiary-es-clients` and
+     `ES_URL=https://elasticsearch:9243`.
 
 On a host without this stack (a fresh install), `install-homeserver.sh`
 brings honeypot-elk up with `--profile legacy`, without the shim, so the

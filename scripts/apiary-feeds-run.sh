@@ -17,7 +17,7 @@
 # Downloads run on the host (internet, no Elasticsearch); compilation runs in
 # the scanner image with no network (the scanner's own yara), conversion in the
 # apiary-sigma image with no network; Elasticsearch is only reached from
-# throwaway containers on apiary-es-clients with the feed users' own
+# throwaway containers on the apiary-es overlay with the feed users' own
 # credentials. A failed step is recorded in its source's status file (and from
 # there in apiary-knowledge-meta-v1, where the freshness panel and alarm read
 # it); the other steps still run, and the unit exits non-zero.
@@ -28,7 +28,7 @@ bin=/usr/local/libexec/apiary-feeds
 knowledge=${APIARY_KNOWLEDGE_ROOT:-/var/lib/apiary/knowledge}
 rules=${APIARY_RULES_ROOT:-/var/lib/apiary/rules}
 es_ca=/etc/apiary/es-ca.crt
-es_net=apiary-es-clients
+es_net=apiary-es
 py_image=ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165
 sigma_image=$(cat "$bin/sigma-image" 2>/dev/null || echo apiary-sigma:latest)
 # The acceptance sample (#4339): WannaCry, matched by upstream rules on every build.

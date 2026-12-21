@@ -413,11 +413,11 @@ def test_release_digest_is_read_from_the_asset():
 def test_elasticsearch_is_only_reached_over_https_on_the_client_network():
     import pytest
 
-    assert uks.checked_es_url("https://elasticsearch:9243/") == "https://elasticsearch:9243"
+    assert uks.checked_es_url("https://elasticsearch:9200/") == "https://elasticsearch:9200"
     for bad in (
         "http://elasticsearch:9200",
         "https://10.8.0.2:9200",
-        "https://" + "user:secret" + "@elasticsearch:9243",
+        "https://" + "user:secret" + "@elasticsearch:9200",
     ):
         with pytest.raises(ValueError):
             uks.checked_es_url(bad)

@@ -8,7 +8,11 @@ printed), and PUTs every role and user through the shim's end-to-end TLS port
 (hp-elasticsearch-shim:9243, verified against the APIARY CA with SNI
 `elasticsearch`). The shim's address is the one on `apiary-es-clients` (then
 `honeypot-llm-data`); the Swarm overlay address is tried last because the host
-cannot reach it (#4328), and ES_PROVISION_ADDR=<ip>:9243 still overrides.
+cannot reach it (#4328), and ES_PROVISION_ADDR=<host>:<port> still overrides.
+Since #4892 the shim is a stopped rollback copy: when it is not running, the
+tool runs itself in a throwaway container on the `apiary-es` overlay and talks
+to https://elasticsearch:9200 there (`overlay_command`), with the same files
+bind-mounted, so the passwords and curl configs land where they always did.
 Idempotent: re-running re-applies the same definitions and passwords.
 
 Users flagged host_curlrc also get /etc/apiary/es-clients/<user>.curlrc
@@ -99,6 +103,53 @@ def pick_address(candidates: list[tuple[str, str]], connect=None) -> tuple[str, 
     )
 
 
+# #4892: the pinned image the other ES host tools use on apiary-es
+# (sensor-freshness-watch.service); internal network, nothing is fetched.
+OVERLAY_NETWORK = "apiary-es"
+OVERLAY_ADDR = "elasticsearch:9200"
+OVERLAY_IMAGE = (
+    "ghcr.io/xore-inc/base-python:3.15-alpine"
+    "@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165"
+)
+
+
+def shim_running() -> bool:
+    out = subprocess.run(
+        ["docker", "inspect", "-f", "{{.State.Running}}", "hp-elasticsearch-shim"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return out.returncode == 0 and out.stdout.strip() == "true"
+
+
+def overlay_command(config: Path, flags: list[str]) -> list[str]:
+    """`docker run` that re-runs this tool on the apiary-es overlay (#4892).
+
+    Same script, same config, same password and curl-config directories (read
+    and written in place as root), the CA read-only; ES is the stack's service
+    under its alias. Nothing secret is on the command line: the passwords are
+    files in the mounted directories.
+    """
+    script = Path(__file__).resolve()
+    return [
+        "docker", "run", "--rm", "--user", "0:0", "--network", OVERLAY_NETWORK,
+        "--read-only", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
+        "--security-opt", "no-new-privileges",
+        "--mount", f"type=bind,source={script},target=/w/es-security-provision.py,readonly",
+        "--mount", f"type=bind,source={config.resolve()},target=/w/security.json,readonly",
+        "--mount", f"type=bind,source={USERS_DIR},target={USERS_DIR}",
+        "--mount", f"type=bind,source={CLIENTS_DIR},target={CLIENTS_DIR}",
+        "--mount", f"type=bind,source={CA},target={CA},readonly",
+        "-e", f"ES_PROVISION_ADDR={OVERLAY_ADDR}",
+        "-e", f"ES_SECURITY_USERS_DIR={USERS_DIR}",
+        "-e", f"ES_CLIENTS_DIR={CLIENTS_DIR}",
+        "-e", f"ES_CA_CERT={CA}",
+        OVERLAY_IMAGE,
+        "python3", "-I", "/w/es-security-provision.py", "--config", "/w/security.json", *flags,
+    ]  # fmt: skip
+
+
 def shim_address() -> tuple[str, int]:
     override = os.environ.get("ES_PROVISION_ADDR", "")
     if override:
@@ -186,6 +237,12 @@ def main(argv: list[str] | None = None) -> int:
     if os.geteuid() != 0 and not os.environ.get("ES_SECURITY_USERS_DIR"):
         raise SystemExit("run as root (the password files are root 0600)")
     spec = json.loads(Path(args.config).read_text())
+    if not os.environ.get("ES_PROVISION_ADDR") and not shim_running():
+        # #4892: no shim, so run where `elasticsearch` resolves.
+        USERS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        CLIENTS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        flags = [f for f, on in (("--bootstrap", args.bootstrap), ("--check", args.check)) if on]
+        return subprocess.run(overlay_command(Path(args.config), flags), check=False).returncode
     addr = shim_address()
     admin = None if args.bootstrap else basic("apiary-admin", password_for("apiary-admin"))
     es = Es(addr, admin)

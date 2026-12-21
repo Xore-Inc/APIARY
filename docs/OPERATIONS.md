@@ -384,7 +384,7 @@ records the versions that validated it (`apiary.enrichment.*_version`).
 # homeserver, as xore (internet, no ES)
 python3 -I scripts/upstream-knowledge-sync.py fetch --root /var/lib/apiary/knowledge
 # on the ES client network, as apiary-knowledge-sync (no internet)
-sudo docker run --rm --network apiary-es-clients -v /etc/apiary/es-ca/ca.crt:/ca.crt:ro \
+sudo docker run --rm --network apiary-es -v /etc/apiary/es-ca/ca.crt:/ca.crt:ro \
   -v /etc/apiary/es-clients/apiary-knowledge-sync.curlrc:/rc:ro -e ES_CURLRC=/rc -e ES_CA=/ca.crt \
   -v /var/lib/apiary/knowledge:/k:ro -v "$PWD/scripts":/s:ro python:3.12-alpine \
   python -I /s/upstream-knowledge-sync.py load --root /k
@@ -850,7 +850,7 @@ partial set — it takes the named stacks whole, in dependency order.
 
 | Stack | Containers | Reason |
 | --- | --- | --- |
-| `honeypot-elk` | the swarm stacks `elasticsearch`, `kibana` (#3596) and `elk` (filebeat, zeek-proxy, arkime-capture, arkime-viewer, evebox, pcap-sync, extracted-file-importer; #4806), all `apiary.pause: never`; Compose keeps `hp-elasticsearch-shim` (`hp-filebeat-relay` is a stopped legacy copy since #3592). The other Compose containers are stopped legacy copies | The capture pipeline. Freezing `arkime-capture`/`zeek-proxy`/`pcap-sync` stops packet capture at the point of arrival — silent data loss. Freezing `hp-elasticsearch` stalls every sensor's event write. Not a decoy; it is what makes the decoys worth running. Highest single allocation on the host (~10.6 GiB) and the least safe to interrupt. |
+| `honeypot-elk` | the swarm stacks `elasticsearch`, `kibana` (#3596) and `elk` (filebeat, zeek-proxy, arkime-capture, arkime-viewer, evebox, pcap-sync, extracted-file-importer; #4806), all `apiary.pause: never`; Compose keeps only the one-shots; `hp-filebeat-relay` (#3592) and `hp-elasticsearch-shim` (#4892) are stopped legacy copies, like the other Compose containers | The capture pipeline. Freezing `arkime-capture`/`zeek-proxy`/`pcap-sync` stops packet capture at the point of arrival — silent data loss. Freezing `hp-elasticsearch` stalls every sensor's event write. Not a decoy; it is what makes the decoys worth running. Highest single allocation on the host (~10.6 GiB) and the least safe to interrupt. |
 | `apiary-dashboard` | the swarm stack `dashboard` (`apiary.pause: never`) since #3592 group 6; its session store is the swarm stack `dashboard-sessions` (#3596). `hp-apiary-dashboard` and `hp-apiary-dashboard-oidc-sessions-relay` are the stopped Compose rollback | The operator surface (Xore-Inc/apiary-dashboard). A frozen dashboard means you cannot observe the stand-down you are performing — which defeats the point of recording it. |
 | `honeypot-dashboard` | `hp-apiary-backend-mounted` | The mounted write API (analyzer submissions, Workbench). Freezing it makes every submission hang instead of failing cleanly. |
 | `honeypot-backend-workers` | `hp-apiary-worker`, `-worker-enrichment`, `-worker-importer`, `-worker-payload-inventory`, `hp-services-adapter` | The ES write consumers and the service-control adapter (#3575). Freezing the workers buffers Elasticsearch bulk queues; a frozen adapter makes every service action hang. |

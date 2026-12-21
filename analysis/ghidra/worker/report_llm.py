@@ -502,7 +502,7 @@ def sigma_rules(
 
 
 def gpu_queue_es_host() -> str:
-    return os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
+    return os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9200")
 
 
 def run(
