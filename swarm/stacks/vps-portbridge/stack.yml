@@ -1,0 +1,237 @@
+# #3595 (#3587 phase H, step 3): the VPS's public port forwarding as a stack
+# pinned to the edge node: portbridge (every honeypot port on the public
+# address -> the homeserver over WireGuard), p0f (passive OS guess portbridge
+# folds into its connection log), the log pruning, and the opt-in mass-scanner
+# blackhole refresh. Same work as the `portbridge`, `p0f`,
+# `portbridge-log-maintenance` and `portbridge-blackhole-refresh` services of
+# vps/docker-compose.yml, which stay defined behind `profiles: [legacy]` as
+# the rollback (README.md next to this file).
+#
+# Differences a stack forces, and what covers them:
+# - network_mode: host is the external `host` network (`name: host`), as in
+#   vps-capture: portbridge binds the public ports and dials 10.8.0.2 over
+#   wg0, p0f sniffs the default-route interface.
+# - The Compose images were local builds of vps/portbridge and vps/p0f; the
+#   stack runs CI's GHCR builds of the same contexts, pinned by digest.
+# - RULES stays the same string as vps/docker-compose.yml's, which remains its
+#   source of truth for scripts/apiary_addon.py, the firewall check and the
+#   dashboard's topology parity test; scripts/tests/test_3595_vps_portbridge_stack.py
+#   holds the two equal.
+# - PUBLIC_IP came from the VPS .env; it names the VPS address, so it is the
+#   secret vps-portbridge_public_ip_v1 (README.md), read via PUBLIC_IP_FILE.
+# - Health: portbridge's image is FROM scratch, so its check is
+#   `portbridge -healthcheck` (vps/portbridge/health.go): every RULES port
+#   must be held by PID 1. No probe connection, so no fake attacker hit.
+#   p0f keeps its socket check; autoheal (Compose) is swarm's job here.
+# - The p0f socket and blackhole volumes are the Compose project's
+#   (vps_p0f-api-socket, vps_portbridge-blackhole): the host timer
+#   apiary-manual-blackhole-pull writes manual.txt into the latter, and the
+#   Compose rollback finds both where it left them.
+# - The blackhole refresh was an opt-in Compose profile (not running); here it
+#   is defined with 0 replicas. Scale it to 1 to opt in.
+# -  (30 on the VPS) is fixed here.
+
+x-deploy: &deploy
+  mode: replicated
+  replicas: 1
+  placement:
+    constraints:
+      # The public address, wg0 and the log tree the homeserver syncs are the VPS's.
+      - node.labels.edge == true
+  restart_policy:
+    condition: any
+    delay: 5s
+    window: 60s
+  update_config:
+    parallelism: 1
+    delay: 5s
+    monitor: 60s
+    failure_action: rollback
+    max_failure_ratio: 0
+    # The public ports (and the log file) take one owner at a time.
+    order: stop-first
+  rollback_config:
+    parallelism: 1
+    delay: 0s
+    monitor: 60s
+    failure_action: pause
+    order: stop-first
+
+services:
+  p0f:
+    image: ghcr.io/xore-inc/honeypot-vps-p0f@sha256:54323e9d16693157e378b70018a34b2e483406f968b777e69d709b3238f80bbc
+    networks: [hostnet]
+    # p0f starts as root and drops to its own user (vps/docker-compose.yml's
+    # p0f comment); these are exactly the capabilities that startup uses.
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, SETUID, SETGID, SYS_CHROOT]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    environment:
+      TZ: Europe/Berlin
+    volumes:
+      - type: volume
+        source: p0f-api-socket
+        target: /run/p0f
+    healthcheck:
+      # #2898: the API listener accepts, not just the process exists.
+      test: ["CMD-SHELL", "echo | socat -T2 - UNIX-CONNECT:/run/p0f/p0f.sock"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "passive OS guess: a pause only leaves the os field empty in portbridge's connection log"
+
+  portbridge:
+    image: ghcr.io/xore-inc/honeypot-vps-portbridge@sha256:44eb1b04ba88d2ff9beaa0ae4ed6babdf06570d64a60a822cc18e927a2c25588
+    networks: [hostnet]
+    environment:
+      - LISTEN_IP=0.0.0.0
+      - CONN_LOG=/logs/portbridge/portbridge.json
+      - CONN_LOG_UDP=/logs/portbridge/portbridge-udp.json
+      - UDP_REFRESH_LOG_SECONDS=30
+      - LOG_MAX_BYTES=8388608
+      - P0F_API_SOCK=/run/p0f/p0f.sock
+      - PUBLIC_IP_FILE=/run/secrets/public_ip
+      - BLACKHOLE_LIST=/blackhole/mass_scanner.txt
+      - BLACKHOLE_MANUAL_LIST=/blackhole/manual.txt
+      # Same string as vps/docker-compose.yml (see the header).
+      - "RULES=tcp:22:10.8.0.2:19022 tcp:23:10.8.0.2:19023 tcp:25:10.8.0.2:25 tcp:5432:10.8.0.2:19432:pp tcp:5900:10.8.0.2:19590:pp tcp:6379:10.8.0.2:19379:pp tcp:9200:10.8.0.2:19200:pp tcp:2375:10.8.0.2:19375:pp tcp:110:10.8.0.2:19110:pp tcp:143:10.8.0.2:19143:pp tcp:1080:10.8.0.2:19180:pp tcp:2575:10.8.0.2:19257:pp tcp:5555:10.8.0.2:19555:pp tcp:11112:10.8.0.2:11112:pp tcp:4443:10.8.0.2:443:pp tcp:8443:10.8.0.2:8443:pp tcp:8543:10.8.0.2:8543:pp tcp:3389:10.8.0.2:3389:pp tcp:8888:10.8.0.2:18083:pp tcp:8081:10.8.0.2:19081:pp tcp:21:10.8.0.2:21 tcp:135:10.8.0.2:135 tcp:445:10.8.0.2:445 tcp:1433:10.8.0.2:1433 tcp:3306:10.8.0.2:3306 tcp:27017:10.8.0.2:27017 tcp:1723:10.8.0.2:1723 tcp:1883:10.8.0.2:1883 tcp:5060:10.8.0.2:5060 tcp:9100:10.8.0.2:9100 tcp:11211:10.8.0.2:11211 tcp:20000:10.8.0.2:20000:pp tcp:102:10.8.0.2:102:pp tcp:1102:10.8.0.2:1102:pp tcp:2102:10.8.0.2:2102:pp tcp:502:10.8.0.2:502:pp tcp:1502:10.8.0.2:1502:pp tcp:2502:10.8.0.2:2502:pp tcp:2404:10.8.0.2:2404:pp tcp:10001:10.8.0.2:10001:pp tcp:1025:10.8.0.2:1025:pp tcp:50100:10.8.0.2:50100:pp tcp:44818:10.8.0.2:44818:pp tcp:2200:10.8.0.2:19220 tcp:389:10.8.0.2:19389 tcp:8000:10.8.0.2:19800 tcp:8880:10.8.0.2:19880 tcp:8080:10.8.0.2:8080 tcp:9201:10.8.0.2:9201 tcp:8889:10.8.0.2:8888 tcp:5070:10.8.0.2:5070 tcp:2022:10.8.0.2:19024:pp udp:69:10.8.0.2:1069 udp:161:10.8.0.2:19161 udp:1900:10.8.0.2:1900 udp:47808:10.8.0.2:47808 udp:623:10.8.0.2:623 udp:5060:10.8.0.2:5060 udp:5070:10.8.0.2:5070 udp:53:10.8.0.2:19053 udp:500:10.8.0.2:500"
+    secrets:
+      - {source: public_ip, target: public_ip, mode: 0400}
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/portbridge
+        target: /logs/portbridge
+      - type: volume
+        source: p0f-api-socket
+        target: /run/p0f
+        read_only: true
+      - type: volume
+        source: blackhole
+        target: /blackhole
+        read_only: true
+    healthcheck:
+      test: ["CMD", "/portbridge", "-healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "port forwarder without state: a pause closes the public honeypot ports until resume"
+
+  log-maintenance:
+    image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    command: ["sh", "/usr/local/bin/portbridge-log-maintenance.sh"]
+    # No network use at all; swarm has no `none`, so an internal overlay.
+    networks: [isolated]
+    environment:
+      HONEYPOT_RETENTION_DAYS: "30"
+      CHECK_INTERVAL: "3600"
+      START_DELAY: "60"
+    configs:
+      - {source: log_maintenance_script, target: /usr/local/bin/portbridge-log-maintenance.sh, mode: 0555}
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/portbridge
+        target: /logs/portbridge
+    healthcheck:
+      test: ["CMD", "sh", "-c", "kill -0 1"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: 32M
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "hourly retention prune: a pause only delays it"
+
+  blackhole-refresh:
+    image: ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e
+    user: root
+    entrypoint: ["/bin/sh", "/usr/local/bin/portbridge-blackhole-refresh.sh"]
+    # Fetches the maltrail list over the VPS's own network path, as before.
+    networks: [hostnet]
+    environment:
+      BLACKHOLE_LIST: /blackhole/mass_scanner.txt
+      REFRESH_INTERVAL_SECONDS: "86400"
+    configs:
+      - {source: blackhole_refresh_script, target: /usr/local/bin/portbridge-blackhole-refresh.sh, mode: 0555}
+    volumes:
+      - type: volume
+        source: blackhole
+        target: /blackhole
+    healthcheck:
+      test: ["CMD", "sh", "-c", "kill -0 1"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      <<: *deploy
+      # Opt-in, as the Compose "blackhole" profile was: scale to 1 to enable.
+      replicas: 0
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "daily list download: a pause only delays the next refresh"
+
+networks:
+  hostnet:
+    external: true
+    name: host
+  isolated:
+    driver: overlay
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.200.59.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+
+volumes:
+  p0f-api-socket:
+    external: true
+    name: vps_p0f-api-socket
+  blackhole:
+    external: true
+    name: vps_portbridge-blackhole
+
+secrets:
+  # Created once from stdin out of the VPS Compose project's .env (README.md).
+  public_ip:
+    external: true
+    name: vps-portbridge_public_ip_v1
+
+configs:
+  log_maintenance_script:
+    external: true
+    name: vps-portbridge_log_maintenance_script_v1
+    x-apiary-file: ./configs/portbridge-log-maintenance.sh
+  blackhole_refresh_script:
+    external: true
+    name: vps-portbridge_blackhole_refresh_script_v1
+    x-apiary-file: ./configs/portbridge-blackhole-refresh.sh

@@ -53,6 +53,7 @@ WRITABLE = {
     addon.GUARD,
     addon.FILEBEAT,
     addon.VPS_COMPOSE,
+    addon.VPS_PORTBRIDGE_STACK,
     addon.FIREWALL,
     addon.CATALOG,
 }
@@ -376,8 +377,15 @@ class InstallCycle(unittest.TestCase):
         # Reinstall renders byte-identical to the cutover. The one exception is the
         # RULES string: a reinstalled token is appended, so only its position moves
         # (portbridge opens one listener per token; order carries no meaning).
-        self.assertEqual(diff, {addon.VPS_COMPOSE}, diff)
+        self.assertEqual(diff, {addon.VPS_COMPOSE, addon.VPS_PORTBRIDGE_STACK}, diff)
         self.assertEqual(sorted(self.rules()), rules)
+        # #3595: the vps-portbridge stack's copy follows the compose file.
+        stack_rules = addon.compose_rules(
+            (self.root / addon.VPS_PORTBRIDGE_STACK).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            stack_rules, addon.compose_rules((self.root / addon.VPS_COMPOSE).read_text())
+        )
 
     def test_fresh_addon_cycle_restores_every_byte(self):
         edit(

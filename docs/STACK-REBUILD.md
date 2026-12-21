@@ -94,11 +94,13 @@ reset the VPS *after* Arkime is already back up and ingesting, it ends up
 mixing pre-reset and post-reset capture files into the same session data —
 confusing at best.
 
+Suricata and portbridge run as the swarm stacks `vps-suricata` and
+`vps-portbridge` (#3595); their Compose services are stopped rollback copies.
+
 ```bash
+# from the workstation (scales the stacks to 0 through Arcane, #3135)
+ops/swarm/stackctl.py pause vps-suricata vps-portbridge
 ssh vps
-docker stop hp-suricata hp-suricata-rules-refresh hp-suricata-log-maintenance \
-  hp-portbridge hp-portbridge-log-maintenance \
-  hp-portbridge-blackhole-refresh hp-p0f
 sudo find /opt/stacks/apiary/logs/suricata -mindepth 1 -delete
 sudo find /opt/stacks/apiary/logs/portbridge -mindepth 1 -delete
 ```
@@ -302,12 +304,12 @@ done
 ### 5. Bring the VPS back up
 
 ```bash
-ssh vps
-cd /root/vps
-docker compose -f docker-compose.yml up -d suricata portbridge p0f \
-  suricata-rules-refresh suricata-log-maintenance \
-  portbridge-log-maintenance portbridge-blackhole-refresh
+# from the workstation: scales vps-suricata and vps-portbridge back up
+ops/swarm/stackctl.py resume
 ```
+
+The blackhole refresh is opt-in: `blackhole-refresh` in `vps-portbridge` has
+0 replicas until it is scaled to 1.
 
 There is no `portbridge-log-rotate` service to start or stop. It was removed
 in #1779, and its only job — pruning the renamed `portbridge.json.*` files

@@ -337,7 +337,12 @@ def test_the_installer_installs_without_handling_the_key():
     assert "DASHBOARD_CANDIDATE_HOST" in code and "DASHBOARD_CANDIDATE_PORT" in code, (
         "the URL must follow the VPS .env (#3648)"
     )
-    assert 'Destination "/blackhole"' in code, "the list directory must be portbridge's own mount"
+    # #3595: portbridge (the vps-portbridge stack, and the Compose rollback)
+    # mounts this volume at /blackhole; test_3595_vps_portbridge_stack.py
+    # holds the stack to it.
+    assert "docker volume inspect vps_portbridge-blackhole" in code, (
+        "the list directory must be the volume portbridge mounts at /blackhole"
+    )
     assert "ReadWritePaths=" in code and "--refresh" in code
 
 

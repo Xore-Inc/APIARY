@@ -57,6 +57,9 @@ CATALOG = "addons/catalog.json"
 GUARD = "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
 FILEBEAT = "arcane/home/honeypot-elk/analysis/filebeat.yml"
 VPS_COMPOSE = "vps/docker-compose.yml"
+# #3595: the vps-portbridge stack carries a copy of the RULES line; the compose
+# file stays the source of truth and both are edited together.
+VPS_PORTBRIDGE_STACK = "swarm/stacks/vps-portbridge/stack.yml"
 FIREWALL = "vps/honeypot-firewall.sh"
 BACKEND = "arcane/home/honeypot-dashboard/backend-service/src"
 ROSTER = f"{BACKEND}/ip_enrichment/mod.rs"
@@ -756,6 +759,16 @@ def remove_rules(text: str, a: dict) -> str:
     return text[: m.start(2)] + " ".join(t for t in tokens if t not in drop) + text[m.end(2) :]
 
 
+def write_rules(tree: Tree, edit, a: dict) -> str:
+    """Apply a RULES edit to the compose file and the vps-portbridge stack copy."""
+    rules = edit(tree.need(VPS_COMPOSE), a)
+    tree.write(VPS_COMPOSE, rules)
+    stack = tree.read(VPS_PORTBRIDGE_STACK)
+    if stack is not None:
+        tree.write(VPS_PORTBRIDGE_STACK, edit(stack, a))
+    return rules
+
+
 def _edit_fw(text: str, proto: str, fn) -> str:
     key = "TCP_PORTS" if proto == "tcp" else "UDP_PORTS"
     m = re.search(rf'^{key}="([^"]*)"', text, re.M)
@@ -932,7 +945,7 @@ def enable(tree: Tree, name: str, adopt: bool = False, allow_example: bool = Fal
             other.update(a)
 
     tree.write(stack_path(a), render_stack(a, a["image"]["ref"]))
-    tree.write(VPS_COMPOSE, add_rules(tree.need(VPS_COMPOSE), a))
+    write_rules(tree, add_rules, a)
     tree.write(FIREWALL, add_firewall(tree.need(FIREWALL), a))
     if status == "pilot":
         # Ownership moves: the hand-kept rows and paths go, the regions get them.
@@ -972,8 +985,7 @@ def disable(tree: Tree, name: str) -> dict:
     tree.write(a["_file"], text)
     a["status"] = "disabled"
     tree.write(f"swarm/stacks/{a['stack']['name']}/stack.yml", None)
-    rules = remove_rules(tree.need(VPS_COMPOSE), a)
-    tree.write(VPS_COMPOSE, rules)
+    rules = write_rules(tree, remove_rules, a)
     tree.write(FIREWALL, remove_firewall(tree.need(FIREWALL), a, compose_rules(rules)))
     render_regions(tree, addons)
     tree.write(CATALOG, render_catalog(addons))
