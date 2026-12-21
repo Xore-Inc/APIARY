@@ -276,14 +276,17 @@ services:
           cpus: "4.0"
           memory: 2G
   # #4806 (#3587 phase D step 4): filebeat runs in the swarm stack elk. The
-  # Compose backend and worker still poll its monitoring endpoint as
-  # http://filebeat:5066 on honeynet; this relay answers there and forwards to
-  # the stack's filebeat on the attachable overlay elk_metrics. Retires when
-  # those two move to swarm (#3592). Started after the stack (the overlay must
+  # Compose backend and worker polled its monitoring endpoint as
+  # http://filebeat:5066 on honeynet; this relay answered there and forwards to
+  # the stack's filebeat on the attachable overlay elk_metrics. Since #3592
+  # (groups 4 and 5) both are stacks on elk_metrics themselves, so the relay is
+  # a stopped rollback copy (profile legacy, #4892), started only together
+  # with their Compose rollback. Started after the stack (the overlay must
   # exist); ops/swarm/hosts/homeserver-overlay-attach.txt finishes its start
   # after a dockerd restart (#3837). For a rollback to the legacy filebeat,
   # stop this first: both answer as `filebeat` on honeynet.
   filebeat-relay:
+    profiles: [legacy]
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: hp-filebeat-relay

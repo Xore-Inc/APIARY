@@ -10,11 +10,14 @@ stay in honeypot-elk:
   re-run forever on this cluster, #4910);
 - `hp-elasticsearch-shim`, for the Compose consumers of
   `elasticsearch:9200/9243`;
-- `hp-filebeat-relay`, which answers as `filebeat:5066` on honeynet for the
+- `hp-filebeat-relay`, which answered as `filebeat:5066` on honeynet for the
   Compose backend and worker and forwards to the stack's filebeat on the
-  attachable overlay `elk_metrics`.
+  attachable overlay `elk_metrics`. Since #3592 (groups 4 and 5) both are
+  stacks on `elk_metrics`, so the relay is a stopped `legacy` rollback copy
+  (#4892), started only together with their Compose rollback.
 
-Both retire when the backend and workers move (#3592).
+The shim still serves the host timers and one-shots that run on the
+`apiary-es-clients` bridge (#4892).
 
 - Configs (`configs/`, `elk_*_vN`) are copies of the Compose files
   (`scripts/tests/test_4806_elk_stack.py`); bump `N` when one changes.

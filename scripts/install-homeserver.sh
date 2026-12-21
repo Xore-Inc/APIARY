@@ -1739,7 +1739,7 @@ step_start_elasticsearch_first() {
   if docker service inspect elasticsearch_es >/dev/null 2>&1; then
     # #4806 (#3587 phase D step 4): with the elk stack, filebeat, evebox,
     # Arkime, pcap-sync and zeek-proxy are its tasks; Compose runs only the
-    # shim and filebeat-relay (which joins the stack's overlay). Without it,
+    # shim (filebeat-relay is a legacy rollback copy since #3592). Without it,
     # their legacy Compose services come up next to the shim instead, never
     # the legacy elasticsearch or kibana (stacks) and never the relay.
     if docker service inspect elk_filebeat >/dev/null 2>&1; then
