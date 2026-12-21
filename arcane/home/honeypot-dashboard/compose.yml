@@ -18,6 +18,8 @@
 # (backend-service/src/health.rs, #2359), not a static list, and reads
 # /logs-derived host paths regardless of which project produced them.
 
+# #3592: the service below runs as the swarm stack backend-api since
+# 2026-12-21 (docs/BACKEND-DEPLOY.md); this file is its stopped rollback copy.
 name: honeypot-dashboard
 
 x-runtime-defaults: &runtime-defaults
@@ -63,6 +65,9 @@ services:
     # local tag current for every service below that references it.
     pull_policy: never
     container_name: hp-apiary-backend-mounted
+    # #3592 (#3587 phase E group 5): LEGACY, the rollback for the swarm stack
+    # backend-api (swarm/stacks/backend-api); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     # Host-local env file holding SHARE_LINK_SECRET (0600, root, never
     # committed): the HMAC key run-report share links are signed and checked

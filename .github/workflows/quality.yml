@@ -2140,8 +2140,11 @@ jobs:
               # resolves backend-service:8081 against the sibling stack by
               # bare service-name DNS at runtime (shared honeynet
               # network), which config validation doesn't need to prove.
-              docker compose -f arcane/home/honeypot-dashboard/compose.yml config --quiet
-              docker compose -f arcane/home/honeypot-dashboard-backend/compose.yml config --quiet
+              # #3592: both backends are the swarm stack backend-api; the
+              # Compose services are its legacy rollback copies
+              # (profiles: [legacy]), validated with that profile on.
+              COMPOSE_PROFILES=legacy docker compose -f arcane/home/honeypot-dashboard/compose.yml config --quiet
+              COMPOSE_PROFILES=legacy docker compose -f arcane/home/honeypot-dashboard-backend/compose.yml config --quiet
               docker compose -f vps/docker-compose.yml config --quiet
               docker compose -f vps/apps/compose.yml config --quiet
               # The sandbox gateway is never started here — it answers live malware

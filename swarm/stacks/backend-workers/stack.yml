@@ -6,8 +6,9 @@
 #
 # Differences a stack forces, and what covers them:
 # - The image is the CI build from GHCR pinned by digest only (Compose took
-#   tag and digest from the project .env). The backend API runs the same
-#   image; a new backend build is a digest bump here as well.
+#   tag and digest from the project .env). The backend-api stack runs the
+#   same image; a new backend build is a digest bump in both files
+#   (docs/BACKEND-DEPLOY.md).
 # - Elasticsearch is reached as elasticsearch:9200 on the D2 overlay apiary-es
 #   instead of through apiary-es-clients and the shim (:9243). Filebeat's
 #   :5066 (the ingest-floor alert) is the elk stack's filebeat on elk_metrics

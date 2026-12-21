@@ -53,6 +53,12 @@ start hp-tanner-redis-relay tanner-redis_store
 # dockerd's own start failed before the swarm was up.
 start hp-apiary-backend llm_ollama
 
+# #3592 group 4/5: the backend API is the backend-api stack. The Compose
+# dashboard reaches it as backend-service / backend-service-mounted on the
+# stack's attachable bff overlay until the dashboard is a stack (group 6).
+# hp-apiary-backend above is the stopped legacy rollback copy from then on.
+connect hp-apiary-dashboard backend-api_bff
+
 # arcane/home/honeypot-elk: the shim that answers as `elasticsearch` on
 # honeynet and honeypot-llm-data and forwards to the elasticsearch stack on the
 # D2 overlay apiary-es (#3582, #3596 leg D). It replaced the D2 line

@@ -723,6 +723,12 @@ is what is still outstanding.
 
 ## Proving which revision is deployed (#3315)
 
+> **Since #3592 (2026-12-21)** the backend API and workers are the swarm stacks
+> `backend-api` and `backend-workers`, running the GHCR build by digest. The
+> local `apiary-backend:latest` build and the three-project Arcane chain below
+> describe the stopped legacy rollback copies only. The current chain is
+> [`BACKEND-DEPLOY.md`](BACKEND-DEPLOY.md).
+
 The failure this section exists for is quoted above: a content-change
 redeploy leaves the dashboard *"green, healthy, running the old code."*
 Everything else about that state is a lie by omission — a fresh container
