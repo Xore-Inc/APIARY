@@ -204,6 +204,16 @@ sudo chmod 750 ./secrets/oidc/<client>
 sudo chmod 440 ./secrets/oidc/<client>/*
 ```
 
+The gateways run as swarm services (`swarm/stacks/edge-*`, and `vps-edge`'s
+`oidc-traefik`, #3595). Each one mounts its directory read-only and also reads
+`gateway.cfg` there: the issuer, logout and redirect URLs, which name the
+public domain. Write it from the VPS `.env` after creating the directories,
+and again whenever `OIDC_ISSUER_URL` or `OIDC_PUBLIC_DOMAIN` changes:
+
+```bash
+sudo /root/vps/oidc-gateway-config.sh
+```
+
 `client-secret` is different: since `apiary-realm.json` pins no client
 `secret`, Keycloak generates a fresh random one for all 8 confidential
 clients on every `--import-realm` (including a clean rebuild, #787). Use
@@ -237,7 +247,9 @@ rm -f /root/<client>.secret
 Transfer only the returned `value` into the matching VPS `client-secret` file
 over an encrypted administrative channel. Do not print it into CI logs, store it
 in `.env`, reuse it between clients, or commit it. A clean realm rebuild creates
-new client secrets; rotate all five VPS files and restart all five gateways.
+new client secrets; rotate all five VPS files and restart all five gateways
+(on the VPS: `docker service update --force edge-<app>_oidc`, or
+`vps-edge_oidc-traefik` for `traefik-dashboard`).
 
 ### Non-gateway confidential clients
 

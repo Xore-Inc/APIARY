@@ -7,3 +7,16 @@ start oidc-kibana edge-kibana_gw
 start oidc-tanner edge-tanner_gw
 start oidc-evebox edge-evebox_gw
 start oidc-arkime edge-arkime_gw
+
+# #3595 step 4: Traefik (Compose until step 5) reaches the stack-run bridges
+# and gateways on these overlays. `connect`, not `start`: the overlays stay out
+# of Traefik's compose file, so dockerd restores it on its bridges at boot and
+# this tool attaches the overlays once swarm is up. The oidc-* lines above are
+# the legacy rollback copies (restart=no, so never started by this tool).
+connect traefik vps-edge_proxy
+connect traefik vps-edge_dashboard
+connect traefik vps-edge_traefik-gw
+connect traefik edge-kibana_front
+connect traefik edge-evebox_front
+connect traefik edge-arkime_front
+connect traefik edge-tanner_front

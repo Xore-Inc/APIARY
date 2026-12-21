@@ -148,6 +148,12 @@ services:
       - oidc-tanner
       - oidc-traefik
       - oidc-dashboard
+    # #3595 step 4: Traefik also sits on the seven overlays of the stack-run
+    # bridges and gateways (swarm/stacks/vps-edge, edge-*_front). They are NOT
+    # listed here: apiary-overlay-attach connects them after every start
+    # (ops/swarm/hosts/vps-overlay-attach.txt, `connect` lines), so a dockerd
+    # restore of Traefik never waits on swarm (#3837). The bridge networks
+    # above stay for the Compose rollback and the non-APIARY socats.
     # #117: `traefik healthcheck` does a full binary re-exec (new Go runtime
     # init, config parse) rather than a lightweight HTTP call. Measured
     # 6-9s per invocation under this container's 0.5 CPU limit, so it never
@@ -645,6 +651,9 @@ services:
   # join window spans a rotation instead of restarting from empty.
 
   socat-hp-http:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/vps-edge
+    # (service http). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-http
     restart: unless-stopped
@@ -652,6 +661,9 @@ services:
     networks: [proxy]
 
   socat-hp-snare:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/vps-edge
+    # (service snare). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-snare
     restart: unless-stopped
@@ -666,6 +678,9 @@ services:
   # (not the oidc-* gateway pattern below) -- a token's trigger request comes
   # from whoever opened the planted artifact, not an operator.
   socat-hp-canarytokens:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/vps-edge
+    # (service canarytokens). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-canarytokens
     restart: unless-stopped
@@ -686,6 +701,9 @@ services:
   # every forked child ("option(s) remained unused"); -T 5 ends each one.
   # The homeserver admits 19354/udp from the VPS only (homeserver-wg-ports.txt).
   socat-hp-canarytokens-dns:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/vps-edge
+    # (service canarytokens-dns). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-canarytokens-dns
     restart: unless-stopped
@@ -711,6 +729,9 @@ services:
   # gives it -- this is just a second, HTTP-hostname-routed path to the same
   # intentional destination, not a new capability.
   socat-hp-hellpot:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/vps-edge
+    # (service hellpot). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-hellpot
     restart: unless-stopped
@@ -741,6 +762,9 @@ services:
   # edge addresses. The enrichment worker decides now, off the listen port
   # below.
   socat-hp-galah:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/vps-edge
+    # (service galah). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-galah
     restart: unless-stopped
@@ -765,6 +789,9 @@ services:
   # since 2026-10-30. The legacy socat-hp-dashboard bridge to dashboard-next
   # (19090) left with it. The container keeps its historical name.
   socat-hp-dashboard-next:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/vps-edge
+    # (service dashboard-next). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-dashboard-next
     restart: unless-stopped
@@ -776,6 +803,9 @@ services:
   # vps/traefik/dynamic.yml), which is the live issuer/admin path -- no
   # legacy auth-backend service exists any more.
   socat-hp-keycloak:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/vps-edge
+    # (service keycloak). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-keycloak
     restart: unless-stopped
@@ -793,6 +823,9 @@ services:
     networks: [oidc-kibana]
 
   oidc-kibana:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/edge-kibana
+    # (service oidc). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     <<: *oidc-gateway
     container_name: oidc-kibana
     environment:
@@ -825,6 +858,9 @@ services:
     networks: [oidc-tanner]
 
   oidc-tanner:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/edge-tanner
+    # (service oidc). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     <<: *oidc-gateway
     container_name: oidc-tanner
     environment:
@@ -857,6 +893,9 @@ services:
     networks: [oidc-evebox]
 
   oidc-evebox:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/edge-evebox
+    # (service oidc). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     <<: *oidc-gateway
     container_name: oidc-evebox
     environment:
@@ -889,6 +928,9 @@ services:
     networks: [oidc-arkime]
 
   oidc-arkime:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/edge-arkime
+    # (service oidc). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     <<: *oidc-gateway
     container_name: oidc-arkime
     environment:
@@ -922,6 +964,9 @@ services:
   # same as every other non-gated app (svelte-blog etc.), instead of an
   # isolated oidc-<app> network.
   socat-hp-arcane:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/vps-edge
+    # (service arcane). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: socat-hp-arcane
     restart: unless-stopped
@@ -929,6 +974,9 @@ services:
     networks: [proxy]
 
   oidc-traefik:
+    # #3595 step 4: replaced by the swarm stack swarm/stacks/vps-edge
+    # (service oidc-traefik). Kept for rollback behind the legacy profile.
+    profiles: [legacy]
     <<: *oidc-gateway
     container_name: oidc-traefik
     environment:
@@ -1313,7 +1361,6 @@ networks:
     driver: bridge
   docker-socket-proxy_net:
     driver: bridge
-
 volumes:
   go-cache:
   suricata-rules:

@@ -1,0 +1,279 @@
+# #3595 (#3587 phase H, step 4): the VPS's APIARY TCP/UDP bridges and the
+# Traefik dashboard's gateway as a stack pinned to the edge node. Same work as
+# the `socat-hp-*` services and `oidc-traefik` of vps/docker-compose.yml, which
+# stay defined behind `profiles: [legacy]` as the rollback (README.md).
+#
+# - The socats Traefik routes to directly answer on the attachable overlay
+#   `vps-edge_proxy` under their old Compose names (network aliases), so
+#   traefik/dynamic.yml does not change. Traefik (still Compose until step 5)
+#   joins that overlay as an external network.
+# - socat-hp-dashboard-next keeps its own network, as `oidc-dashboard` was:
+#   `vps-edge_dashboard`.
+# - oidc-traefik keeps its own network too (`vps-edge_traefik-gw`), shared
+#   only with Traefik, whose API entrypoint (traefik:8081) is its upstream.
+# - socat-hp-canarytokens-dns stays on the host network (UDP6 :53 on the
+#   public address; portbridge owns UDP4 :53).
+# - The oauth2-proxy settings that name the public domain (issuer, logout and
+#   redirect URLs) came from the VPS .env. Here they are gateway.cfg, read
+#   with --config, next to client-secret and cookie-secret in
+#   /root/vps/secrets/oidc/<client> (docs/KEYCLOAK-OPERATIONS.md), which the
+#   gateway mounts read-only. vps/oidc-gateway-config.sh writes gateway.cfg
+#   from the .env (README.md).
+# - Every socat forwards to 10.8.0.2 over wg0; egress from an overlay leaves
+#   through docker_gwbridge, masqueraded to 10.8.0.1, the same source the
+#   Compose bridges had (edge-kibana README).
+# - The VPS daemon runs no-new-privileges for every container (#3593).
+
+x-deploy: &deploy
+  mode: replicated
+  replicas: 1
+  placement:
+    constraints:
+      # The public edge, wg0 and the OIDC secret files are the VPS's.
+      - node.labels.edge == true
+  resources:
+    limits:
+      cpus: "0.25"
+      memory: 32M
+  restart_policy:
+    condition: any
+    delay: 5s
+    window: 60s
+  update_config:
+    parallelism: 1
+    delay: 5s
+    monitor: 60s
+    failure_action: rollback
+    max_failure_ratio: 0
+    order: start-first
+  rollback_config:
+    parallelism: 1
+    delay: 0s
+    monitor: 60s
+    failure_action: pause
+    order: start-first
+  labels:
+    apiary.pause: safe
+    apiary.pause.reason: "stateless relay to the homeserver: a pause only makes its public route answer 502"
+
+x-socat: &socat
+  image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
+  read_only: true
+  cap_drop: [ALL]
+  deploy: *deploy
+
+# The check reads the socat's listening socket from /proc/net/tcp (state 0A,
+# port in hex). It never connects: socat would fork and dial the upstream,
+# and behind most of these is a honeypot that would log a fake hit.
+x-socat-health: &socat-health
+  interval: 30s
+  timeout: 5s
+  retries: 3
+  start_period: 5s
+
+services:
+  http:
+    <<: *socat
+    command: ["TCP4-LISTEN:8081,fork,reuseaddr", "TCP4:10.8.0.2:19081"]
+    networks:
+      proxy:
+        aliases: [socat-hp-http]
+    healthcheck:
+      <<: *socat-health
+      test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F91 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
+
+  snare:
+    <<: *socat
+    command: ["TCP4-LISTEN:8082,fork,reuseaddr", "TCP4:10.8.0.2:19082"]
+    networks:
+      proxy:
+        aliases: [socat-hp-snare]
+    healthcheck:
+      <<: *socat-health
+      test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F92 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
+
+  canarytokens:
+    <<: *socat
+    command: ["TCP4-LISTEN:8083,fork,reuseaddr", "TCP4:10.8.0.2:19427"]
+    networks:
+      proxy:
+        aliases: [socat-hp-canarytokens]
+    healthcheck:
+      <<: *socat-health
+      test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F93 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
+
+  hellpot:
+    <<: *socat
+    command: ["TCP4-LISTEN:8084,fork,reuseaddr", "TCP4:10.8.0.2:8090"]
+    networks:
+      proxy:
+        aliases: [socat-hp-hellpot]
+    healthcheck:
+      <<: *socat-health
+      test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F94 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
+
+  galah:
+    <<: *socat
+    command: ["TCP4-LISTEN:8085,fork,reuseaddr", "TCP4:10.8.0.2:8890"]
+    networks:
+      proxy:
+        aliases: [socat-hp-galah]
+    healthcheck:
+      <<: *socat-health
+      test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F95 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
+
+  keycloak:
+    <<: *socat
+    command: ["TCP4-LISTEN:8080,fork,reuseaddr", "TCP4:10.8.0.2:18080"]
+    networks:
+      proxy:
+        aliases: [socat-hp-keycloak]
+    healthcheck:
+      <<: *socat-health
+      test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F90 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
+
+  arcane:
+    <<: *socat
+    command: ["TCP4-LISTEN:3552,fork,reuseaddr", "TCP4:10.8.0.2:3552"]
+    networks:
+      proxy:
+        aliases: [socat-hp-arcane]
+    healthcheck:
+      <<: *socat-health
+      test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:0DE0 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
+
+  dashboard-next:
+    <<: *socat
+    # The Compose copy read DASHBOARD_CANDIDATE_HOST/PORT from the VPS .env;
+    # both are the defaults (10.8.0.2:19092), fixed here.
+    command: ["TCP4-LISTEN:8092,fork,reuseaddr", "TCP4:10.8.0.2:19092"]
+    networks:
+      dashboard:
+        aliases: [socat-hp-dashboard-next]
+    healthcheck:
+      <<: *socat-health
+      test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F9C [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
+
+  canarytokens-dns:
+    <<: *socat
+    # Root only to bind :53; every other capability is dropped.
+    user: "0:0"
+    cap_add: [NET_BIND_SERVICE]
+    command: ["-T", "5", "UDP6-RECVFROM:53,ipv6only=1,reuseaddr,fork", "UDP4:10.8.0.2:19354"]
+    networks: [hostnet]
+    healthcheck:
+      <<: *socat-health
+      # The UDP6 :53 socket is bound (/proc/net/udp6, port 0x0035). Sending a
+      # datagram would forward a fake query to the canarytokens DNS.
+      test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 0{32}:0035 ' /proc/net/udp6"]
+    deploy:
+      <<: *deploy
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # One owner of [::]:53 at a time.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "stateless relay for canarytoken DNS over IPv6: a pause only drops those queries"
+
+  oidc-traefik:
+    image: ghcr.io/xore-inc/base-oauth2-proxy:v7.15.6@sha256:4ceacc7c9324ed8c232c814d065b5c9250479319f6a719f86655577876a53154
+    command: ["--config=/run/secrets/oidc/gateway.cfg"]
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      # Same settings as vps/docker-compose.yml's x-oidc gateways; the three
+      # that name the public domain are in the secret config (header).
+      OAUTH2_PROXY_PROVIDER: keycloak-oidc
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_PING_PATH: /__apiary_ping
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL: "true"
+      OAUTH2_PROXY_OIDC_EMAIL_CLAIM: preferred_username
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_COOKIE_HTTPONLY: "true"
+      OAUTH2_PROXY_COOKIE_SAMESITE: lax
+      OAUTH2_PROXY_COOKIE_EXPIRE: 30m
+      OAUTH2_PROXY_COOKIE_REFRESH: 2m
+      OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST: "true"
+      OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST_LIMIT: "8"
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      # OAUTH2_PROXY_PASS_ACCESS_TOKEN=false is oauth2-proxy's default; the
+      # stack linter refuses *TOKEN* values outside /run/secrets, so unset.
+      OAUTH2_PROXY_PASS_AUTHORIZATION_HEADER: "false"
+      OAUTH2_PROXY_PASS_USER_HEADERS: "true"
+      OAUTH2_PROXY_SKIP_AUTH_STRIP_HEADERS: "true"
+      OAUTH2_PROXY_CLIENT_SECRET_FILE: /run/secrets/oidc/client-secret
+      OAUTH2_PROXY_COOKIE_SECRET_FILE: /run/secrets/oidc/cookie-secret
+      OAUTH2_PROXY_CLIENT_ID: traefik-dashboard
+      OAUTH2_PROXY_ALLOWED_ROLES: traefik-dashboard:admin
+      OAUTH2_PROXY_COOKIE_NAME: __Host-apiary-traefik
+      OAUTH2_PROXY_UPSTREAMS: http://traefik:8081
+    volumes:
+      # Rewritten by sync-client-secrets.sh after a Keycloak import, which then
+      # restarts this service; a versioned swarm secret would need a stack
+      # change per import. Root-owned, group 65532 (the image user), 0440.
+      - type: bind
+        source: /root/vps/secrets/oidc/traefik-dashboard
+        target: /run/secrets/oidc
+        read_only: true
+    networks:
+      traefik-gw:
+        aliases: [oidc-traefik]
+    healthcheck:
+      # The Compose gateways' check (the image has no shell or client).
+      test: ["CMD", "/bin/oauth2-proxy", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "login gateway for the Traefik dashboard: a pause only makes that admin page answer 502"
+
+networks:
+  hostnet:
+    external: true
+    name: host
+  proxy:
+    driver: overlay
+    attachable: true
+    ipam:
+      config:
+        - subnet: 10.200.60.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  dashboard:
+    driver: overlay
+    attachable: true
+    ipam:
+      config:
+        - subnet: 10.200.61.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  traefik-gw:
+    driver: overlay
+    attachable: true
+    ipam:
+      config:
+        - subnet: 10.200.62.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"

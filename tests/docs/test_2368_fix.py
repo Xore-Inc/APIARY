@@ -264,7 +264,8 @@ def test_preflight_realm_check_aborts_before_any_write():
         "the pre-flight must query the realm's own client list, not trust the map"
     )
     write = SCRIPT_TEXT.find('ssh "$VPS_HOST" "install -d')
-    recreate = SCRIPT_TEXT.find("docker compose up -d --force-recreate")
+    # #3595 step 4: the restart step (swarm service, else the Compose copy).
+    recreate = SCRIPT_TEXT.find("for pair in ${synced_containers[*]}; do")
     assert write != -1 and recreate != -1, "the sync/recreate steps moved; update this test"
     assert abort < write < recreate, (
         "the realm-mismatch abort must precede the first secret write (and the "
@@ -279,8 +280,12 @@ def test_preflight_realm_check_aborts_before_any_write():
 def test_recreate_is_limited_to_gateways_actually_synced():
     """#2195's other half, which #2368's fix relies on: recreate the
     containers that changed hands this run, never the full static list."""
-    recreate = re.search(r"docker compose up -d --force-recreate ([^\"']+)", SCRIPT_TEXT)
-    assert recreate, "could not find the compose recreate invocation"
+    # #3595 step 4: the gateways run as swarm services. The restart loop walks
+    # the synced "<swarm service>:<compose service>" pairs: a swarm service is
+    # restarted, a missing one falls back to recreating its Compose copy.
+    recreate = re.search(r"for pair in ([^;]+); do", SCRIPT_TEXT)
+    assert recreate, "could not find the gateway restart loop"
+    assert "docker compose --profile legacy up -d --force-recreate" in SCRIPT_TEXT
     arg = recreate.group(1).strip()
     assert arg == "${synced_containers[*]}", (
         f"recreate is invoked with {arg!r}; it must pass only the gateways "
