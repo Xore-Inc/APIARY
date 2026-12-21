@@ -1,9 +1,13 @@
+# LEGACY since #4974: ghidra, statictools, revdeck and ollama-loopback run as
+# the swarm stack `ghidra` (swarm/stacks/ghidra), deployed by Arcane. Every
+# service here is behind the `legacy` profile and is the rollback: the
+# stopped containers ghidra-*-1 (restart=no, #3956) are started again with
+# `docker start` after the stack is paused (swarm/stacks/ghidra/README.md).
+# A plain `docker compose up -d` starts nothing.
+#
 # Docker Compose for the analysis host: the Ghidra headless REST service, the
 # local model that backs AI triage, and the fuzzy-hashing/structural-parsing
 # sidecar.
-#
-# Run: analysis/ghidra/install-analysis-host.sh
-#   or docker compose -f docker-compose.ghidra.yml up -d ghidra ollama statictools revdeck
 #
 # None of them is reachable off this host (revdeck publishes on HP_BIND, which
 # defaults to 127.0.0.1 -- see its service block below). All publish on 127.0.0.1
@@ -32,6 +36,8 @@ services:
     # routes worker/ghidra-worker.py's GhidraClient actually calls --
     # verified live against a real sample (functions/strings/imports all
     # matched the expected shape) before this swap.
+    # #4974: legacy rollback for the ghidra stack.
+    profiles: ['legacy']
     build: ./service
     restart: unless-stopped
     ports:
@@ -194,6 +200,8 @@ services:
     # llm_ollama. Same loopback-only rule as the legacy ollama above.
     # Stop it while anything else owns 127.0.0.1:11434 (the #3706 benchmark
     # container, or the legacy ollama).
+    # #4974: legacy rollback for the ghidra stack.
+    profiles: ['legacy']
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     command: ['TCP4-LISTEN:11434,fork,reuseaddr', 'TCP4:ollama:11434']
     restart: unless-stopped
@@ -222,6 +230,8 @@ services:
     # fuzzy_hash()/lief_parse()/capa_scan() calls (#138). A container rather
     # than a host pip install for the same reason the worker itself is
     # stdlib-only: see statictools/server.py's module docstring.
+    # #4974: legacy rollback for the ghidra stack.
+    profiles: ['legacy']
     build: ./statictools
     restart: unless-stopped
     ports:
@@ -270,6 +280,8 @@ services:
     #
     # Triage does not go through it: the worker calls the model directly, so
     # #103's local-only rule is enforced in code rather than in this file's .env.
+    # #4974: legacy rollback for the ghidra stack.
+    profiles: ['legacy']
     image: ghidra-revdeck:741520f
     build:
       # Upstream's own main branch (the "Rev·Deck" rebrand -- real

@@ -83,7 +83,9 @@ embedded call above writes onto a full Ghidra analysis. See
 The dashboard never talks to any of the four containers, or to Docker. It
 writes a `{sha256}.request` marker into one directory and reads
 `{sha256}_ghidra.json` out of another — the same spool pattern the KVM
-sandbox already uses. Every container port is published on `127.0.0.1` only:
+sandbox already uses. Every container port is reachable on `127.0.0.1` only
+(since #4974 through the host guard's loopback list, see
+[`swarm/stacks/ghidra`](../../../swarm/stacks/ghidra/README.md)):
 between them they hold captured malware and every string, fuzzy hash and
 structural fact extracted from it.
 
@@ -185,21 +187,25 @@ git clone https://github.com/Xore/APIARY.git
 sudo APIARY/analysis/ghidra/install-analysis-host.sh
 ```
 
-That does both halves. They can be run separately, which is what a host where
-only the operator is in the `docker` group needs:
+Since #4974 the containers are the swarm stack `ghidra`
+([`swarm/stacks/ghidra`](../../../swarm/stacks/ghidra/README.md)): ghidra,
+statictools, revdeck and the Ollama relay on `127.0.0.1:11434`, images from
+GHCR by digest, deployed by Arcane (`ops/swarm/stackctl.py deploy ghidra` from
+the admin workstation). The script no longer builds or starts containers. It
+checks that the stack answers on its four loopback ports and that the triage
+model is in the `llm` stack's Ollama, then installs the worker half:
 
 ```bash
-analysis/ghidra/install-analysis-host.sh --containers-only   # no root needed
-sudo analysis/ghidra/install-analysis-host.sh                # the worker half
+analysis/ghidra/install-analysis-host.sh --containers-only   # only the stack check, no root needed
+sudo analysis/ghidra/install-analysis-host.sh                # stack check + worker half
 ```
 
 | Flag | Effect |
 |---|---|
-| `--containers-only` | Bring up/refresh the containers and stop |
-| `--model NAME` | Model to pull. Defaults to `GHIDRA_TRIAGE_MODEL` from `/etc/default/honeypot-ghidra` if that file exists, else `qwen3:14b` |
-| `--no-gpu` | Run the model on CPU even if an NVIDIA runtime is present |
-| `--skip-pull` | Do not pull the model |
-| `--stack-dir PATH` | Where to deploy the compose file. `""` runs it in place |
+| `--containers-only` | Check that the ghidra stack answers, then stop |
+| `--host-files-only` | Skip the stack check; install only the worker and units |
+| `--model NAME` | Model to expect. Defaults to `GHIDRA_TRIAGE_MODEL` from `/etc/default/honeypot-ghidra` if that file exists, else `qwen3:14b`. Models live in the `llm` stack; nothing is pulled |
+| `--no-gpu`, `--skip-pull`, `--stack-dir PATH` | Accepted and ignored (they configured the Compose containers) |
 
 The script is idempotent — safe to re-run after an image bump, a model change,
 or a reboot — and an existing `/etc/default/honeypot-ghidra` is never
@@ -218,55 +224,25 @@ installed`) rather than failing.
 
 ### Where the stack lives
 
-On a host running Dockge (`/opt/stacks` exists) the compose file is deployed to
-`/opt/stacks/ghidra/compose.yml`, which is what makes Dockge treat it as a stack
-it owns rather than containers it can see but not start, stop, or read logs
-from. **That copy is a deployment artifact**: edit
-`docker-compose.ghidra.yml` here and re-run the script, because the next run
-overwrites it.
+The `ghidra` swarm stack (#4974) keeps the Compose project's volumes by name
+(`ghidra_ghidra_projects`, `ghidra_revdeck2_data`, `ghidra_revdeck2_logs`).
+Its ports are loopback-only through the host guard's loopback list; the stack
+README explains how.
 
-The directory name is the compose project name and therefore the prefix on the
-volumes — `ghidra_ollama_models` holds several GB of weights. Renaming it pulls
-the model again into a new volume and orphans the old one.
+`docker-compose.ghidra.yml` is the legacy rollback: every service is behind the
+`legacy` profile, and the stopped Compose containers `ghidra-*-1` (restart=no,
+#3956) are what a rollback starts. `/var/dockge/stacks/ghidra` (Arcane project
+`ghidra`, no GitOps sync) holds the deployed copy those containers were
+created from. Before #4974, that directory was refreshed by this script's stack
+step.
 
-GPU settings arrive as `compose.override.yml`, the one extra file `docker
-compose` loads without being told to, because Dockge runs compose with no `-f`
-of its own.
-
-**The homeserver (decided 2026-11-30, #4078).** `/var/dockge/stacks/ghidra` is a
-real directory, not a symlink into an apiary checkout: `compose.yml` (a copy of
-`docker-compose.ghidra.yml` at the deployed commit), `compose.override.yml` (the
-GPU overlay), the `service/`, `statictools/` and `revdeck-proxyfix/` build
-contexts, `revdeck/ai-reverse-engineering` at the pinned commit, and a `.env`
-whose `HP_BIND` is `127.0.0.1`. It used to point at `/var/dockge/stacks/apiary/analysis/ghidra`,
-a git checkout 234 commits behind `main` with local edits to the compose file and
-the statictools Dockerfile, which made every `compose` command there run a stale,
-dirty file. Nothing in this stack is an Arcane project, so there is no GitOps
-sync to run; refresh it by re-running the installer's stack step from a clean
-export of `main` (or copy the same files by hand), and before any `up` run
-`docker compose -p ghidra up -d --dry-run` in the directory: a service shown
-as `Recreate` is a config change you are about to apply (the Arcane
-GitOps sync, by contrast, redeploys a running project, see #3891).
-
-Containers created from somewhere else keep the compose labels they were born
-with, and `up -d` leaves them alone because nothing about the service changed.
-Once, after moving an already-running stack:
-
-```bash
-cd /opt/stacks/ghidra && docker compose up -d --force-recreate
-```
-
-Named volumes are keyed on the project name, so the weights survive that.
-
-**The containers half** pulls both images, brings up `ghidra` and `ollama`,
-polls until each actually answers (`up -d` returns when a container has
-started, not when the service inside it is serving; Ghidra unpacks its own
-installation on first boot and takes minutes), then pulls the model.
+`ghidra_ollama_models` (the legacy Ollama's weights, shared with the #3706
+benchmark) is not used by any stack and must not be touched.
 
 **The worker half** installs `ghidra-worker.py` to `/opt/honeypot-ghidra/`,
 creates the spools `0700 root:root`, installs and enables
 `honeypot-ghidra-worker.path`, and finishes by running `--selftest` against the
-services it just started — a real binary through `/analyze`, plus a report on
+stack's services — a real binary through `/analyze`, plus a report on
 whether the model endpoint is reachable, local, and serving the configured
 model.
 

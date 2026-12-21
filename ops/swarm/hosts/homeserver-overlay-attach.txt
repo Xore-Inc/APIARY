@@ -26,10 +26,10 @@ start hp-galah galah-broker_front
 # analysis/ghidra: the legacy Compose Ollama (rollback for the llm stack, #3594);
 # stopped, so it stays down unless dockerd itself was starting it
 start ghidra-ollama-1 galah-broker_back
-# analysis/ghidra: 127.0.0.1:11434 -> the llm stack's Ollama (#3594); stopped
-# while the #3706 benchmark holds that port
+# analysis/ghidra: the Compose relay and Rev-Deck; rollback only since the
+# ghidra stack (#4974), stopped with restart=no, so they stay down unless
+# dockerd itself was starting them
 start ghidra-ollama-loopback-1 llm_ollama
-# analysis/ghidra: Rev-Deck (profile revdeck) reaches ollama on llm_ollama
 start ghidra-revdeck-1 llm_ollama
 
 # Xore-Inc/apiary-dashboard compose.honeynet.yml: the relay that answers as

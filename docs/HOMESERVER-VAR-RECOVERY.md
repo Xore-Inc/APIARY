@@ -638,6 +638,9 @@ runuser -u <runner-user> -- test -w /var/image-sbom
    cd /var/dockge/stacks/apiary/analysis/ghidra
    ./install-analysis-host.sh --stack-dir "" --skip-pull
    ```
+   Since #4974 the containers are the `ghidra` swarm stack: deploy it first
+   (`ops/swarm/stackctl.py deploy ghidra`, after the `llm` stack), then run
+   the installer, which only checks the stack and installs the units.
    On a cold start this installs the units and exits 1 on its self-test
    (`TypeError` in `triage_state()` when Ollama serves no models),
    [#3717](https://github.com/Xore-Inc/APIARY/issues/3717). Pull the models

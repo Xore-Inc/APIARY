@@ -5,6 +5,16 @@ Source: [biniamf/ai-reverse-engineering](https://github.com/biniamf/ai-reverse-e
 Rev·Deck is a local AI-assisted reverse engineering workstation that pairs
 the Ghidra headless REST service with an LLM copilot.
 
+**Since #4974 (2026-12):** Rev·Deck is the `revdeck` service of the swarm
+stack `ghidra` ([`swarm/stacks/ghidra`](../../../../swarm/stacks/ghidra/README.md)).
+CI builds `ghcr.io/xore-inc/honeypot-revdeck` from
+`analysis/ghidra/revdeck-proxyfix/Dockerfile`: the upstream commit pinned as
+`REVDECK_REF`, the fleet's Python base, and the ProxyFix shim and preset
+prompts baked in (no bind mounts, no hand-cloned checkout). The stack uses the
+model through the `llm` stack (`API_BASE=http://ollama:11434/v1`), with the
+same `MODEL_NAME` as before. It answers on `127.0.0.1:19500` only. The Compose
+setup described below is the legacy rollback (profile `legacy`).
+
 **Current build (2026-08-10, #1165):** the deployed build tracks upstream
 `main` (the real "Rev·Deck" rebrand -- tokens/layout/components theme,
 Mermaid diagrams, citations, a much richer Ghidra REST client), not the

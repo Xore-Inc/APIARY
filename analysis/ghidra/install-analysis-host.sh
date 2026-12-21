@@ -1,79 +1,65 @@
 #!/usr/bin/env bash
 # install-analysis-host.sh — stand up the Ghidra analysis backend on this host.
 #
-# Brings up three containers and wires the host-side worker to them:
+# The containers are the swarm stack `ghidra` (swarm/stacks/ghidra, #4974),
+# deployed by Arcane from the admin workstation:
 #
-#   ghidra       built from ./service in this directory -- official Ghidra
-#                releases fetched checksum-verified at build time behind a
-#                small REST wrapper, the decompiler behind /analyze (the
-#                third-party packaging this replaced came off the stack
-#                in #245; see docker-compose.ghidra.yml)
-#   ollama       the local model that produces ai_triage (#103)
-#   statictools  ssdeep/tlsh fuzzy hashing and lief structural parsing (#138)
+#   ghidra       the headless Ghidra REST service (analysis/ghidra/service)
+#   statictools  ssdeep/tlsh fuzzy hashing, lief, capa and floss (#138)
+#   revdeck      Rev·Deck, the analyst chat the worker drives (#4078)
+#   ollama-loopback  127.0.0.1:11434 -> the `llm` stack's Ollama (#3594)
 #
-# All three publish on 127.0.0.1 only. Between them they hold captured malware
-# and every string, fuzzy hash and structural fact extracted from it, and the
-# triage prompts are that text — so the model has to be on this host, and the
-# worker refuses to talk to one that is not (see endpoint_is_local in
-# worker/ghidra-worker.py).
+# All four are reachable from this host only, on 127.0.0.1: the host port
+# guard's loopback list drops every other path (home-swarm-host-guard.sh).
+# Between them they hold captured malware and every string, fuzzy hash and
+# structural fact extracted from it, and the triage prompts are that text --
+# so the model has to be on this host, and the worker refuses to talk to one
+# that is not (see endpoint_is_local in worker/ghidra-worker.py).
 #
-# On a host running Dockge the compose file is deployed into a stack directory
-# under /opt/stacks, the same place deploy.yml puts the honeypot stack, so the
-# containers show up as a stack Dockge manages rather than as strays it can see
-# but not touch. That directory is a deployment copy: edit the file in this
-# repository and re-run this script, do not edit it there.
+# This script installs the host-side worker and its units, and checks that
+# the stack answers. It no longer builds or starts containers; the Compose
+# file docker-compose.ghidra.yml is the legacy rollback.
 #
 # Idempotent: safe to re-run after a pull, a model change, or a reboot. An
 # existing /etc/default/honeypot-ghidra is never overwritten.
 #
 # Usage:
-#   sudo analysis/ghidra/install-analysis-host.sh          # containers + worker
+#   sudo analysis/ghidra/install-analysis-host.sh          # check stack + worker
 #   analysis/ghidra/install-analysis-host.sh --containers-only
 #
 # Options:
-#   --containers-only  Bring up/refresh the containers and stop. Needs docker
-#                      but not root, which is the half an operator in the
-#                      docker group can run.
-#   --host-files-only  The inverse of --containers-only: skip the Ghidra/
-#                      Ollama/statictools containers entirely and only
-#                      re-install the worker/systemd-unit half. Needs root.
-#                      For CI to re-sync ghidra-worker.py and siblings on a
-#                      routine deploy without also restarting the GPU
-#                      containers every time (#1406).
-#   --model NAME       Model to pull (default qwen3:14b, or GHIDRA_TRIAGE_MODEL
+#   --containers-only  Only check that the ghidra stack answers, then stop.
+#                      Needs docker but not root.
+#   --host-files-only  The inverse of --containers-only: skip the stack check
+#                      and only re-install the worker/systemd-unit half. Needs
+#                      root. CI re-syncs ghidra-worker.py and siblings this way
+#                      on a routine deploy (#1406).
+#   --model NAME       Model to expect (default qwen3:14b, or GHIDRA_TRIAGE_MODEL
 #                      from /etc/default/honeypot-ghidra if that file exists).
-#   --no-gpu           Run the model on CPU even if an NVIDIA runtime is present.
-#   --skip-pull        Do not pull the model. For a host that already has it.
-#   --stack-dir PATH   Where to deploy the compose file. Defaults to
-#                      /opt/stacks/ghidra when /opt/stacks exists, else the
-#                      repository directory. Pass "" to run in place.
+#                      Models live in the llm stack; nothing is pulled here.
+#   --no-gpu, --skip-pull, --stack-dir PATH
+#                      Accepted for old callers and ignored: they configured
+#                      the Compose containers this script no longer starts.
 #   -h, --help         This text.
 
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-compose_file="$here/docker-compose.ghidra.yml"
-gpu_file="$here/docker-compose.ghidra.gpu.yml"
 env_file=/etc/default/honeypot-ghidra
 target=/opt/honeypot-ghidra
-# Rev·Deck (#4078): the upstream source the revdeck compose service builds. Not
-# vendored; cloned here at exactly this commit so a reinstall rebuilds the same
-# image. Bump the ref deliberately, together with the image tag in
-# docker-compose.ghidra.yml (ghidra-revdeck:<short ref>).
-REVDECK_REPO="https://github.com/biniamf/ai-reverse-engineering"
+# Rev·Deck (#4078): the upstream commit the image is built from. The stack's
+# image (analysis/ghidra/revdeck-proxyfix/Dockerfile) and the legacy Compose
+# build pin the same commit; scripts/tests/test_3587_revdeck_image.py checks
+# the Dockerfile against this line. Bump both together.
+# shellcheck disable=SC2034 # read by the test and the docs, not by this script
 REVDECK_REF="741520f4756f0e0758eba0faa0cd12a58220deca"
-revdeck_src="$here/revdeck/ai-reverse-engineering"
 
 CONTAINERS_ONLY=0
 HOST_FILES_ONLY=0
 USE_GPU=auto
 SKIP_PULL=0
 MODEL=""
-# The compose project name is pinned in the file itself (`name: ghidra`,
-# #1502) precisely so it can't drift with the directory holding the compose
-# file -- it no longer has to be named "ghidra" for the volume names
-# (ghidra_ollama_models etc.) to stay put.
-STACK_DIR="$([ -d /opt/stacks ] && echo /opt/stacks/ghidra || true)"
+STACK_DIR_SET=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -93,7 +79,8 @@ while [ $# -gt 0 ]; do
       SKIP_PULL=1; shift
       ;;
     --stack-dir)
-      STACK_DIR="${2?--stack-dir needs a value}"; shift 2
+      : "${2?--stack-dir needs a value}"
+      STACK_DIR_SET=1; shift 2
       ;;
     # The header comment is the help text, printed up to the first line that
     # is not one - so editing the header cannot leave --help quoting code.
@@ -127,146 +114,26 @@ MODEL="${MODEL:-qwen3:14b}"
 
 if [ "$HOST_FILES_ONLY" != 1 ]; then
 
-  # ── Preflight ────────────────────────────────────────────────────────────────
+  # ── Containers: the ghidra swarm stack (#4974) ──────────────────────────────
+  # ghidra, statictools, revdeck and the Ollama relay on 127.0.0.1:11434 are
+  # the swarm stack `ghidra` (swarm/stacks/ghidra), deployed by Arcane from the
+  # admin workstation with `ops/swarm/stackctl.py deploy ghidra`. Images come
+  # from GHCR by digest; the model is the `llm` stack's Ollama. This script no
+  # longer builds or starts containers: docker-compose.ghidra.yml is the legacy
+  # rollback (every service behind the `legacy` profile, see
+  # swarm/stacks/ghidra/README.md). It checks that the stack answers on the
+  # loopback ports the worker uses, and that the triage model is present.
   command -v docker >/dev/null 2>&1 || die "docker is required"
   command -v curl >/dev/null 2>&1 || die "curl is required (the readiness checks use it)"
-  docker compose version >/dev/null 2>&1 || die "the docker compose plugin is required"
   docker info >/dev/null 2>&1 ||
     die "cannot talk to the docker daemon (not running, or this user is not in the docker group)"
-
-  # Weights, the Ghidra image and a project directory. 20G is the point below
-  # which the pull will probably fail partway through, which is a worse way to
-  # find out than this.
-  avail="$(df -Pk /var/lib/docker 2>/dev/null || df -Pk /)"
-  avail="$(printf '%s\n' "$avail" | awk 'NR==2 {print int($4/1024/1024)}')"
-  [ "${avail:-0}" -ge 20 ] ||
-    echo "warning: only ${avail}G free where docker stores images; the model pull needs several" >&2
-
-  if [ "$USE_GPU" = auto ]; then
-    if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"'; then
-      USE_GPU=yes
-    else
-      USE_GPU=no
-      echo "note: no nvidia container runtime; the model will run on CPU" >&2
-    fi
+  if [ "$USE_GPU" != auto ] || [ "$SKIP_PULL" != 0 ] || [ -n "$STACK_DIR_SET" ]; then
+    echo "note: --no-gpu, --skip-pull and --stack-dir no longer apply: the containers are the ghidra stack" >&2
   fi
+  docker service inspect ghidra_ghidra >/dev/null 2>&1 ||
+    die "the ghidra stack is not deployed; run ops/swarm/stackctl.py deploy ghidra from the admin workstation (swarm/stacks/ghidra/README.md)"
 
-  # ── Rev·Deck source (#4078) ──────────────────────────────────────────────────
-  # The revdeck service builds from ./revdeck/ai-reverse-engineering, which the
-  # compose file cannot start without. Clone it, or move an existing checkout to
-  # the pinned commit. Refuses a checkout with local changes rather than building
-  # something other than what is pinned.
-  ensure_revdeck_source() {
-    command -v git >/dev/null 2>&1 || die "git is required to fetch the Rev·Deck source"
-    if [ ! -d "$revdeck_src/.git" ]; then
-      say "cloning Rev·Deck at $REVDECK_REF"
-      mkdir -p "$(dirname "$revdeck_src")"
-      git clone --quiet "$REVDECK_REPO" "$revdeck_src" || die "cloning $REVDECK_REPO failed"
-    fi
-    if [ -n "$(git -C "$revdeck_src" status --porcelain)" ]; then
-      die "$revdeck_src has local changes; move it aside and re-run"
-    fi
-    if [ "$(git -C "$revdeck_src" rev-parse HEAD)" != "$REVDECK_REF" ]; then
-      say "checking out Rev·Deck at $REVDECK_REF"
-      git -C "$revdeck_src" fetch --quiet origin "$REVDECK_REF" 2>/dev/null ||
-        git -C "$revdeck_src" fetch --quiet origin || die "fetching Rev·Deck failed"
-      git -C "$revdeck_src" checkout --quiet --detach "$REVDECK_REF" || die "checking out $REVDECK_REF failed"
-    fi
-  }
-
-  # ── Deploy the compose file ──────────────────────────────────────────────────
-  # Dockge lists a stack per directory under /opt/stacks and shells out to
-  # `docker compose` inside it with no -f, so the GPU settings have to reach it
-  # as compose.override.yml — the one extra file compose loads on its own. A
-  # stack whose card says "not managed by Dockge" is one whose start, stop and
-  # logs buttons do nothing, which is worth this copy.
-  ensure_revdeck_source
-
-  if [ -n "$STACK_DIR" ]; then
-    say "deploying the compose file to $STACK_DIR"
-    mkdir -p "$STACK_DIR"
-    cp "$compose_file" "$STACK_DIR/compose.yml"
-    # Every service in this file defined with a build: instead of an image:
-    # needs its build context present next to the copied compose file, or the
-    # stack copy cannot build ("unable to prepare context: path not found" --
-    # first caught deploying statictools, then again for ghidra after #793 gave
-    # it a build context too, because this step only ever knew statictools'
-    # name; see #2063). Derived, not enumerated, so a future build-context
-    # service needs no edit here. `compose config` (no --profile) naturally
-    # excludes profile-gated services like revdeck, whose context is a
-    # manually-cloned repo (docs/analysis/ghidra/revdeck/README.md) that may
-    # not exist on this host at all -- it must stay excluded, not mirrored.
-    build_contexts="$(docker compose -f "$compose_file" config --format json 2>/dev/null |
-      jq -r '.services[] | select(.build != null) | .build.context' 2>/dev/null || true)"
-    if [ -z "$build_contexts" ]; then
-      # jq or `compose config --format json` unavailable here -- fall back to
-      # grepping the compose file's own build:/context: lines. Cruder: it
-      # cannot see profiles, so it may also list revdeck's context, which then
-      # gets skipped below the same way any other missing directory does.
-      build_contexts="$(grep -E '^\s*(build|context):\s*\./' "$compose_file" |
-        sed -E 's/^\s*(build|context):\s*//')"
-    fi
-    while IFS= read -r ctx; do
-      [ -n "$ctx" ] || continue
-      # Keep the path relative to this directory (./revdeck/ai-reverse-engineering
-      # is nested, unlike ./service), whether compose printed it absolute or not.
-      rel="${ctx#"$here"/}"
-      rel="${rel#./}"
-      ctx_src="$here/$rel"
-      if [ ! -d "$ctx_src" ]; then
-        echo "  note: build context '$rel' not present in $here, skipping" >&2
-        continue
-      fi
-      rm -rf "${STACK_DIR:?}/$rel"
-      mkdir -p "$(dirname "$STACK_DIR/$rel")"
-      cp -r "$ctx_src" "$STACK_DIR/$rel"
-    done <<<"$build_contexts"
-    # Read-only bind mount of the ProxyFix/preset shim for revdeck (not a build
-    # context, so the loop above never sees it).
-    rm -rf "${STACK_DIR:?}/revdeck-proxyfix"
-    cp -r "$here/revdeck-proxyfix" "$STACK_DIR/revdeck-proxyfix"
-    if [ "$USE_GPU" = yes ]; then
-      cp "$gpu_file" "$STACK_DIR/compose.override.yml"
-    else
-      # Leaving a stale override behind would keep asking for a card that is no
-      # longer wanted, and compose would load it without being asked.
-      rm -f "$STACK_DIR/compose.override.yml"
-    fi
-    compose_file="$STACK_DIR/compose.yml"
-    gpu_file="$STACK_DIR/compose.override.yml"
-  fi
-
-  files=(-f "$compose_file")
-  # if, not `[ ... ] && ...`: a trailing false test is itself the script's exit
-  # status under set -e, so the CPU path would quit here.
-  if [ "$USE_GPU" = yes ]; then
-    files+=(-f "$gpu_file")
-  fi
-
-  # On a Dockge host $STACK_DIR (/opt/stacks/ghidra) is itself a symlink into
-  # /var/dockge/stacks, and buildx's filesystem-entitlements check treats a
-  # build context reached through one as "possibly insecure," refusing to build
-  # statictools without this. There is no untrusted party here to entitle
-  # against — this is the operator's own stack directory — so the check is
-  # switched off rather than granted piecemeal per invocation.
-  export BUILDX_BAKE_ENTITLEMENTS_FS=0
-
-  dc() { docker compose "${files[@]}" "$@"; }
-
-  # ── Containers ───────────────────────────────────────────────────────────────
-  say "starting ghidra, ollama and statictools (gpu=$USE_GPU)"
-  dc pull --quiet ghidra ollama
-  # statictools has no image: entry, only build: — `pull` on it fails rather
-  # than doing nothing, so it gets its own step.
-  dc build --quiet statictools
-  dc build --quiet revdeck
-  dc up -d ghidra ollama statictools revdeck
-
-  # `up -d` returns when the containers are started, not when the services inside
-  # them answer. Ghidra unpacks its own installation on first boot and takes a
-  # while; polling here means the verification below tests the service rather
-  # than the race.
-  say "waiting for the services to answer"
+  say "waiting for the ghidra stack to answer on 127.0.0.1"
   wait_for() {
     local service="$1" url="$2" tries=120
     while [ "$tries" -gt 0 ]; do
@@ -277,7 +144,7 @@ if [ "$HOST_FILES_ONLY" != 1 ]; then
       tries=$((tries - 1))
       sleep 5
     done
-    dc ps --format '{{.Name}}	{{.Status}}' >&2 || true
+    docker service ls --filter label=com.docker.stack.namespace=ghidra >&2 || true
     die "$service did not answer at $url after 10 minutes"
   }
   wait_for ghidra http://127.0.0.1:9090/v1/health
@@ -285,34 +152,13 @@ if [ "$HOST_FILES_ONLY" != 1 ]; then
   wait_for statictools http://127.0.0.1:9091/v1/health
   wait_for revdeck http://127.0.0.1:19500/healthz
 
-  if [ "$SKIP_PULL" = 0 ]; then
-    case "$MODEL" in
-      apiary/*)
-        # #4245: apiary/ tags are imported from SHA-verified GGUF files
-        # (docs/llm-benchmark.md section 10), never pulled from a registry.
-        say "model $MODEL is a local import, not pulled; import it per docs/llm-benchmark.md section 10"
-        ;;
-      *)
-        say "pulling model $MODEL"
-        # Pulls are resumable and skip layers already present, so re-running this is
-        # cheap; checking first would only save the round trip.
-        dc exec -T ollama ollama pull "$MODEL"
-        ;;
-    esac
-
-    # #1236: the dashboard's own semantic search reads LLM_EMBEDDING_MODEL
-    # (default "nomic-embed-text:latest") in
-    # arcane/home/honeypot-dashboard/backend-service/src/llm_search.rs and hits
-    # this same ollama instance for embeddings -- a different kind of model (embedding,
-    # not chat/completion) than $MODEL above, so it's pulled separately here
-    # rather than folded into approved-models.json's chat-model qualification
-    # manifest. Without this, semantic search 404'd with "model
-    # \"nomic-embed-text:latest\" not found, try pulling it first" on any
-    # host installed via this script until someone pulled it by hand.
-    say "pulling embedding model nomic-embed-text:latest"
-    dc exec -T ollama ollama pull nomic-embed-text:latest
+  # The models live in the llm stack's volume (swarm/stacks/llm/README.md,
+  # "Model volume"); its overlay has no egress, so nothing is pulled here.
+  if curl -sf -m 10 http://127.0.0.1:11434/api/tags | grep -qF "\"name\":\"$MODEL\""; then
+    echo "  model $MODEL is present"
+  else
+    echo "warning: model $MODEL is not in the llm stack's Ollama; add it per swarm/stacks/llm/README.md" >&2
   fi
-  dc exec -T ollama ollama list
 
   if [ "$CONTAINERS_ONLY" = 1 ]; then
     say "containers only - stopping here"

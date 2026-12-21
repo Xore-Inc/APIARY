@@ -1,0 +1,219 @@
+# #4974 (epic #3587): the Ghidra tooling as one stack pinned to the
+# homeserver, in place of the Compose project `ghidra`
+# (analysis/ghidra/docker-compose.ghidra.yml, containers ghidra-*-1). The same
+# volumes and host ports; the Compose services stay there as the rollback
+# under the legacy profile (README.md).
+#
+# - ghidra, statictools: the CI builds of analysis/ghidra/service and
+#   analysis/ghidra/statictools (GHCR, by digest). No tool is removed.
+# - revdeck: Rev·Deck at the pinned upstream commit with APIARY's ProxyFix
+#   shim baked in (analysis/ghidra/revdeck-proxyfix/Dockerfile).
+# - ollama-loopback: not an Ollama server. It keeps 127.0.0.1:11434 working
+#   for the host units by forwarding to the untouched `llm` stack's Ollama
+#   on llm_ollama.
+#
+# Host ports: the host-side units (honeypot-ghidra-worker, gpu-queue-drain,
+# model-drift) call 127.0.0.1:9090, 9091, 11434 and 19500. A swarm port
+# cannot bind loopback only, so all four are host-mode and listed in
+# ops/firewall/hosts/homeserver-swarm-loopback-ports.txt: home-swarm-host-guard
+# drops every DNATed flow to them (LAN, tunnels, the VPS hub, local
+# containers), and host processes reach them through docker-proxy on
+# 127.0.0.1.
+#
+# Pause: the #3706 benchmark container binds 127.0.0.1:11434 and holds the
+# GPU, so it runs with `stackctl pause llm ghidra` (triage cannot run without
+# the model anyway).
+#
+# `security_opt` is not part of a stack spec; the homeserver runs daemon-wide
+# no-new-privileges (#3760).
+services:
+  ghidra:
+    # Headless Ghidra behind the REST/queue wrapper (analysis/ghidra/service).
+    image: ghcr.io/xore-inc/honeypot-ghidra@sha256:62dc292901aa6e3af91a740241c836f176f46a0c0e25a5f39d3d4a5fc9e04bf7
+    labels:
+      apiary.swarm.migration: ghidra
+    environment:
+      ANALYSIS_TIMEOUT: "3600"   # 1h for large binaries
+    volumes:
+      - type: volume
+        source: projects
+        target: /data/ghidra_projects
+    networks:
+      analysis:
+        aliases: [ghidra]
+    ports:
+      - target: 9090
+        published: 9090
+        protocol: tcp
+        mode: host
+    healthcheck:
+      test: [CMD, curl, -sf, "http://localhost:9090/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+    deploy: &deploy
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.hostname == supermicro
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # A host-mode port on one node: the old task must free it first.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: unit
+        apiary.pause.reason: "the Ghidra tooling goes as one unit, together with llm, while the #3706 benchmark owns the GPU and 127.0.0.1:11434"
+
+  statictools:
+    # ssdeep/tlsh, lief, capa and floss for the worker (analysis/ghidra/statictools).
+    image: ghcr.io/xore-inc/honeypot-ghidra-statictools@sha256:c2bb0b8335443cd29137e9794396d6acf1a1a0ae40e3f9738008045ae9512f9a
+    labels:
+      apiary.swarm.migration: ghidra
+    read_only: true
+    environment:
+      # The image runs as nobody (/nonexistent home); capa resolves a
+      # HOME-relative cache path, so HOME points at the one writable mount.
+      HOME: /tmp
+    volumes:
+      # capa needs each sample on disk; server.py writes it under $TMPDIR
+      # per request and unlinks it right after.
+      - type: tmpfs
+        target: /tmp
+    networks:
+      analysis: {}
+    ports:
+      - target: 9091
+        published: 9091
+        protocol: tcp
+        mode: host
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:9091/v1/health', timeout=3).status==200 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    deploy: *deploy
+
+  revdeck:
+    # Rev·Deck, the analyst chat and workflows the worker drives through
+    # REVDECK_API_BASE (http://127.0.0.1:19500, #4078). Triage does not go
+    # through it.
+    image: ghcr.io/xore-inc/honeypot-revdeck@sha256:e1ae5b6bda5640bcf5759495a671855d7ec0278a68b58d54cf00bcb3d8229931
+    labels:
+      apiary.swarm.migration: ghidra
+    read_only: true
+    environment:
+      GHIDRA_API_BASE: http://ghidra:9090
+      # The llm stack's Ollama (alias `ollama` on llm_ollama). No API_KEY:
+      # Ollama ignores it and Rev·Deck sends "not-used" when it is unset.
+      API_BASE: http://ollama:11434/v1
+      # #4245 phase 3: OrcaSAQ-2 27B with num_ctx 65536 baked into the model;
+      # rollback qwen3:14b. The live Compose .env sets the same value.
+      MODEL_NAME: apiary/orcasaq-2-27b:64k
+      CHATS_DIR: /data/chats
+      LOG_FILE: /var/log/revdeck/web.log
+    volumes:
+      - type: volume
+        source: revdeck_data
+        target: /data
+      - type: volume
+        source: revdeck_logs
+        target: /var/log/revdeck
+      - type: tmpfs
+        target: /tmp
+    cap_drop: [ALL]
+    networks:
+      analysis: {}
+      llm: {}
+    ports:
+      - target: 5000
+        published: 19500
+        protocol: tcp
+        mode: host
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/healthz', timeout=3).status==200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          memory: 1G
+          pids: 256
+
+  ollama-loopback:
+    # socat 127.0.0.1:11434 -> ollama:11434 (the llm stack).
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:0d97d92f26b1fcb9e1edc831287595f6ef14e027eacee61485478c5a94174640
+    labels:
+      apiary.swarm.migration: ghidra
+    command: ["TCP4-LISTEN:11434,fork,reuseaddr", "TCP4:ollama:11434"]
+    read_only: true
+    cap_drop: [ALL]
+    networks:
+      # analysis carries the published port (a task on internal networks
+      # only gets none, #3596 gate G1); llm reaches Ollama.
+      analysis: {}
+      llm: {}
+    ports:
+      - target: 11434
+        published: 11434
+        protocol: tcp
+        mode: host
+    healthcheck:
+      # busybox nc in this image has no -z; socat probes the listener.
+      test: [CMD, socat, -u, /dev/null, "TCP4:127.0.0.1:11434,connect-timeout=2"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy: *deploy
+
+volumes:
+  # The Compose project's volumes, kept by name (not created by the stack).
+  projects:
+    external: true
+    name: ghidra_ghidra_projects
+  revdeck_data:
+    external: true
+    name: ghidra_revdeck2_data
+  revdeck_logs:
+    external: true
+    name: ghidra_revdeck2_logs
+
+networks:
+  analysis:
+    driver: overlay
+    ipam:
+      config:
+        - subnet: 10.200.71.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  llm:
+    external: true
+    name: llm_ollama

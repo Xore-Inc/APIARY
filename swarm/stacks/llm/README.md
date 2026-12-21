@@ -41,8 +41,8 @@ All of them reach `ollama:11434` on the attachable overlay `llm_ollama`:
 |---|---|
 | `galah-broker` stack | stack network `llm` (external) |
 | `hp-apiary-backend` (Compose) | `connect` line in `ops/swarm/hosts/homeserver-overlay-attach.txt` |
-| host units (`honeypot-ghidra-worker`, `gpu-queue-drain`, `model-drift`, `llm-injection-suite`) | `127.0.0.1:11434` -> Compose `ollama-loopback` (socat) in `analysis/ghidra` |
-| Rev-Deck (profile `revdeck`) | `llm` network in `analysis/ghidra` |
+| host units (`honeypot-ghidra-worker`, `gpu-queue-drain`, `model-drift`, `llm-injection-suite`) | `127.0.0.1:11434` -> `ollama-loopback` (socat) in the `ghidra` stack (#4974) |
+| Rev-Deck (`ghidra` stack) | stack network `llm` (external) |
 
 ## One GPU owner at a time
 
@@ -51,18 +51,15 @@ benchmark (or the legacy Ollama) holds the card, this stack is paused and the
 forwarder is stopped:
 
 ```sh
-ops/swarm/stackctl.py pause llm          # 1 -> 0, closes the sync gate
-docker stop ghidra-ollama-loopback-1     # frees 127.0.0.1:11434
+ops/swarm/stackctl.py pause llm ghidra   # 1 -> 0, closes both sync gates; frees 127.0.0.1:11434
 # ... other owner runs ...
-docker start ghidra-ollama-loopback-1
 ops/swarm/stackctl.py resume
 ```
 
 ## Rollback
 
 ```sh
-ops/swarm/stackctl.py pause llm
-docker stop ghidra-ollama-loopback-1
+ops/swarm/stackctl.py pause llm ghidra   # the ghidra stack's relay holds 127.0.0.1:11434
 cd analysis/ghidra   # the live checkout on the homeserver
 docker compose -f docker-compose.ghidra.yml -f docker-compose.ghidra.gpu.yml up -d ollama
 ```
