@@ -561,6 +561,11 @@ class FakeArcane:
     def syncs(self):
         return self.syncs_rows
 
+    def paged(self, path):
+        if path.endswith("/swarm/configs"):
+            return list(self.configs)
+        return self.call("GET", path).get("data") or []
+
     def call(self, method, path, body=None, timeout=600):
         self.calls.append((method, path, body))
         if method == "PATCH" and "/swarm/services/" in path:
@@ -568,7 +573,8 @@ class FakeArcane:
             self.services[sid]["replicas"] = body["replicas"]
             self.services[sid]["running"] = body["replicas"]
         if method == "GET" and path.endswith("/swarm/configs"):
-            return {"data": self.configs}
+            # The real list answers 20 rows unless it is paged.
+            return {"data": self.configs[:20]}
         if method == "POST" and path.endswith("/swarm/configs"):
             self.configs.append({"id": f"c{len(self.configs)}", "spec": body["spec"]})
         return {"data": {}}
@@ -850,6 +856,32 @@ class ConfigsTest(unittest.TestCase):
             stackctl.push_configs(
                 api, "probe", "swarm/stacks/probe/stack.yml", "abc12346", self.reader(files)
             )
+
+    @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
+    def test_existing_config_past_the_first_page_is_found(self):
+        """#4921: an unpaged list stops at 20 rows; the 21st config was
+        missed and created again (409 from the daemon)."""
+        files = {
+            "swarm/stacks/probe/stack.yml": self.STACK,
+            "swarm/stacks/probe/configs/index.html": b"v3\n",
+        }
+        api = FakeArcane({})
+        api.configs = [{"id": f"o{i}", "spec": {"Name": f"other_{i}_v1"}} for i in range(25)]
+        api.configs.append(
+            {
+                "id": "probe",
+                "spec": {
+                    "Name": "probe_index_v3",
+                    "Labels": {"apiary.config.sha256": hashlib.sha256(b"v3\n").hexdigest()},
+                },
+            }
+        )
+        with mock.patch.object(stackctl, "log"):
+            out = stackctl.push_configs(
+                api, "probe", "swarm/stacks/probe/stack.yml", "abc12345", self.reader(files)
+            )
+        self.assertEqual(out, ["probe_index_v3 (exists)"])
+        self.assertFalse([c for c in api.calls if c[0] == "POST"])
 
     @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
     def test_escaping_source_refused(self):
