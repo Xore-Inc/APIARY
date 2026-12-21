@@ -9,12 +9,18 @@ The VPS's public port forwarding as a stack pinned to the edge node
 - `p0f` makes the passive OS guess that portbridge folds into each
   connection line.
 - `log-maintenance` prunes the rotated connection logs.
-- `blackhole-refresh` is the opt-in maltrail mass-scanner list. It has 0
-  replicas. To turn it on, set `replicas: 1` in `stack.yml` and run
-  `ops/swarm/stackctl.py ensure vps-portbridge`. A `docker service scale`
-  only lasts until the next ensure resets it. Turning it on is a capture
-  decision: portbridge then drops connections from about 19k mass-scanner
-  addresses before they reach a honeypot, and only Suricata still sees them.
+- `blackhole-refresh` keeps maltrail's mass-scanner list
+  (`mass_scanner.txt`, about 17k addresses) in the `vps_portbridge-blackhole`
+  volume, refreshed daily. **It is on since 2026-12-21 (Xore, #4929).**
+  portbridge closes a connection from a listed address right after `accept`
+  (TCP) or refuses the new session (UDP). It never dials the honeypot and
+  writes no connection-log line. **So known mass scanners no longer reach the
+  honeypots and are absent from `portbridge-v2`, the sensor indices and the
+  dashboard's attack views.** Suricata and Zeek sniff the public interface
+  independently, so they still record those scanners. portbridge re-reads the
+  list every 15 minutes. To turn it off, set `replicas: 0` in `stack.yml` and
+  run `ops/swarm/stackctl.py ensure vps-portbridge`. A `docker service scale`
+  only lasts until the next ensure resets it.
   - The task trusts the host's CA bundle (`CURL_CA_BUNDLE`, mounted
     read-only), because the VPS endpoint proxy re-signs GitHub's TLS (#4929).
   - Its healthcheck fails once `mass_scanner.txt` is older than 49 hours,

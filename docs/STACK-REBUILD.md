@@ -308,8 +308,10 @@ done
 ops/swarm/stackctl.py resume
 ```
 
-The blackhole refresh is opt-in: `blackhole-refresh` in `vps-portbridge` has
-0 replicas until it is scaled to 1.
+The mass-scanner blackhole is on (Xore 2026-12-21, #4929). `blackhole-refresh`
+in `vps-portbridge` runs 1 replica and refreshes maltrail's list daily.
+portbridge drops connections from listed scanners, so those scanners never
+reach a honeypot. Suricata and Zeek still see them.
 
 There is no `portbridge-log-rotate` service to start or stop. It was removed
 in #1779, and its only job — pruning the renamed `portbridge.json.*` files
