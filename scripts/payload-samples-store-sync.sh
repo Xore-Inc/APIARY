@@ -13,8 +13,13 @@ MOUNT=${PAYLOAD_STORE_MOUNT:-/mnt/usb-recovery}
 DEST=${PAYLOAD_STORE_DEST:-$MOUNT/apiary-payload-samples}
 PASS=${PAYLOAD_STORE_PASSFILE:-/etc/apiary-payload-store-v2.pass}
 EVIDENCE=${PAYLOAD_STORE_EVIDENCE:-/var/lib/apiary-payload-store/evidence}
-WORKER=${PAYLOAD_STORE_WORKER:-hp-apiary-worker-payload-inventory}
-ES=${PAYLOAD_STORE_ES:-https://elasticsearch:9243}
+# #3592: the worker is the swarm task of backend-workers_payload-inventory,
+# which reaches Elasticsearch as elasticsearch:9200 on the apiary-es overlay.
+# PAYLOAD_STORE_WORKER names a container instead (the Compose rollback copy
+# hp-apiary-worker-payload-inventory, with PAYLOAD_STORE_ES set to :9243).
+WORKER_SERVICE=${PAYLOAD_STORE_WORKER_SERVICE:-backend-workers_payload-inventory}
+WORKER=${PAYLOAD_STORE_WORKER:-}
+ES=${PAYLOAD_STORE_ES:-https://elasticsearch:9200}
 # #3981: this timer's own ES user (root 0600 curl config, fed to curl on
 # stdin with -K -, never on a command line) and, for an https ES, the CA as
 # mounted inside the worker container.
@@ -30,6 +35,13 @@ mountpoint -q "$MOUNT" || {
 [[ -s $PASS ]] || {
   echo "passphrase file $PASS missing or empty" >&2; exit 1
 }
+
+if [[ -z $WORKER ]]; then
+  WORKER=$(docker ps -q --filter "label=com.docker.swarm.service.name=$WORKER_SERVICE" --filter status=running | head -n 1)
+  [[ -n $WORKER ]] || {
+    echo "no running task of $WORKER_SERVICE on this host" >&2; exit 1
+  }
+fi
 
 WORK=$(mktemp -d /run/apiary-payload-store.XXXXXX)
 trap 'rm -rf "$WORK"' EXIT

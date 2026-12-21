@@ -99,5 +99,111 @@ class WorkerStacksTest(unittest.TestCase):
         self.assertNotIn("internal", doc["networks"]["egress"])
 
 
+BACKEND_WORKERS = "arcane/home/honeypot-backend-workers/compose.yml"
+# stack service -> Compose service of honeypot-backend-workers
+BACKEND_SERVICES = {
+    "worker": "backend-worker",
+    "importer": "backend-worker-importer",
+    "enrichment": "backend-worker-enrichment",
+    "payload-inventory": "backend-worker-payload-inventory",
+    "cowrie-download-readable": "cowrie-download-readable",
+    "services-adapter": "services-adapter",
+}
+
+
+def compose_env(svc: dict) -> dict:
+    out = {}
+    for item in svc.get("environment", []):
+        key, _, value = item.partition("=")
+        out[key] = value
+    return out
+
+
+@unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
+class BackendWorkersStackTest(unittest.TestCase):
+    """#3592 group 4: honeypot-backend-workers as the stack backend-workers."""
+
+    def setUp(self) -> None:
+        self.stack = load("swarm/stacks/backend-workers/stack.yml")
+        self.compose = load(BACKEND_WORKERS)
+
+    def test_every_compose_service_moves_and_stays_as_legacy(self) -> None:
+        self.assertEqual(set(self.compose["services"]), set(BACKEND_SERVICES.values()))
+        self.assertEqual(set(self.stack["services"]), set(BACKEND_SERVICES))
+        for name, svc in self.compose["services"].items():
+            self.assertEqual(svc.get("profiles"), ["legacy"], name)
+
+    def test_one_writer_on_the_homeserver(self) -> None:
+        for name, svc in self.stack["services"].items():
+            deploy = svc["deploy"]
+            self.assertEqual(deploy["replicas"], 1, name)
+            self.assertIn("node.labels.sensor == true", deploy["placement"]["constraints"], name)
+            self.assertEqual(deploy["update_config"]["order"], "stop-first", name)
+            self.assertIn(deploy["labels"]["apiary.pause"], {"never", "safe"}, name)
+
+    def test_images_are_digest_pinned_and_shared(self) -> None:
+        backend = {
+            svc["image"]
+            for name, svc in self.stack["services"].items()
+            if name != "services-adapter"
+        }
+        self.assertEqual(len(backend), 1, backend)
+        for svc in self.stack["services"].values():
+            self.assertRegex(
+                svc["image"], r"^ghcr\.io/xore-inc/honeypot-[a-z-]+@sha256:[0-9a-f]{64}$"
+            )
+
+    def test_es_over_the_overlay_with_secrets(self) -> None:
+        self.assertEqual(self.stack["networks"]["es"], {"external": True, "name": "apiary-es"})
+        for name in ("worker", "importer", "payload-inventory"):
+            env = self.stack["services"][name]["environment"]
+            self.assertEqual(env["ELASTICSEARCH_URL"], "https://elasticsearch:9200", name)
+            self.assertNotIn("ELASTICSEARCH_PASSWORD", env, name)
+            self.assertEqual(env["ELASTICSEARCH_PASSWORD_FILE"], "/run/secrets/es_password", name)
+            # #3790: the fleet's public addresses never in git.
+            self.assertNotIn("HONEYPOT_SELF_IPS", env, name)
+            self.assertEqual(env["HONEYPOT_SELF_IPS_FILE"], "/run/secrets/self_ips", name)
+
+    def test_same_loops_and_settings_as_compose(self) -> None:
+        for new_name, old_name in BACKEND_SERVICES.items():
+            old = compose_env(self.compose["services"][old_name])
+            new = self.stack["services"][new_name].get("environment", {})
+            for key in (
+                "WORKER_LOOPS",
+                "BACKEND_ROLE",
+                "LISTEN_ADDR",
+                "PAYLOAD_DIRS",
+                "IMPORTER_STATE",
+            ):
+                if key in old:
+                    self.assertEqual(str(new[key]), old[key], f"{new_name} {key}")
+            for key in old:
+                self.assertIn(
+                    key,
+                    set(new) | {"ELASTICSEARCH_PASSWORD", "HONEYPOT_SELF_IPS"},
+                    f"{new_name} lost {key}",
+                )
+
+    def test_same_mount_targets_as_compose(self) -> None:
+        for new_name, old_name in BACKEND_SERVICES.items():
+            old = set()
+            for m in self.compose["services"][old_name].get("volumes", []):
+                old.add(m["target"] if isinstance(m, dict) else m.split(":")[1])
+            new = {m["target"] for m in self.stack["services"][new_name].get("volumes", [])}
+            self.assertEqual(new, old, new_name)
+
+    def test_no_network_services_stay_isolated(self) -> None:
+        for name, net in (("enrichment", "isolated"), ("services-adapter", "adapter")):
+            self.assertEqual(list(self.stack["services"][name]["networks"]), [net], name)
+            self.assertTrue(self.stack["networks"][net]["internal"], net)
+            users = [n for n, s in self.stack["services"].items() if net in s["networks"]]
+            self.assertTrue(
+                set(users) <= {"enrichment", "cowrie-download-readable", "services-adapter"}, users
+            )
+
+    def test_enrichment_keeps_the_deploy_runner_group(self) -> None:
+        self.assertEqual(self.stack["services"]["enrichment"]["user"], "65534:977")
+
+
 if __name__ == "__main__":
     unittest.main()

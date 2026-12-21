@@ -138,7 +138,8 @@ to 10 minutes), as root, with `nice` and `ionice -c3`. The schedule is a run-mor
 path unit: every run re-hashes all stored and capture files (about 3 CPU-minutes), and the inventory
 worker sees a new capture only on its own 5-minute scan, so a path trigger on the capture roots would
 mostly fire before the inventory knows the file. `scripts/payload-samples-store-sync.sh` fetches the inventory and the
-YARA verdicts through the worker container's Docker network alias, then runs the store. Install with
+YARA verdicts through the payload-inventory worker (since #3592 the running task of the swarm service
+`backend-workers_payload-inventory`, which reaches Elasticsearch on `apiary-es`), then runs the store. Install with
 `sudo scripts/install-payload-samples-store.sh` on the store host. Install and enable only after the
 first full run and the restore test have passed.
 

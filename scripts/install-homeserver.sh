@@ -2100,9 +2100,16 @@ step_pin_deploy_runner_gid() {
   # tick forever -- a spin that ships no enrichment while `docker ps` shows
   # nothing wrong. Confirmed live on the 2026-09-04 rebuild: the container
   # carried GID 979 (the compose fallback) while deploy-runner was 977.
-  [[ -d /var/dockge/stacks/honeypot-backend-workers ]] && { (cd /var/dockge/stacks/honeypot-backend-workers &&
-    docker compose up -d backend-worker-enrichment) ||
-    echo "could not recreate backend-worker-enrichment -- DEPLOY_RUNNER_GID will not take effect until it is"; }
+  # #3592: the enrichment worker is the swarm stack backend-workers now, and
+  # its Compose service is a legacy rollback copy that must stay stopped
+  # (#1628: no dual-running workers), so it is not recreated here. The stack
+  # carries the GID as the task's primary group (`user: 65534:<gid>`); a host
+  # whose deploy-runner GID differs needs that line changed before the stack
+  # is deployed.
+  local stack_file="$REPO_DIR/swarm/stacks/backend-workers/stack.yml"
+  if [[ -f "$stack_file" ]] && ! grep -q "user: \"65534:${gid}\"" "$stack_file"; then
+    echo "WARNING: $stack_file does not run enrichment as 65534:${gid} ($group); fix it before deploying backend-workers" >&2
+  fi
   [[ -d /var/dockge/stacks/apiary-dashboard ]] && { (cd /var/dockge/stacks/apiary-dashboard &&
     docker compose up -d dashboard) ||
     echo "could not recreate the dashboard -- DEPLOY_RUNNER_GID will not take effect until it is"; }
