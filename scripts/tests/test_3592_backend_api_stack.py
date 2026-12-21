@@ -112,9 +112,13 @@ class BackendApiStackTest(unittest.TestCase):
             new = {m["target"] for m in self.stack["services"][name]["volumes"]}
             self.assertEqual(new, old, name)
 
-    def test_the_dashboard_attaches_to_bff(self) -> None:
-        lines = (ROOT / "ops/swarm/hosts/homeserver-overlay-attach.txt").read_text().splitlines()
-        self.assertIn("connect hp-apiary-dashboard backend-api_bff", lines)
+    def test_the_dashboard_stack_joins_bff(self) -> None:
+        # Group 6: the dashboard stack joins bff itself (no overlay-attach line).
+        dashboard = load("swarm/stacks/dashboard/stack.yml")
+        self.assertEqual(
+            dashboard["networks"]["bff"], {"external": True, "name": "backend-api_bff"}
+        )
+        self.assertTrue(self.stack["networks"]["bff"]["attachable"])
 
 
 if __name__ == "__main__":

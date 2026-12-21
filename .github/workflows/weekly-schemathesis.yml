@@ -132,8 +132,18 @@ jobs:
           # it was written for: a major bump changes which checks exist
           # and which findings they name, so reading a diff across that is
           # guesswork. Bumping this line is the deliberate act.
-          schemathesis run --help | grep -q -- "--exclude-path" \
-            || { echo "the pinned schemathesis no longer has --exclude-path"; exit 1; }
+          # Ask the parser, not the help text: 4.x prints the filters as
+          # `--exclude-TYPE VALUE`, so grepping the help for --exclude-path
+          # failed although the option works. A missing option is a usage
+          # error naming it; anything else (here: the probe schema does not
+          # exist) means the option parsed.
+          probe=$(schemathesis run --exclude-path /probe "${RUNNER_TEMP}/no-such-schema.json" 2>&1 || true)
+          case "$probe" in
+            *"No such option"*)
+              echo "the pinned schemathesis no longer has --exclude-path"
+              exit 1
+              ;;
+          esac
 
       - name: Refuse to fuzz a stale contract
         # The advisory steps must not be the thing that first learns the

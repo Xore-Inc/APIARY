@@ -34,7 +34,8 @@ start ghidra-revdeck-1 llm_ollama
 
 # Xore-Inc/apiary-dashboard compose.honeynet.yml: the relay that answers as
 # `oidc-sessions` and forwards to the dashboard-sessions stack (#3596 leg C);
-# the dashboard itself stays off the overlay
+# rollback only since the dashboard stack joins the store itself (#3592 group
+# 6), stopped, so it stays down unless dockerd itself was starting it
 start hp-apiary-dashboard-oidc-sessions-relay dashboard-sessions_store
 
 # arcane/home/honeypot-canarytokens: the relay that answers as
@@ -53,11 +54,12 @@ start hp-tanner-redis-relay tanner-redis_store
 # dockerd's own start failed before the swarm was up.
 start hp-apiary-backend llm_ollama
 
-# #3592 group 4/5: the backend API is the backend-api stack. The Compose
-# dashboard reaches it as backend-service / backend-service-mounted on the
-# stack's attachable bff overlay until the dashboard is a stack (group 6).
-# hp-apiary-backend above is the stopped legacy rollback copy from then on.
-connect hp-apiary-dashboard backend-api_bff
+# #3592 group 4/5: the backend API is the backend-api stack; hp-apiary-backend
+# above is the stopped legacy rollback copy. Since group 6 the dashboard is a
+# stack on backend-api_bff itself, so the former `connect hp-apiary-dashboard
+# backend-api_bff` line is gone; a rollback to the Compose dashboard runs
+# `docker network connect backend-api_bff hp-apiary-dashboard` once
+# (swarm/stacks/dashboard/README.md).
 
 # arcane/home/honeypot-elk: the shim that answers as `elasticsearch` on
 # honeynet and honeypot-llm-data and forwards to the elasticsearch stack on the
