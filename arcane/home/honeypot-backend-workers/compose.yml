@@ -21,6 +21,10 @@
 # dual-running workers). Cutover, one service at a time: stop and remove the
 # old project's container, then `up -d` the same service here; rollback is
 # the reverse. Runbook: README.md in this directory.
+#
+# #3592 (#3587 phase E, group 4): every service here now runs as the swarm
+# stack backend-workers (swarm/stacks/backend-workers). The services below
+# are the stopped rollback copies behind the `legacy` profile (#3956).
 
 name: honeypot-backend-workers
 
@@ -50,6 +54,9 @@ services:
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/honeypot-backend-service:${APIARY_BACKEND_VERSION:?set APIARY_BACKEND_VERSION}@${APIARY_BACKEND_DIGEST:?set APIARY_BACKEND_DIGEST}
     container_name: hp-apiary-worker
+    # #3592 (#3587 phase E): LEGACY, the rollback for the swarm stack
+    # backend-workers (swarm/stacks/backend-workers); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     environment:
       - LISTEN_ADDR=127.0.0.1:8099
@@ -286,6 +293,9 @@ services:
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/honeypot-backend-service:${APIARY_BACKEND_VERSION:?set APIARY_BACKEND_VERSION}@${APIARY_BACKEND_DIGEST:?set APIARY_BACKEND_DIGEST}
     container_name: hp-apiary-worker-importer
+    # #3592 (#3587 phase E): LEGACY, the rollback for the swarm stack
+    # backend-workers (swarm/stacks/backend-workers); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     environment:
       - LISTEN_ADDR=127.0.0.1:8098
@@ -384,6 +394,9 @@ services:
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/honeypot-backend-service:${APIARY_BACKEND_VERSION:?set APIARY_BACKEND_VERSION}@${APIARY_BACKEND_DIGEST:?set APIARY_BACKEND_DIGEST}
     container_name: hp-apiary-worker-enrichment
+    # #3592 (#3587 phase E): LEGACY, the rollback for the swarm stack
+    # backend-workers (swarm/stacks/backend-workers); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     network_mode: none
     environment:
@@ -468,6 +481,9 @@ services:
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/honeypot-backend-service:${APIARY_BACKEND_VERSION:?set APIARY_BACKEND_VERSION}@${APIARY_BACKEND_DIGEST:?set APIARY_BACKEND_DIGEST}
     container_name: hp-apiary-worker-payload-inventory
+    # #3592 (#3587 phase E): LEGACY, the rollback for the swarm stack
+    # backend-workers (swarm/stacks/backend-workers); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     environment:
       - LISTEN_ADDR=127.0.0.1:8097
@@ -536,6 +552,9 @@ services:
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/honeypot-backend-service:${APIARY_BACKEND_VERSION:?set APIARY_BACKEND_VERSION}@${APIARY_BACKEND_DIGEST:?set APIARY_BACKEND_DIGEST}
     container_name: hp-apiary-cowrie-download-readable
+    # #3592 (#3587 phase E): LEGACY, the rollback for the swarm stack
+    # backend-workers (swarm/stacks/backend-workers); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     # No autoheal restart for this sidecar: the backend image's own healthcheck
     # probes /livez on LISTEN_ADDR, which this shell loop does not serve, so the
@@ -561,6 +580,9 @@ services:
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/honeypot-services-adapter:${SERVICES_ADAPTER_VERSION:?set SERVICES_ADAPTER_VERSION}@${SERVICES_ADAPTER_DIGEST:?set SERVICES_ADAPTER_DIGEST}
     container_name: hp-services-adapter
+    # #3592 (#3587 phase E): LEGACY, the rollback for the swarm stack
+    # backend-workers (swarm/stacks/backend-workers); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

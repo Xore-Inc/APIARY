@@ -1,0 +1,560 @@
+# #3592 (#3587 phase E, group 4): the Compose project honeypot-backend-workers
+# as a stack pinned to the homeserver. Same six services, settings, spools and
+# volumes as arcane/home/honeypot-backend-workers/compose.yml, whose services
+# stay there as the rollback under the legacy profile (README.md next to this
+# file).
+#
+# Differences a stack forces, and what covers them:
+# - The image is the CI build from GHCR pinned by digest only (Compose took
+#   tag and digest from the project .env). The backend API runs the same
+#   image; a new backend build is a digest bump here as well.
+# - Elasticsearch is reached as elasticsearch:9200 on the D2 overlay apiary-es
+#   instead of through apiary-es-clients and the shim (:9243). Filebeat's
+#   :5066 (the ingest-floor alert) is the elk stack's filebeat on elk_metrics
+#   instead of hp-filebeat-relay on honeynet. Neither worker listens anywhere
+#   but loopback, so honeynet is dropped.
+# - The ES passwords are swarm secrets (ELASTICSEARCH_PASSWORD_FILE). The
+#   fleet's public addresses are a secret too (HONEYPOT_SELF_IPS_FILE, #3790),
+#   so they stay out of git.
+# - `network_mode: none` (enrichment, services-adapter) has no swarm
+#   equivalent. Those services sit on internal overlays that nothing else
+#   joins, as payload-analysis does: no gateway, no peer.
+# - enrichment joined deploy-runner with `group_add`. Here the group is its
+#   primary gid (`user: 65534:977`): the same uid and the same group on the
+#   2775 output and state dirs. 977 is deploy-runner on the homeserver;
+#   scripts/install-homeserver.sh checks that this file still names it.
+# - `security_opt` is not part of a stack spec; the homeserver runs
+#   daemon-wide no-new-privileges (#3760). `memswap_limit` has no swarm
+#   equivalent; the memory limit stays.
+# - Container names change to swarm task names. One writer per index and
+#   spool: the Compose containers are stopped before the stack starts (#1628).
+x-deploy: &deploy
+  mode: replicated
+  replicas: 1
+  placement:
+    constraints:
+      - node.labels.sensor == true
+  restart_policy:
+    condition: any
+    delay: 10s
+    window: 60s
+  update_config:
+    parallelism: 1
+    delay: 5s
+    monitor: 60s
+    failure_action: rollback
+    max_failure_ratio: 0
+    # One writer per index, cursor and spool at a time.
+    order: stop-first
+  rollback_config:
+    parallelism: 1
+    delay: 0s
+    monitor: 60s
+    failure_action: pause
+    order: stop-first
+
+# The image's own check (backend-service/Dockerfile), written out because
+# failure_action: rollback only works on health.
+x-livez: &livez
+  test: ["CMD", "sh", "-c", "curl -sf \"http://127.0.0.1:$${LISTEN_ADDR##*:}/livez\" || exit 1"]
+  interval: 15s
+  timeout: 5s
+  retries: 5
+  start_period: 20s
+
+x-es-ca: &es-ca
+  type: bind
+  source: /etc/apiary/es-ca
+  target: /etc/apiary/es-ca
+  read_only: true
+
+services:
+  # hp-apiary-worker: the ES write loops (#1610).
+  worker:
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:9efe49a34961142ee9a37ddd3b00b72f8359c9774a3d9fc21b88e7d2defe5063
+    environment:
+      LISTEN_ADDR: 127.0.0.1:8099
+      ELASTICSEARCH_URL: https://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: apiary-worker
+      ELASTICSEARCH_PASSWORD_FILE: /run/secrets/es_password
+      ELASTICSEARCH_CA_CERT: /etc/apiary/es-ca/ca.crt
+      HONEYPOT_TUNNEL_PEER_IP: 10.8.0.1
+      HONEYPOT_TUNNEL_SENSOR_IP: 10.8.0.2
+      HONEYPOT_SELF_IPS_FILE: /run/secrets/self_ips
+      HONEYPOT_FLEET_SERVICE_PORTS: ""
+      BACKEND_ROLE: worker
+      WORKER_LOOPS: alert-notifier,attacker-identity,agent-intrusion,correlator,dashboard-rollups,threat-intel,workbench-reconcile,zeek-proxy-attribution
+      WORKBENCH_RECONCILE_INTERVAL_SECONDS: "60"
+      ROLLUP_RUN_INTERVAL_SECS: "300"
+      ZEEK_PROXY_ATTRIBUTION_INTERVAL_SECONDS: "120"
+      THREAT_CIDRS_FILE: /geoip/threat-cidrs.csv
+      EVIDENCE_WINDOW: 6h
+      ATTACKER_IDENTITY_RUN_INTERVAL: 15m
+      AGENT_INTRUSION_POLL_INTERVAL: "300"
+      AGENT_INTRUSION_MAX_EVENTS_PER_SOURCE: "10000"
+      AGENT_INTRUSION_FETCH_WINDOW_DAYS: "10"
+      CORRELATION_WINDOW: 168h
+      CORRELATOR_RUN_INTERVAL: 15m
+      # Empty on the homeserver: the notifier logs instead of posting.
+      ALERT_WEBHOOK_URL: ""
+      ALERT_COOLDOWN: 6h
+      ALERT_CAMPAIGN_SCORE: "80"
+      ALERT_INGEST_FLOOR_PERCENT: "10"
+      ALERT_INGEST_MIN_BASELINE: "1000"
+      SANDBOX_ALERT_RISK_SCORE: "50"
+      LLM_ANALYSIS_ALERT_SEVERITIES: high,critical
+      LOG_DIR: /logs
+      SANDBOX_RESULTS_DIR: /sandbox-results
+      SANDBOX_REQUEST_DIR: /sandbox-requests
+      RUN_PURGE_DRY_RUN: ""
+      WINDOWS_SANDBOX_RESULTS_DIR: /windows-sandbox-results
+      WINDOWS_SANDBOX_REQUEST_DIR: /windows-sandbox-requests
+      GHOSTS_SANDBOX_RESULTS_DIR: /ghosts-sandbox-results
+      GHOSTS_SANDBOX_REQUEST_DIR: /ghosts-sandbox-requests
+      GHIDRA_RESULTS_DIR: /ghidra-results
+      GHIDRA_REQUEST_DIR: /ghidra-requests
+      GHIDRA_ALERT_RISK_LEVELS: high,critical
+      GHIDRA_ALERT_ON_CRYPTO: "false"
+      CAPE_RESULTS_DIR: /cape-results
+      CAPE_REQUEST_DIR: /cape-requests
+      GITHUB_ANALYSIS_RESULTS_DIR: /github-analysis-results
+      GITHUB_ANALYSIS_REQUEST_DIR: /github-analysis-requests
+      REVDECK_REQUEST_DIR: /revdeck-requests
+      REVDECK_RESULTS_DIR: /revdeck-results
+      GITHUB_ANALYSIS_ALERT_POSITIVES: "10"
+      FILEBEAT_URL: http://filebeat:5066
+      TZ: Europe/Berlin
+    secrets:
+      - source: worker_es_password
+        target: es_password
+        mode: 0400
+      - source: self_ips
+        target: self_ips
+        mode: 0400
+    volumes:
+      - *es-ca
+      - type: bind
+        source: /opt/stacks/apiary/logs
+        target: /logs
+        read_only: true
+        bind:
+          propagation: rslave
+      - type: bind
+        source: /var/lib/honeypot-sandbox/export
+        target: /sandbox-results
+        read_only: true
+      # The one spool this worker writes (run purge, #4182).
+      - type: bind
+        source: /var/lib/honeypot-sandbox/requests/pending
+        target: /sandbox-requests
+      - type: bind
+        source: /var/lib/honeypot-windows-sandbox/export
+        target: /windows-sandbox-results
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-windows-sandbox/requests/pending
+        target: /windows-sandbox-requests
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-ghosts-sandbox/export
+        target: /ghosts-sandbox-results
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-ghosts-sandbox/requests/pending
+        target: /ghosts-sandbox-requests
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-ghidra/results
+        target: /ghidra-results
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-ghidra/requests/pending
+        target: /ghidra-requests
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-cape/results
+        target: /cape-results
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-cape/requests/pending
+        target: /cape-requests
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-github/results
+        target: /github-analysis-results
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-github/requests/pending
+        target: /github-analysis-requests
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-revdeck/requests/pending
+        target: /revdeck-requests
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-revdeck/results
+        target: /revdeck-results
+        read_only: true
+      - type: bind
+        source: /opt/stacks/apiary/analysis/threat-intel
+        target: /geoip
+        read_only: true
+    networks:
+      es: {}
+      metrics: {}
+    # Root with DAC_READ_SEARCH only: reads root-owned result directories,
+    # no write capability (as in Compose).
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    healthcheck: *livez
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 4096M
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "the ES write loops (scripts/honeypot-pause.sh NEVER, honeypot-backend-workers): pausing them buffers the alert, rollup and attribution writes"
+
+  # hp-apiary-worker-importer: result spools and capture side files into ES.
+  importer:
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:9efe49a34961142ee9a37ddd3b00b72f8359c9774a3d9fc21b88e7d2defe5063
+    environment:
+      LISTEN_ADDR: 127.0.0.1:8098
+      ELASTICSEARCH_URL: https://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: apiary-worker-importer
+      ELASTICSEARCH_PASSWORD_FILE: /run/secrets/es_password
+      ELASTICSEARCH_CA_CERT: /etc/apiary/es-ca/ca.crt
+      HONEYPOT_TUNNEL_PEER_IP: 10.8.0.1
+      HONEYPOT_TUNNEL_SENSOR_IP: 10.8.0.2
+      HONEYPOT_SELF_IPS_FILE: /run/secrets/self_ips
+      HONEYPOT_FLEET_SERVICE_PORTS: ""
+      BACKEND_ROLE: worker
+      WORKER_LOOPS: es-results-importer
+      IMPORT_INTERVAL: "300"
+      IMPORTER_STATE: /state-importer/es-results-importer.json
+      SHARD_COUNT: "1"
+      GHIDRA_RESULTS_DIR: /ghidra-results
+      SANDBOX_RESULTS_DIR: /sandbox-results
+      WINDOWS_SANDBOX_RESULTS_DIR: /windows-sandbox-results
+      GHOSTS_SANDBOX_RESULTS_DIR: /ghosts-sandbox-results
+      GITHUB_ANALYSIS_RESULTS_DIR: /github-analysis-results
+      REVDECK_RESULTS_DIR: /revdeck-results
+      CAPE_RESULTS_DIR: /cape-results
+      COWRIE_TTYLOG_DIR: /cowrie-tty
+      MAILONEY_MAIL_DIR: /mailoney-mail
+      REPORTER_METRICS_DIR: /reporter-data
+      YARA_RESULTS_DIR: /yara-results
+      TZ: Europe/Berlin
+    secrets:
+      - source: importer_es_password
+        target: es_password
+        mode: 0400
+      - source: self_ips
+        target: self_ips
+        mode: 0400
+    volumes:
+      - *es-ca
+      - type: bind
+        source: /var/lib/honeypot-ghidra/results
+        target: /ghidra-results
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-sandbox/export
+        target: /sandbox-results
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-windows-sandbox/export
+        target: /windows-sandbox-results
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-ghosts-sandbox/export
+        target: /ghosts-sandbox-results
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-github/results
+        target: /github-analysis-results
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-revdeck/results
+        target: /revdeck-results
+        read_only: true
+      - type: bind
+        source: /var/lib/honeypot-cape/results
+        target: /cape-results
+        read_only: true
+      - type: volume
+        source: es-importer-state
+        target: /state-importer
+      - type: bind
+        source: /opt/stacks/apiary/logs/cowrie/tty
+        target: /cowrie-tty
+        read_only: true
+      - type: bind
+        source: /opt/stacks/apiary/logs/mailoney/mail
+        target: /mailoney-mail
+        read_only: true
+      - type: volume
+        source: reporter-data
+        target: /reporter-data
+        read_only: true
+      - type: volume
+        source: yara-results
+        target: /yara-results
+        read_only: true
+    networks:
+      es: {}
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    healthcheck: *livez
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "imports analysis results into ES (scripts/honeypot-pause.sh NEVER, honeypot-backend-workers)"
+
+  # hp-apiary-worker-enrichment: sensor logs in, enriched copies out; no
+  # network at all.
+  enrichment:
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:9efe49a34961142ee9a37ddd3b00b72f8359c9774a3d9fc21b88e7d2defe5063
+    environment:
+      # Loopback only, as under network_mode: none (the image default is
+      # 0.0.0.0:8081).
+      LISTEN_ADDR: 127.0.0.1:8081
+      BACKEND_ROLE: worker
+      WORKER_LOOPS: ip-enrichment
+      LOGS_DIR: /logs
+      OUT_DIR: /logs/enriched
+      STATE_DIR: /state/ip-enrichment-worker
+      REFRESH_INTERVAL: 2s
+      PENDING_TIMEOUT: 5s
+      OUTPUT_MAX_BYTES: "67108864"
+      TZ: Europe/Berlin
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs
+        target: /logs
+        read_only: true
+      - type: bind
+        source: /opt/stacks/apiary/logs/enriched
+        target: /logs/enriched
+      - type: bind
+        source: /opt/stacks/apiary/state/ip-enrichment-worker
+        target: /state/ip-enrichment-worker
+    networks:
+      isolated: {}
+    # nobody, primary group deploy-runner (977 on the homeserver), which owns
+    # the 2775 output and state dirs (Compose: group_add).
+    user: "65534:977"
+    cap_drop: [ALL]
+    healthcheck: *livez
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "writes the enriched logs Filebeat ships (scripts/honeypot-pause.sh NEVER, honeypot-backend-workers)"
+
+  # hp-apiary-worker-payload-inventory: the payload stores into ES.
+  payload-inventory:
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:9efe49a34961142ee9a37ddd3b00b72f8359c9774a3d9fc21b88e7d2defe5063
+    environment:
+      LISTEN_ADDR: 127.0.0.1:8097
+      ELASTICSEARCH_URL: https://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: apiary-payload-inventory
+      ELASTICSEARCH_PASSWORD_FILE: /run/secrets/es_password
+      ELASTICSEARCH_CA_CERT: /etc/apiary/es-ca/ca.crt
+      HONEYPOT_TUNNEL_PEER_IP: 10.8.0.1
+      HONEYPOT_TUNNEL_SENSOR_IP: 10.8.0.2
+      HONEYPOT_SELF_IPS_FILE: /run/secrets/self_ips
+      HONEYPOT_FLEET_SERVICE_PORTS: ""
+      BACKEND_ROLE: worker
+      WORKER_LOOPS: payload-inventory
+      PAYLOAD_DIRS: /dionaea-lib/binaries,/cowrie-downloads,/zeek-proxy-extract
+      SCAN_INTERVAL: 5m
+      TZ: Europe/Berlin
+    secrets:
+      # The image runs as nobody.
+      - source: payload_inventory_es_password
+        target: es_password
+        mode: 0400
+        uid: "65534"
+      - source: self_ips
+        target: self_ips
+        mode: 0400
+        uid: "65534"
+    volumes:
+      - *es-ca
+      - type: volume
+        source: dionaea-lib
+        target: /dionaea-lib
+        read_only: true
+      - type: bind
+        source: /opt/stacks/apiary/logs/cowrie/downloads
+        target: /cowrie-downloads
+        read_only: true
+      - type: bind
+        source: /opt/stacks/apiary/logs/zeek-proxy-extract
+        target: /zeek-proxy-extract
+        read_only: true
+      - type: bind
+        source: /var/lib/apiary-uploads/samples
+        target: /uploads/samples
+        read_only: true
+      - type: bind
+        source: /var/lib/apiary-uploads/run-downloads
+        target: /uploads/run-downloads
+        read_only: true
+    networks:
+      es: {}
+    cap_drop: [ALL]
+    healthcheck: *livez
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "the payload inventory in ES (scripts/honeypot-pause.sh NEVER, honeypot-backend-workers)"
+
+  # hp-apiary-cowrie-download-readable: makes Cowrie's tmp* downloads
+  # world-readable for the readers above.
+  cowrie-download-readable:
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:9efe49a34961142ee9a37ddd3b00b72f8359c9774a3d9fc21b88e7d2defe5063
+    user: "2000:2000"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "while true; do find /cowrie-downloads -maxdepth 1 -type f -name 'tmp*' ! -perm -004 -exec chmod 0644 {} +; sleep 30; done"
+    # No healthcheck in Compose. The loop is PID 1; the check is that it
+    # still runs, and the restart policy replaces a task whose loop exited.
+    healthcheck:
+      test: ["CMD", "sh", "-c", "kill -0 1"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/cowrie/downloads
+        target: /cowrie-downloads
+    networks:
+      isolated: {}
+    cap_drop: [ALL]
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: 32M
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "a chmod loop; while paused new Cowrie downloads stay owner-only until it resumes"
+
+  # hp-services-adapter: the services page's only path to this host's Docker
+  # daemon, through a unix socket in the shared volume the backend mounts.
+  services-adapter:
+    image: ghcr.io/xore-inc/honeypot-services-adapter@sha256:97229088456ba553458093ea4b410719d059963d08766fb1c069d0f9872601ea
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+      - type: volume
+        source: services-adapter-socket
+        target: /run/services-adapter
+    read_only: true
+    # The image's own check: the control socket answers a services list.
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import socket,sys; s=socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(5); s.connect('/run/services-adapter/control.sock'); s.sendall(b'GET /v1/services HTTP/1.0\\r\\nHost: services-adapter\\r\\n\\r\\n'); sys.exit(0 if s.recv(12).startswith(b'HTTP/1.0 200') else 1)"
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 10s
+    networks:
+      adapter: {}
+    cap_drop: [ALL]
+    deploy:
+      <<: *deploy
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "a paused adapter makes every service action on the services page hang (scripts/honeypot-pause.sh NEVER)"
+
+secrets:
+  # Created from stdin (README.md).
+  worker_es_password:
+    external: true
+    name: backend-workers_worker_es_password_v1
+  importer_es_password:
+    external: true
+    name: backend-workers_importer_es_password_v1
+  payload_inventory_es_password:
+    external: true
+    name: backend-workers_payload_inventory_es_password_v1
+  self_ips:
+    external: true
+    name: backend-workers_self_ips_v1
+
+volumes:
+  # The Compose volumes, reused in place (never copied).
+  es-importer-state:
+    external: true
+    name: honeypot-dashboard_es-importer-state
+  dionaea-lib:
+    external: true
+    name: dionaea-lib
+  reporter-data:
+    external: true
+    name: reporter-data
+  yara-results:
+    external: true
+    name: yara-results
+  services-adapter-socket:
+    external: true
+    name: services-adapter-socket
+
+networks:
+  es:
+    # The D2 overlay (#3582), created by hand once, not by any stack.
+    external: true
+    name: apiary-es
+  metrics:
+    # The elk stack's overlay where filebeat answers as `filebeat` on :5066.
+    external: true
+    name: elk_metrics
+  isolated:
+    # Internal and joined by nothing else: no gateway, no peer
+    # (network_mode: none in Compose).
+    driver: overlay
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.200.68.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  adapter:
+    driver: overlay
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.200.69.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"

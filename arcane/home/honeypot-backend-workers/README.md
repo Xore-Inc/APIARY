@@ -1,5 +1,10 @@
 # honeypot-backend-workers (#3575)
 
+> **#3592 (2026-12-21): this project is the rollback copy.** Every service runs
+> as the swarm stack `backend-workers` (`swarm/stacks/backend-workers`). The
+> services here sit behind the `legacy` profile, stopped with `restart=no`, and
+> are removed under #3956. The rest of this file describes the Compose era.
+
 The four sensor-bound Rust workers (`backend-worker`, `-importer`,
 `-enrichment`, `-payload-inventory`) and `services-adapter`, as one
 homeserver project. It does not depend on the old `honeypot-dashboard`
