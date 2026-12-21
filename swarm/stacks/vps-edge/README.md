@@ -10,6 +10,13 @@ gateway, as a stack pinned to the edge node (`node.labels.edge == true`):
 | `canarytokens-dns` | `socat-hp-canarytokens-dns` | host network, UDP6 `:53` | `10.8.0.2:19354` |
 | `oidc-traefik` | `oidc-traefik` | `vps-edge_traefik-gw`, `oidc-traefik` | `traefik:8081` |
 
+`dashboard-next` runs with `endpoint_mode: dnsrr` (#4984), so its alias
+resolves to the task IP and there is no service VIP. On 2026-12-21 the VIP
+10.200.61.2 stopped answering Traefik ("no route to host"), and the public
+dashboard answered 503 while the task itself was healthy. Force-updating
+either service did not bring the VIP back. With one replica and no published
+port, DNS round-robin routes the same way.
+
 The gateways for Kibana, EveBox, Arkime and TANNER moved into their own
 `edge-*` stacks, next to their socats, as the service `oidc` on that stack's
 `front` overlay. They keep the alias `oidc-<app>`.
