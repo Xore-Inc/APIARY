@@ -612,12 +612,17 @@ services:
     environment:
       - BLACKHOLE_LIST=/blackhole/mass_scanner.txt
       - REFRESH_INTERVAL_SECONDS=86400
+      - RETRY_INTERVAL_SECONDS=3600
+      # #4929: the VPS endpoint proxy re-signs GitHub's TLS with a CA only the
+      # host trusts, so curl verifies against the host's bundle.
+      - CURL_CA_BUNDLE=/etc/ssl/host-ca-bundle.pem
     volumes:
       - ./portbridge-blackhole-refresh.sh:/usr/local/bin/portbridge-blackhole-refresh.sh:ro
       - portbridge-blackhole:/blackhole
+      - /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:/etc/ssl/host-ca-bundle.pem:ro
     # #3595 (#3587 phase H step 3): the vps-portbridge stack carries this as
-    # blackhole-refresh (0 replicas; scale to 1 to opt in). This profile stays
-    # the opt-in for the Compose rollback only.
+    # blackhole-refresh (0 replicas; opt in with replicas: 1 in its stack.yml,
+    # #4929). This profile stays the opt-in for the Compose rollback only.
     profiles: ["blackhole"]
     deploy:
       resources: { limits: { cpus: "0.25", memory: 128M } }

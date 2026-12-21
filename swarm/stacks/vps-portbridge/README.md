@@ -10,8 +10,18 @@ The VPS's public port forwarding as a stack pinned to the edge node
   connection line.
 - `log-maintenance` prunes the rotated connection logs.
 - `blackhole-refresh` is the opt-in maltrail mass-scanner list. It has 0
-  replicas; `docker service scale vps-portbridge_blackhole-refresh=1` turns
-  it on.
+  replicas. To turn it on, set `replicas: 1` in `stack.yml` and run
+  `ops/swarm/stackctl.py ensure vps-portbridge`. A `docker service scale`
+  only lasts until the next ensure resets it. Turning it on is a capture
+  decision: portbridge then drops connections from about 19k mass-scanner
+  addresses before they reach a honeypot, and only Suricata still sees them.
+  - The task trusts the host's CA bundle (`CURL_CA_BUNDLE`, mounted
+    read-only), because the VPS endpoint proxy re-signs GitHub's TLS (#4929).
+  - Its healthcheck fails once `mass_scanner.txt` is older than 49 hours,
+    so a refresh that never succeeds shows as unhealthy.
+  - The manual (operator) list, `manual.txt`, is separate. The host timer
+    `apiary-manual-blackhole-pull` writes it into the same volume
+    (`vps/install-manual-blackhole-pull.sh`).
 
 The Compose services in `vps/docker-compose.yml` stay defined behind
 `profiles: [legacy]` as the rollback; the blackhole refresh keeps its

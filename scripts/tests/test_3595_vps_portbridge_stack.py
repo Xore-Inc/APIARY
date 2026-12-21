@@ -97,6 +97,32 @@ class VpsPortbridgeStackTest(unittest.TestCase):
         for name in ("portbridge", "p0f", "blackhole-refresh"):
             self.assertEqual(SS[name]["networks"], ["hostnet"], name)
 
+    def test_blackhole_refresh_can_fetch_on_the_vps(self) -> None:
+        """#4929: maltrail serves the list from data/ (trails/static/ is 404),
+        and the VPS endpoint proxy re-signs GitHub's TLS, so both the stack
+        and the Compose rollback verify against the host's CA bundle."""
+        script = (ROOT / "vps/portbridge-blackhole-refresh.sh").read_text()
+        self.assertIn("stamparm/maltrail/master/data/mass_scanner.txt", script)
+        self.assertNotIn("trails/static/mass_scanner.txt", script)
+        bundle = "/etc/ssl/host-ca-bundle.pem"
+        host = "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
+        stack = SS["blackhole-refresh"]
+        self.assertEqual(env(stack)["CURL_CA_BUNDLE"], bundle)
+        mounts = {v["target"]: v for v in stack["volumes"]}
+        self.assertEqual(mounts[bundle]["source"], host)
+        self.assertTrue(mounts[bundle]["read_only"])
+        compose = COMPOSE["portbridge-blackhole-refresh"]
+        self.assertEqual(env(compose)["CURL_CA_BUNDLE"], bundle)
+        self.assertIn(f"{host}:{bundle}:ro", compose["volumes"])
+        # Unhealthy once the list is older than two refreshes plus an hour.
+        self.assertIn("-mmin -2940", " ".join(stack["healthcheck"]["test"]))
+
+    def test_no_workflow_starts_the_compose_blackhole(self) -> None:
+        """#4929: the opt-in is the stack's replicas; a workflow that starts
+        the Compose profile would run a second, legacy copy."""
+        for wf in (ROOT / ".github/workflows").glob("*.yml"):
+            self.assertNotIn("--profile blackhole", wf.read_text(), wf.name)
+
 
 if __name__ == "__main__":
     unittest.main()
