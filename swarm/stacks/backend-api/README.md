@@ -36,8 +36,10 @@ overlay-attach.
 and answer on `bff`. Compose also published them on the fibre link only
 (`10.254.250.1:18481/18482`). A swarm host-mode port binds every address of
 the node, so they are not published; nothing connected to them at the
-cutover. A host-level client on precision needs either a task on `bff` or a
-fibre-only allow rule in the host guard first.
+cutover. Decision (Xore, 2026-12-21): they stay unpublished. A dashboard on
+precision reaches them as a task on the encrypted `bff` overlay
+([`docs/BACKEND-TLS.md`](../../../docs/BACKEND-TLS.md), "A dashboard on
+precision"); never a host publish.
 
 ## Secrets (once, from stdin, never on a command line)
 

@@ -35,6 +35,15 @@ Code: `backend-service/src/backend_tls.rs`. Scripts:
   - That applies to every route on it, `/healthz`, `/readyz` and `/metrics`
     included. The unauthenticated health routes exist only on the
     unpublished plain listener.
+- **Since #3592 (2026-12-21) the TLS listeners are not published.** The
+  backend runs as the swarm stack `backend-api`, and a swarm host-mode port
+  binds every address of the node, where Compose bound only the link address.
+  Decision (Xore, 2026-12-21): 18481/18482 stay unpublished. The listeners
+  still run inside the tasks (8443/8444) and answer on the encrypted overlay
+  `backend-api_bff`. A dashboard on another host reaches them over that
+  overlay, see [A dashboard on precision](#a-dashboard-on-precision). The
+  publishing and guard text below describes the Compose deploy before that
+  date, which is also the rollback.
 - **Publishing.** Only the TLS port is published, on one host address
   (`BACKEND_TLS_BIND`): the homeserver's end of the link the dashboard host
   uses, never `0.0.0.0`. Unset binds to loopback, which no other host can
@@ -153,6 +162,36 @@ pinned to `ca.crt`, not the system store.
 3. **Deploy** through the normal Arcane chain: sync `honeypot-dashboard`,
    build and redeploy `-backend`, then redeploy `honeypot-dashboard`.
 4. **Check** both boot lines, then the [synthetic checks](#verify) below.
+
+## A dashboard on precision
+
+Since #3592 the listeners are unpublished (Xore, 2026-12-21), so a dashboard
+that moves to precision does not dial the link address. It runs as a swarm
+task on precision and joins `backend-api_bff`. That overlay is encrypted, so
+traffic between the nodes is IPsec-protected, and the dashboard keeps mTLS
+on top.
+
+1. **Placement.** In `swarm/stacks/dashboard/stack.yml`, pin the service to
+   precision instead of the homeserver. It already joins `backend-api_bff` and
+   `dashboard-sessions_store`; move the session store with it or accept the
+   cross-node hop. The live-view socket, the secrets directory and the BFF log
+   are homeserver binds, so each needs a precision equivalent first (#3582).
+2. **Names the certificates carry.** The server certificates name
+   `backend-api.apiary.internal` and `backend-mounted.apiary.internal` (and the
+   link address). Add those two names as aliases of `api` and `mounted` on
+   `bff` in `swarm/stacks/backend-api/stack.yml`, or reissue the server
+   certificates with the overlay names. Verification stays on: never dial a
+   name the certificate does not carry.
+3. **Dashboard settings.** `BACKEND_URL=https://backend-api.apiary.internal:8443`,
+   `BACKEND_MOUNTED_URL=https://backend-mounted.apiary.internal:8444`, plus
+   `BACKEND_CA_FILE`, `BACKEND_CLIENT_CERT_FILE` and `BACKEND_CLIENT_KEY_FILE`
+   for a client certificate issued for that deploy ([Issue](#issue)).
+4. **No host publish and no peer list.** The overlay is the only path, so
+   `home-backend-tls-guard` and `backend-tls-peers.txt` are not involved.
+   Never add 18481/18482 to a stack's `ports:`.
+5. **Verify** as in [Verify](#verify), from inside the dashboard task (for
+   example, `docker exec` into it on precision): `/readyz` 200 with both
+   listeners `ok`, and a request without a client certificate refused.
 
 ## Renew
 
