@@ -1058,6 +1058,33 @@ def test_helpers():
     )
 
 
+def test_default_url_is_the_stack_relay():
+    """#3587: the benchmark Ollama is the llm-bench stack; the host reaches it
+    through the relay on 127.0.0.1:11436, not a container address."""
+    import os
+
+    from llmbench import __main__ as cli
+
+    saved = os.environ.pop("LLMBENCH_OLLAMA", None)
+    try:
+        check(cli.default_url() == "http://127.0.0.1:11436", "default URL is the stack relay")
+        os.environ["LLMBENCH_OLLAMA"] = "http://127.0.0.1:9"
+        check(cli.default_url() == "http://127.0.0.1:9", "LLMBENCH_OLLAMA overrides it")
+    finally:
+        os.environ.pop("LLMBENCH_OLLAMA", None)
+        if saved is not None:
+            os.environ["LLMBENCH_OLLAMA"] = saved
+    stack = (HERE.parents[2] / "swarm/stacks/llm-bench/stack.yml").read_text()
+    check(
+        "TCP4-LISTEN:11436" in stack and "published: 11436" in stack,
+        "the stack relay listens on 11436",
+    )
+    loopback = (
+        HERE.parents[2] / "ops/firewall/hosts/homeserver-swarm-loopback-ports.txt"
+    ).read_text()
+    check("tcp 11436" in loopback.splitlines(), "11436 is on the guard's loopback-only list")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
