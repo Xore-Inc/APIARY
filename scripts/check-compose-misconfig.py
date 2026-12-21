@@ -109,6 +109,15 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("swarm/stacks/vps-suricata/stack.yml", "rules-refresh", "C002"): (
         "fetches rule sources over the VPS's own network path, as the Compose service did (#3595)"
     ),
+    ("swarm/stacks/vps-portbridge/stack.yml", "portbridge", "C002"): (
+        "binds the public honeypot ports and dials the homeserver over wg0 (#3595)"
+    ),
+    ("swarm/stacks/vps-portbridge/stack.yml", "p0f", "C002"): (
+        "passive OS fingerprints of the public interface (#3595)"
+    ),
+    ("swarm/stacks/vps-portbridge/stack.yml", "blackhole-refresh", "C002"): (
+        "fetches the mass-scanner list over the VPS's own network path, as the Compose service did (#3595)"
+    ),
     (
         "vps/docker-compose.yml",
         "suricata-update",
