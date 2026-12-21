@@ -116,6 +116,9 @@ class KeycloakStackTest(unittest.TestCase):
         mounts = {m["target"]: m for m in self.kc["volumes"]}
         self.assertEqual(mounts["/tmp"]["type"], "tmpfs")
         self.assertEqual(mounts["/opt/keycloak/data/import"]["type"], "tmpfs")
+        # #4876: explicit mode 1777 on both (YAML 01777 = 1023).
+        for target in ("/tmp", "/opt/keycloak/data/import"):
+            self.assertEqual(mounts[target]["tmpfs"].get("mode"), 0o1777, target)
         for target in (
             "/run/secrets/keycloak",
             "/opt/keycloak/themes/apiary",
@@ -187,6 +190,32 @@ class KeycloakEntrypointTest(unittest.TestCase):
         self.assertIn("ARGS=start --import-realm", r.stdout)
         self.assertIn("https://dash.corp.test/cb", r.imported)
         self.assertFalse(re.search(r"example\.invalid", r.imported))
+
+    def test_unwritable_import_dir_retries_then_fails_with_the_dir_state(self) -> None:
+        """#4876: a failed realm write is retried and then reported with the
+        directory's owner and mode instead of a bare redirect error."""
+        stack = load("swarm/stacks/keycloak/stack.yml")
+        script = stack["services"]["keycloak"]["command"][0].replace("$$", "$")
+        self.assertIn("for attempt in 1 2 3 4 5", script)
+        tmp = Path(tempfile.mkdtemp())
+        secrets = tmp / "secrets"
+        secrets.mkdir()
+        (secrets / "postgres-password").write_text("pw\n")
+        (secrets / "public-domain").write_text("corp.test\n")
+        tpl = tmp / "tpl"
+        tpl.mkdir()
+        (tpl / "apiary-realm.json").write_text("{}\n")
+        script = (
+            script.replace("/run/secrets/keycloak", str(secrets))
+            .replace("/opt/keycloak/realm-template", str(tpl))
+            .replace("/opt/keycloak/data/import", str(tmp / "missing" / "import"))
+            .replace("/opt/keycloak/bin/kc.sh", "/bin/false")
+            .replace("sleep 2", "sleep 0")
+        )
+        r = subprocess.run(["bash", "-ec", script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr.count("cannot write"), 5)
+        self.assertIn("(attempt 5)", r.stderr)
 
 
 if __name__ == "__main__":

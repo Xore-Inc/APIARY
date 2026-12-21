@@ -94,7 +94,12 @@ services:
         apiary.pause.reason: "identity tier (scripts/honeypot-pause.sh NEVER): the dashboard, Arcane and every oidc-* gateway authenticate through it"
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
+    # 26.8.4 (2026-12-21, #4840): security release (CVE-2026-118425 redirect-URI
+    # allowlist bypass, CVE-2026-125652 PKCE via login-actions, undertow
+    # CVE-2026-28367/8/9 and more). Its breaking changes concern the
+    # secure-redirect-uris-enforcer and auth-flow-enforcer client policies; the
+    # apiary realm has no client policies (checked live before the update).
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:787cf57bff6f1b363a17e15bb87e08b9807159c67c22dc643cf794b740157504
     labels:
       apiary.swarm.migration: keycloak
     entrypoint: ["/bin/bash", "-ec"]
@@ -123,9 +128,20 @@ services:
           export KC_BOOTSTRAP_ADMIN_CLIENT_ID="$${KEYCLOAK_BOOTSTRAP_ADMIN_CLIENT_ID:-bootstrap-admin-client}"
           export KC_BOOTSTRAP_ADMIN_CLIENT_SECRET="$$(< /run/secrets/keycloak/bootstrap-admin-client-secret)"
         fi
-        sed "s/example\.invalid/$${KEYCLOAK_PUBLIC_DOMAIN}/g" \
-          /opt/keycloak/realm-template/apiary-realm.json \
-          > /opt/keycloak/data/import/apiary-realm.json
+        # #4876: the first task of an update once exited 1 on this write
+        # (Permission denied on the import tmpfs). The tmpfs now has an
+        # explicit mode; the write is also retried briefly, and the directory
+        # is logged if it still fails, so a recurrence shows its cause.
+        realm_out=/opt/keycloak/data/import/apiary-realm.json
+        for attempt in 1 2 3 4 5; do
+          if sed "s/example\.invalid/$${KEYCLOAK_PUBLIC_DOMAIN}/g" \
+            /opt/keycloak/realm-template/apiary-realm.json > "$$realm_out" 2>/dev/null; then
+            break
+          fi
+          echo "keycloak: cannot write $$realm_out (attempt $$attempt): $$(ls -ldn "$${realm_out%/*}" 2>&1) uid=$$(id -u)" >&2
+          if [[ $$attempt -eq 5 ]]; then exit 1; fi
+          sleep 2
+        done
         exec /opt/keycloak/bin/kc.sh start --import-realm
     environment:
       KC_DB: postgres
@@ -156,16 +172,21 @@ services:
         target: /opt/keycloak/realm-template
         read_only: true
       # Long syntax only: Arcane drops short-syntax tmpfs (#3888). uid= cannot
-      # be expressed, so both use the tmpfs default mode 1777 (the import dir
-      # is world-writable, but container-private).
+      # be expressed, so both are mode 1777 (world-writable, but
+      # container-private). The mode is explicit (#4876): with no mode in the
+      # spec, the first task of the 26.8.3 update could not write the import
+      # dir; Arcane passes `mode` through (TmpfsOptions.Mode 1023, as for
+      # llm-worker).
       - type: tmpfs
         target: /tmp
         tmpfs:
           size: 67108864
+          mode: 01777
       - type: tmpfs
         target: /opt/keycloak/data/import
         tmpfs:
           size: 4194304
+          mode: 01777
     networks:
       - data
       # Not internal: outbound SMTP/recovery, and a task whose networks are
