@@ -17,7 +17,24 @@
 # purpose, so the grant cannot aim the identity at another host or route.
 set -euo pipefail
 
-container=hp-apiary-backend
+# The backend runs as the backend-api stack (#3592 group 5): its container is
+# the task backend-api_api.<slot>.<id>, and hp-apiary-backend is kept stopped
+# as the Compose rollback. Ask for the running task first and the Compose name
+# second, so a rollback keeps working with no change here (the lookup
+# scripts/lib/task-container.sh does; inlined because this helper is installed
+# on its own under /opt/github-ci-runner-helpers).
+container=$(
+  {
+    docker ps --filter label=com.docker.swarm.service.name=backend-api_api \
+      --filter status=running --format '{{.Names}}'
+    docker ps --filter 'name=^hp-apiary-backend$' --filter status=running \
+      --format '{{.Names}}'
+  } 2>/dev/null | grep . || true
+)
+if [ "$(printf '%s\n' "$container" | grep -c .)" -ne 1 ]; then
+  echo "expected exactly one running backend (backend-api_api task or hp-apiary-backend), found: ${container:-none}" >&2
+  exit 2
+fi
 minter=/opt/github-ci-runner-helpers/mint-service-assertion.sh
 # #4424: addressed to this instance's own audience, so the assertion is no
 # good at the other backend instance. Unset there: the generic audience.
