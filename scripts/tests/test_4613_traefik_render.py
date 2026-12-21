@@ -9,6 +9,7 @@ real token host for weeks. These tests render the committed file."""
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,23 @@ class RenderTest(unittest.TestCase):
 
     def test_the_canarytokens_regex_names_the_real_domain(self):
         rule = self.rendered()["http"]["routers"]["honeypot-canarytokens"]["rule"]
-        self.assertEqual(rule, "HostRegexp(`^[a-z0-9]+\\.example\\.org$`)")
+        self.assertEqual(rule, "HostRegexp(`^[a-z0-9]{25}\\.example\\.org$`)")
+
+    def test_the_canarytokens_regex_takes_token_labels_only(self):
+        # #4968: a guessed single-label subdomain is decoy traffic; only a
+        # 25-character token label (the http-router's canarytokenRE) is a hit.
+        rule = self.rendered()["http"]["routers"]["honeypot-canarytokens"]["rule"]
+        pattern = re.compile(rule.split("`")[1])
+        self.assertTrue(pattern.fullmatch("abcdefghijklmnopqrstuvw12.example.org"))
+        for host in (
+            "pangolin.example.org",
+            "cnt1.example.org",
+            "a" * 24 + ".example.org",
+            "a" * 26 + ".example.org",
+            "x.abcdefghijklmnopqrstuvw12.example.org",
+        ):
+            with self.subTest(host=host):
+                self.assertIsNone(pattern.fullmatch(host))
 
     def test_no_placeholder_survives_outside_comments(self):
         out = render.render("example.org", TEMPLATE.read_text())

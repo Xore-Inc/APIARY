@@ -316,6 +316,15 @@ http:
     # other single-label subdomain here already uses is what keeps this on
     # the free tier.
     #
+    # #4968: the label is exactly a token value (25 of [a-z0-9], the
+    # http-router's canarytokenRE and the apex router's PathRegexp), not
+    # any single label. The `+` form went live with #4614 on 2026-12-13
+    # and from then on took every scanner hit on a guessed single-label
+    # subdomain (pangolin., pfsense., cnt1., ...) away from the
+    # honeypot-web decoy: switchboard answered them and http-honeypot,
+    # which had seen thousands of those a day, went quiet. Those hosts
+    # belong to the decoy; only a real token label belongs here.
+    #
     # priority sits deliberately between honeypot-web's catch-all (1) and
     # every named router above (Traefik auto-prioritizes those by rule
     # length, comfortably higher): a real token's random label must beat
@@ -336,7 +345,7 @@ http:
     # convenience match, not a security boundary, and no real trigger
     # hostname will ever collide with it by accident.
     honeypot-canarytokens:
-      rule: "HostRegexp(`^[a-z0-9]+\\.honeypot\\.example$`)"
+      rule: "HostRegexp(`^[a-z0-9]{25}\\.honeypot\\.example$`)"
       priority: 5
       entryPoints: [websecure]
       service: honeypot-canarytokens
