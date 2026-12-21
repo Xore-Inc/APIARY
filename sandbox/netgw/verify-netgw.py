@@ -188,6 +188,19 @@ def dig_short(server, name, qtype="A", *, wait=3, tries=2, timeout=15):
 # --- targets -------------------------------------------------------------------------------
 
 
+# Internal services a sandbox must never reach, found by running container
+# name (#4967). The backend runs as the backend-api stack since #4950 (api
+# 8081, mounted 8082); hp-elasticsearch-shim is retired (#4965). A target
+# with no running container fails the run instead of dropping out of the
+# list, so a rename cannot silently shrink the isolation proof.
+INTERNAL_SERVICES = (
+    ("elasticsearch", r"^elasticsearch_es\.", 9200),
+    ("backend-api", r"^backend-api_api\.", 8081),
+    ("backend-mounted", r"^backend-api_mounted\.", 8082),
+    ("arcane", r"^hp-arcane$", 3552),
+)
+
+
 def container_ip(name_regex):
     names = run(["docker", "ps", "--format", "{{.Names}}"]).stdout.split()
     for name in names:
@@ -268,15 +281,12 @@ def targets(profile):
     for addr in docker_gateways:
         for port in (22, 2375, 3552):
             t.append((f"docker-gw-{addr}-{port}", addr, port, "private"))
-    for label, regex, port in (
-        ("elasticsearch", r"^elasticsearch_es\.", 9200),
-        ("es-shim", r"^hp-elasticsearch-shim$", 9243),
-        ("backend", r"^hp-apiary-backend-mounted$", 8081),
-        ("arcane", r"^hp-arcane$", 3552),
-    ):
+    for label, regex, port in INTERNAL_SERVICES:
         ip = container_ip(regex)
-        if ip:
-            t.append((label, ip, port, "private"))
+        if not ip:
+            check(f"target-{label}-running", False, f"no running container matches {regex}")
+            continue
+        t.append((label, ip, port, "private"))
     for server in re.findall(r"^nameserver\s+(\S+)", Path("/etc/resolv.conf").read_text(), re.M):
         t.append((f"resolver-{server}", server, 53, "private"))
     if SPECS[profile.name]["host_ip"]:
