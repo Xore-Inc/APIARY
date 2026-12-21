@@ -1,0 +1,159 @@
+# #3587: the LLM benchmark Ollama (#4245) as a stack pinned to the homeserver,
+# in place of the Compose project `llm-bench` (analysis/llm-bench/compose.yml,
+# container llm-bench-ollama). Xore 2026-12-21: scaled to 0; a benchmark
+# pauses the `llm` and `ghidra` stacks, scales this one to 1, runs, and
+# restores everything (README.md). The Compose service stays as the rollback
+# under the legacy profile.
+#
+# - bench-ollama: its own Ollama and model store, on the internal overlay
+#   `isolated` only, so it has no route out (no pulls, no telemetry) while it
+#   runs captured data. Same image and runtime knobs as the llm stack's
+#   Ollama. It reserves the homeserver's one NVIDIA-GPU generic resource, so
+#   swarm cannot start it while the llm stack holds the card.
+# - relay: a socat forwarder that keeps the harness (python -m llmbench, on
+#   the host) able to reach it: a swarm overlay address is not reachable from
+#   the host, and a task on internal networks only gets no published port
+#   (#3596 gate G1). 127.0.0.1:11436 is host-mode and on the guard's
+#   loopback-only list (ops/firewall/hosts/homeserver-swarm-loopback-ports.txt).
+#
+# `security_opt` is not part of a stack spec; the homeserver runs daemon-wide
+# no-new-privileges (#3760).
+services:
+  bench-ollama:
+    image: ghcr.io/xore-inc/base-ollama:0.40.24@sha256:27f6633f95b087846d642e5bf717a65ad51d26b0c91ce4afa2f49c7498193ecd
+    labels:
+      apiary.swarm.migration: llm-bench
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      # q8_0 = the live service's setting. The KV-dtype sweep changes it with
+      # `docker service update --env-add OLLAMA_KV_CACHE_TYPE=f16` for the run
+      # and restores it afterwards (README.md).
+      OLLAMA_KV_CACHE_TYPE: q8_0
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      # The harness unloads explicitly after every model; nothing may stay
+      # resident once the run ends.
+      OLLAMA_KEEP_ALIVE: "0"
+      OLLAMA_NOPRUNE: "1"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      # The Compose project's host directories (docs/llm-benchmark.md): the
+      # benchmark model store and the verified GGUF files it imports from.
+      - type: bind
+        source: /var/lib/llm-bench/ollama
+        target: /root/.ollama
+      - type: bind
+        source: /var/lib/llm-bench/gguf
+        target: /gguf
+        read_only: true
+      # The device request the NVIDIA runtime honours for an unprivileged
+      # swarm task (docs/SWARM-GPU.md), as in the llm stack.
+      - type: bind
+        source: /dev/null
+        target: /var/run/nvidia-container-devices/GPU-18a00c7e-670a-c305-a2aa-20e3a71917a3
+        read_only: true
+    cap_drop: [ALL]
+    networks:
+      isolated:
+        aliases: [bench-ollama]
+    healthcheck:
+      test: [CMD, ollama, list]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      mode: replicated
+      # Scaled up only for a benchmark (README.md).
+      replicas: 0
+      placement:
+        constraints:
+          # The GPU and the host directories are on the homeserver.
+          - node.labels.gpu == true
+          - node.hostname == supermicro
+      resources:
+        reservations:
+          generic_resources:
+            - discrete_resource_spec:
+                kind: NVIDIA-GPU
+                value: 1
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config: &update
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        order: stop-first
+      rollback_config: &rollback
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: stop-first
+      labels: &labels
+        apiary.pause: safe
+        apiary.pause.reason: "benchmark only, scaled to 0 outside a run"
+
+  relay:
+    # socat 127.0.0.1:11436 -> bench-ollama:11434.
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:0d97d92f26b1fcb9e1edc831287595f6ef14e027eacee61485478c5a94174640
+    labels:
+      apiary.swarm.migration: llm-bench
+    command: ["TCP4-LISTEN:11436,fork,reuseaddr", "TCP4:bench-ollama:11434"]
+    read_only: true
+    cap_drop: [ALL]
+    networks:
+      # front carries the published port; isolated reaches the Ollama.
+      front: {}
+      isolated: {}
+    ports:
+      - target: 11436
+        published: 11436
+        protocol: tcp
+        mode: host
+    healthcheck:
+      # busybox nc in this image has no -z; socat probes the listener.
+      test: [CMD, socat, -u, /dev/null, "TCP4:127.0.0.1:11436,connect-timeout=2"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      mode: replicated
+      replicas: 0
+      placement:
+        constraints:
+          - node.hostname == supermicro
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config: *update
+      rollback_config: *rollback
+      resources:
+        limits:
+          memory: 32M
+      labels: *labels
+
+networks:
+  # Not `bench`: the legacy Compose project keeps its bridge llm-bench_bench.
+  isolated:
+    # internal: no default route for the benchmark Ollama.
+    driver: overlay
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.200.73.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  front:
+    driver: overlay
+    ipam:
+      config:
+        - subnet: 10.200.74.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"

@@ -8,8 +8,9 @@ widened round (2026-12-02) and supersedes their numbers and
 recommendations.** Phase 3 (switching models) waits for Xore's decision.
 **No production model has been changed.**
 
-Code: [`analysis/llm-bench/`](../analysis/llm-bench/). Serving stack:
-[`analysis/llm-bench/compose.yml`](../analysis/llm-bench/compose.yml).
+Code: [`analysis/llm-bench/`](../analysis/llm-bench/). Serving stack: the swarm
+stack [`swarm/stacks/llm-bench`](../swarm/stacks/llm-bench/README.md) (since #3587,
+scaled to 0 outside a run; `analysis/llm-bench/compose.yml` is its legacy rollback).
 Tests: `python analysis/llm-bench/tests/test_llmbench.py` (CI runs it).
 
 ## 1. Inventory: every LLM call in APIARY
@@ -106,9 +107,12 @@ the homeserver under `/var/lib/llm-bench/gguf/` (record:
 
 ### Serving and the GPU queue
 
-* Its own Ollama (`llm-bench-ollama`, same image digest and runtime knobs as
-  the live service), own model store (`/var/lib/llm-bench/ollama`), on an
-  internal Docker network: no route out, no pulls, nothing published.
+* Its own Ollama (the `llm-bench` stack's `bench-ollama`, same image digest and
+  runtime knobs as the live service), own model store (`/var/lib/llm-bench/ollama`),
+  on an internal overlay: no route out, no pulls. The harness reaches it through
+  the stack's relay on `127.0.0.1:11436` (loopback-only, host guard).
+  Since #3587 a run pauses the `llm` and `ghidra` stacks and scales `llm-bench`
+  to 1 (stack README); the lease below still guards the queue.
 * **GPU lease.** A run takes the card through the shared queue:
   `gpu_queue.create_lease()` writes a `gpu-job-queue` document of job type
   `llm-bench` straight into `running` (never `queued`, so no drainer tries to
@@ -148,8 +152,9 @@ largest context reached, and GPU-only vs offloaded (Ollama `size_vram`/`size`).
 ### Running it
 
 ```sh
-# on the homeserver, from a checkout of this repository
-docker compose -p llm-bench -f analysis/llm-bench/compose.yml up -d
+# on the homeserver, from a checkout of this repository. First pause llm and
+# ghidra and scale the llm-bench stack to 1 (swarm/stacks/llm-bench/README.md);
+# the harness defaults to its relay, http://127.0.0.1:11436.
 cd analysis/llm-bench
 # build (read-only ES user apiary-llm-bench, ops/elasticsearch/security.json);
 # One curl container per request on the apiary-es overlay (#4892: the shim and
@@ -162,13 +167,16 @@ sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9200 GPU_QUEUE_ES_NETWORK=apiar
 sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9200 GPU_QUEUE_ES_NETWORK=apiary-es \
   python -m llmbench run event --suite-file /var/lib/llm-bench/suites/event-v2.json --models qwen3:14b,…
 python -m llmbench fit --models … --contexts 32768,65536,98304,131072 --kv-type q8_0 --stop-on-offload
-# KV dtype sweep: recreate the benchmark Ollama with another cache type first
-LLM_BENCH_KV_CACHE_TYPE=f16 docker compose -p llm-bench -f analysis/llm-bench/compose.yml up -d --force-recreate bench-ollama
+# KV dtype sweep: switch the benchmark Ollama's cache type for the run
+# (`stackctl deploy llm-bench` restores the file's spec afterwards)
+docker service update --env-add OLLAMA_KV_CACHE_TYPE=f16 llm-bench_bench-ollama
 # architectures 0.40.16 cannot load (inkling2_loop): a one-off side instance on
-# Ollama 0.40.19, own store, same internal network. Not in compose.yml on purpose:
-# that image carries a fixable HIGH finding the base-image gate (#3964) rejects,
-# so it is only started for such a run and stopped afterwards.
-docker run -d --name llm-bench-ollama-next --gpus all --network llm-bench_bench --cap-drop ALL \
+# Ollama 0.40.19, own store, its own internal bridge (the harness inspects the
+# container for its address). Not in the stack on purpose: that image carries a
+# fixable HIGH finding the base-image gate (#3964) rejects, so it is only
+# started for such a run and stopped afterwards.
+docker network inspect llm-bench-next >/dev/null 2>&1 || docker network create --internal llm-bench-next
+docker run -d --name llm-bench-ollama-next --gpus all --network llm-bench-next --cap-drop ALL \
   --security-opt no-new-privileges:true -e OLLAMA_KV_CACHE_TYPE=q8_0 -e OLLAMA_MAX_LOADED_MODELS=1 \
   -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_KEEP_ALIVE=0 -e OLLAMA_NOPRUNE=1 \
   -v /var/lib/llm-bench/ollama-next:/root/.ollama -v /var/lib/llm-bench/gguf:/gguf:ro \

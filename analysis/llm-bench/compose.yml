@@ -1,3 +1,9 @@
+# LEGACY since #3587: the benchmark Ollama is the swarm stack `llm-bench`
+# (swarm/stacks/llm-bench), deployed by Arcane, scaled to 0 outside a run.
+# The service here is behind the `legacy` profile and is the rollback: the
+# stopped container llm-bench-ollama (restart=no, #3956). A plain
+# `docker compose up -d` starts nothing.
+#
 # LLM benchmark serving stack (#4245). Its own Ollama, its own model store,
 # and no route out: the benchmark never shares the live llm_ollama's model
 # library or loaded slot, and never pulls anything at run time (models are
@@ -18,6 +24,8 @@ name: llm-bench
 services:
   bench-ollama:
     image: ghcr.io/xore-inc/base-ollama:0.40.24@sha256:27f6633f95b087846d642e5bf717a65ad51d26b0c91ce4afa2f49c7498193ecd
+    # #3587: legacy rollback for the llm-bench stack.
+    profiles: ['legacy']
     container_name: llm-bench-ollama
     restart: unless-stopped
     labels:

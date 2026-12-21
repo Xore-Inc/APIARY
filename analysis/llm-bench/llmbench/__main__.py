@@ -20,7 +20,19 @@ ROOT = Path(os.environ.get("LLM_BENCH_ROOT", "/var/lib/llm-bench"))
 SUITES = ("event", "ghidra", "revdeck", "rules")
 
 
-def bench_url(container: str = "llm-bench-ollama") -> str:
+# The llm-bench stack's relay (swarm/stacks/llm-bench, #3587): a swarm
+# overlay address is not reachable from the host, so the harness talks to the
+# benchmark Ollama through 127.0.0.1:11436.
+STACK_URL = "http://127.0.0.1:11436"
+
+
+def default_url() -> str:
+    return os.environ.get("LLMBENCH_OLLAMA") or STACK_URL
+
+
+def bench_url(container: str) -> str:
+    """URL of a benchmark Ollama container on a local bridge network (the
+    one-off side instance, docs/llm-benchmark.md)."""
     ip = subprocess.run(
         [
             "docker",
@@ -70,13 +82,13 @@ def make_lease(args, run_id: str):
 def common(p):
     p.add_argument(
         "--ollama",
-        default=os.environ.get("LLMBENCH_OLLAMA", ""),
-        help="benchmark Ollama URL (default: inspect the container)",
+        default="",
+        help=f"benchmark Ollama URL (default: $LLMBENCH_OLLAMA, else the llm-bench stack relay {STACK_URL})",
     )
     p.add_argument(
         "--container",
-        default="llm-bench-ollama",
-        help="benchmark Ollama container to inspect for its URL (llm-bench-ollama-next: the one-off 0.40.19 side instance, see docs/llm-benchmark.md)",
+        default="",
+        help="instead, inspect this container on a local bridge for its URL (llm-bench-ollama-next: the one-off side instance, see docs/llm-benchmark.md)",
     )
     p.add_argument(
         "--es-host", default=os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9200")
@@ -151,7 +163,7 @@ def main(argv=None) -> int:
 
     args = ap.parse_args(argv)
     if args.cmd == "url":
-        print(bench_url())
+        print(default_url())
         return 0
     if args.cmd == "report":
         print(reportmod.render(args.paths))
@@ -170,7 +182,7 @@ def main(argv=None) -> int:
         return 0
 
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    client = Client(args.ollama or bench_url(args.container))
+    client = Client(args.ollama or (bench_url(args.container) if args.container else default_url()))
     out = args.out or (ROOT / "runs" / run_id)
     out.mkdir(parents=True, exist_ok=True)
     models = [m.strip() for m in args.models.split(",") if m.strip()]

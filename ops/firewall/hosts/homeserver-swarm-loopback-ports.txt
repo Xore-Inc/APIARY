@@ -23,3 +23,7 @@ tcp 19500
 # The cape-mongo stack (swarm/stacks/cape-mongo): CAPE on the host
 # (cape-processor, cape-web) reads its reports on 127.0.0.1:27018.
 tcp 27018
+#
+# The llm-bench stack (swarm/stacks/llm-bench): the benchmark harness on the
+# host reaches the benchmark Ollama through the relay on 127.0.0.1:11436.
+tcp 11436
