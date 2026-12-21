@@ -1,0 +1,92 @@
+# #3587: CAPE's MongoDB as a stack pinned to the homeserver, in place of the
+# Compose project `cape` (sandbox/cape/compose.yml, container
+# cape-cape-mongo-1). Same image, same data volume, same host port; the
+# Compose service stays there as the rollback under the legacy profile
+# (README.md).
+#
+# CAPE itself (cape.service, cape-processor, cape-web) runs on the host and
+# reaches MongoDB on 127.0.0.1:27018 (capev2-overrides/conf/reporting.conf.d/
+# 50-apiary.conf; 27017 is a honeypot sensor's port on this host). A swarm
+# port cannot bind loopback only, so 27018 is host-mode and listed in
+# ops/firewall/hosts/homeserver-swarm-loopback-ports.txt: home-swarm-host-guard
+# drops every DNATed flow to it (LAN, tunnels, the VPS hub, local containers)
+# and every IPv6 flow not on lo (#4977); host processes reach it through
+# docker-proxy on 127.0.0.1.
+#
+# `security_opt` is not part of a stack spec; the homeserver runs daemon-wide
+# no-new-privileges (#3760).
+services:
+  mongo:
+    # #4840: base-mongo 9.0 (derived from mongo:9.0), the digest Compose ran.
+    image: ghcr.io/xore-inc/base-mongo:9.0@sha256:11bb312b06e77d501879b27a1304e19cd3c6a5563c0205cb446ce460c21b90cd
+    labels:
+      apiary.swarm.migration: cape-mongo
+    volumes:
+      - type: volume
+        source: data
+        target: /data/db
+    # The entrypoint chowns /data and drops from root to mongodb; nothing
+    # else is needed (checked on the homeserver with a scratch volume).
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE, FOWNER]
+    networks:
+      db: {}
+    ports:
+      - target: 27017
+        published: 27018
+        protocol: tcp
+        mode: host
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --eval, "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.hostname == supermicro
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # A host-mode port and a single data directory on one node: the old
+        # task must stop first.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: stop-first
+      resources:
+        limits:
+          memory: 4G
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "CAPE's report store: a run processed while it is paused loses its MongoDB report and the web views fail"
+
+volumes:
+  # The Compose project's volume, kept by name (not created by the stack).
+  data:
+    external: true
+    name: cape_cape-mongo-data
+
+networks:
+  # Carries the published port only (a task on internal networks only gets
+  # none, #3596 gate G1); nothing else joins it.
+  db:
+    driver: overlay
+    ipam:
+      config:
+        - subnet: 10.200.72.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"

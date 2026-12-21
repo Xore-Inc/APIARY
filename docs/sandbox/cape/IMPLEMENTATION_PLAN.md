@@ -180,8 +180,9 @@ differently-configured venv without saying so.
   (`conf/cuckoo.conf [database] connection=` unset) — a deliberate
   simplification, not an oversight; see Known Gaps.
 
-- **`cape-mongo`** (`sandbox/cape/compose.yml`, Docker, `10.91.0.0/24`,
-  loopback-published) — [#314] Live and verified (see below). No apt
+- **`cape-mongo`** (since #3587 the swarm stack `swarm/stacks/cape-mongo`,
+  127.0.0.1:27018 guarded by the host guard's loopback list; originally
+  `sandbox/cape/compose.yml`, Docker, `10.91.0.0/24`, loopback-published) — [#314] Live and verified (see below). No apt
   package for MongoDB exists for this host's OS release at all (its own
   apt repo publishes no packages for this codename), so this is Docker
   where the equivalent Ghosts/GHOSTS piece (`sandbox/ghosts/compose.yml`)
@@ -294,7 +295,7 @@ and `sandbox/ghosts/compose.yml`'s own fixed-address table.
 |---|---|---|
 | `virbr-cape` bridge gateway | `10.40.50.1` | `sandbox/cape/network.xml` (#316) |
 | `cape-mongo`, docker-internal | `10.91.0.2` | `sandbox/cape/compose.yml` (#314) |
-| `cape-mongo`, published (loopback only) | `127.0.0.1:27017` | `sandbox/cape/compose.yml` (#314) |
+| `cape-mongo`, published (loopback only) | `127.0.0.1:27018` | swarm stack `cape-mongo` (`swarm/stacks/cape-mongo`, #3587); `sandbox/cape/compose.yml` is its legacy rollback |
 | CAPE's own apiv2/web UI | `127.0.0.1:8000`, loopback only | `cape-web.service` (#314), scoped from upstream's `0.0.0.0` default |
 | `win11-cape` guest | `10.40.50.50`, pinned DHCP | `sandbox/cape/network.xml` (#316), MAC in `win11-cape-kvm.xml` (#315) |
 

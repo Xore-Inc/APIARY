@@ -170,7 +170,17 @@ if ((golden_only == 0)); then
   if ! docker image inspect honeypot-sandbox-inetsim:local >/dev/null 2>&1; then
     docker build -t honeypot-sandbox-inetsim:local "$sandbox_dir/windows/gateway/inetsim"
   fi
-  docker compose -p cape -f "$libexec/mongo.compose.yml" up -d
+  # MongoDB is the swarm stack `cape-mongo` (#3587, swarm/stacks/cape-mongo),
+  # deployed through Arcane (`ops/swarm/stackctl.py ensure cape-mongo`).
+  # mongo.compose.yml above is only its legacy rollback definition. The stack
+  # mounts this volume by name and never creates it.
+  docker volume inspect cape_cape-mongo-data >/dev/null 2>&1 ||
+    docker volume create cape_cape-mongo-data >/dev/null
+  if timeout 3 bash -c '</dev/tcp/127.0.0.1/27018' 2>/dev/null; then
+    echo "cape-mongo stack answers on 127.0.0.1:27018"
+  else
+    echo "WARNING: nothing answers on 127.0.0.1:27018 -- deploy the cape-mongo stack (ops/swarm/stackctl.py ensure cape-mongo)" >&2
+  fi
 
 fi # golden_only skips the stack above
 
