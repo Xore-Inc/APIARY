@@ -31,6 +31,18 @@ FAKE = textwrap.dedent(
 )
 
 
+# ip6tables: the IPv6 DOCKER-USER chain exists (Docker with ip6tables on).
+FAKE6 = textwrap.dedent(
+    """\
+    #!/bin/sh
+    [ "$2" = -n ] && [ "$3" = -L ] && [ "$4" = DOCKER-USER ] && exit 0
+    [ "$2" = -n ] && [ "$3" = -L ] && exit 1
+    [ "$2" = -C ] && exit 1
+    printf '%s\\n' "$*" >> "$FAKE_LOG6"
+    """
+)
+
+
 class GuardTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -38,8 +50,17 @@ class GuardTest(unittest.TestCase):
         fake = self.dir / "iptables"
         fake.write_text(FAKE)
         fake.chmod(0o755)
+        fake6 = self.dir / "ip6tables"
+        fake6.write_text(FAKE6)
+        fake6.chmod(0o755)
         self.log = self.dir / "iptables.log"
-        self.env = dict(os.environ, PATH=f"{self.dir}:{os.environ['PATH']}", FAKE_LOG=str(self.log))
+        self.log6 = self.dir / "ip6tables.log"
+        self.env = dict(
+            os.environ,
+            PATH=f"{self.dir}:{os.environ['PATH']}",
+            FAKE_LOG=str(self.log),
+            FAKE_LOG6=str(self.log6),
+        )
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -51,6 +72,9 @@ class GuardTest(unittest.TestCase):
 
     def calls(self) -> str:
         return self.log.read_text() if self.log.exists() else ""
+
+    def calls6(self) -> str:
+        return self.log6.read_text() if self.log6.exists() else ""
 
     def test_apply_drops_listed_ports_except_the_hub_path(self) -> None:
         ports = self.dir / "ports.txt"
@@ -208,6 +232,44 @@ class GuardTest(unittest.TestCase):
             "/etc/apiary/homeserver-swarm-loopback-ports.txt",
             SERVICE.read_text(),
         )
+
+    def test_loopback_ports_dropped_over_ipv6(self) -> None:
+        """#4977: docker-proxy also listens on [::]; IPv6 reaches it as host
+        INPUT, never through the IPv4 DOCKER-USER rules. The IPv6 chain drops
+        every NEW flow to a loopback-only port that does not arrive on lo."""
+        ports = self.dir / "ports.txt"
+        ports.write_text("tcp 25\n")
+        loopback = self.dir / "loopback.txt"
+        loopback.write_text("# ghidra\ntcp 9090\nudp 5353\n")
+        r = self.run_guard("apply", str(ports), str(loopback))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = self.calls6().splitlines()
+        self.assertIn("-w -N APIARY-SWARM-HOST6", lines)
+        lo = lines.index("-w -A APIARY-SWARM-HOST6 -i lo -j RETURN")
+        for proto, port in (("tcp", 9090), ("udp", 5353)):
+            rule = (
+                f"-w -A APIARY-SWARM-HOST6 -m conntrack --ctstate NEW --ctproto {proto} "
+                f"--ctorigdstport {port} -j DROP"
+            )
+            self.assertIn(rule, lines)
+            self.assertLess(lo, lines.index(rule))
+        self.assertIn("apiary-swarm-loopback6: ", self.calls6())
+        self.assertIn("-w -I INPUT 1 -j APIARY-SWARM-HOST6", lines)
+        self.assertIn(
+            "-w -I DOCKER-USER 1 -m conntrack --ctstate DNAT -j APIARY-SWARM-HOST6", lines
+        )
+        # The hub-reachable sensor list stays IPv4-only.
+        self.assertNotIn("--ctorigdstport 25", self.calls6())
+        # Both chains carry the same applied-state checksum.
+        c4 = next(ln for ln in self.calls().splitlines() if "-m comment --comment" in ln)
+        c6 = next(ln for ln in lines if "-m comment --comment" in ln)
+        self.assertEqual(c4.split("--comment ")[1], c6.split("--comment ")[1])
+
+    def test_no_loopback_list_leaves_ipv6_alone(self) -> None:
+        ports = self.dir / "ports.txt"
+        ports.write_text("tcp 25\n")
+        self.assertEqual(self.run_guard("apply", str(ports)).returncode, 0)
+        self.assertEqual(self.calls6(), "")
 
     def test_usage(self) -> None:
         self.assertEqual(self.run_guard().returncode, 2)

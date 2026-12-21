@@ -312,6 +312,42 @@ class LintTest(unittest.TestCase):
         self.assertIn("tcp 9090 is in both", overlap[0])
         self.assertEqual(lint.main(["--root", str(root)]), 1)
 
+    def test_loopback_list_needs_ipv6_cover_and_no_cockpit(self):
+        # #4977: docker-proxy listens on [::] as well; the guard must drop the
+        # loopback list over IPv6 and the installer must take cockpit (9090)
+        # out of firewalld public.
+        self.assertEqual(lint.loopback_ipv6_cover(ROOT), [])
+        root = Path(tempfile.mkdtemp())
+        hosts = root / "ops/firewall/hosts"
+        hosts.mkdir(parents=True)
+        (hosts / "homeserver-swarm-loopback-ports.txt").write_text("tcp 9090\ntcp 11434\n")
+        # Neither file in the tree: nothing to check.
+        self.assertEqual(lint.loopback_ipv6_cover(root), [])
+        guard = root / lint.HOST_GUARD
+        guard.write_text((ROOT / lint.HOST_GUARD).read_text())
+        installer = root / lint.HOMESERVER_INSTALLER
+        installer.parent.mkdir(parents=True)
+        installer.write_text(
+            "firewall-cmd --permanent --zone=public --remove-service=cockpit >/dev/null\n"
+        )
+        self.assertEqual(lint.loopback_ipv6_cover(root), [])
+        # An IPv4-only guard is refused.
+        guard.write_text('chain=APIARY-SWARM-HOST\ndone <"$loopback"\n')
+        errs = lint.loopback_ipv6_cover(root)
+        self.assertEqual(len(errs), 1)
+        self.assertIn("no IPv6 drop", errs[0])
+        guard.write_text((ROOT / lint.HOST_GUARD).read_text())
+        # An installer that keeps or adds cockpit, or opens a loopback port.
+        installer.write_text(
+            "firewall-cmd --zone=public --add-service=cockpit\n"
+            "firewall-cmd --permanent --zone=public --add-port=11434/tcp\n"
+        )
+        errs = lint.loopback_ipv6_cover(root)
+        self.assertEqual(len(errs), 3, errs)
+        self.assertTrue(any("must remove the cockpit service" in e for e in errs))
+        self.assertTrue(any("adds firewalld service cockpit" in e for e in errs))
+        self.assertTrue(any("opens loopback-only tcp 11434" in e for e in errs))
+
     def test_edge_ports_host_mode_only(self):
         # #3595 step 5: Traefik's 80/443 on the VPS. Ingress would publish them
         # on every node and replace the client's source address.
