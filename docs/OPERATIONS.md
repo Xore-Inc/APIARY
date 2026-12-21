@@ -73,8 +73,9 @@ commands/credentials, payloads, enriched IDS alerts, and ingest failures.
 
 - **Dashboard** → `https://honeypot.<domain>`, served since 2026-10-30 by
   [Xore-Inc/apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard)
-  (Arcane project `apiary-dashboard`, container `hp-apiary-dashboard` on
-  `10.8.0.2:19092`). It authenticates with its own native OIDC session
+  (since #3592 group 6 the swarm stack `dashboard`, `swarm/stacks/dashboard`,
+  on `10.8.0.2:19092`; the Compose `hp-apiary-dashboard` is the stopped
+  rollback). It authenticates with its own native OIDC session
   against Keycloak directly (client `apiary-dashboard-rewrite`; no gateway
   hop, unlike the investigation UIs below, #1026) and reads everything
   through its server functions from `backend-service`; the browser never
@@ -333,8 +334,8 @@ scripts/verify-deploy.sh --behind-days 0 "$(git rev-parse origin/main)" \
 ```
 
 The dashboard (Xore-Inc/apiary-dashboard) carries its revision in the image
-label `org.opencontainers.image.revision` (`docker inspect
-hp-apiary-dashboard`). `--healthz-url` works for any endpoint whose JSON body
+label `org.opencontainers.image.revision` (`docker image inspect` of the
+digest `dashboard_dashboard` runs). `--healthz-url` works for any endpoint whose JSON body
 carries `revision`.
 
 Exit codes are the point, and are deliberately three-valued: **0** the
@@ -850,7 +851,7 @@ partial set — it takes the named stacks whole, in dependency order.
 | Stack | Containers | Reason |
 | --- | --- | --- |
 | `honeypot-elk` | the swarm stacks `elasticsearch`, `kibana` (#3596) and `elk` (filebeat, zeek-proxy, arkime-capture, arkime-viewer, evebox, pcap-sync, extracted-file-importer; #4806), all `apiary.pause: never`; Compose keeps `hp-elasticsearch-shim` and `hp-filebeat-relay`. The other Compose containers are stopped legacy copies | The capture pipeline. Freezing `arkime-capture`/`zeek-proxy`/`pcap-sync` stops packet capture at the point of arrival — silent data loss. Freezing `hp-elasticsearch` stalls every sensor's event write. Not a decoy; it is what makes the decoys worth running. Highest single allocation on the host (~10.6 GiB) and the least safe to interrupt. |
-| `apiary-dashboard` | `hp-apiary-dashboard`, `hp-apiary-dashboard-oidc-sessions-relay` (its session store is the swarm stack `dashboard-sessions`, `apiary.pause: unit`, #3596) | The operator surface (Xore-Inc/apiary-dashboard). A frozen dashboard means you cannot observe the stand-down you are performing — which defeats the point of recording it. |
+| `apiary-dashboard` | the swarm stack `dashboard` (`apiary.pause: never`) since #3592 group 6; its session store is the swarm stack `dashboard-sessions` (#3596). `hp-apiary-dashboard` and `hp-apiary-dashboard-oidc-sessions-relay` are the stopped Compose rollback | The operator surface (Xore-Inc/apiary-dashboard). A frozen dashboard means you cannot observe the stand-down you are performing — which defeats the point of recording it. |
 | `honeypot-dashboard` | `hp-apiary-backend-mounted` | The mounted write API (analyzer submissions, Workbench). Freezing it makes every submission hang instead of failing cleanly. |
 | `honeypot-backend-workers` | `hp-apiary-worker`, `-worker-enrichment`, `-worker-importer`, `-worker-payload-inventory`, `hp-services-adapter` | The ES write consumers and the service-control adapter (#3575). Freezing the workers buffers Elasticsearch bulk queues; a frozen adapter makes every service action hang. |
 | `honeypot-dashboard-backend` | `hp-apiary-backend` | Auth and API surface. A frozen backend fails every dashboard and CLI call with a hang, not a clean error. |

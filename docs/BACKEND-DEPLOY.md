@@ -47,6 +47,32 @@ more.
    - For worker changes, query the index the changed loop writes, on
      documents indexed after the deploy.
 
+## The dashboard (since #3592 group 6)
+
+The dashboard (Xore-Inc/apiary-dashboard) is the `dashboard` stack, pinned to
+the homeserver like the backend. Its image comes from the dashboard repo's own
+release workflow, and the digest is pinned in
+`swarm/stacks/dashboard/stack.yml` here, not in the `apiary-dashboard`
+project's `.env` any more.
+
+1. **Release in the dashboard repo** (batched, not per fix): the annotated tag
+   `vX.Y.Z` builds and pushes `ghcr.io/xore-inc/apiary-dashboard:vX.Y.Z`.
+   Interim deploys may use a `sha-` build the same way.
+2. **Read the digest:** `docker buildx imagetools inspect
+   ghcr.io/xore-inc/apiary-dashboard:vX.Y.Z --format '{{.Manifest.Digest}}'`.
+3. **Re-pin in a PR** here: `image: ghcr.io/xore-inc/apiary-dashboard:vX.Y.Z@sha256:…`.
+4. **Deploy after the merge:** `ops/swarm/stackctl.py deploy dashboard`. The
+   update is `stop-first` (19092 is a host-mode port on one node), so the
+   dashboard is down for the few seconds the task takes to start. Sessions
+   live in the `dashboard-sessions` stack and survive the redeploy.
+5. **Verify:** the task runs the new digest and was created after the merge;
+   `/readyz` and `/healthz` answer 200 and `/` answers 307 on
+   `10.8.0.2:19092`; the public `/healthz` answers 200; the Playwright checks.
+
+The `apiary-dashboard` Arcane project holds only the stopped `legacy`
+rollback copies (`hp-apiary-dashboard` and its session relay). Do not
+redeploy it.
+
 ## What it replaces
 
 Until 2026-12-21 the API was a local build: sync `honeypot-dashboard` first
@@ -63,5 +89,6 @@ containers are removed under #3956. Do not build or redeploy them.
   `backend-workers`) returns each service to its previous spec. Then revert
   the re-pin commit, because the next sync would apply it again.
 - **Back to Compose:** see the Rollback sections of
-  `swarm/stacks/backend-api/README.md` and
-  `swarm/stacks/backend-workers/README.md`.
+  `swarm/stacks/backend-api/README.md`,
+  `swarm/stacks/backend-workers/README.md` and
+  `swarm/stacks/dashboard/README.md`.

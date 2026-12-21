@@ -1,0 +1,190 @@
+# #3592 (#3587 phase E, group 6): the dashboard (Xore-Inc/apiary-dashboard)
+# as a stack pinned to the homeserver, in place. It replaces the Compose
+# `dashboard` service of the Arcane project `apiary-dashboard`
+# (hp-apiary-dashboard, compose.yml + compose.honeynet.yml in the dashboard
+# repo). Same image digest, port, settings, secrets directory and host
+# paths; the Compose service stays there as the rollback under the legacy
+# profile (README.md).
+#
+# Differences a stack forces, and what covers them:
+# - The image is pinned here by digest instead of the project's .env
+#   (APIARY_DASHBOARD_VERSION/_DIGEST). A dashboard release is one digest
+#   bump in this file (docs/BACKEND-DEPLOY.md, "The dashboard").
+# - Sessions: the task joins the session store's overlay itself and talks to
+#   `dashboard-sessions_valkey` directly, so the Compose relay
+#   (hp-apiary-dashboard-oidc-sessions-relay) retires. The store task is not
+#   touched: the same Valkey, the same sessions.
+# - The backend is `backend-service:8081` / `backend-service-mounted:8082` on
+#   `backend-api_bff`, the URLs the Compose dashboard used; the
+#   overlay-attach `connect` line for it is gone.
+# - 19092 publishes in `mode: host` on every node address (Compose bound
+#   10.8.0.2 only), so tcp 19092 is in
+#   ops/firewall/hosts/homeserver-swarm-host-ports.txt and
+#   home-swarm-host-guard drops every flow that is not the VPS on wg0 (the
+#   vps-edge dashboard-next socat) or a local container.
+# - The public URLs name the production domain, which never goes into git
+#   and stacks get no .env interpolation (#3790): the entrypoint exports
+#   them from `stack.env` in the read-only secrets bind and refuses to start
+#   without it (same idea as the keycloak stack's domain file).
+# - The secrets stay files in the host directory the Compose service
+#   mounted, bind-mounted read-only: Keycloak's
+#   provision-dashboard-oidc-secret.sh rewrites the client secret there, and
+#   the export identity registry is re-read at runtime (APIARY#4432). The
+#   service token moves from the .env value to a file in that directory.
+# - `security_opt` is not part of a stack spec; the homeserver runs
+#   daemon-wide no-new-privileges (#3760).
+services:
+  dashboard:
+    # Release tag for reading, digest so a moved tag cannot change what runs.
+    image: ghcr.io/xore-inc/apiary-dashboard:v0.1.156@sha256:994ec3391adf349c6861bcaf8afcf8a2ceb8df1e0677d7d09a7fb12a5c0871e3
+    labels:
+      apiary.swarm.migration: dashboard
+    # Exports the host-local, non-git settings (public URLs, the service
+    # assertion key id) from stack.env, then runs the image's own entrypoint
+    # and command. Only the listed names are accepted; anything else, or a
+    # missing required one, refuses to start.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        env_file=/run/secrets/dashboard/stack.env
+        if [ ! -s "$$env_file" ]; then
+          echo "dashboard: $$env_file is missing or empty; refusing to start (swarm/stacks/dashboard/README.md)" >&2
+          exit 1
+        fi
+        while IFS= read -r line || [ -n "$$line" ]; do
+          case "$$line" in ''|'#'*) continue ;; esac
+          key=$${line%%=*}
+          case "$$key" in
+            OIDC_ISSUER_URL|EXTERNAL_URL|HONEYPOT_DOMAIN|KIBANA_PUBLIC_URL|EVEBOX_PUBLIC_URL|ARKIME_PUBLIC_URL|SERVICE_ASSERTION_KID)
+              export "$$key=$${line#*=}" ;;
+            *)
+              echo "dashboard: $$env_file: unexpected key '$$key'; refusing to start" >&2
+              exit 1 ;;
+          esac
+        done < "$$env_file"
+        for key in OIDC_ISSUER_URL EXTERNAL_URL; do
+          if [ -z "$$(printenv "$$key" || true)" ]; then
+            echo "dashboard: $$env_file has no $$key; refusing to start" >&2
+            exit 1
+          fi
+        done
+        exec /usr/local/bin/docker-entrypoint.sh "$$@"
+      - dashboard
+    command: [bun, run, server.ts]
+    environment:
+      PORT: "3000"
+      BACKEND_URL: http://backend-service:8081
+      BACKEND_MOUNTED_URL: http://backend-service-mounted:8082
+      BACKEND_AUDIENCE: apiary-backend:api
+      BACKEND_MOUNTED_AUDIENCE: apiary-backend:mounted
+      SERVICE_TOKEN_FILE: /run/secrets/dashboard/service-token
+      ACTOR_ASSERTION_PRIVATE_KEY_FILE: /run/secrets/dashboard/actor-assertion.key
+      SERVICE_ASSERTION_PRIVATE_KEY_FILE: /run/secrets/dashboard/service-assertion.key
+      # The retired export bearer stays unset: enforce refuses it (APIARY#4432).
+      EXPORT_IDENTITY_MODE: enforce
+      EXPORT_IDENTITIES_FILE: /run/secrets/dashboard/export-identities
+      EXPORT_IDENTITY_DENYLIST_FILE: /run/secrets/dashboard/export-identity-denylist
+      OIDC_CLIENT_ID: apiary-dashboard-rewrite
+      OIDC_CLIENT_SECRET_FILE: /run/secrets/dashboard/oidc-client-secret
+      OIDC_BINDING_SECRET_FILE: /run/secrets/dashboard/oidc-binding-secret
+      # The dashboard-sessions stack's Valkey (dnsrr, no VIP), on its overlay.
+      OIDC_SESSION_REDIS_URL: redis://dashboard-sessions_valkey:6379/0
+      DASHBOARD_BFF_LOG_FILE: /logs/dashboard-bff/rewrite.jsonl
+      TZ: Europe/Berlin
+    volumes:
+      # The Compose project's secrets directory (root:deploy-runner 0750,
+      # files 0440), read through the deploy-runner group below.
+      - type: bind
+        source: /var/dockge/stacks/apiary-dashboard/secrets
+        target: /run/secrets/dashboard
+        read_only: true
+      # APIARY#4220: the sandbox live view bridge's socket directory
+      # (0750 root:apiary-live), read through the apiary-live group below.
+      - type: bind
+        source: /run/apiary-live/sock
+        target: /run/apiary-live
+        read_only: true
+      - type: bind
+        source: /opt/stacks/apiary/logs/dashboard-bff
+        target: /logs/dashboard-bff
+    # The image user is bun (1000). 977 = deploy-runner (the secrets), 963 =
+    # apiary-live (the live view socket): the homeserver's GIDs, as in the
+    # Compose .env (DEPLOY_RUNNER_GID, APIARY_LIVE_GID). Arcane's swarm
+    # deploy carries group_add into the task spec (ContainerSpec.Groups).
+    group_add: ["977", "963"]
+    cap_drop: [ALL]
+    networks:
+      # Not internal: the OIDC issuer is a public URL, and a task whose
+      # networks are all internal gets no host-mode port (phase 9 gate G1).
+      front: {}
+      bff: {}
+      sessions: {}
+    ports:
+      - target: 3000
+        published: 19092
+        protocol: tcp
+        mode: host
+    healthcheck:
+      # The image's own HEALTHCHECK (Dockerfile), spelled out for the linter.
+      test:
+        - CMD
+        - bun
+        - -e
+        - "const r = await fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/healthz'); process.exit(r.ok ? 0 : 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: 25m
+        max-file: "3"
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # A host-mode port on one node: the old task must free 19092 first.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: never
+        apiary.pause.reason: "the operator surface (scripts/honeypot-pause.sh NEVER, apiary-dashboard): a paused dashboard hides the stand-down being performed"
+        apiary.probe: "http:3000/healthz"
+
+networks:
+  front:
+    driver: overlay
+    ipam:
+      config:
+        - subnet: 10.200.103.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  bff:
+    external: true
+    name: backend-api_bff
+  sessions:
+    external: true
+    name: dashboard-sessions_store

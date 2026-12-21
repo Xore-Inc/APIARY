@@ -552,11 +552,13 @@ docker ps --format '{{.Names}} {{.Status}}' | grep -E 'hp-apiary|hp-dashboard'
 curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://10.8.0.2:19092/   # 307 to /auth/login (apiary-dashboard)
 ```
 
-**apiary-dashboard** (the separate, versioned image): in its stack `.env`
-change only `APIARY_DASHBOARD_VERSION` and `APIARY_DASHBOARD_DIGEST`
-(backup first, `diff` must show those two lines), sync, redeploy. Needs the
-registry access from part 5. Check `curl http://10.8.0.2:19092/` answers 307
-to `/auth/login`.
+**apiary-dashboard** (the separate, versioned image): since #3592 group 6 it
+is the swarm stack `dashboard`, pinned by digest in
+`swarm/stacks/dashboard/stack.yml`. Restore its secrets directory
+(`/var/dockge/stacks/apiary-dashboard/secrets`, including `service-token` and
+`stack.env`, see that stack's README), then `ops/swarm/stackctl.py ensure
+dashboard`. Needs the registry access from part 5. Check `curl
+http://10.8.0.2:19092/` answers 307 to `/auth/login`.
 
 ## 8. Installer steps a fresh `/var` needs
 
