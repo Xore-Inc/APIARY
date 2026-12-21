@@ -59,7 +59,7 @@ x-deploy: &deploy
 
 services:
   p0f:
-    image: ghcr.io/xore-inc/honeypot-vps-p0f@sha256:194059ded95c769d01054c3be1d8f527663b471cb3e3a31525f39310f139b28e
+    image: ghcr.io/xore-inc/honeypot-vps-p0f@sha256:54323e9d16693157e378b70018a34b2e483406f968b777e69d709b3238f80bbc
     networks: [hostnet]
     # p0f starts as root and drops to its own user (vps/docker-compose.yml's
     # p0f comment); these are exactly the capabilities that startup uses.
@@ -91,7 +91,7 @@ services:
         apiary.pause.reason: "passive OS guess: a pause only leaves the os field empty in portbridge's connection log"
 
   portbridge:
-    image: ghcr.io/xore-inc/honeypot-vps-portbridge@sha256:PORTBRIDGE_DIGEST
+    image: ghcr.io/xore-inc/honeypot-vps-portbridge@sha256:44eb1b04ba88d2ff9beaa0ae4ed6babdf06570d64a60a822cc18e927a2c25588
     networks: [hostnet]
     environment:
       - LISTEN_IP=0.0.0.0
