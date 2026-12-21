@@ -49,9 +49,10 @@ class VpsPortbridgeStackTest(unittest.TestCase):
         self.assertEqual(sorted(SS), sorted(MOVED.values()))
         for name in ("portbridge", "p0f", "portbridge-log-maintenance"):
             self.assertEqual(COMPOSE[name].get("profiles"), ["legacy"], name)
-        # Opt-in on both sides: a Compose profile, 0 stack replicas.
+        # The Compose rollback keeps its opt-in profile; the stack runs it
+        # (Xore 2026-12-21, #4929: known mass scanners are dropped).
         self.assertEqual(COMPOSE["portbridge-blackhole-refresh"].get("profiles"), ["blackhole"])
-        self.assertEqual(SS["blackhole-refresh"]["deploy"]["replicas"], 0)
+        self.assertEqual(SS["blackhole-refresh"]["deploy"]["replicas"], 1)
 
     def test_rules_are_the_compose_rules(self) -> None:
         """vps/docker-compose.yml stays the RULES source (apiary_addon, firewall

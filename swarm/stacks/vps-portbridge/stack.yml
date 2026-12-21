@@ -27,10 +27,10 @@
 #   (vps_p0f-api-socket, vps_portbridge-blackhole): the host timer
 #   apiary-manual-blackhole-pull writes manual.txt into the latter, and the
 #   Compose rollback finds both where it left them.
-# - The blackhole refresh was an opt-in Compose profile (not running); here it
-#   is defined with 0 replicas. To opt in, set its replicas to 1 here and run
-#   `stackctl ensure vps-portbridge` (a `docker service scale` is reset by the
-#   next ensure).
+# - The blackhole refresh was an opt-in Compose profile (not running). Xore
+#   turned it on on 2026-12-21 (#4929): 1 replica here. To turn it off, set 0
+#   and run `stackctl ensure vps-portbridge` (a `docker service scale` is reset
+#   by the next ensure).
 # -  (30 on the VPS) is fixed here.
 
 x-deploy: &deploy
@@ -201,8 +201,10 @@ services:
       start_period: 120s
     deploy:
       <<: *deploy
-      # Opt-in, as the Compose "blackhole" profile was: scale to 1 to enable.
-      replicas: 0
+      # On since 2026-12-21 (Xore, #4929): known mass scanners are dropped by
+      # portbridge before they reach a honeypot; Suricata (and Zeek) still see
+      # them on the public interface. Set 0 to turn it off.
+      replicas: 1
       resources:
         limits:
           cpus: "0.25"
