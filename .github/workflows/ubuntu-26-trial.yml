@@ -66,7 +66,7 @@ jobs:
       - name: Bare python3 script suites
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install -q pytest pyyaml
+          "$RUNNER_TEMP/venv/bin/python" -m pip install -q pytest pyyaml jsonschema==4.26.0
           "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s scripts/tests -p 'test_*.py' -v
           python3 scripts/check-ci-runner-capabilities.py
 
