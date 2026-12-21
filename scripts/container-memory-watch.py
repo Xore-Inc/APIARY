@@ -22,8 +22,19 @@ A container is in alarm when any of these holds:
 - its memory use is at or above --warn-percent of its own limit (containers
   without a limit are skipped for this check).
 
+#4961: since #3592 phase E the backend, the workers and the dashboard run
+as Swarm tasks, and every hp-apiary-* container left is a stopped Compose
+rollback copy. --stack selects a stack's task containers by their
+`com.docker.stack.namespace` label (running and retained ones, `docker ps
+-a`). Swarm never restarts a task in place: it replaces it, so the new
+task's RestartCount stays 0. For a task container, an OOM kill therefore
+counts when the retained task finished with OOMKilled inside
+--task-window-hours. Each --stack must have a running task, and the whole
+set must not be empty: an empty sweep is a failure, never a clean one.
+
 Usage:
-  scripts/container-memory-watch.py [--dry-run] [--prefix hp-apiary-] [--warn-percent 90]
+  scripts/container-memory-watch.py [--dry-run] [--prefix hp-apiary-]
+      [--stack backend-api ...] [--task-window-hours 6] [--warn-percent 90]
 """
 
 from __future__ import annotations
@@ -34,10 +45,12 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 LABEL = "container-memory-alarm"
+STACK_LABEL = "com.docker.stack.namespace"
+TASK_LABEL = "com.docker.swarm.task.id"
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 UNITS = {
     "b": 1,
@@ -74,17 +87,48 @@ def parse_size(text: str) -> int:
     return int(float(number) * UNITS[unit])
 
 
-def findings(inspect: list[dict], stats: dict[str, str], warn_percent: int) -> list[str]:
+def parse_time(text: str) -> datetime | None:
+    """dockerd's RFC 3339 time with nanoseconds -> aware datetime; the zero
+    time (`0001-01-01T00:00:00Z`, never finished) -> None."""
+    if not text or text.startswith("0001-"):
+        return None
+    head, _, frac = text.rstrip("Z").partition(".")
+    digits = "".join(ch for ch in frac if ch.isdigit())[:6]
+    return datetime.fromisoformat(head + (f".{digits}" if digits else "")).replace(tzinfo=UTC)
+
+
+def is_task(item: dict) -> bool:
+    return TASK_LABEL in ((item.get("Config") or {}).get("Labels") or {})
+
+
+def findings(
+    inspect: list[dict],
+    stats: dict[str, str],
+    warn_percent: int,
+    *,
+    now: datetime | None = None,
+    task_window_hours: float = 6,
+) -> list[str]:
     """One line per container in alarm. `inspect` is `docker inspect` output,
     `stats` maps a container name to the MemUsage column of `docker stats`
-    (`used / limit`)."""
+    (`used / limit`). A Swarm task's OOM kill counts only when the task
+    finished inside the window; a Compose container's counts until it is
+    recreated, as before."""
+    now = now or datetime.now(UTC)
+    since = now - timedelta(hours=task_window_hours)
     lines = []
     for item in inspect:
         name = item.get("Name", "").lstrip("/")
         state = item.get("State") or {}
         reasons = []
         if state.get("OOMKilled"):
-            reasons.append("last exit was an OOM kill")
+            if not is_task(item):
+                reasons.append("last exit was an OOM kill")
+            else:
+                finished = parse_time(state.get("FinishedAt", ""))
+                if finished is None or finished >= since:
+                    when = f" at {finished:%FT%TZ}" if finished else ""
+                    reasons.append(f"task OOM-killed{when} (Swarm replaced it)")
         restarts = item.get("RestartCount") or 0
         if restarts > 0:
             reasons.append(
@@ -102,12 +146,22 @@ def findings(inspect: list[dict], stats: dict[str, str], warn_percent: int) -> l
     return lines
 
 
-def collect(prefix: str) -> tuple[list[dict], dict[str, str]]:
-    names = [
-        n
-        for n in run("docker", "ps", "-a", "--format", "{{.Names}}").split()
-        if n.startswith(prefix)
-    ]
+def collect(prefix: str, stacks: list[str] | None = None) -> tuple[list[dict], dict[str, str]]:
+    names = []
+    if prefix:
+        names = [
+            n
+            for n in run("docker", "ps", "-a", "--format", "{{.Names}}").split()
+            if n.startswith(prefix)
+        ]
+    for stack in stacks or []:
+        selector = f"label={STACK_LABEL}={stack}"
+        running = run("docker", "ps", "--filter", selector, "--format", "{{.Names}}").split()
+        if not running:
+            fail(f"no running task of stack {stack} -- refusing to read that as healthy")
+        for n in run("docker", "ps", "-a", "--filter", selector, "--format", "{{.Names}}").split():
+            if n not in names:
+                names.append(n)
     if not names:
         fail(f"no container named {prefix}* -- refusing to read that as healthy")
     inspect = json.loads(run("docker", "inspect", *names))
@@ -142,14 +196,17 @@ def open_alarm_issue() -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--prefix", default="hp-apiary-")
+    ap.add_argument("--stack", action="append", default=[], help="Swarm stack to sweep")
+    ap.add_argument("--task-window-hours", type=float, default=6)
     ap.add_argument("--warn-percent", type=int, default=90)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    inspect, stats = collect(args.prefix)
-    lines = findings(inspect, stats, args.warn_percent)
+    inspect, stats = collect(args.prefix, args.stack)
+    lines = findings(inspect, stats, args.warn_percent, task_window_hours=args.task_window_hours)
     now = datetime.now(UTC).strftime("%FT%TZ")
-    print(f"{len(inspect)} {args.prefix}* container(s), {len(lines)} in alarm")
+    scope = " + ".join([f"{args.prefix}*"] * bool(args.prefix) + [f"stack {s}" for s in args.stack])
+    print(f"{len(inspect)} container(s) in {scope}, {len(lines)} in alarm")
     for line in lines:
         print(line)
     if args.dry_run:
@@ -168,7 +225,7 @@ def main() -> int:
                 "-R",
                 REPO,
                 "--comment",
-                f"Recovered as of {now}: no {args.prefix}* container is OOM-killed, "
+                f"Recovered as of {now}: no container in {scope} is OOM-killed, "
                 f"restarted, or at {args.warn_percent}% of its memory limit. Closing; "
                 "the next sweep in alarm reopens.",
             )
