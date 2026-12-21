@@ -1325,7 +1325,7 @@ checked-out code, and must never land elsewhere:
 | `compose-drift-watch.yml` | `/var/dockge/stacks` via the `compose-drift-ro` sudo helper |
 | `backup-staleness-watch.yml` | `/mnt/usb-recovery` via the `backup-staleness-ro` sudo helper |
 | `disk-usage-watch.yml` | `df` on its own `/var` |
-| `container-memory-watch.yml` | `docker inspect`/`docker stats` of the `hp-apiary-*` containers: an OOM kill, an in-place restart or 90% of the memory limit opens one `container-memory-alarm` issue (#4196) |
+| `container-memory-watch.yml` | `docker inspect`/`docker stats` of the task containers of the `backend-api`, `backend-workers`, `dashboard` and `dashboard-sessions` stacks plus any `hp-apiary-*` container: an OOM kill (for a Swarm task: a retained task OOM-killed in the last 6 h), an in-place restart or 90% of the memory limit opens one `container-memory-alarm` issue (#4196, #4961). A stack with no running task fails the run |
 
 The compose-drift sweep (`scripts/compose-drift-watch.py`) reads the manifest (`arcane/manifests/home-production.json`) for the
 live stack names, so every Arcane-synced project must have an entry there (`honeypot-backend-workers` was missing, #3744). A
