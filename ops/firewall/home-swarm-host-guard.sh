@@ -29,11 +29,20 @@
 # services published on 10.8.0.2: e.g. the sonicwall-sma decoy's AMC relay hop
 # to api-honeypot at 10.8.0.2:18083. The LAN interfaces are not in that list.
 #
-# Usage (root): home-swarm-host-guard.sh apply PORTS_FILE | rollback | status
-# PORTS_FILE rows: `tcp 25` / `udp 69`; '#' comments. The list must name the
-# published (host) port of every swarm sensor service; scripts/check-swarm-stacks.py
-# fails a sensor stack whose host-mode port is missing from
-# ops/firewall/hosts/homeserver-swarm-host-ports.txt.
+# Loopback-only ports (#3587, the ghidra stack): a Compose service could
+# publish on 127.0.0.1 alone, a swarm service cannot. The optional second
+# list names ports that only host processes may reach (through docker-proxy
+# on 127.0.0.1, which is host-local and never passes FORWARD). Every NEW
+# DNAT flow to such a port is dropped BEFORE the hub and local-bridge
+# exemptions, so neither the VPS, a LAN client nor a local container can
+# open it through a host address.
+#
+# Usage (root): home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE] | rollback | status
+# Rows in both files: `tcp 25` / `udp 69`; '#' comments. PORTS_FILE must name
+# the published (host) port of every swarm sensor service; scripts/check-swarm-stacks.py
+# fails a homeserver-pinned stack whose host-mode port is in neither
+# ops/firewall/hosts/homeserver-swarm-host-ports.txt nor
+# ops/firewall/hosts/homeserver-swarm-loopback-ports.txt.
 set -eu
 chain=APIARY-SWARM-HOST
 hub_if=${HUB_IF:-wg0}
@@ -45,7 +54,7 @@ local_ifs=${LOCAL_IFS:-docker0 docker_gwbridge br-+}
 rules_version=scope-dnat-1
 
 usage() {
-  echo 'usage: home-swarm-host-guard.sh apply PORTS_FILE|rollback|status' >&2; exit 2
+  echo 'usage: home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE]|rollback|status' >&2; exit 2
 }
 
 validate() {
@@ -68,13 +77,22 @@ validate() {
 [ "$#" -ge 1 ] || usage
 case "$1" in
   apply)
-    { [ "$#" -eq 2 ] && [ -r "$2" ]; } || {
+    { { [ "$#" -eq 2 ] || [ "$#" -eq 3 ]; } && [ -r "$2" ]; } || {
       echo 'readable port list required' >&2; exit 2
     }
+    loopback=${3:-}
+    if [ -n "$loopback" ] && [ ! -r "$loopback" ]; then
+      echo "loopback port list $loopback is not readable" >&2; exit 2
+    fi
     validate "$2"
+    [ -z "$loopback" ] || validate "$loopback"
     checksum=$({
       cat "$2"
       echo "$rules_version"
+      if [ -n "$loopback" ]; then
+        echo loopback
+        cat "$loopback"
+      fi
     } | sha256sum | cut -c1-12)
     if iptables -w -n -L "$chain" >/dev/null 2>&1; then
       if iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null &&
@@ -86,6 +104,17 @@ case "$1" in
     fi
     iptables -w -N "$chain"
     iptables -w -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    # Loopback-only ports first: no exemption below may open them.
+    if [ -n "$loopback" ]; then
+      while read -r proto port extra; do
+        case "$proto" in '' | '#'*) continue ;; esac
+        iptables -w -A "$chain" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
+          -m conntrack --ctstate DNAT \
+          -m limit --limit 6/min -j LOG --log-prefix "apiary-swarm-loopback: " --log-level 4
+        iptables -w -A "$chain" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
+          -m conntrack --ctstate DNAT -j DROP
+      done <"$loopback"
+    fi
     iptables -w -A "$chain" -i "$hub_if" -s "$hub_peer" -m conntrack --ctorigdst "$hub_addr" -j RETURN
     for local_if in $local_ifs; do
       iptables -w -A "$chain" -i "$local_if" -m conntrack --ctorigdst "$hub_addr" -j RETURN

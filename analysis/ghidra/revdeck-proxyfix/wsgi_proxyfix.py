@@ -1,9 +1,9 @@
 # APIARY-owned proxy-scheme shim for the vendored Rev·Deck build. Never
-# patch webui/ itself -- that's biniamf/ai-reverse-engineering's own tree,
-# cloned by hand into ./revdeck/ai-reverse-engineering
-# (docker-compose.ghidra.yml's own comment), not tracked in this repo, and
-# liable to be silently reset by a future re-clone. This file lives outside
-# that tree and is bind-mounted in read-only at container start instead.
+# patch webui/ itself -- that's biniamf/ai-reverse-engineering's own tree at
+# a pinned commit, not tracked in this repo. This file lives outside that
+# tree: the Dockerfile next to it bakes it into the honeypot-revdeck image
+# the ghidra swarm stack runs (#3587), and the legacy Compose service
+# (docker-compose.ghidra.yml) bind-mounts it read-only.
 #
 # The bug: webui/app.py's own same-origin guard (_reject_cross_origin)
 # rejects every state-changing route with 403 "cross-origin request is not

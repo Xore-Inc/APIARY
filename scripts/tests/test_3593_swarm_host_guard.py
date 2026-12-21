@@ -17,6 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = ROOT / "ops/firewall/home-swarm-host-guard.sh"
 PORTS = ROOT / "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
+LOOPBACK = ROOT / "ops/firewall/hosts/homeserver-swarm-loopback-ports.txt"
+SERVICE = ROOT / "ops/firewall/home-swarm-host-guard.service"
 
 FAKE = textwrap.dedent(
     """\
@@ -143,6 +145,69 @@ class GuardTest(unittest.TestCase):
     def test_repo_list_is_valid(self) -> None:
         r = self.run_guard("apply", str(PORTS))
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_loopback_ports_drop_before_every_exemption(self) -> None:
+        """#3587: a loopback-only port (127.0.0.1 in Compose) is dropped for
+        every DNATed flow, the VPS hub and local bridges included, so its
+        DROP comes before the hub and bridge RETURNs."""
+        ports = self.dir / "ports.txt"
+        ports.write_text("tcp 25\n")
+        loopback = self.dir / "loopback.txt"
+        loopback.write_text("# ghidra\ntcp 9090\n")
+        r = self.run_guard("apply", str(ports), str(loopback))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = self.calls().splitlines()
+        drop = next(
+            i
+            for i, ln in enumerate(lines)
+            if "--ctorigdstport 9090 -m conntrack --ctstate DNAT -j DROP" in ln
+        )
+        log = next(i for i, ln in enumerate(lines) if "apiary-swarm-loopback: " in ln)
+        hub = next(i for i, ln in enumerate(lines) if "-i wg0 -s 10.8.0.1/32" in ln)
+        bridges = [i for i, ln in enumerate(lines) if "--ctorigdst 10.8.0.2 -j RETURN" in ln]
+        self.assertLess(log, drop)
+        self.assertLess(drop, hub)
+        self.assertTrue(all(drop < i for i in bridges))
+        # The hub list still works after the loopback rules.
+        sensor = next(
+            i
+            for i, ln in enumerate(lines)
+            if "--ctorigdstport 25 -m conntrack --ctstate DNAT -j DROP" in ln
+        )
+        self.assertLess(hub, sensor)
+
+    def test_loopback_list_changes_the_checksum(self) -> None:
+        ports = self.dir / "ports.txt"
+        ports.write_text("tcp 25\n")
+        self.assertEqual(self.run_guard("apply", str(ports)).returncode, 0)
+        without = next(ln for ln in self.calls().splitlines() if "-m comment --comment" in ln)
+        self.log.unlink()
+        loopback = self.dir / "loopback.txt"
+        loopback.write_text("tcp 9090\n")
+        self.assertEqual(self.run_guard("apply", str(ports), str(loopback)).returncode, 0)
+        with_lb = next(ln for ln in self.calls().splitlines() if "-m comment --comment" in ln)
+        self.assertNotEqual(without, with_lb)
+
+    def test_unreadable_or_invalid_loopback_list_changes_nothing(self) -> None:
+        ports = self.dir / "ports.txt"
+        ports.write_text("tcp 25\n")
+        r = self.run_guard("apply", str(ports), str(self.dir / "missing.txt"))
+        self.assertEqual(r.returncode, 2)
+        bad = self.dir / "bad.txt"
+        bad.write_text("tcp 9090 extra\n")
+        self.assertNotEqual(self.run_guard("apply", str(ports), str(bad)).returncode, 0)
+        self.assertEqual(self.calls(), "")
+
+    def test_repo_lists_are_valid_together(self) -> None:
+        r = self.run_guard("apply", str(PORTS), str(LOOPBACK))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_service_applies_the_loopback_list(self) -> None:
+        self.assertIn(
+            "apply /etc/apiary/homeserver-swarm-host-ports.txt "
+            "/etc/apiary/homeserver-swarm-loopback-ports.txt",
+            SERVICE.read_text(),
+        )
 
     def test_usage(self) -> None:
         self.assertEqual(self.run_guard().returncode, 2)

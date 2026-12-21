@@ -781,9 +781,12 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # technitium rows (own source builds, neither long-lived dashboard
         # services); 56 since #3923 added the `scoped: true` sandbox-tcpdump
         # row (a per-detonation sniffer, not a dashboard service); 55 since #4006
-        # removed the agent-intrusion-worker row (the importer had no row). If this
-        # fails, the matrix moved: check the new row before bumping it.
-        self.assertEqual(len(rows), 55, "the build matrix changed size")
+        # removed the agent-intrusion-worker row (the importer had no row); 56
+        # since #3587 added the `scoped: true` revdeck row (the ghidra stack's
+        # analyst UI, loopback-only, not a dashboard service; its stack
+        # healthcheck covers boot). If this fails, the matrix moved: check the
+        # new row before bumping it.
+        self.assertEqual(len(rows), 56, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
         self.assertEqual(smoked, {"backend-service"})
 
