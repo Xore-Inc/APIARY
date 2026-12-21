@@ -294,6 +294,20 @@ class LintTest(unittest.TestCase):
         # but a precision service may use ingress).
         self.assertEqual(self.errors(good_stack() + "    ports: ['8080:8080']\n"), [])
 
+    def test_edge_ports_host_mode_only(self):
+        # #3595 step 5: Traefik's 80/443 on the VPS. Ingress would publish them
+        # on every node and replace the client's source address.
+        body = good_stack().replace("node.labels.sensor == false", "node.labels.edge == true")
+        self.assertFlags(body + "    ports: ['443:443']\n", "an edge port must use long syntax")
+        self.assertFlags(
+            body + "    ports:\n      - {target: 443, published: 443, mode: ingress}\n",
+            "an edge port must use long syntax",
+        )
+        host = (
+            body + "    ports:\n      - {target: 443, published: 443, mode: host, protocol: tcp}\n"
+        )
+        self.assertEqual(self.errors(host), [])
+
     def test_published_port_needs_a_non_internal_network(self):
         # #3596 gate G1: swarm publishes no host-mode port for a task whose
         # networks are all internal.

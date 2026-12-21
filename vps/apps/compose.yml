@@ -1,0 +1,102 @@
+# VPS: the bridges Traefik routes to for the non-APIARY sites and APIs on the
+# homeserver (blogs, APIs, uptime-kuma, filebrowser, ...). #3595 (#3587 phase
+# H step 5) moved them out of vps/docker-compose.yml.
+#
+# Xore decided they stay a Compose project, not a swarm stack. It is the
+# Arcane project `vps-apps` on the VPS agent (a GitOps sync of this directory,
+# redeployPolicy never: a sync writes the files, the deploy is its own step;
+# swarm/stacks/vps-traefik/README.md).
+#
+# - Traefik (the swarm stack vps-traefik) reaches them on the attachable
+#   overlay vps-edge_proxy under their container names, which are the names
+#   vps/traefik/dynamic.yml uses.
+# - The overlay is in this file, so an Arcane deploy puts them on it at once.
+#   At boot dockerd restores them before swarm is up and that start fails;
+#   apiary-overlay-attach starts them again once swarm is active (`start`
+#   lines in ops/swarm/hosts/vps-overlay-attach.txt, #3837).
+# - Every socat forwards to 10.8.0.2 over wg0. Egress from the overlay leaves
+#   through docker_gwbridge, masqueraded to 10.8.0.1, the same source the old
+#   `proxy` bridge had.
+# - No healthcheck: a check that connects would dial the upstream app, and
+#   swarm-style /proc checks need a watcher these Compose containers no longer
+#   have (autoheal retired with #3595). `restart: unless-stopped` covers a
+#   crash; the VPS container watchdog covers a failed restart (#2898).
+
+name: vps-apps
+
+x-socat: &socat
+  image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  networks: [proxy]
+  deploy:
+    resources:
+      limits: {cpus: "0.25", memory: 32M}
+
+services:
+  socat-python-api:
+    <<: *socat
+    container_name: socat-python-api
+    command: TCP4-LISTEN:5000,fork,reuseaddr TCP4:10.8.0.2:5000
+
+  socat-redis-api:
+    <<: *socat
+    container_name: socat-redis-api
+    command: TCP4-LISTEN:5001,fork,reuseaddr TCP4:10.8.0.2:5001
+
+  socat-node-api:
+    <<: *socat
+    container_name: socat-node-api
+    command: TCP4-LISTEN:3000,fork,reuseaddr TCP4:10.8.0.2:3000
+
+  socat-uptime-kuma:
+    <<: *socat
+    container_name: socat-uptime-kuma
+    command: TCP4-LISTEN:3001,fork,reuseaddr TCP4:10.8.0.2:3001
+
+  socat-filebrowser:
+    <<: *socat
+    container_name: socat-filebrowser
+    command: TCP4-LISTEN:8070,fork,reuseaddr TCP4:10.8.0.2:8070
+
+  socat-vui-blog:
+    <<: *socat
+    container_name: socat-vui-blog
+    command: TCP4-LISTEN:3000,fork,reuseaddr TCP4:10.8.0.2:3000
+
+  socat-vui-blog-auth:
+    <<: *socat
+    container_name: socat-vui-blog-auth
+    command: TCP4-LISTEN:3000,fork,reuseaddr TCP4:10.8.0.2:3000
+
+  socat-svelte-blog:
+    <<: *socat
+    container_name: socat-svelte-blog
+    command: TCP4-LISTEN:4174,fork,reuseaddr TCP4:10.8.0.2:4174
+
+  socat-csharp-api:
+    <<: *socat
+    container_name: socat-csharp-api
+    command: TCP4-LISTEN:5002,fork,reuseaddr TCP4:10.8.0.2:5002
+
+  socat-go-api:
+    <<: *socat
+    container_name: socat-go-api
+    command: TCP4-LISTEN:5003,fork,reuseaddr TCP4:10.8.0.2:5003
+
+  socat-rust-api:
+    <<: *socat
+    container_name: socat-rust-api
+    command: TCP4-LISTEN:5004,fork,reuseaddr TCP4:10.8.0.2:5004
+
+  socat-upstream:
+    <<: *socat
+    container_name: socat-upstream
+    command: TCP4-LISTEN:8123,fork,reuseaddr TCP4:10.8.0.2:8123
+
+networks:
+  proxy:
+    external: true
+    name: vps-edge_proxy

@@ -1,5 +1,6 @@
 # Traefik static configuration
-# Changes here require a Traefik restart: docker compose restart traefik
+# Changes here require a Traefik restart. Traefik is the swarm stack vps-traefik
+# (#3595): docker service update --force vps-traefik_traefik
 
 global:
   checkNewVersion: false

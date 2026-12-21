@@ -8,11 +8,14 @@ start oidc-tanner edge-tanner_gw
 start oidc-evebox edge-evebox_gw
 start oidc-arkime edge-arkime_gw
 
-# #3595 step 4: Traefik (Compose until step 5) reaches the stack-run bridges
-# and gateways on these overlays. `connect`, not `start`: the overlays stay out
-# of Traefik's compose file, so dockerd restores it on its bridges at boot and
-# this tool attaches the overlays once swarm is up. The oidc-* lines above are
-# the legacy rollback copies (restart=no, so never started by this tool).
+# #3595 step 4: Traefik reaches the stack-run bridges and gateways on these
+# overlays. `connect`, not `start`: the overlays stay out of Traefik's compose
+# file, so dockerd restores it on its bridges at boot and this tool attaches
+# the overlays once swarm is up. The oidc-* lines above are the legacy rollback
+# copies (restart=no, so never started by this tool).
+# #3595 step 5: Traefik is the swarm stack vps-traefik, which joins these
+# overlays itself. The Compose `traefik` is the stopped rollback copy; the
+# lines stay so that a rollback (`docker start traefik`) is attached again.
 connect traefik vps-edge_proxy
 connect traefik vps-edge_dashboard
 connect traefik vps-edge_traefik-gw
@@ -20,3 +23,18 @@ connect traefik edge-kibana_front
 connect traefik edge-evebox_front
 connect traefik edge-arkime_front
 connect traefik edge-tanner_front
+# #3595 step 5: the non-APIARY socats (vps/apps/compose.yml, the Arcane
+# project vps-apps) have vps-edge_proxy in their compose file, so their boot
+# restore fails until swarm is up; this tool starts them then.
+start socat-python-api vps-edge_proxy
+start socat-redis-api vps-edge_proxy
+start socat-node-api vps-edge_proxy
+start socat-uptime-kuma vps-edge_proxy
+start socat-filebrowser vps-edge_proxy
+start socat-vui-blog vps-edge_proxy
+start socat-vui-blog-auth vps-edge_proxy
+start socat-svelte-blog vps-edge_proxy
+start socat-csharp-api vps-edge_proxy
+start socat-go-api vps-edge_proxy
+start socat-rust-api vps-edge_proxy
+start socat-upstream vps-edge_proxy
