@@ -61,6 +61,18 @@ declare -A CLIENT_CONTAINERS=(
   [tanner]=oidc-tanner               # TANNER's oauth2-proxy gateway
   ["traefik-dashboard"]=oidc-traefik # Traefik dashboard's oauth2-proxy gateway
 )
+# #3595 (#3587 phase H step 4): client id -> the swarm service that runs its
+# gateway now (swarm/stacks/edge-*, vps-edge). The gateway mounts the same
+# secrets directory, so after the write it only needs a restart. The Compose
+# service above stays the rollback: it is recreated only when the swarm
+# service does not exist (stack paused/removed and the Compose copy back).
+declare -A CLIENT_SERVICES=(
+  [kibana]=edge-kibana_oidc
+  [evebox]=edge-evebox_oidc
+  [arkime]=edge-arkime_oidc
+  [tanner]=edge-tanner_oidc
+  ["traefik-dashboard"]=vps-edge_oidc-traefik
+)
 CLIENTS=("${!CLIENT_CONTAINERS[@]}")
 
 kc_login "${ADMIN_ID}" "${KEYCLOAK_SECRETS_DIR}/admin-client-secret"
@@ -116,7 +128,7 @@ for client in "${CLIENTS[@]}"; do
     chown root:65532 '${VPS_SECRETS_DIR}/${client}/client-secret' && \
     chmod 440 '${VPS_SECRETS_DIR}/${client}/client-secret'" <"${kc_tmp}/${client}.secret"
   rm -f "${kc_tmp}/${client}.secret"
-  synced_containers+=("${CLIENT_CONTAINERS[$client]}")
+  synced_containers+=("${CLIENT_SERVICES[$client]}:${CLIENT_CONTAINERS[$client]}")
   echo "synced $client"
 done
 
@@ -126,7 +138,19 @@ done
 # means every row skipped -- say so rather than calling compose with zero
 # services.
 if ((${#synced_containers[@]})); then
-  ssh "$VPS_HOST" "cd /root/vps && docker compose up -d --force-recreate ${synced_containers[*]}"
+  # One "<swarm service>:<compose service>" word per synced gateway: restart
+  # the swarm service when it exists, else recreate the Compose rollback
+  # copy (all Compose ones on one command line, as before).
+  ssh "$VPS_HOST" "set -e; cd /root/vps; compose=''
+    for pair in ${synced_containers[*]}; do
+      svc=\${pair%%:*}; ctr=\${pair#*:}
+      if docker service inspect \"\$svc\" >/dev/null 2>&1; then
+        docker service update --force --quiet \"\$svc\" >/dev/null && echo \"restarted \$svc\"
+      else
+        compose=\"\$compose \$ctr\"
+      fi
+    done
+    if [ -n \"\$compose\" ]; then docker compose --profile legacy up -d --force-recreate \$compose; fi"
 else
   echo "no secrets synced; skipping gateway recreation" >&2
 fi

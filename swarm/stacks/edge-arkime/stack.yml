@@ -7,6 +7,8 @@
 # socat stays behind the `legacy` profile as the rollback (README.md).
 # The VPS daemon runs no-new-privileges for every container (#3593), which
 # replaces the per-service security_opt a stack cannot set.
+# #3595 step 4: the gateway itself (Compose oidc-arkime) now runs here as `oidc`;
+# Traefik reaches it on `front`. Its Compose copy is the legacy rollback too.
 services:
   socat:
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
@@ -53,6 +55,96 @@ services:
       labels:
         apiary.pause: safe
         apiary.pause.reason: "stateless TCP relay for the Arkime UI; the gateway shows an upstream error while paused"
+
+  # #3595 step 4: the gateway in front of this socat, moved from the Compose
+  # oidc-arkime. Traefik reaches it on `front` under its old name; it reaches
+  # the socat on `gw`. The settings that name the public domain are
+  # gateway.cfg (vps/oidc-gateway-config.sh), beside the client and cookie
+  # secrets in the mounted secrets directory (vps-edge/README.md). Same
+  # environment as vps-edge's oidc-traefik apart from the per-app lines.
+  oidc:
+    image: ghcr.io/xore-inc/base-oauth2-proxy:v7.15.6@sha256:4ceacc7c9324ed8c232c814d065b5c9250479319f6a719f86655577876a53154
+    command: ["--config=/run/secrets/oidc/gateway.cfg"]
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      OAUTH2_PROXY_PROVIDER: keycloak-oidc
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_PING_PATH: /__apiary_ping
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL: "true"
+      OAUTH2_PROXY_OIDC_EMAIL_CLAIM: preferred_username
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_COOKIE_HTTPONLY: "true"
+      OAUTH2_PROXY_COOKIE_SAMESITE: lax
+      OAUTH2_PROXY_COOKIE_EXPIRE: 30m
+      OAUTH2_PROXY_COOKIE_REFRESH: 2m
+      OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST: "true"
+      OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST_LIMIT: "8"
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      # PASS_ACCESS_TOKEN=false is the default; the stack linter refuses
+      # *TOKEN* values outside /run/secrets, so it is left unset.
+      OAUTH2_PROXY_PASS_AUTHORIZATION_HEADER: "false"
+      OAUTH2_PROXY_PASS_USER_HEADERS: "true"
+      OAUTH2_PROXY_SKIP_AUTH_STRIP_HEADERS: "true"
+      OAUTH2_PROXY_CLIENT_SECRET_FILE: /run/secrets/oidc/client-secret
+      OAUTH2_PROXY_COOKIE_SECRET_FILE: /run/secrets/oidc/cookie-secret
+      OAUTH2_PROXY_CLIENT_ID: arkime
+      OAUTH2_PROXY_ALLOWED_ROLES: arkime:access
+      OAUTH2_PROXY_COOKIE_NAME: __Host-apiary-arkime
+      OAUTH2_PROXY_UPSTREAMS: http://socat-hp-arkime:8005
+    volumes:
+      # Rewritten by sync-client-secrets.sh after a Keycloak import, which then
+      # restarts this service; a versioned swarm secret would need a stack
+      # change per import. Root-owned, group 65532 (the image user), 0440.
+      - type: bind
+        source: /root/vps/secrets/oidc/arkime
+        target: /run/secrets/oidc
+        read_only: true
+    networks:
+      gw: {}
+      front:
+        aliases: [oidc-arkime]
+    healthcheck:
+      # The Compose gateway's check (the image has no shell or client).
+      test: ["CMD", "/bin/oauth2-proxy", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.edge == true
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        order: start-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: start-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "login gateway for the Arkime UI: a pause only makes its public route answer 502"
+
 networks:
   gw:
     driver: overlay
@@ -61,5 +153,17 @@ networks:
       config:
         - subnet: 10.200.13.0/24
     attachable: true
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
+  # #3595 step 4: Traefik <-> gateway only, as the Compose bridge oidc-arkime
+  # was. Internal: nothing on it needs egress (the gateway's Keycloak calls
+  # leave through gw).
+  front:
+    driver: overlay
+    internal: true
+    attachable: true
+    ipam:
+      config:
+        - subnet: 10.200.65.0/24
     driver_opts:
       com.docker.network.driver.mtu: "1310"

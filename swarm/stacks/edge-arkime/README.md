@@ -39,3 +39,11 @@ ops/swarm/stackctl.py pause edge-arkime                 # from the workstation
 The gateway keeps both networks; with the stack at 0 the name resolves only
 to the Compose socat. To remove the stack, disconnect `oidc-arkime` from
 `edge-arkime_gw` first (see the subnet note in `ops/swarm/README.md`).
+
+## The gateway (#3595 step 4)
+
+Since step 4, this stack also runs the gateway as the service `oidc`. It was
+the Compose `oidc-arkime`. Traefik reaches it on the internal overlay
+`edge-arkime_front` under the old name, and it reaches the socat on `gw`.
+The settings, the cutover and the rollback are in `../vps-edge/README.md`.
+
