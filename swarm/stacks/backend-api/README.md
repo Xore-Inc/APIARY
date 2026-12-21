@@ -28,9 +28,9 @@ The Compose services stay behind the `legacy` profile, stopped with
 | Spools, results, uploads, request logs | the same host binds as in Compose | none |
 | Audit and config history, script payloads | volume `dashboard-state` | none |
 
-The Compose dashboard joins `backend-api_bff` through overlay-attach
-(`ops/swarm/hosts/homeserver-overlay-attach.txt`) until it is a stack itself
-(group 6).
+The dashboard stack (group 6, `swarm/stacks/dashboard`) joins `backend-api_bff`
+itself. Until then the Compose dashboard was attached there through
+overlay-attach.
 
 **mTLS listeners (#3870).** They keep running inside the tasks on 8443/8444
 and answer on `bff`. Compose also published them on the fibre link only
@@ -89,8 +89,14 @@ for c in hp-apiary-backend hp-apiary-backend-mounted; do
 done
 ```
 
-The dashboard finds the Compose services again under the same names on
-`honeynet`.
+Since the dashboard is a stack (group 6) it reaches the backend only on
+`backend-api_bff`, so also attach the Compose services there under their
+names:
+
+```bash
+docker network connect --alias backend-service backend-api_bff hp-apiary-backend
+docker network connect --alias backend-service-mounted backend-api_bff hp-apiary-backend-mounted
+```
 
 ## Later: precision
 

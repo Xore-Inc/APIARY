@@ -103,3 +103,6 @@ udp 19354
 # by the VPS edge-evebox and edge-arkime stacks over the hub
 tcp 19636
 tcp 19080
+# #3592 (#3587 phase E group 6): the dashboard (swarm/stacks/dashboard), reached by
+# the VPS vps-edge dashboard-next socat over the hub; the same host port as Compose
+tcp 19092
