@@ -2233,7 +2233,7 @@ curl -fsS -X PUT "$es_url/_all/_settings?expand_wildcards=all" \
 # depend on arkime-init succeeding, or one Arkime failure would block every
 # template here.
 arkime_legacy_wait=60
-while ( (arkime_legacy_wait >0) ); do
+while [ "$arkime_legacy_wait" -gt 0 ]; do
   if curl -fsS -o /dev/null "$es_url/_template/arkime_sessions3_template" 2>/dev/null; then
     echo "elasticsearch-setup: Arkime legacy template present, adding the composable catch-all"
     break
@@ -2241,7 +2241,7 @@ while ( (arkime_legacy_wait >0) ); do
   sleep 2
   arkime_legacy_wait=$((arkime_legacy_wait - 2))
 done
-if ( (arkime_legacy_wait <= 0) ); then
+if [ "$arkime_legacy_wait" -le 0 ]; then
   echo "elasticsearch-setup: Arkime legacy template did not appear within 60s --" \
     "adding the composable catch-all anyway (arkime-init may be disabled; if it" \
     "runs later it shadows this template and regenerates Arkime's own, so the" \
