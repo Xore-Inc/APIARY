@@ -7,7 +7,7 @@
 # Digest moved to python:3.14-slim 3.14.10 (catch-up, 2026-11-28; B5a #3941 kept 3.14):
 # python-flirt (pulled in by flare-capa) has no cp315 wheel and its pyo3 build
 # fails on 3.15 (max 3.14), verified 2026-11-27. Follow-up: move to 3.15 once python-flirt ships a cp315 wheel.
-FROM ghcr.io/xore-inc/base-python:3.14-slim@sha256:e9ceafdce131a1c0cf85ac3ecb95de4497699f1265c13763ddad586ade4c6647
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential libfuzzy-dev curl ca-certificates \
