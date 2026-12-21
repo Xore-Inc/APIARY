@@ -289,8 +289,10 @@ secrets:
     external: true
     name: backend-api_self_ips_v1
   service_token:
+    # v2 (#4963): rotated after v1 was exposed in a world-readable temp file.
+    # Revoked, not phased: no SERVICE_TOKEN_PREVIOUS, and v1 is removed.
     external: true
-    name: backend-api_service_token_v1
+    name: backend-api_service_token_v2
   actor_assertion_public_key:
     external: true
     name: backend-api_actor_assertion_public_key_v1

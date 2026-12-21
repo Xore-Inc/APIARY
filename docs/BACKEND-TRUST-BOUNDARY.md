@@ -873,6 +873,24 @@ Where the values go:
 - **Roll back a rotation inside the window:** swap the values
   (`SERVICE_TOKEN=<old>`, `_PREVIOUS=<new>`) on the backend and redeploy;
   BFFs on either value keep working.
+- **In the stacks (#3592, #4963):** the backend reads the Swarm secret
+  `backend-api_service_token_vN` (both `api` and `mounted`), and the dashboard
+  reads `service-token` in its secrets directory
+  (`/var/dockge/stacks/apiary-dashboard/secrets`, 0440 root:deploy-runner).
+  To revoke:
+  1. Generate the value as root into a 0700 directory
+     (`openssl rand -hex 32`, no newline).
+  2. `docker secret create backend-api_service_token_v<N+1> <that file>`.
+  3. Bump the name in `swarm/stacks/backend-api/stack.yml`, merge, and run
+     `stackctl deploy backend-api`.
+  4. Replace the dashboard's file in place and run
+     `docker service update --force dashboard_dashboard`.
+  5. Put the same value into the Compose rollback `.env` files
+     (`DASHBOARD_SERVICE_TOKEN` in honeypot-dashboard-backend and
+     honeypot-dashboard, `SERVICE_TOKEN` in apiary-dashboard).
+  6. Prove the old value gets 401 and the new one 200 with a valid actor
+     assertion. A bare token is 401 either way under `strict`.
+  7. Remove the old secret version.
 
 ### Export token (retired, #4424)
 
