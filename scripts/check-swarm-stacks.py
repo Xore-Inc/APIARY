@@ -227,6 +227,58 @@ def guard_list_overlap(root: Path) -> list[str]:
     ]
 
 
+HOST_GUARD = "ops/firewall/home-swarm-host-guard.sh"
+HOMESERVER_INSTALLER = "scripts/install-homeserver.sh"
+# Firewalld services that open a loopback-list port (Rocky's `public` zone
+# ships `cockpit`, i.e. 9090/tcp, the ghidra stack's port).
+FIREWALLD_SERVICE_PORTS = {"cockpit": ("tcp", 9090)}
+
+
+def loopback_ipv6_cover(root: Path) -> list[str]:
+    """#4977: docker-proxy listens on [::] too, and IPv6 never passes the IPv4
+    DOCKER-USER rules. The guard must drop the loopback list in its IPv6 chain
+    (hooked from INPUT), and the installer must take `cockpit` out of the
+    firewalld `public` zone and never open a loopback-list port there.
+    Skipped for a tree without the files (test fixtures)."""
+    errors: list[str] = []
+    loopback = _port_list(root, SWARM_LOOPBACK_PORTS)
+    guard = root / HOST_GUARD
+    if loopback and guard.is_file():
+        text = guard.read_text(encoding="utf-8")
+        for needle in (
+            "chain6=APIARY-SWARM-HOST6",
+            'ip6tables -w -I INPUT 1 -j "$chain6"',
+            'done <"$loopback"',
+        ):
+            if needle not in text:
+                errors.append(
+                    f"{HOST_GUARD}: no IPv6 drop for the loopback list ({needle!r} missing, #4977)"
+                )
+                break
+    installer = root / HOMESERVER_INSTALLER
+    if loopback and installer.is_file():
+        text = installer.read_text(encoding="utf-8")
+        if not re.search(
+            r"firewall-cmd --permanent --zone=public --remove-service=cockpit\b", text
+        ):
+            errors.append(
+                f"{HOMESERVER_INSTALLER}: must remove the cockpit service from firewalld "
+                "`public` (permanent), it opens loopback-only 9090 over IPv6 (#4977)"
+            )
+        for svc, port in FIREWALLD_SERVICE_PORTS.items():
+            if port in loopback and re.search(rf"--add-service={svc}\b", text):
+                errors.append(
+                    f"{HOMESERVER_INSTALLER}: adds firewalld service {svc} "
+                    f"({port[0]} {port[1]} is loopback-only, #4977)"
+                )
+        for proto, port in sorted(loopback):
+            if re.search(rf"--add-port={port}/{proto}\b", text):
+                errors.append(
+                    f"{HOMESERVER_INSTALLER}: opens loopback-only {proto} {port} in firewalld (#4977)"
+                )
+    return errors
+
+
 def _published(ports) -> list[tuple[str, int | None, str]]:
     """(protocol, published, mode) for long-syntax ports; short syntax -> mode 'ingress'."""
     out = []
@@ -568,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
         tpl = root / TEMPLATE
         if tpl.is_file():
             targets.append((tpl, True))
-    errors: list[str] = guard_list_overlap(root)
+    errors: list[str] = guard_list_overlap(root) + loopback_ipv6_cover(root)
     seen: dict[str, str] = {}
     for path, is_template in targets:
         errors += check_file(path, root, template=is_template)

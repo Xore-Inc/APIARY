@@ -3,6 +3,8 @@
 # drops every NEW flow Docker's publish DNAT rewrote to these ports (LAN,
 # tunnels, the VPS hub and local containers alike). Host processes reach them
 # on 127.0.0.1 through docker-proxy, which never passes FORWARD.
+# Over IPv6 (#4977) the guard's ip6tables chain drops every NEW flow to
+# these ports that does not arrive on lo (docker-proxy also listens on [::]).
 #
 # A port here must not also be in homeserver-swarm-host-ports.txt
 # (scripts/check-swarm-stacks.py checks both lists).

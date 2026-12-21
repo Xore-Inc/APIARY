@@ -2677,6 +2677,21 @@ step_ghidra_stack_start() {
     systemctl disable --now cockpit.socket 2>/dev/null || true
     systemctl stop cockpit.service 2>/dev/null || true
   fi
+  # The firewalld `public` zone (the uplinks) also allows the cockpit service,
+  # i.e. 9090/tcp. 9090 is now the ghidra stack's loopback-only port, and
+  # docker-proxy listens on [::]:9090 as well, so that rule opened it over
+  # IPv6 link-local from the LAN (#4977). home-swarm-host-guard.sh drops it
+  # in its IPv6 chain regardless; this keeps the zone honest. Runtime and
+  # permanent, no reload.
+  if command -v firewall-cmd >/dev/null 2>&1; then
+    if firewall-cmd --permanent --zone=public --query-service=cockpit >/dev/null 2>&1; then
+      echo "firewalld public allows cockpit (9090/tcp) -- removing it (#4977)"
+      firewall-cmd --permanent --zone=public --remove-service=cockpit >/dev/null
+    fi
+    if firewall-cmd --zone=public --query-service=cockpit >/dev/null 2>&1; then
+      firewall-cmd --zone=public --remove-service=cockpit >/dev/null
+    fi
+  fi
   local dir="/var/dockge/stacks/ghidra"
   local files=(-f compose.yml)
   [[ -f "$dir/compose.gpu.yml" ]] && files+=(-f compose.gpu.yml)
