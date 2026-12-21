@@ -1,3 +1,11 @@
+# LEGACY since #3587: cape-mongo runs as the swarm stack `cape-mongo`
+# (swarm/stacks/cape-mongo), deployed by Arcane, on the same volume and host
+# port. The service here is behind the `legacy` profile and is the rollback:
+# the stopped container cape-cape-mongo-1 (restart=no, #3956) is started again
+# with `docker start` after the stack is scaled to 0
+# (swarm/stacks/cape-mongo/README.md). A plain `docker compose up -d` starts
+# nothing.
+#
 # sandbox/cape/compose.yml — CAPE's MongoDB, deliberately isolated from this
 # repo's own docker-compose*.yml stacks, same reasoning sandbox/ghosts/
 # compose.yml's header gives for its own postgres: CAPE is a full platform
@@ -30,6 +38,8 @@
 
 services:
   cape-mongo:
+    # #3587: legacy rollback for the cape-mongo stack.
+    profiles: ['legacy']
     # Pinned per owner decision on #2380 (2026-08-27), closing the last
     # floating tag in the post-#1986 tree. Provenance is honest about one
     # thing: the digest was observed from the Docker Hub registry API (the
