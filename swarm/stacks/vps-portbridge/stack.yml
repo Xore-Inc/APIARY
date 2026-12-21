@@ -28,7 +28,9 @@
 #   apiary-manual-blackhole-pull writes manual.txt into the latter, and the
 #   Compose rollback finds both where it left them.
 # - The blackhole refresh was an opt-in Compose profile (not running); here it
-#   is defined with 0 replicas. Scale it to 1 to opt in.
+#   is defined with 0 replicas. To opt in, set its replicas to 1 here and run
+#   `stackctl ensure vps-portbridge` (a `docker service scale` is reset by the
+#   next ensure).
 # -  (30 on the VPS) is fixed here.
 
 x-deploy: &deploy
@@ -175,18 +177,28 @@ services:
     environment:
       BLACKHOLE_LIST: /blackhole/mass_scanner.txt
       REFRESH_INTERVAL_SECONDS: "86400"
+      RETRY_INTERVAL_SECONDS: "3600"
+      # #4929: the VPS endpoint proxy re-signs GitHub's TLS with a CA only the
+      # host trusts, so curl verifies against the host's bundle.
+      CURL_CA_BUNDLE: /etc/ssl/host-ca-bundle.pem
     configs:
       - {source: blackhole_refresh_script, target: /usr/local/bin/portbridge-blackhole-refresh.sh, mode: 0555}
     volumes:
       - type: volume
         source: blackhole
         target: /blackhole
+      - type: bind
+        source: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+        target: /etc/ssl/host-ca-bundle.pem
+        read_only: true
     healthcheck:
-      test: ["CMD", "sh", "-c", "kill -0 1"]
+      # #4929: healthy only while the list is fresh (two daily refreshes plus
+      # an hour), so a refresh that never succeeds is visible as unhealthy.
+      test: ["CMD", "sh", "-c", "find /blackhole/mass_scanner.txt -mmin -2940 | grep -q ."]
       interval: 60s
       timeout: 10s
       retries: 3
-      start_period: 30s
+      start_period: 120s
     deploy:
       <<: *deploy
       # Opt-in, as the Compose "blackhole" profile was: scale to 1 to enable.
@@ -233,5 +245,5 @@ configs:
     x-apiary-file: ./configs/portbridge-log-maintenance.sh
   blackhole_refresh_script:
     external: true
-    name: vps-portbridge_blackhole_refresh_script_v1
+    name: vps-portbridge_blackhole_refresh_script_v2
     x-apiary-file: ./configs/portbridge-blackhole-refresh.sh

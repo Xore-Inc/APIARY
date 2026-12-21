@@ -2375,8 +2375,9 @@ scratch twice, reaching the same blocker both times.
 **No workflow edit is needed.** Every `secrets.VPS_*` / `secrets.DOMAIN`
 reference already sits inside a job that declares
 `environment: production-vps` — `deploy.yml`'s `vps` job (`:231`, environment
-at `:234`), `diagnostics.yml`'s `vps` job (`:292`/`:295`), and
-`vps-start-blackhole.yml`'s `start-blackhole-profile` job (`:22`/`:24`). The
+at `:234`) and `diagnostics.yml`'s `vps` job (`:292`/`:295`).
+(`vps-start-blackhole.yml` was the third; #4929 retired it, since the
+blackhole refresh is now opt-in through the `vps-portbridge` stack.) The
 `home` jobs (`deploy.yml:21`, `diagnostics.yml:112`) read none of the five.
 Environment secrets also shadow repository secrets of the same name, so
 *writing* the environment copies is non-breaking on its own.
