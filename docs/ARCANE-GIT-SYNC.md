@@ -57,6 +57,21 @@ switch to a read-only deploy key or narrowly scoped token and set
 `sshHostKeyVerification` to strict (not `accept_new`) once the host key has
 been provisioned once.
 
+## Syncs on a remote agent (#3595)
+
+A GitOps sync can target a remote agent environment, `POST
+/agents/<agent id>/gitops/syncs`. The agent then clones the repository and
+deploys on its own host. The first one is `vps-apps` on the VPS agent
+(`vps/apps/compose.yml`, the non-APIARY socats; see
+`swarm/stacks/vps-traefik/README.md`). It is files-only (`redeployPolicy:
+never`): `?action=sync`, then `projects/<id>/deploy?action=redeploy` (or `up`),
+both on the agent's environment.
+
+The clone runs inside the agent container. On a host behind the Aikido TLS
+proxy (the VPS, precision), the agent must trust the host CA bundle, or the
+clone fails with `x509: certificate signed by unknown authority`.
+`ops/arcane-agent/compose.yml` mounts it over the image's `SSL_CERT_FILE`.
+
 ## Manifest import
 
 `scripts/install-homeserver.sh`'s `step_arcane_import_stacks` reads the
