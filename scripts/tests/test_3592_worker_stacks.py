@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKERS = {
     "ml-worker": ("ml-worker/docker-compose.yml", "ml-worker"),
     "auth-events-worker": ("auth-events-worker/docker-compose.yml", "auth-events-worker"),
+    "llm-worker": ("llm-worker/docker-compose.yml", "llm-worker"),
 }
 
 
@@ -65,12 +67,30 @@ class WorkerStacksTest(unittest.TestCase):
                 "AUTH_EVENTS_PAGE_SIZE",
             ):
                 if key in old:
-                    self.assertEqual(str(new[key]), str(old[key]), f"{stack} {key}")
+                    # A `${VAR:-default}` in Compose compares by its default.
+                    want = re.sub(r"^\$\{[A-Z_]+:-(.*)\}$", r"\1", str(old[key]))
+                    self.assertEqual(str(new[key]), want, f"{stack} {key}")
 
     def test_ml_home_net_stays_out_of_git(self) -> None:
         svc = load("swarm/stacks/ml-worker/stack.yml")["services"]["ml-worker"]
         self.assertNotIn("ML_HOME_NET", svc["environment"])
         self.assertIn("/run/secrets/ml_home_net", " ".join(svc["entrypoint"]))
+
+    def test_llm_worker_stays_in_captured_data_mode(self) -> None:
+        live = load("llm-worker/docker-compose.captured-data.yml")["services"]["llm-worker"]
+        svc = load("swarm/stacks/llm-worker/stack.yml")["services"]["llm-worker"]
+        env = svc["environment"]
+        self.assertEqual(env["LLM_DRY_RUN"], "false")
+        self.assertEqual(env["LLM_ALLOW_CAPTURED_DATA"], "true")
+        self.assertEqual(env["OLLAMA_URL"], live["environment"]["OLLAMA_URL"])
+        self.assertEqual(
+            env["LLM_EXPECTED_MODEL_DIGEST"], live["environment"]["LLM_EXPECTED_MODEL_DIGEST"]
+        )
+        self.assertEqual(env["LLM_PAYLOAD_ROOTS"], live["environment"]["LLM_PAYLOAD_ROOTS"])
+        self.assertEqual(svc["networks"], ["es", "ollama"])
+        mounts = {m["target"]: m for m in svc["volumes"]}
+        for target in ("/payloads/cowrie", "/payloads/scripts"):
+            self.assertTrue(mounts[target]["read_only"], target)
 
     def test_keycloak_is_not_joined(self) -> None:
         doc = load("swarm/stacks/auth-events-worker/stack.yml")

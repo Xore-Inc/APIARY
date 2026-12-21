@@ -1,0 +1,148 @@
+# #3592 (#3587 phase E, group 3): the Compose project llm-worker (captured-data
+# deploy, docker-compose.captured-data-deploy.yml) as a stack pinned to the
+# homeserver. Same worker and settings as the live Compose container, whose
+# service stays in llm-worker/docker-compose.yml as the rollback under the
+# legacy profile (README.md next to this file). It also ends #4892 for this
+# worker: a swarm task that loses the overlay race at boot is retried by the
+# orchestrator, while a Compose container stayed exited.
+#
+# Differences a stack forces, and what covers them:
+# - The image is the CI build ghcr.io/xore-inc/honeypot-llm-worker, pinned by
+#   digest, instead of Arcane's local build of llm-worker/.
+# - Captured-data mode is spelled out here (LLM_ENABLED, LLM_DRY_RUN=false,
+#   LLM_ALLOW_CAPTURED_DATA, ES_HOST set), the values of the live .env. The
+#   worker's own #2234 guard still refuses captured-data mode without ES_HOST.
+# - Elasticsearch is reached as elasticsearch:9200 on the D2 overlay apiary-es
+#   instead of through honeypot-llm-data and the shim (:9243). The worker
+#   never used honeypot-llm (the backend's bridge) or synthetic-only (an
+#   empty internal bridge); both are dropped.
+# - Ollama is the llm stack's `ollama` on its attachable overlay llm_ollama,
+#   as before.
+# - The ES password is a swarm secret read through ES_PASSWORD_FILE.
+# - /tmp is a 16 MiB tmpfs as before; a stack cannot set its owner, so its
+#   mode is 1777 instead of 0700 owned by 10001. The task's root filesystem
+#   stays read-only and the task runs as 10001.
+services:
+  llm-worker:
+    image: ghcr.io/xore-inc/honeypot-llm-worker@sha256:78586d2308c11031724004c9c0f198cbdfb26b8a29587f842b1e7c045f44354f
+    environment:
+      LLM_ENABLED: "true"
+      LLM_DRY_RUN: "false"
+      LLM_ALLOW_CAPTURED_DATA: "true"
+      LLM_SESSION_ENABLED: "true"
+      LLM_PAYLOAD_ENABLED: "true"
+      # #1660 was the reason it stayed off; the live .env has it on.
+      LLM_DAILY_REPORT_ENABLED: "true"
+      LLM_MODEL: apiary/orcacyber-nano:mix-13g
+      LLM_EXPECTED_MODEL_DIGEST: 2e8d8c790da9a4390720f3326c9285c7969b3d6446d8f37ee717e0ad8e8d56ac
+      LLM_EMBEDDING_ENABLED: "false"
+      LLM_EMBEDDING_MODEL: nomic-embed-text:latest
+      LLM_EMBEDDING_EXPECTED_DIGEST: ""
+      LLM_CONTEXT_LENGTH: "8192"
+      LLM_OUTPUT_TOKENS: "512"
+      LLM_KEEP_ALIVE: 10m
+      LLM_TRANSCRIPT_CACHE_ENABLED: "true"
+      LLM_TRANSCRIPT_CACHE_TTL_HOURS: "168"
+      LLM_PAYLOAD_ROOTS: /payloads/cowrie:/payloads/scripts/script-payloads
+      POLL_INTERVAL: "60"
+      MAX_CONTENT_CHARS: "12000"
+      MAX_PAYLOAD_BYTES: "1048576"
+      MAX_EVENTS_PER_CYCLE: "2000"
+      MAX_JOBS_PER_CYCLE: "20"
+      MAX_PAYLOAD_SCAN_FILES: "5000"
+      MAX_PAYLOAD_SCAN_BYTES: "67108864"
+      SESSION_IDLE_SECONDS: "300"
+      SESSION_LOOKBACK_SECONDS: "3600"
+      DAILY_REPORT_HOUR: "6"
+      LOG_LEVEL: INFO
+      ES_HOST: https://elasticsearch:9200
+      ES_USERNAME: apiary-llm-worker
+      ES_PASSWORD_FILE: /run/secrets/es_password
+      ES_CA_CERT: /etc/apiary/es-ca/ca.crt
+      OLLAMA_URL: http://ollama:11434
+    secrets:
+      - source: es_password
+        target: es_password
+        mode: 0400
+        uid: "10001"
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/cowrie/downloads
+        target: /payloads/cowrie
+        read_only: true
+      - type: volume
+        source: dashboard-state
+        target: /payloads/scripts
+        read_only: true
+      - type: bind
+        source: /etc/apiary/es-ca
+        target: /etc/apiary/es-ca
+        read_only: true
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 16777216
+          mode: 01777
+    read_only: true
+    cap_drop: [ALL]
+    networks: [es, ollama]
+    healthcheck:
+      test: ["CMD", "python", "worker.py", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+          pids: 128
+      restart_policy:
+        condition: any
+        delay: 10s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # One worker per job queue and GPU slot.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "LLM analysis worker; queued jobs wait in Elasticsearch and run after resume"
+
+secrets:
+  # Created from stdin (README.md).
+  es_password:
+    external: true
+    name: llm-worker_es_password_v1
+
+volumes:
+  # The backend's dashboard state (script payloads), read-only here.
+  dashboard-state:
+    external: true
+    name: dashboard-state
+
+networks:
+  es:
+    # The D2 overlay (#3582), created by hand once, not by any stack.
+    external: true
+    name: apiary-es
+  ollama:
+    # The llm stack's attachable overlay; Ollama answers as `ollama`.
+    external: true
+    name: llm_ollama
