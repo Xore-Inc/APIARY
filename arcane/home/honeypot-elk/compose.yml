@@ -172,8 +172,18 @@ services:
   # depends on the swarm at boot (#3837), and apiary-overlay-attach starts the
   # shim after a dockerd restart (ops/swarm/hosts/homeserver-overlay-attach.txt).
   # Never a published port (portbridge forwards the public 9200 to 10.8.0.2).
+  #
+  # #4892 (Xore 2026-12-21): retired. Every client now joins the apiary-es
+  # overlay itself and uses https://elasticsearch:9200 (the homeserver
+  # timers, the ES operator-state backup, the gpu-queue clients, the doc-count
+  # watch and honeypot-init's one-shots). The container stays as a stopped
+  # restart=no rollback copy (#3956) under the legacy profile, which a sync
+  # never starts. Rollback: drop the profile here and in the clients' network
+  # and URL, `docker start hp-elasticsearch-shim`, and put its `start` line
+  # back in ops/swarm/hosts/homeserver-overlay-attach.txt.
   elasticsearch-shim:
     <<: *runtime-defaults
+    profiles: [legacy]
     image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
     container_name: hp-elasticsearch-shim
     restart: unless-stopped

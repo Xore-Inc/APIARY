@@ -153,7 +153,7 @@ class PythonGuardTest(unittest.TestCase):
             self.refuse(s.url)
         message = str(ctx.exception)
         self.assertIn("nexusai-logging-prod", message)
-        self.assertIn("9243", message, "says where the real cluster is")
+        self.assertIn("9200", message, "says where the real cluster is")
 
     def test_credentials_in_the_url_are_not_echoed(self):
         with Server("decoy") as s:

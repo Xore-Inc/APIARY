@@ -115,7 +115,8 @@ class ElasticsearchStackTest(unittest.TestCase):
             self.compose["volumes"]["es-data"], {"name": "honeypot-elk_es-data", "external": True}
         )
         shim = self.compose["services"]["elasticsearch-shim"]
-        self.assertNotIn("profiles", shim)
+        # #4892: retired, a legacy rollback copy (its clients join apiary-es).
+        self.assertEqual(shim["profiles"], ["legacy"])
         self.assertNotIn("ports", shim)
         self.assertTrue(shim["read_only"])
         self.assertEqual(shim["cap_drop"], ["ALL"])
@@ -142,11 +143,15 @@ class ElasticsearchStackTest(unittest.TestCase):
         body = body[: body.index("\n}\n")]
         start = body.index("docker service inspect elasticsearch_es")
         stack_branch = body[start : body.index("    return\n", start)]
-        self.assertIn("--wait --no-recreate elasticsearch-shim", stack_branch)
+        # #4892: the shim is a legacy rollback copy; the installer never starts it.
+        self.assertNotIn("elasticsearch-shim\n", stack_branch)
         self.assertNotIn("--no-recreate elasticsearch\n", stack_branch)
         # #4806: without the elk stack, its legacy services start next to the
         # ES stack, never the legacy ES itself, not even as a dependency.
-        self.assertIn("grep -vx -e elasticsearch -e kibana -e filebeat-relay", stack_branch)
+        self.assertIn(
+            "grep -vx -e elasticsearch -e kibana -e filebeat-relay -e elasticsearch-shim",
+            stack_branch,
+        )
         self.assertIn("--profile legacy up -d --no-deps", stack_branch)
 
 

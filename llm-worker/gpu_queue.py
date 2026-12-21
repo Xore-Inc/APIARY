@@ -141,7 +141,7 @@ def _raw_request(es_host: str, method: str, path: str, data: bytes | None) -> tu
         "run",
         "--rm",
         "--network",
-        os.environ.get("GPU_QUEUE_ES_NETWORK", "apiary-es-clients"),
+        os.environ.get("GPU_QUEUE_ES_NETWORK", "apiary-es"),
     ]
     # #3981: the host tool's own ES user as a root 0600 curl config (-K,
     # bind-mounted, never in argv) and the CA for an https ES_HOST.

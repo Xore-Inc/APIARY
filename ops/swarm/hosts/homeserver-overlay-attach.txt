@@ -61,12 +61,11 @@ start hp-apiary-backend llm_ollama
 # `docker network connect backend-api_bff hp-apiary-dashboard` once
 # (swarm/stacks/dashboard/README.md).
 
-# arcane/home/honeypot-elk: the shim that answers as `elasticsearch` on
-# honeynet and honeypot-llm-data and forwards to the elasticsearch stack on the
-# D2 overlay apiary-es (#3582, #3596 leg D). It replaced the D2 line
-# `connect hp-elasticsearch apiary-es elasticsearch` (the Compose ES is the
-# stopped rollback now; re-add that line only together with a rollback).
-start hp-elasticsearch-shim apiary-es
+# arcane/home/honeypot-elk: hp-elasticsearch-shim answered as `elasticsearch`
+# on apiary-es-clients and honeypot-llm-data and forwarded to the
+# elasticsearch stack on the D2 overlay apiary-es (#3582, #3596 leg D). Retired
+# in #4892: its clients join apiary-es themselves. It is a stopped rollback
+# copy; a rollback to it re-adds `start hp-elasticsearch-shim apiary-es` here.
 
 # #4806: filebeat runs in the elk stack; this relay served http://filebeat:5066
 # to the Compose backend and worker. Rollback only since #3592 (they are stacks

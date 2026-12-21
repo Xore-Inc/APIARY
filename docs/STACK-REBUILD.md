@@ -28,7 +28,7 @@ script doesn't touch.
 > **Do not mistake the decoy for the data cluster (#4012).** A service on port 9200 that
 > answers as Elasticsearch 7.17.9, cluster `nexusai-logging-prod`, is the multipot decoy
 > (homeserver `10.8.0.2:19200`, public 9200 on the VPS). The real cluster is the Swarm
-> service `elasticsearch_es`, reached only as `https://elasticsearch:9243` with
+> service `elasticsearch_es`, reached only as `https://elasticsearch:9200` on the `apiary-es` overlay with
 > credentials. See [`elasticsearch-security.md`](elasticsearch-security.md).
 
 Since #258 split the stack into independent Arcane-managed projects

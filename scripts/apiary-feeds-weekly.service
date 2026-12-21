@@ -7,7 +7,7 @@ After=docker.service network-online.target
 Type=oneshot
 # Runs as root: it writes /var/lib/apiary/{knowledge,rules}, starts the
 # compile container with no network and the load container on
-# apiary-es-clients with the feed user's root 0600 curl config. The scripts
+# apiary-es (the Elasticsearch overlay) with the feed user's root 0600 curl config. The scripts
 # are the root-owned copies installed by scripts/install-upstream-feeds.sh
 # (systemd cannot execute from /home on this host, SELinux).
 EnvironmentFile=-/etc/default/apiary-feeds

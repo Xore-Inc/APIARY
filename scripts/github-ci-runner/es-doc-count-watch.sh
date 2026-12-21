@@ -7,8 +7,8 @@
 # secured (#3981): the watch's own user `apiary-doc-count-watch` (monitor and
 # view_index_metadata on the telemetry families, read_ilm; it cannot read a
 # document) sits in a root 0600 curl config the runner cannot read. This
-# helper runs the collect step as root in a throwaway container on
-# apiary-es-clients and prints only the JSON report, so the credential never
+# helper runs the collect step as root in a throwaway container on the
+# apiary-es overlay (the elasticsearch stack's network) and prints only the JSON report, so the credential never
 # reaches the runner's environment, argv or logs. The script it runs is the
 # root-owned copy installed next to this file, not the runner's checkout. It
 # takes no arguments on purpose.
@@ -22,14 +22,14 @@ if [ ! -f "$curlrc" ]; then
   exit 2
 fi
 install -d -m 0700 -o root -g root "$state"
-# Same pinned image as sensor-freshness-watch.service: apiary-es-clients is
-# internal, so nothing can be fetched at run time.
-exec docker run --rm --network apiary-es-clients \
+# Same pinned image as sensor-freshness-watch.service: apiary-es is internal,
+# so nothing can be fetched at run time.
+exec docker run --rm --network apiary-es \
   --mount "type=bind,source=$helpers/es-doc-count-watch.py,target=/w/watch.py,readonly" \
   --mount "type=bind,source=$curlrc,target=/run/es.curlrc,readonly" \
   --mount "type=bind,source=/etc/apiary/es-ca.crt,target=/run/es-ca.crt,readonly" \
   --mount "type=bind,source=$state,target=/state" \
-  -e ELASTICSEARCH_URL=https://elasticsearch:9243 \
+  -e ELASTICSEARCH_URL=https://elasticsearch:9200 \
   -e ES_CURL_CONFIG=/run/es.curlrc \
   -e ES_CA_CERT=/run/es-ca.crt \
   ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165 \

@@ -79,7 +79,7 @@ def common(p):
         help="benchmark Ollama container to inspect for its URL (llm-bench-ollama-next: the one-off 0.40.19 side instance, see docs/llm-benchmark.md)",
     )
     p.add_argument(
-        "--es-host", default=os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
+        "--es-host", default=os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9200")
     )
     p.add_argument(
         "--live-ollama",
@@ -106,7 +106,7 @@ def main(argv=None) -> int:
     b = sub.add_parser("build", help="build a suite file from real data (homeserver only)")
     b.add_argument("suite", choices=SUITES)
     b.add_argument(
-        "--es-host", default=os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
+        "--es-host", default=os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9200")
     )
     b.add_argument("--out", type=Path, required=True)
     b.add_argument("--labels", type=Path, default=None, help="reviewed label overrides")

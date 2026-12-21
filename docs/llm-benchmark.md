@@ -152,14 +152,14 @@ largest context reached, and GPU-only vs offloaded (Ollama `size_vram`/`size`).
 docker compose -p llm-bench -f analysis/llm-bench/compose.yml up -d
 cd analysis/llm-bench
 # build (read-only ES user apiary-llm-bench, ops/elasticsearch/security.json);
-# LLMBENCH_ES_DIRECT talks TLS straight to the shim's apiary-es-clients address
-# instead of one curl container per request (needed for full-retention scrolls)
-SHIM=$(docker inspect hp-elasticsearch-shim -f '{{(index .NetworkSettings.Networks "apiary-es-clients").IPAddress}}')
-sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9243 GPU_QUEUE_ES_NETWORK=apiary-es-clients \
-  GPU_QUEUE_ES_CURL_CONFIG=/etc/apiary/es-clients/apiary-llm-bench.curlrc LLMBENCH_ES_DIRECT=$SHIM:9243 \
+# One curl container per request on the apiary-es overlay (#4892: the shim and
+# its host-reachable bridge address are retired, so LLMBENCH_ES_DIRECT only
+# works from a container on apiary-es, as LLMBENCH_ES_DIRECT=elasticsearch:9200)
+sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9200 GPU_QUEUE_ES_NETWORK=apiary-es \
+  GPU_QUEUE_ES_CURL_CONFIG=/etc/apiary/es-clients/apiary-llm-bench.curlrc \
   python -m llmbench build event --out /var/lib/llm-bench/suites/event-v2.json --source honeypot-v2
 # run (lease on by default; the GPU queue's root-only curl config, same direct transport)
-sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9243 GPU_QUEUE_ES_NETWORK=apiary-es-clients LLMBENCH_ES_DIRECT=$SHIM:9243 \
+sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9200 GPU_QUEUE_ES_NETWORK=apiary-es \
   python -m llmbench run event --suite-file /var/lib/llm-bench/suites/event-v2.json --models qwen3:14b,…
 python -m llmbench fit --models … --contexts 32768,65536,98304,131072 --kv-type q8_0 --stop-on-offload
 # KV dtype sweep: recreate the benchmark Ollama with another cache type first

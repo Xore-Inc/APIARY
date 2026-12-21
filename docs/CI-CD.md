@@ -2593,7 +2593,7 @@ that are rebuilt every cycle (`flow-links-v1`, `cred-reuse-v1`, `campaigns-v1`,
 How it runs: the root helper `/opt/github-ci-runner-helpers/es-doc-count-watch.sh`
 (installed with its script by `install-deploy-runner.sh --helpers-only`, and
 granted by NOPASSWD) runs `scripts/es-doc-count-watch.py collect` in a throwaway
-container on `apiary-es-clients`. It runs as the ES user `apiary-doc-count-watch`
+container on the `apiary-es` overlay. It runs as the ES user `apiary-doc-count-watch`
 (`monitor` + `view_index_metadata` on those families, `read_ilm`; it cannot read
 a document), keeps the last counts in `/var/lib/apiary-doc-count-watch/state.json`
 and prints only the JSON report. The job then runs `report` with the GitHub token.

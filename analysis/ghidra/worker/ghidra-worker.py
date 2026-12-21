@@ -343,7 +343,7 @@ GPU_QUEUE_ENABLED = os.environ.get("GPU_QUEUE_ENABLED", "true").strip().lower() 
     "yes",
     "on",
 )
-GPU_QUEUE_ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
+GPU_QUEUE_ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9200")
 # Measured for CyberBuddy-CyberOps-9B at the ghidra slot's context (32768) with
 # the q8_0 KV cache: 5,478 MiB over the #4245 ghidra-v3 suite (docs/llm-
 # benchmark.md section 13; qwen3:14b, the rollback, 11,742 -> 12800). Rounded

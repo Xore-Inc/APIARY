@@ -516,7 +516,7 @@ def sigma_status(root: str) -> dict:
 
 
 # --------------------------------------------------------------------------
-# run (sigma image, apiary-es-clients)
+# run (sigma image, apiary-es)
 # --------------------------------------------------------------------------
 
 
@@ -527,8 +527,8 @@ def refuse_es_decoy(url):
     Port 9200 on the WireGuard side (and public 9200 on the VPS) belongs to the
     multipot Elasticsearch decoy: Elasticsearch 7.17.9, cluster
     `nexusai-logging-prod`. It is meant to fool attackers and it fools tools
-    and agents just as well. The real cluster only answers behind the shim,
-    https://elasticsearch:9243, and wants credentials. The probe sends none, so a
+    and agents just as well. The real cluster only answers on the apiary-es overlay,
+    https://elasticsearch:9200, and wants credentials. The probe sends none, so a
     secured cluster answers 401 and passes; only an open endpoint that
     announces the decoy's banner is refused. The decoy is plain HTTP, so an https
     URL is never probed (no certificate checks to bypass). Copy kept identical in every
@@ -555,7 +555,7 @@ def refuse_es_decoy(url):
         raise SystemExit(
             f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
             "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
-            "reached through the shim, https://elasticsearch:9243, with credentials "
+            "reached on the apiary-es overlay, https://elasticsearch:9200, with credentials "
             "(docs/elasticsearch-security.md)."
         )
 
@@ -565,7 +565,7 @@ def refuse_es_decoy(url):
 
 class Es:
     def __init__(self):
-        url = os.environ.get("ES_URL", "https://elasticsearch:9243").rstrip("/")
+        url = os.environ.get("ES_URL", "https://elasticsearch:9200").rstrip("/")
         refuse_es_decoy(url)
         parts = urllib.parse.urlsplit(url)
         if parts.scheme != "https" or parts.hostname != "elasticsearch":

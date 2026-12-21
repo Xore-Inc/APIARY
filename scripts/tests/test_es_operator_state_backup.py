@@ -700,11 +700,9 @@ class TransportTest(unittest.TestCase):
         config.write_text('user = "apiary-operator-backup:not-a-real-secret"\n')
         ca = self.tmp / "ca.crt"
         ca.write_text("ca")
-        self.env(ES_CURL_CONFIG=str(config), ES_CA_CERT=str(ca), ES_NETWORK="apiary-es-clients")
-        argv = self.mod.default_transport("https://elasticsearch:9243")
-        self.assertEqual(
-            argv[:6], ["docker", "run", "--rm", "-i", "--network", "apiary-es-clients"]
-        )
+        self.env(ES_CURL_CONFIG=str(config), ES_CA_CERT=str(ca), ES_NETWORK="apiary-es")
+        argv = self.mod.default_transport("https://elasticsearch:9200")
+        self.assertEqual(argv[:6], ["docker", "run", "--rm", "-i", "--network", "apiary-es"])
         self.assertIn(f"{config}:/run/apiary-es.curlrc:ro", argv)
         self.assertIn(f"{ca}:/run/apiary-es-ca.crt:ro", argv)
         image = argv.index(self.mod.CURL_IMAGE)
@@ -718,7 +716,7 @@ class TransportTest(unittest.TestCase):
         argv = self.mod.default_transport("http://elasticsearch:9200")
         self.assertEqual(
             argv,
-            ["docker", "run", "--rm", "-i", "--network", "apiary-es-clients", self.mod.CURL_IMAGE],
+            ["docker", "run", "--rm", "-i", "--network", "apiary-es", self.mod.CURL_IMAGE],
         )
 
     def test_request_never_hands_curl_a_host_output_path(self):

@@ -67,8 +67,8 @@ Usage:
                                                        # ...into scratch indices
 
 Env:
-  ES_URL               base URL                     (default https://elasticsearch:9243)
-  ES_NETWORK           Docker network to join       (default apiary-es-clients)
+  ES_URL               base URL                     (default https://elasticsearch:9200)
+  ES_NETWORK           Docker network to join       (default apiary-es)
   ES_CURL_BIN          command used to reach ES instead of the pinned
                        container (shlex-split; e.g. `curl`)
   ES_CURL_CONFIG       curl config file holding this tool's credential,
@@ -643,7 +643,7 @@ def default_transport(base: str = "") -> list[str]:
         "--rm",
         "-i",
         "--network",
-        os.environ.get("ES_NETWORK", "apiary-es-clients"),
+        os.environ.get("ES_NETWORK", "apiary-es"),
     ]
     tail: list[str] = []
     if config:
@@ -675,8 +675,8 @@ def refuse_es_decoy(url):
     Port 9200 on the WireGuard side (and public 9200 on the VPS) belongs to the
     multipot Elasticsearch decoy: Elasticsearch 7.17.9, cluster
     `nexusai-logging-prod`. It is meant to fool attackers and it fools tools
-    and agents just as well. The real cluster only answers behind the shim,
-    https://elasticsearch:9243, and wants credentials. The probe sends none, so a
+    and agents just as well. The real cluster only answers on the apiary-es overlay,
+    https://elasticsearch:9200, and wants credentials. The probe sends none, so a
     secured cluster answers 401 and passes; only an open endpoint that
     announces the decoy's banner is refused. The decoy is plain HTTP, so an https
     URL is never probed (no certificate checks to bypass). Copy kept identical in every
@@ -703,7 +703,7 @@ def refuse_es_decoy(url):
         raise SystemExit(
             f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
             "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
-            "reached through the shim, https://elasticsearch:9243, with credentials "
+            "reached on the apiary-es overlay, https://elasticsearch:9200, with credentials "
             "(docs/elasticsearch-security.md)."
         )
 
@@ -747,7 +747,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {name:<34} {why}")
         return 0
 
-    base = os.environ.get("ES_URL", "https://elasticsearch:9243")
+    base = os.environ.get("ES_URL", "https://elasticsearch:9200")
     refuse_es_decoy(base)
     es = Es(base, default_transport(base), positive_int("ES_CURL_TIMEOUT", 120))
 

@@ -4,8 +4,8 @@
 # zeek-proxy. Their Compose services stay defined
 # behind `profiles: [legacy]` as the rollback (see README.md next to this
 # file). Elasticsearch and Kibana are their own stacks already (#3596);
-# hp-elasticsearch-shim stays Compose until the last Compose consumer of
-# elasticsearch:9200/9243 has moved (#3592).
+# hp-elasticsearch-shim retired once its last clients joined apiary-es
+# themselves (#4892); it is a stopped legacy rollback copy.
 #
 # Differences a stack forces, and what covers them:
 # - Elasticsearch is `https://elasticsearch:9200` on the apiary-es overlay
