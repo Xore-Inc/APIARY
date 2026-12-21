@@ -280,16 +280,14 @@ follow-up, then natively). It was disabled and deleted from the live realm and
 removed from the export in #3834 (2026-11-16), together with the rewrite
 client's `beta.` soak redirect URI, web origin and post-logout URI.
 
-Deploy `vps/docker-compose.yml`, `vps/traefik/traefik.yml`, and a production-
-rendered `vps/traefik/dynamic.yml` into the existing VPS stack. Do not start a
-second Compose project. Confirm the existing Compose project label before a
-manual deployment:
+Deploy `vps/traefik/traefik.yml` and a production-rendered
+`vps/traefik/dynamic.yml` (written in place) into `/root/vps/traefik`. Traefik
+and the gateways run as swarm stacks since #3595 (`vps-traefik`, `vps-edge`,
+`edge-*`); `vps/docker-compose.yml` only holds their stopped rollback copies.
+After a `traefik.yml` change, restart the task on the VPS:
 
 ```bash
-docker inspect traefik \
-  --format '{{ index .Config.Labels "com.docker.compose.project" }}'
-docker compose --env-file .env -f docker-compose.yml config --quiet
-docker compose --env-file .env -f docker-compose.yml up -d
+docker service update --force vps-traefik_traefik
 ```
 
 ## 4. DNS, TLS, and Traefik behavior

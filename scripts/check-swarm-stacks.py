@@ -57,6 +57,10 @@ Per service:
     follow the same port rules: `mode: host` only (an ingress port would be
     published on every node, the VPS public address included) and every
     published port in the guard list.
+  - edge services (`node.labels.edge == true`, #3595: Traefik's 80/443) publish
+    only with `mode: host` too. An ingress port would open on every node and
+    the mesh would replace the client's address that Traefik logs and the
+    Cloudflare origin guard filters on.
   - homeserver-pinned services never publish tcp 5432, 6379 or 9200:
     portbridge forwards those public ports to 10.8.0.2 for the decoys (#3596).
   - no short-syntax `tmpfs:` (Arcane's stack deploy drops it, #3888); use a
@@ -144,6 +148,7 @@ GPU_PIN = re.compile(r"^node\.labels\.gpu\s*==\s*true$")
 # Constraints that settle whether a task may run on the homeserver (#3722).
 _WS = r"\s*"
 HOMESERVER_EXCLUDE = re.compile(rf"^node\.labels\.(sensor{_WS}=={_WS}false|edge{_WS}=={_WS}true)$")
+EDGE_PIN = re.compile(rf"^node\.labels\.edge{_WS}=={_WS}true$")
 HOMESERVER_PIN = re.compile(
     rf"^(node\.labels\.sensor{_WS}=={_WS}true|node\.labels\.gpu{_WS}=={_WS}true|node\.hostname{_WS}=={_WS}supermicro)$"
 )
@@ -451,6 +456,15 @@ def check_file(path: Path, root: Path, *, template: bool = False) -> list[str]:
                     err(
                         f"{where}: published {proto} {pub} is not in {SWARM_HOST_PORTS}; "
                         "home-swarm-host-guard.sh would leave it open on the LAN"
+                    )
+
+        elif any(EDGE_PIN.match(c) for c in constraints):
+            for _proto, pub, mode in published:
+                if mode != "host" or pub is None:
+                    err(
+                        f"{where}: an edge port must use long syntax with `mode: host` and an explicit "
+                        "`published:`; `mode: ingress` would open it on every node and hide the client's "
+                        "address (#3595)"
                     )
 
         if published:

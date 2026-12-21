@@ -1,6 +1,10 @@
 # VPS — Traefik reverse proxy + socat bridges
-# Every socat service must be on the 'proxy' network so Traefik can reach it.
-# The socat command forwards from the proxy network into the WireGuard tunnel (10.8.0.2).
+# #3595 (#3587 phase H): everything that ran here moved. Traefik is the swarm
+# stack vps-traefik, the APIARY bridges and gateways are vps-edge and edge-*,
+# the sensors vps-capture, vps-suricata and vps-portbridge, and the non-APIARY
+# socats are the Arcane Compose project vps-apps (vps/apps/compose.yml). The
+# definitions below stay behind `profiles: ['legacy']` as the stopped rollback
+# copies; only the one-shot suricata-update still runs from this file (#4910).
 #
 # Identity is provided by the homeserver Keycloak stack. Protected upstreams
 # use native OIDC or one isolated oauth2-proxy gateway per application.
@@ -126,6 +130,9 @@ services:
   traefik:
     image: ghcr.io/xore-inc/base-traefik:v3.8.3@sha256:713c0f76800ecd5f2cc98ad1f0d6999e120cdb772ce3a1eb577129d3e0ec2a9f
     container_name: traefik
+    # #3595 (#3587 phase H step 5): LEGACY, the rollback for the swarm stack
+    # vps-traefik (swarm/stacks/vps-traefik/README.md); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     ports:
       - "443:443"
@@ -317,6 +324,8 @@ services:
   traefik-log-rotate:
     image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
     container_name: hp-traefik-log-rotate
+    # #3595 step 5: LEGACY with traefik; the vps-traefik task rotates its own log.
+    profiles: ['legacy']
     restart: unless-stopped
     # Shares Traefik's PID namespace so it can signal it without a Docker
     # socket. Handing the internet-facing host's log rotator the socket would
@@ -353,89 +362,11 @@ services:
           cpus: "0.1"
           memory: 32M
 
-  socat-python-api:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-python-api
-    restart: unless-stopped
-    command: TCP4-LISTEN:5000,fork,reuseaddr TCP4:10.8.0.2:5000
-    networks: [proxy]
-
-  socat-redis-api:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-redis-api
-    restart: unless-stopped
-    command: TCP4-LISTEN:5001,fork,reuseaddr TCP4:10.8.0.2:5001
-    networks: [proxy]
-
-  socat-node-api:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-node-api
-    restart: unless-stopped
-    command: TCP4-LISTEN:3000,fork,reuseaddr TCP4:10.8.0.2:3000
-    networks: [proxy]
-
-  socat-uptime-kuma:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-uptime-kuma
-    restart: unless-stopped
-    command: TCP4-LISTEN:3001,fork,reuseaddr TCP4:10.8.0.2:3001
-    networks: [proxy]
-
-  socat-filebrowser:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-filebrowser
-    restart: unless-stopped
-    command: TCP4-LISTEN:8070,fork,reuseaddr TCP4:10.8.0.2:8070
-    networks: [proxy]
-
-  socat-vui-blog:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-vui-blog
-    restart: unless-stopped
-    command: TCP4-LISTEN:3000,fork,reuseaddr TCP4:10.8.0.2:3000
-    networks: [proxy]
-
-  socat-vui-blog-auth:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-vui-blog-auth
-    restart: unless-stopped
-    command: TCP4-LISTEN:3000,fork,reuseaddr TCP4:10.8.0.2:3000
-    networks: [proxy]
-
-  socat-svelte-blog:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-svelte-blog
-    restart: unless-stopped
-    command: TCP4-LISTEN:4174,fork,reuseaddr TCP4:10.8.0.2:4174
-    networks: [proxy]
-
-  socat-csharp-api:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-csharp-api
-    restart: unless-stopped
-    command: TCP4-LISTEN:5002,fork,reuseaddr TCP4:10.8.0.2:5002
-    networks: [proxy]
-
-  socat-go-api:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-go-api
-    restart: unless-stopped
-    command: TCP4-LISTEN:5003,fork,reuseaddr TCP4:10.8.0.2:5003
-    networks: [proxy]
-
-  socat-rust-api:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-rust-api
-    restart: unless-stopped
-    command: TCP4-LISTEN:5004,fork,reuseaddr TCP4:10.8.0.2:5004
-    networks: [proxy]
-
-  socat-upstream:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-upstream
-    restart: unless-stopped
-    command: TCP4-LISTEN:8123,fork,reuseaddr TCP4:10.8.0.2:8123
-    networks: [proxy]
+  # The non-APIARY socats (python/redis/node/csharp/go/rust API, uptime-kuma,
+  # filebrowser, vui-blog(+auth), svelte-blog, upstream) moved to their own
+  # Compose project, vps/apps/compose.yml, deployed by the VPS Arcane agent
+  # (#3595 step 5). Their old containers were renamed *-pre-3595 and left
+  # stopped as the rollback.
 
   # =====================================================================
   # HONEYPOT — portbridge + socat bridges
@@ -1291,9 +1222,14 @@ services:
   # restarted through the proxy, and /images/json, /info, /volumes all
   # still 403 through it -- same check honeypot-utilities' own comment
   # documents having done for that instance.
+  #
+  # #3595 step 5: retired with the pair. Every service that carried
+  # autoheal=true here now runs as a swarm task, and swarm replaces an
+  # unhealthy task itself (#3585). LEGACY, like the copies it watched.
   docker-socket-proxy:
     image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:14628306cfcb898c0222e8ef82d6f99ecf5cfe9e5b9c57d47df0f5a11531cab3
     container_name: docker-socket-proxy
+    profiles: ['legacy']
     restart: unless-stopped
     environment:
       - CONTAINERS=1
@@ -1315,6 +1251,7 @@ services:
   autoheal:
     image: willfarrell/autoheal@sha256:32c8af3a84e4fbdb71e6081d51725204aa357c53b0e2ef2c3b168ed79d34942e
     container_name: autoheal
+    profiles: ['legacy']
     restart: unless-stopped
     environment:
       - DOCKER_SOCK=tcp://docker-socket-proxy:2375

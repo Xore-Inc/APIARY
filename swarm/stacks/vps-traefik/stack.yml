@@ -1,0 +1,141 @@
+# #3595 (#3587 phase H step 5): the VPS's public reverse proxy as a stack
+# pinned to the edge node. Same work as the `traefik` and `traefik-log-rotate`
+# services of vps/docker-compose.yml, which stay defined behind
+# `profiles: [legacy]` as the rollback (README.md).
+#
+# - 80/443 are published long-syntax `mode: host`, never through the ingress
+#   mesh: the mesh would publish them on every node and replace the client's
+#   source address. A host-mode publish takes the same DNAT path through
+#   DOCKER-USER as the Compose publish did, so cloudflare-origin-guard.sh
+#   (APIARY-CF-ORIGIN) still lets only Cloudflare open the origin.
+# - The live config is bind-mounted read-only from /root/vps/traefik, exactly
+#   as the Compose service did. dynamic.yml there is rendered on the host
+#   (scripts/render-traefik-dynamic.py) and is never written by a deploy of
+#   this stack.
+# - Traefik reaches every upstream on overlays: the APIARY bridges and the
+#   Traefik dashboard's gateway on the vps-edge networks, the four OIDC
+#   gateways on their edge-*_front networks, and the non-APIARY socats
+#   (vps/apps/compose.yml, a Compose project on the VPS Arcane agent) on
+#   vps-edge_proxy. Every upstream keeps its old name, so dynamic.yml does
+#   not change.
+# - Log rotation runs inside the task. The Compose rotator joined Traefik's
+#   PID namespace (`pid: service:traefik`), which swarm cannot do. The loop
+#   is the same rename-then-SIGUSR1 (copytruncate duplicates every line in
+#   Filebeat, #1776), started in the background before the entrypoint execs
+#   Traefik, so Traefik stays PID 1 and `kill -USR1 1` still reaches it.
+# - The VPS daemon runs no-new-privileges for every container (#3593).
+
+services:
+  traefik:
+    image: ghcr.io/xore-inc/base-traefik:v3.8.3@sha256:713c0f76800ecd5f2cc98ad1f0d6999e120cdb772ce3a1eb577129d3e0ec2a9f
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        rotate() {
+          f=/var/log/traefik/access.json
+          while true; do
+            if [ -f "$$f" ] && [ "$$(stat -c %s "$$f")" -gt 33554432 ]; then
+              mv "$$f" "$$f.1" && kill -USR1 1
+            fi
+            sleep 60
+          done
+        }
+        rotate &
+        exec /entrypoint.sh traefik
+    environment:
+      TZ: Europe/Berlin
+    ports:
+      - {target: 80, published: 80, protocol: tcp, mode: host}
+      - {target: 443, published: 443, protocol: tcp, mode: host}
+    volumes:
+      - type: bind
+        source: /root/vps/traefik/traefik.yml
+        target: /etc/traefik/traefik.yml
+        read_only: true
+      - type: bind
+        source: /root/vps/traefik/dynamic.yml
+        target: /etc/traefik/dynamic.yml
+        read_only: true
+      - type: bind
+        source: /root/vps/traefik/certs
+        target: /etc/traefik/certs
+        read_only: true
+      # #1739: the access log Filebeat ships, in the logs/ tree the homeserver
+      # already mounts.
+      - type: bind
+        source: /opt/stacks/apiary/logs/traefik
+        target: /var/log/traefik
+    networks:
+      proxy: {}
+      dashboard: {}
+      traefik-gw:
+        # oidc-traefik's upstream is traefik:8081 (the traefik-oidc entrypoint).
+        aliases: [traefik]
+      kibana-front: {}
+      evebox-front: {}
+      arkime-front: {}
+      tanner-front: {}
+    # #117: `traefik healthcheck` re-execs the whole binary (6-9 s under this
+    # CPU limit); wget against the loopback ping entrypoint (traefik.yml:
+    # traefik-local, 127.0.0.1:8080) is the same liveness check in < 100 ms.
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8080/ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          # The public address, its certificates and the live config are the VPS's.
+          - node.labels.edge == true
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # One owner of the host's :80/:443 at a time.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "stateless reverse proxy: a pause takes every public web route down until resume, nothing is lost"
+
+networks:
+  proxy:
+    external: true
+    name: vps-edge_proxy
+  dashboard:
+    external: true
+    name: vps-edge_dashboard
+  traefik-gw:
+    external: true
+    name: vps-edge_traefik-gw
+  kibana-front:
+    external: true
+    name: edge-kibana_front
+  evebox-front:
+    external: true
+    name: edge-evebox_front
+  arkime-front:
+    external: true
+    name: edge-arkime_front
+  tanner-front:
+    external: true
+    name: edge-tanner_front

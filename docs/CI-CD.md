@@ -2334,11 +2334,13 @@ already-running container keeps reading the orphaned old one -- silently, with
 no error of any kind, and every host-side check (`cat`, `diff`) shows the new
 content as correct anyway. This broke production once already, recovered only
 by noticing the container's own view (`docker exec traefik cat
-/etc/traefik/dynamic.yml`) disagreed with the host file. If you ever need to
+/etc/traefik/dynamic.yml`; since #3595 the task of the stack vps-traefik,
+`docker exec $(docker ps -qf name=vps-traefik_traefik) cat ...`) disagreed with
+the host file. If you ever need to
 edit this file by hand instead of through the workflow (a *structural* router
 change, not just a domain difference -- see below), always write in place
 (`cat new > /root/vps/traefik/dynamic.yml`) and never `mv`/rename a
-replacement into it; `docker compose restart traefik` is the reliable recovery
+replacement into it; `docker service update --force vps-traefik_traefik` is the reliable recovery
 if a stale-inode mismatch ever happens anyway.
 
 Routine deploys need no manual step for this file at all now -- the workflow

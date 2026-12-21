@@ -352,7 +352,7 @@ Cloudflare answers every proxied hostname with **526**.
    install -m 0644 origin.pem     /root/vps/traefik/certs/origin.pem
    install -m 0600 origin-key.pem /root/vps/traefik/certs/origin-key.pem
    openssl x509 -in /root/vps/traefik/certs/origin.pem -noout -subject -enddate -ext subjectAltName
-   cd /root/vps && docker compose restart traefik
+   docker service update --force vps-traefik_traefik   # the stack vps-traefik (#3595)
    ```
    Restart rather than relying on the file watcher: `dynamic.yml` records a
    case where a hot reload left Traefik's per-host TLS cache stale.
