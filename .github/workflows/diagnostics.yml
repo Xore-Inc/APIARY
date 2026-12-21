@@ -222,9 +222,22 @@ jobs:
           if [ ! -x "$verify" ]; then
             report "not checked: $verify is not on this host yet (it arrives with the merge that adds it)"
           else
+            # The backend is the backend-api stack's api task since #3592
+            # group 5; hp-apiary-backend is its stopped Compose rollback, used
+            # only if no task runs. The image is the one that container runs
+            # (a GHCR digest), not the local apiary-backend:latest tag the
+            # stack no longer uses. The bind address comes from the
+            # container's own LISTEN_ADDR, a wildcard bind is asked on
+            # loopback.
+            backend_c=$(docker ps -q --filter label=com.docker.swarm.service.name=backend-api_api \
+              --filter status=running | head -1) || true
+            backend_c=${backend_c:-hp-apiary-backend}
+            backend_img=$(docker inspect -f '{{.Image}}' "$backend_c" 2>/dev/null) || true
+            backend_img=${backend_img:-apiary-backend:latest}
+            healthz_cmd="docker exec $backend_c sh -c 'h=\${LISTEN_ADDR%:*}; case \$h in \"\"|0.0.0.0|\"[::]\") h=127.0.0.1 ;; esac; curl -sf http://\$h:\${LISTEN_ADDR##*:}/healthz'"
             if stamp=$("$verify" --warn-only --repo-root "$stack" \
-              --healthz-exec 'docker exec hp-apiary-backend curl -sf http://172.16.6.200:8081/healthz' \
-              --image apiary-backend:latest --behind-days 0 "$GITHUB_SHA" 2>&1); then
+              --healthz-exec "$healthz_cmd" \
+              --image "$backend_img" --behind-days 0 "$GITHUB_SHA" 2>&1); then
               printf '%s\n' "$stamp" | tee -a "$GITHUB_STEP_SUMMARY"
             else
               stamp_rc=$?
