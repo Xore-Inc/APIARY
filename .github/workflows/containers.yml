@@ -255,6 +255,12 @@ jobs:
           - image: reporter
             context: arcane/home/honeypot-utilities/reporter
             scoped: true
+          # #3587: Rev·Deck for the ghidra stack. The Dockerfile fetches the
+          # pinned upstream commit itself and bakes in the two APIARY files
+          # next to it (the Compose service built a hand-cloned checkout).
+          - image: revdeck
+            context: analysis/ghidra/revdeck-proxyfix
+            scoped: true
           - image: sentrypeer
             context: arcane/home/honeypot-sentrypeer/sentrypeer
             scoped: true

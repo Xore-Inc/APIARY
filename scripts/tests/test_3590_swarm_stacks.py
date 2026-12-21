@@ -294,6 +294,24 @@ class LintTest(unittest.TestCase):
         # but a precision service may use ingress).
         self.assertEqual(self.errors(good_stack() + "    ports: ['8080:8080']\n"), [])
 
+    def test_loopback_list_guards_a_homeserver_port(self):
+        # #3587: the ghidra stack's 127.0.0.1-only ports live in the
+        # loopback list; a port there counts as guarded, a port in both
+        # lists is refused.
+        body = good_stack().replace("node.labels.sensor == false", "node.labels.sensor == true")
+        host = body + "    ports:\n      - {target: 9090, published: 9090, mode: host}\n"
+        root, path = self.write(host)
+        hosts = root / "ops/firewall/hosts"
+        hosts.mkdir(parents=True)
+        (hosts / "homeserver-swarm-loopback-ports.txt").write_text("# x\ntcp 9090\n")
+        self.assertEqual(lint.check_file(path, root), [])
+        self.assertEqual(lint.guard_list_overlap(root), [])
+        (hosts / "homeserver-swarm-host-ports.txt").write_text("tcp 9090\n")
+        overlap = lint.guard_list_overlap(root)
+        self.assertEqual(len(overlap), 1)
+        self.assertIn("tcp 9090 is in both", overlap[0])
+        self.assertEqual(lint.main(["--root", str(root)]), 1)
+
     def test_edge_ports_host_mode_only(self):
         # #3595 step 5: Traefik's 80/443 on the VPS. Ingress would publish them
         # on every node and replace the client's source address.

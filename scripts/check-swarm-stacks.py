@@ -57,6 +57,10 @@ Per service:
     follow the same port rules: `mode: host` only (an ingress port would be
     published on every node, the VPS public address included) and every
     published port in the guard list.
+  - a port only host processes may use (127.0.0.1 in Compose, the ghidra
+    stack, #3587) goes in ops/firewall/hosts/homeserver-swarm-loopback-ports.txt
+    instead; the guard drops every DNATed flow to it, the hub path included.
+    It counts as guarded, and no port may be in both lists.
   - edge services (`node.labels.edge == true`, #3595: Traefik's 80/443) publish
     only with `mode: host` too. An ingress port would open on every node and
     the mesh would replace the client's address that Traefik logs and the
@@ -191,11 +195,14 @@ def _labels(raw) -> dict[str, str]:
 
 
 SWARM_HOST_PORTS = "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
+# #3587: ports only host processes may reach (127.0.0.1 through docker-proxy);
+# home-swarm-host-guard.sh drops every DNAT flow to them, hub path included.
+SWARM_LOOPBACK_PORTS = "ops/firewall/hosts/homeserver-swarm-loopback-ports.txt"
 SENSOR_PIN = re.compile(r"^node\.labels\.sensor\s*==\s*true$")
 
 
-def _guard_ports(root: Path) -> set[tuple[str, int]]:
-    f = root / SWARM_HOST_PORTS
+def _port_list(root: Path, rel: str) -> set[tuple[str, int]]:
+    f = root / rel
     out: set[tuple[str, int]] = set()
     if f.is_file():
         for line in f.read_text(encoding="utf-8").splitlines():
@@ -203,6 +210,21 @@ def _guard_ports(root: Path) -> set[tuple[str, int]]:
             if len(parts) == 2 and not parts[0].startswith("#") and parts[1].isdigit():
                 out.add((parts[0], int(parts[1])))
     return out
+
+
+def _guard_ports(root: Path) -> set[tuple[str, int]]:
+    """Every port the homeserver guard covers: hub-reachable or loopback-only."""
+    return _port_list(root, SWARM_HOST_PORTS) | _port_list(root, SWARM_LOOPBACK_PORTS)
+
+
+def guard_list_overlap(root: Path) -> list[str]:
+    """A port in both lists would be dropped by the loopback rule anyway, but
+    the hub-list entry would read as reachable from the VPS; refuse it."""
+    both = _port_list(root, SWARM_HOST_PORTS) & _port_list(root, SWARM_LOOPBACK_PORTS)
+    return [
+        f"{proto} {port} is in both {SWARM_HOST_PORTS} and {SWARM_LOOPBACK_PORTS}"
+        for proto, port in sorted(both)
+    ]
 
 
 def _published(ports) -> list[tuple[str, int | None, str]]:
@@ -436,8 +458,8 @@ def check_file(path: Path, root: Path, *, template: bool = False) -> list[str]:
                     err(f"{where}: sensor ports need an explicit `published:` port")
                 elif (proto, pub) not in guarded:
                     err(
-                        f"{where}: published {proto} {pub} is not in {SWARM_HOST_PORTS}; "
-                        "home-swarm-host-guard.sh would leave it open on the LAN"
+                        f"{where}: published {proto} {pub} is not in {SWARM_HOST_PORTS} "
+                        f"(or {SWARM_LOOPBACK_PORTS}); home-swarm-host-guard.sh would leave it open on the LAN"
                     )
         elif any(HOMESERVER_PIN.match(c) for c in constraints):
             # #3596: every homeserver-pinned service, not only sensors. An
@@ -454,8 +476,8 @@ def check_file(path: Path, root: Path, *, template: bool = False) -> list[str]:
                     err(f"{where}: host-mode ports need an explicit `published:` port")
                 elif (proto, pub) not in guarded:
                     err(
-                        f"{where}: published {proto} {pub} is not in {SWARM_HOST_PORTS}; "
-                        "home-swarm-host-guard.sh would leave it open on the LAN"
+                        f"{where}: published {proto} {pub} is not in {SWARM_HOST_PORTS} "
+                        f"(or {SWARM_LOOPBACK_PORTS}); home-swarm-host-guard.sh would leave it open on the LAN"
                     )
 
         elif any(EDGE_PIN.match(c) for c in constraints):
@@ -546,7 +568,7 @@ def main(argv: list[str] | None = None) -> int:
         tpl = root / TEMPLATE
         if tpl.is_file():
             targets.append((tpl, True))
-    errors: list[str] = []
+    errors: list[str] = guard_list_overlap(root)
     seen: dict[str, str] = {}
     for path, is_template in targets:
         errors += check_file(path, root, template=is_template)

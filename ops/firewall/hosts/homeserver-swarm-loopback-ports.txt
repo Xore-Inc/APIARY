@@ -1,0 +1,19 @@
+# Loopback-only host ports of homeserver swarm services (#3587). Installed as
+# /etc/apiary/homeserver-swarm-loopback-ports.txt; home-swarm-host-guard.sh
+# drops every NEW flow Docker's publish DNAT rewrote to these ports (LAN,
+# tunnels, the VPS hub and local containers alike). Host processes reach them
+# on 127.0.0.1 through docker-proxy, which never passes FORWARD.
+#
+# A port here must not also be in homeserver-swarm-host-ports.txt
+# (scripts/check-swarm-stacks.py checks both lists).
+#
+# The ghidra stack (swarm/stacks/ghidra): the host-side Ghidra worker, the
+# GPU queue drainer and the model drift check call these on 127.0.0.1.
+# ghidra (headless REST)
+tcp 9090
+# statictools (fuzzy hashes, lief, capa, floss)
+tcp 9091
+# ollama-loopback, the forwarder to the llm stack's Ollama
+tcp 11434
+# revdeck (Rev·Deck, container port 5000)
+tcp 19500
