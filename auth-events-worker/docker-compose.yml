@@ -25,6 +25,9 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: hp-auth-events-worker
+    # #3592 (#3587 phase E): LEGACY, the rollback for the swarm stack
+    # auth-events-worker (swarm/stacks/auth-events-worker); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     networks:
       - honeynet
