@@ -41,6 +41,12 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - arcane-data:/app/data
+      # #3595: GitOps syncs on an agent clone from GitHub inside this
+      # container. The VPS and precision run the Aikido TLS proxy, which
+      # re-signs GitHub with a CA only the host bundle trusts, so the agent
+      # verifies against that bundle (Xore 2026-12-21: mount the host CA,
+      # leave the interception on). Rocky path; the image reads SSL_CERT_FILE.
+      - /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:/etc/ssl/certs/ca-certificates.crt:ro
 
 volumes:
   arcane-data:
