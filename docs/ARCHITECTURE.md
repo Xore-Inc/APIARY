@@ -12,7 +12,9 @@ Companion pages carry the detail this page summarizes: data flow in
 dashboard cutover (#1628, completed 2026-08-22) — the Go dashboard is
 deleted from compose, and the TanStack Start + Rust tiers serve traffic.
 There is no runtime fallback and no profile gating left on the dashboard
-serving path. Since 2026-10-30 the UI is Xore-Inc/apiary-dashboard (its own
+serving path (the dashboard project and, since #3592, the `backend-api` swarm
+stack; the old backend Compose projects keep only `legacy` rollback copies).
+Since 2026-10-30 the UI is Xore-Inc/apiary-dashboard (its own
 Arcane project); the in-repo `frontend-next` was removed in #3749. Other compose
 profiles still exist for optional/on-demand jobs and deprecated services
 elsewhere in the repo — `grep -rn 'profiles:' --include='*.yml'` finds

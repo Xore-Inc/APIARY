@@ -57,6 +57,8 @@
 # their declarations below are unchanged, just now also declared in this
 # second file.
 
+# #3592: the service below runs as the swarm stack backend-api since
+# 2026-12-21 (docs/BACKEND-DEPLOY.md); this file is its stopped rollback copy.
 name: honeypot-dashboard-backend
 
 x-runtime-defaults: &runtime-defaults
@@ -106,6 +108,9 @@ services:
     # the fix here is to always build instead of ever pulling.
     pull_policy: build
     container_name: hp-apiary-backend
+    # #3592 (#3587 phase E group 5): LEGACY, the rollback for the swarm stack
+    # backend-api (swarm/stacks/backend-api); not started by a plain `up`.
+    profiles: ['legacy']
     restart: unless-stopped
     # Host-local env file holding SHARE_LINK_SECRET (0600, root, never
     # committed): the HMAC key run-report share links are signed and checked

@@ -1,36 +1,45 @@
-# #3582/#3592 (BFF split, #3579): the two HTTP services of the Rust backend on
-# precision. `api` is today's Compose `backend-service` (8081), `mounted` is
-# `backend-service-mounted` (8082). Same image and routes; what changes is
-# where the host paths come from:
-#   - spools, results, payload bytes and the services adapter go through the
-#     host gateway (D1, stack host-gateway) on the homeserver;
-#   - Elasticsearch comes over the dedicated encrypted overlay (D2);
-#   - audit and config history get their own volume here (D3).
-# Decisions on #3582 (2026-11-06): no Ollama on precision until the dedicated
-# `ollama` overlay lands after the benchmark, so OLLAMA_URL is unset and LLM
-# search answers "disabled"; the per-request JSONL log is not kept on
-# precision, so there is no DASHBOARD_LOG_FILE and no log mount (the request
-# lines still go to the container log).
-# Prerequisites and the order of the move: README.md next to this file.
+# #3592 (#3587 phase E, group 5): the two HTTP services of the Rust backend
+# as a stack pinned to the homeserver, in place. `api` is the Compose
+# `backend-service` (hp-apiary-backend, project honeypot-dashboard-backend),
+# `mounted` is `backend-service-mounted` (hp-apiary-backend-mounted, project
+# honeypot-dashboard). Same routes, settings, volumes and host paths; the
+# Compose services stay as the rollback under the legacy profile (README.md).
+#
+# Moving them to precision behind the host gateway (#3582 D1/D3) is a later,
+# separate step: one change per cutover (plan on #3592).
+#
+# Differences a stack forces, and what covers them:
+# - The image is the CI build from GHCR pinned by digest, the same digest as
+#   the backend-workers stack, instead of Arcane's local build tagged
+#   apiary-backend:latest. A backend release is one digest bump in both
+#   files (docs/BACKEND-DEPLOY.md).
+# - Every credential is a swarm secret read through its `_FILE` reader.
+#   CANARY_SECRET_KEY has no reader, so the entrypoint exports it from the
+#   secret file before exec (as ml-worker does with ML_HOME_NET).
+# - The dashboard reaches both services on the encrypted overlay `bff` under
+#   the same names it uses today (`backend-service`, `backend-service-mounted`).
+#   Elasticsearch is elasticsearch:9200 on apiary-es, Ollama is ollama:11434
+#   on llm_ollama, Filebeat's stats are filebeat:5066 on elk_metrics. The
+#   fleet addresses (canarytokens API, honeyfs implant on 10.8.0.2) are
+#   reached over the non-internal `egress` overlay.
+# - The mTLS listeners (#3870) keep running on 8443/8444 inside the tasks and
+#   answer on `bff`. They are not published on the host: a swarm host-mode
+#   port binds every address, where Compose bound only the fibre link
+#   (10.254.250.1:18481/18482). Nothing connects to them today (README).
+# - `security_opt` is not part of a stack spec; the homeserver runs
+#   daemon-wide no-new-privileges (#3760).
 x-backend-common: &backend-common
-  # Main build of 069e5f3a (has #3790 HONEYPOT_SELF_IPS_FILE and #3806 page
-  # rollups), Containers run 42421930356, backend-service job. The same digest
-  # the homeserver workers run since 2026-11-08.
-  image: ghcr.io/xore-inc/honeypot-backend-service@sha256:d6b504aa4188c9de966b1548730718e72e88693bc1d187ccb88fce5c7ab1a42b
-  read_only: true
+  image: ghcr.io/xore-inc/honeypot-backend-service@sha256:9efe49a34961142ee9a37ddd3b00b72f8359c9774a3d9fc21b88e7d2defe5063
   cap_drop: [ALL]
-  security_opt: [no-new-privileges:true]
-  # /tmp is a long-syntax tmpfs in each service's `volumes:` (#3888): Arcane
-  # drops a short `tmpfs:`, and YAML merge does not merge the lists.
 
 x-deploy-common: &deploy-common
   mode: replicated
+  # One replica per service: replay protection is per process (#4424), and
+  # the audit and config-history JSONL have one writer.
   replicas: 1
   placement:
     constraints:
-      - node.labels.role == manager
-      # Off the sensor/Elasticsearch host (#3583, #3722): precision.
-      - node.labels.sensor == false
+      - node.labels.sensor == true
   restart_policy:
     condition: any
     delay: 5s
@@ -41,80 +50,123 @@ x-deploy-common: &deploy-common
     monitor: 100s
     failure_action: rollback
     max_failure_ratio: 0
-    order: start-first
+    order: stop-first
   rollback_config:
     parallelism: 1
     delay: 0s
     monitor: 100s
     failure_action: pause
-    order: start-first
+    order: stop-first
+
+x-secret: &secret
+  uid: "65534"
+  gid: "65534"
+  mode: 0400
+
+x-identity-mounts:
+  - &es-ca
+    type: bind
+    source: /etc/apiary/es-ca
+    target: /etc/apiary/es-ca
+    read_only: true
+  - &identities
+    # #4422/#4424: public keys and revocations only, re-read when edited.
+    type: bind
+    source: /etc/apiary/backend-identities
+    target: /etc/apiary/backend-identities
+    read_only: true
+  - &backend-tls
+    # #3870: the listeners' certificates; the keys are 0400 nobody.
+    type: bind
+    source: /etc/apiary/backend-tls
+    target: /etc/apiary/backend-tls
+    read_only: true
 
 services:
   api:
     <<: *backend-common
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >
+        CANARY_SECRET_KEY="$$(cat /run/secrets/canary_secret_key)";
+        export CANARY_SECRET_KEY;
+        exec apiary-backend
     environment:
       LISTEN_ADDR: 0.0.0.0:8081
-      ELASTICSEARCH_URL: http://elasticsearch:9200
+      ELASTICSEARCH_URL: https://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: apiary-backend
+      ELASTICSEARCH_PASSWORD_FILE: /run/secrets/es_password
+      ELASTICSEARCH_CA_CERT: /etc/apiary/es-ca/ca.crt
       HONEYPOT_TUNNEL_PEER_IP: 10.8.0.1
       HONEYPOT_TUNNEL_SENSOR_IP: 10.8.0.2
-      # OLLAMA_URL deliberately unset (#3582 decision): LLM search is off on
-      # precision until the post-benchmark `ollama` overlay.
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_ALLOWED_HOSTS: ""
+      LLM_MODEL: apiary/orcacyber-nano:mix-13g
+      VAULT_RAG_ESTIMATED_VRAM_MIB: "15200"
+      LLM_KEEP_ALIVE: 5m
+      REPORT_SUMMARY_MODEL: apiary/orcasaq-2-27b:64k
+      REPORT_SUMMARY_ESTIMATED_VRAM_MIB: "18600"
+      REPORT_SIGMA_MODEL: apiary/agentic-27b-v2:iq4_xs
+      REPORT_SIGMA_ESTIMATED_VRAM_MIB: "15800"
+      HONEYPOT_SELF_IPS_FILE: /run/secrets/self_ips
+      HONEYPOT_FLEET_SERVICE_PORTS: ""
       SERVICE_TOKEN_FILE: /run/secrets/service_token
-      HOST_GATEWAY_URL: http://host-gateway:8083
-      SERVICES_ADAPTER_URL: http://host-gateway:8083
-      HOST_GATEWAY_TOKEN_FILE: /run/secrets/host_gateway_token
       ACTOR_ASSERTION_MODE: enforce
       ACTOR_ASSERTION_PUBLIC_KEY_FILE: /run/secrets/actor_assertion_public_key
-      # #4422/#4424: verified identities, as on the homeserver backends.
-      # strict refuses a bearer-only request and an assertion for another
-      # instance; the registry and denylist are the homeserver's
-      # /etc/apiary/backend-identities, copied to this node and mounted
-      # read-only (README: "Identities"), re-read when they change.
+      DEV_SERVICE_TOKEN_FILE: /run/secrets/dev_service_token
+      DEV_ACTOR_ASSERTION_PUBLIC_KEY_FILE: /run/secrets/dev_actor_assertion_public_key
       IDENTITY_MODE: strict
       IDENTITY_AUDIENCE: apiary-backend:api
       SERVICE_IDENTITIES_FILE: /etc/apiary/backend-identities/registry
       IDENTITY_DENYLIST_FILE: /etc/apiary/backend-identities/denylist
-      # The fleet's own public addresses, kept out of the attacker views
-      # (#1677). Real addresses, so a secret rather than a literal (#3790).
-      HONEYPOT_SELF_IPS_FILE: /run/secrets/honeypot_self_ips
-      # Fleet addresses on the homeserver, reachable over WireGuard (#3576).
+      TLS_LISTEN_ADDR: 0.0.0.0:8443
+      TLS_CERT_FILE: /etc/apiary/backend-tls/backend-api.crt
+      TLS_KEY_FILE: /etc/apiary/backend-tls/backend-api.key
+      TLS_CLIENT_CA_FILE: /etc/apiary/backend-tls/client-ca.crt
+      TLS_CLIENT_CRL_FILE: /etc/apiary/backend-tls/client-ca.crl
+      SHARE_LINK_SECRET_FILE: /run/secrets/share_link_secret
       CANARYTOKENS_API_URL: http://10.8.0.2:19426
       CANARYTOKENS_ADAPTER_WEBHOOK_URL: http://canarytokens-adapter:8090/
       HONEYFS_IMPLANT_URL: http://10.8.0.2:19428
+      SERVICES_ADAPTER_SOCKET: /run/services-adapter/control.sock
       WORKER_LOOPS: user-retention-sweep,reports-scheduler
       PAYLOAD_DIRS: /dionaea-lib/binaries,/cowrie-downloads
       SCRIPT_PAYLOAD_DIR: /state/script-payloads
-      # D3: audit and config history live on precision, single writer.
-      DASHBOARD_AUDIT_FILE: /backend-state/dashboard-audit.jsonl
-      DASHBOARD_CONFIG_HISTORY_FILE: /backend-state/dashboard-config-history.jsonl
-      # FILEBEAT_URL unset = the source-health pipeline row reports disabled
-      # (#3576); DASHBOARD_LOG_FILE unset = no JSONL file (#3582 decision).
+      FILEBEAT_URL: http://filebeat:5066
+      DASHBOARD_LOG_FILE: /logs/dashboard-backend/app.jsonl
       TZ: Europe/Berlin
-      RUST_LOG: info
-    # Swarm mounts secrets as uid 0 unless told otherwise, and the image
-    # runs as nobody (65534): without uid/gid a 0400 secret is unreadable.
     secrets:
-      - {source: service_token, target: service_token, uid: "65534", gid: "65534", mode: 0400}
-      - {source: host_gateway_token, target: host_gateway_token, uid: "65534", gid: "65534", mode: 0400}
-      - {source: actor_assertion_public_key, target: actor_assertion_public_key, uid: "65534", gid: "65534", mode: 0444}
-      - {source: honeypot_self_ips, target: honeypot_self_ips, uid: "65534", gid: "65534", mode: 0400}
+      - {<<: *secret, source: api_es_password, target: es_password}
+      - {<<: *secret, source: self_ips, target: self_ips}
+      - {<<: *secret, source: service_token, target: service_token}
+      - {<<: *secret, source: actor_assertion_public_key, target: actor_assertion_public_key}
+      - {<<: *secret, source: dev_service_token, target: dev_service_token}
+      - {<<: *secret, source: dev_actor_assertion_public_key, target: dev_actor_assertion_public_key}
+      - {<<: *secret, source: share_link_secret, target: share_link_secret}
+      - {<<: *secret, source: canary_secret_key, target: canary_secret_key}
     volumes:
-      - {type: volume, source: backend-state, target: /backend-state}
-      - {type: tmpfs, target: /tmp, tmpfs: {size: 67108864, mode: 01777}}
-      # #4422/#4424: public keys and revocations only, read-only; a bind of
-      # the directory, so an edited file is seen without a redeploy.
-      - {type: bind, source: /etc/apiary/backend-identities, target: /etc/apiary/backend-identities, read_only: true}
+      - *es-ca
+      - *identities
+      - *backend-tls
+      - {type: volume, source: dashboard-state, target: /state}
+      - {type: volume, source: services-adapter-socket, target: /run/services-adapter}
+      - {type: volume, source: dionaea-lib, target: /dionaea-lib, read_only: true}
+      - {type: bind, source: /opt/stacks/apiary/logs/cowrie/downloads, target: /cowrie-downloads, read_only: true}
+      - {type: bind, source: /opt/stacks/apiary/logs/dashboard-backend, target: /logs/dashboard-backend}
     networks:
       bff:
-        aliases: [backend-api]
-      host: {}
+        aliases: [backend-service, backend-api]
       es: {}
+      ollama: {}
+      metrics: {}
+      egress: {}
     healthcheck:
       test: [CMD, curl, -sf, "http://127.0.0.1:8081/livez"]
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 30s
+      start_period: 20s
     deploy:
       <<: *deploy-common
       resources:
@@ -122,71 +174,98 @@ services:
           cpus: "4.0"
           memory: 1G
       labels:
-        apiary.pause: unit
-        apiary.pause.reason: "The dashboard's read API; pause it with apiary-dashboard and host-gateway"
+        apiary.pause: never
+        apiary.pause.reason: "auth and API surface (scripts/honeypot-pause.sh NEVER, honeypot-dashboard-backend): a paused backend hangs every dashboard and CLI call"
         apiary.probe: "http:8081/livez"
 
   mounted:
     <<: *backend-common
     environment:
       LISTEN_ADDR: 0.0.0.0:8082
-      ELASTICSEARCH_URL: http://elasticsearch:9200
+      ELASTICSEARCH_URL: https://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: apiary-backend-mounted
+      ELASTICSEARCH_PASSWORD_FILE: /run/secrets/es_password
+      ELASTICSEARCH_CA_CERT: /etc/apiary/es-ca/ca.crt
       HONEYPOT_TUNNEL_PEER_IP: 10.8.0.1
       HONEYPOT_TUNNEL_SENSOR_IP: 10.8.0.2
+      HONEYPOT_SELF_IPS_FILE: /run/secrets/self_ips
+      HONEYPOT_FLEET_SERVICE_PORTS: ""
       SERVICE_TOKEN_FILE: /run/secrets/service_token
-      HOST_GATEWAY_URL: http://host-gateway:8083
-      HOST_GATEWAY_TOKEN_FILE: /run/secrets/host_gateway_token
       ACTOR_ASSERTION_MODE: enforce
       ACTOR_ASSERTION_PUBLIC_KEY_FILE: /run/secrets/actor_assertion_public_key
-      # #4422/#4424: as `api`, with this instance's own audience.
+      DEV_SERVICE_TOKEN_FILE: /run/secrets/dev_service_token
+      DEV_ACTOR_ASSERTION_PUBLIC_KEY_FILE: /run/secrets/dev_actor_assertion_public_key
       IDENTITY_MODE: strict
       IDENTITY_AUDIENCE: apiary-backend:mounted
       SERVICE_IDENTITIES_FILE: /etc/apiary/backend-identities/registry
       IDENTITY_DENYLIST_FILE: /etc/apiary/backend-identities/denylist
-      # The fleet's own public addresses, kept out of the attacker views
-      # (#1677). Real addresses, so a secret rather than a literal (#3790).
-      HONEYPOT_SELF_IPS_FILE: /run/secrets/honeypot_self_ips
-      # The names the gateway resolves (host_fs::Root); the paths are the
-      # gateway's, these only switch each root on.
+      TLS_LISTEN_ADDR: 0.0.0.0:8444
+      TLS_CERT_FILE: /etc/apiary/backend-tls/backend-mounted.crt
+      TLS_KEY_FILE: /etc/apiary/backend-tls/backend-mounted.key
+      TLS_CLIENT_CA_FILE: /etc/apiary/backend-tls/client-ca.crt
+      TLS_CLIENT_CRL_FILE: /etc/apiary/backend-tls/client-ca.crl
+      SHARE_LINK_SECRET_FILE: /run/secrets/share_link_secret
+      LIVE_VIEW_KEY_FILE: /run/secrets/live_view_key
       SANDBOX_REQUEST_DIR: /sandbox-requests
       SANDBOX_RESULTS_DIR: /sandbox-results
       WINDOWS_SANDBOX_REQUEST_DIR: /windows-sandbox-requests
       WINDOWS_SANDBOX_RESULTS_DIR: /windows-sandbox-results
       GHOSTS_SANDBOX_REQUEST_DIR: /ghosts-sandbox-requests
       GHOSTS_SANDBOX_RESULTS_DIR: /ghosts-sandbox-results
+      CAPE_REQUEST_DIR: /cape-requests
+      CAPE_RESULTS_DIR: /cape-results
       GHIDRA_REQUEST_DIR: /ghidra-requests
       GHIDRA_RESULTS_DIR: /ghidra-results
+      GITHUB_ANALYSIS_REQUEST_DIR: /github-analysis-requests
       REVDECK_REQUEST_DIR: /revdeck-requests
       REVDECK_RESULTS_DIR: /revdeck-results
-      GITHUB_ANALYSIS_REQUEST_DIR: /github-analysis-requests
       PAYLOAD_DIRS: /dionaea-lib/binaries,/cowrie-downloads
       SCRIPT_PAYLOAD_DIR: /state/script-payloads
-      DASHBOARD_AUDIT_FILE: /backend-state/dashboard-audit.jsonl
-      DASHBOARD_CONFIG_HISTORY_FILE: /backend-state/dashboard-config-history.jsonl
+      DASHBOARD_LOG_FILE: /logs/dashboard-backend-mounted/app.jsonl
       TZ: Europe/Berlin
-      RUST_LOG: info
     secrets:
-      - {source: service_token, target: service_token, uid: "65534", gid: "65534", mode: 0400}
-      - {source: host_gateway_token, target: host_gateway_token, uid: "65534", gid: "65534", mode: 0400}
-      - {source: actor_assertion_public_key, target: actor_assertion_public_key, uid: "65534", gid: "65534", mode: 0444}
-      - {source: honeypot_self_ips, target: honeypot_self_ips, uid: "65534", gid: "65534", mode: 0400}
+      - {<<: *secret, source: mounted_es_password, target: es_password}
+      - {<<: *secret, source: self_ips, target: self_ips}
+      - {<<: *secret, source: service_token, target: service_token}
+      - {<<: *secret, source: actor_assertion_public_key, target: actor_assertion_public_key}
+      - {<<: *secret, source: dev_service_token, target: dev_service_token}
+      - {<<: *secret, source: dev_actor_assertion_public_key, target: dev_actor_assertion_public_key}
+      - {<<: *secret, source: share_link_secret, target: share_link_secret}
+      - {<<: *secret, source: live_view_key, target: live_view_key}
     volumes:
-      - {type: volume, source: backend-state, target: /backend-state}
-      - {type: tmpfs, target: /tmp, tmpfs: {size: 67108864, mode: 01777}}
-      # #4422/#4424: public keys and revocations only, read-only; a bind of
-      # the directory, so an edited file is seen without a redeploy.
-      - {type: bind, source: /etc/apiary/backend-identities, target: /etc/apiary/backend-identities, read_only: true}
+      - *es-ca
+      - *identities
+      - *backend-tls
+      - {type: volume, source: dashboard-state, target: /state}
+      - {type: volume, source: dionaea-lib, target: /dionaea-lib, read_only: true}
+      - {type: bind, source: /opt/stacks/apiary/logs/cowrie/downloads, target: /cowrie-downloads, read_only: true}
+      - {type: bind, source: /opt/stacks/apiary/logs/dashboard-backend-mounted, target: /logs/dashboard-backend-mounted}
+      - {type: bind, source: /var/lib/honeypot-sandbox/requests/pending, target: /sandbox-requests}
+      - {type: bind, source: /var/lib/honeypot-windows-sandbox/requests/pending, target: /windows-sandbox-requests}
+      - {type: bind, source: /var/lib/honeypot-ghosts-sandbox/requests/pending, target: /ghosts-sandbox-requests}
+      - {type: bind, source: /var/lib/honeypot-windows-sandbox/export, target: /windows-sandbox-results, read_only: true}
+      - {type: bind, source: /var/lib/honeypot-ghosts-sandbox/export, target: /ghosts-sandbox-results, read_only: true}
+      - {type: bind, source: /var/lib/honeypot-cape/requests/pending, target: /cape-requests}
+      - {type: bind, source: /var/lib/honeypot-cape/results, target: /cape-results, read_only: true}
+      - {type: bind, source: /var/lib/honeypot-ghidra/requests/pending, target: /ghidra-requests}
+      - {type: bind, source: /var/lib/honeypot-ghidra/results, target: /ghidra-results, read_only: true}
+      - {type: bind, source: /var/lib/honeypot-github/requests/pending, target: /github-analysis-requests}
+      - {type: bind, source: /var/lib/honeypot-revdeck/requests/pending, target: /revdeck-requests}
+      - {type: bind, source: /var/lib/honeypot-revdeck/results, target: /revdeck-results, read_only: true}
+      - {type: bind, source: /var/lib/honeypot-sandbox/export, target: /sandbox-results, read_only: true}
+      - {type: bind, source: /var/lib/apiary-uploads/samples, target: /uploads/samples}
+      - {type: bind, source: /var/lib/apiary-uploads/tools, target: /uploads/tools}
+      - {type: bind, source: /var/lib/apiary-uploads/run-downloads, target: /uploads/run-downloads, read_only: true}
     networks:
       bff:
-        aliases: [backend-api-mounted]
-      host: {}
+        aliases: [backend-service-mounted, backend-api-mounted]
       es: {}
     healthcheck:
       test: [CMD, curl, -sf, "http://127.0.0.1:8082/livez"]
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 30s
+      start_period: 20s
     deploy:
       <<: *deploy-common
       resources:
@@ -194,53 +273,83 @@ services:
           cpus: "2.0"
           memory: 1G
       labels:
-        apiary.pause: unit
-        apiary.pause.reason: "Analyzer submits and Workbench runs; pause it with apiary-dashboard and host-gateway"
+        apiary.pause: never
+        apiary.pause.reason: "the mounted write API (scripts/honeypot-pause.sh NEVER, honeypot-dashboard): a paused one makes every submission hang"
         apiary.probe: "http:8082/livez"
 
 secrets:
-  # Created out of band on a manager from the live values, never in git
-  # (ops/swarm/stackctl.py secret create <name> < value-file).
+  # Created from stdin from the live Compose .env files (README.md).
+  api_es_password:
+    external: true
+    name: backend-api_api_es_password_v1
+  mounted_es_password:
+    external: true
+    name: backend-api_mounted_es_password_v1
+  self_ips:
+    external: true
+    name: backend-api_self_ips_v1
   service_token:
     external: true
-    name: dashboard_service_token_v1
-  host_gateway_token:
-    external: true
-    name: host_gateway_token_v1
+    name: backend-api_service_token_v1
   actor_assertion_public_key:
     external: true
-    name: actor_assertion_public_key_v1
-  honeypot_self_ips:
+    name: backend-api_actor_assertion_public_key_v1
+  dev_service_token:
     external: true
-    name: honeypot_self_ips_v1
+    name: backend-api_dev_service_token_v1
+  dev_actor_assertion_public_key:
+    external: true
+    name: backend-api_dev_actor_assertion_public_key_v1
+  share_link_secret:
+    external: true
+    name: backend-api_share_link_secret_v1
+  canary_secret_key:
+    external: true
+    name: backend-api_canary_secret_key_v1
+  live_view_key:
+    external: true
+    name: backend-api_live_view_key_v1
 
 volumes:
-  # D3: audit and config history, seeded once from the homeserver's
-  # dashboard-state copy (README). Local to the node the tasks run on.
-  backend-state:
-    name: backend-state
+  # The Compose volumes, reused in place (never copied).
+  dashboard-state:
+    external: true
+    name: dashboard-state
+  dionaea-lib:
+    external: true
+    name: dionaea-lib
+  services-adapter-socket:
+    external: true
+    name: services-adapter-socket
 
 networks:
   bff:
+    # The dashboard's way in. Attachable so the Compose dashboard can join it
+    # until it is a stack itself (#3592 group 6).
     driver: overlay
-    # The dashboard (apiary-dashboard, Compose on the homeserver) attaches to
-    # this network to reach backend-api / backend-api-mounted.
     attachable: true
-    # Pinned in the block reserved for the #3579 split (ops/swarm/README.md).
+    internal: true
     ipam:
       config:
         - subnet: 10.200.102.0/24
-    internal: true
     driver_opts:
       encrypted: "true"
       com.docker.network.driver.mtu: "1310"
-  host:
-    # The gateway's overlay, owned by the host-gateway stack.
-    external: true
-    name: host-gateway_host
+  egress:
+    # Not internal: the canarytokens API and the honeyfs implant are host
+    # ports on 10.8.0.2. Nothing else joins it.
+    driver: overlay
+    ipam:
+      config:
+        - subnet: 10.200.70.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
   es:
-    # D2: the encrypted overlay (10.200.101.0/24) the elasticsearch stack is
-    # on, alias `elasticsearch` (#3596 leg D). Created by hand in phase 9 leg A;
-    # this stack cannot deploy before it exists.
     external: true
     name: apiary-es
+  ollama:
+    external: true
+    name: llm_ollama
+  metrics:
+    external: true
+    name: elk_metrics

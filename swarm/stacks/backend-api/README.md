@@ -1,116 +1,100 @@
-# backend-api (#3582/#3592, BFF split #3579)
+# backend-api (#3592 group 5, #3587 phase E)
 
-The two HTTP services of the Rust backend, moved off the homeserver to
-precision (`node.labels.sensor == false`). Same image and routes as the Compose
-services they replace:
+The two HTTP services of the Rust backend as a stack pinned to the homeserver
+(`node.labels.sensor == true`), in place: same routes, settings, volumes and
+host paths as the Compose services they replace.
 
-| Service | Replaces | Port | Alias on `bff` |
+| Service | Replaces | Port | Aliases on `bff` |
 |---|---|---|---|
-| `api` | `backend-service` (`hp-apiary-backend`) | 8081 | `backend-api` |
-| `mounted` | `backend-service-mounted` (`hp-apiary-backend-mounted`) | 8082 | `backend-api-mounted` |
+| `api` | `backend-service` (`hp-apiary-backend`, project `honeypot-dashboard-backend`) | 8081, mTLS 8443 | `backend-service`, `backend-api` |
+| `mounted` | `backend-service-mounted` (`hp-apiary-backend-mounted`, project `honeypot-dashboard`) | 8082, mTLS 8444 | `backend-service-mounted`, `backend-api-mounted` |
 
-The workers stay on the homeserver (`honeypot-backend-workers`, #3575).
+Both run the GHCR build of `arcane/home/honeypot-dashboard/backend-service`
+pinned by digest, the same digest as the `backend-workers` stack. How a new
+backend build reaches them: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md).
+The Compose services stay behind the `legacy` profile, stopped with
+`restart=no`, as the rollback (#3956).
 
 ## Where each dependency comes from
 
-| Need | On precision | Decision |
+| Need | From | Network |
 |---|---|---|
-| Spools, results, payload bytes, services adapter | the host gateway, `http://host-gateway:8083` on `host-gateway_host` (stack `host-gateway`) | D1 |
-| Elasticsearch | `http://elasticsearch:9200` on the encrypted overlay `apiary-es` | D2 |
-| Audit and config history | volume `backend-state` on precision, these two services as the only writers | D3 |
-| Canarytokens API, honeyfs implant | fleet address `10.8.0.2` (19426, 19428) over WireGuard | #3576 |
-| Filebeat stats | none: `FILEBEAT_URL` unset, the source-health pipeline row says disabled | #3576 |
-| **Ollama (LLM search)** | **none: `OLLAMA_URL` unset, LLM search answers "disabled"** | #3582, 2026-11-06 |
-| **Per-request JSONL log** | **none: `DASHBOARD_LOG_FILE` unset, no log mount** | #3582, 2026-11-06 |
+| The dashboard | `backend-service:8081`, `backend-service-mounted:8082` (unchanged URLs) | `bff` (encrypted, attachable) |
+| Elasticsearch | `elasticsearch:9200`, CA `/etc/apiary/es-ca` | `apiary-es` |
+| Ollama (LLM search, reports) | `ollama:11434` | `llm_ollama` |
+| Filebeat stats (source health) | `filebeat:5066` | `elk_metrics` |
+| Canarytokens API, honeyfs implant | `10.8.0.2:19426`, `10.8.0.2:19428` | `egress` (not internal) |
+| Services adapter | unix socket in the volume `services-adapter-socket` | none |
+| Spools, results, uploads, request logs | the same host binds as in Compose | none |
+| Audit and config history, script payloads | volume `dashboard-state` | none |
 
-The two bold rows are Xore's decision on #3582 (2026-11-06):
+The Compose dashboard joins `backend-api_bff` through overlay-attach
+(`ops/swarm/hosts/homeserver-overlay-attach.txt`) until it is a stack itself
+(group 6).
 
-- **Ollama:** it gets a dedicated `ollama` overlay in the post-benchmark window.
-  Until then, LLM search stays off on precision. To turn it on later, add that
-  overlay as an external network and set `OLLAMA_URL: http://ollama:11434`.
-- **Request log:** losing the per-request JSONL file on precision is accepted.
-  The request lines still go to the container log (`docker service logs`).
-  They just no longer reach Elasticsearch through Filebeat.
+**mTLS listeners (#3870).** They keep running inside the tasks on 8443/8444
+and answer on `bff`. Compose also published them on the fibre link only
+(`10.254.250.1:18481/18482`). A swarm host-mode port binds every address of
+the node, so they are not published; nothing connected to them at the
+cutover. A host-level client on precision needs either a task on `bff` or a
+fibre-only allow rule in the host guard first.
 
-Not carried over:
+## Secrets (once, from stdin, never on a command line)
 
-- `EXPORT_TOKEN` is not set. The export bearer was retired in #4424, and a
-  backend that still has it set refuses to boot. The VPS blackhole export
-  goes through the dashboard, which reads it with its own service identity.
+On the homeserver, from the live Compose files:
 
-## Prerequisites (in this order)
+```bash
+a=/var/dockge/stacks/honeypot-dashboard-backend
+m=/var/dockge/stacks/honeypot-dashboard
+s() { sudo sed -n "s/^$2=//p" "$1" | tr -d '\n' | docker secret create "backend-api_$3_v1" -; }
+s $a/.env BACKEND_ES_PASSWORD api_es_password
+s $m/.env BACKEND_MOUNTED_ES_PASSWORD mounted_es_password
+s $a/.env HONEYPOT_SELF_IPS self_ips
+s $a/.env DASHBOARD_SERVICE_TOKEN service_token
+s $a/.env ACTOR_ASSERTION_PUBLIC_KEY actor_assertion_public_key
+s $a/.env DEV_SERVICE_TOKEN dev_service_token
+s $a/.env DEV_ACTOR_ASSERTION_PUBLIC_KEY dev_actor_assertion_public_key
+s $a/share-link.env SHARE_LINK_SECRET share_link_secret
+s $a/.env CANARY_SECRET_KEY canary_secret_key
+s $m/.env LIVE_VIEW_KEY live_view_key
+```
 
-0. **Image:** `stack.yml` pins the main build of 069e5f3a, which contains
-   #3790 (`HONEYPOT_SELF_IPS_FILE`). Any later re-pin must stay at or after
-   it: an older build ignores the secret and ranks the fleet's own
-   addresses as attackers. Rollback reference: the digest in the previous
-   commit of `stack.yml`, after the same check.
-1. **D1:** stack `host-gateway` deployed and proven from a precision probe (its README).
-2. **D2:** the overlay `apiary-es` (`10.200.101.0/24`, encrypted, attachable)
-   exists, and `hp-elasticsearch` is attached to it with alias
-   `elasticsearch`. This is part of the post-benchmark window together with
-   phase 9 (#3587). The stack refuses to deploy before that network exists.
-3. **Secrets**, created on a manager from the live values (never printed):
-   - `dashboard_service_token_v1`: the BFF's `SERVICE_TOKEN`;
-   - `host_gateway_token_v1`: the same secret the gateway reads;
-   - `actor_assertion_public_key_v1`: the PEM public key the backends verify with;
-   - `honeypot_self_ips_v1`: the live Compose backend's `HONEYPOT_SELF_IPS`
-     list (#3790), commas or one address per line. An empty secret refuses
-     to boot.
-4. **Identities** (#4422/#4424, on precision, before the first deploy). Both
-   services run `ACTOR_ASSERTION_MODE=enforce` and `IDENTITY_MODE=strict`,
-   like the homeserver backends since #4424. Strict has no observe window of
-   its own here: deploy this stack only after the homeserver's strict window
-   has closed (docs/BACKEND-TRUST-BOUNDARY.md "Strict identities"), when no
-   legitimate caller sends a bearer-only or generic-audience request any more.
-   Otherwise set `IDENTITY_MODE: enforce` for the first deploy and watch the
-   `strict would refuse` lines first.
-   - Copy the homeserver's `/etc/apiary/backend-identities/registry` and
-     `denylist` to the same path on precision: root 0755 directory, files
-     0644. They hold only public keys and revoked key ids, never a private key.
-     The stack mounts the directory read-only, and the backends re-read an
-     edited file within seconds. A revocation on the homeserver has to be
-     copied here too, until both backends move (keep the two files in step).
-   - Each service has its own `IDENTITY_AUDIENCE`: `apiary-backend:api` and
-     `apiary-backend:mounted`. Before the switch, set the dashboard's
-     `BACKEND_AUDIENCE` and `BACKEND_MOUNTED_AUDIENCE` to the same two
-     values; otherwise every signed call is refused as being for another
-     instance.
-   - `replicas: 1` per service. A second replica of one service would share
-     its audience, so an assertion could be replayed once against the other
-     replica inside its 60 s lifetime. Scaling past one replica needs a
-     shared replay store first.
-   - The diagnostics helper reads the audience from the container it asks
-     (`printenv IDENTITY_AUDIENCE`); point it at the swarm task when the
-     switch is made.
-5. **D3 seed** (on precision, before the first deploy):
-   - Create the volume, copy `dashboard-audit.jsonl` (+`.1`) and
-     `dashboard-config-history.jsonl` from the homeserver's `dashboard-state`,
-     and `chown 65534:65534` them (the image runs as `nobody`).
-   - Compare line counts and sha256 on both sides.
-   - Keep the homeserver copy read-only for rollback.
+Both projects carry the same service token, assertion keys, self addresses
+and share-link secret. To rotate one, create `_v2` the same way, bump the name
+in `stack.yml` and deploy.
 
-## Deploy and switch
+## Cutover
 
-1. `ops/swarm/stackctl.py ensure backend-api`. The services start at zero
-   traffic; nothing points at them yet.
-2. Prove on precision:
-   - both tasks are `healthy`;
-   - the boot log shows `host paths files=gateway ... adapter=gateway`;
-   - a signed read through `backend-api` matches the Compose backend, and
-     the attacker overview leaves out the same fleet addresses
-     (`honeypot_self_ips_v1`, #3790);
-   - a `mounted` submit creates its marker in the homeserver spool, and the
-     worker claims it.
-3. Attach `apiary-dashboard` to `backend-api_bff`. Then switch its
-   `BACKEND_URL`/`BACKEND_MOUNTED_URL` to `http://backend-api:8081` and
-   `http://backend-api-mounted:8082` (surgical `.env` edit, backup alongside).
-4. Stop the Compose `backend-service`/`-mounted` on the homeserver, but keep
-   them for rollback.
+1. Record `/readyz` and `/healthz` of both Compose services, a signed read,
+   and the newest line of each request log.
+2. Stop `hp-apiary-backend` and `hp-apiary-backend-mounted` with
+   `restart=no` (one writer on the audit file and the worker loops).
+3. `ops/swarm/stackctl.py ensure backend-api`.
+4. Attach the dashboard: `overlay-attach` (or `docker network connect
+   backend-api_bff hp-apiary-dashboard` for the running container).
+5. Prove: both tasks `healthy` on `supermicro`; `/readyz` and `/healthz` 200
+   from the dashboard's network; a write through the API; the request logs
+   advance; the dashboard's pages answer.
+6. Sync the Compose projects `honeypot-dashboard-backend` and
+   `honeypot-dashboard` (files only) so the live files carry the legacy
+   profile.
 
 ## Rollback
 
-Point the dashboard's `BACKEND_URL`/`BACKEND_MOUNTED_URL` back at the Compose
-services and start them again. Then `ops/swarm/stackctl.py pause backend-api`.
-Audit lines written on precision in the meantime are appended back to the
-homeserver copy by hand (both files are append-only JSONL).
+```bash
+docker service scale backend-api_api=0 backend-api_mounted=0
+# on the homeserver:
+for c in hp-apiary-backend hp-apiary-backend-mounted; do
+  docker update --restart=unless-stopped $c && docker start $c
+done
+```
+
+The dashboard finds the Compose services again under the same names on
+`honeynet`.
+
+## Later: precision
+
+Moving both services off the sensor host behind the host gateway (#3582
+D1/D3, stack `host-gateway`) is a separate step: the host paths then come from
+the gateway, the audit files get their own volume on precision, and the
+placement changes to `node.labels.sensor == false`.

@@ -29,9 +29,12 @@ DOC_PATH = REPO_ROOT / "docs" / "ARCHITECTURE.md"
 DYNAMIC_YML = REPO_ROOT / "vps" / "traefik" / "dynamic.yml"
 SELF_RELPATH = "tests/docs/test_2353_fix.py"
 
+# #3592 (2026-12-21): the backend serving path is the swarm stack
+# backend-api (the dashboard itself lives in Xore-Inc/apiary-dashboard); the
+# two Compose projects that served the backend before hold only the
+# stopped `legacy` rollback copies now.
 DASHBOARD_COMPOSE_FILES = [
-    "arcane/home/honeypot-dashboard/compose.yml",
-    "arcane/home/honeypot-dashboard-backend/compose.yml",
+    "swarm/stacks/backend-api/stack.yml",
 ]
 
 # Old false claim the fix must remove.
