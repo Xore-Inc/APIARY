@@ -84,10 +84,11 @@ JSON
 # Policy *names* stay fixed (suricata-7d etc.) even though the actual
 # min_age they enforce is now dynamic -- they are stable ILM policy
 # identifiers referenced by index templates elsewhere in this file, not a
-# literal claim about the configured duration. That holds for all FOURTEEN
+# literal claim about the configured duration. That holds for all the
 # policies below, including honeypot-30d (#2193: its name predates the
 # knob and other tooling references it by name only).
 #
+# suricata-60d (#4336) is for the Suricata types with one index a month.
 # suricata-7d is the name that misleads most: since #4321 it enforces the FULL
 # retention window (21d at HONEYPOT_RETENTION_DAYS=21), not 7/30 of it. It keeps
 # its name instead of becoming suricata-21d because a policy's name is its
@@ -106,14 +107,16 @@ retention_days="${HONEYPOT_RETENTION_DAYS:-30}"
 # old retention*7/30 share (4d at 21) deleted a Suricata day four days after it
 # was written while the matching honeypot-v2 events stayed 21 days, so an alert
 # could not be followed back to its flow, DNS or TLS records.
-for spec in "suricata-7d:${retention_days}d" \
+# #4336: traefik-30d, dashboard-app-30d and suricata-60d cover monthly indices
+# too, so they get the doubled age as well.
+for spec in "suricata-7d:${retention_days}d" "suricata-60d:$((retention_days * 2))d" \
   "dead-letter-60d:$((retention_days * 2))d" "portbridge-30d:${retention_days}d" \
   "dionaea-incidents-30d:${retention_days}d" \
-  "traefik-30d:${retention_days}d" \
+  "traefik-30d:$((retention_days * 2))d" \
   "zeek-30d:${retention_days}d" "zeek-proxy-30d:${retention_days}d" "huginn-30d:${retention_days}d" \
   "zeek-60d:$((retention_days * 2))d" "zeek-proxy-60d:$((retention_days * 2))d" \
   "extracted-files-30d:${retention_days}d" \
-  "dashboard-app-30d:${retention_days}d" \
+  "dashboard-app-30d:$((retention_days * 2))d" \
   "analysis-results-180d:$((retention_days * 6))d" \
   "canary-selftest-60d:$((retention_days * 2))d"; do
   name=${spec%%:*}
@@ -894,17 +897,16 @@ JSON
 # text+.keyword mapping (`suricata.eve.tls.ja4.keyword`), which no template ever
 # declared. Same pair the honeypot and portbridge templates map, so one terms
 # agg correlates fingerprints across all three raw families.
-curl -fsS -X PUT "$es_url/_index_template/suricata-events" \
+# #4336: two templates share these mappings. suricata-events is for the types
+# that get one index a month (kept 30-60 days, like zeek-60d); suricata-daily
+# wins for the three types that keep one a day.
+curl -fsS -X PUT "$es_url/_component_template/suricata-mappings" \
   -H 'Content-Type: application/json' \
   --data-binary @- <<'JSON'
 {
-  "index_patterns": ["suricata-*"],
-  "composed_of": ["apiary-correlation-v1"],
-  "priority": 400,
   "template": {
     "settings": {
       "index.default_pipeline": "geoip-honeypot",
-      "index.lifecycle.name": "suricata-7d",
       "index.number_of_replicas": 0,
       "index.mapping.total_fields.limit": 5000,
       "index.mapping.ignore_malformed": true,
@@ -932,6 +934,14 @@ curl -fsS -X PUT "$es_url/_index_template/suricata-events" \
   }
 }
 JSON
+
+curl -fsS -X PUT "$es_url/_index_template/suricata-events" \
+  -H 'Content-Type: application/json' \
+  --data-binary '{"index_patterns":["suricata-*"],"composed_of":["apiary-correlation-v1","suricata-mappings"],"priority":400,"template":{"settings":{"index.lifecycle.name":"suricata-60d"}}}' >/dev/null
+
+curl -fsS -X PUT "$es_url/_index_template/suricata-daily" \
+  -H 'Content-Type: application/json' \
+  --data-binary '{"index_patterns":["suricata-v2-alert-*","suricata-v2-dns-*","suricata-v2-tls-*"],"composed_of":["apiary-correlation-v1","suricata-mappings"],"priority":410,"template":{"settings":{"index.lifecycle.name":"suricata-7d"}}}' >/dev/null
 
 # #3918: the alert signature and category were never declared, so every
 # suricata-v2-alert index got Elasticsearch's dynamic default for a string: text
@@ -2148,11 +2158,13 @@ curl -fsS -X PUT "$es_url/_index_template/honeypot-dead-letter" \
   -H 'Content-Type: application/json' \
   --data-binary '{"index_patterns":["dead-letter-honeypot*"],"priority":450,"template":{"settings":{"index.lifecycle.name":"dead-letter-60d","index.number_of_replicas":0}}}' >/dev/null
 
-# Adopt indices created before this policy was introduced. A missing wildcard
-# is harmless on a fresh installation.
-curl -fsS -X PUT "$es_url/suricata-*/_settings?allow_no_indices=true" \
+# #4336: a monthly index has the name of the daily index of the 1st, so one that
+# was still daily when the cadence changed must not expire on the daily age with
+# the rest of its month in it. A missing wildcard is harmless.
+curl -fsS -X PUT "$es_url/suricata-v2-*.01,-suricata-v2-alert-*,-suricata-v2-dns-*,-suricata-v2-tls-*/_settings?allow_no_indices=true" \
   -H 'Content-Type: application/json' \
-  -d '{"index.lifecycle.name":"suricata-7d"}' >/dev/null || true
+  -d '{"index.lifecycle.name":"suricata-60d"}' >/dev/null || true
+# Adopt indices created before this policy was introduced.
 curl -fsS -X PUT "$es_url/.ds-honeypot-v2-*/_settings?allow_no_indices=true&expand_wildcards=all" \
   -H 'Content-Type: application/json' \
   -d '{"index.lifecycle.name":"honeypot-30d"}' >/dev/null || true
