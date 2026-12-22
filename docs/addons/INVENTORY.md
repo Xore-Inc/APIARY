@@ -1,11 +1,10 @@
 # Sensor inventory: where every sensor is wired today (#4112)
 
-Snapshot of `main` at ce26f80d (2026-12-22), after the adoption of every sensor except the
-two Elasticsearch decoys. The two tables are the output of
-`scripts/apiary addon inventory`,
-which reads the files listed below; re-run it to refresh them. The add-on manifests
-(`addons/*/addon.yaml`, [EXAMPLE.md](EXAMPLE.md)) own the rows marked generated for every
-`enabled` sensor.
+Snapshot of 2026-12-22, with every sensor adopted and live from its manifest. The two tables
+are the output of `scripts/apiary addon inventory`, which reads the files listed below;
+re-run it to refresh them. The add-on manifests (`addons/*/addon.yaml`,
+[EXAMPLE.md](EXAMPLE.md)) own the rows marked generated. No RULES token, firewall port,
+Filebeat path or persona rule is left without a manifest.
 
 ## The places a sensor touches
 
@@ -86,7 +85,7 @@ whether the Compose pause roster names it; whether the log pruner covers its dir
 | conpot-kamstrup | `ip_enrichment/mod.rs` | – | ✓ | ✓ |
 | conpot-s7-1200 | `ip_enrichment/attck.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs` | – | ✓ | ✓ |
 | conpot-s7-1500 | `ip_enrichment/sensors.rs` | – | ✓ | ✓ |
-| cowrie | `aggregates.rs`, `attacker_identity.rs`, `attackers_page.rs`, `credential_view.rs`, `criticality_rules.rs`, `dashboard.rs`, `detail.rs`, `entity_details.rs`, `event_detail.rs`, `events.rs`, `exports.rs`, `facets.rs`, `health.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/pending.rs`, `ip_enrichment/sensors.rs`, `ip_enrichment/viamap.rs`, `live.rs`, `loop_health.rs`, `overview_page.rs`, `page_compose.rs`, `page_rollup.rs`, `payload_inventory.rs`, `payload_seen.rs`, `payload_static.rs`, `payloads_page.rs`, `report_pdf.rs`, `secrets_boundary.rs`, `sensors.rs`, `session.rs`, `shell_summary.rs`, `source_group.rs`, `sources_list.rs` | ✓ | ✓ | ✓ |
+| cowrie | `aggregates.rs`, `attacker_identity.rs`, `attackers_page.rs`, `credential_view.rs`, `criticality_rules.rs`, `dashboard.rs`, `detail.rs`, `entity_details.rs`, `event_detail.rs`, `events.rs`, `exports.rs`, `facets.rs`, `health.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/pending.rs`, `ip_enrichment/sensors.rs`, `ip_enrichment/viamap.rs`, `live.rs`, `loop_health.rs`, `overview_page.rs`, `page_compose.rs`, `page_rollup.rs`, `payload_inventory.rs`, `payload_seen.rs`, `payload_static.rs`, `payloads_page.rs`, `report_pdf.rs`, `secrets_boundary.rs`, `sensor_catalog.rs`, `sensors.rs`, `session.rs`, `shell_summary.rs`, `source_group.rs`, `sources_list.rs` | ✓ | ✓ | ✓ |
 | dicompot | `event_detail.rs`, `sensors.rs` | – | ✓ | ✓ |
 | dionaea | `dashboard.rs`, `detail.rs`, `event_detail.rs`, `events.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `ip_enrichment/tftp.rs`, `loop_health.rs`, `overview_page.rs`, `payload_inventory.rs`, `payload_seen.rs`, `payloads_page.rs`, `sensors.rs`, `shell_summary.rs`, `source_group.rs`, `sources_list.rs`, `worker.rs` | ✓ | ✓ | ✓ |
 | dnp3 | `charts.rs`, `event_detail.rs`, `events.rs`, `ip_enrichment/attck.rs`, `sensors.rs` | – | ✓ | ✓ |
@@ -98,7 +97,7 @@ whether the Compose pause roster names it; whether the log pruner covers its dir
 | http-honeypot | `entity_details.rs`, `event_detail.rs`, `events.rs`, `exploits.rs`, `exports.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `secrets_boundary.rs`, `sensors.rs`, `session.rs` | – | – | ✓ |
 | mailoney | `event_detail.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ | ✓ |
 | multipot | `attacker_identity.rs`, `event_detail.rs`, `events.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ | ✓ |
-| rdp-honeypot | `es.rs`, `event_detail.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `sensors.rs` | – | ✓ | ✓ |
+| rdp-honeypot | `es.rs`, `event_detail.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `sensor_catalog.rs`, `sensors.rs` | – | ✓ | ✓ |
 | sentrypeer | `event_detail.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ | ✓ |
 | snare | `sensors.rs` | – | ✓ | – |
 | sonicwall-sma-honeypot | `ip_enrichment/mod.rs` | – | ✓ | ✓ |
@@ -106,7 +105,7 @@ whether the Compose pause roster names it; whether the log pruner covers its dir
 Enrichment roster sources without an EXPOSURE row (no own public port):
 
 - `dionaea-incident` ← `dionaea/dionaea_incident.json` (enrich_dionaea_incident_line)
-- `tanner` ← `tanner/tanner_report.json` (enrich_line)
+- `tanner` ← `tanner/tanner_report.json` (enrich_tanner_line)
 
 ## Notes
 
@@ -129,12 +128,12 @@ Enrichment roster sources without an EXPOSURE row (no own public port):
   shares `honeypot-v2-*`, `geoip-honeypot` and `honeypot-30d`.
 - **Timestamps.** Filebeat sets `@timestamp` to the time it reads a line, not the event's
   own time, and the session key is built from that day. The golden tests normalise it.
-- **Guard checksum.** The guard script checksums the whole guard file, comments included.
-  Any edit to it (an add-on cutover included) needs `rollback` then `apply` on the host,
-  even when the row set is unchanged.
-- **Pause roster.** `scripts/honeypot-pause.sh` still classifies the Compose stack names;
-  dns-honeypot, http/api-honeypot and the conpot personas moved to Swarm and
-  carry their verdict as `apiary.pause` labels in their stack files instead.
+- **Guard list.** The guard script rebuilds its chains when a restart finds another file
+  checksum, comments included. A cutover that leaves the rows the same only needs the new
+  file in place; changed rows need `systemctl restart home-swarm-host-guard`.
+- **Pause roster.** Every sensor carries its verdict as an `apiary.pause` label, rendered from
+  its manifest and used by `stackctl.py pause`. The table in `scripts/honeypot-pause.sh`
+  names the Compose rollback copies and goes with them (#3956).
 
 ## Pilots (phase 1)
 
