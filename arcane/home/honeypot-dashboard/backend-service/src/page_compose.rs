@@ -628,7 +628,7 @@ pub async fn ip_page(
         ("view" = inline(Option<String>), Query, description = "summary omits event history. The default retains the latest 200 events."),
     ),
     responses(
-        (status = 200, description = "{overview: GET /api/v1/sensors/{sensor}/overview, events: GET /api/v1/sensors/{sensor}/events?limit=200, feed_state: this sensor's state in GET /api/v1/source-health (null when it has none), exposure: this sensor's row in GET /api/v1/topology (null when it has none), feed: that source-health row as the page shows it ({sensor, state: fresh|delayed|stale|silent, documents, lastSeen, modbusPdus?}, null when none), exposure_view: this sensor's row of the topology page's `view` (null when none), about: {kind, what, protocols, ports, ingress} and reading: {what, nameLabel?, columns: [{header, field, mono?, badge?}], artefacts: [{label, field}]} from the sensor's add-on manifest, sensors: every sensor name of GET /api/v1/sensors/catalog, busiest first}.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "{overview: GET /api/v1/sensors/{sensor}/overview, events: GET /api/v1/sensors/{sensor}/events?limit=200, feed_state: this sensor's state in GET /api/v1/source-health (null when it has none), exposure: this sensor's row in GET /api/v1/topology (null when it has none), feed: that source-health row as the page shows it ({sensor, state: fresh|delayed|stale|silent, documents, lastSeen}, null when none), exposure_view: this sensor's row of the topology page's `view` (null when none), about: {kind, what, protocols, ports, ingress} and reading: {what, nameLabel?, columns: [{header, field, mono?, badge?}], artefacts: [{label, field}]} from the sensor's add-on manifest, sensors: every sensor name of GET /api/v1/sensors/catalog, busiest first}.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
         (status = 404, description = "No such sensor.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch failed.", body = String, content_type = "text/plain"),
@@ -767,16 +767,12 @@ fn feed_state(state: &str) -> &'static str {
 
 /// One source-health sensor row as the page shows it.
 fn feed_row(row: &Value) -> Value {
-    let mut feed = json!({
+    json!({
         "sensor": row["sensor"],
         "state": feed_state(row["state"].as_str().unwrap_or("")),
         "documents": row["documents"].as_u64().unwrap_or(0),
         "lastSeen": row["last_seen"].as_str().unwrap_or(""),
-    });
-    if let Some(pdus) = row["modbus_pdus"].as_u64() {
-        feed["modbusPdus"] = json!(pdus);
-    }
-    feed
+    })
 }
 
 /// The ingress kinds the topology page draws; any other is left out.
@@ -1100,11 +1096,10 @@ mod tests {
     #[test]
     fn a_feed_row_reads_as_the_page_names_it() {
         assert_eq!(
-            feed_row(&json!({"sensor": "conpot", "state": "ACTIVE", "documents": 5, "last_seen": "2026-12-13T00:00:00Z", "modbus_pdus": 9})),
-            json!({"sensor": "conpot", "state": "fresh", "documents": 5, "lastSeen": "2026-12-13T00:00:00Z", "modbusPdus": 9})
+            feed_row(&json!({"sensor": "conpot", "state": "ACTIVE", "documents": 5, "last_seen": "2026-12-13T00:00:00Z"})),
+            json!({"sensor": "conpot", "state": "fresh", "documents": 5, "lastSeen": "2026-12-13T00:00:00Z"})
         );
         assert_eq!(feed_row(&json!({"sensor": "x", "state": "GONE"}))["state"], "silent");
-        assert!(feed_row(&json!({"sensor": "x", "state": "STALE"})).get("modbusPdus").is_none());
     }
     use super::*;
 

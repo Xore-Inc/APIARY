@@ -351,7 +351,7 @@ async fn live_window(state: &AppState) -> Result<LiveWindow, (StatusCode, String
     }
     let result = state
         .es
-        .search_agg(live_window_body())
+        .search(live_window_body())
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
     Ok(parse_live_window(&result["aggregations"]))
@@ -448,7 +448,7 @@ pub(crate) async fn kpis_24h(state: AppState) -> Result<Json<OverviewKpis>, (Sta
         Some(snapshot) => snapshot,
         None => state
             .es
-            .search_agg(fallback_body())
+            .search(fallback_body())
             .await
             .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?,
     };

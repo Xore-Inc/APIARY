@@ -134,7 +134,7 @@ pub struct IpProfile {
 }
 
 /// The aggregatable form of the Suricata alert signature (`text` with this
-/// keyword sub-field; see the `suricata-events` template in
+/// keyword sub-field; see `suricata-mappings` in
 /// elasticsearch-setup.sh).
 const ALERT_SIGNATURE_FIELD: &str = "suricata.eve.alert.signature.keyword";
 

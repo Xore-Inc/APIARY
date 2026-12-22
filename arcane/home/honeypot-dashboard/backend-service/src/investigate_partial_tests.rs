@@ -81,12 +81,17 @@ fn every_suricata_field_the_profile_aggregates_on_is_a_keyword_sub_field() {
     // The template declares the alert signature as text with a keyword
     // sub-field, so `.keyword` exists on every new index, exactly as the
     // dynamic default gave the older ones.
-    let start = template.find("_index_template/suricata-events").expect("suricata-events template");
+    let start = template.find("_component_template/suricata-mappings").expect("suricata-mappings");
     let end = start + template[start..].find("\nJSON\n").expect("end of the template body");
     let section = &template[start..end];
+    for index_template in ["suricata-events", "suricata-daily"] {
+        let start = template.find(&format!("_index_template/{index_template}")).expect(index_template);
+        let body = template[start..].split(">/dev/null").next().unwrap_or_default();
+        assert!(body.contains("\"suricata-mappings\""), "{index_template} must use the shared mappings");
+    }
     for field in ["signature", "category"] {
         let needle = format!("\"{field}\": {{ \"type\": \"text\", \"fields\": {{ \"keyword\": {{ \"type\": \"keyword\", \"ignore_above\": 256 }} }} }}");
-        assert!(section.contains(&needle), "suricata-events must map alert.{field} as text with a keyword sub-field");
+        assert!(section.contains(&needle), "suricata-mappings must map alert.{field} as text with a keyword sub-field");
     }
     // And the profile never aggregates on the bare `suricata.*` field.
     for line in source.lines().filter(|line| line.contains("\"terms\": {\"field\": \"suricata.")) {

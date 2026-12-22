@@ -36,7 +36,10 @@ pub struct Fusion {
 /// later removed.
 ///
 /// The `zeek.*` and `huginn.*` fields need no `.keyword` suffix: both objects
-/// are mapped `flattened`, which indexes every leaf as a keyword already.
+/// are mapped `flattened`, which indexes every leaf as a keyword already. JA4T
+/// reads the keyword copy: it is on nearly every connection, and a terms
+/// aggregation on the flattened object has to build the ordinals of all its
+/// leaves first (#3911: 0.1 s instead of 0.3 to 1.6 s for 48 hours).
 ///
 /// JA4T is listed alongside "p0f OS" rather than replacing it. p0f still runs,
 /// and until it is actually retired (#1727 §0) dropping its row would lose a
@@ -54,7 +57,7 @@ const SIGNALS: &[(&str, &[&str], &str, &str)] = &[
     // dev/sensing-lab, against p0f's 95.1% label coverage -- comparable reach,
     // but a precise hash instead of a label that resolves to a pre-2013 Linux
     // kernel three quarters of the time.
-    ("JA4T", &["zeek-v1-conn-*"], "zeek.ja4t", "source.ip"),
+    ("JA4T", &["zeek-v1-conn-*"], "zeek_kw.ja4t", "source.ip"),
     // SSH handshake algorithm lists. 98.6% coverage of SSH sessions, and
     // unlike the "SSH client" banner above it is not attacker-assertable.
     ("HASSH", &["zeek-v1-ssh-*"], "zeek.hassh", "source.ip"),
