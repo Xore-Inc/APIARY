@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +29,7 @@ func TestLogSessionRotatesWithoutLosingLines(t *testing.T) {
 
 	const n = 20
 	for i := 0; i < n; i++ {
-		r.logSession(69, "198.51.100."+strings.Repeat("9", 1))
+		r.logSession(69, &net.UDPAddr{IP: net.ParseIP("198.51.100.9"), Port: 50000})
 	}
 
 	files, err := os.ReadDir(dir)

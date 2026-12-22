@@ -190,7 +190,11 @@ func (r *relay) handleDatagram(datagram []byte, client *net.UDPAddr) {
 		// the client's own port stays fixed for the session" contract)
 		// lets ip-enrichment-worker join on it the same way it already
 		// joins portbridge's via_port for every other affected sensor.
-		r.logSession(upstream.LocalAddr().(*net.UDPAddr).Port, client.IP.String())
+		//
+		// #4180: behind portbridge the client is the tunnel peer, so its
+		// port is recorded too. It is portbridge's via_port, the key the
+		// worker needs to find the real client.
+		r.logSession(upstream.LocalAddr().(*net.UDPAddr).Port, client)
 		current = &session{conn: upstream, target: target}
 		r.sessions[key] = current
 		go r.relayReplies(client, key, current)
@@ -322,14 +326,15 @@ func openSessionLog(path string) *os.File {
 	return f
 }
 
-func (r *relay) logSession(relayPort int, clientIP string) {
+func (r *relay) logSession(relayPort int, client *net.UDPAddr) {
 	if r.sessionLog == nil {
 		return
 	}
 	line, err := json.Marshal(map[string]any{
-		"relay_port": relayPort,
-		"client_ip":  clientIP,
-		"timestamp":  time.Now().UTC().Format(time.RFC3339),
+		"relay_port":  relayPort,
+		"client_ip":   client.IP.String(),
+		"client_port": client.Port,
+		"timestamp":   time.Now().UTC().Format(time.RFC3339),
 	})
 	if err != nil {
 		return
