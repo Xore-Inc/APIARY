@@ -322,9 +322,10 @@ reference the repository pulls is scanned with the same flags.
 The Xore-Inc organization does not allow GitHub Actions to create pull
 requests (an organization setting; it is not changed for this), so the job
 pushes `ci/base-image-repin-<run id>` and comments on #3923 with the branch,
-the operator step and the finished PR body. A machine with `gh` logged in opens
-the PR. With `--auto` the script is meant for a timer: it does nothing when the
-newest branch already had a PR or its pins are on `main`. By hand:
+the finished PR body. The backup host opens the PR within the hour: its timer
+`apiary-watch@base-image-repin` (ops/alarms/README.md) runs the script with
+`--auto`, which does nothing when the newest branch already had a PR or its pins
+are on `main`. By hand:
 
 ```bash
 scripts/open-base-image-repin-pr.sh [<run id>]   # default: the newest ci/base-image-repin-* branch
@@ -759,13 +760,15 @@ A break from outside the repository (a package mirror, an upstream release, a
 new CVE in an unchanged image) doesn't show up on a push any more. It shows up
 at night: `containers.yml` with `full: true` builds every image without the
 layer cache, including the SBOM and its vulnerability scan, and
-`image-security-scan.yml` scans every base image.
+`image-security-scan.yml` scans every base image. It is only a check: its images
+get the tag `nightly`, and no digest manifest is published, so the tags and
+digests of the commit stay what they were.
 
 `scripts/nightly-image-build.py` starts both. There is no `schedule:` for it,
 because GitHub skips most scheduled runs of this repository (#4999). The Main
-health watch calls the script after every workflow run on `main` and on its own
-schedule, and the first call that finds the build due starts it: at night, or at
-any hour once the last one is 26 h old.
+health watch calls the script after every workflow run on `main`, the backup host
+every hour (timer `apiary-watch@nightly-images`), and the first call that finds
+the build due starts it: at night, or at any hour once the last one is 26 h old.
 
 When a full build fails, or when no full build or base-image scan has succeeded
 for 40 h, the script keeps one issue open with the label `nightly-build-alarm`.
