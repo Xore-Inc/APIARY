@@ -25,6 +25,7 @@ ARG MAILONEY_REF=0987c40b45c2f0491cff3c2cbec4fc8d08a2a54d
 WORKDIR /build
 RUN git clone https://github.com/awhitehatter/mailoney /build \
  && git checkout "$MAILONEY_REF"
+COPY smtp_dialogue.py /build/mailoney/smtp_dialogue.py
 COPY json_log_patch.py /tmp/json_log_patch.py
 RUN python3 /tmp/json_log_patch.py
 

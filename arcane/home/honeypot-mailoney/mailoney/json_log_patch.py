@@ -21,26 +21,24 @@ own sensor_name override established (#1423). The existing DB write
 (update_session_data) is untouched -- this only adds a second, additive
 sink.
 
-Also fixes a real, confirmed-live credential-capture bug while here: core.py
-lowercases the *entire* request line (including the AUTH PLAIN base64
-payload) before extracting it -- since the base64 alphabet is
-case-sensitive, this silently corrupts any captured username/password
-containing an uppercase letter (confirmed by sending a real AUTH PLAIN
-request with a mixed-case credential against the patched build and
-observing decode failure before this fix, success after). The receive-line
-patch below keeps a case-preserved copy specifically for this extraction;
-every other command match still uses the lowercased line as before.
+The receive-line patch keeps a case-preserved copy of the request: core.py lowercases
+every line, and the base64 of an AUTH command needs its case.
 
 Since #2196 the injected sink also self-rotates (MAILONEY_JSON_MAX_BYTES,
 default 64MiB, 0 disables): rename-aside as mailoney.json.<utcstamp>[.N],
 digit-leading suffix per the #120 pruner contract that
 analysis/log-maintenance.sh's glob family matches.
 
+The replies themselves come from smtp_dialogue.py, copied into the package next to
+core.py: this patch routes every send through it, so lines end in CRLF, the EHLO reply is
+well formed, and AUTH LOGIN is captured as well as AUTH PLAIN.
+
 Same shape as dionaea/log_rotation_patch.py and hellpot/router_patch.py:
 exact-match string replacement with a marker for idempotency, applied at
 Docker build time.
 """
 
+import re
 from pathlib import Path
 
 MARKER = "honeypot-stack: JSON-line event log sink (#1422)"
@@ -69,8 +67,6 @@ import threading
 import logging
 import json
 import os
-import base64
-import binascii
 import sys
 import uuid
 import argparse
@@ -80,6 +76,7 @@ from typing import Optional, Tuple, Dict, Any, List
 from .db import create_session, update_session_data, log_credential, init_db
 from .config import get_settings, configure_logging
 from .mail_storage import store_mail_body
+from . import smtp_dialogue
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +108,9 @@ def _rotate_json_log(path):
         os.rename(path, target)
     except OSError:
         pass
+
+
+_ACCOUNTS = smtp_dialogue.accounts_from_environment()
 
 
 def _emit_json_event(event, addr, dest_ip, dest_port, server_name, **fields):
@@ -163,24 +163,9 @@ def _emit_json_event(event, addr, dest_ip, dest_port, server_name, **fields):
         with open(path, "a") as f:
             f.write(json.dumps(record) + "\\n")
     except OSError as e:
-        logger.error(f"Failed to write JSON event log: {e}")
-
-
-def _decode_auth_plain(b64_value):
-    """AUTH PLAIN is base64(authzid NUL authcid NUL password) per RFC 4616.
-    core.py's own request parsing already .lower()s every input line
-    before this ever runs, so username/password here are always
-    lowercased -- a real upstream limitation (confirmed live), not
-    something this patch can recover, since the original case is gone by
-    the time this string exists."""
-    try:
-        decoded = base64.b64decode(b64_value + "=" * (-len(b64_value) % 4))
-        parts = decoded.split(b"\\x00")
-        if len(parts) == 3:
-            return parts[1].decode("utf-8", "replace"), parts[2].decode("utf-8", "replace")
-    except (binascii.Error, ValueError):
-        pass
-    return "", ""'''.replace("MARKER_PLACEHOLDER", MARKER)
+        logger.error(f"Failed to write JSON event log: {e}")'''.replace(
+    "MARKER_PLACEHOLDER", MARKER
+)
 
 RECEIVE_OLD = (
     "                    request = client_socket.recv(4096).decode().strip().lower()\n"
@@ -205,24 +190,27 @@ AUTH_OLD = (
     '                        response = "235 2.7.0 Authentication failed\\n"'
 )
 
-AUTH_NEW = '''                    elif request.startswith('auth plain'):
-                        # Extract auth string. request_raw (case-preserved, see the
-                        # receive-line patch above) not request -- confirmed live:
-                        # request is .lower()'d before this runs, which silently
-                        # corrupts any captured credential containing an uppercase
-                        # letter (the base64 alphabet is case-sensitive).
-                        parts = request_raw.split()
-                        if len(parts) >= 3:
-                            auth_string = parts[2]
+AUTH_NEW = """                    # request_raw keeps the case (see the receive-line patch above):
+                    # the base64 alphabet needs it.
+                    elif request.startswith('auth '):
+                        def _ask(prompt):
+                            client_socket.send(prompt.encode())
+                            return client_socket.recv(4096).decode("utf-8", "replace")
+
+                        _username, _password, auth_string, response = smtp_dialogue.authenticate(
+                            request_raw, _ask, _ACCOUNTS.accept
+                        )
+                        if auth_string:
                             log_credential(session_record.id, auth_string)
-                            logger.info(f"Captured credential: {auth_string}")
-                            _username, _password = _decode_auth_plain(auth_string)
                             _emit_json_event(
                                 "login", addr, self.bind_ip, self.bind_port, self.server_name,
                                 session_id=str(session_record.id), username=_username, password=_password,
                             )
+                        client_socket.send(response.encode())
+                        session_log.append({"timestamp": strftime("%Y-%m-%d %H:%M:%S"), "direction": "out", "data": response})
 
-                        response = "235 2.7.0 Authentication failed\\n"'''
+                    elif smtp_dialogue.simple(request_raw) is not None:
+                        response = smtp_dialogue.simple(request_raw)"""
 
 ENVELOPE_OLD = """                    elif request.startswith(('mail from:', 'rcpt to:')):
                         response = "250 2.1.0 OK\\n"
@@ -231,7 +219,7 @@ ENVELOPE_OLD = """                    elif request.startswith(('mail from:', 'rc
                         error_count = 0"""
 
 ENVELOPE_NEW = """                    elif request.startswith(('mail from:', 'rcpt to:')):
-                        response = "250 2.1.0 OK\\n"
+                        response = smtp_dialogue.envelope(request)
                         client_socket.send(response.encode())
                         session_log.append({"timestamp": strftime("%Y-%m-%d %H:%M:%S"), "direction": "out", "data": response})
                         _emit_json_event(
@@ -266,6 +254,39 @@ def _apply(text, old, new, label):
     return text.replace(old, new, 1)
 
 
+# Every reply core.py sends is `client_socket.send(<text>.encode())`.
+SEND_OLD = re.compile(r"client_socket\.send\((\w+)\.encode\(\)\)")
+SEND_NEW = r"client_socket.send(smtp_dialogue.wire(\1))"
+
+REPLIES = (
+    (
+        "greeting",
+        'f"220 {self.server_name} ESMTP Service Ready\\n"',
+        "smtp_dialogue.greeting(self.server_name)",
+    ),
+    ("queued", '"250 2.0.0 Ok\\n"', "smtp_dialogue.queued()"),
+    ("goodbye", '"221 2.0.0 Goodbye\\n"', '"221 2.0.0 Bye\\n"'),
+)
+
+
+def apply_replies(text):
+    """Route the replies through smtp_dialogue."""
+    for label, old, new in REPLIES:
+        text = _apply(text, old, new, label)
+    if text.count("self.ehlo_response") != 3:  # the definition, the send and the session log
+        raise SystemExit("json_log_patch.py: unexpected use of ehlo_response")
+    before, handler = text.split("    def _handle_client(", 1)
+    handler = handler.replace(
+        "client_socket.send(self.ehlo_response.encode())",
+        "response = smtp_dialogue.hello(self.server_name, request)\n                        client_socket.send(response.encode())",
+    )
+    handler = handler.replace("self.ehlo_response", "response")
+    handler, sends = SEND_OLD.subn(SEND_NEW, handler)
+    if sends < 9:
+        raise SystemExit(f"json_log_patch.py: only {sends} sends found")
+    return f"{before}    def _handle_client({handler}"
+
+
 def main():
     text = TARGET.read_text()
     if MARKER in text:
@@ -275,7 +296,7 @@ def main():
     text = _apply(text, AUTH_OLD, AUTH_NEW, "AUTH PLAIN credential capture")
     text = _apply(text, ENVELOPE_OLD, ENVELOPE_NEW, "MAIL FROM/RCPT TO envelope")
     text = _apply(text, BODY_OLD, BODY_NEW, "DATA body capture")
-    TARGET.write_text(text)
+    TARGET.write_text(apply_replies(text))
 
 
 if __name__ == "__main__":

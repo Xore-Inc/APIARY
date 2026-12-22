@@ -2054,6 +2054,14 @@ jobs:
           # vendored Go sensor, patched in internal/builder/builder.go.
           python arcane/home/honeypot-beelzebub/beelzebub/tests/test_json_log_rotation_patch.py
 
+      - name: Beelzebub LDAP service answers (#1418)
+        if: ${{ !cancelled() }}
+        run: |
+          # Decodes every answer in ldap-389.yaml as BER and matches it to
+          # the request it belongs to.
+          uv pip install -q pyyaml
+          python arcane/home/honeypot-beelzebub/beelzebub/tests/test_ldap_service.py
+
       - name: HellPot X-Forwarded-For trust patch (#1876)
         if: ${{ !cancelled() }}
         run: |
@@ -2076,6 +2084,7 @@ jobs:
           # that every match target still fits upstream verbatim, and
           # that AUTH PLAIN capture survives unpadded or hostile base64.
           python arcane/home/honeypot-mailoney/mailoney/tests/test_json_log_patch.py
+          python arcane/home/honeypot-mailoney/mailoney/tests/test_smtp_dialogue.py
 
       # #2926: the persona overlay's bare-name entries (free, uptime,
       # id, ...) were shadowed by cowrie's own builtins and silently
