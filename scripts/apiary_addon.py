@@ -1618,7 +1618,7 @@ def cmd_new(tree: Tree, name: str) -> int:
 # ----------------------------------------------------------------------------- inventory
 
 
-def references(tree: Tree, names: list[str], roster: dict, dashboard: Path | None) -> list[str]:
+def references(tree: Tree, names: list[str], roster: dict) -> list[str]:
     """Second inventory table: the code and scripts that name each sensor."""
     backend = sorted(
         p
@@ -1632,30 +1632,23 @@ def references(tree: Tree, names: list[str], roster: dict, dashboard: Path | Non
     setup = tree.need("arcane/home/honeypot-init/analysis/elasticsearch-setup.sh")
     pause = tree.need("scripts/honeypot-pause.sh")
     maint = tree.need("arcane/home/honeypot-utilities/analysis/log-maintenance.sh")
-    spec = dashboard.read_text(encoding="utf-8") if dashboard and dashboard.is_file() else None
-    head = "| sensor | backend files naming it | ingest pipeline | pause roster | log pruner |"
-    sep = "|---|---|---|---|---|"
-    if spec is not None:
-        head += " sensorSpecs.ts |"
-        sep += "---|"
-    out = [head, sep]
+    out = [
+        "| sensor | backend files naming it | ingest pipeline | pause roster | log pruner |",
+        "|---|---|---|---|---|",
+    ]
     for n in names:
         q = f'"{n}"'
         files = [f for f, t in texts.items() if q in t and f != "topology.rs"]
         logdir = roster[n][1] if n in roster else n
-        row = (
+        out.append(
             f"| {n} | {', '.join(f'`{f}`' for f in files) or '–'} | "
             f"{'✓' if n in setup else '–'} | {'✓' if n in pause else '–'} | "
             f"{'✓' if f'/{logdir}' in maint else '–'} |"
         )
-        if spec is not None:
-            named = re.search("['\"]" + re.escape(n) + "['\"]", spec)
-            row += f" {'✓' if named else '–'} |"
-        out.append(row)
     return out
 
 
-def inventory(tree: Tree, dashboard: Path | None = None) -> str:
+def inventory(tree: Tree) -> str:
     """Per-sensor wiring, read from the tree (docs/addons/INVENTORY.md tables)."""
     expo = exposure(tree.need(TOPOLOGY))
     rules = compose_rules(tree.need(VPS_COMPOSE))
@@ -1714,7 +1707,7 @@ def inventory(tree: Tree, dashboard: Path | None = None) -> str:
             out.append(
                 f"| {name} | {stack} | {'<br>'.join(ports) or '–'} | {fw_s} | {gr_s} | {reads} | {persona} | {addon} |"
             )
-    out += ["", *references(tree, sorted(expo), roster, dashboard)]
+    out += ["", *references(tree, sorted(expo), roster)]
     extra = sorted(set(roster) - set(expo))
     if extra:
         out += ["", "Enrichment roster sources without an EXPOSURE row (no own public port):", ""]
@@ -1757,8 +1750,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--digests", type=Path, help="image-digests.json of a Containers run")
     p.add_argument("--ref", help="one digest-pinned ref for the one named add-on")
     p.add_argument("--dry-run", action="store_true", help="print the diff, write nothing")
-    p = sub.add_parser("inventory", help="print the per-sensor wiring tables")
-    p.add_argument("--dashboard", type=Path, help="apiary-dashboard's src/lib/sensorSpecs.ts")
+    sub.add_parser("inventory", help="print the per-sensor wiring tables")
     args = ap.parse_args(argv)
     tree = Tree(args.root.resolve())
     try:
@@ -1775,7 +1767,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "repin":
             return cmd_repin(tree, args.names, args.digests, args.ref, args.dry_run)
         if args.cmd == "inventory":
-            sys.stdout.write(inventory(tree, args.dashboard))
+            sys.stdout.write(inventory(tree))
             return 0
         return cmd_enable_disable(
             tree, args.cmd, args.names, getattr(args, "adopt", False), args.dry_run
