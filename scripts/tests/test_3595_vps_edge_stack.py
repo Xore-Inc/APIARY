@@ -89,6 +89,13 @@ class VpsEdgeStackTest(unittest.TestCase):
             self.assertIn("/proc/net/tcp", check)
             self.assertNotIn("TCP4:", check)
 
+    def test_dashboard_url_bypasses_the_service_vip(self) -> None:
+        """The alias of a dnsrr service can still resolve to a dead VIP (#4998)."""
+        self.assertEqual(ES["dashboard-next"]["deploy"]["endpoint_mode"], "dnsrr")
+        dynamic = yaml.safe_load((ROOT / "vps/traefik/dynamic.yml").read_text())
+        servers = dynamic["http"]["services"]["honeypot-dashboard"]["loadBalancer"]["servers"]
+        self.assertEqual(servers, [{"url": "http://tasks.dashboard-next:8092"}])
+
     def test_canarytokens_dns_keeps_host_network_and_caps(self) -> None:
         c, s = CS["socat-hp-canarytokens-dns"], ES["canarytokens-dns"]
         self.assertEqual(words(s["command"]), words(c["command"]))
