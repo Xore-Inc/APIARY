@@ -180,6 +180,30 @@ proceeds.
 
 ---
 
+### Coverage and refresh
+
+Next to `lief`, `fuzzy_hashes`, `capa` and `floss`, a result carries
+`static_stages`: for each of them what it established (`findings`, `empty`,
+`unsupported`, `transient_failure`, `permanent_failure`, `disabled`), when, and
+with which engine and rules (#4667). `static_coverage` sums it up as
+`complete`, `partial` or `none`; a result without records has unknown coverage.
+
+A new Static tools request runs only the stages that need it: the engine, its
+packages, rules or options changed, or the last try failed (three tries at
+most). A reused value keeps its original time. If a refresh fails, the earlier
+value stays and the failure is noted beside it. To see what would run, without
+running it:
+
+```sh
+sudo sh -c 'set -a; . /etc/default/honeypot-ghidra; python3 /opt/honeypot-ghidra/worker/ghidra-worker.py --statictools-plan'
+```
+
+Files nested in a sample (`embedded`) are recorded per place they were found,
+each with its storage, analysis and search outcome, and `coverage` says whether
+anything was left out (#4672). PE files list their embedded Authenticode
+signatures with the certificate's SHA-256 and whether the signature still
+covers the file; trust, revocation and timestamps are not checked (#4668).
+
 ### Upgrading an analyzer
 
 The Containers workflow runs every new `ghidra-statictools` image once, without

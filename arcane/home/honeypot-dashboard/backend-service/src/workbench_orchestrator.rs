@@ -115,6 +115,7 @@ const RESULT_FIELDS: &[(&str, result_envelope::Field)] = &[
     // #4225: the statictools-only result's counts.
     ("capa_capabilities", result_envelope::Field::Keep),
     ("floss_strings", result_envelope::Field::Keep),
+    ("static_coverage", result_envelope::Field::Keep),
     ("format", result_envelope::Field::Keep),
 ];
 
@@ -555,6 +556,24 @@ fn submit_child(
         }
         _ => Err("analyzer adapter is not implemented".to_string()),
     }
+}
+
+/// A stage that gave no answer has no count, and is not a zero (#4667).
+fn statictools_summary(result: &serde_json::Value) -> String {
+    let counted = |key: &str, what: &str, tool: &str| match result[key].as_i64() {
+        Some(n) => format!("{n} {what}"),
+        None => format!("no {tool} result"),
+    };
+    let mut summary = format!(
+        "{}; {}; format {}",
+        counted("capa_capabilities", "capa capabilit(ies)", "capa"),
+        counted("floss_strings", "FLOSS string(s)", "FLOSS"),
+        result["format"].as_str().unwrap_or("unknown")
+    );
+    if result["static_coverage"] == "partial" {
+        summary.push_str("; partial: a tool failed or could not be refreshed");
+    }
+    summary
 }
 
 /// #4225: a statictools request in the Ghidra spool.
@@ -1097,12 +1116,7 @@ fn reconcile_observations(mut run: WorkbenchRun, sandbox_results: &[Value], stat
                     } else {
                         child.state = "completed".into();
                         child.reason.clear();
-                        child.summary = format!(
-                            "{} capa capabilit(ies); {} decoded string(s); format {}",
-                            result["capa_capabilities"].as_i64().unwrap_or(0),
-                            result["floss_strings"].as_i64().unwrap_or(0),
-                            result["format"].as_str().unwrap_or("unknown")
-                        );
+                        child.summary = statictools_summary(&result);
                     }
                     continue;
                 }
@@ -2443,6 +2457,15 @@ mod tests {
 #[cfg(test)]
 mod named_result_tests {
     use super::*;
+
+    /// #4667: "capa timed out" used to read as "0 capa capabilit(ies)".
+    #[test]
+    fn a_static_run_without_a_capa_answer_does_not_say_zero() {
+        let partial = serde_json::json!({"capa_capabilities": null, "floss_strings": 271, "format": "PE", "static_coverage": "partial"});
+        assert_eq!(statictools_summary(&partial), "no capa result; 271 FLOSS string(s); format PE; partial: a tool failed or could not be refreshed");
+        let complete = serde_json::json!({"capa_capabilities": 0, "floss_strings": 3, "format": "ELF", "static_coverage": "complete"});
+        assert_eq!(statictools_summary(&complete), "0 capa capabilit(ies); 3 FLOSS string(s); format ELF");
+    }
 
     #[test]
     fn names_the_result_by_its_hash() {

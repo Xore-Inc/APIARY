@@ -1,7 +1,7 @@
 {
  "pins": {
-  "capa-rules": "07d37b5cf9523e678d3ffd4448fe1d88a5d015abb01c005942ae8d14efa0a162",
-  "capa-sigs": "0aacde144d241b640901cf0b4edd6d5472e8c15818bba3974792c7f767a39cf0",
+  "capa-rules": "6b46c92c64f39db55ac1c23eb485347a6ea1b58382df5e68e0cf23ab2c81a756",
+  "capa-sigs": "2669facf67270571ca2b0609850b67bc3fbc329a2c502f572b85fb52219ae20f",
   "package annotated-types": "0.8.0",
   "package anyio": "4.16.0",
   "package binary2strings": "0.1.13",
@@ -74,9 +74,9 @@
   "package xmltodict": "1.1.1",
   "package zstandard": "0.26.0",
   "python": "3.14.11",
-  "server.py": "4bf06ea02c1004b05f30d5007b2dfc00df4332bbd5800118b4908f15ac7348bc"
+  "server.py": "e28f136df5e7b8742ac879576362149f798ab20ba4ede5d52c2d519c73acfc44"
  },
- "reason": "first baseline: capa 9.4.0, FLOSS 3.1.1, lief 1.0.0 (#4740)",
+ "reason": "lief reports embedded Authenticode signatures (#4668)",
  "results": {
   "capa elf-mips": {
    "state": "unsupported",
@@ -862,10 +862,259 @@
     "stripped": true
    }
   },
+  "lief pe-garbled-signature": {
+   "state": "evidence",
+   "summary": {
+    "architecture": "AMD64",
+    "authenticode": {
+     "not_checked": [
+      "catalog signature",
+      "chain trust",
+      "revocation",
+      "timestamp"
+     ],
+     "signatures": [],
+     "state": "malformed",
+     "truncated": false
+    },
+    "compile_timestamp": 1700000000,
+    "entrypoint": "0x1400010c0",
+    "format": "PE",
+    "is_dll": false,
+    "is_pie": false,
+    "libraries": [
+     "ADVAPI32.dll",
+     "KERNEL32.dll"
+    ],
+    "section_count": 2,
+    "sections": [
+     {
+      "entropy": 3.82,
+      "name": ".text",
+      "size": 512
+     },
+     {
+      "entropy": 4.471,
+      "name": ".data",
+      "size": 7168
+     }
+    ],
+    "sections_truncated": false,
+    "stripped": true
+   }
+  },
+  "lief pe-signed": {
+   "state": "evidence",
+   "summary": {
+    "architecture": "AMD64",
+    "authenticode": {
+     "not_checked": [
+      "catalog signature",
+      "chain trust",
+      "revocation",
+      "timestamp"
+     ],
+     "signatures": [
+      {
+       "certificates_total": 1,
+       "claimed_signing_time": "2026-12-22T12:50:11Z",
+       "digest_algorithm": "SHA_256",
+       "failed_checks": [],
+       "has_countersignature": false,
+       "integrity": "intact",
+       "signer": {
+        "issuer": "CN=APIARY fixture publisher, O=APIARY test",
+        "serial": "370b33f824b3c2c0ff6264df96f5d0dd8119cbb7",
+        "sha256": "843640f952580cf9ca561eedde4c7d85dd591ccf5ad03c614cd40a919fe25258",
+        "subject": "CN=APIARY fixture publisher, O=APIARY test",
+        "valid_from": "2026-12-22T12:50:11Z",
+        "valid_to": "2126-11-28T12:50:11Z"
+       },
+       "signers_total": 1
+      }
+     ],
+     "state": "present",
+     "truncated": false
+    },
+    "compile_timestamp": 1700000000,
+    "entrypoint": "0x1400010c0",
+    "format": "PE",
+    "is_dll": false,
+    "is_pie": false,
+    "libraries": [
+     "ADVAPI32.dll",
+     "KERNEL32.dll"
+    ],
+    "section_count": 2,
+    "sections": [
+     {
+      "entropy": 3.82,
+      "name": ".text",
+      "size": 512
+     },
+     {
+      "entropy": 4.471,
+      "name": ".data",
+      "size": 7168
+     }
+    ],
+    "sections_truncated": false,
+    "stripped": true
+   }
+  },
+  "lief pe-signed-twice": {
+   "state": "evidence",
+   "summary": {
+    "architecture": "AMD64",
+    "authenticode": {
+     "not_checked": [
+      "catalog signature",
+      "chain trust",
+      "revocation",
+      "timestamp"
+     ],
+     "signatures": [
+      {
+       "certificates_total": 1,
+       "claimed_signing_time": "2026-12-22T12:50:11Z",
+       "digest_algorithm": "SHA_256",
+       "failed_checks": [],
+       "has_countersignature": false,
+       "integrity": "intact",
+       "signer": {
+        "issuer": "CN=APIARY fixture publisher, O=APIARY test",
+        "serial": "370b33f824b3c2c0ff6264df96f5d0dd8119cbb7",
+        "sha256": "843640f952580cf9ca561eedde4c7d85dd591ccf5ad03c614cd40a919fe25258",
+        "subject": "CN=APIARY fixture publisher, O=APIARY test",
+        "valid_from": "2026-12-22T12:50:11Z",
+        "valid_to": "2126-11-28T12:50:11Z"
+       },
+       "signers_total": 1
+      },
+      {
+       "certificates_total": 1,
+       "claimed_signing_time": "2026-12-22T12:50:11Z",
+       "digest_algorithm": "SHA_256",
+       "failed_checks": [],
+       "has_countersignature": false,
+       "integrity": "intact",
+       "signer": {
+        "issuer": "CN=APIARY fixture publisher, O=APIARY test",
+        "serial": "4a4ced9f5550a34929e7efa8b58a43f0eeef9ee0",
+        "sha256": "aef93dcfad6b1d4a809f49059a5b90f0f47d43fe30cc3a20381e15021ca4971c",
+        "subject": "CN=APIARY fixture publisher, O=APIARY test",
+        "valid_from": "2026-12-22T12:50:11Z",
+        "valid_to": "2126-11-28T12:50:11Z"
+       },
+       "signers_total": 1
+      }
+     ],
+     "state": "present",
+     "truncated": false
+    },
+    "compile_timestamp": 1700000000,
+    "entrypoint": "0x1400010c0",
+    "format": "PE",
+    "is_dll": false,
+    "is_pie": false,
+    "libraries": [
+     "ADVAPI32.dll",
+     "KERNEL32.dll"
+    ],
+    "section_count": 2,
+    "sections": [
+     {
+      "entropy": 3.82,
+      "name": ".text",
+      "size": 512
+     },
+     {
+      "entropy": 4.471,
+      "name": ".data",
+      "size": 7168
+     }
+    ],
+    "sections_truncated": false,
+    "stripped": true
+   }
+  },
+  "lief pe-tampered": {
+   "state": "evidence",
+   "summary": {
+    "architecture": "AMD64",
+    "authenticode": {
+     "not_checked": [
+      "catalog signature",
+      "chain trust",
+      "revocation",
+      "timestamp"
+     ],
+     "signatures": [
+      {
+       "certificates_total": 1,
+       "claimed_signing_time": "2026-12-22T12:50:11Z",
+       "digest_algorithm": "SHA_256",
+       "failed_checks": [
+        "BAD_DIGEST",
+        "BAD_SIGNATURE"
+       ],
+       "has_countersignature": false,
+       "integrity": "digest_mismatch",
+       "signer": {
+        "issuer": "CN=APIARY fixture publisher, O=APIARY test",
+        "serial": "370b33f824b3c2c0ff6264df96f5d0dd8119cbb7",
+        "sha256": "843640f952580cf9ca561eedde4c7d85dd591ccf5ad03c614cd40a919fe25258",
+        "subject": "CN=APIARY fixture publisher, O=APIARY test",
+        "valid_from": "2026-12-22T12:50:11Z",
+        "valid_to": "2126-11-28T12:50:11Z"
+       },
+       "signers_total": 1
+      }
+     ],
+     "state": "present",
+     "truncated": false
+    },
+    "compile_timestamp": 1700000000,
+    "entrypoint": "0x1400010c0",
+    "format": "PE",
+    "is_dll": false,
+    "is_pie": false,
+    "libraries": [
+     "ADVAPI32.dll",
+     "KERNEL32.dll"
+    ],
+    "section_count": 2,
+    "sections": [
+     {
+      "entropy": 3.849,
+      "name": ".text",
+      "size": 512
+     },
+     {
+      "entropy": 4.471,
+      "name": ".data",
+      "size": 7168
+     }
+    ],
+    "sections_truncated": false,
+    "stripped": true
+   }
+  },
   "lief pe-x86_64": {
    "state": "evidence",
    "summary": {
     "architecture": "AMD64",
+    "authenticode": {
+     "not_checked": [
+      "catalog signature",
+      "chain trust",
+      "revocation",
+      "timestamp"
+     ],
+     "signatures": [],
+     "state": "none",
+     "truncated": false
+    },
     "compile_timestamp": 1700000000,
     "entrypoint": "0x1400010c0",
     "format": "PE",
@@ -899,23 +1148,23 @@
  },
  "timing": {
   "capa": {
-   "cold": 13.763,
+   "cold": 17.726,
    "warm": [
-    4.836,
-    4.877,
-    5.256
+    5.852,
+    6.163,
+    6.995
    ]
   },
   "floss": {
-   "cold": 6.285,
+   "cold": 7.484,
    "warm": [
-    6.304,
-    6.353,
-    6.511
+    6.805,
+    7.024,
+    8.669
    ]
   },
   "fuzzy": {
-   "cold": 0.002,
+   "cold": 0.004,
    "warm": [
     0.0,
     0.0,
@@ -923,7 +1172,7 @@
    ]
   },
   "lief": {
-   "cold": 0.0,
+   "cold": 0.002,
    "warm": [
     0.0,
     0.0,

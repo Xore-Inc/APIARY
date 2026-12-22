@@ -33,7 +33,7 @@ class EvidenceCheckTest(unittest.TestCase):
     def test_an_unchanged_run_passes(self) -> None:
         self.assertEqual(self.problems(), [])
         text = CHECK.report(BASELINE, self.run, CHECK.compare(BASELINE, self.run))
-        self.assertIn("No difference in 16 results", text)
+        self.assertIn("No difference in 20 results", text)
 
     def test_a_lost_architecture(self) -> None:
         del self.run["results"][PE_LIEF]["summary"]["architecture"]
@@ -76,6 +76,20 @@ class EvidenceCheckTest(unittest.TestCase):
         self.assertEqual(CHECK.state({"unsupported": "x"}), "unsupported")
         self.assertEqual(CHECK.state({"capabilities": [], "format": ""}), "empty")
         self.assertEqual(CHECK.state({"ssdeep": None, "tlsh": None}), "empty")
+
+    def test_signatures_of_the_fixtures(self) -> None:
+        def seen(name: str) -> list:
+            record = BASELINE["results"][f"lief {name}"]["summary"]["authenticode"]
+            return [record["state"], *(s["integrity"] for s in record["signatures"])]
+
+        self.assertEqual(seen("pe-x86_64"), ["none"])
+        self.assertEqual(seen("pe-signed"), ["present", "intact"])
+        self.assertEqual(seen("pe-signed-twice"), ["present", "intact", "intact"])
+        self.assertEqual(seen("pe-tampered"), ["present", "digest_mismatch"])
+        self.assertEqual(seen("pe-garbled-signature"), ["malformed"])
+        twice = BASELINE["results"]["lief pe-signed-twice"]["summary"]["authenticode"]["signatures"]
+        self.assertEqual(twice[0]["signer"]["subject"], twice[1]["signer"]["subject"])
+        self.assertNotEqual(twice[0]["signer"]["sha256"], twice[1]["signer"]["sha256"])
 
     def test_an_engine_that_got_much_slower(self) -> None:
         warm = BASELINE["timing"]["capa"]["warm"]
@@ -125,6 +139,7 @@ class EvidenceCheckTest(unittest.TestCase):
             __file__=str(HERE / "evidence_check.py"),
             CAPA_RULES_DIR=str(HERE / "none"),
             CAPA_SIGS_DIR=str(HERE / "none"),
+            tree_digest=lambda _root: "",
             lief_parse=lambda _data: None,
             fuzzy_hash=broken,
             _capa_summarise=lambda _doc: {

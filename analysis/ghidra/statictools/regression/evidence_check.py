@@ -118,7 +118,7 @@ def engines(server) -> dict:
     }
 
 
-def collect(server, fixtures: dict) -> dict:
+def collect(server, fixtures: dict, only_lief: dict | None = None) -> dict:
     results, timing = {}, {}
     for engine, (scan, summarise_name, typed, mismatches) in engines(server).items():
         seen: list = []
@@ -131,7 +131,8 @@ def collect(server, fixtures: dict) -> dict:
 
             setattr(server, summarise_name, spy)
         durations = []
-        for fixture, data in fixtures.items():
+        inputs = {**fixtures, **(only_lief or {})} if engine == "lief" else fixtures
+        for fixture, data in inputs.items():
             seen.clear()
             record: dict = {}
             started = time.monotonic()
@@ -163,20 +164,13 @@ def collect(server, fixtures: dict) -> dict:
     return {"pins": pins(server), "timing": timing, "results": results}
 
 
-def tree_digest(root: Path) -> str:
-    digest = hashlib.sha256()
-    for path in sorted(p for p in root.rglob("*") if p.is_file()):
-        digest.update(f"{path.relative_to(root)}\0".encode() + path.read_bytes() + b"\0")
-    return digest.hexdigest()
-
-
 def pins(server) -> dict:
     """Everything that can change the evidence: every installed package, also
     the ones nobody pinned, the rules, the signatures and our own code."""
     return {
         "python": sys.version.split()[0],
-        "capa-rules": tree_digest(Path(server.CAPA_RULES_DIR)),
-        "capa-sigs": tree_digest(Path(server.CAPA_SIGS_DIR)),
+        "capa-rules": server.tree_digest(Path(server.CAPA_RULES_DIR)),
+        "capa-sigs": server.tree_digest(Path(server.CAPA_SIGS_DIR)),
         "server.py": hashlib.sha256(Path(server.__file__).read_bytes()).hexdigest(),
         **{
             f"package {d.metadata['Name'].lower()}": d.version
@@ -291,9 +285,9 @@ def main() -> int:
         parser.error("a new baseline needs a reason")
     sys.path[:0] = [str(HERE), "/app"]
     import server
-    from fixtures import FIXTURES
+    from fixtures import FIXTURES, SIGNED
 
-    candidate = collect(server, FIXTURES)
+    candidate = collect(server, FIXTURES, SIGNED)
     if args.new_baseline is not None:
         broken = [
             f"{key}: {r['state']} {r.get('mismatches') or ''}"

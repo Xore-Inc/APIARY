@@ -472,17 +472,44 @@ fn declined(tool: &str, record: &Value) -> Option<String> {
     }
 }
 
-fn floss_region(ghidra: Option<&Value>) -> Region {
+/// Why a stage has no value, from its own record (#4667). `None` for results
+/// from before those records: their coverage is unknown.
+fn no_value(tool: &str, stage: &Value) -> Option<String> {
+    let reason = or_dash(text(&stage["reason"]));
+    match text(&stage["state"]) {
+        "transient_failure" => Some(format!("{tool} did not finish on this sample: {reason}. This is not an empty result; a new Static tools run tries again.")),
+        "permanent_failure" => Some(format!("{tool} failed on this sample: {reason}.")),
+        "unsupported" => Some(format!("{tool} does not cover this sample: {reason}.")),
+        "disabled" => Some(format!("{tool} was switched off when this sample was analysed.")),
+        _ => None,
+    }
+}
+
+/// When a stage was established and by what, and whether a later try failed.
+fn stage_facts(region: &mut Region, stage: &Value, time: &TimeDisplay) {
+    if let Some(at) = stage["observed_at"].as_str() {
+        region.fact("Established", time.absolute(at));
+        region.fact("Tool", or_dash(text(&stage["tool"])));
+    }
+    let failed = &stage["refresh_failure"];
+    if let Some(at) = failed["observed_at"].as_str() {
+        region.fact("Refresh failed", format!("{}: {}", time.absolute(at), or_dash(text(&failed["reason"]))));
+    }
+}
+
+fn floss_region(ghidra: Option<&Value>, time: &TimeDisplay) -> Region {
     let title = "Decoded strings (FLOSS)";
     let Some(g) = ghidra else { return Region::absent("floss", title, NO_STATICTOOLS) };
     let floss = &g["ghidra"]["floss"];
     if floss.is_null() {
-        return Region::absent("floss", title, "The analysis recorded no FLOSS result.");
+        let why = no_value("FLOSS", &g["ghidra"]["static_stages"]["floss"]);
+        return Region::absent("floss", title, why.unwrap_or_else(|| "The analysis recorded no FLOSS result.".into()));
     }
     if let Some(why) = declined("FLOSS", floss) {
         return Region::absent("floss", title, why);
     }
     let mut region = Region::new("floss", title).description("Strings FLOSS recovered: decoded at run time, built on the stack, tight loops, and the static strings.");
+    stage_facts(&mut region, &g["ghidra"]["static_stages"]["floss"], time);
     for (key, caption) in [("decoded_strings", "Decoded"), ("stack_strings", "Stack"), ("tight_strings", "Tight"), ("static_strings", "Static")] {
         let items = strings_of(&floss[key]);
         let total = floss[format!("{key}_total")].as_u64().unwrap_or(items.len() as u64);
@@ -496,17 +523,19 @@ fn floss_region(ghidra: Option<&Value>) -> Region {
     region
 }
 
-fn capa_region(ghidra: Option<&Value>) -> Region {
+fn capa_region(ghidra: Option<&Value>, time: &TimeDisplay) -> Region {
     let title = "Capabilities (capa)";
     let Some(g) = ghidra else { return Region::absent("capa", title, NO_STATICTOOLS) };
     let capa = &g["ghidra"]["capa"];
     if capa.is_null() {
-        return Region::absent("capa", title, "The analysis recorded no capa result.");
+        let why = no_value("capa", &g["ghidra"]["static_stages"]["capa"]);
+        return Region::absent("capa", title, why.unwrap_or_else(|| "The analysis recorded no capa result.".into()));
     }
     if let Some(why) = declined("capa", capa) {
         return Region::absent("capa", title, why);
     }
     let mut region = Region::new("capa", title).description("What the code can do, matched by capa's rules, with the ATT&CK techniques and MBC behaviours they map to.");
+    stage_facts(&mut region, &g["ghidra"]["static_stages"]["capa"], time);
     region.fact("Format", or_dash(text(&capa["format"])));
     region.fact("Architecture", or_dash(text(&capa["arch"])));
     region.fact("OS", or_dash(text(&capa["os"])));
@@ -593,12 +622,14 @@ fn structure_region(ghidra: Option<&Value>, time: &TimeDisplay) -> Region {
     let Some(g) = ghidra else { return Region::absent("structure", title, NO_STATICTOOLS) };
     let lief = &g["ghidra"]["lief"];
     if lief.is_null() {
-        return Region::absent("structure", title, "The analysis recorded no LIEF result.");
+        let why = no_value("LIEF", &g["ghidra"]["static_stages"]["lief"]);
+        return Region::absent("structure", title, why.unwrap_or_else(|| "The analysis recorded no LIEF result.".into()));
     }
     if let Some(why) = declined("LIEF", lief) {
         return Region::absent("structure", title, why);
     }
     let mut region = Region::new("structure", title).description("The executable's headers, sections and linked libraries, as LIEF parsed them.");
+    stage_facts(&mut region, &g["ghidra"]["static_stages"]["lief"], time);
     region.fact("Format", or_dash(text(&lief["format"])));
     region.fact("Architecture", or_dash(text(&lief["architecture"])));
     region.code_fact("Entry point", or_dash(text(&lief["entrypoint"])));
@@ -639,8 +670,81 @@ fn structure_region(ghidra: Option<&Value>, time: &TimeDisplay) -> Region {
         table = table.note("The analyzer kept part of the list.");
     }
     region.tables.push(table);
+    signatures(&mut region, &lief["authenticode"], time);
     region.lists.push(List::new("libraries", "Libraries", strings_of(&lief["libraries"]), true).empty("No linked libraries."));
     region
+}
+
+/// The embedded signatures (#4668): who signed and whether each signature
+/// still covers the file. Never that a signer is trusted: nothing checks that.
+fn signatures(region: &mut Region, authenticode: &Value, time: &TimeDisplay) {
+    let state = match text(&authenticode["state"]) {
+        "" => return,
+        "none" => "None embedded. The file could still be signed through a Windows catalog.".to_string(),
+        "malformed" => "A certificate table is present but cannot be read.".to_string(),
+        "failed" => format!("Could not be read: {}", or_dash(text(&authenticode["error"]))),
+        _ => "Embedded. Trust in the signer, revocation and timestamps were not checked.".to_string(),
+    };
+    region.fact("Signature", state);
+    let found = authenticode["signatures"].as_array().cloned().unwrap_or_default();
+    if found.is_empty() {
+        return;
+    }
+    let rows: Vec<Row> = found
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let integrity = match text(&s["integrity"]) {
+                "intact" => "Covers this file".to_string(),
+                "digest_mismatch" => "File changed after signing".to_string(),
+                "unsupported" => "Not checked: unsupported algorithm".to_string(),
+                _ => format!("Invalid: {}", or_dash(&strings_of(&s["failed_checks"]).join(", "))),
+            };
+            Row::new(
+                format!("{i}"),
+                vec![
+                    ("signer", or_dash(text(&s["signer"]["subject"]))),
+                    ("integrity", integrity),
+                    ("fingerprint", or_dash(text(&s["signer"]["sha256"]))),
+                    ("claimed", s["claimed_signing_time"].as_str().map(|t| time.absolute(t)).unwrap_or_else(|| display::UNKNOWN_TIME.into())),
+                ],
+            )
+        })
+        .collect();
+    let mut table = Table::new(
+        "signatures",
+        format!("Signatures ({})", rows.len()),
+        vec![
+            Column::text("signer", "Signer name (as claimed)"),
+            Column::text("integrity", "Integrity"),
+            Column::code("fingerprint", "Certificate SHA-256"),
+            Column::narrow("claimed", "Claimed signing time"),
+        ],
+        rows,
+    );
+    if authenticode["truncated"].as_bool() == Some(true) {
+        table = table.note("The file carries more signatures than were read.");
+    }
+    region.tables.push(table);
+}
+
+/// What happened to one nested file, in words (#4672).
+fn nested_outcome(child: &Value) -> String {
+    let analysis = match text(&child["analysis"]) {
+        "" => return "Not recorded".into(),
+        "analysed" => "Analysed",
+        "reused" => return "Same content as an entry already analysed".into(),
+        "failed" => "Analysis failed",
+        "node_limit" => return "Stored, not analysed: limit of files per sample".into(),
+        "unsupported_kind" => return "Listed only".into(),
+        _ if child["storage"] == "integrity_failure" => return "Not stored: bytes did not match their hash".into(),
+        _ => return "Not stored".into(),
+    };
+    match text(&child["traversal"]) {
+        "depth_limit" => format!("{analysis}; not searched further: depth limit"),
+        "failed" => format!("{analysis}; the search inside it failed"),
+        _ => analysis.into(),
+    }
 }
 
 fn embedded_region(ghidra: Option<&Value>) -> Region {
@@ -669,10 +773,30 @@ fn embedded_region(ghidra: Option<&Value>) -> Region {
                     ("size", display::count(count_of(&c["size"]))),
                     ("sha256", or_dash(text(&c["sha256"]))),
                     ("source", or_dash(text(&c["source"]))),
+                    ("outcome", nested_outcome(c)),
                 ],
             )
         })
         .collect();
+    let coverage = &embedded["coverage"];
+    if coverage.is_object() {
+        let n = |key: &str| display::count(count_of(&coverage[key]));
+        let skipped: u64 = coverage["skipped"].as_object().into_iter().flatten().filter_map(|(_, v)| v.as_u64()).sum();
+        region.fact(
+            "Coverage",
+            if coverage["complete"].as_bool() == Some(true) {
+                "Everything found was looked at".to_string()
+            } else {
+                format!("Incomplete: {} not searched further, {} left out at a limit; more may be inside", n("unexamined"), display::count(skipped))
+            },
+        );
+        region.fact(
+            "Nested files",
+            format!("{} found, {} distinct, {} analysed, {} reused", n("occurrences"), n("distinct"), n("analysed"), n("reused")),
+        );
+    } else if !embedded.is_null() {
+        region.fact("Coverage", "Unknown: analysed before coverage was recorded");
+    }
     let mut table = Table::new(
         "children",
         format!("Found inside ({})", child_rows.len()),
@@ -682,6 +806,7 @@ fn embedded_region(ghidra: Option<&Value>) -> Region {
             Column::number("size", "Size (bytes)"),
             Column::code("sha256", "SHA-256"),
             Column::narrow("source", "Found by"),
+            Column::text("outcome", "Outcome"),
         ],
         child_rows,
     )
@@ -844,8 +969,8 @@ pub fn answer(src: &Sources, strings_page: usize, time: &TimeDisplay) -> Value {
         yara_region(src, time),
         indicators_region(src),
         strings_region(src, strings_page),
-        floss_region(ghidra),
-        capa_region(ghidra),
+        floss_region(ghidra, time),
+        capa_region(ghidra, time),
         structure_region(ghidra, time),
         embedded_region(ghidra),
         crypto_region(ghidra),
@@ -1098,6 +1223,73 @@ mod tests {
             "capa does not cover this sample: unsupported architecture -- capa's default backend covers only x86/amd64/arm64."
         );
         assert_eq!(region(&regions, "floss")["empty"], "FLOSS failed on this sample: floss timed out.");
+    }
+
+    /// #4667: a stage without a value says why, and never reads as zero.
+    #[test]
+    fn a_stage_that_did_not_finish_is_not_an_empty_result() {
+        let mut src = sample();
+        src.ghidra = Some(json!({"ghidra": {
+            "capa": null, "floss": {"static_strings_total": 0},
+            "lief": {"format": "PE"},
+            "static_stages": {
+                "capa": {"state": "transient_failure", "reason": "capa timed out", "observed_at": "2026-12-22T01:00:00Z"},
+                "floss": {"state": "empty", "observed_at": "2026-12-22T01:00:00Z", "tool": "flare-floss 3.1.1"},
+                "lief": {"state": "findings", "observed_at": "2026-12-01T01:00:00Z", "tool": "lief 1.0.0",
+                    "refresh_failure": {"observed_at": "2026-12-22T01:00:00Z", "reason": "refused"}}
+            }
+        }}));
+        let answer = answer(&src, 1, &TimeDisplay::absolute_utc());
+        let regions = regions(&answer);
+        let why = region(&regions, "capa")["empty"].as_str().unwrap();
+        assert!(why.starts_with("capa did not finish on this sample: capa timed out."), "{why}");
+        assert_eq!(fact(region(&regions, "floss"), "Tool"), "flare-floss 3.1.1");
+        let structure = region(&regions, "structure");
+        assert_eq!(fact(structure, "Established"), "01 Dec, 01:00:00 UTC");
+        assert_eq!(fact(structure, "Refresh failed"), "22 Dec, 01:00:00 UTC: refused");
+    }
+
+    /// #4668: integrity and the certificate, and never a claim of trust.
+    #[test]
+    fn signatures_show_integrity_and_certificate_apart_from_trust() {
+        let mut src = sample();
+        let signed = |integrity: &str, cert: &str| json!({"integrity": integrity, "failed_checks": [], "claimed_signing_time": "2026-12-22T01:00:00Z",
+            "signer": {"subject": "CN=Same Name", "sha256": cert}});
+        src.ghidra = Some(json!({"ghidra": {"lief": {"format": "PE", "authenticode": {"state": "present", "truncated": true,
+            "signatures": [signed("intact", "aa"), signed("digest_mismatch", "bb")]}}}}));
+        let full = answer(&src, 1, &TimeDisplay::absolute_utc());
+        let found = regions(&full);
+        let structure = region(&found, "structure");
+        assert!(fact(structure, "Signature").contains("were not checked"));
+        let table = &structure["tables"][1];
+        assert!(table.to_string().contains("Signatures (2)"));
+        assert_eq!(table["rows"][0]["cells"]["integrity"], "Covers this file");
+        assert_eq!(table["rows"][1]["cells"]["integrity"], "File changed after signing");
+        assert_eq!(table["rows"][1]["cells"]["fingerprint"], "bb");
+        assert_eq!(table["note"], "The file carries more signatures than were read.");
+        src.ghidra = Some(json!({"ghidra": {"lief": {"format": "PE", "authenticode": {"state": "none", "signatures": []}}}}));
+        let none = regions(&answer(&src, 1, &TimeDisplay::absolute_utc()));
+        assert!(fact(region(&none, "structure"), "Signature").contains("Windows catalog"));
+    }
+
+    /// #4672: each nested file says what happened to it; old records say unknown.
+    #[test]
+    fn nested_files_say_what_was_not_looked_at() {
+        let mut src = sample();
+        src.ghidra = Some(json!({"ghidra": {"embedded": {"scan": "scanned", "children": [
+            {"kind": "pe", "sha256": "aa", "storage": "stored", "analysis": "analysed", "traversal": "depth_limit"},
+            {"kind": "pe", "sha256": null, "storage": "integrity_failure", "analysis": "not_stored", "traversal": "not_reached"}
+        ], "coverage": {"occurrences": 2, "distinct": 1, "analysed": 1, "reused": 0, "unexamined": 2, "skipped": {"child_limit": 3}, "complete": false}}}}));
+        let shown = regions(&answer(&src, 1, &TimeDisplay::absolute_utc()));
+        let embedded = region(&shown, "embedded");
+        assert!(fact(embedded, "Coverage").starts_with("Incomplete: 2 not searched further, 3 left out"));
+        let rows = &embedded["tables"][0]["rows"];
+        assert_eq!(rows[0]["cells"]["outcome"], "Analysed; not searched further: depth limit");
+        assert_eq!(rows[1]["cells"]["outcome"], "Not stored: bytes did not match their hash");
+        assert_eq!(rows[1]["cells"]["sha256"], or_dash(""));
+        src.ghidra = Some(json!({"ghidra": {"embedded": {"children": [], "truncated": false}}}));
+        let old = regions(&answer(&src, 1, &TimeDisplay::absolute_utc()));
+        assert!(fact(region(&old, "embedded"), "Coverage").starts_with("Unknown"));
     }
 
     #[test]
