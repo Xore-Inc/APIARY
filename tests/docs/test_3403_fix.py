@@ -50,6 +50,7 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -256,6 +257,7 @@ def _run_sidecar(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        start_new_session=True,
     )
     try:
         lines: list[str] = []
@@ -274,11 +276,13 @@ def _run_sidecar(
             f"{settle_timeout}s; stderr so far: {''.join(lines)!r}"
         )
     finally:
-        proc.terminate()
+        # The whole group: the script's `sleep` inherits stderr, and as long as
+        # it lives the reader below waits out its full timeout.
+        os.killpg(proc.pid, signal.SIGTERM)
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:  # pragma: no cover -- only on a wedged sh
-            proc.kill()
+            os.killpg(proc.pid, signal.SIGKILL)
             proc.wait(timeout=10)
         reader.join(timeout=10)
 

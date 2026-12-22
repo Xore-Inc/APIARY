@@ -813,10 +813,8 @@ jobs:
     # metal (a wedged pickup blocks a real box nobody reboots promptly);
     # fallback legs keep the platform ceiling (360 = effectively unset).
     #
-    # Unflagged rows stay on ubuntu-latest: the inert "Set up Node for the
-    # dashboard OIDC suites" row (a matrix can't inject a use-step -- its
-    # node arrives from the runner image either way), and the
-    # "Sandbox shell tests (#2268, #2253)" row -- that one is eligible
+    # One unflagged row stays on ubuntu-latest, the
+    # "Sandbox shell tests (#2268, #2253)" row -- it is eligible
     # under the criterion above (toolchain-only: bash, coreutils, a
     # mktemp workdir) but is deliberately kept off the metal anyway,
     # because it drives guest-runner.sh's tail through a PATH-stubbed
@@ -824,8 +822,9 @@ jobs:
     # neutralised by the stubs and by WINDOWS_SANDBOX_* redirection into
     # the temp dir, but a disposable GitHub-hosted VM is the right blast
     # radius for a suite whose production form powers a machine off and
-    # takes the shared KVM detonation lock. Nothing else -- every
-    # remaining row is flagged.
+    # takes the shared KVM detonation lock.
+    # #4995: this matrix is for the slow checks and the `fc: true` ones. A
+    # check of a few seconds belongs in one of the short-checks-* jobs below.
     # #4460 runner pilot: rows flagged `fc: true` run in a throwaway
     # Firecracker VM (label apiary-fc) when ci-target's firecracker output
     # is true -- push to main with vars.CI_FIRECRACKER=true only. They keep
@@ -915,203 +914,6 @@ jobs:
               } >> "$GITHUB_STEP_SUMMARY"
               tail -n 1 "$out"
 
-          - name: Dionaea log rotation patch (#1389)
-            home: true
-            run: |
-              # Build-time patch applied to dionaea's vendored log_json.py/
-              # log_incident.py -- exercises apply_patch() against fixtures built
-              # from the patch's own OLD_CLASS/OLD_IMPORT text, and the actual
-              # patched FileHandler class body (exec'd, not reimplemented) for
-              # rotation/data-loss behavior.
-              python arcane/home/honeypot-dionaea/dionaea/tests/test_log_rotation_patch.py
-
-          - name: Conpot JSON log rotation patch (#2892)
-            home: true
-            run: |
-              # Same shape as the dionaea row above, plus a behavioural
-              # check the dionaea suite doesn't have: the patched JsonLogger
-              # is imported (not reimplemented) against a fixture package
-              # and run past CONPOT_JSON_LOG_MAX_BYTES to confirm the
-              # close/rename/reopen rotation actually fires.
-              python arcane/home/honeypot-conpot/conpot/tests/test_json_log_rotation_patch.py
-
-          - name: Galah JSON log rotation patch (#2892)
-            home: true
-            run: |
-              # Same shape as the conpot row above, but the target is Go
-              # rather than Python: the suite extracts the patch's added
-              # rotatingWriter type into a standalone Go program and
-              # `go run`s it, confirming the close/rename/reopen rotation
-              # actually fires -- skips (not fails) if `go` isn't on PATH.
-              python arcane/home/honeypot-galah/galah/tests/test_json_log_rotation_patch.py
-
-          - name: Beelzebub JSON log rotation patch (#2892)
-            home: true
-            run: |
-              # Same shape as the Galah row above (Go target, `go run`s the
-              # extracted rotatingWriter, skips without `go`) -- the other
-              # vendored Go sensor, patched in internal/builder/builder.go.
-              python arcane/home/honeypot-beelzebub/beelzebub/tests/test_json_log_rotation_patch.py
-
-          - name: HellPot X-Forwarded-For trust patch (#1876)
-            home: true
-            run: |
-              # Two build-time patches run in sequence against the same file
-              # and the second matches on the first's output. That coupling
-              # is invisible at review time and breaks the image build with a
-              # string mismatch several layers down, so it is asserted here --
-              # along with the trust rule that makes reintroducing header
-              # trust safe after #1419 removed it as spoofable.
-              python arcane/home/honeypot-hellpot/hellpot/tests/test_xff_trust_patch.py
-
-          - name: "Mailoney JSON-line sink patches (#1422, #2197)"
-            home: true
-            run: |
-              # Exact-text build-time patches over vendored core.py. The suite
-              # execs the injected helper block under the container's own
-              # TZ=Europe/Berlin pin to prove emitted Z-suffixed stamps are
-              # true UTC (#2197: Berlin wall clock used to wear a Z, shifting
-              # ip-enrichment-worker's portbridge join by the DST offset),
-              # that every match target still fits upstream verbatim, and
-              # that AUTH PLAIN capture survives unpadded or hostile base64.
-              python arcane/home/honeypot-mailoney/mailoney/tests/test_json_log_patch.py
-
-          - name: Sensor timestamps carry explicit UTC sources (#2197)
-            home: true
-            run: |
-              # Repo-wide grep-level guard for the class behind #2197: any
-              # emitter of a %SZ stamp must pass an explicit UTC source
-              # (gmtime/timezone.utc/date -u) on the same line, or carry a
-              # `utc-verified:` waiver with its reason inline. Parse-side
-              # formats are exempt by construction; Rust .format() calls are
-              # out of scope by design -- the zone rides on the value's type,
-              # not the template.
-              python scripts/check-timestamp-utc.py
-
-          - name: "JSON sink retention parity (#120, #2196, #2216)"
-            home: true
-            run: |
-              # Every self-rotating JSON directory under /logs must have BOTH
-              # halves of the #120 contract present -- a writer that actually
-              # rotates (proven by its rotation token in source) and a pruner
-              # glob line in log-maintenance.sh, credited to that directory's
-              # own find line -- plus every find line there must belong to a
-              # ledgered sink. #2196 shipped because mailoney lacked both
-              # halves at once and nothing structural connected compose
-              # volumes to vendored writers to this script; adding a sensor
-              # now means adding one reviewable ledger row instead.
-              #
-              # #2216: the checks above only see halves an author already
-              # touched, so the script also enumerates every
-              # /opt/stacks/apiary/logs/<dir> bind mount in arcane/home/*/
-              # compose.yml -- a new stack's mount is the one thing it cannot
-              # omit and still write to disk. Each must be a ledger row, an
-              # EXEMPT entry with a written reason, or a KNOWN_UNCOVERED entry
-              # naming the issue tracking the gap.
-              #
-              # #2826: and a written reason is not evidence. An EXEMPT entry
-              # that asserts a mechanism ("log-maintenance.sh rotates it",
-              # "the writer self-bounds") now carries that mechanism as a
-              # checked key -- deleting the rotate line, or the ported
-              # rotateIfOversized, fails here instead of leaving the ledger
-              # asserting coverage that no longer exists.
-              python scripts/check-json-sink-retention-parity.py
-              #
-              # #2921: the writer proof above is a grep, and a grep can't
-              # tell source from a test asserting on the same token or a
-              # stale __pycache__/*.pyc left over from a previous run --
-              # this exercises tree_contains() against a synthetic fixture
-              # to prove both false-positive paths stay closed.
-              python3 -B scripts/tests/test_check_json_sink_retention_parity.py
-
-          # #2926: the persona overlay's bare-name entries (free, uptime,
-          # id, ...) were shadowed by cowrie's own builtins and silently
-          # unreachable -- nproc disagreeing with lscpu in the same session
-          # was the cheapest tell. Asserts the priority patch still matches
-          # upstream's getCommand() exactly once and is idempotent, plus the
-          # persona-consistency fixtures it unblocks (nproc == lscpu's CPU
-          # count, free's static seed is persona-scale).
-          #
-          # The behavioural half is what earns the row: it execs the patched
-          # getCommand() and pins the two regressions an unscoped version
-          # causes -- a path-form invocation (/bin/echo, and 66 other real
-          # binaries in the runtime image) reading the container's own ELF
-          # instead of being emulated, and a canned overlay outranking
-          # uname's cowrie.cfg-driven persona or dd's operand parsing and
-          # input_data capture.
-          - name: "Cowrie txtcmds overlay priority patch (#2926)"
-            home: true
-            run: python arcane/home/honeypot-cowrie/cowrie/tests/test_txtcmds_priority_patch.py
-
-          - name: "cowrie auth-phase service-request patch (#3307)"
-            home: true
-            run: python arcane/home/honeypot-cowrie/cowrie/tests/test_service_request_log_patch.py
-
-          # #1982: compose.yml is the only place a stack's knobs are exercised,
-          # .env.example is what a deployer copies when standing the stack up
-          # manually -- drift between them means a variable exists at runtime
-          # but can't be discovered at setup time (that's how ZEEK_PROXY_IFACE
-          # shipped as refuse-to-start-by-default and CANARY_PUBLIC_HOSTNAME as
-          # silent placeholder-domain). Two rules: every ${VAR} interpolated in
-          # arcane/home/<stack>/compose.yml must appear as a KEY= line in that
-          # stack's own .env.example (per-stack, pointers to a sibling don't
-          # count -- each file is copied on its own), and no key may be listed
-          # twice within one environment: block (the ZEEK_PROXY_ATTRIBUTION_
-          # INTERVAL_SECONDS dup meant tuning line one silently changed nothing).
-          - name: Compose interpolation documented per stack (#1982)
-            home: true
-            run: python scripts/check-compose-env-docs.py
-
-          # #119/#2051: a healthcheck (compose-level or baked into the
-          # service's own Dockerfile) with no autoheal=true label just
-          # detects a wedge and does nothing about it. #119 fixed the fleet
-          # once; the gap came back on every stack that didn't exist yet
-          # when it closed, so this is the standing guard #119 itself asked
-          # for, scanning both layers -- a compose-only matcher reproduces
-          # the exact blind spot that let four image-level-HEALTHCHECK
-          # services hide from the first audit.
-          - name: Healthcheck/autoheal label pairing (#2051)
-            home: true
-            run: |
-              uv pip install -q pyyaml
-              python scripts/check-autoheal-labels.py
-
-          # #3514: the compose files are the whole deployment surface, and neither
-          # compose-drift-watch (live vs committed) nor the image scans (CVEs) ask
-          # whether a file grants too much. trivy has no compose parser, so this is
-          # a script: privileged, host network/PID, host-path and Docker-socket
-          # binds, dangerous capabilities, switched-off confinement, literal
-          # secrets. Every deliberate exposure is listed in the script with its
-          # reason (fail-closed, like check-public-leaks.py's ALLOWED_DOTENV).
-          - name: Compose misconfiguration (#3514)
-            home: true
-            run: |
-              uv pip install -q pyyaml
-              python scripts/check-compose-misconfig.py
-
-          # #2320: every WORKER_LOOPS consumer boots through the same
-          # apiary-backend entrypoint whose gate (#2183) refuses an empty
-          # SERVICE_TOKEN unless APIARY_ALLOW_UNAUTH_DEV=1 -- both arrive as
-          # per-container env, so a loop tier forwarding only the token half
-          # crash-looped on the dev-tier deployment (#2320) while its serving
-          # siblings booted. Mechanical form of checking every consumer
-          # against the gate's inputs: if backend ever grows a third gating
-          # variable, AUTH_VARS in the script and this gate move together.
-          - name: WORKER_LOOPS consumers carry the apiary-backend auth pair (#2320)
-            home: true
-            run: python scripts/check-backend-boot-contract.py
-
-          # #2352: #1502 moved the YARA scanner under
-          # honeypot-payload-analysis/analysis/yara/ and updated the checker
-          # script, but the surrounding prose never got the same pass -- six
-          # documents kept pointing readers at the dead repository-root path,
-          # including the operator README's own sync command, which failed
-          # verbatim from a fresh checkout. Grep-level guard for that class:
-          # outside arcane/**, a .md may cite analysis/yara/ only on a line
-          # that also names its real home (or carries an inline waiver).
-          - name: Docs cite moved trees by their real home (#2352)
-            run: python scripts/check-doc-stale-paths.py
-
           # #2962: the orphaned-script sweep (#1609 Phase 6) found these two
           # regression tests describe real coverage in their own headers
           # (guest-runner.sh's post-detonation poweroff-on-artifact-failure
@@ -1134,77 +936,6 @@ jobs:
               for t in sandbox/windows/tests/*.sh; do
                 echo "=== $t ==="; bash "$t" || exit 1
               done
-
-          # #2456: vps/zeek and dev/sensing-lab build the same parser set on
-          # purpose -- the lab's measurements are only evidence for production
-          # while production runs the same parsers. A component pinned in one
-          # file but floating (or pinned to a different commit) in the other
-          # is exactly the lab/prod drift the #1821 hassh pin pattern exists
-          # to prevent; this makes it a red build instead of a silent rebuild
-          # difference. Offline and stdlib-only, so it rides the docker-less
-          # homeserver rows.
-          - name: Zeek lab/prod build pin parity (#2456)
-            home: true
-            run: python scripts/check-zeek-pin-parity.py
-
-          # #3597 (epic #3587): swarm ignores `build:` and a worker cannot pull
-          # a local tag, so every compose build context needs a containers.yml
-          # row that pushes it to GHCR, and every swarm stack file has to pin
-          # its images by digest. The first half keeps coverage complete as
-          # new stacks land; the second is inert until phase 3 (#3590) adds
-          # swarm/stacks/ and then rejects `build:` and floating tags.
-          # PyYAML is installed here for the same reason as the autoheal row.
-          - name: GHCR image coverage and swarm stack pinning (#3597)
-            home: true
-            run: |
-              uv pip install -q pyyaml
-              python3 scripts/check-swarm-images.py all
-
-          # #2458: the pointer-rot family (#2352, #2353, #2356/#2453, #2455,
-          # #2357, five docs' worth invalidated by #1659) kept being fixed by
-          # hand after PR #2367's one-off sweep script proved the shape. This
-          # makes that sweep standing: every repo-path-like citation in
-          # docs/** and the root README must resolve to a git-tracked path.
-          # Offline, stdlib-only; deliberate era-record and host-side
-          # references live in scripts/doc-path-lint-allowlist.txt with
-          # per-entry reasons instead of passing silently.
-          - name: Docs cite existing repo paths (#2458)
-            home: true
-            run: python scripts/check-doc-paths-exist.py
-
-          # #3332: the inverse of #2458 -- every docs/**/*.md must be reachable
-          # from docs/README.md through relative links (transitively), except
-          # dated record trees listed in the script. 54 of 120 docs, runbooks
-          # among them, were unreachable from the map when this landed.
-          - name: Docs reachable from the documentation map (#3332)
-            home: true
-            run: python scripts/check-docs-reachable.py
-
-          # #3395: #2458 scans only README.md and docs/**, so the component
-          # trees under arcane/**, analysis/**, sandbox/** and branding/** were
-          # never link-checked -- the agent-intrusion-corpus README's dead
-          # `../../docs/...` hop (two levels short of a five-deep path) lived
-          # there unnoticed. Whole-tree relative-link resolution. Fenced blocks
-          # are skipped: their paths belong to the reader's project, not ours.
-          - name: Every tracked doc's relative links resolve (#3395)
-            home: true
-            run: python scripts/check-doc-links.py
-
-          # #3395: two of the forty mermaid diagrams in the tree did not parse
-          # at all -- AI_TRIAGE.md named a node `call` (a reserved mermaid
-          # token) and ghidra/README.md left a colon unquoted inside an edge
-          # label. Both rendered as an error box on GitHub and nothing noticed,
-          # so mermaid parsing is now a gate rather than a review habit. Renders
-          # every block in one headless browser; mermaid is resolved from the
-          # npx cache, so the step is self-bootstrapping (no pinned version to
-          # drift out of date with the docs). The warm-up below is what makes
-          # that true: a fresh runner's npx cache is empty, so the lookup inside
-          # check-mermaid.mjs finds nothing and the gate cannot run at all.
-          - name: Mermaid diagrams parse (#3395)
-            home: true
-            run: |
-              npx -y @mermaid-js/mermaid-cli --version
-              node scripts/check-mermaid.mjs
 
           # #2576: the CAPE implementation-plan doc claimed the detail page
           # (/cape/{sha256}) was admin-gated. Nothing in backend-service
@@ -1232,42 +963,11 @@ jobs:
           - name: Docs regression tests (#2576)
             home: true
             run: |
-              uv pip install pytest pyyaml
-              python -m pytest tests/docs/ -v
+              # #4995: -n auto spreads the tests over the runner's cores; one
+              # after the other they took up to 4 minutes.
+              uv pip install pytest pytest-xdist pyyaml
+              python -m pytest tests/docs/ -v -n auto
 
-          - name: "Dionaea SMB exploit-signature incidents (#622, #1775)"
-            home: true
-            run: |
-              # Executes the code this patch injects into smb.py, against a
-              # stand-in connection, rather than asserting on the substituted
-              # text -- the property that matters is one incident per
-              # connection, not one per SMB packet. Reporting per packet made
-              # a single DoublePulsar connection produce ~643 documents and
-              # 47.5% of everything the fleet ingested.
-              python arcane/home/honeypot-dionaea/dionaea/tests/test_smb_exploit_patch.py
-          - name: "Dionaea TDS header length guard (#3658)"
-            home: true
-            run: |
-              # Runs mssql.py's receive loop before and after the patch: a TDS
-              # header declaring Length 1 or 2 used to spin the main thread
-              # forever, which stopped every dionaea protocol, SMB included.
-              python arcane/home/honeypot-dionaea/dionaea/tests/test_mssql_patch.py
-          - name: "ES decoy guard in operator scripts (#4012)"
-            home: true
-            run: |
-              # The multipot ES decoy (7.17.9, nexusai-logging-prod) must never be
-              # mistaken for the real cluster by a script: the copies of the guard
-              # stay identical, every script that takes an ES URL has one, and it
-              # refuses a decoy banner while passing a secured or non-decoy cluster.
-              python scripts/tests/test_4012_es_decoy_guard.py
-          - name: "Dionaea libemu SIGFPE patch (#4013)"
-            home: true
-            run: |
-              # The build-stage patch to libemu's hash table (size 0 for a
-              # one-byte 0xe8 chunk) and guest IDIV overflow. The crashing
-              # inputs themselves are replayed by the image build, against
-              # the packaged and the patched library.
-              python arcane/home/honeypot-dionaea/dionaea/tests/test_libemu_patch.py
           - name: Ghidra worker, spool discipline and AI triage
             home: true
             run: |
@@ -1493,45 +1193,6 @@ jobs:
               # stays with --selftest --round-trip (#318) instead.
               python sandbox/cape/worker/tests/test_cape_worker.py
 
-          - name: Real-data session probe metadata honesty (#2387)
-            home: true
-            run: |
-              # contracts is stubbed, so /app, pydantic, ES, docker and Ollama
-              # stay out of CI. Pins both halves of the metadata honesty fix:
-              # stage 0's correlated auth/duration evidence reaches
-              # session_prompt() unchanged (the old code pinned
-              # auth_success=False / duration=0.0 under an EXACT-prompt claim),
-              # and sessions whose evidence missed the lookback window are
-              # reported and skipped instead of being prompted with defaults.
-              # Also drives the extracted stage-0 jq program (#2426) against
-              # committed fixtures -- latest-close-wins, string-duration
-              # coercion, failed-only auth, empty second-response gap -- on
-              # plain jq; skips itself gracefully where jq is absent so this
-              # row stays homeserver-first per #2389 without dropping coverage.
-              python analysis/ghidra/benchmarks/tests/test_probe_real_session.py
-
-          - name: Statictools lief contract (#2072)
-            home: true
-            run: |
-              # lief_parse() is the structural read on PE/Mach-O/ELF samples,
-              # and lief was the one unpinned install in an image whose whole
-              # point is that nothing drifts underneath it silently (#2072).
-              # CI installs the version the Dockerfile pins -- read back out
-              # of that Dockerfile, so the tested pin and the shipped pin
-              # cannot diverge.
-              LIEF_PIN=$(grep -om1 'lief==[0-9.]*' analysis/ghidra/statictools/Dockerfile | cut -d '=' -f3)
-              uv pip install -q "lief==${LIEF_PIN}"
-              python analysis/ghidra/statictools/tests/test_lief_parse.py
-              # Embedded payload carving (#4338 C): pure Python, no lief needed.
-              python analysis/ghidra/statictools/tests/test_embedded.py
-
-          - name: Guarded LLM worker contracts
-            home: true
-            run: |
-              uv pip install -r llm-worker/requirements.txt
-              python -m unittest discover -s llm-worker/tests -v
-              python llm-worker/worker.py --selftest
-
           # ml-worker/, personas/, and
           # services-adapter/ are all deployed by deploy.yml but had zero test
           # coverage wired into any workflow -- 189 tests across 11 files
@@ -1557,53 +1218,11 @@ jobs:
               mkdir -p .ci-artifacts
               python -m pytest ml-worker/tests/ -v --junitxml=.ci-artifacts/ml-worker-junit.xml
 
-          # #2219: Keycloak caps every admin-events page silently, and the
-          # single-page fetch permanently dropped everything past row 1,000
-          # on exactly the credential-spray days this telemetry exists for.
-          # The pagination contracts (stubbed HTTP layer, no live service)
-          # pin the drained/undrained pager and its checkpoint-hold rule.
-          # pytest again only installed here -- not a production dependency.
-          - name: auth-events-worker Keycloak pagination contracts
-            home: true
-            run: |
-              uv pip install -r auth-events-worker/requirements.txt pytest
-              mkdir -p .ci-artifacts
-              python -m pytest auth-events-worker/tests/ -v \
-                --junitxml=.ci-artifacts/auth-events-worker-junit.xml
-
-          - name: Persona application is idempotent
-            home: true
-            run: python -m unittest discover -s personas/tests -v
-
-          - name: services-adapter allowlist enforcement
-            home: true
-            run: python -m unittest discover -s arcane/home/honeypot-dashboard/services-adapter/tests -v
-
-          - name: Sandbox guest string-cleaning filter (#530)
-            home: true
-            run: python3 sandbox/test_guest_clean_strings.py -v
-
-          - name: Sandbox Linux worker keeps a queued job when its lock is busy (#4443)
-            home: true
-            run: python3 sandbox/test_worker_lock.py -v
-
-          - name: Sandbox Linux worker queue (#4582) and egress-gateway wait (#4641)
-            home: true
-            run: python3 sandbox/test_worker_queue.py -v
-
           - name: Sandbox Linux guest interaction module (#4227)
             home: true
             run: |
               uv pip install pytest
               python3 -m pytest sandbox/test_guest_interact.py -q
-
-          - name: Sandbox network modes, egress verdict and readiness (#4102 phase 3)
-            home: true
-            run: python3 -m unittest discover -s sandbox/netgw -p 'test_*.py' -v
-
-          - name: Sandbox Suricata over the run capture, its container and ruleset (#4369)
-            home: true
-            run: python3 -m unittest discover -s sandbox/ids -p 'test_*.py' -v
 
           # #4363: the two gateway images are rebuilt on the host after every base-image re-pin,
           # and the per-mode proofs are tied to their IDs. A rebuild that changes behaviour (the
@@ -1620,123 +1239,6 @@ jobs:
               docker build -q -t "apiary-ci/sandbox-inetsim:$tag" sandbox/windows/gateway/inetsim
               docker build -q -t "apiary-ci/sandbox-netgw:$tag" sandbox/netgw
               sandbox/netgw/image-smoke.sh --inetsim "apiary-ci/sandbox-inetsim:$tag" --netgw "apiary-ci/sandbox-netgw:$tag"
-
-          # #2878: these two rows used to name test_extract_iocs.py (#482) and
-          # test_run_sample_golden_check.py (#100, #2023) individually, so the
-          # two delivery-check suites #2252 added next to them (Windows and
-          # GHOSTS) ran nowhere at all -- a regression test nothing runs is a
-          # file, not a check. Discovery instead, the way the worker suites
-          # are already run, so the next test_*.py dropped in these
-          # directories is picked up without a workflow edit. #2775's
-          # legacy-WinRM result test is the first to arrive that way.
-          - name: "Windows sandbox orchestrator suites (#482, #2023, #2252, #2775)"
-            home: true
-            run: python3 -m unittest discover -s sandbox/windows/orchestrate -p 'test_*.py' -v
-
-          - name: GHOSTS sandbox orchestrator suites (#2252)
-            home: true
-            run: python3 -m unittest discover -s sandbox/ghosts/orchestrate -p 'test_*.py' -v
-
-          # #3314: .github/actionlint.yaml existed but nothing ran actionlint.
-          # Blocking. SHELLCHECK_OPTS matches the repo's "high-severity
-          # ShellCheck" policy: info-level notes in run: blocks do not fail.
-          # Archive checksum is upstream's (actionlint_1.7.12_checksums.txt).
-          - name: "Workflow lint (actionlint, #3314)"
-            home: true
-            run: |
-              set -euo pipefail
-              tgz="$RUNNER_TEMP/actionlint.tgz"
-              curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$tgz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-              echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $tgz" | sha256sum -c -
-              tar -xzf "$tgz" -C "$RUNNER_TEMP" actionlint
-              SHELLCHECK_OPTS="-S warning" "$RUNNER_TEMP/actionlint" -color
-              # A plain-scalar `name: Foo (bar, #123)` is valid YAML that silently
-              # truncates at " #" (a comment) -- eight names were shipping as
-              # "Foo (bar," before #3314. actionlint cannot see it; this can.
-              if grep -nE '^[[:space:]]*(- )?name: [^"'"'"'].* #' .github/workflows/*.yml; then
-                echo "::error::unquoted name: containing ' #' -- quote it, YAML reads the rest as a comment"
-                exit 1
-              fi
-              # #3313: every SHA-pinned third-party `uses:` must carry a full
-              # `# vX.Y.Z` comment. zizmor's unpinned-uses audit reads the SHA
-              # and ignores the comment entirely, so a pin can be perfectly
-              # well-formed and still say the wrong thing: two pins here were
-              # labelled `# v7` where the SHA is v7.0.0, and one was labelled
-              # `# v6` for a v4.6.2 SHA. A reviewer reading the comment is
-              # misled about what a job actually runs, which defeats the point
-              # of recording it. Offline and deterministic -- no network, so it
-              # cannot flake. Dependabot rewrites both halves of a pin on a
-              # bump, so this stays satisfied as versions move.
-              if grep -nEo 'uses: +[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}( *# *[^ ]+)?' \
-                   .github/workflows/*.yml \
-                 | grep -vE '@[0-9a-f]{40} *# *v[0-9]+\.[0-9]+\.[0-9]+$'; then
-                echo "::error::action pin without a full '# vX.Y.Z' comment -- SHA is pinned but its version is not stated, or is stated as a bare major"
-                exit 1
-              fi
-
-          # #3314: zizmor security audit of the workflows. Fails on every
-          # medium+ finding EXCEPT the two rules left in ADVISORY below.
-          # #3313 landed the other three (unpinned-uses, excessive-permissions
-          # and artipacked) across the whole tree, so they are now dropped
-          # from ADVISORY and a regression in any of them is blocking. zizmor
-          # publishes no checksum file; the pin below was recorded on first
-          # download (2026-11-22).
-          - name: "Workflow security audit (zizmor, #3314)"
-            home: true
-            run: |
-              set -euo pipefail
-              tgz="$RUNNER_TEMP/zizmor.tgz"
-              curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$tgz" https://github.com/zizmorcore/zizmor/releases/download/v1.33.0/zizmor-x86_64-unknown-linux-gnu.tar.gz
-              echo "d38ea7058985610f989e1798dba346962dbec479858d14306e1f2202116563ad  $tgz" | sha256sum -c -
-              tar -xzf "$tgz" -C "$RUNNER_TEMP" zizmor
-              "$RUNNER_TEMP/zizmor" --offline --min-severity medium --format json .github/workflows > "$RUNNER_TEMP/zizmor.json" || true
-              python3 - "$RUNNER_TEMP/zizmor.json" <<'PY'
-              import collections, json, sys
-              # Both remaining advisory rules are Low/High-by-rule but not
-              # exploitable as written, and neither is a checkout/pin/permission
-              # property -- so #3313 does not own them:
-              #
-              #   self-repository: the five `uses: ./.github/workflows/ci-router.yml`
-              #   calls. zizmor wants the explicit owner/repo/path@ref form; the
-              #   local-path form is GitHub's own first-party-reusable-workflow
-              #   syntax and is what makes the router pick up edits to the
-              #   shared router without a second SHA to bump. Every one of the
-              #   five is triggered by pull_request/push/schedule, never by
-              #   pull_request_target, so the called workflow is always the
-              #   default branch's own file.
-              #
-              #   dangerous-triggers: main-health-watch.yml's and main-green.yml's `workflow_run`. It
-              #   runs the default branch's copy of the script and never reads
-              #   the triggering event: every value it reports comes from a
-              #   main-scoped `gh api`/`gh run list` read, and the only
-              #   untrusted-looking text it echoes is main's own commit
-              #   subjects. Changing the trigger would blind the #3324 alarm
-              #   that exists precisely to catch runs nobody started.
-              ADVISORY = {"self-repository", "dangerous-triggers"}
-              findings = json.load(open(sys.argv[1]))
-              by_rule = collections.Counter(f["ident"] for f in findings)
-              for rule, n in sorted(by_rule.items()):
-                  print(f"{'advisory' if rule in ADVISORY else 'BLOCKING'}  {n:3d}  {rule}")
-              blocking = [f for f in findings if f["ident"] not in ADVISORY]
-              for f in blocking:
-                  loc = f["locations"][0]["symbolic"]
-                  print(f"::error::zizmor {f['ident']}: {f['desc']} ({loc['key']})")
-              sys.exit(1 if blocking else 0)
-              PY
-
-          # #3320: Dockerfile lint, separate from image-security-scan's CVE
-          # check. Policy (and why package-version pins are exempt) lives in
-          # .hadolint.yaml; fails on warnings and errors. Pinned binary,
-          # checksum pinned here -- not fetched next to the download.
-          - name: "Dockerfile lint (hadolint, #3320)"
-            home: true
-            run: |
-              set -euo pipefail
-              bin="$RUNNER_TEMP/hadolint"
-              curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$bin" https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-linux-x86_64
-              echo "c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507  $bin" | sha256sum -c -
-              chmod +x "$bin"
-              git ls-files -z | grep -zE '(^|/)Dockerfile[^/]*$' | xargs -0 "$bin" --config .hadolint.yaml
 
           # #3501: fail CI on a real credential anywhere in FULL git history.
           # scripts/check-git-secrets.py landed in 8cc55aa9 with nothing calling
@@ -1845,48 +1347,6 @@ jobs:
               uv pip install pytest
               python -m pytest tests/docs/test_3501_secret_scan_allowlist.py -q
 
-          - name: Shell syntax and high-severity ShellCheck
-            home: true
-            run: |
-              # #2389: use whatever shellcheck already exists -- the
-              # honeypot-ci host ships it for its runner user, so the
-              # self-hosted leg never touches sudo; only an image without
-              # the binary pays apt. No privilege class is added anywhere;
-              # the install path is unchanged where it was required.
-              command -v shellcheck >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y shellcheck; }
-              # A couple of sandbox/windows/packer/pxe/*.sh files are actually
-              # Python (named .sh to match their sibling shell scripts' calling
-              # convention, e.g. `packer trigger-callback... .sh`) -- filter to
-              # files whose own shebang names a shell, rather than assuming
-              # every *.sh is one, so bash -n/shellcheck don't choke on them.
-              shell_scripts=()
-              while IFS= read -r -d '' f; do
-                read -r shebang < "$f" || true
-                case "$shebang" in
-                  '#!'*/sh|'#!'*/bash|'#!'*env\ sh|'#!'*env\ bash) shell_scripts+=("$f") ;;
-                esac
-              done < <(find . -name '*.sh' -type f -print0)
-              if [ "${#shell_scripts[@]}" -gt 0 ]; then
-                printf '%s\0' "${shell_scripts[@]}" | xargs -0 -n1 bash -n
-                printf '%s\0' "${shell_scripts[@]}" | xargs -0 shellcheck --severity=error
-              fi
-
-          # #4460: one shfmt style (-i 2 -ci) for every tracked shell script.
-          # The file list and its exclusions live in scripts/shell-format.sh;
-          # the binary is a pinned release, checked against its sha256.
-          - name: Shell format (shfmt)
-            home: true
-            run: |
-              curl -sSfL -o "$RUNNER_TEMP/shfmt" \
-                https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64
-              echo "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41  $RUNNER_TEMP/shfmt" | sha256sum -c -
-              chmod +x "$RUNNER_TEMP/shfmt"
-              SHFMT="$RUNNER_TEMP/shfmt" scripts/shell-format.sh
-
-          - name: Validate Keycloak realm policy
-            home: true
-            run: ./arcane/home/honeypot-keycloak/keycloak/realm/validate.sh
-
           # #982 phase 1 / #1040: validate.sh only checks structure/policy --
           # this actually imports the realm into a real, disposable Keycloak +
           # PostgreSQL the way the real fresh-install bootstrap path does, to
@@ -1906,51 +1366,6 @@ jobs:
           - name: oauth2-proxy gateway pattern is resilient
             home: true
             run: ./scripts/test-oauth2-proxy-gateway-resilience.sh
-
-          # #982's PKCE+TOTP login and Keycloak chaos suites drove the legacy
-          # frontend-next BFF build and left with it (#3749). Porting them to
-          # the apiary-dashboard image is #3750.
-          - name: GitHub-analysis publisher stays dry-run by default
-            home: true
-            run: |
-              # The one property this whole feature depends on (#74):
-              # GITHUB_PUBLISH_ENABLED unset must never reach publish-sample.sh,
-              # the only thing that can commit, zip, or push. WORK-LEDGER.md
-              # rule 7 requires this be a test, not a convention -- run it on
-              # every change, not just when analysis/github/ itself changes,
-              # since a change elsewhere (an env var default, a shared helper)
-              # could silently break the gate just as easily.
-              for t in analysis/github/tests/*.sh; do
-                echo "::group::$t"
-                bash "$t"
-                echo "::endgroup::"
-              done
-              # #4141: the on-demand analysis suite (archive, rules, publish, report mapping).
-              # Rule tests skip without yara-python; the publish test needs gpg and 7za.
-              echo "::group::analysis/github/tests/test_gh_analysis.py"
-              python3 -I analysis/github/tests/test_gh_analysis.py
-              echo "::endgroup::"
-              echo "::group::analysis/github/tests/test_build_sample_archive.py"
-              python3 -I analysis/github/tests/test_build_sample_archive.py
-              echo "::endgroup::"
-
-          - name: Threat-intel CIDR refresh script (#244)
-            home: true
-            run: analysis/threat-intel/tests/test_refresh_threat_cidrs.sh
-
-          # #2024: the Keycloak dump is the backup's most sensitive artifact,
-          # and under dash a `pg_dump | gzip` pipeline can only surface
-          # gzip's exit status -- the exact silent-truncation class behind
-          # #1413's post-mortem. Drives the real script with docker stubbed
-          # on PATH: a mid-stream dead pg_dump (and an rc-lost footer-less
-          # one) must keep no artifact, a healthy dump must be byte-exact
-          # through gzip, and a missing container must stay quiet. Runs in
-          # plain sh, because dash compliance IS the bug. #2025 extends the
-          # same suite to retention running before failure-prone steps, the
-          # manual-run umask window, and no empty stamp on failed validation.
-          - name: "backup-honeypot dump discipline, retention order and umask (#2024, #2025)"
-            home: true
-            run: sh analysis/tests/test_backup_honeypot.sh
 
           # The four real-Elasticsearch suites. #2389 left them unflagged
           # because without a container engine they print "SKIP: docker
@@ -2018,90 +1433,6 @@ jobs:
           # an operational audit now -- scripts/audit-sensor-event-coverage.py
           # on the homeserver, not a CI step.
 
-          - name: Shared GPU job queue
-            home: true
-            run: analysis/gpu-queue/test_gpu_queue.py
-
-          # #1971: shared ES consume idioms. The canonical suite walks the
-          # vendored-copy registry (byte-for-byte vs every consumer copy,
-          # the gpu_queue.py discipline), drives the Python engine through
-          # the hand-computed cross-language fixture stream, and pins the
-          # inclusive-gte query shape -- the exact #168 boundary semantics.
-          # The Go twin of that same fixture stream runs in the go-test
-          # job (attacker-identity-worker's TestParityFixtures); disagreement
-          # between the two engines fails whichever side drifts.
-          - name: Shared ES consume patterns (#1971)
-            home: true
-            run: python3 analysis/es-consume/tests/test_es_consume.py
-
-          - name: Payload/artifact dedupe (#481/#528)
-            home: true
-            run: |
-              # test_dedupe_payloads.py and test_cdc_dedup_prototype.py had
-              # zero CI coverage before this -- no workflow referenced either
-              # by name. Closing that gap alongside #528's own new modules
-              # rather than leaving it, since it's the same area of the tree
-              # and cheap to fix now that it's been noticed.
-              python3 analysis/tests/test_dedupe_payloads.py -v
-              python3 analysis/tests/test_cdc_dedup_prototype.py -v
-              python3 analysis/tests/test_procmon_cdc_store.py -v
-              python3 analysis/tests/test_archive_diagnostics.py -v
-
-          # #1984: analyze.py prints attacker-controlled fields into an
-          # analyst's terminal -- the one place honeypot content reaches a
-          # human interactively. Every control character must leave
-          # print_table inert (<0xNN> spellings) while clean reports stay
-          # byte-identical; this is what stops an ESC payload in a password
-          # from repositioning or rewriting the reader's terminal. #1985
-          # extends the same suite to the stats-hygiene batch (silent
-          # malformed-line skips, dead parameters, total undercount, the
-          # category catch-all, multipot VNC login counting).
-          - name: "analyze.py sanitisation and stats hygiene (#1984, #1985)"
-            home: true
-            run: python3 analysis/tests/test_analyze.py -v
-
-          - name: Agent-intrusion synthetic replay corpus (#154 phase 1)
-            home: true
-            run: |
-              # #154's own acceptance criteria: "CI verifies schemas, safe
-              # fixtures, and replay expectations." (The corpus is what the Rust
-              # agent-intrusion port and llm-worker read.) Runs both the standalone
-              # validator (the same one a human runs by hand when editing the
-              # corpus) and its test suite (which additionally proves the
-              # validator catches deliberately-broken input, not just that
-              # today's corpus happens to pass).
-              python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/validate_corpus.py
-              python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_corpus.py -v
-
-          - name: Sandbox VNC bridge read-only enforcement (#805)
-            home: true
-            run: python3 sandbox/windows/vnc-bridge/tests/test_server.py
-
-          - name: Sandbox live view bridge, recorder and purge (#4220)
-            home: true
-            run: python3 -m unittest discover -s sandbox/live/tests -v
-
-          - name: Vendored YARA corpus is intact and loadable
-            home: true
-            run: |
-              # yara(1) refuses to start on a corpus with one bad rule rather than
-              # skipping it, so a rule file edited in place or dropped from
-              # index.yar takes the whole scanner down silently.
-              #
-              # Run in the scanner's own base image rather than against the runner's
-              # apt yara: "does it compile" is only a useful answer from the
-              # compiler that will actually load it, and the two versions differ.
-              # The image is read from the Dockerfile so a base bump moves CI too.
-              image="$(awk '/^FROM /{print $2; exit}' arcane/home/honeypot-payload-analysis/analysis/yara/Dockerfile)"
-              echo "validating against $image"
-              docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w "$image" sh -c '
-                apk add --no-cache bash git yara >/dev/null
-                yara --version
-                scripts/check-yara-corpus.sh
-                yara -w arcane/home/honeypot-payload-analysis/analysis/yara/rules/index.yar /dev/null
-                arcane/home/honeypot-payload-analysis/analysis/yara/tests/test_sync_yara.sh
-              '
-
           - name: Rev-eng benchmark corpus is reproducible and safe (#159)
             home: true
             run: |
@@ -2118,99 +1449,21 @@ jobs:
               # job on this runner (EACCES on unlink). ci_verify.sh exports it
               # too -- belt and braces, since it is equally true of any other
               # caller that runs it as root in a mount.
-              docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w debian:trixie-slim bash -c '
-                analysis/ghidra/benchmarks/corpus/ci_verify.sh
-              '
-
-          - name: Validate home and VPS Compose
-            home: true
-            run: |
-              cp .env.example .env
-              cp vps/.env.example vps/.env
-              docker compose -f docker-compose.yml config --quiet
-              # honeypot-init is a separate Dockge stack (#111) that attaches to
-              # APIARY's honeynet network and two of its named volumes by
-              # external reference; config validation does not require those to
-              # actually exist, so no APIARY setup is needed here either.
-              docker compose -f arcane/home/honeypot-init/compose.yml config --quiet
-              # The modernization-port ("next" profile) services validate
-              # along with the rest — config resolves every service
-              # regardless of profile gating, profiles only affect `up`.
-              # Split apart since #1622: honeypot-dashboard-backend
-              # resolves backend-service:8081 against the sibling stack by
-              # bare service-name DNS at runtime (shared honeynet
-              # network), which config validation doesn't need to prove.
-              # #3592: both backends are the swarm stack backend-api; the
-              # Compose services are its legacy rollback copies
-              # (profiles: [legacy]), validated with that profile on.
-              COMPOSE_PROFILES=legacy docker compose -f arcane/home/honeypot-dashboard/compose.yml config --quiet
-              COMPOSE_PROFILES=legacy docker compose -f arcane/home/honeypot-dashboard-backend/compose.yml config --quiet
-              docker compose -f vps/docker-compose.yml config --quiet
-              docker compose -f vps/apps/compose.yml config --quiet
-              # The sandbox gateway is never started here — it answers live malware
-              # on an isolated bridge that does not exist on a CI runner. Validating
-              # it still matters: run_sample.py shells out to this file mid-detonation,
-              # and a syntax error would surface as a failed run on the analysis host.
-              docker compose -f docker-compose.sandbox.yml config --quiet
-              # Same reasoning for the analysis host: not started here, but
-              # install-analysis-host.sh runs it unattended on a box with a GPU and
-              # captured malware on it. Both the base file and the GPU overlay,
-              # because the overlay is only ever used on top of the base one.
-              docker compose -f analysis/ghidra/docker-compose.ghidra.yml config --quiet
-              docker compose -f analysis/ghidra/docker-compose.ghidra.yml \
-                -f analysis/ghidra/docker-compose.ghidra.gpu.yml config --quiet
-              # #66's base file is synthetic and network-isolated. Validate both
-              # #83 overlays, but start neither worker nor model in CI.
-              # #3592: the Compose llm-worker is the legacy rollback of the swarm
-              # stack llm-worker (profiles: [legacy]). Without the profile
-              # `config` drops the service and the #2225 checks below see no
-              # llm-worker at all.
-              export COMPOSE_PROFILES=legacy
-              docker compose -f llm-worker/docker-compose.yml config --quiet
-              docker compose -f llm-worker/docker-compose.yml \
-                -f llm-worker/docker-compose.synthetic-canary.yml config --quiet
-              docker compose -f llm-worker/docker-compose.yml \
-                -f llm-worker/docker-compose.production-session-canary.yml config --quiet
-              docker compose -f llm-worker/docker-compose.yml \
-                -f llm-worker/docker-compose.captured-data.yml config --quiet
-              # #2225: docker-compose.captured-data-deploy.yml (#1751) is the
-              # entrypoint live redeploys authorized under #83 actually run --
-              # `include:`, not a stacked `-f base -f overlay` pair, so
-              # neither line above proves anything about it. Unvalidated, a
-              # bad include path or an invalid key sails through both and
-              # first surfaces as a failed (or silently mis-scoped) live
-              # redeploy, which is how #1751's incident happened.
-              docker compose -f llm-worker/docker-compose.captured-data-deploy.yml config --quiet
-              # Syntactic validity alone isn't enough: stripping an include
-              # (e.g. losing docker-compose.captured-data.yml) still resolves
-              # to valid, synthetic-only config. So does keeping both includes
-              # but listing them as two separate `include:` entries instead of
-              # one list-valued `path:` -- separate entries are independent
-              # models, the first to claim services.llm-worker keeps it, and
-              # the base's deliberate `ES_HOST: ''` wins. That is what this
-              # check caught on its first run. Resolve exactly the one file
-              # the live deploy points at -- adding `-f base -f overlay`
-              # alongside it would supply the authorization from the command
-              # line and prove nothing about the include chain. Assert the
-              # resolved model still carries what this file exists to record.
-              resolved="$(docker compose -f llm-worker/docker-compose.captured-data-deploy.yml config --format json)"
-              es_host="$(jq -r '.services["llm-worker"].environment.ES_HOST // empty' <<<"$resolved")"
-              if [ -z "$es_host" ]; then
-                echo "::error::captured-data-deploy.yml resolved with empty ES_HOST -- the captured-data authorization overlay is not being applied (#2225)"
-                exit 1
-              fi
-              for net in honeypot-llm-data honeypot-llm; do
-                if ! jq -e --arg n "$net" '.networks | to_entries[] | select(.value.name == $n)' <<<"$resolved" >/dev/null; then
-                  echo "::error::captured-data-deploy.yml resolved without the $net network attached -- the captured-data authorization overlay is not being applied (#2225)"
-                  exit 1
-                fi
-              done
-              for target in /payloads/cowrie /payloads/scripts; do
-                if ! jq -e --arg t "$target" '.services["llm-worker"].volumes[]? | select(.target == $t and .read_only == true)' <<<"$resolved" >/dev/null; then
-                  echo "::error::captured-data-deploy.yml resolved without a read-only mount at $target -- the captured-data authorization overlay is not being applied (#2225)"
-                  exit 1
-                fi
-              done
+              #
+              # #4995: the toolchain (313 MB, up to 5 minutes on our own line)
+              # is a cached image layer, installed again every week and when
+              # ci_verify.sh changes. The rebuild itself still happens in a
+              # fresh container.
+              corpus=analysis/ghidra/benchmarks/corpus
+              docker build -t apiary-ci/corpus-toolchain --build-arg "WEEK=$(date -u +%G-%V)" \
+                -f - "$corpus" <<'DOCKERFILE'
+              FROM debian:trixie-slim
+              ARG WEEK
+              COPY ci_verify.sh /ci_verify.sh
+              RUN echo "toolchain of week $WEEK" && /ci_verify.sh --install-only
+              DOCKERFILE
+              docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w \
+                apiary-ci/corpus-toolchain "$corpus/ci_verify.sh" --toolchain-installed
 
           # #2981: these used to be named individually, the same shape #2878
           # fixed for sandbox/windows/orchestrate and sandbox/ghosts/orchestrate
@@ -2227,7 +1480,7 @@ jobs:
           - name: scripts/tests suite
             home: true
             run: |
-              uv pip install pytest pyyaml
+              uv pip install pytest pytest-xdist pyyaml
               # #3970: pytest, not unittest discover. Three files in this
               # directory are pytest-style (plain test_ functions, no
               # TestCase), and unittest discovery collected zero tests from
@@ -2235,24 +1488,28 @@ jobs:
               # classes too, so it is a strict superset: 600 collected here
               # against 584 under unittest. The pytest summary line in the
               # log is the proof of the count.
-              python3 -m pytest scripts/tests -v
+              python3 -m pytest scripts/tests -v -n auto
 
     permissions:
       contents: read
+
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # Python 3.15 comes from uv (python-build-standalone 3.15.2), not
       # actions/setup-python: its manifest has no Rocky build, so the
       # self-hosted honeypot-ci runner could not install 3.15 (#4010). Same
       # steps on the GitHub-hosted twins, so both runner types run one patch.
-      - name: Set up uv
+      - &setup_uv
+        name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.10"
           python-version: "3.15.2"
-      - name: Install Python 3.15.2 and put it on PATH
+      - &setup_python
+        name: Install Python 3.15.2 and put it on PATH
         shell: bash
         run: |
           set -euo pipefail
@@ -2292,11 +1549,8 @@ jobs:
         run: ${{ matrix.run }}
       # #3319: `always()` because the pytest rows emit their JUnit XML on the
       # passing run too, and that is the record of what ran. `ignore` on the
-      # missing-file case because this job is a ~65-row matrix and most rows
-      # write no report at all -- a warning per row would bury the one that
-      # matters. The matrix row name is in the artifact name so the two
-      # pytest rows don't collide in the run's artifact list (upload-artifact
-      # v4 refuses two uploads sharing a name).
+      # missing-file case because only the ml-worker row writes a report -- a
+      # warning for every other row would bury the one that matters.
       #
       # Two things this step had wrong, both fixed here rather than papered
       # over with `overwrite: true`:
@@ -2308,38 +1562,835 @@ jobs:
       #      if-no-files-found: ignore, said it quietly. Verified on a green
       #      run of the ml-worker row: 330 passed, pytest wrote
       #      .ci-artifacts/ml-worker-junit.xml, and the upload step below it
-      #      still found no files. The two JUnit files this retention was
-      #      added for have therefore never been retained. The path below
-      #      names them explicitly, which both fixes that and makes the
-      #      contents a closed set: those two files, written by the two rows'
-      #      own --junitxml flags, and nothing else that happens to be sitting
-      #      in a workspace-relative directory.
+      #      still found no files. The path below names the report, which
+      #      both fixes that and keeps anything else in the workspace out.
       #   2. The name is per-(run, attempt), so no upload here can collide
       #      and no earlier run on the same ref can poison this one's name.
       #
-      # One trap left standing on purpose: GitHub rejects `/` in an artifact
-      # name, and six row names contain one ("Healthcheck/autoheal ...",
-      # "Zeek lab/prod ...", "Payload/artifact dedupe ...", "scripts/tests
-      # suite", and two more). They are harmless today because they write no
-      # report, and upload-artifact only reaches the name when it has files
-      # to upload. A row that both writes a report AND has a `/` in its name
-      # will fail its upload -- and there is no expression-level way to
-      # sanitise a free-text field, so fixing that means renaming the row.
+      # GitHub rejects `/` in an artifact name, so a row that writes a report
+      # must not have one in its name.
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scripts-${{ matrix.name }}-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            .ci-artifacts/ml-worker-junit.xml
-            .ci-artifacts/auth-events-worker-junit.xml
+          path: .ci-artifacts/ml-worker-junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # #4995: checks that finish within seconds. Each used to be a matrix row, so
+  # a job of its own: about 15 s of checkout and setup, and a place in the
+  # runner queue, for a check of 0-9 s. Here they share one setup. Every check
+  # keeps its own step and runs even if an earlier one failed, so no failure
+  # hides another. Slow checks and the `fc: true` ones stay in the matrix above.
+  # The steps of one job share a workspace and a venv: a check that writes to
+  # the checkout goes last or stays in the matrix.
+  short-checks-config:
+    name: Short checks (docs, workflows, shell, Compose)${{ needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
+    needs: [ci-target]
+    runs-on: ${{ needs.ci-target.outputs.homeserver == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: ${{ needs.ci-target.outputs.homeserver == 'true' && 45 || 360 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *setup_uv
+      - *setup_python
+      # #2458: the pointer-rot family (#2352, #2353, #2356/#2453, #2455,
+      # #2357, five docs' worth invalidated by #1659) kept being fixed by
+      # hand after PR #2367's one-off sweep script proved the shape. This
+      # makes that sweep standing: every repo-path-like citation in
+      # docs/** and the root README must resolve to a git-tracked path.
+      # Offline, stdlib-only; deliberate era-record and host-side
+      # references live in scripts/doc-path-lint-allowlist.txt with
+      # per-entry reasons instead of passing silently.
+      - name: Docs cite existing repo paths (#2458)
+        if: ${{ !cancelled() }}
+        run: python scripts/check-doc-paths-exist.py
+
+      # #3332: the inverse of #2458 -- every docs/**/*.md must be reachable
+      # from docs/README.md through relative links (transitively), except
+      # dated record trees listed in the script. 54 of 120 docs, runbooks
+      # among them, were unreachable from the map when this landed.
+      - name: Docs reachable from the documentation map (#3332)
+        if: ${{ !cancelled() }}
+        run: python scripts/check-docs-reachable.py
+
+      # #3395: #2458 scans only README.md and docs/**, so the component
+      # trees under arcane/**, analysis/**, sandbox/** and branding/** were
+      # never link-checked -- the agent-intrusion-corpus README's dead
+      # `../../docs/...` hop (two levels short of a five-deep path) lived
+      # there unnoticed. Whole-tree relative-link resolution. Fenced blocks
+      # are skipped: their paths belong to the reader's project, not ours.
+      - name: Every tracked doc's relative links resolve (#3395)
+        if: ${{ !cancelled() }}
+        run: python scripts/check-doc-links.py
+
+      # #2352: #1502 moved the YARA scanner under
+      # honeypot-payload-analysis/analysis/yara/ and updated the checker
+      # script, but the surrounding prose never got the same pass -- six
+      # documents kept pointing readers at the dead repository-root path,
+      # including the operator README's own sync command, which failed
+      # verbatim from a fresh checkout. Grep-level guard for that class:
+      # outside arcane/**, a .md may cite analysis/yara/ only on a line
+      # that also names its real home (or carries an inline waiver).
+      - name: Docs cite moved trees by their real home (#2352)
+        if: ${{ !cancelled() }}
+        run: python scripts/check-doc-stale-paths.py
+
+      # #2456: vps/zeek and dev/sensing-lab build the same parser set on
+      # purpose -- the lab's measurements are only evidence for production
+      # while production runs the same parsers. A component pinned in one
+      # file but floating (or pinned to a different commit) in the other
+      # is exactly the lab/prod drift the #1821 hassh pin pattern exists
+      # to prevent; this makes it a red build instead of a silent rebuild
+      # difference. Offline and stdlib-only, so it rides the docker-less
+      # homeserver rows.
+      - name: Zeek lab/prod build pin parity (#2456)
+        if: ${{ !cancelled() }}
+        run: python scripts/check-zeek-pin-parity.py
+
+      # #1982: compose.yml is the only place a stack's knobs are exercised,
+      # .env.example is what a deployer copies when standing the stack up
+      # manually -- drift between them means a variable exists at runtime
+      # but can't be discovered at setup time (that's how ZEEK_PROXY_IFACE
+      # shipped as refuse-to-start-by-default and CANARY_PUBLIC_HOSTNAME as
+      # silent placeholder-domain). Two rules: every ${VAR} interpolated in
+      # arcane/home/<stack>/compose.yml must appear as a KEY= line in that
+      # stack's own .env.example (per-stack, pointers to a sibling don't
+      # count -- each file is copied on its own), and no key may be listed
+      # twice within one environment: block (the ZEEK_PROXY_ATTRIBUTION_
+      # INTERVAL_SECONDS dup meant tuning line one silently changed nothing).
+      - name: Compose interpolation documented per stack (#1982)
+        if: ${{ !cancelled() }}
+        run: python scripts/check-compose-env-docs.py
+
+      # #119/#2051: a healthcheck (compose-level or baked into the
+      # service's own Dockerfile) with no autoheal=true label just
+      # detects a wedge and does nothing about it. #119 fixed the fleet
+      # once; the gap came back on every stack that didn't exist yet
+      # when it closed, so this is the standing guard #119 itself asked
+      # for, scanning both layers -- a compose-only matcher reproduces
+      # the exact blind spot that let four image-level-HEALTHCHECK
+      # services hide from the first audit.
+      - name: Healthcheck/autoheal label pairing (#2051)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q pyyaml
+          python scripts/check-autoheal-labels.py
+
+      # #3514: the compose files are the whole deployment surface, and neither
+      # compose-drift-watch (live vs committed) nor the image scans (CVEs) ask
+      # whether a file grants too much. trivy has no compose parser, so this is
+      # a script: privileged, host network/PID, host-path and Docker-socket
+      # binds, dangerous capabilities, switched-off confinement, literal
+      # secrets. Every deliberate exposure is listed in the script with its
+      # reason (fail-closed, like check-public-leaks.py's ALLOWED_DOTENV).
+      - name: Compose misconfiguration (#3514)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q pyyaml
+          python scripts/check-compose-misconfig.py
+
+      # #2320: every WORKER_LOOPS consumer boots through the same
+      # apiary-backend entrypoint whose gate (#2183) refuses an empty
+      # SERVICE_TOKEN unless APIARY_ALLOW_UNAUTH_DEV=1 -- both arrive as
+      # per-container env, so a loop tier forwarding only the token half
+      # crash-looped on the dev-tier deployment (#2320) while its serving
+      # siblings booted. Mechanical form of checking every consumer
+      # against the gate's inputs: if backend ever grows a third gating
+      # variable, AUTH_VARS in the script and this gate move together.
+      - name: WORKER_LOOPS consumers carry the apiary-backend auth pair (#2320)
+        if: ${{ !cancelled() }}
+        run: python scripts/check-backend-boot-contract.py
+
+      # #3597 (epic #3587): swarm ignores `build:` and a worker cannot pull
+      # a local tag, so every compose build context needs a containers.yml
+      # row that pushes it to GHCR, and every swarm stack file has to pin
+      # its images by digest. The first half keeps coverage complete as
+      # new stacks land; the second is inert until phase 3 (#3590) adds
+      # swarm/stacks/ and then rejects `build:` and floating tags.
+      # PyYAML is installed here for the same reason as the autoheal row.
+      - name: GHCR image coverage and swarm stack pinning (#3597)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q pyyaml
+          python3 scripts/check-swarm-images.py all
+
+      - name: Validate Keycloak realm policy
+        if: ${{ !cancelled() }}
+        run: ./arcane/home/honeypot-keycloak/keycloak/realm/validate.sh
+      # #3395: two of the forty mermaid diagrams in the tree did not parse
+      # at all -- AI_TRIAGE.md named a node `call` (a reserved mermaid
+      # token) and ghidra/README.md left a colon unquoted inside an edge
+      # label. Both rendered as an error box on GitHub and nothing noticed,
+      # so mermaid parsing is now a gate rather than a review habit. Renders
+      # every block in one headless browser; mermaid is resolved from the
+      # npx cache, so the step is self-bootstrapping (no pinned version to
+      # drift out of date with the docs). The warm-up below is what makes
+      # that true: a fresh runner's npx cache is empty, so the lookup inside
+      # check-mermaid.mjs finds nothing and the gate cannot run at all.
+      - name: Mermaid diagrams parse (#3395)
+        if: ${{ !cancelled() }}
+        run: |
+          npx -y @mermaid-js/mermaid-cli --version
+          node scripts/check-mermaid.mjs
+
+      # #3314: .github/actionlint.yaml existed but nothing ran actionlint.
+      # Blocking. SHELLCHECK_OPTS matches the repo's "high-severity
+      # ShellCheck" policy: info-level notes in run: blocks do not fail.
+      # Archive checksum is upstream's (actionlint_1.7.12_checksums.txt).
+      - name: "Workflow lint (actionlint, #3314)"
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          tgz="$RUNNER_TEMP/actionlint.tgz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$tgz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $tgz" | sha256sum -c -
+          tar -xzf "$tgz" -C "$RUNNER_TEMP" actionlint
+          SHELLCHECK_OPTS="-S warning" "$RUNNER_TEMP/actionlint" -color
+          # A plain-scalar `name: Foo (bar, #123)` is valid YAML that silently
+          # truncates at " #" (a comment) -- eight names were shipping as
+          # "Foo (bar," before #3314. actionlint cannot see it; this can.
+          if grep -nE '^[[:space:]]*(- )?name: [^"'"'"'].* #' .github/workflows/*.yml; then
+            echo "::error::unquoted name: containing ' #' -- quote it, YAML reads the rest as a comment"
+            exit 1
+          fi
+          # #3313: every SHA-pinned third-party `uses:` must carry a full
+          # `# vX.Y.Z` comment. zizmor's unpinned-uses audit reads the SHA
+          # and ignores the comment entirely, so a pin can be perfectly
+          # well-formed and still say the wrong thing: two pins here were
+          # labelled `# v7` where the SHA is v7.0.0, and one was labelled
+          # `# v6` for a v4.6.2 SHA. A reviewer reading the comment is
+          # misled about what a job actually runs, which defeats the point
+          # of recording it. Offline and deterministic -- no network, so it
+          # cannot flake. Dependabot rewrites both halves of a pin on a
+          # bump, so this stays satisfied as versions move.
+          if grep -nEo 'uses: +[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}( *# *[^ ]+)?' \
+               .github/workflows/*.yml \
+             | grep -vE '@[0-9a-f]{40} *# *v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::action pin without a full '# vX.Y.Z' comment -- SHA is pinned but its version is not stated, or is stated as a bare major"
+            exit 1
+          fi
+
+      # #3314: zizmor security audit of the workflows. Fails on every
+      # medium+ finding EXCEPT the two rules left in ADVISORY below.
+      # #3313 landed the other three (unpinned-uses, excessive-permissions
+      # and artipacked) across the whole tree, so they are now dropped
+      # from ADVISORY and a regression in any of them is blocking. zizmor
+      # publishes no checksum file; the pin below was recorded on first
+      # download (2026-11-22).
+      - name: "Workflow security audit (zizmor, #3314)"
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          tgz="$RUNNER_TEMP/zizmor.tgz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$tgz" https://github.com/zizmorcore/zizmor/releases/download/v1.33.0/zizmor-x86_64-unknown-linux-gnu.tar.gz
+          echo "d38ea7058985610f989e1798dba346962dbec479858d14306e1f2202116563ad  $tgz" | sha256sum -c -
+          tar -xzf "$tgz" -C "$RUNNER_TEMP" zizmor
+          "$RUNNER_TEMP/zizmor" --offline --min-severity medium --format json .github/workflows > "$RUNNER_TEMP/zizmor.json" || true
+          python3 - "$RUNNER_TEMP/zizmor.json" <<'PY'
+          import collections, json, sys
+          # Both remaining advisory rules are Low/High-by-rule but not
+          # exploitable as written, and neither is a checkout/pin/permission
+          # property -- so #3313 does not own them:
+          #
+          #   self-repository: the five `uses: ./.github/workflows/ci-router.yml`
+          #   calls. zizmor wants the explicit owner/repo/path@ref form; the
+          #   local-path form is GitHub's own first-party-reusable-workflow
+          #   syntax and is what makes the router pick up edits to the
+          #   shared router without a second SHA to bump. Every one of the
+          #   five is triggered by pull_request/push/schedule, never by
+          #   pull_request_target, so the called workflow is always the
+          #   default branch's own file.
+          #
+          #   dangerous-triggers: main-health-watch.yml's and main-green.yml's `workflow_run`. It
+          #   runs the default branch's copy of the script and never reads
+          #   the triggering event: every value it reports comes from a
+          #   main-scoped `gh api`/`gh run list` read, and the only
+          #   untrusted-looking text it echoes is main's own commit
+          #   subjects. Changing the trigger would blind the #3324 alarm
+          #   that exists precisely to catch runs nobody started.
+          ADVISORY = {"self-repository", "dangerous-triggers"}
+          findings = json.load(open(sys.argv[1]))
+          by_rule = collections.Counter(f["ident"] for f in findings)
+          for rule, n in sorted(by_rule.items()):
+              print(f"{'advisory' if rule in ADVISORY else 'BLOCKING'}  {n:3d}  {rule}")
+          blocking = [f for f in findings if f["ident"] not in ADVISORY]
+          for f in blocking:
+              loc = f["locations"][0]["symbolic"]
+              print(f"::error::zizmor {f['ident']}: {f['desc']} ({loc['key']})")
+          sys.exit(1 if blocking else 0)
+          PY
+
+      # #3320: Dockerfile lint, separate from image-security-scan's CVE
+      # check. Policy (and why package-version pins are exempt) lives in
+      # .hadolint.yaml; fails on warnings and errors. Pinned binary,
+      # checksum pinned here -- not fetched next to the download.
+      - name: "Dockerfile lint (hadolint, #3320)"
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/hadolint"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$bin" https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-linux-x86_64
+          echo "c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507  $bin" | sha256sum -c -
+          chmod +x "$bin"
+          git ls-files -z | grep -zE '(^|/)Dockerfile[^/]*$' | xargs -0 "$bin" --config .hadolint.yaml
+
+      # #4460: one shfmt style (-i 2 -ci) for every tracked shell script.
+      # The file list and its exclusions live in scripts/shell-format.sh;
+      # the binary is a pinned release, checked against its sha256.
+      - name: Shell format (shfmt)
+        if: ${{ !cancelled() }}
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/shfmt" \
+            https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64
+          echo "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41  $RUNNER_TEMP/shfmt" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/shfmt"
+          SHFMT="$RUNNER_TEMP/shfmt" scripts/shell-format.sh
+
+      - name: Shell syntax and high-severity ShellCheck
+        if: ${{ !cancelled() }}
+        run: |
+          # #2389: use whatever shellcheck already exists -- the
+          # honeypot-ci host ships it for its runner user, so the
+          # self-hosted leg never touches sudo; only an image without
+          # the binary pays apt. No privilege class is added anywhere;
+          # the install path is unchanged where it was required.
+          command -v shellcheck >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y shellcheck; }
+          # A couple of sandbox/windows/packer/pxe/*.sh files are actually
+          # Python (named .sh to match their sibling shell scripts' calling
+          # convention, e.g. `packer trigger-callback... .sh`) -- filter to
+          # files whose own shebang names a shell, rather than assuming
+          # every *.sh is one, so bash -n/shellcheck don't choke on them.
+          shell_scripts=()
+          while IFS= read -r -d '' f; do
+            read -r shebang < "$f" || true
+            case "$shebang" in
+              '#!'*/sh|'#!'*/bash|'#!'*env\ sh|'#!'*env\ bash) shell_scripts+=("$f") ;;
+            esac
+          done < <(find . -name '*.sh' -type f -print0)
+          if [ "${#shell_scripts[@]}" -gt 0 ]; then
+            printf '%s\0' "${shell_scripts[@]}" | xargs -0 -n1 bash -n
+            printf '%s\0' "${shell_scripts[@]}" | xargs -0 shellcheck --severity=error
+          fi
+
+      - name: Validate home and VPS Compose
+        if: ${{ !cancelled() }}
+        run: |
+          cp .env.example .env
+          cp vps/.env.example vps/.env
+          docker compose -f docker-compose.yml config --quiet
+          # honeypot-init is a separate Dockge stack (#111) that attaches to
+          # APIARY's honeynet network and two of its named volumes by
+          # external reference; config validation does not require those to
+          # actually exist, so no APIARY setup is needed here either.
+          docker compose -f arcane/home/honeypot-init/compose.yml config --quiet
+          # The modernization-port ("next" profile) services validate
+          # along with the rest — config resolves every service
+          # regardless of profile gating, profiles only affect `up`.
+          # Split apart since #1622: honeypot-dashboard-backend
+          # resolves backend-service:8081 against the sibling stack by
+          # bare service-name DNS at runtime (shared honeynet
+          # network), which config validation doesn't need to prove.
+          # #3592: both backends are the swarm stack backend-api; the
+          # Compose services are its legacy rollback copies
+          # (profiles: [legacy]), validated with that profile on.
+          COMPOSE_PROFILES=legacy docker compose -f arcane/home/honeypot-dashboard/compose.yml config --quiet
+          COMPOSE_PROFILES=legacy docker compose -f arcane/home/honeypot-dashboard-backend/compose.yml config --quiet
+          docker compose -f vps/docker-compose.yml config --quiet
+          docker compose -f vps/apps/compose.yml config --quiet
+          # The sandbox gateway is never started here — it answers live malware
+          # on an isolated bridge that does not exist on a CI runner. Validating
+          # it still matters: run_sample.py shells out to this file mid-detonation,
+          # and a syntax error would surface as a failed run on the analysis host.
+          docker compose -f docker-compose.sandbox.yml config --quiet
+          # Same reasoning for the analysis host: not started here, but
+          # install-analysis-host.sh runs it unattended on a box with a GPU and
+          # captured malware on it. Both the base file and the GPU overlay,
+          # because the overlay is only ever used on top of the base one.
+          docker compose -f analysis/ghidra/docker-compose.ghidra.yml config --quiet
+          docker compose -f analysis/ghidra/docker-compose.ghidra.yml \
+            -f analysis/ghidra/docker-compose.ghidra.gpu.yml config --quiet
+          # #66's base file is synthetic and network-isolated. Validate both
+          # #83 overlays, but start neither worker nor model in CI.
+          # #3592: the Compose llm-worker is the legacy rollback of the swarm
+          # stack llm-worker (profiles: [legacy]). Without the profile
+          # `config` drops the service and the #2225 checks below see no
+          # llm-worker at all.
+          export COMPOSE_PROFILES=legacy
+          docker compose -f llm-worker/docker-compose.yml config --quiet
+          docker compose -f llm-worker/docker-compose.yml \
+            -f llm-worker/docker-compose.synthetic-canary.yml config --quiet
+          docker compose -f llm-worker/docker-compose.yml \
+            -f llm-worker/docker-compose.production-session-canary.yml config --quiet
+          docker compose -f llm-worker/docker-compose.yml \
+            -f llm-worker/docker-compose.captured-data.yml config --quiet
+          # #2225: docker-compose.captured-data-deploy.yml (#1751) is the
+          # entrypoint live redeploys authorized under #83 actually run --
+          # `include:`, not a stacked `-f base -f overlay` pair, so
+          # neither line above proves anything about it. Unvalidated, a
+          # bad include path or an invalid key sails through both and
+          # first surfaces as a failed (or silently mis-scoped) live
+          # redeploy, which is how #1751's incident happened.
+          docker compose -f llm-worker/docker-compose.captured-data-deploy.yml config --quiet
+          # Syntactic validity alone isn't enough: stripping an include
+          # (e.g. losing docker-compose.captured-data.yml) still resolves
+          # to valid, synthetic-only config. So does keeping both includes
+          # but listing them as two separate `include:` entries instead of
+          # one list-valued `path:` -- separate entries are independent
+          # models, the first to claim services.llm-worker keeps it, and
+          # the base's deliberate `ES_HOST: ''` wins. That is what this
+          # check caught on its first run. Resolve exactly the one file
+          # the live deploy points at -- adding `-f base -f overlay`
+          # alongside it would supply the authorization from the command
+          # line and prove nothing about the include chain. Assert the
+          # resolved model still carries what this file exists to record.
+          resolved="$(docker compose -f llm-worker/docker-compose.captured-data-deploy.yml config --format json)"
+          es_host="$(jq -r '.services["llm-worker"].environment.ES_HOST // empty' <<<"$resolved")"
+          if [ -z "$es_host" ]; then
+            echo "::error::captured-data-deploy.yml resolved with empty ES_HOST -- the captured-data authorization overlay is not being applied (#2225)"
+            exit 1
+          fi
+          for net in honeypot-llm-data honeypot-llm; do
+            if ! jq -e --arg n "$net" '.networks | to_entries[] | select(.value.name == $n)' <<<"$resolved" >/dev/null; then
+              echo "::error::captured-data-deploy.yml resolved without the $net network attached -- the captured-data authorization overlay is not being applied (#2225)"
+              exit 1
+            fi
+          done
+          for target in /payloads/cowrie /payloads/scripts; do
+            if ! jq -e --arg t "$target" '.services["llm-worker"].volumes[]? | select(.target == $t and .read_only == true)' <<<"$resolved" >/dev/null; then
+              echo "::error::captured-data-deploy.yml resolved without a read-only mount at $target -- the captured-data authorization overlay is not being applied (#2225)"
+              exit 1
+            fi
+          done
+
+  short-checks-sensors:
+    name: Short checks (sensors)${{ needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
+    needs: [ci-target]
+    runs-on: ${{ needs.ci-target.outputs.homeserver == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: ${{ needs.ci-target.outputs.homeserver == 'true' && 45 || 360 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *setup_uv
+      - *setup_python
+      # The Galah and Beelzebub patch tests compile their patched Go sources.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x"
+          cache-dependency-path: "**/go.sum"
+          # Same rule as the matrix job above.
+          cache: ${{ needs.ci-target.outputs.homeserver != 'true' }}
+      - name: Dionaea log rotation patch (#1389)
+        if: ${{ !cancelled() }}
+        run: |
+          # Build-time patch applied to dionaea's vendored log_json.py/
+          # log_incident.py -- exercises apply_patch() against fixtures built
+          # from the patch's own OLD_CLASS/OLD_IMPORT text, and the actual
+          # patched FileHandler class body (exec'd, not reimplemented) for
+          # rotation/data-loss behavior.
+          python arcane/home/honeypot-dionaea/dionaea/tests/test_log_rotation_patch.py
+
+      - name: "Dionaea SMB exploit-signature incidents (#622, #1775)"
+        if: ${{ !cancelled() }}
+        run: |
+          # Executes the code this patch injects into smb.py, against a
+          # stand-in connection, rather than asserting on the substituted
+          # text -- the property that matters is one incident per
+          # connection, not one per SMB packet. Reporting per packet made
+          # a single DoublePulsar connection produce ~643 documents and
+          # 47.5% of everything the fleet ingested.
+          python arcane/home/honeypot-dionaea/dionaea/tests/test_smb_exploit_patch.py
+
+      - name: "Dionaea TDS header length guard (#3658)"
+        if: ${{ !cancelled() }}
+        run: |
+          # Runs mssql.py's receive loop before and after the patch: a TDS
+          # header declaring Length 1 or 2 used to spin the main thread
+          # forever, which stopped every dionaea protocol, SMB included.
+          python arcane/home/honeypot-dionaea/dionaea/tests/test_mssql_patch.py
+
+      - name: "Dionaea libemu SIGFPE patch (#4013)"
+        if: ${{ !cancelled() }}
+        run: |
+          # The build-stage patch to libemu's hash table (size 0 for a
+          # one-byte 0xe8 chunk) and guest IDIV overflow. The crashing
+          # inputs themselves are replayed by the image build, against
+          # the packaged and the patched library.
+          python arcane/home/honeypot-dionaea/dionaea/tests/test_libemu_patch.py
+
+      - name: Conpot JSON log rotation patch (#2892)
+        if: ${{ !cancelled() }}
+        run: |
+          # Same shape as the dionaea row above, plus a behavioural
+          # check the dionaea suite doesn't have: the patched JsonLogger
+          # is imported (not reimplemented) against a fixture package
+          # and run past CONPOT_JSON_LOG_MAX_BYTES to confirm the
+          # close/rename/reopen rotation actually fires.
+          python arcane/home/honeypot-conpot/conpot/tests/test_json_log_rotation_patch.py
+
+      - name: Galah JSON log rotation patch (#2892)
+        if: ${{ !cancelled() }}
+        run: |
+          # Same shape as the conpot row above, but the target is Go
+          # rather than Python: the suite extracts the patch's added
+          # rotatingWriter type into a standalone Go program and
+          # `go run`s it, confirming the close/rename/reopen rotation
+          # actually fires -- skips (not fails) if `go` isn't on PATH.
+          python arcane/home/honeypot-galah/galah/tests/test_json_log_rotation_patch.py
+
+      - name: Beelzebub JSON log rotation patch (#2892)
+        if: ${{ !cancelled() }}
+        run: |
+          # Same shape as the Galah row above (Go target, `go run`s the
+          # extracted rotatingWriter, skips without `go`) -- the other
+          # vendored Go sensor, patched in internal/builder/builder.go.
+          python arcane/home/honeypot-beelzebub/beelzebub/tests/test_json_log_rotation_patch.py
+
+      - name: HellPot X-Forwarded-For trust patch (#1876)
+        if: ${{ !cancelled() }}
+        run: |
+          # Two build-time patches run in sequence against the same file
+          # and the second matches on the first's output. That coupling
+          # is invisible at review time and breaks the image build with a
+          # string mismatch several layers down, so it is asserted here --
+          # along with the trust rule that makes reintroducing header
+          # trust safe after #1419 removed it as spoofable.
+          python arcane/home/honeypot-hellpot/hellpot/tests/test_xff_trust_patch.py
+
+      - name: "Mailoney JSON-line sink patches (#1422, #2197)"
+        if: ${{ !cancelled() }}
+        run: |
+          # Exact-text build-time patches over vendored core.py. The suite
+          # execs the injected helper block under the container's own
+          # TZ=Europe/Berlin pin to prove emitted Z-suffixed stamps are
+          # true UTC (#2197: Berlin wall clock used to wear a Z, shifting
+          # ip-enrichment-worker's portbridge join by the DST offset),
+          # that every match target still fits upstream verbatim, and
+          # that AUTH PLAIN capture survives unpadded or hostile base64.
+          python arcane/home/honeypot-mailoney/mailoney/tests/test_json_log_patch.py
+
+      # #2926: the persona overlay's bare-name entries (free, uptime,
+      # id, ...) were shadowed by cowrie's own builtins and silently
+      # unreachable -- nproc disagreeing with lscpu in the same session
+      # was the cheapest tell. Asserts the priority patch still matches
+      # upstream's getCommand() exactly once and is idempotent, plus the
+      # persona-consistency fixtures it unblocks (nproc == lscpu's CPU
+      # count, free's static seed is persona-scale).
+      #
+      # The behavioural half is what earns the row: it execs the patched
+      # getCommand() and pins the two regressions an unscoped version
+      # causes -- a path-form invocation (/bin/echo, and 66 other real
+      # binaries in the runtime image) reading the container's own ELF
+      # instead of being emulated, and a canned overlay outranking
+      # uname's cowrie.cfg-driven persona or dd's operand parsing and
+      # input_data capture.
+      - name: "Cowrie txtcmds overlay priority patch (#2926)"
+        if: ${{ !cancelled() }}
+        run: python arcane/home/honeypot-cowrie/cowrie/tests/test_txtcmds_priority_patch.py
+
+      - name: "cowrie auth-phase service-request patch (#3307)"
+        if: ${{ !cancelled() }}
+        run: python arcane/home/honeypot-cowrie/cowrie/tests/test_service_request_log_patch.py
+      - name: Sensor timestamps carry explicit UTC sources (#2197)
+        if: ${{ !cancelled() }}
+        run: |
+          # Repo-wide grep-level guard for the class behind #2197: any
+          # emitter of a %SZ stamp must pass an explicit UTC source
+          # (gmtime/timezone.utc/date -u) on the same line, or carry a
+          # `utc-verified:` waiver with its reason inline. Parse-side
+          # formats are exempt by construction; Rust .format() calls are
+          # out of scope by design -- the zone rides on the value's type,
+          # not the template.
+          python scripts/check-timestamp-utc.py
+
+      - name: "JSON sink retention parity (#120, #2196, #2216)"
+        if: ${{ !cancelled() }}
+        run: |
+          # Every self-rotating JSON directory under /logs must have BOTH
+          # halves of the #120 contract present -- a writer that actually
+          # rotates (proven by its rotation token in source) and a pruner
+          # glob line in log-maintenance.sh, credited to that directory's
+          # own find line -- plus every find line there must belong to a
+          # ledgered sink. #2196 shipped because mailoney lacked both
+          # halves at once and nothing structural connected compose
+          # volumes to vendored writers to this script; adding a sensor
+          # now means adding one reviewable ledger row instead.
+          #
+          # #2216: the checks above only see halves an author already
+          # touched, so the script also enumerates every
+          # /opt/stacks/apiary/logs/<dir> bind mount in arcane/home/*/
+          # compose.yml -- a new stack's mount is the one thing it cannot
+          # omit and still write to disk. Each must be a ledger row, an
+          # EXEMPT entry with a written reason, or a KNOWN_UNCOVERED entry
+          # naming the issue tracking the gap.
+          #
+          # #2826: and a written reason is not evidence. An EXEMPT entry
+          # that asserts a mechanism ("log-maintenance.sh rotates it",
+          # "the writer self-bounds") now carries that mechanism as a
+          # checked key -- deleting the rotate line, or the ported
+          # rotateIfOversized, fails here instead of leaving the ledger
+          # asserting coverage that no longer exists.
+          python scripts/check-json-sink-retention-parity.py
+          #
+          # #2921: the writer proof above is a grep, and a grep can't
+          # tell source from a test asserting on the same token or a
+          # stale __pycache__/*.pyc left over from a previous run --
+          # this exercises tree_contains() against a synthetic fixture
+          # to prove both false-positive paths stay closed.
+          python3 -B scripts/tests/test_check_json_sink_retention_parity.py
+
+      - name: Persona application is idempotent
+        if: ${{ !cancelled() }}
+        run: python -m unittest discover -s personas/tests -v
+      - name: Threat-intel CIDR refresh script (#244)
+        if: ${{ !cancelled() }}
+        run: analysis/threat-intel/tests/test_refresh_threat_cidrs.sh
+      # #2024: the Keycloak dump is the backup's most sensitive artifact,
+      # and under dash a `pg_dump | gzip` pipeline can only surface
+      # gzip's exit status -- the exact silent-truncation class behind
+      # #1413's post-mortem. Drives the real script with docker stubbed
+      # on PATH: a mid-stream dead pg_dump (and an rc-lost footer-less
+      # one) must keep no artifact, a healthy dump must be byte-exact
+      # through gzip, and a missing container must stay quiet. Runs in
+      # plain sh, because dash compliance IS the bug. #2025 extends the
+      # same suite to retention running before failure-prone steps, the
+      # manual-run umask window, and no empty stamp on failed validation.
+      - name: "backup-honeypot dump discipline, retention order and umask (#2024, #2025)"
+        if: ${{ !cancelled() }}
+        run: sh analysis/tests/test_backup_honeypot.sh
+
+      - name: "ES decoy guard in operator scripts (#4012)"
+        if: ${{ !cancelled() }}
+        run: |
+          # The multipot ES decoy (7.17.9, nexusai-logging-prod) must never be
+          # mistaken for the real cluster by a script: the copies of the guard
+          # stay identical, every script that takes an ES URL has one, and it
+          # refuses a decoy banner while passing a secured or non-decoy cluster.
+          python scripts/tests/test_4012_es_decoy_guard.py
+
+      - name: Vendored YARA corpus is intact and loadable
+        if: ${{ !cancelled() }}
+        run: |
+          # yara(1) refuses to start on a corpus with one bad rule rather than
+          # skipping it, so a rule file edited in place or dropped from
+          # index.yar takes the whole scanner down silently.
+          #
+          # Run in the scanner's own base image rather than against the runner's
+          # apt yara: "does it compile" is only a useful answer from the
+          # compiler that will actually load it, and the two versions differ.
+          # The image is read from the Dockerfile so a base bump moves CI too.
+          image="$(awk '/^FROM /{print $2; exit}' arcane/home/honeypot-payload-analysis/analysis/yara/Dockerfile)"
+          echo "validating against $image"
+          docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w "$image" sh -c '
+            apk add --no-cache bash git yara >/dev/null
+            yara --version
+            scripts/check-yara-corpus.sh
+            yara -w arcane/home/honeypot-payload-analysis/analysis/yara/rules/index.yar /dev/null
+            arcane/home/honeypot-payload-analysis/analysis/yara/tests/test_sync_yara.sh
+          '
+
+  short-checks-analysis:
+    name: Short checks (sandbox, analysis, workers)${{ needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
+    needs: [ci-target]
+    runs-on: ${{ needs.ci-target.outputs.homeserver == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: ${{ needs.ci-target.outputs.homeserver == 'true' && 45 || 360 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *setup_uv
+      - *setup_python
+      - name: Real-data session probe metadata honesty (#2387)
+        if: ${{ !cancelled() }}
+        run: |
+          # contracts is stubbed, so /app, pydantic, ES, docker and Ollama
+          # stay out of CI. Pins both halves of the metadata honesty fix:
+          # stage 0's correlated auth/duration evidence reaches
+          # session_prompt() unchanged (the old code pinned
+          # auth_success=False / duration=0.0 under an EXACT-prompt claim),
+          # and sessions whose evidence missed the lookback window are
+          # reported and skipped instead of being prompted with defaults.
+          # Also drives the extracted stage-0 jq program (#2426) against
+          # committed fixtures -- latest-close-wins, string-duration
+          # coercion, failed-only auth, empty second-response gap -- on
+          # plain jq; skips itself gracefully where jq is absent so this
+          # row stays homeserver-first per #2389 without dropping coverage.
+          python analysis/ghidra/benchmarks/tests/test_probe_real_session.py
+
+      - name: Statictools lief contract (#2072)
+        if: ${{ !cancelled() }}
+        run: |
+          # lief_parse() is the structural read on PE/Mach-O/ELF samples,
+          # and lief was the one unpinned install in an image whose whole
+          # point is that nothing drifts underneath it silently (#2072).
+          # CI installs the version the Dockerfile pins -- read back out
+          # of that Dockerfile, so the tested pin and the shipped pin
+          # cannot diverge.
+          LIEF_PIN=$(grep -om1 'lief==[0-9.]*' analysis/ghidra/statictools/Dockerfile | cut -d '=' -f3)
+          uv pip install -q "lief==${LIEF_PIN}"
+          python analysis/ghidra/statictools/tests/test_lief_parse.py
+          # Embedded payload carving (#4338 C): pure Python, no lief needed.
+          python analysis/ghidra/statictools/tests/test_embedded.py
+
+      - name: Guarded LLM worker contracts
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -r llm-worker/requirements.txt
+          python -m unittest discover -s llm-worker/tests -v
+          python llm-worker/worker.py --selftest
+
+      # #2219: Keycloak caps every admin-events page silently, and the
+      # single-page fetch permanently dropped everything past row 1,000
+      # on exactly the credential-spray days this telemetry exists for.
+      # The pagination contracts (stubbed HTTP layer, no live service)
+      # pin the drained/undrained pager and its checkpoint-hold rule.
+      # pytest again only installed here -- not a production dependency.
+      - name: auth-events-worker Keycloak pagination contracts
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -r auth-events-worker/requirements.txt pytest
+          mkdir -p .ci-artifacts
+          python -m pytest auth-events-worker/tests/ -v \
+            --junitxml=.ci-artifacts/auth-events-worker-junit.xml
+
+      - name: services-adapter allowlist enforcement
+        if: ${{ !cancelled() }}
+        run: python -m unittest discover -s arcane/home/honeypot-dashboard/services-adapter/tests -v
+      - name: Sandbox guest string-cleaning filter (#530)
+        if: ${{ !cancelled() }}
+        run: python3 sandbox/test_guest_clean_strings.py -v
+      - name: Sandbox Linux worker keeps a queued job when its lock is busy (#4443)
+        if: ${{ !cancelled() }}
+        run: python3 sandbox/test_worker_lock.py -v
+      - name: Sandbox Linux worker queue (#4582) and egress-gateway wait (#4641)
+        if: ${{ !cancelled() }}
+        run: python3 sandbox/test_worker_queue.py -v
+      - name: Sandbox network modes, egress verdict and readiness (#4102 phase 3)
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s sandbox/netgw -p 'test_*.py' -v
+      - name: Sandbox Suricata over the run capture, its container and ruleset (#4369)
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s sandbox/ids -p 'test_*.py' -v
+      # #2878: these two rows used to name test_extract_iocs.py (#482) and
+      # test_run_sample_golden_check.py (#100, #2023) individually, so the
+      # two delivery-check suites #2252 added next to them (Windows and
+      # GHOSTS) ran nowhere at all -- a regression test nothing runs is a
+      # file, not a check. Discovery instead, the way the worker suites
+      # are already run, so the next test_*.py dropped in these
+      # directories is picked up without a workflow edit. #2775's
+      # legacy-WinRM result test is the first to arrive that way.
+      - name: "Windows sandbox orchestrator suites (#482, #2023, #2252, #2775)"
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s sandbox/windows/orchestrate -p 'test_*.py' -v
+
+      - name: GHOSTS sandbox orchestrator suites (#2252)
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s sandbox/ghosts/orchestrate -p 'test_*.py' -v
+      - name: Sandbox VNC bridge read-only enforcement (#805)
+        if: ${{ !cancelled() }}
+        run: python3 sandbox/windows/vnc-bridge/tests/test_server.py
+      - name: Sandbox live view bridge, recorder and purge (#4220)
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s sandbox/live/tests -v
+      # #982's PKCE+TOTP login and Keycloak chaos suites drove the legacy
+      # frontend-next BFF build and left with it (#3749). Porting them to
+      # the apiary-dashboard image is #3750.
+      - name: GitHub-analysis publisher stays dry-run by default
+        if: ${{ !cancelled() }}
+        run: |
+          # The one property this whole feature depends on (#74):
+          # GITHUB_PUBLISH_ENABLED unset must never reach publish-sample.sh,
+          # the only thing that can commit, zip, or push. WORK-LEDGER.md
+          # rule 7 requires this be a test, not a convention -- run it on
+          # every change, not just when analysis/github/ itself changes,
+          # since a change elsewhere (an env var default, a shared helper)
+          # could silently break the gate just as easily.
+          for t in analysis/github/tests/*.sh; do
+            echo "::group::$t"
+            bash "$t"
+            echo "::endgroup::"
+          done
+          # #4141: the on-demand analysis suite (archive, rules, publish, report mapping).
+          # Rule tests skip without yara-python; the publish test needs gpg and 7za.
+          echo "::group::analysis/github/tests/test_gh_analysis.py"
+          python3 -I analysis/github/tests/test_gh_analysis.py
+          echo "::endgroup::"
+          echo "::group::analysis/github/tests/test_build_sample_archive.py"
+          python3 -I analysis/github/tests/test_build_sample_archive.py
+          echo "::endgroup::"
+
+      - name: Shared GPU job queue
+        if: ${{ !cancelled() }}
+        run: analysis/gpu-queue/test_gpu_queue.py
+      # #1971: shared ES consume idioms. The canonical suite walks the
+      # vendored-copy registry (byte-for-byte vs every consumer copy,
+      # the gpu_queue.py discipline), drives the Python engine through
+      # the hand-computed cross-language fixture stream, and pins the
+      # inclusive-gte query shape -- the exact #168 boundary semantics.
+      # The Go twin of that same fixture stream runs in the go-test
+      # job (attacker-identity-worker's TestParityFixtures); disagreement
+      # between the two engines fails whichever side drifts.
+      - name: Shared ES consume patterns (#1971)
+        if: ${{ !cancelled() }}
+        run: python3 analysis/es-consume/tests/test_es_consume.py
+
+      - name: Payload/artifact dedupe (#481/#528)
+        if: ${{ !cancelled() }}
+        run: |
+          # test_dedupe_payloads.py and test_cdc_dedup_prototype.py had
+          # zero CI coverage before this -- no workflow referenced either
+          # by name. Closing that gap alongside #528's own new modules
+          # rather than leaving it, since it's the same area of the tree
+          # and cheap to fix now that it's been noticed.
+          python3 analysis/tests/test_dedupe_payloads.py -v
+          python3 analysis/tests/test_cdc_dedup_prototype.py -v
+          python3 analysis/tests/test_procmon_cdc_store.py -v
+          python3 analysis/tests/test_archive_diagnostics.py -v
+
+      # #1984: analyze.py prints attacker-controlled fields into an
+      # analyst's terminal -- the one place honeypot content reaches a
+      # human interactively. Every control character must leave
+      # print_table inert (<0xNN> spellings) while clean reports stay
+      # byte-identical; this is what stops an ESC payload in a password
+      # from repositioning or rewriting the reader's terminal. #1985
+      # extends the same suite to the stats-hygiene batch (silent
+      # malformed-line skips, dead parameters, total undercount, the
+      # category catch-all, multipot VNC login counting).
+      - name: "analyze.py sanitisation and stats hygiene (#1984, #1985)"
+        if: ${{ !cancelled() }}
+        run: python3 analysis/tests/test_analyze.py -v
+
+      - name: Agent-intrusion synthetic replay corpus (#154 phase 1)
+        if: ${{ !cancelled() }}
+        run: |
+          # #154's own acceptance criteria: "CI verifies schemas, safe
+          # fixtures, and replay expectations." (The corpus is what the Rust
+          # agent-intrusion port and llm-worker read.) Runs both the standalone
+          # validator (the same one a human runs by hand when editing the
+          # corpus) and its test suite (which additionally proves the
+          # validator catches deliberately-broken input, not just that
+          # today's corpus happens to pass).
+          python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/validate_corpus.py
+          python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_corpus.py -v
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: short-checks-analysis-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .ci-artifacts/auth-events-worker-junit.xml
           if-no-files-found: ignore
           retention-days: 7
 
   scripts-and-compose-complete:
     name: Scripts and Compose
     if: always()
-    needs: [scripts-and-compose]
+    needs: [scripts-and-compose, short-checks-config, short-checks-sensors, short-checks-analysis]
     runs-on: ubuntu-latest
 
     permissions:
@@ -2351,11 +2402,14 @@ jobs:
           sparse-checkout: scripts/ci-lane-summary.py
           sparse-checkout-cone-mode: false
       - name: Fail if any check failed
-        if: needs.scripts-and-compose.result != 'success'
+        if: >-
+          needs.scripts-and-compose.result != 'success'
+          || needs.short-checks-config.result != 'success'
+          || needs.short-checks-sensors.result != 'success'
+          || needs.short-checks-analysis.result != 'success'
         run: exit 1
-      # #3319: the matrix is a single job, so its own result is all there is
-      # to report -- a row that was path-filtered away is invisible here and
-      # says nothing about the run. Rendered anyway so the aggregate job's
+      # #3319: a job's own result is all there is to report -- which row or
+      # step failed is only visible in that job. Rendered anyway so the aggregate job's
       # summary is not empty on a red run.
       - name: Lane summary
         if: always()
