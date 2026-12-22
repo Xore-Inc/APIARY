@@ -166,6 +166,7 @@ async fn enforce_refuses_a_viewer_whatever_the_role_header_says() {
     // included, while an admin still gets past the boundary.
     for (method, uri) in [
         ("POST", "/api/v1/alerts/k1/ack"),
+        ("POST", "/api/v1/alerts/ack-all"),
         ("POST", "/api/v1/canarytokens"),
         ("POST", "/api/v1/config/validate"),
         ("PUT", "/api/v1/preferences"),
@@ -1065,4 +1066,26 @@ async fn the_worker_role_serves_probes_and_no_api_route() {
         }
         assert_eq!(closed.principal(&headers, Utc::now()), None, "{token:?}");
     }
+}
+
+/// apiary-dashboard#429: the first call of the bulk acknowledge only counts;
+/// the second changes the alerts last seen up to the moment of the count.
+#[tokio::test]
+async fn acknowledging_every_alert_counts_first_and_then_takes_only_those() {
+    use serde_json::json;
+    let b = bound(AssertionMode::Enforce, "ack-all").await;
+    let path = "/api/v1/alerts/ack-all";
+    let (status, text) = b.send(Some("admin"), "POST", path, Some(json!({"since": "7d"}))).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let count: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(count["matching"], 0);
+    assert!(b.upstream.bodies("POST", "/dashboard-alert-state-v1/_update_by_query").is_empty(), "the count writes nothing");
+
+    let (status, text) = b.send(Some("admin"), "POST", path, Some(json!({"since": "7d", "as_of": count["as_of"]}))).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let changed = b.upstream.last("POST", "/dashboard-alert-state-v1/_update_by_query");
+    assert_eq!(changed["query"]["bool"]["filter"][1]["range"]["LastSeen"]["lte"], count["as_of"]);
+
+    let (status, _) = b.send(Some("admin"), "POST", path, Some(json!({"as_of": "yesterday"}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
