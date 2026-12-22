@@ -907,7 +907,9 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - >
+        # A literal block: folded into one line, the comment below switched off
+        # everything after it (#4908).
+        - |
           pgrep -x capture >/dev/null 2>&1 || exit 1;
           newest_raw=$$(ls /opt/arkime/raw 2>/dev/null | sed -n 's/^log\.pcap\.\([0-9]*\)$$/\1/p' | sort -n | tail -1);
           newest_raw=$${newest_raw:-0};

@@ -1139,6 +1139,31 @@ def cmd_secret(api: Arcane, args, stdin=None) -> int:
     return 0
 
 
+def stop_stack(api: Arcane, stack: str, timeout: float, sleep: Callable, clock: Callable) -> None:
+    """Scale the stack's services to 0 and wait until their tasks have exited.
+
+    Arcane deletes a stack within about 30 s and answers 500 when a task is
+    still in its stop grace period; the stack's overlays then stay behind
+    (#3884). A global service has no replicas to scale and stops with the stack.
+    """
+    t0 = clock()
+    while busy := [
+        s
+        for s in api.stack_services(stack)
+        if s.get("mode") == "replicated" and (s.get("replicas") or s.get("runningReplicas"))
+    ]:
+        for s in busy:
+            if s.get("replicas"):
+                api.call("PATCH", f"/agents/{{env}}/swarm/services/{s['id']}", {"replicas": 0})
+                log(f"  {s['name']}: {s['replicas']} -> 0")
+        if clock() - t0 > timeout:
+            raise Abort(
+                f"{', '.join(s['name'] for s in busy)} still running after {timeout:.0f} s; "
+                "nothing was deleted except the sync, run `remove` again"
+            )
+        sleep(3)
+
+
 def cmd_remove(api: Arcane, args) -> int:
     if not args.yes:
         raise Abort("remove deletes the stack's sync AND its services; pass --yes")
@@ -1153,6 +1178,9 @@ def cmd_remove(api: Arcane, args) -> int:
     t0 = calm = clock()
     while True:
         if any(s.get("name") == args.stack for s in api.stacks()):
+            stopping = clock()
+            stop_stack(api, args.stack, getattr(args, "grace", 300), sleep, clock)
+            t0 += clock() - stopping  # a long stop is not a stack that comes back
             try:
                 api.call("DELETE", f"/agents/{{env}}/swarm/stacks/{urllib.parse.quote(args.stack)}")
                 log(f"removed stack {args.stack}")
@@ -1164,6 +1192,15 @@ def cmd_remove(api: Arcane, args) -> int:
         if clock() - t0 > 300:
             raise Abort(f"{args.stack} keeps coming back; check for another sync deploying it")
         sleep(3)
+    # An overlay that survives keeps its subnet, and the next `ensure` would
+    # reuse it or fail on it. Swarm refuses one that is still in use.
+    for n in api.paged("/agents/{env}/networks"):
+        if (n.get("labels") or {}).get("com.docker.stack.namespace") == args.stack:
+            try:
+                api.call("DELETE", f"/agents/{{env}}/networks/{n['id']}")
+                log(f"removed leftover network {n['name']}")
+            except Abort as exc:
+                log(f"kept network {n['name']}: {exc}")
     # External configs carry apiary.stack (stackctl created them); remove them
     # once the services are gone. Swarm refuses one that is still in use.
     for c in config_list(api):

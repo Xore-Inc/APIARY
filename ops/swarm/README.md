@@ -149,7 +149,9 @@ reapply it. Keep current and previous config versions with
 spec through the manager and refuses to prune if that check fails. Remove an
 old secret only after it is no longer a rollback target.
 `ops/swarm/stackctl.py remove <name> --yes`
-deletes the sync, services and stack-owned configs after a quiet window;
+deletes the sync, scales the services to 0 and waits until their tasks have
+exited (Arcane's delete answers 500 on a task still in its stop grace period,
+#3884), then deletes the stack, overlays it left behind and stack-owned configs;
 secrets require separate `secret rm NAME` after checking other users.
 
 Pause uses `ops/swarm/stackctl.py pause <name>` / `resume`: the GitOps gate
