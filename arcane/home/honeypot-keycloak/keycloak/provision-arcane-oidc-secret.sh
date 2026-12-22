@@ -16,6 +16,10 @@
 # re-ups the stack to pick it up, rather than just dropping a file a running
 # container's restart loop would notice.
 #
+# It also gives the client Arcane's address (ARCANE_URL in the same .env). That
+# address is private and differs per host, so the realm template cannot name it.
+# Every other redirect address is removed: sign-in then works there only.
+#
 # Idempotent: safe to re-run after a realm re-import (the .env line is simply
 # rewritten with the current value and the stack re-upped).
 #
@@ -45,6 +49,28 @@ client_uuid="$(kc_client_uuid "${REALM}" arcane)"
 [[ -n "$client_uuid" ]] || {
   echo "arcane client not found in realm $REALM -- import the realm first" >&2; exit 1
 }
+
+arcane_url="$(sed -n 's/^ARCANE_URL=//p' "${ENV_FILE}" | tail -n1)"
+arcane_url="${arcane_url%/}"
+[[ "${arcane_url}" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || {
+  echo "ARCANE_URL in ${ENV_FILE} is missing or not a plain http(s) address" >&2
+  exit 1
+}
+kc_api GET "/${REALM}/clients/${client_uuid}" | python3 -c '
+import json, sys
+url = sys.argv[1]
+client = json.load(sys.stdin)
+client |= {
+    "rootUrl": url,
+    "baseUrl": url + "/",
+    "adminUrl": url,
+    "redirectUris": [url + "/auth/oidc/callback"],
+    "webOrigins": [url],
+}
+client["attributes"]["post.logout.redirect.uris"] = url + "/*"
+print(json.dumps(client))' "${arcane_url}" >"${kc_tmp}/arcane-client.json"
+kc_api PUT "/${REALM}/clients/${client_uuid}" "${kc_tmp}/arcane-client.json" >/dev/null
+echo "arcane client: sign-in returns to ${arcane_url}"
 
 kc_write_secret "${REALM}" "${client_uuid}" "${kc_tmp}/arcane-secret" "root:root" 600
 

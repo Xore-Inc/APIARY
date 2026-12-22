@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# gh for the watch scripts that apiary-watch runs (#4999). They comment on every
+# run while a condition holds, which was tolerable at 5 runs a day and is not at
+# 96. With APIARY_WATCH_COMMENT_HOURS set, `gh issue comment N` is dropped while
+# the issue's last comment is younger than that. Everything else passes through.
+set -euo pipefail
+
+real=/usr/bin/gh
+if [[ ${APIARY_WATCH_COMMENT_HOURS:-0} -gt 0 && ${1:-} == issue && ${2:-} == comment ]]; then
+  last=$("$real" issue view "$3" -R "$GITHUB_REPOSITORY" --json createdAt,comments \
+    --jq '([.createdAt] + [.comments[].createdAt]) | max')
+  if (($(date +%s) - $(date -d "$last" +%s) < APIARY_WATCH_COMMENT_HOURS * 3600)); then
+    echo "#$3 was updated at $last; next comment after ${APIARY_WATCH_COMMENT_HOURS} h" >&2
+    exit 0
+  fi
+fi
+exec "$real" "$@"

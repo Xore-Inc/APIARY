@@ -651,6 +651,12 @@ changed); homeserver, sync the project in Arcane and redeploy it. Known,
 accepted differences go in `LIVE_DRIFT_IGNORE` in
 `/etc/default/apiary-live-file-drift-check`.
 
+## Alarms for routes, services and hosts (#4987, #4999)
+
+A public route that stops answering, a systemd service that keeps failing and a
+host that goes silent each open one `ops-alarm` issue, which closes itself. How it
+works and how to give a service an alarm: [`ops/alarms/README.md`](../ops/alarms/README.md).
+
 ## Disk space monitoring
 
 `hp-disk-space-monitor` (`arcane/home/honeypot-utilities/analysis/disk-space-check.sh`)

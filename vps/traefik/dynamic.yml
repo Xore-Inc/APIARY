@@ -40,12 +40,6 @@
 # socat-hp-evebox         :5636   →  10.8.0.2:19636 (evebox :5636) [swarm stack edge-evebox, #3595]
 # socat-hp-arkime         :8005   →  10.8.0.2:19080 (arkime viewer :8005) [swarm stack edge-arkime, #3595]
 # socat-hp-keycloak       :8080   →  10.8.0.2:18080 (Keycloak :8080)
-# socat-hp-arcane         :3552   →  10.8.0.2:3552  (arcane :3552, host infra
-#                                     with root-equivalent /var/run/docker.sock
-#                                     access -- not a scoped UI like the rest.
-#                                     #1185's Dockge replacement; native OIDC,
-#                                     joins the shared `proxy` network
-#                                     directly, no oidc-<app> gateway)
 #
 # Traefik dashboard — localhost only:
 #   curl http://localhost:8080/dashboard/
@@ -106,8 +100,13 @@ http:
         options: modern
       middlewares: [security-headers, traefik-dashboard-redirect]
 
+    # Only the public realm passes. The admin console, the admin API and the
+    # `master` realm are private (docs/KEYCLOAK-OPERATIONS.md, "Admin access"):
+    # what this rule does not name falls to `keycloak-private`, which answers 403.
+    # An allow-list, so that a new or oddly encoded path is refused by default.
     keycloak:
-      rule: "Host(`auth.honeypot.example`)"
+      rule: "Host(`auth.honeypot.example`) && (Path(`/realms/apiary`) || PathPrefix(`/realms/apiary/`) || PathPrefix(`/resources/`) || Path(`/robots.txt`)) && !PathRegexp(`^/resources/[^/]+/admin/`)"
+      priority: 100
       entryPoints: [websecure]
       service: keycloak-candidate
       tls:
@@ -131,7 +130,7 @@ http:
     # check iframe message" -- caught live, was already broken before #1028,
     # not something #1028 introduced.
     keycloak-embedded-frames:
-      rule: "Host(`auth.honeypot.example`) && PathRegexp(`^/realms/[^/]+/protocol/openid-connect/(3p-cookies/|login-status-iframe\\.html)`)"
+      rule: "Host(`auth.honeypot.example`) && PathRegexp(`^/realms/apiary/protocol/openid-connect/(3p-cookies/|login-status-iframe\\.html)`)"
       priority: 120
       entryPoints: [websecure]
       service: keycloak-candidate
@@ -139,32 +138,14 @@ http:
         options: modern
       middlewares: [security-headers-keycloak-frame, rate-limit-auth]
 
-    # #1028: admin console now serves from the same host as the issuer
-    # (KC_HOSTNAME_ADMIN is unset, so Keycloak defaults it under /admin on
-    # KC_HOSTNAME) instead of a separate keycloak-admin.* host. This
-    # PathPrefix-scoped router exists only to give the admin SPA's bootstrap
-    # burst (dozens of modules/fonts/localization files loaded concurrently)
-    # the larger rate-limit-keycloak-admin budget; every other path on this
-    # host -- login, token, realm discovery -- keeps the tighter
-    # brute-force-resistant rate-limit-auth via the plain `keycloak` router
-    # below. Keycloak's realm-admin login and mandatory MFA remain the actual
-    # authorization boundary, same as when this had its own hostname.
-    #
-    # /admin alone only covers the SPA shell -- caught live: its actual JS
-    # bundle loads from /resources/<build-fingerprint>/admin/keycloak.v2/
-    # assets/..., which fell through to the tighter rate-limit-auth and hit
-    # 429s loading two dozen chunks at once. The fingerprint segment is
-    # opaque/build-specific, hence the regex rather than a literal path.
-    # Scoped to the admin theme specifically (.../admin/...), not all of
-    # /resources, so login/account theme assets keep the tighter budget.
-    keycloak-admin-console:
-      rule: "Host(`auth.honeypot.example`) && (PathPrefix(`/admin`) || PathRegexp(`^/resources/[^/]+/admin/`))"
-      priority: 110
+    keycloak-private:
+      rule: "Host(`auth.honeypot.example`)"
+      priority: 50
       entryPoints: [websecure]
       service: keycloak-candidate
       tls:
         options: modern
-      middlewares: [security-headers, rate-limit-keycloak-admin]
+      middlewares: [security-headers, deny-all]
 
     # #1028: same problem, different console -- the self-service Account
     # Console (/realms/<realm>/account/...) makes its own REST calls (e.g.
@@ -175,7 +156,7 @@ http:
     # budget rather than inventing a third tier for what's functionally the
     # same "authenticated interactive SPA, not a login attempt" case.
     keycloak-account-console:
-      rule: "Host(`auth.honeypot.example`) && PathRegexp(`^/realms/[^/]+/account`)"
+      rule: "Host(`auth.honeypot.example`) && PathRegexp(`^/realms/apiary/account`)"
       priority: 110
       entryPoints: [websecure]
       service: keycloak-candidate
@@ -451,14 +432,6 @@ http:
     # natively against Keycloak -- no oidc-<app> gateway hop, this routes
     # straight to its own socat bridge (service defined below, same shape as
     # svelte-blog's own direct passthrough).
-    honeypot-arcane:
-      rule: "Host(`arcane.honeypot.example`)"
-      entryPoints: [websecure]
-      service: honeypot-arcane
-      tls:
-        options: modern
-      middlewares: [security-headers, rate-limit]
-
     svelte-blog:
       rule: "Host(`svelte.honeypot.example`)"
       entryPoints: [websecure]
@@ -648,12 +621,6 @@ http:
         passHostHeader: true
 
 
-    honeypot-arcane:
-      loadBalancer:
-        servers:
-          - url: "http://socat-hp-arcane:3552"
-        passHostHeader: true
-
     svelte-blog:
       loadBalancer:
         servers:
@@ -685,6 +652,12 @@ http:
         passHostHeader: true
 
   middlewares:
+
+    # Refuses everyone. For paths that must have an answer but no backend.
+    deny-all:
+      ipAllowList:
+        sourceRange:
+          - "255.255.255.255/32"
 
     local-only:
       ipAllowList:

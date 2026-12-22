@@ -1,0 +1,47 @@
+name: Alarm heartbeat watch
+
+# #4999: the dead-man check for the alarm collector (ops/alarms/README.md). The
+# collector runs on the backup host and writes the repository variable
+# APIARY_ALARM_HEARTBEAT every 15 minutes. If that stops, nothing else would say
+# so. GitHub starts a schedule late or only a few times a day; that is enough
+# here, the fast alarms come from the collector.
+on:
+  schedule:
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: alarm-heartbeat-watch
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Compare the heartbeat with the clock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEARTBEAT: ${{ vars.APIARY_ALARM_HEARTBEAT }}
+          MAX_AGE_SECONDS: "3600"
+        run: |
+          set -euo pipefail
+          title="alarm: the alarm collector is silent"
+          [[ "$HEARTBEAT" =~ ^[0-9]+$ ]] || HEARTBEAT=0
+          age=$(($(date +%s) - HEARTBEAT))
+          number=$(gh issue list --label ops-alarm --state open --limit 100 \
+            --json number,title | jq -r --arg t "$title" '[.[] | select(.title == $t)][0].number // empty')
+          echo "heartbeat age: ${age}s, open issue: ${number:-none}"
+          if ((age > MAX_AGE_SECONDS)); then
+            if [[ -z "$number" ]]; then
+              gh issue create --title "$title" --label ops-alarm --body \
+                "The alarm collector on the backup host has sent no heartbeat for more than an hour, so public routes and failed units are not being watched. See ops/alarms/README.md, \"When the collector is silent\"."
+            fi
+          elif [[ -n "$number" ]]; then
+            gh issue close "$number" --comment "The heartbeat is back."
+          fi

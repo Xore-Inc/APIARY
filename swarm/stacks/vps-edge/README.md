@@ -5,7 +5,7 @@ gateway, as a stack pinned to the edge node (`node.labels.edge == true`):
 
 | service | was (Compose) | network, alias | forwards to |
 |---|---|---|---|
-| `http`, `snare`, `canarytokens`, `hellpot`, `galah`, `keycloak`, `arcane` | `socat-hp-<name>` | `vps-edge_proxy`, `socat-hp-<name>` | `10.8.0.2`, the same ports as before |
+| `http`, `snare`, `canarytokens`, `hellpot`, `galah`, `keycloak` | `socat-hp-<name>` | `vps-edge_proxy`, `socat-hp-<name>` | `10.8.0.2`, the same ports as before |
 | `dashboard-next` | `socat-hp-dashboard-next` | `vps-edge_dashboard`, `socat-hp-dashboard-next` | `10.8.0.2:19092` |
 | `canarytokens-dns` | `socat-hp-canarytokens-dns` | host network, UDP6 `:53` | `10.8.0.2:19354` |
 | `oidc-traefik` | `oidc-traefik` | `vps-edge_traefik-gw`, `oidc-traefik` | `traefik:8081` |

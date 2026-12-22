@@ -1,0 +1,26 @@
+# Services with an alarm on this host, one per line (ops/alarms/README.md).
+# Their failures, and a stopped timer, open an issue. The timer has the same name
+# unless a second column gives another one.
+analyzer-readiness.service
+apiary-feeds-daily.service
+apiary-feeds-weekly.service
+apiary-pcap-sync-watchdog.service
+apiary-reputation-lookup.service
+apiary-sigma-run.service
+archive-diagnostics.service
+backup-honeypot.service
+honeypot-github-collect.service
+honeypot-gpu-queue-drain.service
+honeypot-llm-injection-suite@weekly.service honeypot-llm-injection-suite.timer
+honeypot-model-drift.service
+honeypot-sandbox-cleanup.service
+honeypot-sandbox-recordings-purge.service
+honeypot-windows-golden-image-status.service
+honeypot-windows-sandbox-web-requests.service
+payload-samples-store.service
+sensor-freshness-watch.service
+apiary-watch@container-memory.service
+apiary-watch@disk-usage.service
+apiary-watch@compose-drift.service
+apiary-watch@es-doc-count.service
+apiary-watch@feed-freshness.service
