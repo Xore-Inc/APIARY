@@ -23,6 +23,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::events::PAGE_WINDOW;
 use crate::AppState;
 
 #[derive(Deserialize)]
@@ -215,10 +216,16 @@ async fn store_page(
 }
 
 /// Where the page starts. Elasticsearch refuses a page that reaches past the
-/// first 10,000 rows, so a later one answers the last page it can serve, and
+/// `PAGE_WINDOW` rows, so a later one answers the last page it can serve, and
 /// every answer says where it starts (as events.rs does).
 fn window_start(q: &StoreQuery) -> u64 {
-    q.offset.min(10_000 - q.size.min(100))
+    q.offset.min(PAGE_WINDOW - q.size.min(100))
+}
+
+/// One page of a store list: all matches, how many of them can be paged to,
+/// and where this page starts.
+fn page_answer(total: u64, q: &StoreQuery, rows: Vec<Value>) -> Value {
+    json!({"total": total, "pageable": total.min(PAGE_WINDOW), "offset": window_start(q), "rows": rows})
 }
 
 /// The field a generic store counts its documents by (`aggs=counts`) and
@@ -309,7 +316,7 @@ async fn store_page_excluding(
     let result = state.es.search_index(indices, body).await?;
     let total = result["hits"]["total"]["value"].as_u64().unwrap_or(0);
     let rows: Vec<Value> = result["hits"]["hits"].as_array().map(|hits| hits.iter().map(store_row).collect()).unwrap_or_default();
-    let mut page = json!({"total": total, "offset": window_start(q), "rows": rows});
+    let mut page = page_answer(total, q, rows);
     if let Some(buckets) = result["aggregations"]["counts"]["buckets"].as_array() {
         page["counts"] = buckets.iter().map(|b| json!({"key": b["key"], "count": b["doc_count"]})).collect();
     }
@@ -511,7 +518,7 @@ pub async fn recordings(
             })
         })
         .collect();
-    Ok(Json(json!({"total": total, "offset": window_start(&q), "rows": rows})))
+    Ok(Json(page_answer(total, &q, rows)))
 }
 
 #[utoipa::path(
@@ -1193,6 +1200,10 @@ mod list_paging_tests {
         assert_eq!(body("offset=250&size=25")["from"], 250);
         assert_eq!(body("offset=73725&size=25")["from"], 9_975);
         assert_eq!(body("offset=73725&size=500")["from"], 9_900);
+        // The answer says so: all matches, and those a pager may offer.
+        let answer = |total| page_answer(total, &query("offset=73725&size=25"), vec![]);
+        assert_eq!(answer(73_830), json!({"total": 73_830, "pageable": 10_000, "offset": 9_975, "rows": []}));
+        assert_eq!(answer(251)["pageable"], 251);
     }
 
     #[test]

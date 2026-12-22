@@ -314,10 +314,17 @@ pub struct CorrelatedIp {
     pub checked: bool,
 }
 
+/// Elasticsearch refuses a page that reaches past this many rows
+/// (`index.max_result_window`). A list says how many of its rows can be paged
+/// to, so that a pager offers no page that never comes.
+pub const PAGE_WINDOW: u64 = 10_000;
+
 #[derive(Serialize)]
 pub struct EventsPage {
     pub total: u64,
     pub offset: u64,
+    /// How many of `total` can be paged to (`PAGE_WINDOW`).
+    pub pageable: u64,
     pub rows: Vec<EventRow>,
     /// The distinct IPs behind `fingerprint`, pre-checked to match `ips`
     /// — absent unless a fingerprint filter is active AND more than one
@@ -969,7 +976,7 @@ pub async fn list(
 ) -> Result<Json<EventsPage>, (StatusCode, String)> {
     check_time_window(&q).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     let size = q.size.min(100);
-    let offset = q.offset.min(10_000 - size); // ES from+size window guard
+    let offset = q.offset.min(PAGE_WINDOW - size);
     let filters = build_filters(&q);
 
     let body = json!({
@@ -992,7 +999,7 @@ pub async fn list(
         .unwrap_or_default();
 
     let fingerprint_ips = fingerprint_ip_correlation(&state, &q).await;
-    Ok(Json(EventsPage { total, offset, rows, fingerprint_ips }))
+    Ok(Json(EventsPage { total, offset, pageable: total.min(PAGE_WINDOW), rows, fingerprint_ips }))
 }
 
 #[cfg(test)]
