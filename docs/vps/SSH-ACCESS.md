@@ -7,7 +7,7 @@ There are two ways in, and each must keep working without the other:
 | Direct | The admin workstation | Normally |
 | Through the home server | The home server, over the tunnel | When the direct way fails |
 
-Each way has its own key. Changing one doesn't change the other. No script writes to `/root/.ssh/authorized_keys` on the public server: you add and remove keys by hand. Keep the list of keys and their owners in your private runbook, not in this repository.
+Each way has its own key. Changing one doesn't change the other. No script writes to `/root/.ssh/authorized_keys` on the public server: you add and remove keys by hand. Keep the list of keys and their owners in your private runbook, not in this repository. Remove a key that has no known owner.
 
 ## Check both ways
 
