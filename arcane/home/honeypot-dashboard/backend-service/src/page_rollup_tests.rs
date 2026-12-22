@@ -112,7 +112,7 @@ pub(crate) fn offline_state() -> AppState {
     state_at("http://127.0.0.1:1")
 }
 
-fn state_at(url: &str) -> AppState {
+pub(crate) fn state_at(url: &str) -> AppState {
     AppState {
         es: Arc::new(es::Es::connect(url).expect("client")),
         trust: Arc::new(trust::Trust::bff_only(None)),
