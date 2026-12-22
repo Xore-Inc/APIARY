@@ -51,6 +51,15 @@ def age(run: dict, now: datetime) -> timedelta:
     return now - datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
 
 
+def is_ours(comment: dict) -> bool:
+    """Anyone can comment on a public issue; only the workflow and members count."""
+    return comment["author"]["login"] == "github-actions" or comment["authorAssociation"] in (
+        "OWNER",
+        "MEMBER",
+        "COLLABORATOR",
+    )
+
+
 def runs_of(workflow: str, repo: str) -> list[dict]:
     """Full runs of `workflow` on main, newest first, without cancelled ones."""
     path = f"repos/{repo}/actions/workflows/{workflow}/runs?branch=main&per_page=100"
@@ -139,8 +148,7 @@ def sweep(repo: str, now: datetime, dry_run: bool = False) -> int:
             *("--title", "ci: the nightly image build failed or did not run", "--body", body),
         )
     else:
-        # Only this workflow's own comments count: anyone can comment here.
-        own = [c["body"] for c in issue["comments"] if c["viewerDidAuthor"]]
+        own = [c["body"] for c in issue["comments"] if is_ours(c)]
         if not any(marker in text for text in (issue["body"], *own)):
             mhw.gh("issue", "comment", str(issue["number"]), "-R", repo, "--body", body)
     return 0
