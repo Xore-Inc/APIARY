@@ -27,10 +27,14 @@ NFT
     ip netns del "$NS" 2>/dev/null || true
     ;;
   status)
-    ip netns list | grep -w "$NS" || { echo "no namespace $NS"; exit 1; }
+    ip netns list | grep -w "$NS" || {
+      echo "no namespace $NS"; exit 1
+    }
     ip -n "$NS" -br link
     ip -n "$NS" route
     ip netns exec "$NS" nft list ruleset
     ;;
-  *) echo "usage: $0 up|down|status" >&2; exit 2 ;;
+  *)
+    echo "usage: $0 up|down|status" >&2; exit 2
+    ;;
 esac
