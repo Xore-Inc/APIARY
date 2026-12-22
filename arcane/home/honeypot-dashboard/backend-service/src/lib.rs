@@ -106,6 +106,7 @@ pub mod payload_paths;
 pub mod payload_static_analysis;
 pub mod mail_upload;
 pub mod payload_upload;
+pub mod run_again;
 pub mod run_options;
 pub mod run_report_llm;
 pub mod run_presets;
@@ -1366,6 +1367,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(live_view::create_feed_session))
         .routes(utoipa_axum::routes!(live_view::create_control_token))
         .routes(utoipa_axum::routes!(live_view::artifact))
+        // apiary-dashboard#683: a run repeated with exactly its settings.
+        .routes(utoipa_axum::routes!(run_again::run_again))
         // #4182: what a sandbox analyzer of a run recorded, for the run view.
         .routes(utoipa_axum::routes!(run_records::records))
         // apiary-dashboard#612: the sandbox run viewer's shell and Results menu.

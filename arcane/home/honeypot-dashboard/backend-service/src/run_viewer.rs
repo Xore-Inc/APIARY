@@ -5,7 +5,7 @@
 //! - `GET /api/v1/workbench/runs/{id}/viewer/{analyzer_id}`: the header (the
 //!   sample's name or the URL, its hashes, the guest system, the start and
 //!   the run time), the verdict banner, the tags, the indicators link, the
-//!   Download sample and Restart run actions, the tabs and the bottom panel's
+//!   Download sample and Run again actions, the tabs and the bottom panel's
 //!   sections with their counts, the status line (the latest warning) and
 //!   the Key findings panel (processes, signatures, network threats and
 //!   ATT&CK techniques by class, each cell with the filter a click applies).
@@ -522,21 +522,16 @@ fn actions(run: &WorkbenchRun, child: &WorkbenchChild, sandbox: &Value) -> Value
     } else {
         json!({"label": "Download sample", "href": format!("/api/payload/{}/download", run.payload_sha256), "enabled": true, "reason": ""})
     };
-    let retryable = child.retryable && child.attempts <= child.options.retry_limit;
-    let reason = if retryable {
-        String::new()
-    } else if child.state == "unknown" {
-        "Waiting for the sandbox worker to confirm the job state.".to_string()
-    } else if matches!(child.state.as_str(), "queued" | "running" | "submitted") {
-        "The run is still going.".to_string()
-    } else if child.state == "completed" {
-        "A completed run is not restarted: start a new run on the payload page.".to_string()
+    let waiting = if child.state == "unknown" {
+        "Waiting for the sandbox worker to confirm the job state."
     } else {
-        format!("This analyzer has used its {} attempts.", child.attempts)
+        crate::run_again::still_going(run).unwrap_or("")
     };
     json!({
         "download": download,
-        "restart": {"label": "Restart run", "enabled": retryable, "reason": reason},
+        // apiary-dashboard#683: repeats the whole run (run_again.rs), which
+        // refuses with the reason when a setting cannot be had any more.
+        "restart": {"label": "Run again", "enabled": waiting.is_empty(), "reason": waiting},
     })
 }
 
@@ -817,7 +812,7 @@ mod tests {
         assert_eq!(threats[1]["count"], 2);
         assert_eq!(threats[1]["filter"], json!({"view": "threats", "important": true}));
         assert_eq!(answer["actions"]["download"]["href"], "/api/payload/70ec/download");
-        assert_eq!(answer["actions"]["restart"]["enabled"], false);
+        assert_eq!(answer["actions"]["restart"], json!({"label": "Run again", "enabled": true, "reason": ""}));
         assert_eq!(answer["links"][0]["href"], "/payloads/70ec/indicators");
         assert!(answer["tags"].as_array().unwrap().iter().any(|t| t["label"] == "T1012"));
     }
@@ -874,7 +869,8 @@ mod tests {
     #[test]
     fn a_missing_record_says_so_and_no_warning_reads_plainly() {
         let time = TimeDisplay::absolute_utc();
-        let answer = shell(&run(false), &child("running"), None, None, &time);
+        let going = WorkbenchRun { children: vec![child("running")], ..run(false) };
+        let answer = shell(&going, &child("running"), None, None, &time);
         assert_eq!(answer["imported"], false);
         assert!(answer["notice"].as_str().unwrap().contains("has not stored"));
         assert_eq!(answer["status_line"]["text"], "No warnings in this run.");
