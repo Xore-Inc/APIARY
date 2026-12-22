@@ -257,6 +257,15 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
   conditions the toasts announce, derived from the source-health reading
   (shared for 30 s, so open tabs do not recompute it). `conditions: null`
   means source health could not be read; the shell then raises nothing.
+- **"Did a slow request reach the backend?"** → the durable request log
+  (`dashboard-backend` in Elasticsearch, `status_code: 499`) and
+  `apiary_backend_requests_total{status="dropped"}`: a request whose caller
+  left before the answer (the dashboard does after 30 s) is recorded with
+  its duration since #5000.
+- **"Is a dashboard page serving an old snapshot?"** →
+  `systemctl status sensor-freshness-watch` on the homeserver. The unit fails
+  when a `page-rollup-v1` document was not renewed for 30 minutes; the reason
+  is a `page rollup` warning in the `backend-workers_worker` log.
 - **"Which commit is actually deployed?"** → `revision` on `/livez`, plus
   the image label. See below.
 

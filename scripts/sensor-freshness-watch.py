@@ -13,8 +13,14 @@ the list: its MCP persona logs tool calls only, and its HTTP/SSH/LDAP
 personas see sparse traffic (106 of 168 hours), so a silence there is normal.
 Nothing is written to any index; the check only reads.
 
-Exit status: 0 all steady sensors fresh; 1 at least one stale or missing
-sensor, or Elasticsearch could not be read (a run that could not read the
+It also watches the dashboard's page snapshots (`page-rollup-v1`, #5000): the
+backend worker rewrites every one each 5 minutes, and a page whose snapshot
+stops being renewed fails quietly, with a warning in the worker's log and an
+ever older or slower page. A snapshot older than MAX_SNAPSHOT_AGE_MIN is a
+finding. If a page was retired on purpose, delete its document.
+
+Exit status: 0 all fresh; 1 at least one stale or missing
+sensor or snapshot, or Elasticsearch could not be read (a run that could not read the
 data must not look like a clean run). Each finding is printed to stdout.
 
 Usage: ELASTICSEARCH_URL=http://elasticsearch:9200 python3 -I scripts/sensor-freshness-watch.py
@@ -32,6 +38,8 @@ from datetime import UTC, datetime, timedelta
 
 ES_URL = os.environ.get("ELASTICSEARCH_URL", "http://elasticsearch:9200").rstrip("/")
 MAX_SILENCE_MIN = 120
+SNAPSHOT_INDEX = "page-rollup-v1"
+MAX_SNAPSHOT_AGE_MIN = 30
 STEADY_SENSORS = [
     "cowrie",
     "dionaea",
@@ -84,6 +92,20 @@ def _es_ssl_context(url: str):
     return ctx
 
 
+def es_search(index: str, body: dict) -> dict:
+    req = urllib.request.Request(
+        f"{ES_URL}/{index}/_search",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    auth = _es_auth_header()
+    if auth:
+        req.add_header("Authorization", auth)
+    with urllib.request.urlopen(req, timeout=60, context=_es_ssl_context(ES_URL)) as resp:
+        return json.load(resp)
+
+
 def newest_per_sensor() -> dict[str, str]:
     body = {
         "size": 0,
@@ -95,20 +117,36 @@ def newest_per_sensor() -> dict[str, str]:
             }
         },
     }
-    req = urllib.request.Request(
-        f"{ES_URL}/honeypot-v2-*/_search",
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    auth = _es_auth_header()
-    if auth:
-        req.add_header("Authorization", auth)
-    with urllib.request.urlopen(req, timeout=60, context=_es_ssl_context(ES_URL)) as resp:
-        data = json.load(resp)
+    data = es_search("honeypot-v2-*", body)
     out: dict[str, str] = {}
     for bucket in data["aggregations"]["s"]["buckets"]:
         out[bucket["key"]] = bucket["newest"]["value_as_string"]
+    return out
+
+
+def page_snapshots() -> dict[str, str]:
+    """Page id -> when its snapshot was made. Never fetches the answers."""
+    data = es_search(
+        SNAPSHOT_INDEX, {"size": 200, "_source": ["generated_at"], "query": {"match_all": {}}}
+    )
+    return {hit["_id"]: hit["_source"].get("generated_at", "") for hit in data["hits"]["hits"]}
+
+
+def stale_snapshots(made: dict[str, str], now: datetime) -> list[str]:
+    if not made:
+        return [f"{SNAPSHOT_INDEX}: holds no page snapshot"]
+    out = []
+    for page, stamp in sorted(made.items()):
+        try:
+            age = now - datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            out.append(f"page snapshot {page}: no readable time")
+            continue
+        if age > timedelta(minutes=MAX_SNAPSHOT_AGE_MIN):
+            out.append(
+                f"page snapshot {page}: last renewed {stamp} ({int(age.total_seconds() // 60)} min ago); "
+                "the reason is in the backend-workers_worker log (`page rollup`)"
+            )
     return out
 
 
@@ -159,6 +197,7 @@ def main() -> int:
     refuse_es_decoy(ES_URL)
     try:
         newest = newest_per_sensor()
+        snapshots = page_snapshots()
     except Exception as exc:  # noqa: BLE001 -- surfaced as a failure, never a clean run
         print(f"sensor-freshness-watch: FAILED: cannot read Elasticsearch: {exc}")
         return 1
@@ -177,15 +216,22 @@ def main() -> int:
             stale.append(
                 f"{sensor}: last event {stamp} ({int(silence.total_seconds() // 60)} min ago)"
             )
+    old_pages = stale_snapshots(snapshots, now)
     if stale:
         print(
             f"sensor-freshness-watch: FAILED: {len(stale)} steady sensor(s) silent for more than {MAX_SILENCE_MIN} min"
         )
-        for line in stale:
+    if old_pages:
+        print(
+            f"sensor-freshness-watch: FAILED: {len(old_pages)} dashboard page snapshot(s) not renewed for more than {MAX_SNAPSHOT_AGE_MIN} min"
+        )
+    if stale or old_pages:
+        for line in stale + old_pages:
             print(f"  - {line}")
         return 1
     print(
-        f"sensor-freshness-watch: all {len(STEADY_SENSORS)} steady sensors wrote within {MAX_SILENCE_MIN} min"
+        f"sensor-freshness-watch: all {len(STEADY_SENSORS)} steady sensors wrote within {MAX_SILENCE_MIN} min, "
+        f"all {len(snapshots)} page snapshots are younger than {MAX_SNAPSHOT_AGE_MIN} min"
     )
     return 0
 
