@@ -10,7 +10,7 @@ recommendations.** Phase 3 (switching models) waits for Xore's decision.
 
 Code: [`analysis/llm-bench/`](../analysis/llm-bench/). Serving stack: the swarm
 stack [`swarm/stacks/llm-bench`](../swarm/stacks/llm-bench/README.md) (since #3587,
-scaled to 0 outside a run; `analysis/llm-bench/compose.yml` is its legacy rollback).
+scaled to 0 outside a run).
 Tests: `python analysis/llm-bench/tests/test_llmbench.py` (CI runs it).
 
 ## 1. Inventory: every LLM call in APIARY
@@ -629,7 +629,7 @@ reporting drift until model-governance is moved onto this benchmark.
 # llm-worker: /var/dockge/stacks/llm-worker/.env, then Arcane redeploy of llm-worker
 LLM_MODEL=qwen3:14b
 LLM_EXPECTED_MODEL_DIGEST=bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8
-# (the compose literal in llm-worker/docker-compose.captured-data.yml must match: revert this change's pin)
+# (the literal in swarm/stacks/llm-worker/stack.yml must match: revert this change's pin)
 # vault RAG: honeypot-dashboard-backend .env, then redeploy -backend
 LLM_MODEL=qwen3:14b
 VAULT_RAG_ESTIMATED_VRAM_MIB=12800
@@ -851,7 +851,7 @@ recommended next steps on one sample (1 of 3 instead of 3 of 3) and
 recommended none on another; verdicts, facts and tool validity are unchanged.
 The live Rev·Deck run after the switch is the deciding check; rollback is the
 previous pin (`ollama/ollama:0.40.16@sha256:910d0d81...`) and a deploy of the
-`llm` stack. The legacy rollback Ollama in `analysis/ghidra/docker-compose.ghidra.yml`
+`llm` stack. The Ollama of the Ghidra Compose project (removed since, #3956)
 moved to 0.40.24 (the derived base image) on 2026-12-18 under #3923: the live models
 CyberBuddy-CyberOps-9B and qwen3:14b ran the same eight ghidra-v3 cases on a one-off
 0.40.21 and a one-off 0.40.24 with the live model store mounted read-only; quality 99.7 and

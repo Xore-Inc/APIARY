@@ -133,3 +133,26 @@ analysis/github/collect-results.py # removed in #4141 (collect-artifacts.py repl
 sandbox/ghosts/vendor/ghosts-src/Ghosts.Api/docker-compose.yml:85 # era record in the restart-policy audit; file trimmed in #3923
 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/criticality_rules.py:82-83 # research note of 2026-12 citing the Python module removed in #4006; its Rust port is backend-service/src/criticality_rules.rs
 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/criticality_rules.py:34-38 # same note, same reason
+
+# --- Compose files and scripts removed in #3956 (Swarm stacks replaced them);
+#     plans, audits, benchmarks and research notes keep naming them ---
+analysis/ghidra/docker-compose.ghidra.gpu.yml # removed in #3956; cited in era records
+analysis/ghidra/docker-compose.ghidra.yml # removed in #3956; cited in era records
+arcane/home/honeypot-attacker-identity-worker # removed in #3956; cited in era records
+arcane/home/honeypot-beelzebub/compose.yml # removed in #3956; cited in era records
+arcane/home/honeypot-canarytokens/compose.yml # removed in #3956; cited in era records
+arcane/home/honeypot-cowrie/compose.yml # removed in #3956; cited in era records
+arcane/home/honeypot-dashboard-backend/compose.yml # removed in #3956; cited in era records
+arcane/home/honeypot-dashboard/compose.yml # removed in #3956; cited in era records
+arcane/home/honeypot-galah/compose.yml # removed in #3956; cited in era records
+arcane/home/honeypot-http/compose.yml # removed in #3956; cited in era records
+arcane/home/honeypot-keycloak/compose.yml # removed in #3956; cited in era records
+arcane/home/honeypot-payload-analysis/compose.yml # removed in #3956; cited in era records
+arcane/home/honeypot-utilities/compose.yml # removed in #3956; cited in era records
+auth-events-worker/docker-compose.yml # removed in #3956; cited in era records
+llm-worker/docker-compose.captured-data-deploy.yml # removed in #3956; cited in era records
+llm-worker/docker-compose.captured-data.yml # removed in #3956; cited in era records
+llm-worker/docker-compose.production-session-canary.yml # removed in #3956; cited in era records
+ml-worker/docker-compose.yml # removed in #3956; cited in era records
+sandbox/cape/compose.yml # removed in #3956; cited in era records
+scripts/honeypot-pause.sh # removed in #3956; cited in era records

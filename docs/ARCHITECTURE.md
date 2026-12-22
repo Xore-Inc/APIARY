@@ -223,12 +223,9 @@ Two structural facts the diagram encodes deliberately, because both were
 got wrong in an earlier draft:
 
 - Only `auth-events-worker`, `llm-worker`, `ml-worker` and `vault-worker`
-  are top-level directories. `arcane/home/honeypot-attacker-identity-worker/`,
-  `-correlator-worker/`, `-payload-inventory-worker/` and
-  `-agent-intrusion-worker/` still exist as Arcane sync entries, but every
-  service in all four is `profiles: ["legacy"]` — retired under #1649,
-  defined only for rollback. The loops run as `WORKER_LOOPS` roles on the
-  dashboard's backend image, not as those stacks.
+  are top-level directories. Attacker identity, correlation, payload inventory and
+  agent intrusion run as `WORKER_LOOPS` roles of the backend image
+  (`swarm/stacks/backend-workers`).
 - The property that holds about sensor networking is that **no sensor
   stack joins the shared `honeynet` network** — each keeps its own
   (`cowrie_net`, `dionaea_net`, six `conpot_*_net`, `tanner_local`, …). A

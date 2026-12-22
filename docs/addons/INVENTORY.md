@@ -25,7 +25,7 @@ add-on tool does with each:
 | 10 | topology | `backend-service/src/topology.rs` `EXPOSURE` | public/host ports and PROXY flag per sensor, for the backend's portbridge join | checked (code) |
 | 11 | backend match arms | `event_detail.rs`, `sensors.rs`, `ip_enrichment/*` and others | per-sensor field decoding and classification | out of scope (code) |
 | 12 | dashboard catalog | `addons/catalog.json` and its copy in the backend, `backend-service/src/generated/sensor-catalog.json` | sensor and event pages: kind, what, columns, artefacts (`GET /api/v1/sensors/catalog`, `/api/v1/sensors/{sensor}/page`, `/api/v1/event/{id}`) | rendered from the manifests |
-| 13 | pause roster | `scripts/honeypot-pause.sh` `CLASSIFICATION` (Compose) and the `apiary.pause` stack labels (Swarm) | pause verdict | label generated in the stack |
+| 13 | pause roster | the `apiary.pause` stack labels | pause verdict | label generated in the stack |
 | 14 | log pruning | `arcane/home/honeypot-utilities/analysis/log-maintenance.sh` | retention of the sensor's log directory | out of scope |
 
 ## Ports, Filebeat and personas
@@ -132,8 +132,7 @@ Enrichment roster sources without an EXPOSURE row (no own public port):
   checksum, comments included. A cutover that leaves the rows the same only needs the new
   file in place; changed rows need `systemctl restart home-swarm-host-guard`.
 - **Pause roster.** Every sensor carries its verdict as an `apiary.pause` label, rendered from
-  its manifest and used by `stackctl.py pause`. The table in `scripts/honeypot-pause.sh`
-  names the Compose rollback copies and goes with them (#3956).
+  its manifest and used by `stackctl.py pause`.
 
 ## Pilots (phase 1)
 

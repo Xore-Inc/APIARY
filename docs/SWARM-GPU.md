@@ -25,12 +25,12 @@ Read on the homeserver on 2026-10-31 (`nvidia-smi -L`, `docker info`,
 | NVIDIA Container Toolkit | 1.20.1; `swarm-resource` present but commented out (`#swarm-resource = "DOCKER_RESOURCE_GPU"`) |
 | Swarm node | `supermicro`, labels `gpu=true sensor=true`; availability `active` since #3722 |
 
-GPU consumers, all Compose, all reserving the card by UUID through
+GPU consumers before the move (#3594), all Compose, all reserving the card by UUID through
 `deploy.resources.reservations.devices`:
 
 | Compose file | Service | Swarm blockers besides the GPU |
 |---|---|---|
-| `analysis/ghidra/docker-compose.ghidra.gpu.yml` | `ollama` | consumers on the bridge `honeypot-llm` and the overlay `galah-broker_back` |
+| the Ghidra project's GPU overlay (removed, #3956) | `ollama` | consumers on the bridge `honeypot-llm` and the overlay `galah-broker_back` |
 | `arcane/home/rex86-eval/compose.yml` | `rex86-eval` | `shm_size: 16gb`; a run-to-completion job |
 | `docker-compose.arcane.gpu.yml` | `arcane` | the control plane (GPU panel only); never a stack |
 

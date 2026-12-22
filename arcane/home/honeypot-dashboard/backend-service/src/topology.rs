@@ -933,7 +933,7 @@ mod tests {
     /// portbridge rule — those are managed, not exposed.
     #[test]
     fn tunnel_only_ports_stay_unpublished() {
-        let rules = compose_rules();
+        let rules = portbridge_rules();
         for p in EXPOSURE.iter().flat_map(|s| s.ports.iter()).filter(|p| p.public == 0) {
             assert!(
                 !rules.iter().any(|(proto, public, _host, _proxy)| *public == p.host && proto == p.proto),

@@ -16,7 +16,7 @@
 > epic #1974 rather than here.
 
 > **Status:** `ml-worker/` has its own Arcane-managed stack
-> ([`docker-compose.yml`](../ml-worker/docker-compose.yml), the only one the
+> (`docker-compose.yml`, the only one the
 > manifest deploys). Its inert GPU overlay was removed on 2026-11-17
 > (#3594), so the worker is CPU-only. It
 > without crashing (#62). `extract_features()`/`featurise_temporal()` read
@@ -731,7 +731,7 @@ network named `analysis-net` that never existed anywhere in this
 repository — [#61](https://github.com/Xore/APIARY/issues/61)) has
 been deleted, not patched. The real files:
 
-- [`ml-worker/docker-compose.yml`](../ml-worker/docker-compose.yml) — the
+- `ml-worker/docker-compose.yml` — the
   CPU-safe base. Joins `honeynet` as an **external** network (the same
   pattern `arcane/home/honeypot-init/compose.yml` uses, `external: true`, since
   `docker-compose.yml` creates `honeynet` with a fixed, non-project-prefixed

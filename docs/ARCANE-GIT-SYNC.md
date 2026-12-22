@@ -452,8 +452,7 @@ gap that re-verification is for.
   arrays, which merely echo what a compose file declared and are omitted
   from a plain project GET. `honeypot-dashboard`'s project record reports
   `serviceCount: 8` — exactly the eight services its
-  `arcane/home/honeypot-dashboard/compose.yml` defined at the time (since
-  #3575 and #3749 it defines only `backend-service-mounted`)
+  compose file defined at the time
   (`oidc-sessions`, `backend-service-mounted`, `backend-worker`,
   `dashboard-next`, `backend-worker-importer`,
   `backend-worker-enrichment`, `backend-worker-payload-inventory`,
@@ -484,11 +483,7 @@ gap that re-verification is for.
 ## Local environment overrides
 
 Compose's own `.env`-in-project-directory interpolation already covers
-every `${VAR}` reference in these 39 stacks — none of them *need* `env_file:`
-and only one declares it: `analysis/ghidra/docker-compose.ghidra.yml`'s
-`revdeck`-profile service carries `env_file: [{path: .env, required: false}]`
-(#110), which duplicates the interpolation it sits beside rather than
-carrying anything. None needed it added. Arcane's effective environment merge
+every `${VAR}` reference; no stack needs `env_file:`. Arcane's effective environment merge
 (`project.env` + `.env.git` → `.env`) feeds that same mechanism
 transparently, so a local override set through Arcane's own UI for a synced
 project works exactly like editing `.env` by hand always did; no stack-file
@@ -661,15 +656,9 @@ treat every sync as a per-project restart and bound the blast radius
 accordingly: scope each run to one stack at a time and verify the result — rather than firing
  a fleet-wide sync pass and racing the timeout. (A purpose-built
  single-project script is a natural follow-up; ship it separately so the
- doc's claim of 'every sync is a restart' is reviewable on its own.)**34 of the 39 stacks build an image.** Five pull —
-re-derived 2026-09-27 from the 39 manifest compose paths (34 carry
-`build:`): `honeypot-elk`, `honeypot-keycloak`, `llm-worker`, `technitium`
-and `unsloth`. `llm-worker` is in that set only because the manifest
-deploys `llm-worker/docker-compose.captured-data-deploy.yml`, an overlay
-with no `build:` of its own — `llm-worker/docker-compose.yml` still has
-one. The #1502-era text named "35 of the 38" and the same three pullers,
-before #2381 retired wordpot and f139fe24 retired the Go
-ip-enrichment-worker. For any
+ doc's claim of 'every sync is a restart' is reviewable on its own.)
+
+**Some of these projects build an image.** For any
 building stack, `autoSync: true` would mean every merge produces a
 deployment that looks successful and changes nothing — worse than a
 manual process, because it is unattended.
@@ -920,7 +909,7 @@ three-puller policy in this round either.** Reasoning:
   | `arcane/home/honeypot-init/compose.yml` (6×) | **this is an exposed one** |
   | `arcane/home/honeypot-elk/compose.yml:540` | **the other exposed one** — `arkime-pcap-init`, a `chown`/`chmod` one-shot added by #3128, not profile-gated, in a manifest entry Arcane syncs and starts like any other |
   | `sandbox/ghosts/compose.yml:162` | `ghosts` *is* an Arcane project, but the service is `ghosts-client-test`, gated behind `profiles: ["test"]`, so a default `up` never creates it |
-  | `llm-worker/docker-compose.{production-session-canary,synthetic-canary}.yml` | canary overlays; the manifest deploys `llm-worker/docker-compose.captured-data-deploy.yml`, which has no `restart: no` |
+  | `llm-worker/docker-compose.yml`, `llm-worker/docker-compose.synthetic-canary.yml` | one-shot canaries, not an Arcane project |
   | `docker-compose.sandbox.yml:48` | per-detonation sandbox lifecycle, not an Arcane manifest entry |
   | `vps/docker-compose.yml:966` | the VPS stack, deployed by a different mechanism entirely |
   | `sandbox/ghosts/vendor/ghosts-src/Ghosts.Api/docker-compose.yml:85` | vendored upstream source, never deployed (trimmed from the vendored copy in #3923) |
