@@ -331,6 +331,11 @@ impl Es {
     /// `base` + one path segment per part, each percent-encoded as a
     /// segment (so a document id can never add a path level), + the query.
     /// A multi-index part is the comma-joined list, as the REST API takes it.
+    /// Which cluster this client reads, for a cache kept beside it.
+    pub(crate) fn cluster(&self) -> &str {
+        self.base.as_str()
+    }
+
     fn endpoint(&self, parts: &[&str], query: &[(&str, &str)]) -> reqwest::Url {
         let mut url = self.base.clone();
         if let Ok(mut segments) = url.path_segments_mut() {
@@ -510,6 +515,21 @@ impl Es {
             .get_doc_meta(index, id)
             .await?
             .map(|(source, _, _)| source))
+    }
+
+    /// The named fields of one document; Ok(None) on 404. For a document
+    /// whose other fields are too large to fetch on every read.
+    pub async fn get_doc_fields(&self, index: &str, id: &str, fields: &str) -> anyhow::Result<Option<Value>> {
+        let response = self.send(Method::GET, &[index, "_doc", id], &[("_source_includes", fields)], None).await?;
+        if response.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        let status = response.status();
+        let mut json = response.json::<Value>().await?;
+        if !status.is_success() {
+            anyhow::bail!("elasticsearch get {}: {}", status, json);
+        }
+        Ok(json.get_mut("_source").map(Value::take))
     }
 
     /// get_doc plus the seq_no/primary_term a caller needs to make a

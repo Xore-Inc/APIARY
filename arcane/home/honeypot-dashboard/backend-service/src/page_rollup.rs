@@ -40,7 +40,9 @@
 //! default cycles), from a different [`SCHEMA`], from a run with failed
 //! shards, or of a different request than the reader would send itself
 //! (`request`, see [`fingerprint`]) is never served, so a stopped worker
-//! degrades to the old live behaviour rather than to old data.
+//! degrades to the old live behaviour rather than to old data. The sources
+//! page is the exception (#4951): its live behaviour cannot finish within a
+//! request, so `sources_list` serves the last snapshot with its age.
 //!
 //! The answer is stored as one JSON string (`answer`), not as an object:
 //! the index has no explicit mapping, and dynamically mapping every page's
@@ -80,7 +82,7 @@ const SCHEMA: u64 = 2;
 /// Three cycles of the default `ROLLUP_RUN_INTERVAL_SECS` (300 s).
 pub(crate) const MAX_AGE_SECS: u64 = 900;
 
-fn max_age() -> Duration {
+pub(crate) fn max_age() -> Duration {
     Duration::seconds(MAX_AGE_SECS as i64)
 }
 
@@ -146,8 +148,14 @@ fn find(id: &str) -> Option<Page> {
 /// computes it from its own request, so a snapshot written by a worker
 /// that builds the request differently (other code, other
 /// `HONEYPOT_SELF_IPS`) is never served for this reader's request.
+///
+/// The sources page stores ranked rows instead of the raw buckets (#4951).
+/// `layout` keeps a reader of the one from ever serving the other.
 fn fingerprint(page: &Page) -> String {
-    let request = json!({"indices": page.indices, "body": page.body});
+    let mut request = json!({"indices": page.indices, "body": page.body});
+    if page.id == SOURCES {
+        request["layout"] = json!("rows");
+    }
     Sha256::digest(request.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -166,6 +174,7 @@ fn document(page: &Page, generated_at: DateTime<Utc>, result: &Value, elapsed_ms
     }
     if page.id == SOURCES {
         answer["as_of"] = json!(generated_at.to_rfc3339_opts(SecondsFormat::Millis, true));
+        answer["rows"] = result["rows"].clone();
     }
     json!({
         "page": page.id,
@@ -195,9 +204,12 @@ fn complete(result: &Value) -> bool {
         && result["_shards"]["failed"].as_u64().unwrap_or(0) == 0
 }
 
+fn generated_at(doc: &Value) -> Option<DateTime<Utc>> {
+    Some(DateTime::parse_from_rfc3339(doc["generated_at"].as_str()?).ok()?.with_timezone(&Utc))
+}
+
 fn snapshot_age(doc: &Value, now: DateTime<Utc>) -> Option<Duration> {
-    let generated = DateTime::parse_from_rfc3339(doc["generated_at"].as_str()?).ok()?;
-    Some(now - generated.with_timezone(&Utc))
+    Some(now - generated_at(doc)?)
 }
 
 /// The stored answer in the shape of a `_search` response (`aggregations`
@@ -208,8 +220,13 @@ fn usable(doc: &Value, page: &Page, now: DateTime<Utc>) -> Option<Value> {
     usable_at_age(doc, page, snapshot_age(doc, now)?)
 }
 
+/// Whether the document answers this very request in this layout.
+fn answers(doc: &Value, page: &Page) -> bool {
+    doc["schema"].as_u64() == Some(SCHEMA) && doc["request"].as_str() == Some(fingerprint(page).as_str())
+}
+
 fn usable_at_age(doc: &Value, page: &Page, age: Duration) -> Option<Value> {
-    if doc["schema"].as_u64() != Some(SCHEMA) || doc["request"].as_str() != Some(fingerprint(page).as_str()) {
+    if !answers(doc, page) {
         return None;
     }
     if age > max_age() || age < -clock_skew() {
@@ -255,6 +272,41 @@ async fn read_page(state: &AppState, page: &Page) -> Option<Value> {
         page.id, age.map(|a| a.num_milliseconds()), age.is_some_and(|a| a > max_age()), answer.is_none(),
     );
     answer
+}
+
+/// When the stored snapshot of page `id` was made, whatever its age, if it
+/// answers this reader's request. Reads the small fields only: the sources
+/// document is tens of megabytes. The caller decides how old is too old
+/// (`oldest`) and says so to its own caller.
+pub(crate) async fn stamp(state: &AppState, id: &str, oldest: Duration) -> Option<DateTime<Utc>> {
+    let page = find(id)?;
+    let doc = match state.es.get_doc_fields(INDEX, page.id, "generated_at,schema,request").await {
+        Ok(doc) => doc,
+        Err(error) => {
+            tracing::debug!(%error, page = page.id, "page rollup unreadable");
+            None
+        }
+    };
+    let now = Utc::now();
+    let age = doc.as_ref().and_then(|doc| snapshot_age(doc, now));
+    let served = doc.as_ref().zip(age).filter(|(doc, age)| answers(doc, &page) && *age <= oldest && *age >= -clock_skew());
+    state.observability.metrics.page_read(
+        page.id, age.map(|a| a.num_milliseconds()), age.is_some_and(|a| a > max_age()), served.is_none(),
+    );
+    served.and_then(|(doc, _)| generated_at(doc))
+}
+
+/// The stored answer of page `id` as text, for a reader with its own type
+/// for it, with the time it was made. `None` for another request's document.
+pub(crate) async fn stored(state: &AppState, id: &str) -> anyhow::Result<Option<(DateTime<Utc>, String)>> {
+    let Some(page) = find(id) else { return Ok(None) };
+    let Some(mut doc) = state.es.get_doc_fields(INDEX, page.id, "generated_at,schema,request,answer").await? else {
+        return Ok(None);
+    };
+    Ok(match (answers(&doc, &page), generated_at(&doc), doc["answer"].take()) {
+        (true, Some(made), Value::String(answer)) => Some((made, answer)),
+        _ => None,
+    })
 }
 
 /// One refresh of every page, called from `rollups::run_cycle`. A failed or
