@@ -1,5 +1,9 @@
 # sensor-sentrypeer (#3593, phase 6)
 
+> `stack.yml` is generated from `addons/sentrypeer/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The SIP and VoIP honeypot `hp-sentrypeer` (SentryPeer) as a swarm stack pinned
 to the homeserver (`node.labels.sensor == true`). It publishes host port
 5070 on both tcp and udp in `mode: host` (container 5060; SentryPeer's

@@ -1,5 +1,9 @@
 # tanner (#4838, #3587 phase F)
 
+> `stack.yml` is generated from `addons/tanner/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The TANNER group as a swarm stack pinned to the homeserver
 (`node.labels.sensor == true`): `tanner` (the analysis server snare posts every
 request to), `tanner_api`, `tanner_web` (19091 in `mode: host`, behind the VPS

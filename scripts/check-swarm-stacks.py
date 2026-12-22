@@ -17,6 +17,9 @@ Per stack:
     config from that file at the commit being deployed. Not `file:`: Arcane
     prunes the configs it manages right after a deploy, which breaks every
     rollback that needs a fresh task (proved in #3590).
+  - a config's content never changes under one name: swarm/stacks/config-versions.json
+    records the sha256 of every `<x>_vN` (#4993). After a change bump N and run
+    this script with --record-configs; it only ever adds names.
 
 Per service:
   - no `restart:` (swarm ignores it), no `container_name:`, no autoheal label.
@@ -104,7 +107,9 @@ Needs PyYAML.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import ipaddress
+import json
 import re
 import sys
 from pathlib import Path
@@ -125,6 +130,7 @@ SWARM_STACK_GLOBS = (
 )
 # Linted like a stack, never deployed (not under swarm/stacks/).
 TEMPLATE = "swarm/template/stack.yml"
+CONFIG_VERSIONS = "swarm/stacks/config-versions.json"
 
 STACK_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 VERSIONED = re.compile(r"^[a-z0-9][a-z0-9_.-]*_v[0-9]+$")
@@ -653,14 +659,66 @@ def check_file(path: Path, root: Path, *, template: bool = False) -> list[str]:
     return errors
 
 
+def config_versions(root: Path) -> dict[str, str]:
+    """`<base>_vN` -> sha256 of its x-apiary-file, for every stack's configs."""
+    found: dict[str, str] = {}
+    for path in stack_files(root):
+        try:
+            doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError:
+            continue
+        for cfg in (doc.get("configs") or {}).values():
+            cfg = cfg or {}
+            src = path.parent / str(cfg.get("x-apiary-file") or "")
+            if VERSIONED.match(str(cfg.get("name", ""))) and src.is_file():
+                found[cfg["name"]] = hashlib.sha256(src.read_bytes()).hexdigest()
+    return found
+
+
+def _next_version(name: str, recorded: dict[str, str]) -> str:
+    base = name.rpartition("_v")[0]
+    taken = [int(n.rpartition("_v")[2]) for n in recorded if n.rpartition("_v")[0] == base]
+    return f"{base}_v{max(taken) + 1}"
+
+
+def config_problems(found: dict[str, str], recorded: dict[str, str]) -> list[str]:
+    """A swarm config is immutable: a changed file needs a new name. stackctl.py
+    refuses such a deploy; this says so before the merge."""
+    problems = []
+    for name, digest in sorted(found.items()):
+        if name not in recorded:
+            problems.append(
+                f"config {name}: not in {CONFIG_VERSIONS}; run scripts/check-swarm-stacks.py --record-configs"
+            )
+        elif recorded[name] != digest:
+            problems.append(
+                f"config {name}: its file changed, but {name} already exists with the old content. "
+                f"Rename it to {_next_version(name, recorded)} in stack.yml, then run "
+                "scripts/check-swarm-stacks.py --record-configs"
+            )
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("--root", type=Path, default=ROOT)
+    ap.add_argument(
+        "--record-configs",
+        action="store_true",
+        help=f"add new config names to {CONFIG_VERSIONS} (never changes a recorded one)",
+    )
     ap.add_argument("files", nargs="*", type=Path)
     args = ap.parse_args(argv)
     root = args.root.resolve()
+    versions = root / CONFIG_VERSIONS
+    recorded = json.loads(versions.read_text(encoding="utf-8")) if versions.is_file() else {}
+    if args.record_configs:
+        known = len(recorded)
+        recorded = config_versions(root) | recorded
+        versions.write_text(json.dumps(recorded, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(f"{CONFIG_VERSIONS}: {len(recorded) - known} name(s) added")
     if args.files:
         targets = [(f.resolve(), False) for f in args.files]
     else:
@@ -669,6 +727,8 @@ def main(argv: list[str] | None = None) -> int:
         if tpl.is_file():
             targets.append((tpl, True))
     errors: list[str] = guard_list_overlap(root) + loopback_ipv6_cover(root)
+    if not args.files:
+        errors += config_problems(config_versions(root), recorded)
     seen: dict[str, str] = {}
     for path, is_template in targets:
         errors += check_file(path, root, template=is_template)

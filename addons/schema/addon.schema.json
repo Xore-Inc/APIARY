@@ -16,8 +16,7 @@
     "ports",
     "logs",
     "ingest",
-    "enrichment",
-    "dashboard"
+    "enrichment"
   ],
   "properties": {
     "apiVersion": {
@@ -75,20 +74,18 @@
       "additionalProperties": false,
       "required": [
         "name",
-        "service",
-        "subnet",
-        "healthcheck",
-        "resources",
-        "pause_reason"
+        "service"
       ],
       "properties": {
         "name": {
           "type": "string",
-          "pattern": "^sensor-[a-z0-9-]+$"
+          "pattern": "^(sensor-[a-z0-9-]+|canarytokens|tanner)$",
+          "description": "Stack name; the Arcane sync and swarm/stacks/<name>/ carry the same one. canarytokens and tanner predate the sensor- prefix."
         },
         "service": {
           "type": "string",
-          "pattern": "^[a-z][a-z0-9-]*$"
+          "pattern": "^[a-z][a-z0-9_-]*$",
+          "description": "The service that listens for attackers and writes the log."
         },
         "subnet": {
           "description": "The overlay's pinned /24 inside the fleet pool 10.200.0.0/16, unique across stacks (#3763).",
@@ -111,7 +108,7 @@
           }
         },
         "volumes": {
-          "description": "Mounts beyond the two every sensor gets (its log directory and the read-only init markers). Long syntax only.",
+          "description": "Mounts beyond the two every sensor gets (its log directory, then the read-only init markers). Long syntax only. List /markers here only to keep a mount order the running service already has.",
           "type": "array",
           "items": {
             "type": "object",
@@ -135,6 +132,19 @@
               },
               "read_only": {
                 "type": "boolean"
+              },
+              "tmpfs": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "type": "integer",
+                    "description": "Decimal: 1023 is octal 1777."
+                  },
+                  "size": {
+                    "type": "integer"
+                  }
+                }
               }
             },
             "additionalProperties": false
@@ -215,7 +225,189 @@
         "pause_reason": {
           "type": "string",
           "minLength": 5
+        },
+        "entrypoint": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "configs": {
+          "description": "Service config mounts; each source is a key of config_files.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source",
+              "target"
+            ],
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "mode": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "config_files": {
+          "description": "The stack's versioned external configs: key -> {external, name: <stack>_<key>_vN, x-apiary-file}. Bump N when the file changes.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "external",
+              "name",
+              "x-apiary-file"
+            ],
+            "properties": {
+              "external": {
+                "const": true
+              },
+              "name": {
+                "type": "string",
+                "pattern": "_v[0-9]+$"
+              },
+              "x-apiary-file": {
+                "type": "string",
+                "pattern": "^\\./configs/"
+              }
+            }
+          }
+        },
+        "named_volumes": {
+          "description": "Top-level volumes the service mounts; external, so an uninstall keeps the data.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "external",
+              "name"
+            ],
+            "properties": {
+              "external": {
+                "const": true
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "extra_networks": {
+          "description": "Overlays of other stacks the service joins next to its own decoy overlay.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "external",
+              "name"
+            ],
+            "properties": {
+              "external": {
+                "const": true
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "attachable": {
+          "description": "Let another stack's service join the decoy overlay.",
+          "type": "boolean",
+          "default": false
+        },
+        "update_monitor": {
+          "description": "How long an update watches the new task before it counts as good; longer than the healthcheck needs to fail.",
+          "type": "string",
+          "pattern": "^[0-9]+s$",
+          "default": "100s"
+        },
+        "pause": {
+          "description": "The apiary.pause verdict: safe (alone), unit (with the stacks named in pause_reason) or never.",
+          "enum": [
+            "safe",
+            "unit",
+            "never"
+          ],
+          "default": "safe"
+        },
+        "compose": {
+          "description": "The whole stack (services, networks, volumes, configs, secrets) for a sensor made of several services. It replaces every single-service field except name, service and header. Top-level x- blocks hold YAML anchors and are not rendered. Image digests follow the same ownership as image.ref: repository only while pilot, pinned once enabled.",
+          "type": "object",
+          "required": [
+            "services",
+            "networks"
+          ],
+          "additionalProperties": false,
+          "patternProperties": {
+            "^x-": true
+          },
+          "properties": {
+            "services": {
+              "type": "object",
+              "minProperties": 2,
+              "additionalProperties": {
+                "type": "object",
+                "required": [
+                  "image",
+                  "healthcheck",
+                  "deploy"
+                ],
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9.-]+(/[a-z0-9._-]+)+(@sha256:[0-9a-f]{64})?$"
+                  }
+                }
+              }
+            },
+            "networks": {
+              "type": "object"
+            },
+            "volumes": {
+              "type": "object"
+            },
+            "configs": {
+              "type": "object"
+            },
+            "secrets": {
+              "type": "object"
+            }
+          }
         }
+      },
+      "if": {
+        "not": {
+          "required": [
+            "compose"
+          ]
+        }
+      },
+      "then": {
+        "required": [
+          "subnet",
+          "healthcheck",
+          "resources",
+          "pause_reason"
+        ]
       }
     },
     "ports": {
@@ -226,10 +418,8 @@
         "additionalProperties": false,
         "required": [
           "proto",
-          "public",
           "host",
-          "container",
-          "attribution"
+          "container"
         ],
         "properties": {
           "proto": {
@@ -239,7 +429,7 @@
             ]
           },
           "public": {
-            "description": "Port attackers reach on the VPS (portbridge listens here).",
+            "description": "Port attackers reach on the VPS (portbridge listens here). Absent for a port only the VPS itself dials over the hub (Traefik's listeners, operator UIs): it gets a guard row but no RULES token and no firewall port.",
             "type": "integer",
             "minimum": 1,
             "maximum": 65535
@@ -280,7 +470,8 @@
         },
         "file": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9_.-]+$"
+          "pattern": "^[A-Za-z0-9_.-]+$",
+          "description": "The JSON log the sensor writes there (what the roster or Filebeat reads)."
         },
         "mount": {
           "type": "string",
@@ -297,10 +488,11 @@
       ],
       "properties": {
         "read_from": {
-          "description": "raw: Filebeat tails logs.dir/*.json in the shared honeypot-json input. enriched: the enrichment worker rewrites the log to /logs/enriched/<name>.json, which the same input already tails; the raw path must then never be tailed (no double shipping).",
+          "description": "raw: Filebeat tails logs.dir/*.json in the shared honeypot-json input. enriched: the enrichment worker rewrites the log to /logs/enriched/<name>.json, which the same input already tails; the raw path must then never be tailed (no double shipping). none: the sensor ships no events itself (snare, whose requests tanner records).",
           "enum": [
             "raw",
-            "enriched"
+            "enriched",
+            "none"
           ]
         },
         "index": {
@@ -321,6 +513,10 @@
             "organization"
           ],
           "properties": {
+            "sensor": {
+              "description": "honeypot.sensor, for a log that does not name its sensor.",
+              "type": "string"
+            },
             "persona_id": {
               "type": "string"
             },
@@ -380,6 +576,35 @@
               "type": "array",
               "items": {
                 "type": "object"
+              }
+            }
+          }
+        },
+        "streams": {
+          "description": "Further logs of the same sensor with their own Filebeat input and index (dionaea-incident). Checked, not generated: the input and its template are hand-written.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "file",
+              "roster",
+              "filebeat_input"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "roster": {
+                "type": "string",
+                "pattern": "^enrich_[a-z_]+$"
+              },
+              "filebeat_input": {
+                "type": "string"
               }
             }
           }
@@ -534,7 +759,7 @@
       }
     },
     "matcher": {
-      "description": "eq: field equals one of the values (compared as strings). has: field present and non-empty. type_in: the event's classified type is one of these. equals: field strictly equals the JSON value (number, boolean).",
+      "description": "eq: field equals one of the values (compared as strings). has: field present and non-empty. type_in: the event's classified type is one of these. equals: field strictly equals the JSON value (number, boolean). not_equals: the opposite, true when the field is missing. contains: the field's text contains the value. Fields may be dotted paths.",
       "type": "object",
       "minProperties": 1,
       "maxProperties": 1,
@@ -587,6 +812,42 @@
                 "boolean",
                 "string"
               ]
+            }
+          }
+        },
+        "not_equals": {
+          "type": "object",
+          "required": [
+            "field",
+            "value"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "value": {
+              "type": [
+                "number",
+                "boolean",
+                "string"
+              ]
+            }
+          }
+        },
+        "contains": {
+          "type": "object",
+          "required": [
+            "field",
+            "value"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
             }
           }
         }

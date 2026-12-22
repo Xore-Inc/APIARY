@@ -1,0 +1,308 @@
+# tanner as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: tanner
+kind: sensor
+status: enabled
+description: >-
+  Event sink of snare (vendored tanner): classifies each request by attack type; with
+  its API, web UI and PHP sandbox.
+issues: [1099, 4838, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-tanner@sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643
+  source: arcane/home/honeypot-tanner/tanner/tanner
+stack:
+  name: tanner
+  service: tanner
+  header: |
+    #4838 (#3587 phase F): the TANNER group (tanner, tanner_api, tanner_web,
+    tanner_phpox) as a stack pinned to the homeserver. Same containers as the
+    services of the same names in arcane/home/honeypot-tanner/compose.yml, which
+    stay defined there as the rollback under the legacy profile (see README.md
+    next to this file).
+
+    What stays Compose: tanner_docker, the disposable nested Docker daemon the
+    Docker-backed emulators use. It is `privileged`, which a swarm service can't
+    express, so it stays a service of the Arcane project honeypot-tanner and
+    joins this stack's attachable `sandbox` overlay as `tanner_docker`
+    (DOCKER_HOST below). Only tanner joins `sandbox`.
+
+    Names the services keep, so tanner/config.yaml is unchanged: in a stack, a
+    service answers by its own short name on every network it joins
+    (`tanner_phpox`, `tanner`), and `tanner_redis` is a network alias of the
+    tanner-redis stack's service on its `store` overlay, which tanner, tanner_api
+    and tanner_web join directly (no relay).
+
+    Differences a stack forces, and what covers them:
+    - tanner_web publishes 19091 in `mode: host` on every node address (Compose
+      bound 10.8.0.2 only). home-swarm-host-guard.sh drops NEW DNATed flows to
+      it unless they come from the VPS hub on wg0 or a local Docker bridge; the
+      VPS edge-tanner socat keeps targeting 10.8.0.2:19091.
+    - `security_opt` is carried by Arcane into Privileges.NoNewPrivileges, as on
+      the sensor stacks; the homeserver also runs daemon-wide no-new-privileges.
+    - Compose's tmpfs `uid=65534,gid=65534` option has no swarm equivalent; the
+      tmpfs keeps Docker's default mode 1777, writable for nobody (65534).
+    - config.yaml is a versioned swarm config (configs/config.yaml, the same
+      file as the Compose copy) instead of a bind from the project directory.
+    - `depends_on` has no stack equivalent. tanner connects to redis, phpox and
+      tanner_docker per request and its redis pool reconnects by name, so the
+      start order does not matter.
+    - autoheal does not act on swarm tasks; the restart policy and the
+      healthchecks replace it.
+    - TANNER_AIR_GAPPED (Compose .env) is not carried over: `local` keeps
+      outbound, which the rfi emulator needs to fetch an attacker's payload
+      (#540, docs/persona-design.md). phpox stays on the internal `phpox`
+      overlay only (#4629).
+  compose:
+    x-tanner-common: &tanner-common
+      image: ghcr.io/xore-inc/honeypot-tanner@sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643
+      read_only: true
+      cap_drop: [ALL]
+      security_opt: [no-new-privileges:true]
+      configs:
+        - source: tanner_config
+          target: /opt/tanner/data/config.yaml
+          mode: 0444
+
+    x-tanner-deploy: &tanner-deploy
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: stop-first
+
+    services:
+      tanner:
+        <<: *tanner-common
+        # #128: waits on the init marker, then the image's own CMD (["tanner"]).
+        entrypoint:
+          - /bin/sh
+          - -c
+          - >
+            until [ -f /markers/log-init.done ]; do sleep 3; done;
+            exec tanner
+        environment:
+          DOCKER_HOST: tcp://tanner_docker:2375
+        volumes:
+          - type: bind
+            source: /opt/stacks/apiary/logs/tanner
+            target: /var/log/tanner
+          - type: bind
+            source: /opt/stacks/apiary/state/init-markers
+            target: /markers
+            read_only: true
+          - type: tmpfs
+            target: /tmp/tanner
+          - type: tmpfs
+            target: /opt/tanner/files
+          # #4278: the SQLite emulator's working directory.
+          - type: tmpfs
+            target: /opt/tanner/db
+            tmpfs:
+              size: 67108864
+        # snare (sensor-snare) posts every request to http://tanner:8090/event
+        # over its attachable overlay; this service answers there as `tanner`.
+        networks: [local, snare_decoy, phpox, sandbox, redis_store]
+        healthcheck:
+          test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8090), 3).close()"]
+          interval: 30s
+          timeout: 5s
+          retries: 3
+          start_period: 60s
+        deploy:
+          <<: *tanner-deploy
+          resources:
+            limits:
+              cpus: "4.0"
+              memory: 2G
+          labels:
+            apiary.pause: never
+            apiary.pause.reason: "event sink of snare, NEVER in scripts/honeypot-pause.sh"
+
+      tanner_api:
+        <<: *tanner-common
+        command: tannerapi
+        volumes:
+          - type: tmpfs
+            target: /tmp/tanner
+          - type: tmpfs
+            target: /var/log/tanner
+        networks: [local, redis_store]
+        healthcheck:
+          test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8092), 3).close()"]
+          interval: 30s
+          timeout: 5s
+          retries: 3
+          start_period: 30s
+        deploy:
+          <<: *tanner-deploy
+          resources:
+            limits:
+              cpus: "2.0"
+              memory: 1G
+          labels:
+            apiary.pause: never
+            apiary.pause.reason: "part of the tanner group, NEVER in scripts/honeypot-pause.sh"
+
+      tanner_web:
+        <<: *tanner-common
+        command: tannerweb
+        ports:
+          - target: 8091
+            published: 19091
+            protocol: tcp
+            mode: host
+        volumes:
+          - type: tmpfs
+            target: /tmp/tanner
+          - type: tmpfs
+            target: /var/log/tanner
+        networks: [local, redis_store]
+        healthcheck:
+          test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8091), 3).close()"]
+          interval: 30s
+          timeout: 5s
+          retries: 3
+          start_period: 30s
+        deploy:
+          <<: *tanner-deploy
+          resources:
+            limits:
+              cpus: "2.0"
+              memory: 1G
+          labels:
+            apiary.pause: never
+            apiary.pause.reason: "part of the tanner group, NEVER in scripts/honeypot-pause.sh"
+
+      tanner_phpox:
+        image: ghcr.io/xore-inc/honeypot-tanner-phpox@sha256:a6ea2c4f49ee49f3eacb01ed77b1157813f49e4c73bb4e269a1ad36f07e6bd27
+        read_only: true
+        cap_drop: [ALL]
+        security_opt: [no-new-privileges:true]
+        hostname: customer-portal-02
+        # #589: `php -S` needs a writable /tmp for OPcache's lock file.
+        volumes:
+          - type: tmpfs
+            target: /tmp
+        # #4629: phpox evaluates attacker PHP. Its only network is the internal
+        # `phpox` overlay shared with tanner alone: no route out, no other peer.
+        networks: [phpox]
+        healthcheck:
+          test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8088/', false, stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 4]])) === false ? 1 : 0);"]
+          interval: 30s
+          timeout: 5s
+          retries: 3
+          start_period: 5s
+        deploy:
+          <<: *tanner-deploy
+          resources:
+            limits:
+              cpus: "1.0"
+              memory: 1G
+              pids: 64
+          labels:
+            apiary.pause: never
+            apiary.pause.reason: "part of the tanner group, NEVER in scripts/honeypot-pause.sh"
+
+    configs:
+      tanner_config:
+        external: true
+        name: tanner_config_v1
+        x-apiary-file: ./configs/config.yaml
+
+    networks:
+      # tanner, tanner_api and tanner_web. Not internal: tanner's rfi emulator
+      # fetches attacker payloads (#540), and tanner_web carries the host-mode port.
+      local:
+        driver: overlay
+        # Pinned inside the fleet pool (#3763); unique across stacks.
+        ipam:
+          config:
+            - subnet: 10.200.45.0/24
+        driver_opts:
+          com.docker.network.driver.mtu: "1310"
+      # #4629: tanner -> tanner_phpox only, never a route out.
+      phpox:
+        driver: overlay
+        internal: true
+        ipam:
+          config:
+            - subnet: 10.200.46.0/24
+        driver_opts:
+          com.docker.network.driver.mtu: "1310"
+      # tanner -> the Compose tanner_docker (privileged nested daemon, honeypot-tanner),
+      # which joins this overlay as `tanner_docker`. Internal: the nested daemon
+      # imports its images from the image's seed, it never needs a route out.
+      sandbox:
+        driver: overlay
+        attachable: true
+        internal: true
+        ipam:
+          config:
+            - subnet: 10.200.47.0/24
+        driver_opts:
+          com.docker.network.driver.mtu: "1310"
+      snare_decoy:
+        external: true
+        name: sensor-snare_decoy
+      redis_store:
+        external: true
+        name: tanner-redis_store
+ports:
+  - proto: tcp
+    host: 19091
+    container: 8091
+logs:
+  dir: tanner
+  file: tanner_report.json
+  mount: /var/log/tanner
+ingest:
+  read_from: enriched
+  index: honeypot-v2
+  persona:
+    sensor: tanner
+    persona_id: meridian-customer-portal
+    site_id: meridian-public-web
+    asset_id: customer-portal-02
+    organization: Meridian Retail Systems Ltd.
+enrichment:
+  roster: enrich_tanner_line
+dashboard:
+  kind: Snare/Tanner
+  what: "Web application honeypot: requests classified by attack type (LFI, RFI, SQLi, XSS, command execution)"
+  protocols: [http]
+  ingress: [traefik]
+  columns:
+    - {header: request, field: path, mono: true}
+    - {header: detection, field: detection.name, badge: warning}
+    - {header: status, field: status}
+  artefacts:
+    - {label: Headers, field: headers}
+    - {label: POST data, field: post_data}
+    - {label: Cookies, field: cookies}
+    - {label: Detection payload, field: detection}
+  tops:
+    - {label: paths, field: path}
+    - {label: detections, field: detection.name}
+    - {label: user agents, field: headers.user-agent}
+  measures:
+    - {label: requests, match: {has: path}}
+    - {label: attacks detected, match: {not_equals: {field: detection.name, value: index}}}

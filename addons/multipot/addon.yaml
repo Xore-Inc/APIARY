@@ -1,0 +1,144 @@
+# multipot as an add-on (#4112). Pilot: the hand-written files own every deployed item and
+# CI proves this manifest renders the same. image.ref names the repository only; the digest
+# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+apiVersion: apiary.addon/v1
+name: multipot
+kind: sensor
+status: pilot
+description: >-
+  Low-interaction decoy for ten protocols in one Go binary, including the Elasticsearch
+  decoy on public 9200.
+issues: [403, 3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-multipot
+  source: arcane/home/honeypot-multipot/multipot
+stack:
+  name: sensor-multipot
+  service: multipot
+  subnet: 10.200.40.0/24
+  header: |
+    #3593 (phase 6): the multi-protocol decoy hp-multipot as a sensor stack, pinned
+    to the homeserver. Same image and environment as the multipot service in
+    arcane/home/honeypot-multipot/compose.yml, which stays defined as the rollback
+    (see README.md next to this file).
+
+    Port remap (decided 2026-11-30, Xore approved): every service port publishes on
+    a free high port of the homeserver, and the VPS portbridge maps the SAME public
+    port to the new target. The container still listens on the port the sensor
+    expects (9200, 5432, ...), so the events keep their emulated port. The table is
+    in README.md next to this file, and the same numbers are in
+    ops/firewall/hosts/homeserver-swarm-host-ports.txt and vps/docker-compose.yml.
+
+    Differences a stack forces, and what covers them:
+    - Every port publishes in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to these ports unless
+      they come from the VPS hub on wg0; all of them are listed in
+      ops/firewall/hosts/homeserver-swarm-host-ports.txt.
+    - No published port is 5432, 6379 or 9200 (the lint forbids them on a
+      homeserver stack), so the ES decoy answers on 19200 and the public 9200 still
+      reaches it through portbridge.
+    - `security_opt` is not supported. The image runs as 65534 with cap_drop ALL,
+      read_only, and no setuid/setgid file, which covers the same ground.
+    - The healthcheck is restated (the image's HEALTHCHECK is the same) because the
+      lint requires it in the stack.
+    - autoheal does not act on swarm tasks; the restart policy and the healthcheck
+      replace it.
+
+    Reached from the VPS on the public ports (portbridge with a PROXY header on
+    every TCP rule, PROXY_PROTOCOL=1 as in Compose).
+  environment:
+    LOG_FILE: /var/log/honeypot/multipot.json
+    MULTIPOT_DISABLE: ftp,mysql,mssql,mongodb,smtp
+    PROXY_PROTOCOL: '1'
+    MAX_CLIENTS: '4096'
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: [CMD, /multipot, -healthcheck]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 5s
+  resources:
+    cpus: "1.0"
+    memory: 256M
+  pause_reason: standalone multi-protocol decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 9200
+    host: 19200
+    container: 9200
+    attribution: proxy-protocol
+  - proto: tcp
+    public: 5432
+    host: 19432
+    container: 5432
+    attribution: proxy-protocol
+  - proto: tcp
+    public: 6379
+    host: 19379
+    container: 6379
+    attribution: proxy-protocol
+  - proto: tcp
+    public: 5900
+    host: 19590
+    container: 5900
+    attribution: proxy-protocol
+  - proto: tcp
+    public: 2375
+    host: 19375
+    container: 2375
+    attribution: proxy-protocol
+  - proto: tcp
+    public: 110
+    host: 19110
+    container: 110
+    attribution: proxy-protocol
+  - proto: tcp
+    public: 143
+    host: 19143
+    container: 143
+    attribution: proxy-protocol
+  - proto: tcp
+    public: 1080
+    host: 19180
+    container: 1080
+    attribution: proxy-protocol
+  - proto: tcp
+    public: 2575
+    host: 19257
+    container: 2575
+    attribution: proxy-protocol
+  - proto: tcp
+    public: 5555
+    host: 19555
+    container: 5555
+    attribution: proxy-protocol
+logs:
+  dir: multipot
+  file: multipot.json
+ingest:
+  read_from: enriched
+  index: honeypot-v2
+enrichment:
+  roster: enrich_line
+dashboard:
+  kind: Multipot
+  what: "Low-interaction catch-all: the bytes a client sent before anything answered"
+  protocols: [vnc, pop3, imap, docker, elasticsearch, socks5, postgresql, redis, hl7, adb]
+  ingress: [portbridge]
+  columns:
+    - {header: event, field: event, mono: true}
+    - {header: protocol, field: proto, badge: info}
+    - {header: client, field: client}
+  artefacts:
+    - {label: Captured bytes, field: data}
+  tops:
+    - {label: protocols, field: proto}
+    - {label: client banners, field: client}
+    - {label: passwords, field: password}
+  measures:
+    - {label: handshakes, match: {eq: {field: event, values: [handshake]}}}
+    - {label: auth attempts, match: {eq: {field: event, values: [auth_attempt]}}}
+    - {label: commands, match: {eq: {field: event, values: [command, http_request]}}}

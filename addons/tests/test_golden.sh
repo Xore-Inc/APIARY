@@ -25,8 +25,9 @@
 #   addons/tests/test_golden.sh --filebeat-config PATH [NAME...]
 #                                                 use another filebeat.yml for config 1
 #
-# Needs Docker and the two images; skips cleanly without them, like
-# analysis/tests/test_geoip_pipeline.sh. Golden log files must be at least 1 KiB:
+# Needs Docker and the two images. Without them it skips on a workstation and
+# fails in CI (CI is set), where a skip would pass without comparing anything.
+# Golden log files must be at least 1 KiB:
 # filebeat.yml fingerprints files by their first KiB and ignores shorter ones.
 set -euo pipefail
 
@@ -57,17 +58,19 @@ FB_IMAGE="$(grep -oE '(ghcr\.io/xore-inc/base-filebeat|docker\.elastic\.co/beats
   echo "FAIL: no filebeat image in arcane/home/honeypot-elk/compose.yml" >&2; exit 1
 }
 
-if ! command -v docker >/dev/null 2>&1; then
-  echo "SKIP: docker is not installed"; exit 0
-fi
-if ! docker info >/dev/null 2>&1; then
-  echo "SKIP: docker daemon is not reachable"; exit 0
-fi
-ci_retry="$(dirname "${BASH_SOURCE[0]}")/../../scripts/ci-retry.sh"
-for img in "$ES_IMAGE" "$FB_IMAGE"; do
-  if ! "$ci_retry" --attempts 3 -- docker pull -q "$img" >/dev/null 2>&1; then
-    echo "SKIP: could not pull $img"; exit 0
+cannot_run() {
+  if [ -n "${CI:-}" ]; then
+    echo "FAIL: $*; nothing was compared" >&2; exit 1
   fi
+  echo "SKIP: $*"; exit 0
+}
+command -v docker >/dev/null 2>&1 || cannot_run "docker is not installed"
+docker info >/dev/null 2>&1 || cannot_run "docker daemon is not reachable"
+# Both images are pinned by digest, so a local copy is as good as a pull.
+for img in "$ES_IMAGE" "$FB_IMAGE"; do
+  docker image inspect "$img" >/dev/null 2>&1 ||
+    "$src_root/scripts/ci-retry.sh" --attempts 3 -- docker pull -q "$img" >/dev/null ||
+    cannot_run "could not pull $img"
 done
 
 container="es-addon-golden-$$"

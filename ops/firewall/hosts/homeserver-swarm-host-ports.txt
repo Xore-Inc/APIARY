@@ -1,31 +1,82 @@
 # Published (host) ports of swarm sensor services with `mode: host` on the
 # homeserver (#3593). Only the VPS hub path (10.8.0.1 on wg0 to 10.8.0.2)
 # may open them; home-swarm-host-guard.sh drops every other NEW flow.
-# Add a sensor's ports here in the same change that adds its stack;
+# A sensor add-on's ports are rendered into the region at the end from its manifest
+# (#4112); every other stack's ports are added here in the change that adds the stack;
 # scripts/check-swarm-stacks.py enforces it. Rows: `tcp PORT` / `udp PORT`.
 # Since phase 9 (#3596) the same holds for every homeserver-pinned stack
 # that publishes a port, not only sensors.
-tcp 11112
-tcp 20000
-tcp 19081
-tcp 8543
+# phase 6 (#3593): elasticpot (swarm/stacks/sensor-elasticpot)
+tcp 9201
+# phase 9 (#3596): Kibana (swarm/stacks/kibana), reached by the VPS edge-kibana socat
+tcp 19601
+# phase 9 (#3596): Keycloak (swarm/stacks/keycloak), reached by the VPS socat-hp-keycloak
+tcp 18080
+# phase 6 (#3593): multipot (swarm/stacks/sensor-multipot), remapped; the public
+# ports are unchanged on the VPS (9200, 5432, 6379, 5900, 2375, 110, 143, 1080, 2575, 5555)
+tcp 19200
+tcp 19432
+tcp 19379
+tcp 19590
+tcp 19375
+tcp 19110
+tcp 19143
+tcp 19180
+tcp 19257
+tcp 19555
+# #3593 (#3587 phase B): honeyfs-implant (swarm/stacks/honeyfs-implant), called by the
+# backend from a local Docker bridge only (the guard lets local bridges through)
+tcp 19428
+# #4806 (#3587 phase D step 4): evebox and arkime-viewer (swarm/stacks/elk), reached
+# by the VPS edge-evebox and edge-arkime stacks over the hub
+tcp 19636
+tcp 19080
+# #3592 (#3587 phase E group 6): the dashboard (swarm/stacks/dashboard), reached by
+# the VPS vps-edge dashboard-next socat over the hub; the same host port as Compose
+tcp 19092
+# BEGIN GENERATED apiary-addon:guard-rows (scripts/apiary addon; edit addons/*/addon.yaml)
+# addon api-honeypot (swarm/stacks/sensor-api-honeypot/stack.yml)
+tcp 18083
+# addon beelzebub (swarm/stacks/sensor-beelzebub/stack.yml)
+tcp 19220
+tcp 19389
+tcp 19800
+tcp 19880
+# addon canarytokens (swarm/stacks/canarytokens/stack.yml)
+tcp 19426
+udp 19354
+tcp 19427
+# addon cisco-asa-honeypot (swarm/stacks/sensor-cisco-asa/stack.yml)
+tcp 8443
+udp 500
+# addon citrix-honeypot (swarm/stacks/sensor-citrix/stack.yml)
+tcp 443
+# addon conpot (swarm/stacks/sensor-conpot/stack.yml)
+tcp 102
+tcp 502
+tcp 44818
+udp 19161
+udp 47808
+udp 623
+# addon conpot-guardian (swarm/stacks/sensor-conpot-guardian/stack.yml)
 tcp 10001
+# addon conpot-iec104 (swarm/stacks/sensor-conpot-iec104/stack.yml)
 tcp 2404
+# addon conpot-kamstrup (swarm/stacks/sensor-conpot-kamstrup/stack.yml)
 tcp 1025
 tcp 50100
+# addon conpot-s7-1200 (swarm/stacks/sensor-conpot-s7-1200/stack.yml)
 tcp 1102
 tcp 1502
+# addon conpot-s7-1500 (swarm/stacks/sensor-conpot-s7-1500/stack.yml)
 tcp 2102
 tcp 2502
-tcp 8080
-tcp 8090
-tcp 18083
-tcp 3389
+# addon cowrie (swarm/stacks/sensor-cowrie/stack.yml)
 tcp 19022
 tcp 19023
-tcp 9201
-tcp 8888
-tcp 8890
+# addon dicompot (swarm/stacks/sensor-dicompot/stack.yml)
+tcp 11112
+# addon dionaea (swarm/stacks/sensor-dionaea/stack.yml)
 tcp 21
 tcp 445
 tcp 1433
@@ -40,74 +91,32 @@ tcp 9100
 tcp 11211
 udp 69
 udp 1900
-tcp 19082
-# phase 9 (#3596): Kibana (swarm/stacks/kibana), reached by the VPS edge-kibana socat
-tcp 19601
-# phase 9 (#3596): Keycloak (swarm/stacks/keycloak), reached by the VPS socat-hp-keycloak
-tcp 18080
-# phase 6 (#3593): cisco-asa-honeypot (swarm/stacks/sensor-cisco-asa), WebVPN and IKE
-tcp 8443
-udp 500
-# phase 6 (#3593): sentrypeer (swarm/stacks/sensor-sentrypeer), SIP on 5070 tcp and udp
-tcp 5070
-udp 5070
-# phase 6 (#3593): citrix-honeypot (swarm/stacks/sensor-citrix), TLS on 443
-tcp 443
-# phase 6 (#3593): multipot (swarm/stacks/sensor-multipot), remapped; the public
-# ports are unchanged on the VPS (9200, 5432, 6379, 5900, 2375, 110, 143, 1080, 2575, 5555)
-tcp 19200
-tcp 19432
-tcp 19379
-tcp 19590
-tcp 19375
-tcp 19110
-tcp 19143
-tcp 19180
-tcp 19257
-tcp 19555
-# phase 6 (#3593): beelzebub (swarm/stacks/sensor-beelzebub), remapped; the public
-# ports are unchanged on the VPS (2200, 389, 8000, 8880)
-tcp 19220
-tcp 19389
-tcp 19800
-tcp 19880
-# phase 6 (#3593): dns-honeypot (swarm/stacks/sensor-dns-honeypot), remapped; the public port is udp 53 on the VPS
-# phase 6 (#3593, #3587 phase A): base conpot S7-200 (swarm/stacks/sensor-conpot);
-# same host ports as Compose, so portbridge is unchanged
-tcp 102
-tcp 502
-tcp 44818
-udp 623
-udp 47808
-udp 19161
-# #3593 (#3587 phase B): honeyfs-implant (swarm/stacks/honeyfs-implant), called by the
-# backend from a local Docker bridge only (the guard lets local bridges through)
-tcp 19428
-# #3587 phase F (#4838): tanner_web (swarm/stacks/tanner), reached by the VPS
-# edge-tanner socat; the same host port as Compose
-tcp 19091
-# #3587: sensor-dionaea's tftp-relay service, reached by portbridge udp 69 from
-# the VPS hub; the same host port as the Compose hp-tftp-relay
 udp 1069
-# #4839 (#3587 phase G): the canarytokens stack (swarm/stacks/canarytokens):
-# frontend (the backend's create API), http-router (VPS socat-hp-canarytokens)
-# and the switchboard's DNS channel (VPS IPv6 53/udp bridge); the same host
-# ports as Compose
-tcp 19426
-tcp 19427
-udp 19354
-# #4806 (#3587 phase D step 4): evebox and arkime-viewer (swarm/stacks/elk), reached
-# by the VPS edge-evebox and edge-arkime stacks over the hub
-tcp 19636
-tcp 19080
-# #3592 (#3587 phase E group 6): the dashboard (swarm/stacks/dashboard), reached by
-# the VPS vps-edge dashboard-next socat over the hub; the same host port as Compose
-tcp 19092
-# BEGIN GENERATED apiary-addon:guard-rows (scripts/apiary addon; edit addons/*/addon.yaml)
+# addon dnp3 (swarm/stacks/sensor-dnp3/stack.yml)
+tcp 20000
 # addon dns-honeypot (swarm/stacks/sensor-dns-honeypot/stack.yml)
 udp 19053
 # addon endlessh (swarm/stacks/sensor-endlessh/stack.yml)
 tcp 19024
+# addon galah (swarm/stacks/sensor-galah/stack.yml)
+tcp 8888
+tcp 8890
+# addon hellpot (swarm/stacks/sensor-hellpot/stack.yml)
+tcp 8080
+tcp 8090
+# addon http-honeypot (swarm/stacks/sensor-http/stack.yml)
+tcp 19081
 # addon mailoney (swarm/stacks/sensor-mailoney/stack.yml)
 tcp 25
+# addon rdp-honeypot (swarm/stacks/sensor-rdp/stack.yml)
+tcp 3389
+# addon sentrypeer (swarm/stacks/sensor-sentrypeer/stack.yml)
+tcp 5070
+udp 5070
+# addon snare (swarm/stacks/sensor-snare/stack.yml)
+tcp 19082
+# addon sonicwall-sma-honeypot (swarm/stacks/sensor-sonicwall-sma/stack.yml)
+tcp 8543
+# addon tanner (swarm/stacks/tanner/stack.yml)
+tcp 19091
 # END GENERATED apiary-addon:guard-rows

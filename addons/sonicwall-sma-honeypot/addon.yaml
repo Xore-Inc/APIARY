@@ -1,0 +1,94 @@
+# sonicwall-sma-honeypot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: sonicwall-sma-honeypot
+kind: sensor
+status: enabled
+description: >-
+  SonicWall SMA1000 decoy over TLS. Its emulated SSRF relays to the api-honeypot cloud-
+  metadata surface, never to a target from a request.
+issues: [3033, 3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-sonicwall-sma-honeypot@sha256:67ca2bf926a4a4c86562bf315b72399161255634fb3bf8d52acf5e425c70082b
+  source: arcane/home/honeypot-sonicwall-sma/sonicwall-sma-honeypot
+stack:
+  name: sensor-sonicwall-sma
+  service: sonicwall-sma
+  subnet: 10.200.11.0/24
+  header: |
+    #3593 (phase 6): the SonicWall SMA1000 decoy hp-sonicwall-sma-honeypot as a
+    sensor stack, pinned to the homeserver. Same container as the
+    sonicwall-sma-honeypot service in
+    arcane/home/honeypot-sonicwall-sma/compose.yml, which stays defined as the
+    rollback (see README.md next to this file).
+
+    Differences a stack forces, and what covers them:
+    - The port publishes in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to 8543 unless
+      they come from the VPS hub on wg0; the port is listed in
+      ops/firewall/hosts/homeserver-swarm-host-ports.txt. 8543 is a unique host
+      port and no container calls it (the decoy's own AMC relay goes out to
+      10.8.0.2:18083, which is not guarded), so the guard's port match cannot
+      hit unrelated traffic (#3769).
+    - `security_opt` is not supported. Gate for moving before the homeserver
+      gets daemon-wide no-new-privileges (#3593): non-root (65534), cap_drop
+      ALL, read_only, and no setuid/setgid file in the image (FROM scratch,
+      checked on this digest 2026-11-06).
+    - The healthcheck is restated (the image's HEALTHCHECK is the same) because
+      the lint requires it in the stack.
+    - autoheal does not act on swarm tasks; the restart policy and the
+      healthcheck replace it.
+
+    Reached from the VPS on public 8543 (portbridge, PROXY header).
+
+    Fixed relay target for the CVE-2026-83548 SSRF hop (api-honeypot's
+    cloud-metadata surface, still on Compose). Never read from a request.
+  environment:
+    LISTEN_ADDR: :8443
+    LOG_FILE: /var/log/honeypot/sonicwall-sma-honeypot.json
+    PROXY_PROTOCOL: '1'
+    AMC_RELAY_URL: http://10.8.0.2:18083/latest/meta-data/iam/security-credentials/worker-node
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: [CMD, /sonicwall-sma-honeypot, -healthcheck]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 5s
+  resources:
+    cpus: "1.0"
+    memory: 256M
+  pause_reason: standalone SMA decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 8543
+    host: 8543
+    container: 8443
+    attribution: proxy-protocol
+logs:
+  dir: sonicwall-sma-honeypot
+  file: sonicwall-sma-honeypot.json
+ingest:
+  read_from: enriched
+  index: honeypot-v2
+enrichment:
+  roster: enrich_line
+dashboard:
+  kind: SonicWall SMA
+  what: "HTTP requests against an emulated SonicWall SMA1000 appliance and its management console relay"
+  protocols: [https]
+  ingress: [portbridge]
+  columns:
+    - {header: request, field: path, mono: true}
+    - {header: event, field: event, mono: true}
+    - {header: user agent, field: user_agent}
+  artefacts:
+    - {label: Headers, field: headers}
+  tops:
+    - {label: paths, field: path}
+    - {label: user agents, field: user_agent}
+  measures:
+    - {label: requests, match: {has: path}}

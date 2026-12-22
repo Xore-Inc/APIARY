@@ -1,0 +1,109 @@
+# galah as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: galah
+kind: sensor
+status: enabled
+description: >-
+  LLM-backed web decoy (vendored galah): answers each request with a generated page
+  through the galah-broker stack.
+issues: [1420, 1511, 3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-galah@sha256:f33293c1e6b900ab78c3558e554210cf454bbda8a20f60da9455c7015d9807f4
+  source: arcane/home/honeypot-galah/galah
+stack:
+  name: sensor-galah
+  service: galah
+  subnet: 10.200.27.0/24
+  header: |
+    #3593 (phase 6): the LLM-backed HTTP decoy hp-galah as a sensor stack,
+    pinned to the homeserver. Same container as
+    arcane/home/honeypot-galah/compose.yml, which stays defined as the rollback
+    (see README.md next to this file).
+
+    Galah calls the LLM broker (swarm stack galah-broker, alias
+    galah-llm-broker on the attachable overlay galah-broker_front), exactly as
+    the Compose container does. The broker is held at 0/0 while the #3706
+    benchmark runs, so this stack is cut over only in the post-benchmark
+    window, when the LLM path can be proven end to end. Deploying it starts no
+    Ollama consumer: galah talks only to the broker.
+
+    Differences a stack forces, and what covers them:
+    - The port publishes in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW DNATed flows to 8888/8890
+      unless they come from the VPS hub on wg0 (#3769).
+    - no-new-privileges: set per service below (Arcane's stack deploy carries
+      it into the service spec as Privileges.NoNewPrivileges, as on
+      dashboard-sessions; checked on the task, NoNewPrivs 1). The image keeps
+      Debian's stock setuid/setgid tools (su, passwd, mount, ...), which the
+      flag makes inert; the service never execs them (#3593 audit, 2026-11-08).
+      Non-root (65534), cap_drop ALL, no file capability.
+    - Its own non-internal overlay (decoy) carries the host-mode ports;
+      galah-broker_front is internal, as it is for the Compose container.
+    - autoheal is replaced by swarm's own unhealthy-task replacement.
+
+    Reached from the VPS on public 8889 (portbridge -> 8888, no PROXY header;
+    the ip_enrichment tunnel join attributes by via_port) and through Traefik
+    (socat-hp-galah -> 8890).
+  environment:
+    TZ: Europe/Berlin
+    LLM_PROVIDER: ollama
+    LLM_MODEL: qwen2.5:7b-instruct-q4_K_M
+    LLM_SERVER_URL: http://galah-llm-broker:11434
+  extra_networks:
+    broker_front: {name: galah-broker_front, external: true}
+  read_only: true
+  cap_drop: [ALL]
+  no_new_privileges: true
+  healthcheck:
+    test: [CMD, nc, -z, 127.0.0.1, '8888']
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 10s
+  resources:
+    cpus: "1.0"
+    memory: 512M
+  pause: unit
+  pause_reason: Galah decoy replies need the broker (galah-broker stack) and Ollama together
+ports:
+  - proto: tcp
+    public: 8889
+    host: 8888
+    container: 8888
+    attribution: tunnel-join
+  - proto: tcp
+    host: 8890
+    container: 8890
+logs:
+  dir: galah
+  file: event_log.json
+ingest:
+  read_from: enriched
+  index: honeypot-v2
+  persona:
+    persona_id: meridian-staff-console
+    site_id: meridian-internal-tools
+    asset_id: staff-console-07
+    organization: Meridian Retail Systems Ltd.
+enrichment:
+  roster: enrich_galah_line
+dashboard:
+  kind: Galah
+  what: "LLM-generated web responses: the full request received and the response served back"
+  protocols: [http]
+  ingress: [traefik, portbridge]
+  columns:
+    - {header: request, field: path, mono: true}
+    - {header: source, field: responseMetadata.generationSource, badge: info}
+    - {header: user agent, field: user_agent}
+  artefacts:
+    - {label: Request, field: httpRequest}
+    - {label: Response served, field: httpResponse}
+  tops:
+    - {label: paths, field: path}
+    - {label: response source, field: responseMetadata.generationSource}
+  measures:
+    - {label: responses generated, match: {eq: {field: responseMetadata.generationSource, values: [llm]}}}
+    - {label: served from cache, match: {eq: {field: responseMetadata.generationSource, values: [cache]}}}

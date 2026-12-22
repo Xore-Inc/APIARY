@@ -63,17 +63,14 @@ filebeat.inputs:
     prospector.scanner.fingerprint.enabled: true
     paths:
       - /logs/*.json
-      - /logs/api-honeypot/*.json
-      - /logs/dnp3/*.json
-      - /logs/dicompot/*.json
-      # #1426: canarytokens-adapter already writes fully-correct fields
-      # (sensor/src_ip/timestamp/etc, canarytokens-adapter/main.go's
-      # buildEvent) straight to /logs/canarytokens/canarytokens.json --
-      # nothing for ip-enrichment-worker to join or promote, same "not in
-      # its scope, tail the raw path directly" bucket as api-honeypot/
-      # dnp3/dicompot/endlessh above.
-      - /logs/canarytokens/*.json
+      # Sensors whose raw log is already complete (attacker address included) are tailed
+      # directly: the adopted add-ons (#4112) in the region below. canarytokens-adapter
+      # writes finished events too (#1426), so nothing is left to join or promote.
       # BEGIN GENERATED apiary-addon:filebeat-paths (scripts/apiary addon; edit addons/*/addon.yaml)
+      - /logs/api-honeypot/*.json
+      - /logs/canarytokens/*.json
+      - /logs/dicompot/*.json
+      - /logs/dnp3/*.json
       - /logs/endlessh/*.json
       # END GENERATED apiary-addon:filebeat-paths
       - /logs/enriched/*.json
@@ -458,6 +455,60 @@ filebeat.inputs:
     fields_under_root: true
 
 processors:
+  # BEGIN GENERATED apiary-addon:filebeat-personas (scripts/apiary addon; edit addons/*/addon.yaml)
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: nexusai-directory, site_id: nexusai-berlin-core, asset_id: directory-estate, organization: NexusAI Research GmbH}
+      when.contains: {log.file.path: "enriched/beelzebub.json"}
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: rheinwerk-water-s7-200, site_id: rheinwerk-intake, asset_id: plc-intake-01, organization: Rheinwerk Municipal Water}
+      when.contains: {log.file.path: "enriched/conpot.json"}
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: northfuel-guardian, site_id: northfuel-station-042, asset_id: tankmon-042, organization: NorthFuel Service GmbH}
+      when.contains: {log.file.path: "enriched/conpot-guardian.json"}
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: elbegrid-iec104, site_id: elbegrid-substation-17, asset_id: rtu-sub17-a, organization: ElbeGrid Distribution}
+      when.contains: {log.file.path: "enriched/conpot-iec104.json"}
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: stadtwaerme-kamstrup, site_id: stadtwaerme-loop-west, asset_id: heatmeter-west-0382, organization: Stadtwaerme Nord}
+      when.contains: {log.file.path: "enriched/conpot-kamstrup.json"}
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: rheinwerk-water-s7-1200, site_id: rheinwerk-treatment, asset_id: plc-filter-02, organization: Rheinwerk Municipal Water}
+      when.contains: {log.file.path: "enriched/conpot-s7-1200.json"}
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: nordchem-s7-1500, site_id: nordchem-reactor-4, asset_id: plc-reactor-04, organization: NordChem Process Industries}
+      when.contains: {log.file.path: "enriched/conpot-s7-1500.json"}
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: nexusai-gpu01, site_id: nexusai-berlin-ml, asset_id: gpu01, organization: NexusAI Research GmbH}
+      when.contains: {log.file.path: "enriched/cowrie.json"}
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: meridian-legacy, site_id: meridian-hamburg-dc1, asset_id: legacy-svc-02, organization: Meridian Retail Systems Ltd.}
+      when.contains: {log.file.path: "enriched/dionaea.json"}
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: meridian-staff-console, site_id: meridian-internal-tools, asset_id: staff-console-07, organization: Meridian Retail Systems Ltd.}
+      when.contains: {log.file.path: "enriched/galah.json"}
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: meridian-legacy-web, site_id: meridian-legacy-infra, asset_id: web-legacy-04, organization: Meridian Retail Systems Ltd.}
+      when.contains: {log.file.path: "enriched/hellpot.json"}
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: harborline-pbx, site_id: harborline-dispatch-office, asset_id: pbx-trunk-02, organization: Harborline Logistics AG}
+      when.contains: {log.file.path: "enriched/sentrypeer.json"}
+  - add_fields:
+      target: honeypot
+      fields: {sensor: tanner, persona_id: meridian-customer-portal, site_id: meridian-public-web, asset_id: customer-portal-02, organization: Meridian Retail Systems Ltd.}
+      when.contains: {log.file.path: "enriched/tanner.json"}
+  # END GENERATED apiary-addon:filebeat-personas
   # #1742/S5: derive the Zeek log type from the filename, client-side.
   #
   # It has to happen here rather than in the ingest pipeline: Filebeat resolves
@@ -565,100 +616,16 @@ processors:
   # anywhere for cowrie or conpot before this fix. Matching against the
   # enriched filename instead (backend-service/src/ip_enrichment/mod.rs's
   # discover_sources names each output "<persona>.json") fixes all of them in one pass.
-  # #2189 correction: dionaea's own dionaea_incident.json IS rewritten by
-  # ip-enrichment-worker too (#623 -- src_ip is buried under a data.* key
-  # that varies by incident origin, so its enrich function walks the whole
-  # record) and the corrected copy lands at /logs/enriched/dionaea-incident.json,
-  # tailed by the separate dionaea-incidents input above. That filename does
-  # not contain "enriched/dionaea.json", so incident records deliberately stay
-  # outside the dionaea persona rule just below -- that rule attaches identity
-  # to dionaea's normal, enriched connection-log events only.
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: nexusai-gpu01, site_id: nexusai-berlin-ml, asset_id: gpu01, organization: NexusAI Research GmbH}
-      when.contains: {log.file.path: "enriched/cowrie.json"}
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: meridian-legacy, site_id: meridian-hamburg-dc1, asset_id: legacy-svc-02, organization: Meridian Retail Systems Ltd.}
-      # #2189: a twin of this rule matching log.file.path "/logs/dionaea/" --
-      # written back when dionaea events were expected from the raw per-service
-      # directory -- was deleted here: no input has tailed /logs/dionaea/* since
-      # ip-enrichment-worker took over (#37/#38), so it could never fire.
-      when.contains: {log.file.path: "enriched/dionaea.json"}
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: rheinwerk-water-s7-1200, site_id: rheinwerk-treatment, asset_id: plc-filter-02, organization: Rheinwerk Municipal Water}
-      when.contains: {log.file.path: "enriched/conpot-s7-1200.json"}
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: nordchem-s7-1500, site_id: nordchem-reactor-4, asset_id: plc-reactor-04, organization: NordChem Process Industries}
-      when.contains: {log.file.path: "enriched/conpot-s7-1500.json"}
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: elbegrid-iec104, site_id: elbegrid-substation-17, asset_id: rtu-sub17-a, organization: ElbeGrid Distribution}
-      when.contains: {log.file.path: "enriched/conpot-iec104.json"}
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: northfuel-guardian, site_id: northfuel-station-042, asset_id: tankmon-042, organization: NorthFuel Service GmbH}
-      when.contains: {log.file.path: "enriched/conpot-guardian.json"}
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: stadtwaerme-kamstrup, site_id: stadtwaerme-loop-west, asset_id: heatmeter-west-0382, organization: Stadtwaerme Nord}
-      when.contains: {log.file.path: "enriched/conpot-kamstrup.json"}
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: rheinwerk-water-s7-200, site_id: rheinwerk-intake, asset_id: plc-intake-01, organization: Rheinwerk Municipal Water}
-      when.contains: {log.file.path: "enriched/conpot.json"}
-  # #1099: tanner_report.json has no "sensor" field of its own (unlike the
-  # Go-based sensors, which self-report one) -- geoip-honeypot's ingest
-  # pipeline only ever promotes event.sensor from honeypot.sensor (or a
-  # couple of hardcoded /conpot, /dionaea path fallbacks tanner isn't part
-  # of), so every tanner event landed unclassified: present in
-  # honeypot-v2-*, but invisible to any event.sensor-scoped view (the
-  # Sensors card, Event Explorer's sensor filter, and at the time the
-  # dashboard's EXPECTED_SENSORS freshness tracking -- that expectation
-  # list has since been removed by commit 824aa33d/#1628, with its
-  # freshness role absorbed by source-health alone; see #2359).
-  # Confirmed live (2026-08-09). Fixed at the source
-  # here rather than adding a third hardcoded path fallback to the ingest
-  # pipeline's already-accumulating special cases.
-  # #1217: tanner_report.json now routes through ip-enrichment-worker like
-  # cowrie/dionaea/conpot do (field normalization only, not IP resolution --
-  # see canonical.go), so log.file.path is always under /logs/enriched/ by
-  # the time Filebeat sees it, never the raw /logs/tanner/ path -- same
-  # #746 fix applied here as the cowrie/dionaea/conpot rules above.
-  - add_fields:
-      target: honeypot
-      fields: {sensor: tanner, persona_id: meridian-customer-portal, site_id: meridian-public-web, asset_id: customer-portal-02, organization: Meridian Retail Systems Ltd.}
-      when.contains: {log.file.path: "enriched/tanner.json"}
-  # #1418: beelzebub.json has no "sensor" field of its own either (a
-  # vendored, unmodified binary with no knowledge of this repo's
-  # convention) -- backend-service/src/ip_enrichment/sensors.rs's
-  # enrich_beelzebub_line already writes
-  # sensor/src_ip/src_port as flat lowercase fields onto every line before
-  # Filebeat ever sees it, same "enriched supersedes raw" path as
-  # cowrie/dionaea/conpot/tanner above, so this only needs to attach
-  # defender-side persona identity, same as every other rule in this block.
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: nexusai-directory, site_id: nexusai-berlin-core, asset_id: directory-estate, organization: NexusAI Research GmbH}
-      when.contains: {log.file.path: "enriched/beelzebub.json"}
-  # #1419: hellpot.json has no "sensor" field of its own either, same
-  # reasoning as beelzebub above -- sensors.rs's enrich_hellpot_line already
-  # writes sensor/src_ip/src_port as flat lowercase fields before Filebeat
-  # ever sees it.
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: meridian-legacy-web, site_id: meridian-legacy-infra, asset_id: web-legacy-04, organization: Meridian Retail Systems Ltd.}
-      when.contains: {log.file.path: "enriched/hellpot.json"}
-  # #1420: event_log.json has no "sensor" field of its own either, same
-  # reasoning as beelzebub/hellpot above -- sensors.rs's enrich_galah_line
-  # already writes sensor/src_ip/src_port as flat fields before Filebeat
-  # ever sees it.
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: meridian-staff-console, site_id: meridian-internal-tools, asset_id: staff-console-07, organization: Meridian Retail Systems Ltd.}
-      when.contains: {log.file.path: "enriched/galah.json"}
+  # #2189: dionaea's incident stream lands at /logs/enriched/dionaea-incident.json (#623) and
+  # has its own input above. That name does not contain "enriched/dionaea.json", so incident
+  # records deliberately stay outside the dionaea persona rule.
+  #
+  # The rules of the adopted add-ons (#4112) are in the GENERATED region at the top of this
+  # list, from `ingest.persona` in addons/<name>/addon.yaml. Each matches one file, so their
+  # place in the list does not matter. beelzebub, hellpot, galah and sentrypeer (#1418-#1420,
+  # #1424) need only the persona there: the enrichment worker already wrote sensor/src_ip.
+  # tanner's rule also sets `sensor` (#1099): tanner_report.json has none, and
+  # geoip-honeypot promotes event.sensor from honeypot.sensor.
   # #1423: elasticpot.json DOES already carry its own native "sensor"
   # field (elasticpot/honeypot.cfg's sensor_name override sets it to the
   # literal "elasticpot", unlike beelzebub/hellpot above which needed
@@ -668,15 +635,6 @@ processors:
       target: honeypot
       fields: {persona_id: nexusai-analytics-legacy, site_id: nexusai-berlin-analytics, asset_id: analytics-es-04, organization: NexusAI Research GmbH}
       when.contains: {log.file.path: "enriched/elasticpot.json"}
-  # #1424: sentrypeer.json has no "sensor" field of its own either, same
-  # reasoning as beelzebub/hellpot above -- sensors.rs's
-  # enrich_sentrypeer_line already writes sensor/src_ip/src_port as flat
-  # fields before Filebeat
-  # ever sees it.
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: harborline-pbx, site_id: harborline-dispatch-office, asset_id: pbx-trunk-02, organization: Harborline Logistics AG}
-      when.contains: {log.file.path: "enriched/sentrypeer.json"}
   # (the enriched/wordpot.json add_fields block went with wordpot's
   # retirement, #2381; its meridian-legacy-web persona stays on hellpot.)
   # NOTE on stats events: they carry ~600 engine-internal counter fields and

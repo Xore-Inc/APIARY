@@ -1,0 +1,97 @@
+# cisco-asa-honeypot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: cisco-asa-honeypot
+kind: sensor
+status: enabled
+description: >-
+  Cisco ASA decoy: the WebVPN portal over TLS and IKE on UDP 500.
+issues: [3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-cisco-asa-honeypot@sha256:a64cd14736f394b34240b121e28e4235a2a8decc95bf1f8747ecdbbe89cb843a
+  source: arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot
+stack:
+  name: sensor-cisco-asa
+  service: cisco-asa
+  subnet: 10.200.37.0/24
+  header: |
+    #3593 (phase 6): the Cisco ASA WebVPN and IKE decoy hp-cisco-asa-honeypot as
+    a sensor stack, pinned to the homeserver. Same image and environment as the
+    cisco-asa-honeypot service in arcane/home/honeypot-cisco-asa-honeypot/compose.yml,
+    which stays defined as the rollback (see README.md next to this file).
+
+    Differences a stack forces, and what covers them:
+    - Both ports publish in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to 8443/tcp and
+      500/udp unless they come from the VPS hub on wg0; both are listed in
+      ops/firewall/hosts/homeserver-swarm-host-ports.txt. Neither port is used by
+      another container on the homeserver (8443 is the Compose service only, and
+      500/udp is bound to 10.8.0.2 only), so the guard's port match cannot hit
+      unrelated traffic (#3769).
+    - `security_opt` is not supported. Gate for moving before the homeserver got
+      daemon-wide no-new-privileges (#3593): non-root (65534), cap_drop ALL,
+      read_only, and no setuid/setgid file in the image (checked on this digest
+      2026-11-30).
+    - The healthcheck is restated (the image's HEALTHCHECK is the same) because
+      the lint requires it in the stack.
+    - autoheal does not act on swarm tasks; the restart policy and the
+      healthcheck replace it.
+
+    Reached from the VPS on public 8443 and 500/udp (portbridge, PROXY header on
+    the TCP side only; the IKE side is a plain UDP relay, as in Compose).
+  environment:
+    HTTPS_LISTEN_ADDR: :8443
+    IKE_LISTEN_ADDR: :500
+    LOG_FILE: /var/log/honeypot/cisco-asa-honeypot.json
+    PROXY_PROTOCOL: '1'
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: [CMD, /cisco-asa-honeypot, -healthcheck]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 5s
+  resources:
+    cpus: "1.0"
+    memory: 256M
+  pause_reason: standalone Cisco ASA decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 8443
+    host: 8443
+    container: 8443
+    attribution: proxy-protocol
+  - proto: udp
+    public: 500
+    host: 500
+    container: 500
+    attribution: tunnel-join
+logs:
+  dir: cisco-asa-honeypot
+  file: cisco-asa-honeypot.json
+ingest:
+  read_from: enriched
+  index: honeypot-v2
+enrichment:
+  roster: enrich_line
+dashboard:
+  kind: Cisco ASA
+  what: "HTTP requests against an emulated Cisco ASA VPN portal, plus IKE on UDP 500"
+  protocols: [https, ike]
+  ingress: [portbridge]
+  columns:
+    - {header: request, field: [path, url], mono: true}
+    - {header: event, field: event, mono: true}
+    - {header: user agent, field: user_agent}
+  artefacts:
+    - {label: Request body, field: data}
+    - {label: Headers, field: headers}
+  tops:
+    - {label: paths, field: path}
+    - {label: user agents, field: user_agent}
+  measures:
+    - {label: portal requests, match: {eq: {field: proto, values: [https]}}}
+    - {label: IKE exchanges, match: {eq: {field: proto, values: [ike]}}}

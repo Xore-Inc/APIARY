@@ -1,0 +1,88 @@
+# elasticpot as an add-on (#4112). Pilot: the hand-written files own every deployed item and
+# CI proves this manifest renders the same. image.ref names the repository only; the digest
+# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+apiVersion: apiary.addon/v1
+name: elasticpot
+kind: sensor
+status: pilot
+description: >-
+  Elasticsearch decoy (vendored elasticpot) on public 9201.
+issues: [1423, 3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-elasticpot
+  source: arcane/home/honeypot-elasticpot/elasticpot
+stack:
+  name: sensor-elasticpot
+  service: elasticpot
+  subnet: 10.200.26.0/24
+  header: |
+    #3593 (phase 6): the Elasticsearch decoy hp-elasticpot as a sensor stack,
+    pinned to the homeserver. Same container as
+    arcane/home/honeypot-elasticpot/compose.yml, which stays defined as the
+    rollback (see README.md next to this file).
+
+    Differences a stack forces, and what covers them:
+    - The port publishes in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW DNATed flows to 9201
+      unless they come from the VPS hub on wg0 (#3769).
+    - no-new-privileges: set per service below (Arcane's stack deploy carries
+      it into the service spec as Privileges.NoNewPrivileges, as on
+      dashboard-sessions; checked on the task, NoNewPrivs 1). The image keeps
+      Debian's stock setuid/setgid tools (su, passwd, mount, ...), which the
+      flag makes inert; the service never execs them (#3593 audit, 2026-11-08).
+      Non-root (65534), cap_drop ALL, no file capability.
+    - autoheal is replaced by swarm's own unhealthy-task replacement.
+
+    Reached from the VPS on public 9201 (portbridge, no PROXY header). Host
+    9201 -> container 9200, exactly as under Compose.
+  environment:
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  no_new_privileges: true
+  healthcheck:
+    test: [CMD, nc, -z, 127.0.0.1, '9200']
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 10s
+  resources:
+    cpus: "1.0"
+    memory: 512M
+  pause_reason: standalone Elasticsearch decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 9201
+    host: 9201
+    container: 9200
+    attribution: tunnel-join
+logs:
+  dir: elasticpot
+  file: elasticpot.json
+  mount: /elasticpot/log
+ingest:
+  read_from: enriched
+  index: honeypot-v2
+  persona:
+    persona_id: nexusai-analytics-legacy
+    site_id: nexusai-berlin-analytics
+    asset_id: analytics-es-04
+    organization: NexusAI Research GmbH
+enrichment:
+  roster: enrich_line
+dashboard:
+  kind: Elasticpot
+  what: "Elasticsearch emulation: the queries and URLs attackers sent"
+  protocols: [http]
+  ingress: [portbridge]
+  columns:
+    - {header: url, field: url, mono: true}
+    - {header: event, field: eventid, mono: true}
+  artefacts:
+    - {label: Request, field: request}
+    - {label: What the sensor recorded, field: message}
+  tops:
+    - {label: URLs, field: url}
+  measures:
+    - {label: recon requests, match: {eq: {field: eventid, values: [elasticpot.recon]}}}
+    - {label: attacks, match: {eq: {field: eventid, values: [elasticpot.attack]}}}

@@ -1,0 +1,93 @@
+# api-honeypot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: api-honeypot
+kind: sensor
+status: enabled
+description: >-
+  API, cloud-metadata, Kubernetes and LLM probe bait. The same binary as http-honeypot
+  with another persona; also the relay target of the sonicwall-sma decoy.
+issues: [3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-http-honeypot@sha256:d091f79a311f2f7df5c8c7eeaa2451e27dfa25d5898ef585aec3bce43d1f370a
+  source: arcane/home/honeypot-http/http-honeypot
+stack:
+  name: sensor-api-honeypot
+  service: api-honeypot
+  subnet: 10.200.22.0/24
+  header: |
+    #3593 (phase 6): the API/cloud decoy hp-api-honeypot as a sensor stack,
+    pinned to the homeserver. Same image as sensor-http (one build serves both,
+    arcane/home/honeypot-http/http-honeypot); the Compose service in
+    arcane/home/honeypot-http/compose.yml stays defined as the rollback.
+
+    Differences a stack forces, and what covers them:
+    - The port publishes in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW DNATed flows to 18083
+      unless they come from the VPS hub on wg0 or from a local container to
+      10.8.0.2 (#3769): the sonicwall-sma decoy calls 10.8.0.2:18083 as its AMC
+      relay hop, and that path stays open.
+    - `security_opt` is not supported. Gate (#3593): non-root (65534), cap_drop
+      ALL, read_only, FROM scratch with no setuid/setgid file or file
+      capability (same digest as sensor-http).
+    - The healthcheck is restated (the image's HEALTHCHECK is the same) because
+      the lint requires it in the stack.
+
+    Reached from the VPS on public 8888 (portbridge, PROXY header).
+  environment:
+    LISTEN_ADDR: :8080
+    SERVER_HEADER: envoy
+    SENSOR_NAME: api-honeypot
+    PERSONA_ID: nexusai-platform
+    SITE_ID: nexusai-eu-cloud
+    ASSET_ID: platform-gw-03
+    ORGANIZATION: NexusAI Research GmbH
+    LOG_FILE: /var/log/honeypot/api.json
+    PROXY_PROTOCOL: '1'
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: [CMD, /honeypot, -healthcheck]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 5s
+  resources:
+    cpus: "1.0"
+    memory: 256M
+  pause: unit
+  pause_reason: pause together with sensor-sonicwall-sma, whose AMC relay hop calls it
+ports:
+  - proto: tcp
+    public: 8888
+    host: 18083
+    container: 8080
+    attribution: proxy-protocol
+logs:
+  dir: api-honeypot
+  file: api.json
+ingest:
+  read_from: raw
+  index: honeypot-v2
+enrichment:
+  roster: none
+dashboard:
+  kind: API honeypot
+  what: "Fake API surface: the calls made against it and the status each got"
+  protocols: [http]
+  ingress: [portbridge]
+  columns:
+    - {header: request, field: path, mono: true}
+    - {header: method, field: method, mono: true}
+    - {header: status, field: status}
+    - {header: user agent, field: user_agent}
+  artefacts:
+    - {label: Headers, field: headers}
+  tops:
+    - {label: endpoints, field: path}
+    - {label: user agents, field: user_agent}
+  measures:
+    - {label: API calls, match: {has: path}}
+    - {label: unauthorized (401/403), match: {eq: {field: status, values: ['401', '403']}}}

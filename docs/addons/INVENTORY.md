@@ -1,15 +1,16 @@
 # Sensor inventory: where every sensor is wired today (#4112)
 
-Snapshot of `main` at ce26f80d (2026-12-22), with the three pilots adopted. The two
-tables are the output of
+Snapshot of `main` at ce26f80d (2026-12-22), after the adoption of every sensor except the
+two Elasticsearch decoys. The two tables are the output of
 `scripts/apiary addon inventory --dashboard <apiary-dashboard>/src/lib/sensorSpecs.ts`,
 which reads the files listed below; re-run it to refresh them. The add-on manifests
-(`addons/*/addon.yaml`, [EXAMPLE.md](EXAMPLE.md)) are meant to replace this hand-kept
-spread one sensor at a time.
+(`addons/*/addon.yaml`, [EXAMPLE.md](EXAMPLE.md)) own the rows marked generated for every
+`enabled` sensor.
 
 ## The places a sensor touches
 
-A sensor is not one file. Today it is spread over these places, each kept by hand:
+A sensor is not one file. It is spread over these places; the last column says what the
+add-on tool does with each:
 
 | # | place | file | what it holds | add-on |
 |---|---|---|---|---|
@@ -38,33 +39,33 @@ the sensor's add-on status.
 
 | sensor | stack | public → host (RULES) | firewall | guard | Filebeat reads | persona | add-on |
 |---|---|---|---|---|---|---|---|
-| api-honeypot | sensor-api-honeypot | tcp/8888→18083:pp | ✓ | ✓ | raw `/logs/api-honeypot/*.json` |  |  |
-| beelzebub | sensor-beelzebub | tcp/389→19389<br>tcp/2200→19220<br>tcp/8000→19800<br>tcp/8880→19880 | ✓ | ✓ | enriched ← `beelzebub/beelzebub.json` (enrich_beelzebub_line) | ✓ |  |
-| canarytokens | canarytokens | – | ✓ | ✓ | raw `/logs/canarytokens/*.json` |  |  |
-| cisco-asa-honeypot | sensor-cisco-asa | tcp/8443→8443:pp<br>udp/500→500 | ✓ | ✓ | enriched ← `cisco-asa-honeypot/cisco-asa-honeypot.json` (enrich_line) |  |  |
-| citrix-honeypot | sensor-citrix | tcp/4443→443:pp | ✓ | ✓ | enriched ← `citrix-honeypot/citrix-honeypot.json` (enrich_line) |  |  |
-| conpot | sensor-conpot | tcp/102→102:pp<br>tcp/502→502:pp<br>tcp/44818→44818:pp<br>udp/161→19161<br>udp/623→623<br>udp/47808→47808 | ✓ | ✓ | see notes | ✓ |  |
-| conpot-guardian | sensor-conpot-guardian | tcp/10001→10001:pp | ✓ | ✓ | see notes | ✓ |  |
-| conpot-iec104 | sensor-conpot-iec104 | tcp/2404→2404:pp | ✓ | ✓ | see notes | ✓ |  |
-| conpot-kamstrup | sensor-conpot-kamstrup | tcp/1025→1025:pp<br>tcp/50100→50100:pp | ✓ | ✓ | see notes | ✓ |  |
-| conpot-s7-1200 | sensor-conpot-s7-1200 | tcp/1102→1102:pp<br>tcp/1502→1502:pp | ✓ | ✓ | see notes | ✓ |  |
-| conpot-s7-1500 | sensor-conpot-s7-1500 | tcp/2102→2102:pp<br>tcp/2502→2502:pp | ✓ | ✓ | see notes | ✓ |  |
-| cowrie | sensor-cowrie | tcp/22→19022<br>tcp/23→19023 | ✓ | ✓ | enriched ← `cowrie/cowrie.json` (enrich_line) | ✓ |  |
-| dicompot | sensor-dicompot | tcp/11112→11112:pp | ✓ | ✓ | raw `/logs/dicompot/*.json` |  |  |
-| dionaea | sensor-dionaea | tcp/21→21<br>tcp/135→135<br>tcp/445→445<br>tcp/1433→1433<br>tcp/1723→1723<br>tcp/1883→1883<br>tcp/3306→3306<br>tcp/5060→5060<br>tcp/9100→9100<br>tcp/11211→11211<br>tcp/27017→27017<br>udp/69→1069<br>udp/1900→1900<br>udp/5060→5060 | ✓ | ✓ | enriched ← `dionaea/dionaea.json` (enrich_line) |  |  |
-| dnp3 | sensor-dnp3 | tcp/20000→20000:pp | ✓ | ✓ | raw `/logs/dnp3/*.json` |  |  |
+| api-honeypot | sensor-api-honeypot | tcp/8888→18083:pp | ✓ | ✓ | raw `/logs/api-honeypot/*.json` |  | enabled |
+| beelzebub | sensor-beelzebub | tcp/389→19389<br>tcp/2200→19220<br>tcp/8000→19800<br>tcp/8880→19880 | ✓ | ✓ | enriched ← `beelzebub/beelzebub.json` (enrich_beelzebub_line) | ✓ | enabled |
+| canarytokens | canarytokens | – | ✓ | ✓ | raw `/logs/canarytokens/*.json` |  | enabled |
+| cisco-asa-honeypot | sensor-cisco-asa | tcp/8443→8443:pp<br>udp/500→500 | ✓ | ✓ | enriched ← `cisco-asa-honeypot/cisco-asa-honeypot.json` (enrich_line) |  | enabled |
+| citrix-honeypot | sensor-citrix | tcp/4443→443:pp | ✓ | ✓ | enriched ← `citrix-honeypot/citrix-honeypot.json` (enrich_line) |  | enabled |
+| conpot | sensor-conpot | tcp/102→102:pp<br>tcp/502→502:pp<br>tcp/44818→44818:pp<br>udp/161→19161<br>udp/623→623<br>udp/47808→47808 | ✓ | ✓ | see notes | ✓ | enabled |
+| conpot-guardian | sensor-conpot-guardian | tcp/10001→10001:pp | ✓ | ✓ | see notes | ✓ | enabled |
+| conpot-iec104 | sensor-conpot-iec104 | tcp/2404→2404:pp | ✓ | ✓ | see notes | ✓ | enabled |
+| conpot-kamstrup | sensor-conpot-kamstrup | tcp/1025→1025:pp<br>tcp/50100→50100:pp | ✓ | ✓ | see notes | ✓ | enabled |
+| conpot-s7-1200 | sensor-conpot-s7-1200 | tcp/1102→1102:pp<br>tcp/1502→1502:pp | ✓ | ✓ | see notes | ✓ | enabled |
+| conpot-s7-1500 | sensor-conpot-s7-1500 | tcp/2102→2102:pp<br>tcp/2502→2502:pp | ✓ | ✓ | see notes | ✓ | enabled |
+| cowrie | sensor-cowrie | tcp/22→19022<br>tcp/23→19023 | ✓ | ✓ | enriched ← `cowrie/cowrie.json` (enrich_line) | ✓ | enabled |
+| dicompot | sensor-dicompot | tcp/11112→11112:pp | ✓ | ✓ | raw `/logs/dicompot/*.json` |  | enabled |
+| dionaea | sensor-dionaea | tcp/21→21<br>tcp/135→135<br>tcp/445→445<br>tcp/1433→1433<br>tcp/1723→1723<br>tcp/1883→1883<br>tcp/3306→3306<br>tcp/5060→5060<br>tcp/9100→9100<br>tcp/11211→11211<br>tcp/27017→27017<br>udp/69→1069<br>udp/1900→1900<br>udp/5060→5060 | ✓ | ✓ | enriched ← `dionaea/dionaea.json` (enrich_line) | ✓ | enabled |
+| dnp3 | sensor-dnp3 | tcp/20000→20000:pp | ✓ | ✓ | raw `/logs/dnp3/*.json` |  | enabled |
 | dns-honeypot | sensor-dns-honeypot | udp/53→19053 | ✓ | ✓ | enriched ← `dns-honeypot/dns-honeypot.json` (enrich_line) |  | enabled |
-| elasticpot | sensor-elasticpot | tcp/9201→9201 | ✓ | ✓ | enriched ← `elasticpot/elasticpot.json` (enrich_line) | ✓ |  |
+| elasticpot | sensor-elasticpot | tcp/9201→9201 | ✓ | ✓ | enriched ← `elasticpot/elasticpot.json` (enrich_line) | ✓ | pilot |
 | endlessh | sensor-endlessh | tcp/2022→19024:pp | ✓ | ✓ | raw `/logs/endlessh/*.json` |  | enabled |
-| galah | sensor-galah | tcp/8889→8888 | ✓ | ✓ | enriched ← `galah/event_log.json` (enrich_galah_line) | ✓ |  |
-| hellpot | sensor-hellpot | tcp/8080→8080 | ✓ | ✓ | enriched ← `hellpot/HellPot.log` (enrich_hellpot_line) | ✓ |  |
-| http-honeypot | sensor-http | tcp/8081→19081:pp | ✓ | ✓ | enriched ← `http-honeypot/http.json` (enrich_line) |  |  |
+| galah | sensor-galah | tcp/8889→8888 | ✓ | ✓ | enriched ← `galah/event_log.json` (enrich_galah_line) | ✓ | enabled |
+| hellpot | sensor-hellpot | tcp/8080→8080 | ✓ | ✓ | enriched ← `hellpot/HellPot.log` (enrich_hellpot_line) | ✓ | enabled |
+| http-honeypot | sensor-http | tcp/8081→19081:pp | ✓ | ✓ | enriched ← `http-honeypot/http.json` (enrich_line) |  | enabled |
 | mailoney | sensor-mailoney | tcp/25→25 | ✓ | ✓ | enriched ← `mailoney/mailoney.json` (enrich_line) |  | enabled |
-| multipot | sensor-multipot | tcp/110→19110:pp<br>tcp/143→19143:pp<br>tcp/1080→19180:pp<br>tcp/2375→19375:pp<br>tcp/2575→19257:pp<br>tcp/5432→19432:pp<br>tcp/5555→19555:pp<br>tcp/5900→19590:pp<br>tcp/6379→19379:pp<br>tcp/9200→19200:pp | ✓ | ✓ | enriched ← `multipot/multipot.json` (enrich_line) |  |  |
-| rdp-honeypot | sensor-rdp | tcp/3389→3389:pp | ✓ | ✓ | enriched ← `rdp-honeypot/rdp-honeypot.json` (enrich_line) |  |  |
-| sentrypeer | sensor-sentrypeer | tcp/5070→5070<br>udp/5070→5070 | ✓ | ✓ | enriched ← `sentrypeer/sentrypeer.json` (enrich_sentrypeer_line) | ✓ |  |
-| snare | sensor-snare | – | ✓ | ✓ | see notes |  |  |
-| sonicwall-sma-honeypot | sensor-sonicwall-sma | tcp/8543→8543:pp | ✓ | ✓ | enriched ← `sonicwall-sma-honeypot/sonicwall-sma-honeypot.json` (enrich_line) |  |  |
+| multipot | sensor-multipot | tcp/110→19110:pp<br>tcp/143→19143:pp<br>tcp/1080→19180:pp<br>tcp/2375→19375:pp<br>tcp/2575→19257:pp<br>tcp/5432→19432:pp<br>tcp/5555→19555:pp<br>tcp/5900→19590:pp<br>tcp/6379→19379:pp<br>tcp/9200→19200:pp | ✓ | ✓ | enriched ← `multipot/multipot.json` (enrich_line) |  | pilot |
+| rdp-honeypot | sensor-rdp | tcp/3389→3389:pp | ✓ | ✓ | enriched ← `rdp-honeypot/rdp-honeypot.json` (enrich_line) |  | enabled |
+| sentrypeer | sensor-sentrypeer | tcp/5070→5070<br>udp/5070→5070 | ✓ | ✓ | enriched ← `sentrypeer/sentrypeer.json` (enrich_sentrypeer_line) | ✓ | enabled |
+| snare | sensor-snare | – | ✓ | ✓ | see notes |  | enabled |
+| sonicwall-sma-honeypot | sensor-sonicwall-sma | tcp/8543→8543:pp | ✓ | ✓ | enriched ← `sonicwall-sma-honeypot/sonicwall-sma-honeypot.json` (enrich_line) |  | enabled |
 
 ## Code and scripts that name each sensor
 
@@ -146,5 +147,7 @@ Enrichment roster sources without an EXPOSURE row (no own public port):
 
 They are the first adopted add-ons (`status: enabled`): the manifest owns the stack file,
 the image digest, the guard row and the raw Filebeat path. Going live is the coordinated
-deploy in [EXAMPLE.md](EXAMPLE.md), "Going live". Every other sensor is ported in batches
-(the batch plan is on #4112), first as `status: pilot`, then adopted.
+deploy in [EXAMPLE.md](EXAMPLE.md), "Going live". Every other sensor followed in
+batches (the plan is on #4112) and is `enabled` too, except multipot and elasticpot: the
+Elasticsearch decoys stay `status: pilot`, with their hand-written files as owner, until
+their live adoption is decided.

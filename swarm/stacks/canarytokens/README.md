@@ -1,5 +1,9 @@
 # canarytokens (#4839, #3587 phase G)
 
+> `stack.yml` is generated from `addons/canarytokens/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The canarytokens platform from the Compose project `honeypot-canarytokens` as
 a stack pinned to the homeserver (`node.hostname == supermicro`): `frontend`
 (the token create/manage API the dashboard backend calls), `switchboard`

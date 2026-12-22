@@ -1,5 +1,9 @@
 # sensor-conpot-s7-1500 (#3593, phase 6)
 
+> `stack.yml` is generated from `addons/conpot-s7-1500/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The Conpot Siemens S7-1500 persona `hp-conpot-s7-1500` as a swarm stack pinned
 to the homeserver (`node.labels.sensor == true`), publishing host port(s)
 2102/2502/tcp in `mode: host`. From the VPS, portbridge forwards public 2102/2502
