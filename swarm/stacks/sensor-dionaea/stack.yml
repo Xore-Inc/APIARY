@@ -171,7 +171,7 @@ services:
       - CMD
       - python3
       - -c
-      - "import socket\nsocket.create_connection(('127.0.0.1', 445), 3).close()\nimport os, sys\nstat_path = '/sys/fs/cgroup/memory.stat'\nmax_path = '/sys/fs/cgroup/memory.max'\nif os.path.exists(stat_path) and os.path.exists(max_path):\n    limit = open(max_path).read().strip()\n    anon = 0\n    for line in open(stat_path):\n        key, _, value = line.partition(' ')\n        if key == 'anon':\n            anon = int(value)\n    if limit != 'max' and anon >= int(limit) * 0.9:\n        sys.exit(1)\n"
+      - "import socket\ns = socket.create_connection(('127.0.0.1', 21), 3)\nassert s.recv(1)\ns.close()\nimport os, sys\nstat_path = '/sys/fs/cgroup/memory.stat'\nmax_path = '/sys/fs/cgroup/memory.max'\nif os.path.exists(stat_path) and os.path.exists(max_path):\n    limit = open(max_path).read().strip()\n    anon = 0\n    for line in open(stat_path):\n        key, _, value = line.partition(' ')\n        if key == 'anon':\n            anon = int(value)\n    if limit != 'max' and anon >= int(limit) * 0.9:\n        sys.exit(1)\n"
       interval: 30s
       timeout: 5s
       retries: 3

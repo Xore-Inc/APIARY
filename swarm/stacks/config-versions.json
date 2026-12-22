@@ -4,6 +4,7 @@
   "elk_filebeat_config_v2": "9ff1fdfcd36433577326ae7a61a30c2128c6403c9650da3d4cafe6eee3d7b6d9",
   "elk_filebeat_config_v3": "5bbc293d72037dcc5fc17f59955ae220ff30ad692ec9b6612abd05632a59ee5d",
   "elk_filebeat_config_v4": "854c8ad344cde53ac5bb161b2e9fceed529f8bc81f882fb3122a52599c4ad87c",
+  "elk_filebeat_config_v5": "4641f0551a80650f87583d1941c15e5645d06b4c1a6b9f9831e6e6a3e0541ed2",
   "elk_importer_script_v1": "ef766fbc120d9ff957c7fc789f8472b83928632c128443435213eee424328181",
   "elk_zeek_extract_v1": "879f883fee1da39241e440d45d0dc379611d388f4620a6af1fa02c7d4250ce64",
   "elk_zeek_local_v1": "7d07a51d95f1d0725ef0d0ac58d06ced5697c2bacb3d80c349eb6ce721c718a7",
