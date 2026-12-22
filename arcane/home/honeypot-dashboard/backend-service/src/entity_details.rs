@@ -789,6 +789,10 @@ pub struct IocDetailQuery {
 pub struct TimelineQuery {
     pub range: Option<String>,
     pub limit: Option<u64>,
+    pub size: Option<usize>,
+    pub page: Option<usize>,
+    pub cursor: Option<String>,
+    pub kind: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1511,6 +1515,10 @@ fn identity_ips(doc: &Value) -> Vec<String> {
 
 const TIMELINE_DEFAULT_LIMIT: u64 = 100;
 const TIMELINE_MAX_LIMIT: u64 = 500;
+const TIMELINE_MAX_PAGE: usize = 100;
+/// The kinds an item can have, with the names the filter shows.
+const TIMELINE_KINDS: &[(&str, &str)] =
+    &[("event", "Event"), ("alert", "Alert"), ("capture", "Payload capture"), ("canary", "Canarytoken"), ("anomaly", "ML anomaly"), ("llm", "LLM analysis")];
 
 fn timeline_events_body(entity: &Entity, range: &str, limit: u64) -> Value {
     json!({"size": limit, "track_total_hits": true, "sort": [{"@timestamp": {"order": "desc"}}], "query": entity_scope(entity, range)})
@@ -1666,17 +1674,23 @@ fn entity_json(entity: &Entity) -> Value {
     params(
         ("id" = inline(String), Path, description = "Entity id `kind:value`: ip:1.2.3.4 (alias source:), cidr:1.2.3.0/24 (network:; encode the slash), asn:13335, session:<id>, payload:<sha256> (hash:), identity:<attackers-v1 id>, campaign:<cidr>, cluster:<kind>:<value>, ioc:<kind>:<value>. A bare id is inferred: address, CIDR, AS<n>, 32/40/64-digit hex hash, else session."),
         ("range" = inline(Option<String>), Query, description = "1h, 6h, 24h (default), 7d or 30d."),
-        ("limit" = inline(Option<u64>), Query, description = "Items to return, 1-500 (default 100).")
+        ("limit" = inline(Option<u64>), Query, description = "Items to return, 1-500 (default 100). Without `size` only."),
+        ("size" = inline(Option<usize>), Query, description = "Items per page, 1-100 (apiary-dashboard#450). With it the answer is one page of the newest 500 items and carries `paging`, `kinds`, `kind` and `note`."),
+        ("page" = inline(Option<usize>), Query, description = "With `size`: the 1-based page; past the last page answers the last."),
+        ("cursor" = inline(Option<String>), Query, description = "With `size`: the `next` or `prev` cursor of an earlier answer. Replaces `page`; items that arrived since do not shift the page."),
+        ("kind" = inline(Option<String>), Query, description = "With `size`: only event, alert, capture, canary, anomaly or llm; `all` is every kind.")
     ),
     responses(
-        (status = 200, description = "{id, entity: {kind, value}, range, total, items: [{id, at, kind, title, detail, severity, href}]}, newest first. kind is event, alert, capture, canary, anomaly or llm; severity is critical/high/medium/low/info or null; href is the dashboard route of the record. total is the number of items found before the limit. Nothing in range is an empty `items` list. ML anomalies match the entity's address or the ids of its returned events; LLM analyses its address, sessions or payload hash. Fleet addresses are excluded.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "{id, entity: {kind, value}, range, total, items: [{id, at, kind, title, detail, severity, href}]}, newest first. kind is event, alert, capture, canary, anomaly or llm; severity is critical/high/medium/low/info or null; href is the dashboard route of the record. total is the number of items found before the limit. Nothing in range is an empty `items` list. With `size` also paging: {page, pages, size, total, next, prev, range_text}, kinds: [{value, label}] counted over every listed item, kind, and note (null, or how many events the range has beyond the listed ones). ML anomalies match the entity's address or the ids of its returned events; LLM analyses its address, sessions or payload hash. Fleet addresses are excluded.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Malformed id, bad range or bad limit.", body = String),
         (status = 404, description = "Identity or campaign does not exist, or the id is a fleet address.", body = String),
         (status = 502, description = "Elasticsearch failed.", body = String)
     ), security(("serviceToken" = [])))]
 pub async fn entity_timeline(State(state): State<AppState>, Path(id): Path<String>, Query(query): Query<TimelineQuery>) -> Response {
     let range = range_or(&query.range, "24h")?;
-    let limit = query.limit.unwrap_or(TIMELINE_DEFAULT_LIMIT);
+    let paged = timeline_page(&query)?;
+    // Pages are cut from everything one read may hold.
+    let limit = if paged.is_some() { TIMELINE_MAX_LIMIT } else { query.limit.unwrap_or(TIMELINE_DEFAULT_LIMIT) };
     if limit == 0 || limit > TIMELINE_MAX_LIMIT {
         return Err((StatusCode::BAD_REQUEST, format!("limit must be 1-{TIMELINE_MAX_LIMIT}")));
     }
@@ -1697,7 +1711,72 @@ pub async fn entity_timeline(State(state): State<AppState>, Path(id): Path<Strin
         async { match llm_body { Some(body) => state.es.search_index(&["llm-analysis"], body).await, None => Ok(Value::Null) } },
     )
     .map_err(bad_gateway)?;
-    Ok((StatusCode::OK, Json(timeline_response(&entity, &range, limit as usize, &events, &ml, &llm))))
+    let answer = timeline_response(&entity, &range, limit as usize, &events, &ml, &llm);
+    let answer = match paged {
+        Some(page) => paged_timeline(answer, &page, total(&events)),
+        None => answer,
+    };
+    Ok((StatusCode::OK, Json(answer)))
+}
+
+/// Which page of the timeline a caller wants (apiary-dashboard#450).
+struct TimelinePage {
+    size: usize,
+    page: Option<usize>,
+    cursor: Option<crate::keyset_cursor::KeyCursor>,
+    kind: Option<String>,
+}
+
+/// The page asked for; none without `size`, the answer older callers know.
+fn timeline_page(query: &TimelineQuery) -> Result<Option<TimelinePage>, (StatusCode, String)> {
+    let bad = |message: String| (StatusCode::BAD_REQUEST, message);
+    let Some(size) = query.size else { return Ok(None) };
+    if size == 0 || size > TIMELINE_MAX_PAGE {
+        return Err(bad(format!("size must be 1-{TIMELINE_MAX_PAGE}")));
+    }
+    let kind = query.kind.clone().filter(|kind| !kind.is_empty() && kind != "all");
+    if let Some(kind) = kind.as_deref().filter(|kind| !TIMELINE_KINDS.iter().any(|(id, _)| id == kind)) {
+        return Err(bad(format!("kind {kind:?} is not a timeline kind")));
+    }
+    let cursor = crate::keyset_cursor::decode(query.cursor.as_deref()).map_err(bad)?;
+    Ok(Some(TimelinePage { size, page: query.page, cursor, kind }))
+}
+
+/// One page of the merged timeline: the items of the wanted kind, the kinds
+/// with their counts, the pager, and a note when the range has more events
+/// than the timeline lists.
+fn paged_timeline(mut answer: Value, want: &TimelinePage, events_in_range: u64) -> Value {
+    let all = answer["items"].as_array().cloned().unwrap_or_default();
+    let count = |kind: &str| all.iter().filter(|item| item["kind"] == kind).count();
+    let label = |name: &str, n: usize| format!("{name} ({})", crate::display::count(n as u64));
+    let mut kinds = vec![json!({"value": "all", "label": label("All", all.len())})];
+    kinds.extend(
+        TIMELINE_KINDS
+            .iter()
+            .map(|(id, name)| (id, name, count(id)))
+            .filter(|(id, _, n)| *n > 0 || want.kind.as_deref() == Some(id))
+            .map(|(id, name, n)| json!({"value": id, "label": label(name, n)})),
+    );
+    let listed: Vec<&Value> = all.iter().filter(|item| want.kind.as_deref().is_none_or(|kind| item["kind"] == kind)).collect();
+    let key = |i: usize| vec![listed[i]["kind"].clone(), listed[i]["id"].clone()];
+    let window = crate::keyset_cursor::window(listed.len(), want.size, want.cursor.as_ref(), want.page, key);
+    let shown: Vec<Value> = listed[window.start..window.end].iter().map(|item| (*item).clone()).collect();
+    let page = window.page(want.size);
+    answer["paging"] =
+        crate::keyset_cursor::paging(page, want.size, window.start, shown.len(), listed.len(), (window.next, window.prev));
+    answer["kinds"] = json!(kinds);
+    answer["kind"] = json!(want.kind.as_deref().unwrap_or("all"));
+    answer["note"] = if events_in_range > TIMELINE_MAX_LIMIT {
+        json!(format!(
+            "The timeline lists the newest {} entries. This time range has {} events.",
+            crate::display::count(all.len() as u64),
+            crate::display::count(events_in_range)
+        ))
+    } else {
+        Value::Null
+    };
+    answer["items"] = json!(shown);
+    answer
 }
 
 /// The timeline document from the three store responses (`Null` for a store
@@ -2852,6 +2931,51 @@ mod tests {
         assert_eq!(body["items"][1]["kind"], "event");
         let empty = timeline_response(&Entity::Asn(1), "now-1h", 10, &json!({}), &Value::Null, &Value::Null);
         assert_eq!((empty["total"].clone(), empty["items"].clone()), (json!(0), json!([])));
+    }
+
+    fn timeline_query(size: Option<usize>, kind: Option<&str>) -> TimelineQuery {
+        TimelineQuery { range: None, limit: None, size, page: None, cursor: None, kind: kind.map(String::from) }
+    }
+
+    #[test]
+    fn a_timeline_page_is_asked_for_by_size_and_checked() {
+        assert!(timeline_page(&timeline_query(None, Some("nonsense"))).unwrap().is_none(), "older callers name no size");
+        assert!(timeline_page(&timeline_query(Some(0), None)).is_err());
+        assert!(timeline_page(&timeline_query(Some(101), None)).is_err());
+        assert!(timeline_page(&timeline_query(Some(50), Some("nonsense"))).is_err());
+        assert!(timeline_page(&timeline_query(Some(50), Some("all"))).unwrap().unwrap().kind.is_none());
+        let junk = TimelineQuery { cursor: Some("junk".into()), ..timeline_query(Some(50), None) };
+        assert!(timeline_page(&junk).is_err());
+    }
+
+    #[test]
+    fn the_pages_hold_every_item_once_even_when_newer_ones_arrive() {
+        let items = |newer: usize| -> Vec<Value> {
+            (0..newer + 120).map(|i| json!({"id": format!("e{}", newer + 120 - i), "kind": if i % 10 == 0 { "alert" } else { "event" }})).collect()
+        };
+        let read = |newer: usize, cursor: Option<&str>, kind: Option<&str>| {
+            let query = TimelineQuery { cursor: cursor.map(String::from), ..timeline_query(Some(50), kind) };
+            paged_timeline(json!({"items": items(newer)}), &timeline_page(&query).unwrap().unwrap(), 120)
+        };
+        let ids = |answer: &Value| answer["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let first = read(0, None, None);
+        assert_eq!((ids(&first).len(), first["paging"]["pages"].clone(), first["paging"]["range_text"].clone()), (50, json!(3), json!("1–50 of 120")));
+        assert_eq!(first["kinds"], json!([{"value": "all", "label": "All (120)"}, {"value": "event", "label": "Event (108)"}, {"value": "alert", "label": "Alert (12)"}]));
+        assert!(first["note"].is_null());
+        // Ten newer items push the list down; the next page still follows on.
+        let second = read(10, first["paging"]["next"].as_str(), None);
+        assert_eq!(ids(&second).first().map(String::as_str), Some("e70"));
+        let alerts = read(0, None, Some("alert"));
+        assert_eq!((ids(&alerts).len(), alerts["paging"]["pages"].clone(), alerts["kind"].clone()), (12, json!(1), json!("alert")));
+        let none = read(0, None, Some("llm"));
+        assert_eq!((ids(&none).len(), none["kinds"][3].clone()), (0, json!({"value": "llm", "label": "LLM analysis (0)"})));
+    }
+
+    #[test]
+    fn a_timeline_that_leaves_events_out_says_so() {
+        let page = timeline_page(&timeline_query(Some(50), None)).unwrap().unwrap();
+        let answer = paged_timeline(json!({"items": [{"id": "e1", "kind": "event"}]}), &page, 12_345);
+        assert_eq!(answer["note"], "The timeline lists the newest 1 entries. This time range has 12,345 events.");
     }
 
     #[test]
