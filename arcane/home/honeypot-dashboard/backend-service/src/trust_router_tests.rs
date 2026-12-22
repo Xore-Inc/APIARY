@@ -166,6 +166,7 @@ async fn enforce_refuses_a_viewer_whatever_the_role_header_says() {
     // included, while an admin still gets past the boundary.
     for (method, uri) in [
         ("POST", "/api/v1/alerts/k1/ack"),
+        ("POST", "/api/v1/alerts/ack-all"),
         ("POST", "/api/v1/canarytokens"),
         ("POST", "/api/v1/config/validate"),
         ("PUT", "/api/v1/preferences"),

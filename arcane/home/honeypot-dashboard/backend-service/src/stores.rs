@@ -46,8 +46,13 @@ pub struct StoreQuery {
     /// per-source census (`source_buckets` + `source_other`) to the page.
     /// Other routes ignore this; the payloads handler is the only consumer,
     /// matching how `q`/`ip` grew here before it.
+    /// `counts` on a generic store with a counted field (`count_field`)
+    /// appends how many documents carry each of its values.
     #[serde(default)]
     pub aggs: Option<String>,
+    /// One value of that counted field; the list holds only its documents.
+    #[serde(default)]
+    pub facet: Option<String>,
     /// The window of a store sorted by a date (store_window.rs): `all`, or a
     /// duration such as `24h` or `7d`. `from`/`to` replace it. Unset, the
     /// store is unbounded, as it always was.
@@ -206,7 +211,36 @@ async fn store_page(
     q: &StoreQuery,
     extra_filter: Option<Value>,
 ) -> anyhow::Result<Value> {
-    store_page_excluding(state, indices, sort_field, unmapped_type, q, extra_filter, &[]).await
+    store_page_excluding(state, indices, (sort_field, unmapped_type), q, extra_filter, &[], None).await
+}
+
+/// Where the page starts. Elasticsearch refuses a page that reaches past the
+/// first 10,000 rows, so a later one answers the last page it can serve, and
+/// every answer says where it starts (as events.rs does).
+fn window_start(q: &StoreQuery) -> u64 {
+    q.offset.min(10_000 - q.size.min(100))
+}
+
+/// The field a generic store counts its documents by (`aggs=counts`) and
+/// narrows to one value of (`facet=`).
+fn count_field(name: &str) -> Option<&'static str> {
+    match name {
+        "agent-campaigns" => Some("matched_categories.keyword"),
+        "problem-reports" => Some("status"),
+        _ => None,
+    }
+}
+
+/// Adds the counts and the one chosen value to a list search. The value is a
+/// post filter: the counts stay those of the whole list, so the other values
+/// keep their numbers while one is chosen.
+fn with_counts(body: &mut Value, field: &str, q: &StoreQuery) {
+    if q.aggs.as_deref() == Some("counts") {
+        body["aggs"] = json!({"counts": {"terms": {"field": field, "size": 50}}});
+    }
+    if let Some(value) = q.facet.as_deref().filter(|value| !value.is_empty()) {
+        body["post_filter"] = json!({"term": {field: value}});
+    }
 }
 
 /// The request body every store list search sends: paging, sort, query and
@@ -231,7 +265,7 @@ fn store_search_body(
         },
     };
     let mut body = json!({
-        "from": q.offset,
+        "from": window_start(q),
         "size": q.size.min(100),
         "track_total_hits": true,
         "sort": sort_spec(sort_field, unmapped_type),
@@ -246,11 +280,11 @@ fn store_search_body(
 async fn store_page_excluding(
     state: &AppState,
     indices: &[&str],
-    sort_field: &str,
-    unmapped_type: &str,
+    (sort_field, unmapped_type): (&str, &str),
     q: &StoreQuery,
     extra_filter: Option<Value>,
     excludes: &[&str],
+    counted: Option<&str>,
 ) -> anyhow::Result<Value> {
     // A store sorted by a date is a time-bound list: its window bounds the
     // query (the handlers validate it first, so a refusal here is not expected).
@@ -263,6 +297,9 @@ async fn store_page_excluding(
     if let Some(clause) = window {
         body["query"] = json!({"bool": {"filter": [clause, body["query"].clone()]}});
     }
+    if let Some(field) = counted {
+        with_counts(&mut body, field, q);
+    }
     if q.paging.as_deref() == Some("cursor") {
         let size = q.size.clamp(1, 100);
         let page = state.es.search_cursor(indices, body, size, q.after.as_deref()).await?;
@@ -272,7 +309,11 @@ async fn store_page_excluding(
     let result = state.es.search_index(indices, body).await?;
     let total = result["hits"]["total"]["value"].as_u64().unwrap_or(0);
     let rows: Vec<Value> = result["hits"]["hits"].as_array().map(|hits| hits.iter().map(store_row).collect()).unwrap_or_default();
-    Ok(json!({"total": total, "rows": rows}))
+    let mut page = json!({"total": total, "offset": window_start(q), "rows": rows});
+    if let Some(buckets) = result["aggregations"]["counts"]["buckets"].as_array() {
+        page["counts"] = buckets.iter().map(|b| json!({"key": b["key"], "count": b["doc_count"]})).collect();
+    }
+    Ok(page)
 }
 
 /// One store row: the hit's document, with its id riding along.
@@ -415,7 +456,7 @@ pub async fn recordings(
         filter.push(json!({"term": {"source.ip": ip}}));
     }
     let body = json!({
-        "from": q.offset,
+        "from": window_start(&q),
         "size": size,
         "track_total_hits": true,
         "sort": [{"@timestamp": {"order": "desc"}}],
@@ -470,7 +511,7 @@ pub async fn recordings(
             })
         })
         .collect();
-    Ok(Json(json!({"total": total, "rows": rows})))
+    Ok(Json(json!({"total": total, "offset": window_start(&q), "rows": rows})))
 }
 
 #[utoipa::path(
@@ -675,6 +716,79 @@ pub async fn acknowledge(
     Ok(Json(json!({"ok": true, "key": key, "ack": body.ack})))
 }
 
+#[derive(Deserialize)]
+pub struct AckAllBody {
+    #[serde(default)]
+    since: Option<String>,
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    to: Option<String>,
+    /// The preview's `as_of`. Without it the call only counts.
+    #[serde(default)]
+    as_of: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/alerts/ack-all",
+    summary = "Acknowledge every open alert of a window, or count them first.",
+    request_body(content = inline(serde_json::Value), description = "Deserialized by the handler into `AckAllBody`. The shape is left open here on purpose -- see the module doc."),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
+        (status = 415, description = "The `Content-Type` is not `application/json`; the extractor refused the body before the handler ran.", body = String, content_type = "text/plain"),
+        (status = 422, description = "Well-formed but unprocessable: the Json<T> extractor refused the body before the handler ran.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+/// POST /api/v1/alerts/ack-all — the bulk acknowledge (apiary-dashboard#429),
+/// in two steps so that what is confirmed is what is changed.
+///
+/// Without `as_of` nothing is written: the answer is `matching`, the open
+/// alerts of the window, and `as_of`, the moment they were counted. With it,
+/// the open alerts last seen up to that moment are acknowledged; one that
+/// arrived or fired again since stays open. `skipped` counts those the alert
+/// worker rewrote at the same time: they stay open, and repeating the call
+/// takes them too.
+pub async fn acknowledge_all(
+    State(state): State<AppState>,
+    Json(body): Json<AckAllBody>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    const INDEX: &str = "dashboard-alert-state-v1";
+    let now = chrono::Utc::now().to_rfc3339();
+    let as_of = body.as_of.as_deref().unwrap_or(&now);
+    let query = open_alerts(&body, as_of).map_err(bad_request)?;
+    let found = state
+        .es
+        .search_index(&[INDEX], json!({"size": 0, "track_total_hits": true, "query": query}))
+        .await
+        .map_err(bad_gateway)?;
+    let matching = found["hits"]["total"]["value"].as_u64().unwrap_or(0);
+    if body.as_of.is_none() {
+        return Ok(Json(json!({"matching": matching, "as_of": as_of})));
+    }
+    let acknowledged = state
+        .es
+        .update_by_query(&[INDEX], query, "ctx._source.Acknowledged = true", json!({}))
+        .await
+        .map_err(bad_gateway)?;
+    // The page reads the list again at once; a refresh that fails only delays it.
+    if let Err(error) = state.es.refresh(INDEX).await {
+        tracing::warn!(%error, "alert index refresh after the bulk acknowledge failed");
+    }
+    Ok(Json(json!({"acknowledged": acknowledged, "skipped": matching.saturating_sub(acknowledged)})))
+}
+
+/// The open alerts of the body's window, last seen up to `as_of`.
+fn open_alerts(body: &AckAllBody, as_of: &str) -> Result<Value, String> {
+    let window = crate::store_window::window_clause("LastSeen", body.since.as_deref(), body.from.as_deref(), body.to.as_deref())?;
+    let seen = crate::store_window::window_clause("LastSeen", None, None, Some(as_of))?;
+    let filter: Vec<Value> = window.into_iter().chain(seen).collect();
+    Ok(json!({"bool": {"filter": filter, "must_not": [{"term": {"Acknowledged": true}}]}}))
+}
+
 /// (index, sort field, sort field type, sensitive/heavy fields excluded
 /// from list responses). The type is not decoration -- see the sort spec in
 /// store_page_excluding for what a wrong one costs.
@@ -751,7 +865,8 @@ pub(crate) fn store_config(name: &str) -> Option<StoreConfig> {
         ("size" = inline(Option<contract::PositiveInt>), Query, description = "Page size."),
         ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string."),
         ("ip" = inline(Option<String>), Query, description = "Narrow to one source address."),
-        ("aggs" = inline(Option<String>), Query, description = "`sources` adds the payload-inventory source buckets; anything else is ignored."),
+        ("aggs" = inline(Option<String>), Query, description = "`counts` adds `counts`: the documents per value of the store's counted field (`agent-campaigns`: category, `problem-reports`: status), whatever `facet` is."),
+        ("facet" = inline(Option<String>), Query, description = "One value of the counted field; the list and its total hold only those documents."),
         ("since" = inline(Option<String>), Query, description = "Window of a store sorted by a date: `all`, or a duration such as `24h` or `7d`. from/to replace it. Unset, the store is unbounded."),
         ("from" = inline(Option<String>), Query, description = "Window start, RFC 3339, inclusive. Replaces since."),
         ("to" = inline(Option<String>), Query, description = "Window end, RFC 3339, inclusive. Replaces since."),
@@ -779,7 +894,7 @@ pub async fn generic(
         return Err((StatusCode::NOT_FOUND, format!("unknown store {name}")));
     };
     check_store_query(&q, sort)?;
-    let mut page = store_page_excluding(&state, &[index], sort, sort_type, &q, None, excludes)
+    let mut page = store_page_excluding(&state, &[index], (sort, sort_type), &q, None, excludes, count_field(&name))
         .await
         .map_err(store_error)?;
     if name == "dead-letters" {
@@ -999,7 +1114,7 @@ mod store_config_tests {
         // wiring fails here first.
         let (_, sort_field, sort_type, excludes) =
             store_config("canarytokens").expect("canarytokens is a known store");
-        let q = StoreQuery { offset: 0, size: 25, q: None, ip: None, aggs: None, since: None, from: None, to: None, paging: None, after: None };
+        let q = StoreQuery { offset: 0, size: 25, q: None, ip: None, aggs: None, facet: None, since: None, from: None, to: None, paging: None, after: None };
         let body = store_search_body(sort_field, sort_type, &q, None, excludes);
         assert_eq!(body["_source"]["excludes"], json!(["auth_token"]));
 
@@ -1035,6 +1150,55 @@ mod store_config_tests {
         ] {
             assert!(full_document.get(kept).is_some(), "excludes dropped {kept} along with the credential");
         }
+    }
+}
+
+#[cfg(test)]
+mod list_paging_tests {
+    use super::*;
+
+    #[test]
+    fn the_bulk_acknowledge_takes_only_what_was_counted() {
+        let body = |text: &str| serde_json::from_str::<AckAllBody>(text).unwrap();
+        let query = open_alerts(&body(r#"{"from": "2026-12-01T00:00:00Z", "to": "2026-12-08T00:00:00Z"}"#), "2026-12-22T02:00:00Z").unwrap();
+        assert_eq!(
+            query["bool"]["filter"],
+            json!([
+                {"range": {"LastSeen": {"gte": "2026-12-01T00:00:00+00:00", "lte": "2026-12-08T00:00:00+00:00"}}},
+                {"range": {"LastSeen": {"lte": "2026-12-22T02:00:00+00:00"}}}
+            ])
+        );
+        assert_eq!(query["bool"]["must_not"], json!([{"term": {"Acknowledged": true}}]));
+        assert_eq!(open_alerts(&body(r#"{"since": "all"}"#), "2026-12-22T02:00:00Z").unwrap()["bool"]["filter"].as_array().unwrap().len(), 1);
+        assert!(open_alerts(&body("{}"), "yesterday").is_err());
+        assert!(open_alerts(&body(r#"{"since": "soon"}"#), "2026-12-22T02:00:00Z").is_err());
+    }
+
+    fn query(text: &str) -> StoreQuery {
+        axum::extract::Query::try_from_uri(&format!("/x?{text}").parse().unwrap()).unwrap().0
+    }
+
+    #[test]
+    fn a_page_past_the_window_is_the_last_one_elasticsearch_serves() {
+        let body = |text| store_search_body("@timestamp", "date", &query(text), None, &[]);
+        assert_eq!(body("offset=250&size=25")["from"], 250);
+        assert_eq!(body("offset=73725&size=25")["from"], 9_975);
+        assert_eq!(body("offset=73725&size=500")["from"], 9_900);
+    }
+
+    #[test]
+    fn one_value_narrows_the_rows_but_not_the_counts() {
+        let field = count_field("agent-campaigns").unwrap();
+        let mut body = json!({"query": {"match_all": {}}});
+        with_counts(&mut body, field, &query("aggs=counts&facet=encoded_egress"));
+        assert_eq!(body["query"], json!({"match_all": {}}));
+        assert_eq!(body["aggs"]["counts"]["terms"]["field"], field);
+        assert_eq!(body["post_filter"], json!({"term": {field: "encoded_egress"}}));
+
+        let mut plain = json!({});
+        with_counts(&mut plain, field, &query("aggs=sources&facet="));
+        assert_eq!(plain, json!({}));
+        assert!(count_field("dead-letters").is_none());
     }
 }
 
