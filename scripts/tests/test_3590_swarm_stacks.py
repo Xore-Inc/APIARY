@@ -312,6 +312,41 @@ class LintTest(unittest.TestCase):
         self.assertIn("tcp 9090 is in both", overlap[0])
         self.assertEqual(lint.main(["--root", str(root)]), 1)
 
+    def test_builder_lists_guard_both_ci_hosts(self):
+        # #3587: the CI mirror's port is guarded by the host's builder list.
+        port = "    ports:\n      - {target: 5000, published: 15555, mode: host}\n"
+        for host, pin in (
+            ("homeserver", "node.labels.sensor == true"),
+            ("precision", "node.labels.sensor == false, node.hostname == precision"),
+        ):
+            with self.subTest(host=host):
+                body = good_stack().replace("node.labels.sensor == false", pin) + port
+                self.assertFlags(body, f"{host}-swarm-host-ports.txt")
+                root, path = self.write(body)
+                hosts = root / "ops/firewall/hosts"
+                hosts.mkdir(parents=True)
+                (hosts / f"{host}-swarm-builder-ports.txt").write_text("tcp 15555\n")
+                self.assertEqual(lint.check_file(path, root), [])
+                (hosts / f"{host}-swarm-host-ports.txt").write_text("tcp 15555\n")
+                self.assertEqual(len(lint.guard_list_overlap(root)), 1)
+        ingress = good_stack().replace(
+            "node.labels.sensor == false", "node.labels.sensor == false, node.hostname == precision"
+        )
+        self.assertFlags(ingress + "    ports: ['8080:8080']\n", "precision-pinned port")
+
+    def test_loopback_list_needs_the_input_chain(self):
+        # #4990: swarm tasks reach docker-proxy as host INPUT.
+        root = Path(tempfile.mkdtemp())
+        hosts = root / "ops/firewall/hosts"
+        hosts.mkdir(parents=True)
+        (hosts / "homeserver-swarm-loopback-ports.txt").write_text("tcp 9090\n")
+        guard = root / lint.HOST_GUARD
+        text = (ROOT / lint.HOST_GUARD).read_text()
+        guard.write_text(text)
+        self.assertEqual(lint.loopback_ipv6_cover(root), [])
+        guard.write_text(text.replace('iptables -w -I INPUT 1 -j "$chain_in"', ":"))
+        self.assertEqual(len(lint.loopback_ipv6_cover(root)), 1)
+
     def test_loopback_list_needs_ipv6_cover_and_no_cockpit(self):
         # #4977: docker-proxy listens on [::] as well; the guard must drop the
         # loopback list over IPv6 and the installer must take cockpit (9090)
@@ -334,7 +369,7 @@ class LintTest(unittest.TestCase):
         # An IPv4-only guard is refused.
         guard.write_text('chain=APIARY-SWARM-HOST\ndone <"$loopback"\n')
         errs = lint.loopback_ipv6_cover(root)
-        self.assertEqual(len(errs), 1)
+        self.assertEqual(len(errs), 2, "no IPv6 chain (#4977), no INPUT chain (#4990)")
         self.assertIn("no IPv6 drop", errs[0])
         guard.write_text((ROOT / lint.HOST_GUARD).read_text())
         # An installer that keeps or adds cockpit, or opens a loopback port.
@@ -545,6 +580,7 @@ class CommitRaceTest(unittest.TestCase):
             mock.patch.object(stackctl, "read_inventory", return_value=[]),
             mock.patch.object(stackctl, "run_sync"),
             mock.patch.object(stackctl, "wait_rollout", return_value=0),
+            mock.patch.object(stackctl, "stack_reservations", return_value={}),
             mock.patch.object(stackctl, "log"),
         ):
             self.assertEqual(
@@ -571,6 +607,7 @@ class CommitRaceTest(unittest.TestCase):
             mock.patch.object(stackctl, "push_configs", return_value=[]),
             mock.patch.object(stackctl, "find_sync", return_value=sync),
             mock.patch.object(stackctl, "wait_rollout", return_value=0),
+            mock.patch.object(stackctl, "stack_reservations", return_value={}),
             mock.patch.object(stackctl, "log"),
         ):
             args = argparse.Namespace(
@@ -650,6 +687,114 @@ class FakeArcane:
 
 def svc(name="probe_web", replicas=1, running=1, version=10, update=None, **kw):
     return dict(name=name, replicas=replicas, running=running, version=version, update=update, **kw)
+
+
+GPU = {"NVIDIA-GPU": 1}
+GPU_STACK = b"""
+services:
+  web:
+    deploy:
+      resources:
+        reservations:
+          generic_resources:
+            - discrete_resource_spec: {kind: NVIDIA-GPU, value: 1}
+  relay: {}
+"""
+
+
+class DroppingArcane(FakeArcane):
+    """Arcane <= v3.4.2: the deployed spec has no generic resources; an update
+    of the service through PUT keeps them (#4988)."""
+
+    def __init__(self, services, put_works=True):
+        super().__init__(services)
+        self.put_works = put_works
+        self.specs = {
+            sid: {
+                "Name": s["name"],
+                "TaskTemplate": {
+                    "ContainerSpec": {"Image": "x"},
+                    "Resources": {"Reservations": {"MemoryBytes": 5}},
+                },
+            }
+            for sid, s in services.items()
+        }
+
+    def service(self, sid):
+        return {**super().service(sid), "spec": json.loads(json.dumps(self.specs[sid]))}
+
+    def call(self, method, path, body=None, timeout=600):
+        if method == "PUT" and self.put_works:
+            self.specs[path.rsplit("/", 1)[-1]] = body["spec"]
+        return super().call(method, path, body, timeout)
+
+
+@unittest.skipUnless(HAVE_YAML, "PyYAML missing")
+class ReservationTest(unittest.TestCase):
+    """The GPU reservation Arcane drops is put back and checked (#4988)."""
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(stackctl, "log"))
+        self.enterContext(mock.patch.object(stackctl, "wait_rollout", return_value=0))
+        self.wanted = stackctl.stack_reservations(
+            "probe", "swarm/stacks/probe/stack.yml", "c", lambda _c, _p: GPU_STACK
+        )
+
+    def puts(self, api):
+        return [(path, body) for method, path, body in api.calls if method == "PUT"]
+
+    def test_wanted_reservations_come_from_the_stack_file(self):
+        self.assertEqual(self.wanted, {"probe_web": GPU, "probe_relay": {}})
+
+    def test_the_dropped_reservation_is_put_back_and_nothing_else_changes(self):
+        api = DroppingArcane({"a": svc(), "b": svc(name="probe_relay")})
+        self.assertEqual(stackctl.repair_reservations(api, "probe", self.wanted), 0)
+        [(path, body)] = self.puts(api)
+        self.assertEqual(path, "/agents/{env}/swarm/services/a")
+        self.assertEqual(body["version"], 10)
+        template = body["spec"]["TaskTemplate"]
+        self.assertEqual(template["ContainerSpec"], {"Image": "x"})
+        self.assertEqual(
+            template["Resources"]["Reservations"],
+            {
+                "MemoryBytes": 5,
+                "GenericResources": [{"DiscreteResourceSpec": {"Kind": "NVIDIA-GPU", "Value": 1}}],
+            },
+        )
+        self.assertEqual(stackctl.repair_reservations(api, "probe", self.wanted), 0)
+        self.assertEqual(len(self.puts(api)), 1, "a second pass has nothing to repair")
+
+    def test_a_reservation_that_does_not_stick_fails_the_deploy(self):
+        api = DroppingArcane({"a": svc()}, put_works=False)
+        self.assertEqual(stackctl.repair_reservations(api, "probe", self.wanted), 1)
+
+    def test_a_global_service_is_refused(self):
+        api = DroppingArcane({"a": svc(mode="global")})
+        with self.assertRaises(stackctl.Abort):
+            stackctl.repair_reservations(api, "probe", self.wanted)
+        self.assertEqual(self.puts(api), [])
+
+    def test_status_fails_when_the_reservation_is_missing(self):
+        api = DroppingArcane({"a": svc()})
+        api.syncs_rows = [
+            {
+                "id": "s1",
+                "targetType": "swarm_stack",
+                "projectName": "probe",
+                "branch": "main",
+                "composePath": "swarm/stacks/probe/stack.yml",
+                "lastSyncCommit": "c",
+            }
+        ]
+        with (
+            mock.patch.object(stackctl, "fetch_ref", return_value="c"),
+            mock.patch.object(stackctl, "show", return_value=GPU_STACK),
+            redirect_stdout(io.StringIO()),
+        ):
+            args = argparse.Namespace(stack="probe")
+            self.assertEqual(stackctl.cmd_status(api, args), 1)
+            stackctl.repair_reservations(api, "probe", self.wanted)
+            self.assertEqual(stackctl.cmd_status(api, args), 0)
 
 
 class ListTest(unittest.TestCase):

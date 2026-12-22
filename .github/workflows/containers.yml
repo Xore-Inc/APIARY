@@ -359,9 +359,9 @@ jobs:
           # So the only trustworthy source for a per-host fact is the host:
           # probe the address here, on the executor that is about to use it,
           # before buildkit is told to trust it. `/v2/` is the Docker Registry
-          # API base and is exactly the check install-registry-mirror.sh
-          # already gates its own success on, so this asks the installer the
-          # question it answered, rather than a second, weaker question.
+          # API base and is exactly the check the ci-mirror stacks use
+          # as their healthcheck, so this asks the mirror the question that
+          # gates its own deploy, rather than a second, weaker question.
           #
           # A non-200 is treated as "not a usable mirror" rather than
           # "maybe": something else can hold a port (on the homeserver 5555
@@ -399,8 +399,7 @@ jobs:
                 echo "Either deploy the mirror on this host:"
                 echo
                 echo '```bash'
-                echo "sudo scripts/github-ci-runner/install-registry-mirror.sh \\"
-                echo "    --username <hub-user> --token <hub-read-only-PAT>"
+                echo "ops/swarm/stackctl.py deploy ci-mirror-<host>"
                 echo '```'
                 echo
                 echo "or, if no host runs one, say so honestly:"
@@ -409,7 +408,7 @@ jobs:
                 echo "gh variable delete CI_REGISTRY_MIRROR --repo \$GITHUB_REPOSITORY"
                 echo '```'
               } >>"$GITHUB_STEP_SUMMARY"
-              echo "::warning title=Docker Hub pull-through cache inactive::CI_REGISTRY_MIRROR=$MIRROR is set but http://$MIRROR/v2/ answered ${probe:-000} on this executor, so the #2819 pull-through cache is not in effect and every base image is pulled from Hub directly. Deploy the mirror on this host (scripts/github-ci-runner/install-registry-mirror.sh), or unset CI_REGISTRY_MIRROR so the config honestly says 'no mirror'."
+              echo "::warning title=Docker Hub pull-through cache inactive::CI_REGISTRY_MIRROR=$MIRROR is set but http://$MIRROR/v2/ answered ${probe:-000} on this executor, so the #2819 pull-through cache is not in effect and every base image is pulled from Hub directly. Deploy the mirror on this host (ops/swarm/stackctl.py deploy ci-mirror-<host>), or unset CI_REGISTRY_MIRROR so the config honestly says 'no mirror'."
             fi
           fi
 

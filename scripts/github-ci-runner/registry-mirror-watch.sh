@@ -21,9 +21,13 @@
 #   --check-only   report and exit 1 on a fault, never restart
 # Environment (defaults suit install-registry-mirror.sh):
 #   MIRROR_UNIT, MIRROR_ADDR, WATCH_WINDOW, WATCH_MIN_GAP_SECS, WATCH_STATE
+#   MIRROR_LABEL   the mirror is a swarm task (swarm/stacks/ci-mirror-*, #3587): read the
+#                  log of the container with this label, and heal by stopping it, since
+#                  swarm then starts a fresh task. Overrides MIRROR_UNIT.
 set -euo pipefail
 
 unit=${MIRROR_UNIT:-ci-registry-mirror.service}
+label=${MIRROR_LABEL:-}
 addr=${MIRROR_ADDR:-172.16.0.1:5555}
 window=${WATCH_WINDOW:-7 minutes}
 min_gap=${WATCH_MIN_GAP_SECS:-900}
@@ -34,9 +38,27 @@ check_only=0
 
 log() { echo "registry-mirror-watch: $*"; }
 
+task=''
+if [[ -n $label ]]; then
+  task=$(docker ps -q --filter "label=$label" | head -1)
+  if [[ -z $task ]]; then
+    log "no running container with label $label"
+    exit 0
+  fi
+fi
+
+access_log() {
+  if [[ -n $task ]]; then
+    # "7 minutes" -> 420s: docker logs takes a Go duration.
+    docker logs --since "$(($(date +%s) - $(date -d "-$window" +%s)))s" "$task" 2>&1
+  else
+    journalctl -u "$unit" --since "-$window" -o cat --no-pager 2>/dev/null
+  fi
+}
+
 # "GET /v2/<repo>/blobs/sha256:<hex> HTTP/1.1" 200 0 -- the access-log shape of the fault.
 suspects=$(
-  journalctl -u "$unit" --since "-$window" -o cat --no-pager 2>/dev/null |
+  access_log |
     grep -E '"GET /v2/[^ ]+/blobs/sha256:[0-9a-f]{64} HTTP/[0-9.]+" 200 0 ' |
     grep -oE '/v2/[^ ]+/blobs/sha256:[0-9a-f]{64}' |
     sort -u | head -5 || true
@@ -67,7 +89,11 @@ if ((now - last < min_gap)); then
   log "fault seen again, but the mirror was restarted $((now - last)) s ago (gap $min_gap s); not restarting"
   exit 1
 fi
-log "restarting $unit (the registry's in-memory state is what keeps serving the empty body)"
-systemctl restart "$unit"
+log "restarting ${task:-$unit} (the registry's in-memory state is what keeps serving the empty body)"
+if [[ -n $task ]]; then
+  docker stop "$task" >/dev/null
+else
+  systemctl restart "$unit"
+fi
 echo "$now" >"$state"
 exit 1

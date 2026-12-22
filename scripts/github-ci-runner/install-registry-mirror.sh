@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Install a Docker Hub pull-through cache on this CI executor (#2819).
 #
+# ROLLBACK PATH since 2026-12-22 (#3587). The mirror is now the swarm stack
+# swarm/stacks/ci-mirror-<host> on port 15555; its README has the deploy and
+# the way back. Run this script only to go back to the systemd unit.
+#
 # Why this exists
 # ---------------
 # Docker Hub meters ANONYMOUS pulls per source IP, at roughly 100 per 6h.

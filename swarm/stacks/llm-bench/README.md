@@ -16,6 +16,10 @@ only while a benchmark runs.
 - It reserves the homeserver's single `NVIDIA-GPU` generic resource. Swarm
   therefore cannot start it while the `llm` stack holds the card. A scale-up
   with `llm` still running stays pending with `insufficient resources`.
+  This only holds while **both** stacks really carry the reservation, which
+  Arcane up to v3.4.2 drops on a plain sync. `stackctl deploy` puts it back
+  (#4988, [`docs/SWARM-GPU.md`](../../../docs/SWARM-GPU.md)). Before a run,
+  `ops/swarm/stackctl.py status llm` and `status llm-bench` must exit 0.
 - The harness (`python -m llmbench`) runs on the host and talks to the relay
   at `http://127.0.0.1:11436`, which is the harness default (`LLMBENCH_OLLAMA`
   overrides it). A swarm overlay address is not reachable from the host.

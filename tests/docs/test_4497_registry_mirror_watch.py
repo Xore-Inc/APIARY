@@ -23,7 +23,9 @@ def _log_line(path, status, size, method="GET"):
     )
 
 
-def _run(journal, served_bytes, declared=1000, extra_env=None, args=(), state_age=None):
+def _run(
+    journal, served_bytes, declared=1000, extra_env=None, args=(), state_age=None, task="abc123"
+):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         calls = tmp / "calls"
@@ -36,7 +38,15 @@ def _run(journal, served_bytes, declared=1000, extra_env=None, args=(), state_ag
             f"printf {served_bytes}\n"
         )
         (tmp / "systemctl").write_text(f'#!/bin/bash\necho "systemctl $@" >> {calls}\n')
-        for name in ("journalctl", "curl", "systemctl"):
+        (tmp / "docker").write_text(
+            "#!/bin/bash\n"
+            'case "$1" in\n'
+            f"  ps) echo {task} ;;\n"
+            f"  logs) cat {tmp / 'journal.txt'} ;;\n"
+            f'  stop) echo "docker $@" >> {calls} ;;\n'
+            "esac\n"
+        )
+        for name in ("journalctl", "curl", "systemctl", "docker"):
             (tmp / name).chmod(0o755)
         state = tmp / "state"
         if state_age is not None:
@@ -95,6 +105,26 @@ def test_check_only_reports_without_restarting():
     journal = _log_line(f"/v2/library/python/blobs/{BLOB}", 200, 0)
     proc, calls = _run(journal, served_bytes=0, args=("--check-only",))
     assert proc.returncode == 1 and calls == ""
+
+
+def test_the_swarm_task_is_stopped_so_swarm_replaces_it():
+    """#3587: the mirror is a stack; the log comes from the task's container."""
+    journal = _log_line(f"/v2/library/python/blobs/{BLOB}", 200, 0)
+    label = {"MIRROR_LABEL": "apiary.ci-mirror=hub"}
+    proc, calls = _run(journal, served_bytes=0, extra_env=label)
+    assert proc.returncode == 1 and calls.strip() == "docker stop abc123"
+    proc, calls = _run(journal, served_bytes=0, extra_env=label, task="")
+    assert proc.returncode == 0 and calls == "", "no task, nothing to heal"
+
+
+def test_the_stack_watch_finds_the_stack():
+    unit = (ROOT / "scripts/github-ci-runner/ci-mirror-watch.service").read_text()
+    for host in ("homeserver", "precision"):
+        stack = (ROOT / f"swarm/stacks/ci-mirror-{host}/stack.yml").read_text()
+        assert "apiary.ci-mirror: hub" in stack
+        assert "registry:3.1.4@sha256:" in stack
+    assert "MIRROR_LABEL=apiary.ci-mirror=hub" in unit
+    assert "MIRROR_ADDR=172.16.0.1:15555" in unit
 
 
 def test_the_installer_pins_the_registry_and_installs_the_watch_timer():

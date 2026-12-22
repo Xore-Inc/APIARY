@@ -1,0 +1,9 @@
+[Unit]
+Description=Heal the CI registry mirror stack when it serves an empty blob (#4497, #3587)
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=MIRROR_LABEL=apiary.ci-mirror=hub
+Environment=MIRROR_ADDR=172.16.0.1:15555
+ExecStart=/usr/local/libexec/apiary-ci/registry-mirror-watch.sh

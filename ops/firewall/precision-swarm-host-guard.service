@@ -1,0 +1,16 @@
+[Unit]
+Description=Keep swarm host-mode ports on precision off the LAN (#3587)
+Requires=docker.service
+PartOf=docker.service
+After=docker.service firewalld.service wg-quick@wg0.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=HUB_ADDR=10.8.0.3
+# The empty argument: precision has no loopback-only list.
+ExecStart=/usr/local/libexec/apiary-home-swarm-host-guard apply /etc/apiary/precision-swarm-host-ports.txt "" /etc/apiary/precision-swarm-builder-ports.txt
+ExecStop=/usr/local/libexec/apiary-home-swarm-host-guard rollback
+
+[Install]
+WantedBy=docker.service
