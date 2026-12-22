@@ -89,9 +89,10 @@ the workers and Filebeat are gone (#5006): they could no longer reach
 Elasticsearch and held an old service credential.
 
 1. **Fast, no commit:** swarm keeps the spec from before the last update.
-   Check that it holds the digest you want, because a restart from the
-   services page or `docker service update --force` also counts as an update
-   and leaves the same digest in both:
+   Check that it holds the digest you want. A second deploy of the stack, a
+   restart from the services page or `docker service update --force` also
+   counts as an update, for every service it touches, and leaves the same
+   digest in both; then only step 2 goes back:
 
    ```bash
    # on the homeserver

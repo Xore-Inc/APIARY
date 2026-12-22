@@ -48,6 +48,7 @@ if [[ $host == homeserver ]]; then
   put 0755 "$here/home-wg-forward.sh" "$libexec/apiary-home-wg-forward"
   put 0644 "$here/hosts/homeserver-wg-ports.txt" "$etc/homeserver-wg-ports.txt"
   put 0644 "$here/hosts/homeserver-swarm-loopback-ports.txt" "$etc/homeserver-swarm-loopback-ports.txt"
+  put 0644 "$here/hosts/homeserver-swarm-task-hosts.txt" "$etc/homeserver-swarm-task-hosts.txt"
 fi
 for list in host builder; do
   put 0644 "$here/hosts/$host-swarm-$list-ports.txt" "$etc/$host-swarm-$list-ports.txt"
