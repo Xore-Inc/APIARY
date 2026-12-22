@@ -1,5 +1,4 @@
-"""#3595 (#3587 phase H step 5): the vps-traefik stack does what the VPS
-Compose traefik + traefik-log-rotate did, and the non-APIARY socats moved to
+"""#3595 (#3587 phase H step 5): Traefik runs as the vps-traefik stack, and the non-APIARY socats moved to
 their own Compose project (vps/apps/compose.yml) on the overlay Traefik is on."""
 
 from __future__ import annotations
@@ -12,8 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 STACKS = ROOT / "swarm/stacks"
-COMPOSE = yaml.safe_load((ROOT / "vps/docker-compose.yml").read_text())
-CS = COMPOSE["services"]
+CS = yaml.safe_load((ROOT / "vps/docker-compose.yml").read_text())["services"]
 STACK = yaml.safe_load((STACKS / "vps-traefik/stack.yml").read_text())
 T = STACK["services"]["traefik"]
 APPS = yaml.safe_load((ROOT / "vps/apps/compose.yml").read_text())
@@ -40,10 +38,6 @@ def aliases_on(doc: dict, network: str) -> set[str]:
 
 
 class VpsTraefikStackTest(unittest.TestCase):
-    def test_compose_copies_are_legacy(self) -> None:
-        for name in ("traefik", "traefik-log-rotate", "autoheal", "docker-socket-proxy"):
-            self.assertEqual(CS[name].get("profiles"), ["legacy"], name)
-
     def test_no_default_profile_compose_service_wants_autoheal(self) -> None:
         """autoheal retired: nothing left in the default profile for it to watch."""
         for name, svc in CS.items():
@@ -51,13 +45,11 @@ class VpsTraefikStackTest(unittest.TestCase):
                 continue
             self.assertNotIn("autoheal=true", svc.get("labels") or [], name)
 
-    def test_same_image_health_and_limits(self) -> None:
-        c = CS["traefik"]
-        self.assertEqual(T["image"], c["image"])
-        self.assertEqual(T["healthcheck"]["test"], c["healthcheck"]["test"])
-        self.assertEqual(T["deploy"]["resources"], c["deploy"]["resources"])
+    def test_pinned_image_health_and_limits(self) -> None:
+        self.assertIn("@sha256:", T["image"])
+        self.assertTrue(T["healthcheck"]["test"])
+        self.assertIn("memory", T["deploy"]["resources"]["limits"])
         self.assertEqual(T["environment"], {"TZ": "Europe/Berlin"})
-        self.assertIn("TZ=Europe/Berlin", c["environment"])
 
     def test_host_mode_80_443_stop_first(self) -> None:
         ports = {(p["published"], p["target"], p["protocol"], p["mode"]) for p in T["ports"]}
@@ -67,25 +59,27 @@ class VpsTraefikStackTest(unittest.TestCase):
         self.assertEqual(T["deploy"]["rollback_config"]["order"], "stop-first")
 
     def test_same_bind_mounts(self) -> None:
-        compose = {}
-        for v in CS["traefik"]["volumes"]:
-            src, dst, *mode = v.split(":")
-            src = src.replace("./", "/root/vps/", 1) if src.startswith("./") else src
-            compose[dst] = (src, mode == ["ro"])
         stacked = {
             v["target"]: (v["source"], bool(v.get("read_only")))
             for v in T["volumes"]
             if v["type"] == "bind"
         }
-        self.assertEqual(stacked, compose)
+        etc, dyn = "/etc/traefik", "/root/vps/traefik"
+        self.assertEqual(
+            stacked,
+            {
+                f"{etc}/traefik.yml": (f"{dyn}/traefik.yml", True),
+                f"{etc}/dynamic.yml": (f"{dyn}/dynamic.yml", True),
+                f"{etc}/certs": (f"{dyn}/certs", True),
+                "/var/log/traefik": ("/opt/stacks/apiary/logs/traefik", False),
+            },
+        )
 
     def test_log_rotation_runs_in_the_task(self) -> None:
         self.assertEqual(T["entrypoint"], ["/bin/sh", "-c"])
         script = T["command"][0]
-        old = CS["traefik-log-rotate"]["command"][2]
         # Same threshold and the same rename-then-SIGUSR1 to PID 1 (#1776).
         self.assertIn("33554432", script)
-        self.assertIn("33554432", old)
         self.assertRegex(script, r'mv "\$\$f" "\$\$f\.1" && kill -USR1 1')
         self.assertNotIn("truncate", script)
         # The path Traefik writes (traefik.yml accessLog) is the one rotated.

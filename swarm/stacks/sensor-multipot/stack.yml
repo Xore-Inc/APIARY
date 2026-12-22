@@ -10,7 +10,7 @@
 # port to the new target. The container still listens on the port the sensor
 # expects (9200, 5432, ...), so the events keep their emulated port. The table is
 # in README.md next to this file, and the same numbers are in
-# ops/firewall/hosts/homeserver-swarm-host-ports.txt and vps/docker-compose.yml.
+# ops/firewall/hosts/homeserver-swarm-host-ports.txt and swarm/stacks/vps-portbridge/stack.yml.
 #
 # Differences a stack forces, and what covers them:
 # - Every port publishes in `mode: host` on every node address (Compose bound

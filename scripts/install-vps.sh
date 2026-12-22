@@ -559,7 +559,7 @@ EOF
 
 step_firewall_honeypot_ports() {
   bash "${REPO_DIR}/vps/honeypot-firewall.sh" --backend "$PKG"
-  sh "${REPO_DIR}/vps/check-firewall-portbridge-sync.sh" "${REPO_DIR}/vps/docker-compose.yml"
+  sh "${REPO_DIR}/vps/check-firewall-portbridge-sync.sh"
 }
 
 # #4189: Traefik's 80/443 are Docker-published, so the firewall rules above

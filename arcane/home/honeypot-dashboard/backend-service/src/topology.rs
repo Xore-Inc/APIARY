@@ -19,7 +19,7 @@
 //!
 //! Provenance of each table lives on the table. The drift test at the
 //! bottom (`compose_rules_are_fully_claimed`) parses the portbridge RULES
-//! line straight out of vps/docker-compose.yml and fails if exposure
+//! line straight out of swarm/stacks/vps-portbridge/stack.yml and fails if exposure
 //! config changes without this table changing with it — the same
 //! fail-on-drift contract worker.rs's INGEST_FEEDS tests use against
 //! EVENT_INDICES.
@@ -98,7 +98,7 @@ struct SensorExposure {
 }
 
 /// The exposure map, in docs/SENSORS.md table order. Every portbridge rule
-/// in vps/docker-compose.yml must be claimed exactly once here.
+/// in swarm/stacks/vps-portbridge/stack.yml must be claimed exactly once here.
 const EXPOSURE: &[SensorExposure] = &[
     SensorExposure {
         sensor: "cowrie",
@@ -343,7 +343,7 @@ const EXPOSURE: &[SensorExposure] = &[
         hostnames: &["apex / www / static catch-all"],
     },
     // wordpot exposure removed with its retirement (#2381): its raw
-    // 8082/tcp rule went out of vps/docker-compose.yml's RULES and the
+    // 8082/tcp rule went out of swarm/stacks/vps-portbridge/stack.yml's RULES and the
     // news.<domain> router out of traefik/dynamic.yml with it.
     SensorExposure {
         sensor: "snare",
@@ -881,14 +881,14 @@ mod tests {
     // Test-only read contract: which raw families the backend reads.
     use crate::es::EVENT_INDICES;
 
-    /// Parse the portbridge RULES line straight out of the VPS compose file.
+    /// Parse the portbridge RULES line straight out of the vps-portbridge stack.
     /// Format (vps/portbridge/main.go parseRules): proto:public:host-ip:port[:pp].
-    fn compose_rules() -> Vec<(String, u16, u16, bool)> {
-        let compose = include_str!("../../../../../vps/docker-compose.yml");
-        let line = compose
+    fn portbridge_rules() -> Vec<(String, u16, u16, bool)> {
+        let stack = include_str!("../../../../../swarm/stacks/vps-portbridge/stack.yml");
+        let line = stack
             .lines()
             .find(|l| l.trim_start().starts_with("- \"RULES="))
-            .expect("vps/docker-compose.yml must keep a RULES= line");
+            .expect("swarm/stacks/vps-portbridge/stack.yml must keep a RULES= line");
         let body = line.split("RULES=").nth(1).unwrap().trim_end_matches('"');
         body
             .split_whitespace()
@@ -916,21 +916,21 @@ mod tests {
             .collect()
     }
 
-    /// THE drift guard: every portbridge forwarding rule in the VPS compose
+    /// THE drift guard: every portbridge forwarding rule in the stack
     /// is claimed by exactly one exposure row, and none are invented. A
-    /// compose edit without a topology edit fails here, not silently on the
+    /// stack edit without a topology edit fails here, not silently on the
     /// new page.
     #[test]
-    fn compose_rules_are_fully_claimed() {
-        let mut actual = compose_rules();
+    fn portbridge_rules_are_fully_claimed() {
+        let mut actual = portbridge_rules();
         let mut claimed = claimed_rules();
         actual.sort();
         claimed.sort();
-        assert_eq!(actual, claimed, "EXPOSURE ports and vps/docker-compose.yml RULES diverged");
+        assert_eq!(actual, claimed, "EXPOSURE ports and swarm/stacks/vps-portbridge/stack.yml RULES diverged");
     }
 
     /// Tunnel-only ports (public == 0) must never accidentally claim a
-    /// compose rule — those are managed, not exposed.
+    /// portbridge rule — those are managed, not exposed.
     #[test]
     fn tunnel_only_ports_stay_unpublished() {
         let rules = compose_rules();

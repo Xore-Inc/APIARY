@@ -46,11 +46,13 @@ func main() {
 }
 """
 
-NEW_STACK_COMPOSE = """services:
+NEW_STACK = """services:
   newsink:
-    build: ./newsink
+    image: example.invalid/newsink
     volumes:
-      - /opt/stacks/apiary/logs/newsink:/var/log/honeypot
+      - type: bind
+        source: /opt/stacks/apiary/logs/newsink
+        target: /var/log/honeypot
 """
 
 
@@ -79,12 +81,17 @@ def build_root(
             local = home / stack.name
             (local / "analysis").mkdir(parents=True)
             (local / "analysis" / "log-maintenance.sh").write_text(maintenance_text)
-            shutil.copy(stack / "compose.yml", local / "compose.yml")
         else:
             (home / stack.name).symlink_to(stack)
 
+    (root / "vps").symlink_to(REPO_ROOT / "vps")
+    swarm = root / "swarm" / "stacks"
+    swarm.mkdir(parents=True)
+    for stack in sorted((REPO_ROOT / "swarm" / "stacks").iterdir()):
+        (swarm / stack.name).symlink_to(stack)
+
     for relative, text in (extra_stack or {}).items():
-        target = home / relative
+        target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
 
@@ -107,13 +114,13 @@ def test_the_real_tree_passes(tmp_path):
 
 
 def test_a_new_stack_with_an_uncovered_sink_fails(tmp_path):
-    # The reviewer's constructed case, verbatim: compose bind mount, a
+    # The reviewer's constructed case: a bind mount, a
     # writer that never rotates, no pruner line, no ledger row.
     root = build_root(
         tmp_path,
         extra_stack={
-            "honeypot-newsink/compose.yml": NEW_STACK_COMPOSE,
-            "honeypot-newsink/newsink/main.go": UNROTATED_WRITER,
+            "swarm/stacks/sensor-newsink/stack.yml": NEW_STACK,
+            "arcane/home/honeypot-newsink/newsink/main.go": UNROTATED_WRITER,
         },
     )
     result = run(root)

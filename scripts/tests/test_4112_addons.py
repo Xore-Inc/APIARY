@@ -48,7 +48,6 @@ COPY = [
     "ops/firewall/hosts/homeserver-swarm-builder-ports.txt",
     "ops/firewall/hosts/precision-swarm-builder-ports.txt",
     addon.FILEBEAT,
-    addon.VPS_COMPOSE,
     addon.FIREWALL,
     addon.ROSTER,
     addon.TOPOLOGY,
@@ -60,7 +59,6 @@ WRITABLE = {
     addon.FILEBEAT,
     addon.ELK_FILEBEAT,
     addon.ELK_STACK,
-    addon.VPS_COMPOSE,
     addon.VPS_PORTBRIDGE_STACK,
     addon.FIREWALL,
     addon.CATALOG,
@@ -347,7 +345,7 @@ class OneOwner(unittest.TestCase):
 
     def test_missing_rules_token(self):
         self.broken(
-            addon.VPS_COMPOSE,
+            addon.VPS_PORTBRIDGE_STACK,
             lambda t: t.replace(" tcp:25:10.8.0.2:25 ", " "),
             r"RULES tcp:25:.*0x",
         )
@@ -428,7 +426,7 @@ class InstallCycle(unittest.TestCase):
         return addon.honeypot_json_paths((self.root / addon.FILEBEAT).read_text())
 
     def rules(self) -> list:
-        return addon.compose_rules((self.root / addon.VPS_COMPOSE).read_text())
+        return addon.portbridge_rules((self.root / addon.VPS_PORTBRIDGE_STACK).read_text())
 
     def fw(self) -> dict:
         return addon.firewall_lists((self.root / addon.FIREWALL).read_text())
@@ -499,16 +497,9 @@ class InstallCycle(unittest.TestCase):
         # (portbridge opens one listener per token; order carries no meaning).
         # The elk config version only moves forward (swarm configs are immutable).
         self.assertEqual(
-            diff, {addon.VPS_COMPOSE, addon.VPS_PORTBRIDGE_STACK, addon.ELK_STACK}, diff
+            diff, {addon.VPS_PORTBRIDGE_STACK, addon.ELK_STACK}, diff
         )
         self.assertEqual(sorted(self.rules()), rules)
-        # #3595: the vps-portbridge stack's copy follows the compose file.
-        stack_rules = addon.compose_rules(
-            (self.root / addon.VPS_PORTBRIDGE_STACK).read_text(encoding="utf-8")
-        )
-        self.assertEqual(
-            stack_rules, addon.compose_rules((self.root / addon.VPS_COMPOSE).read_text())
-        )
 
     def test_adopting_everything_changes_no_deployed_value(self):
         """The rest of the migration, batch by batch or at once, is a no-op on the live specs."""
