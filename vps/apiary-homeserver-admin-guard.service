@@ -1,0 +1,17 @@
+[Unit]
+Description=Who on the VPS may open the homeserver's admin ports
+Documentation=file:///usr/local/libexec/apiary-homeserver-admin-guard
+Requires=docker.service
+PartOf=docker.service
+After=docker.service firewalld.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/apiary-homeserver-admin-guard apply
+# In place, one transaction: a restart would run the rollback first.
+ExecReload=/usr/local/libexec/apiary-homeserver-admin-guard apply
+ExecStop=/usr/local/libexec/apiary-homeserver-admin-guard rollback
+
+[Install]
+WantedBy=docker.service

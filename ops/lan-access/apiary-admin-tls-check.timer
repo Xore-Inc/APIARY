@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the certificate of the private admin UIs four times a day
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

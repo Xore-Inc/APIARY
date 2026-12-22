@@ -53,13 +53,21 @@
 # has no hub-reachable list (an empty PORTS_FILE is fine).
 #
 # Swarm tasks and the host (#3587): a task leaves through docker_gwbridge
-# (TASK_IF) and could open every service the host listens on, on any of its
+# (TASK_IFS) and could open every service the host listens on, on any of its
 # addresses. The optional fourth list names the few host endpoints tasks really
 # use, as `proto address port`. The address `dns` stands for the IPv4 name
 # servers in the host's /etc/resolv.conf. Every other NEW flow from a task to the host is
 # logged ("apiary-swarm-task: ") and dropped, on IPv4 and IPv6, and so is every
 # NEW flow from a task straight into a Compose bridge. Tasks reach each other
 # over their overlays and the internet as before; replies are ESTABLISHED.
+#
+# Other machines: a `deny NET` row in the same list names an address or a net
+# (CIDR) of ours outside this host. A task may open only the endpoints the list
+# allows there; every other NEW flow to it is logged and dropped. IPv4 only:
+# the Docker networks have no IPv6 and the host forwards none.
+#
+# TASK_IFS holds docker_gwbridge plus the bridge of the one decoy part that has
+# to stay in Compose (br-tanner, tanner's nested Docker daemon).
 #
 # IPv6 (#4977): docker-proxy also listens on [::] for every published port,
 # and IPv6 is never DNATed here (no IPv6 Docker networks), so an IPv6 client
@@ -79,7 +87,7 @@
 # then raise the fleet's unit alarm (ops/alarms).
 #
 # Usage (root): home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE [TASKS_FILE]]] | rollback | status
-# Rows: `tcp 25` / `udp 69`, in TASKS_FILE `tcp 10.8.0.2 18083` or `udp dns 53`; '#' comments. PORTS_FILE must name
+# Rows: `tcp 25` / `udp 69`, in TASKS_FILE `tcp 10.8.0.2 18083`, `udp dns 53` or `deny 10.8.0.3`; '#' comments. PORTS_FILE must name
 # the published (host) port of every swarm sensor service; scripts/check-swarm-stacks.py
 # fails a homeserver-pinned stack whose host-mode port is in neither
 # ops/firewall/hosts/homeserver-swarm-host-ports.txt nor
@@ -95,11 +103,11 @@ hub_addr=${HUB_ADDR:-10.8.0.2}
 local_ifs=${LOCAL_IFS:-docker0 docker_gwbridge br-+}
 bridge_if=${BRIDGE_IF:-docker0}
 bridge_addr=${BRIDGE_ADDR:-172.16.0.1}
-task_if=${TASK_IF:-docker_gwbridge}
+task_ifs=${TASK_IFS:-docker_gwbridge br-tanner}
 resolv_conf=${RESOLV_CONF:-/etc/resolv.conf}
 # Part of the applied-state checksum, so a changed rule shape with an
 # unchanged port list is not mistaken for the applied state.
-rules_version=scope-dnat-ipv6-input-3
+rules_version=scope-dnat-ipv6-input-4
 
 usage() {
   echo 'usage: home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE [TASKS_FILE]]]|rollback|status' >&2; exit 2
@@ -124,10 +132,14 @@ validate() {
 
 validate_tasks() {
   while read -r proto addr port extra; do
-    case "$proto" in '' | '#'*) continue ;; tcp | udp) ;; *)
+    case "$proto" in '' | '#'*) continue ;; tcp | udp | deny) ;; *)
       echo "invalid protocol: $proto" >&2; exit 2
       ;;
     esac
+    if [ "$proto" = deny ]; then
+      echo "$addr${port:+ }$port" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}(/([89]|[12][0-9]|3[0-2]))?$' && continue
+      echo "invalid deny row: $proto $addr $port" >&2; exit 2
+    fi
     case "$addr" in '' | *[!0-9.]*)
       echo "invalid address: $addr" >&2; exit 2
       ;;
@@ -152,7 +164,7 @@ resolve_tasks() {
         if (split(line, f, /[ \t]+/) >= 2 && f[1] == "nameserver" && f[2] ~ /^[0-9.]+$/) ns[++n] = f[2]
     }
     $1 == "" || $1 ~ /^#/ { next }
-    $2 == "dns" {
+    $2 == "dns" && $1 != "deny" {
       if (!n) { print "no IPv4 name server in " resolv >"/dev/stderr"; exit 1 }
       $2 = ""
       for (i = 1; i <= n; i++) print $1, ns[i], $3 ($4 == "" ? "" : " " $4)
@@ -165,9 +177,11 @@ resolve_tasks() {
 drop_task_flows() {
   tool=$1 to_chain=$2
   shift 2
-  "$tool" -w -A "$to_chain" -i "$task_if" "$@" -m conntrack --ctstate NEW \
-    -m limit --limit 6/min -j LOG --log-prefix "apiary-swarm-task: " --log-level 4
-  "$tool" -w -A "$to_chain" -i "$task_if" "$@" -m conntrack --ctstate NEW -j DROP
+  for task_if in $task_ifs; do
+    "$tool" -w -A "$to_chain" -i "$task_if" "$@" -m conntrack --ctstate NEW \
+      -m limit --limit 6/min -j LOG --log-prefix "apiary-swarm-task: " --log-level 4
+    "$tool" -w -A "$to_chain" -i "$task_if" "$@" -m conntrack --ctstate NEW -j DROP
+  done
 }
 
 # LIST: log and drop every NEW flow to the list's ports that no RETURN above
@@ -273,7 +287,7 @@ case "$1" in
         cat "$builder"
       fi
       if [ -n "$tasks" ]; then
-        echo "tasks $task_if"
+        echo "tasks $task_ifs"
         cat "$tasks"
       fi
     } | sha256sum | cut -c1-12)
@@ -311,12 +325,18 @@ case "$1" in
     # into its bridge, so the allow-list is needed here as well as in INPUT.
     if [ -n "$tasks" ]; then
       while read -r proto addr port extra; do
-        case "$proto" in '' | '#'*) continue ;; esac
-        iptables -w -A "$chain" -i "$task_if" -m conntrack --ctstate NEW --ctproto "$proto" \
-          --ctorigdst "$addr" --ctorigdstport "$port" -j RETURN
+        case "$proto" in '' | '#'* | deny) continue ;; esac
+        for task_if in $task_ifs; do
+          iptables -w -A "$chain" -i "$task_if" -m conntrack --ctstate NEW --ctproto "$proto" \
+            --ctorigdst "$addr" --ctorigdstport "$port" -j RETURN
+        done
       done <"$tasks"
       drop_task_flows iptables "$chain" -o br-+
       drop_task_flows iptables "$chain" -o docker0
+      while read -r proto addr extra; do
+        [ "$proto" = deny ] || continue
+        drop_task_flows iptables "$chain" -d "$addr"
+      done <"$tasks"
     fi
     iptables -w -A "$chain" -i "$hub_if" -s "$hub_peer" -m conntrack --ctorigdst "$hub_addr" -j RETURN
     for local_if in $local_ifs; do
@@ -340,8 +360,10 @@ case "$1" in
       [ -z "$builder" ] || local_only_input "$builder"
       if [ -n "$tasks" ]; then
         while read -r proto addr port extra; do
-          case "$proto" in '' | '#'*) continue ;; esac
-          iptables -w -A "$chain_in" -i "$task_if" -p "$proto" -d "$addr" --dport "$port" -j RETURN
+          case "$proto" in '' | '#'* | deny) continue ;; esac
+          for task_if in $task_ifs; do
+            iptables -w -A "$chain_in" -i "$task_if" -p "$proto" -d "$addr" --dport "$port" -j RETURN
+          done
         done <"$tasks"
         drop_task_flows iptables "$chain_in"
       fi

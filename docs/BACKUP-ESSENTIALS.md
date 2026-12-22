@@ -23,6 +23,7 @@ example is #3708).
 | `homeserver/env/*.env` | one file per Arcane/Dockge stack (40 under `/var/dockge/stacks/` as of 2026-09-27) |
 | `homeserver/secrets/` | secret files kept beside a stack rather than in its `.env` |
 | `homeserver/wireguard/` | `wg0.conf` including the private key |
+| `homeserver/admin-tls/` | the domain and the DNS token for HTTPS on the private admin UIs; both go back to `/etc/apiary/`, root-only (`ops/lan-access/README.md`) |
 | `homeserver/installer/` | the installer's answers file(s), which exist only on the root filesystem a reinstall wipes. Collected from every place it lives (`/etc/apiary/install-home.conf`, `/root/apiary-install/`, `/home/*/install/`, and the older `/root/`, `/home/*/`), named after the full source path with `_` for `/`, mtimes kept — restore the newest |
 | `homeserver/technitium/` | hand-maintained Technitium DNS config (not the `blocklists/` download cache or `cache.bin`, which Technitium rebuilds) |
 | `homeserver/keycloak/keycloak.sql.gz` | `pg_dump` of the identity DB — realm, clients, client secrets, users |
