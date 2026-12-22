@@ -88,6 +88,9 @@ def pin_files() -> list[Path]:
 
 REPO = "Xore/APIARY"
 TRACKING_LABELS = ["ops", "dependencies"]
+# The repository is public: anyone can open an issue or comment on one. Only
+# these authors are ever read. Same set as scripts/main-health-watch.py.
+TRUSTED_LOGINS = frozenset({"xore", "xore-agent", "github-actions"})
 
 # The docker.elastic.co tag lists are ~48k tags / ~2.5 MB each and measure
 # 15-18s to transfer from a warm connection, so the original timeout=15 was
@@ -108,6 +111,19 @@ IMAGES = [
 
 AUTH_URL = "https://docker-auth.elastic.co/auth?service=token-service&scope=repository:{repo}:pull"
 TAGS_URL = "https://docker.elastic.co/v2/{repo}/tags/list"
+
+
+def is_ours(item: dict) -> bool:
+    """True for an issue or comment written by one of TRUSTED_LOGINS. gh spells
+    the bot `github-actions`, `app/github-actions` or `github-actions[bot]`."""
+    login = (item.get("author") or {}).get("login") or ""
+    return login.lower().removeprefix("app/").removesuffix("[bot]") in TRUSTED_LOGINS
+
+
+def tracking_issue(matches: list[dict], title: str) -> int | None:
+    """The issue this watch filed earlier. `--search` is a full-text match over
+    every issue in a public repository, so require our author and the exact title."""
+    return next((m["number"] for m in matches if m.get("title") == title and is_ours(m)), None)
 
 
 def find_pins(repo: str) -> list[tuple[Path, str, str]]:
@@ -288,15 +304,16 @@ def main(dry_run: bool = False) -> int:
             "--state",
             "open",
             "--json",
-            "number",
+            "number,title,author",
+            "--limit",
+            "100",
         ],
         capture_output=True,
         text=True,
         check=True,
     )
-    open_matches = json.loads(existing.stdout or "[]")
-    if open_matches:
-        number = open_matches[0]["number"]
+    number = tracking_issue(json.loads(existing.stdout or "[]"), title)
+    if number:
         subprocess.run(
             ["gh", "issue", "comment", str(number), "-R", REPO, "--body", body],
             check=True,

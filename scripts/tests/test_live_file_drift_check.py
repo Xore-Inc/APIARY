@@ -7,6 +7,7 @@ no file content."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -230,6 +231,35 @@ class ReportTest(unittest.TestCase):
             watch(), live_of(b"z"), REPO_BYTES, NOW - timedelta(hours=1), NOW, 24
         )
         self.assertEqual(ldc.drift_set([pending]), ldc.drift_set([]))
+
+
+class PublishTest(unittest.TestCase):
+    def publish(self, issue: dict) -> list[str]:
+        results = [ldc.Result(watch(), "drift")]
+        calls = []
+
+        def gh(*args: str) -> str:
+            calls.append(" ".join(args[:2]))
+            return json.dumps([issue]) if args[1] == "list" else ""
+
+        with (
+            mock.patch.object(ldc, "gh", gh),
+            mock.patch.object(ldc, "run"),
+            mock.patch("builtins.print"),
+        ):
+            ldc.publish("o/r", results, "body", "host")
+        return calls[1:]
+
+    def test_an_outsiders_comment_cannot_silence_the_alarm(self) -> None:
+        marker = ldc.MARKER + ldc.drift_set([ldc.Result(watch(), "drift")])
+        for login, commented in (("someone", True), ("Xore", False), ("github-actions", False)):
+            comment = {"author": {"login": login}, "body": marker}
+            issue = {"number": 9, "author": {"login": "Xore"}, "body": "", "comments": [comment]}
+            self.assertEqual("issue comment" in self.publish(issue), commented, login)
+
+    def test_an_outsiders_issue_is_not_the_alarm_issue(self) -> None:
+        issue = {"number": 9, "author": {"login": "someone"}, "body": "", "comments": []}
+        self.assertEqual(self.publish(issue), ["issue create"])
 
 
 class MainTest(unittest.TestCase):

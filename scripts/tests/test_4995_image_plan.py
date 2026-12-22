@@ -372,6 +372,9 @@ def run(hours: float, conclusion: str | None = "success", title: str | None = No
     }
 
 
+OURS = {"login": "app/github-actions"}
+
+
 class NightlyTests(unittest.TestCase):
     def sweep(self, builds, scans=None, issues=(), now=NOW):
         calls = []
@@ -406,7 +409,12 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(
             [c[:2] for c in self.sweep(red)], [("label", "create"), ("issue", "create")]
         )
-        known = {"number": 9, "body": nightly.MARKER.format(key=red[0]["id"]), "comments": []}
+        known = {
+            "number": 9,
+            "author": OURS,
+            "body": nightly.MARKER.format(key=red[0]["id"]),
+            "comments": [],
+        }
         self.assertEqual(self.sweep(red, issues=[known]), [])
         self.assertEqual(
             self.sweep([run(4, "failure"), *red], issues=[known]), [("issue", "comment", "9")]
@@ -419,11 +427,12 @@ class NightlyTests(unittest.TestCase):
         for login, role, commented in (
             ("someone", "NONE", 1),
             ("someone", "CONTRIBUTOR", 1),
+            ("someone", "MEMBER", 1),
             ("github-actions", "NONE", 0),
             ("Xore", "MEMBER", 0),
         ):
             comment = {"body": marker, "author": {"login": login}, "authorAssociation": role}
-            issue = {"number": 9, "body": "", "comments": [comment]}
+            issue = {"number": 9, "author": OURS, "body": "", "comments": [comment]}
             calls = self.sweep(red, issues=[issue])
             self.assertEqual(calls.count(("issue", "comment", "9")), commented, login)
 
