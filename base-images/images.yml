@@ -145,3 +145,7 @@ images:
     name: docker
     tag: "29.10.2-dind"
     upstream: docker:29.10.2-dind
+  - dir: keycloak-26.8.4
+    name: keycloak
+    tag: "26.8.4"
+    upstream: quay.io/keycloak/keycloak:26.8.4
