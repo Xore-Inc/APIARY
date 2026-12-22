@@ -730,9 +730,9 @@ http:
         stsSeconds: 31536000
         stsIncludeSubdomains: true
         stsPreload: true
-        # No contentSecurityPolicy here: it replaces the header the dashboard
-        # sends (default-src 'self' with a per-request script nonce), and the
-        # browser then runs without it (apiary-dashboard#326).
+        # No contentSecurityPolicy here: the dashboard sends its own, with a
+        # nonce per request, and a header set here would replace it
+        # (apiary-dashboard#326).
         customResponseHeaders:
           X-Powered-By: ""
           Server: ""
