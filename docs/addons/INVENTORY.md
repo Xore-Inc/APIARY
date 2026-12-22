@@ -70,37 +70,37 @@ the sensor's add-on status.
 
 Columns: backend source files (tests excluded, `topology.rs` counted above) that name the
 sensor id; whether `elasticsearch-setup.sh` names it (a sensor-specific pipeline branch);
-whether the Compose pause roster names it; whether the log pruner covers its directory.
+whether the log pruner covers its directory.
 
-| sensor | backend files naming it | ingest pipeline | pause roster | log pruner |
-|---|---|---|---|---|
-| api-honeypot | `event_detail.rs`, `sensors.rs` | – | – | ✓ |
-| beelzebub | `criticality_rules.rs`, `event_detail.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs` | ✓ | ✓ | ✓ |
-| canarytokens | `canarytokens.rs`, `contract.rs`, `entity_details.rs`, `event_detail.rs`, `openapi.rs`, `sensors.rs`, `stores.rs` | – | ✓ | ✓ |
-| cisco-asa-honeypot | `entity_details.rs`, `event_detail.rs`, `events.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `secrets_boundary.rs`, `sensors.rs` | – | ✓ | ✓ |
-| citrix-honeypot | `event_detail.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `sensors.rs` | – | ✓ | ✓ |
-| conpot | `attackers_page.rs`, `event_detail.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `ip_enrichment/tftp.rs`, `page_compose.rs`, `sensors.rs`, `shell_summary.rs` | ✓ | ✓ | ✓ |
-| conpot-guardian | `event_detail.rs` | – | ✓ | ✓ |
-| conpot-iec104 | – | – | ✓ | ✓ |
-| conpot-kamstrup | `ip_enrichment/mod.rs` | – | ✓ | ✓ |
-| conpot-s7-1200 | `ip_enrichment/attck.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs` | – | ✓ | ✓ |
-| conpot-s7-1500 | `ip_enrichment/sensors.rs` | – | ✓ | ✓ |
-| cowrie | `aggregates.rs`, `attacker_identity.rs`, `attackers_page.rs`, `credential_view.rs`, `criticality_rules.rs`, `dashboard.rs`, `detail.rs`, `entity_details.rs`, `event_detail.rs`, `events.rs`, `exports.rs`, `facets.rs`, `health.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/pending.rs`, `ip_enrichment/sensors.rs`, `ip_enrichment/viamap.rs`, `live.rs`, `loop_health.rs`, `overview_page.rs`, `page_compose.rs`, `page_rollup.rs`, `payload_inventory.rs`, `payload_seen.rs`, `payload_static.rs`, `payloads_page.rs`, `report_pdf.rs`, `secrets_boundary.rs`, `sensor_catalog.rs`, `sensors.rs`, `session.rs`, `shell_summary.rs`, `source_group.rs`, `sources_list.rs` | ✓ | ✓ | ✓ |
-| dicompot | `event_detail.rs`, `sensors.rs` | – | ✓ | ✓ |
-| dionaea | `dashboard.rs`, `detail.rs`, `event_detail.rs`, `events.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `ip_enrichment/tftp.rs`, `loop_health.rs`, `overview_page.rs`, `payload_inventory.rs`, `payload_seen.rs`, `payloads_page.rs`, `sensors.rs`, `shell_summary.rs`, `source_group.rs`, `sources_list.rs`, `worker.rs` | ✓ | ✓ | ✓ |
-| dnp3 | `charts.rs`, `event_detail.rs`, `events.rs`, `ip_enrichment/attck.rs`, `sensors.rs` | – | ✓ | ✓ |
-| dns-honeypot | `entity_details.rs`, `event_detail.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | – | ✓ |
-| elasticpot | `criticality_rules.rs`, `event_detail.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ | ✓ |
-| endlessh | `charts.rs`, `event_detail.rs`, `sensors.rs` | ✓ | ✓ | ✓ |
-| galah | `event_detail.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ | ✓ |
-| hellpot | `attackers_page.rs`, `event_detail.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensor_catalog.rs`, `sensors.rs` | – | ✓ | ✓ |
-| http-honeypot | `entity_details.rs`, `event_detail.rs`, `events.rs`, `exploits.rs`, `exports.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `secrets_boundary.rs`, `sensors.rs`, `session.rs` | – | – | ✓ |
-| mailoney | `event_detail.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ | ✓ |
-| multipot | `attacker_identity.rs`, `event_detail.rs`, `events.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ | ✓ |
-| rdp-honeypot | `es.rs`, `event_detail.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `sensor_catalog.rs`, `sensors.rs` | – | ✓ | ✓ |
-| sentrypeer | `event_detail.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ | ✓ |
-| snare | `sensors.rs` | – | ✓ | – |
-| sonicwall-sma-honeypot | `ip_enrichment/mod.rs` | – | ✓ | ✓ |
+| sensor | backend files naming it | ingest pipeline | log pruner |
+|---|---|---|---|
+| api-honeypot | `event_detail.rs`, `sensors.rs` | – | ✓ |
+| beelzebub | `criticality_rules.rs`, `event_detail.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs` | ✓ | ✓ |
+| canarytokens | `canarytokens.rs`, `contract.rs`, `entity_details.rs`, `event_detail.rs`, `openapi.rs`, `sensors.rs`, `stores.rs` | – | ✓ |
+| cisco-asa-honeypot | `entity_details.rs`, `event_detail.rs`, `events.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `secrets_boundary.rs`, `sensors.rs` | – | ✓ |
+| citrix-honeypot | `event_detail.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `sensors.rs` | – | ✓ |
+| conpot | `attackers_page.rs`, `event_detail.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `ip_enrichment/tftp.rs`, `page_compose.rs`, `sensors.rs`, `shell_summary.rs` | ✓ | ✓ |
+| conpot-guardian | `event_detail.rs` | – | ✓ |
+| conpot-iec104 | – | – | ✓ |
+| conpot-kamstrup | `ip_enrichment/mod.rs` | – | ✓ |
+| conpot-s7-1200 | `ip_enrichment/attck.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs` | – | ✓ |
+| conpot-s7-1500 | `ip_enrichment/sensors.rs` | – | ✓ |
+| cowrie | `aggregates.rs`, `attacker_identity.rs`, `attackers_page.rs`, `credential_view.rs`, `criticality_rules.rs`, `dashboard.rs`, `detail.rs`, `entity_details.rs`, `event_detail.rs`, `events.rs`, `exports.rs`, `facets.rs`, `health.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/pending.rs`, `ip_enrichment/sensors.rs`, `ip_enrichment/viamap.rs`, `live.rs`, `loop_health.rs`, `overview_page.rs`, `page_compose.rs`, `page_rollup.rs`, `payload_inventory.rs`, `payload_seen.rs`, `payload_static.rs`, `payloads_page.rs`, `report_pdf.rs`, `secrets_boundary.rs`, `sensor_catalog.rs`, `sensors.rs`, `session.rs`, `shell_summary.rs`, `source_group.rs`, `sources_list.rs` | ✓ | ✓ |
+| dicompot | `event_detail.rs`, `sensors.rs` | – | ✓ |
+| dionaea | `dashboard.rs`, `detail.rs`, `event_detail.rs`, `events.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `ip_enrichment/tftp.rs`, `loop_health.rs`, `overview_page.rs`, `payload_inventory.rs`, `payload_seen.rs`, `payloads_page.rs`, `sensors.rs`, `shell_summary.rs`, `source_group.rs`, `sources_list.rs`, `worker.rs` | ✓ | ✓ |
+| dnp3 | `charts.rs`, `event_detail.rs`, `events.rs`, `ip_enrichment/attck.rs`, `sensors.rs` | – | ✓ |
+| dns-honeypot | `entity_details.rs`, `event_detail.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ |
+| elasticpot | `criticality_rules.rs`, `event_detail.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ |
+| endlessh | `charts.rs`, `event_detail.rs`, `sensors.rs` | ✓ | ✓ |
+| galah | `event_detail.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ |
+| hellpot | `attackers_page.rs`, `event_detail.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensor_catalog.rs`, `sensors.rs` | – | ✓ |
+| http-honeypot | `entity_details.rs`, `event_detail.rs`, `events.rs`, `exploits.rs`, `exports.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `secrets_boundary.rs`, `sensors.rs`, `session.rs` | – | ✓ |
+| mailoney | `event_detail.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ |
+| multipot | `attacker_identity.rs`, `event_detail.rs`, `events.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ |
+| rdp-honeypot | `es.rs`, `event_detail.rs`, `ip_enrichment/attck.rs`, `ip_enrichment/canonical.rs`, `ip_enrichment/mod.rs`, `sensor_catalog.rs`, `sensors.rs` | – | ✓ |
+| sentrypeer | `event_detail.rs`, `ip_enrichment/mod.rs`, `ip_enrichment/sensors.rs`, `sensors.rs` | – | ✓ |
+| snare | `sensors.rs` | – | – |
+| sonicwall-sma-honeypot | `ip_enrichment/mod.rs` | – | ✓ |
 
 Enrichment roster sources without an EXPOSURE row (no own public port):
 

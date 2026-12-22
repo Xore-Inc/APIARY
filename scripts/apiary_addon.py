@@ -1627,11 +1627,10 @@ def references(tree: Tree, names: list[str], roster: dict) -> list[str]:
         for p in backend
     }
     setup = tree.need("arcane/home/honeypot-init/analysis/elasticsearch-setup.sh")
-    pause = tree.need("scripts/honeypot-pause.sh")
     maint = tree.need("arcane/home/honeypot-utilities/analysis/log-maintenance.sh")
     out = [
-        "| sensor | backend files naming it | ingest pipeline | pause roster | log pruner |",
-        "|---|---|---|---|---|",
+        "| sensor | backend files naming it | ingest pipeline | log pruner |",
+        "|---|---|---|---|",
     ]
     for n in names:
         q = f'"{n}"'
@@ -1639,7 +1638,7 @@ def references(tree: Tree, names: list[str], roster: dict) -> list[str]:
         logdir = roster[n][1] if n in roster else n
         out.append(
             f"| {n} | {', '.join(f'`{f}`' for f in files) or '–'} | "
-            f"{'✓' if n in setup else '–'} | {'✓' if n in pause else '–'} | "
+            f"{'✓' if n in setup else '–'} | "
             f"{'✓' if f'/{logdir}' in maint else '–'} |"
         )
     return out
