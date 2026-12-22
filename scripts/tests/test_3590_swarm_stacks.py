@@ -17,7 +17,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -135,6 +135,32 @@ class LintTest(unittest.TestCase):
             "versioned",
             files={"c": "x"},
         )
+
+    def test_a_changed_config_needs_a_new_version(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        stack = root / "swarm/stacks/web"
+        (stack / "configs").mkdir(parents=True)
+        body = stack / "configs/app.conf"
+
+        def problems(version: int, text: str, record: bool = False) -> list[str]:
+            (stack / "stack.yml").write_text(
+                "configs:\n  app:\n    external: true\n"
+                f"    name: web_app_v{version}\n    x-apiary-file: ./configs/app.conf\n"
+            )
+            body.write_text(text)
+            lock = root / lint.CONFIG_VERSIONS
+            if record:
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    lint.main(["--root", str(root), "--record-configs"])
+            recorded = json.loads(lock.read_text()) if lock.is_file() else {}
+            return lint.config_problems(lint.config_versions(root), recorded)
+
+        self.assertIn("--record-configs", problems(1, "a")[0])
+        self.assertEqual(problems(1, "a", record=True), [])
+        # Recording again never covers up a changed file.
+        self.assertIn("Rename it to web_app_v2", problems(1, "b", record=True)[0])
+        self.assertEqual(problems(2, "b", record=True), [])
+        self.assertIn("Rename it to web_app_v3", problems(1, "c")[0])
 
     def test_service_rules(self):
         body = good_stack()

@@ -129,13 +129,16 @@ scripts/apiary addon enable example-banner
 - `filebeat.yml`: the `apiary-addon:filebeat-paths` region before `/logs/enriched/*.json`
   and the `apiary-addon:filebeat-personas` region at the top of `processors:`. The elk
   stack mounts the file as an immutable Swarm config, so the same edit goes into
-  `swarm/stacks/elk/configs/filebeat.yml` and `elk_filebeat_config_vN` moves to the next N;
+  `swarm/stacks/elk/configs/filebeat.yml` and `elk_filebeat_config_vN` moves to the next N.
+  Record it with `scripts/check-swarm-stacks.py --record-configs`; CI fails when a config's
+  file changes under a name that already exists;
 - `addons/catalog.json`.
 
 Regions are created when the first add-on needs them and removed when the last one goes,
 so an install followed by an uninstall restores every byte. Add the `EXPOSURE` row in
 `topology.rs` by hand (code); `validate` names it when it is missing. Record golden
-fixtures (below) before the PR. `scripts/check-swarm-stacks.py` passes on the result.
+fixtures (below) before the PR. `scripts/check-swarm-stacks.py --record-configs`
+records the new config version and passes on the result.
 
 ## 5. Uninstall (`disable`)
 
@@ -177,7 +180,8 @@ add-ons yet.
 ## Parity (pilots)
 
 ```sh
-scripts/apiary addon parity          # per pilot: stack + every item, one owner each
+scripts/apiary addon parity          # stack + every item, one owner each
+scripts/apiary addon parity --against origin/main  # what would change in the deployed specs
 addons/tests/test_golden.sh          # the ingest half, real Filebeat and Elasticsearch
 scripts/apiary addon render --out /tmp/cutover   # what the cutover would write
 ```

@@ -45,6 +45,7 @@ import functools
 import ipaddress
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -1031,12 +1032,24 @@ def cmd_render(tree: Tree, check: bool, out: Path | None) -> int:
 # ----------------------------------------------------------------------------- enable / disable
 
 
-def stack_parity(tree: Tree, a: dict) -> list[str]:
-    """Semantic comparison of the rendered stack with the stack file on the tree."""
-    have = hand_stack(tree, a)
+def stack_at(tree: Tree, ref: str, path: str) -> dict | None:
+    """The stack file at a commit, or None where it doesn't exist."""
+    git = ["git", "-C", str(tree.root)]
+    if subprocess.run(
+        [*git, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"], capture_output=True
+    ).returncode:
+        raise Problem(f"--against {ref}: not a commit in this repository")
+    shown = subprocess.run([*git, "show", f"{ref}:{path}"], capture_output=True, text=True)
+    return None if shown.returncode else load_yaml(shown.stdout)
+
+
+def stack_parity(tree: Tree, a: dict, against: str | None = None) -> list[str]:
+    """Semantic comparison of the rendered stack with the stack file on the tree,
+    or with the one at the commit `against`."""
     path = f"swarm/stacks/{a['stack']['name']}/stack.yml"
+    have = stack_at(tree, against, path) if against else hand_stack(tree, a)
     if have is None:
-        return [f"{a['name']}: {path} missing"]
+        return [f"{a['name']}: {path} missing" + (f" at {against}" if against else "")]
     have, want = without_extensions(have), stack_doc(a, images(tree, a))
     if have == want:
         return []
@@ -1429,32 +1442,38 @@ def cmd_validate(tree: Tree, names: list[str]) -> int:
     return 0
 
 
-def parity_report(tree: Tree, a: dict) -> tuple[bool, list[str]]:
+def parity_report(tree: Tree, a: dict, against: str | None = None) -> tuple[bool, list[str]]:
     lines = [f"## {a['name']} ({a['status']})"]
     ok = True
-    sp = stack_parity(tree, a)
+    path = f"swarm/stacks/{a['stack']['name']}/stack.yml"
+    sp = stack_parity(tree, a, against)
     if sp:
         ok = False
         lines += [f"FAIL stack: {p}" for p in sp]
-    else:
+    elif against or a["status"] == "pilot":
+        where = f"{path} at {against}" if against else path
         lines.append(
-            f"ok   stack swarm/stacks/{a['stack']['name']}/stack.yml: the manifest renders the same "
+            f"ok   stack {where}: the manifest renders the same "
             "service spec, network and deploy config (YAML-equal)"
         )
+    else:
+        # The file is this manifest's own output, so equality proves only that
+        # nobody edited it. --against compares it with something independent.
+        lines.append(f"ok   stack {path}: generated and in sync (compare: --against REF)")
     for item, owner, good, detail in ownership(tree, a):
         ok &= good
         lines.append(f"{'ok  ' if good else 'FAIL'} {item}: {detail} (owner: {owner})")
     return ok, lines
 
 
-def cmd_parity(tree: Tree, names: list[str]) -> int:
+def cmd_parity(tree: Tree, names: list[str], against: str | None = None) -> int:
     addons = [a for a in load(tree, names or None) if a["status"] in ("pilot", "enabled")]
     if not addons:
         print("no pilot or enabled add-ons")
         return 0
     failed = 0
     for a in addons:
-        ok, lines = parity_report(tree, a)
+        ok, lines = parity_report(tree, a, against)
         print("\n".join(lines) + "\n")
         failed += not ok
     if failed:
@@ -1709,8 +1728,13 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("render", help="write the files the manifests own")
     p.add_argument("--check", action="store_true", help="write nothing, exit 1 on drift")
     p.add_argument("--out", type=Path, help="write the cutover preview (pilots adopted) into OUT")
-    p = sub.add_parser("parity", help="compare pilots with the hand-written files")
+    p = sub.add_parser("parity", help="compare the manifests' rendering with the stack files")
     p.add_argument("names", nargs="*")
+    p.add_argument(
+        "--against",
+        metavar="REF",
+        help="compare with the stack files at this commit (what a deploy from it runs)",
+    )
     sub.add_parser("check", help="validate + render --check + parity (CI)")
     for name in ("enable", "disable"):
         p = sub.add_parser(name, help=f"{name} add-ons in the repo files (nothing live)")
@@ -1737,7 +1761,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "render":
             return cmd_render(tree, args.check, args.out)
         if args.cmd == "parity":
-            return cmd_parity(tree, args.names)
+            return cmd_parity(tree, args.names, args.against)
         if args.cmd == "check":
             return cmd_check(tree)
         if args.cmd == "repin":
