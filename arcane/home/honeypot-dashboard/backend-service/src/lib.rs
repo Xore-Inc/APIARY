@@ -132,6 +132,7 @@ pub mod preferences;
 pub mod problem_reports;
 pub mod replay;
 pub mod report_pdf;
+pub mod readings;
 pub mod reports;
 pub mod reports_api;
 pub mod reports_data;
