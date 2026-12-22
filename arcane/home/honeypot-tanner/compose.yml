@@ -365,8 +365,14 @@ networks:
   # (raw.githubusercontent.com, config.yaml), a self-maintenance fetch
   # unrelated to attacker-supplied content that also needs outbound. See
   # docs/persona-design.md.
+  #
+  # The bridge has a fixed name because home-swarm-host-guard.sh treats it like
+  # docker_gwbridge: tanner_docker reaches the internet and DNS, but neither
+  # this host's services nor our other machines.
   tanner_local:
     driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-tanner
     internal: ${TANNER_AIR_GAPPED:-false}
   # #4629: tanner -> tanner_phpox only. internal: true always (not tied to
   # TANNER_AIR_GAPPED): the sandbox that evaluates attacker PHP never gets

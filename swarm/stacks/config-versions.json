@@ -9,6 +9,7 @@
   "elk_zeek_local_v1": "7d07a51d95f1d0725ef0d0ac58d06ced5697c2bacb3d80c349eb6ce721c718a7",
   "kibana_yml_v2": "3e1933d05a5b45fa526bfb6b89859f09207a049b9d2e8bbe7b3b67547677e28e",
   "payload-analysis_dedupe_script_v1": "9d6d60f25f41734d0917208dead4be88333b301f938b995120c800075c8d6437",
+  "payload-analysis_dedupe_script_v2": "813d61a471aca16897082b6564c55b9336f157d9bdb08ee23a5eda2f2e743c96",
   "sensor-cowrie_dmi_board_name_v1": "6bbc4e1d8b2d5d5cc5ec62ff393970552ad6e5581f190fdee38db5670e3d0aaf",
   "sensor-cowrie_dmi_product_name_v1": "65d863e59c54cf15c8c48c39e75869bd1dc82d4af43d06dcd9b1d8a3b1129014",
   "sensor-cowrie_dmi_sys_vendor_v1": "4efe6e1c8605ffa4df55fbe331e1bf16327a10e4d0de82ccda69c2565efdbcfa",

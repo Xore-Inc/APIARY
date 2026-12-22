@@ -52,6 +52,10 @@ services:
       - no-new-privileges:true
     environment:
       ANALYSIS_TIMEOUT: '3600'   # 1h for large binaries
+      GHIDRA_SERVICE_TOKENS_FILE: /run/secrets/ghidra_service_tokens
+    # #3974: Compose mounts these files as they are, so each must be readable
+    # by the container's user (65532 here, 10001 for revdeck).
+    secrets: [ghidra_service_tokens]
     healthcheck:
       # /readyz does not exist on this image — it 404s, and curl -sf treats
       # that as failure, so the service never became healthy and revdeck's
@@ -320,6 +324,7 @@ services:
         required: false
     environment:
       GHIDRA_API_BASE: 'http://ghidra:9090'
+      GHIDRA_SERVICE_TOKEN_FILE: /run/secrets/ghidra_service_token
       # Startup-time only by this build's own design (webui/config.py's
       # Config is a frozen dataclass; its own comment: "never exposed via a
       # writable route") -- no runtime provider-switching panel here, unlike
@@ -333,6 +338,7 @@ services:
       MODEL_NAME: '${REVDECK_MODEL:-apiary/orcasaq-2-27b:64k}'
       CHATS_DIR: '/data/chats'
       LOG_FILE: '/var/log/revdeck/web.log'
+    secrets: [ghidra_service_token]
     networks:
       # default reaches ghidra; llm reaches the `llm` stack's Ollama as
       # `ollama` (#3594; the legacy ollama answered on default).
@@ -380,6 +386,12 @@ services:
       # webui/static/js/ directory the vendored composer.js/app.js already
       # live in, so Flask's own static handler serves it with no extra route.
       - ./revdeck-proxyfix/preset_prompts.js:/app/webui/static/js/preset_prompts.js:ro
+
+secrets:
+  ghidra_service_tokens:
+    file: ${GHIDRA_SERVICE_TOKENS:-/etc/apiary/ghidra-legacy/service-tokens}
+  ghidra_service_token:
+    file: ${GHIDRA_REVDECK_TOKEN:-/etc/apiary/ghidra-legacy/revdeck-token}
 
 volumes:
   ghidra_projects:

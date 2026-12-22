@@ -12,6 +12,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import hermetic  # noqa: F401 - closes every live default (#4172)
+
 HERE = Path(__file__).resolve().parent
 WORKER = HERE.parent / "ghidra-worker.py"
 fails: list[str] = []

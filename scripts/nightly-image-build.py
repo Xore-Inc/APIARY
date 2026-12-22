@@ -51,15 +51,6 @@ def age(run: dict, now: datetime) -> timedelta:
     return now - datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
 
 
-def is_ours(comment: dict) -> bool:
-    """Anyone can comment on a public issue; only the workflow and members count."""
-    return comment["author"]["login"] == "github-actions" or comment["authorAssociation"] in (
-        "OWNER",
-        "MEMBER",
-        "COLLABORATOR",
-    )
-
-
 def runs_of(workflow: str, repo: str) -> list[dict]:
     """Full runs of `workflow` on main, newest first, without cancelled ones."""
     path = f"repos/{repo}/actions/workflows/{workflow}/runs?branch=main&per_page=100"
@@ -117,9 +108,9 @@ def sweep(repo: str, now: datetime, dry_run: bool = False) -> int:
 
     issues = mhw.gh_json(
         *("issue", "list", "-R", repo, "--label", LABEL, "--state", "open"),
-        *("--json", "number,body,comments"),
+        *("--json", "number,author,body,comments"),
     )
-    issue = issues[0] if issues else None
+    issue = next((i for i in issues if mhw.is_ours(i)), None)
     if not found:
         if issue:
             text = f"The nightly build is green again: {builds[0]['html_url']}" if builds else "ok"
@@ -148,7 +139,7 @@ def sweep(repo: str, now: datetime, dry_run: bool = False) -> int:
             *("--title", "ci: the nightly image build failed or did not run", "--body", body),
         )
     else:
-        own = [c["body"] for c in issue["comments"] if is_ours(c)]
+        own = [c["body"] for c in issue["comments"] if mhw.is_ours(c)]
         if not any(marker in text for text in (issue["body"], *own)):
             mhw.gh("issue", "comment", str(issue["number"]), "-R", repo, "--body", body)
     return 0

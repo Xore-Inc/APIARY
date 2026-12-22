@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::payload_kind::{classify_payload, elf_truncated};
+use crate::payload_kind::{classify_payload, elf_truncated, HEAD_BYTES};
 use crate::payload_paths::{is_valid_hash, payload_dirs};
 use crate::AppState;
 use sha2::{Digest, Sha256};
@@ -48,7 +48,6 @@ const BYTES_INDEX: &str = "dashboard-payload-bytes-v1";
 const BYTES_RAW_CAP: u64 = 32 << 20;
 const BYTES_MAX_SERIALIZED: usize = 48 << 20;
 const PREVIEW_CAP: usize = 512;
-const HEAD_BYTES: usize = 64 << 10;
 
 #[derive(Serialize, Clone)]
 struct CapturedFile {
@@ -338,9 +337,8 @@ fn read_unnamed_verdict(path: &Path, roots: &[PathBuf]) -> std::io::Result<Optio
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "outside the capture roots"));
     }
     let mut file = std::fs::File::open(&real)?;
-    let mut head = vec![0u8; HEAD_BYTES];
-    let n = file.read(&mut head)?;
-    head.truncate(n);
+    let mut head = Vec::new();
+    file.by_ref().take(HEAD_BYTES as u64).read_to_end(&mut head)?;
     if classify_payload(&head).category == "text" {
         return Ok(None);
     }
@@ -422,10 +420,8 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
             // stands on binary defaults and the log names the file.
             let classified = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 use std::io::Read;
-                let mut file = std::fs::File::open(path)?;
-                let mut head = vec![0u8; HEAD_BYTES];
-                let n = file.read(&mut head)?;
-                head.truncate(n);
+                let mut head = Vec::new();
+                std::fs::File::open(path)?.take(HEAD_BYTES as u64).read_to_end(&mut head)?;
                 let classification = classify_payload(&head);
                 let preview = hex_dump(&head[..head.len().min(PREVIEW_CAP)]);
                 Ok::<_, std::io::Error>((

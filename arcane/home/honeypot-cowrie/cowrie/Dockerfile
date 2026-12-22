@@ -12,7 +12,7 @@
 
 # uv (#4460): the official image, pinned by digest. It is copied into the
 # build stage only; the final image gets the venv, not uv.
-FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:8ba306b76bfefd1e0e07206e0bddc97c517813078e9b1420585687d07d5d85bf AS builder
 
@@ -61,6 +61,10 @@ RUN python3 /tmp/txtcmds_priority_patch.py && rm /tmp/txtcmds_priority_patch.py
 # docstring.
 COPY service_request_log_patch.py /tmp/service_request_log_patch.py
 RUN python3 /tmp/service_request_log_patch.py && rm /tmp/service_request_log_patch.py
+# Reply to an exec request before running it, as the protocol orders it and
+# as cowrie already does for shell; see the patch's docstring.
+COPY exec_reply_patch.py /tmp/exec_reply_patch.py
+RUN python3 /tmp/exec_reply_patch.py && rm /tmp/exec_reply_patch.py
 
 # #4460: the dependencies come from requirements.cowrie.lock, a hash-pinned
 # lock of upstream's requirements.txt at the commit above

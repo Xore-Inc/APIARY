@@ -17580,6 +17580,91 @@
         ]
       }
     },
+    "/api/v1/workbench/runs/{id}/again": {
+      "post": {
+        "operationId": "post_api_v1_workbench_runs__id__again",
+        "parameters": [
+          {
+            "description": "The Workbench run to repeat.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operator identity the BFF forwards.",
+            "in": "header",
+            "name": "X-Actor-Username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{run, reused, shares}`, as for a new run. `reused` is true when an identical run queued moments ago is still going. `shares` holds the new share links of a run shared by link, each with its new access code, shown only here."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Not repeated: a setting is no longer allowed or available, named in `error`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such run in the caller's scope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Elasticsearch refused or failed."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Run a run again with exactly its settings (apiary-dashboard#683): target, analyzers, limits, options, automation profile, tools, visibility and retention. The new run is the caller's. Anything no longer allowed or available refuses it.",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/workbench/runs/{id}/artifacts/{analyzer_id}/{kind}": {
       "get": {
         "operationId": "get_api_v1_workbench_runs__id__artifacts__analyzer_id___kind_",

@@ -72,7 +72,8 @@ class FakeGh:
                 ]
             )
         if a[:2] == ["issue", "list"]:
-            return json.dumps([self.issue] if self.issue else [])
+            issue = {"author": {"login": "app/github-actions"}, **(self.issue or {})}
+            return json.dumps([issue] if self.issue else [])
         self.calls.append(a)
         return ""
 
@@ -153,6 +154,24 @@ class WatchTests(unittest.TestCase):
         fake = FakeGh(runs)
         self.go(fake)
         self.assertTrue(any(c[:2] == ["issue", "create"] for c in fake.calls))
+
+    def test_an_outsiders_comment_cannot_silence_the_alarm(self):
+        marker = mhw.MARKER.format(sha=RED_SHA)
+        for login, commented in (("someone", True), ("xore-agent", False), ("Xore", False)):
+            comment = {"author": {"login": login}, "body": marker}
+            issue = {"number": 5, "body": "", "comments": [comment]}
+            fake = FakeGh(self.red_runs(), issue=issue)
+            self.go(fake)
+            self.assertEqual(
+                any(c[:3] == ["issue", "comment", "5"] for c in fake.calls), commented, login
+            )
+
+    def test_an_outsiders_issue_is_not_the_alarm_issue(self):
+        issue = {"number": 5, "author": {"login": "someone"}, "body": "", "comments": []}
+        fake = FakeGh(self.red_runs(), issue=issue)
+        self.go(fake)
+        self.assertTrue(any(c[:2] == ["issue", "create"] for c in fake.calls))
+        self.assertFalse(any("5" in c[:3] for c in fake.calls))
 
 
 if __name__ == "__main__":

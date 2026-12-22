@@ -58,6 +58,21 @@ class GhidraStackTest(unittest.TestCase):
             self.assertIn(row, loopback)
             self.assertNotIn(row, hub)
 
+    def test_ghidra_service_tokens(self) -> None:
+        """#3974: the service gets every client's token, a client only its own."""
+        service, revdeck = self.services["ghidra"], self.services["revdeck"]
+        self.assertEqual([s["source"] for s in service["secrets"]], ["service_tokens"])
+        self.assertEqual([s["source"] for s in revdeck["secrets"]], ["revdeck_token"])
+        for svc, variable in (
+            (service, "GHIDRA_SERVICE_TOKENS_FILE"),
+            (revdeck, "GHIDRA_SERVICE_TOKEN_FILE"),
+        ):
+            (secret,) = svc["secrets"]
+            self.assertEqual(svc["environment"][variable], f"/run/secrets/{secret['target']}")
+            self.assertEqual(secret["mode"], 0o400)
+        self.assertEqual(service["secrets"][0]["uid"], "65532")
+        self.assertEqual(revdeck["secrets"][0]["uid"], "10001")
+
     def test_compose_volumes_kept_by_name(self) -> None:
         vols = self.doc["volumes"]
         self.assertEqual(

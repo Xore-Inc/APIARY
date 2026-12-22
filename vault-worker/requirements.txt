@@ -1,5 +1,5 @@
 # Elasticsearch client, 9.5.1 (B5b, #3941): same pin as ml-worker/requirements.txt.
-elasticsearch==9.6.1
+elasticsearch==9.6.2
 
 pyyaml==6.0.3
 

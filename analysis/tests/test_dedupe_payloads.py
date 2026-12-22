@@ -68,6 +68,52 @@ class DedupePayloadsTest(unittest.TestCase):
             self.assertEqual(result["duplicates_linked"], 1)
             self.assertEqual(group_a1.stat().st_ino, group_b.stat().st_ino)
 
+    def test_first_name_in_path_order_stays_canonical(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ("z/1", "a/2", "m/3"):
+                (root / name).parent.mkdir()
+                (root / name).write_bytes(b"same payload")
+            kept = (root / "a/2").stat().st_ino
+            MODULE.dedupe([root], root / "state.json")
+            self.assertEqual({(root / n).stat().st_ino for n in ("z/1", "a/2", "m/3")}, {kept})
+
+    def test_names_that_are_not_utf8(self):
+        # Captured file names are whatever the attacker sent.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            names = [os.fsencode(root) + b"/" + n for n in (b"\xff\xfe.bin", b"plain.bin")]
+            for name in names:
+                with open(name, "wb") as handle:
+                    handle.write(b"same payload")
+            result = MODULE.dedupe([root], root / "state.json")
+            self.assertEqual((result["duplicates_linked"], result["errors"]), (1, []))
+            self.assertEqual(len({os.stat(name).st_ino for name in names}), 1)
+
+    def test_index_is_on_disk_and_gone_afterwards(self):
+        # #4901: held in memory it grew with the corpus until the task swapped.
+        with tempfile.TemporaryDirectory() as temporary:
+            root, state = Path(temporary) / "payloads", Path(temporary) / "state"
+            root.mkdir()
+            state.mkdir()
+            (root / "a.bin").write_bytes(b"payload")
+            (state / "dedupe.index").write_bytes(b"left behind by a killed pass")
+            seen = []
+            original_digest = MODULE.digest
+
+            def digest(path):
+                seen.append((state / "dedupe.index").is_file())
+                return original_digest(path)
+
+            MODULE.digest = digest
+            try:
+                result = MODULE.dedupe([root], state / "dedupe.json")
+            finally:
+                MODULE.digest = original_digest
+            self.assertEqual(seen, [True])
+            self.assertEqual(result["files_hashed"], 1)
+            self.assertEqual([p.name for p in state.iterdir()], ["dedupe.json"])
+
 
 class PruneOldDirectoriesTest(unittest.TestCase):
     def test_removes_only_directories_past_retention(self):

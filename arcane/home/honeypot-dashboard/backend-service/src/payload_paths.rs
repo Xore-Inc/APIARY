@@ -185,9 +185,9 @@ pub fn resolve_payload(hash: &str) -> Result<PayloadRef, &'static str> {
     crate::host_fs::host().resolve_payload(hash)
 }
 
-const HEAD_BYTES: usize = 64 << 10;
+use crate::payload_kind::HEAD_BYTES;
 
-/// Reads the first 64KiB of a resolved payload path — the same prefix
+/// Reads the first `HEAD_BYTES` of a resolved payload path — the same prefix
 /// classify_payload works from, so the button that routes a submission can
 /// never disagree with the row's own displayed classification.
 pub fn read_payload_head(payload: &PayloadRef) -> std::io::Result<Vec<u8>> {
