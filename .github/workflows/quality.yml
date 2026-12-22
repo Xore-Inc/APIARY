@@ -2099,6 +2099,10 @@ jobs:
       - name: "cowrie auth-phase service-request patch (#3307)"
         if: ${{ !cancelled() }}
         run: python arcane/home/honeypot-cowrie/cowrie/tests/test_service_request_log_patch.py
+
+      - name: "cowrie exec reply order patch"
+        if: ${{ !cancelled() }}
+        run: python arcane/home/honeypot-cowrie/cowrie/tests/test_exec_reply_patch.py
       - name: Sensor timestamps carry explicit UTC sources (#2197)
         if: ${{ !cancelled() }}
         run: |

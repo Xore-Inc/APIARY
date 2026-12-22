@@ -61,6 +61,10 @@ RUN python3 /tmp/txtcmds_priority_patch.py && rm /tmp/txtcmds_priority_patch.py
 # docstring.
 COPY service_request_log_patch.py /tmp/service_request_log_patch.py
 RUN python3 /tmp/service_request_log_patch.py && rm /tmp/service_request_log_patch.py
+# Reply to an exec request before running it, as the protocol orders it and
+# as cowrie already does for shell; see the patch's docstring.
+COPY exec_reply_patch.py /tmp/exec_reply_patch.py
+RUN python3 /tmp/exec_reply_patch.py && rm /tmp/exec_reply_patch.py
 
 # #4460: the dependencies come from requirements.cowrie.lock, a hash-pinned
 # lock of upstream's requirements.txt at the commit above
