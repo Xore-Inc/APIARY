@@ -523,6 +523,18 @@ Not covered: a lane that exists only on a push (the digest-bound SBOM scan in
 `containers.yml` needs a pushed image, so a PR cannot run it). It is watched by
 the main alarm above and by this rule, not prevented.
 
+**Parity report (#4773):** `scripts/ci-parity.py <pr>` lists the jobs of a
+merged PR's checks and of its `main` commit that ran on one side only, or on
+another kind of runner. Mark each as intended or file the gap.
+
+**Owner of a failed post-publish check (#4773):** the digest-bound SBOM scan
+fails the Containers run on `main`, so the main health watch below opens the
+`main-red-alarm` issue naming the job, which carries the image. The exact
+digest is in that job's log. Whoever merged the commit that turned `main` red
+owns it; if the image did not change there (a new advisory), the agent or
+person triaging the alarm does. The image is not deployed until the run is
+green.
+
 ## Main health watch (#3324)
 
 `main-health-watch.yml` runs after every Quality, Containers, base-image scan
