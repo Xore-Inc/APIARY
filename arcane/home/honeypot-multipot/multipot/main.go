@@ -42,6 +42,7 @@ type event struct {
 	Client   string `json:"client,omitempty"`
 	Bytes    int    `json:"bytes,omitempty"`
 	Session  string `json:"session,omitempty"`
+	Shasum   string `json:"shasum,omitempty"`
 }
 
 type logger struct {
@@ -255,29 +256,37 @@ type service struct {
 // Protocols listed in MULTIPOT_DISABLE (comma-separated) are skipped — use this
 // to cede ports to a higher-interaction honeypot in the same stack, e.g.
 // MULTIPOT_DISABLE=ftp,mysql,mssql,mongodb when Dionaea owns 21/3306/1433/27017.
-func services() []service {
+//
+// A protocol that answers from the identity file is left out when its section
+// is missing or invalid; the caller logs why.
+func services(sn *sensors) []service {
 	all := []service{
 		{"ftp", 21, handleFTP},
 		{"smtp", 25, handleSMTP},
 		{"mysql", 3306, handleMySQL},
-		{"postgres", 5432, handlePostgres},
-		{"redis", 6379, handleRedis},
-		{"vnc", 5900, handleVNC},
+		{"postgres", 5432, sn.handlePostgres},
+		{"redis", 6379, nil},
+		{"vnc", 5900, sn.handleVNC},
 		{"elasticsearch", 9200, handleElastic},
 		// Binary/complex protocols we don't fully emulate still get logged raw:
 		{"mssql", 1433, handleGeneric},
 		{"mongodb", 27017, handleGeneric},
-		{"docker", 2375, handleDocker},
+		{"docker", 2375, nil},
 		// #238: T-Pot protocol coverage gaps, ported into multipot rather
-		// than vendoring heralding (pop3/imap/socks5) or medpot (hl7) --
-		// see that issue's research comments for why each of these is
-		// multipot's exact shape (accept, read, pattern-match, canned
-		// response, log) rather than a real reimplementation project.
-		{"pop3", 110, handlePOP3},
-		{"imap", 143, handleIMAP},
+		// than vendoring heralding (pop3/imap/socks5) or medpot (hl7).
+		{"pop3", 110, sn.handlePOP3},
+		{"imap", 143, sn.handleIMAP},
 		{"socks5", 1080, handleSOCKS5},
-		{"hl7", 2575, handleHL7},
-		{"adb", 5555, handleADB},
+		{"hl7", 2575, sn.handleHL7},
+		{"adb", 5555, sn.handleADB},
+	}
+	for i := range all {
+		switch {
+		case all[i].proto == "redis" && sn.redis != nil:
+			all[i].handler = sn.redis.handle
+		case all[i].proto == "docker" && sn.docker != nil:
+			all[i].handler = sn.docker.handle
+		}
 	}
 	disabled := map[string]bool{}
 	for _, p := range strings.Split(os.Getenv("MULTIPOT_DISABLE"), ",") {
@@ -287,9 +296,14 @@ func services() []service {
 	}
 	var out []service
 	for _, s := range all {
-		if !disabled[s.proto] {
-			out = append(out, s)
+		if disabled[s.proto] {
+			continue
 		}
+		if what := sn.missing[s.proto]; what != "" {
+			sn.log.emit(event{Proto: s.proto, Port: s.port, Event: "identity_missing", Data: what})
+			continue
+		}
+		out = append(out, s)
 	}
 	return out
 }
@@ -401,14 +415,21 @@ func main() {
 	// quota it guards are process-wide.
 	sem := make(chan struct{}, getenvInt("MAX_CLIENTS", 4096))
 
+	id, err := loadIdentity(getenv("IDENTITY_FILE", ""))
+	if err != nil {
+		log.emit(event{Proto: "-", Event: "identity_missing", Data: err.Error()})
+	}
+	sn := newSensors(id, log, newUploadStore(getenv("UPLOAD_DIR", ""), getenvInt64("UPLOAD_MAX_FILE", 64<<20), getenvInt64("UPLOAD_MAX_TOTAL", 1<<30)))
+	fleet := services(sn)
+
 	var wg sync.WaitGroup
-	for _, s := range services() {
+	for _, s := range fleet {
 		wg.Add(1)
 		go func(s service) {
 			defer wg.Done()
 			serve(s, log, proxy, sem)
 		}(s)
 	}
-	log.emit(event{Proto: "-", Event: "multipot_started", Data: strconv.Itoa(len(services())) + " listeners"})
+	log.emit(event{Proto: "-", Event: "multipot_started", Data: strconv.Itoa(len(fleet)) + " listeners"})
 	wg.Wait()
 }

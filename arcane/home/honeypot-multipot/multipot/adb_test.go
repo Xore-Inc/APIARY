@@ -41,7 +41,7 @@ func TestADBHandshakeLogsIdentityAndRepliesCNXN(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer server.Close()
-		handleADB(server, &sessionLogger{logger: &logger{out: &output}}, 5555)
+		testSensors(t).handleADB(server, &sessionLogger{logger: &logger{out: &output}}, 5555)
 	}()
 
 	identity := []byte("host::pixel_6:features=cmd,shell_v2")
@@ -73,14 +73,14 @@ func TestADBOpenLogsDestinationAndClosesTheStream(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer server.Close()
-		handleADB(server, &sessionLogger{logger: &logger{out: &output}}, 5555)
+		testSensors(t).handleADB(server, &sessionLogger{logger: &logger{out: &output}}, 5555)
 	}()
 
 	client.Write(encodeADB(adbCNXN, 0x01000000, 4096, []byte("host::")))
 	r := bufio.NewReader(client)
 	decodeADBHeader(t, r) // CNXN reply
 
-	client.Write(encodeADB(adbOPEN, 42, 0, []byte("shell:cat /proc/cpuinfo")))
+	client.Write(encodeADB(adbOPEN, 42, 0, []byte("shell:true")))
 	okay := decodeADBHeader(t, r)
 	if okay.Command != adbOKAY {
 		t.Fatalf("expected OKAY after OPEN, got %#x", okay.Command)
@@ -100,7 +100,7 @@ func TestADBOpenLogsDestinationAndClosesTheStream(t *testing.T) {
 			break
 		}
 	}
-	if !found || ev.Command != "shell:cat /proc/cpuinfo" {
+	if !found || ev.Command != "shell:true" {
 		t.Fatalf("attempted command not captured: %+v (found=%v)", ev, found)
 	}
 }
@@ -112,7 +112,7 @@ func TestADBRejectsOversizedPayload(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer server.Close()
-		handleADB(server, &sessionLogger{logger: &logger{out: &output}}, 5555)
+		testSensors(t).handleADB(server, &sessionLogger{logger: &logger{out: &output}}, 5555)
 	}()
 
 	header := make([]byte, 24)
