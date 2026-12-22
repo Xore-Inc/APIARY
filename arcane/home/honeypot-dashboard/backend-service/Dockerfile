@@ -11,7 +11,7 @@ WORKDIR /src
 # cargo cannot mistake it for the real one.
 COPY Cargo.toml Cargo.lock* ./
 RUN mkdir -p src/bin && touch src/lib.rs \
-    && echo 'fn main() {}' | tee src/main.rs >src/bin/openapi.rs \
+    && echo 'fn main() {}' >src/main.rs && cp src/main.rs src/bin/openapi.rs \
     && cargo build --release \
     && rm -rf src target/release/build/apiary-backend-* \
         target/release/.fingerprint/apiary-backend-* \
