@@ -55,7 +55,7 @@
 # on public udp 69 via portbridge -> 10.8.0.2:1069 -> the tftp-relay service.
 services:
   dionaea:
-    image: ghcr.io/xore-inc/honeypot-dionaea@sha256:71ff02cbae5dc7cc8daf2c6a314bcd52eb734b8a541c6c9887220587f39e4d22
+    image: ghcr.io/xore-inc/honeypot-dionaea@sha256:33365d8d55951aacbb945123774c489e8dd1012cfaacd733e8f53caf4179c249
     entrypoint:
     - /bin/sh
     - -c
