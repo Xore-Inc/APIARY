@@ -169,7 +169,7 @@ pub async fn create(
         created_at: now.clone(),
         updated_at: now,
     };
-    es.index_doc(PRESETS_INDEX, &preset.id, json!(preset))
+    es.index_doc_listed(PRESETS_INDEX, &preset.id, json!(preset))
         .await
         .map_err(|e| e.to_string())?;
     Ok(preset)
@@ -193,7 +193,7 @@ pub async fn update(
     preset.analyzers = analyzers;
     preset.privacy = privacy;
     preset.updated_at = chrono::Utc::now().to_rfc3339();
-    es.index_doc(PRESETS_INDEX, &preset.id, json!(preset))
+    es.index_doc_listed(PRESETS_INDEX, &preset.id, json!(preset))
         .await
         .map_err(|e| e.to_string())?;
     Ok(preset)
@@ -203,7 +203,7 @@ pub async fn delete(es: &Es, owner: &str, id: &str) -> Result<(), String> {
     if get(es, owner, id).await.is_none() {
         return Err("preset not found".into());
     }
-    es.delete_doc(PRESETS_INDEX, id).await.map_err(|e| e.to_string())
+    es.delete_doc_listed(PRESETS_INDEX, id).await.map_err(|e| e.to_string())
 }
 
 pub async fn prefs(es: &Es, owner: &str) -> RunPresetPrefs {

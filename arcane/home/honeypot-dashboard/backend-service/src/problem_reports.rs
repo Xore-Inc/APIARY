@@ -324,5 +324,9 @@ pub async fn patch_status(
         WriteError::Conflict => (StatusCode::CONFLICT, "report was updated concurrently, reload and try again".to_string()),
         WriteError::Other(error) => bad_gateway(error),
     })?;
+    // The list is read again right after this. It is saved either way.
+    if let Err(error) = state.es.refresh(INDEX).await {
+        tracing::warn!(%error, "problem-reports: refresh after a status change failed");
+    }
     Ok(StatusCode::NO_CONTENT)
 }

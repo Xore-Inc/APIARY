@@ -108,7 +108,11 @@ fn first(source: &Value, paths: &[&[&str]]) -> String {
 /// Walking for the shape rather than reading a field list because each
 /// sensor names its hash differently (`md5hash`, `sha512`, `body_sha256`,
 /// `file.hash.sha256`, …) and a field list would silently miss the next
-/// one. A hex string of exactly those lengths is a hash and nothing else.
+/// one. The one thing of that shape that is no file is a fingerprint, and it
+/// is skipped by its key: HASSH, JA3 and JA4 digests describe a client, and
+/// `log.file.fingerprint` is Filebeat's name for the log the record came
+/// from, on every record. The page offered them as captured files and
+/// looked them up on VirusTotal (apiary-dashboard#571).
 fn collect_hashes(node: &Value, into: &mut Vec<String>) {
     match node {
         Value::String(value) => {
@@ -121,9 +125,16 @@ fn collect_hashes(node: &Value, into: &mut Vec<String>) {
             }
         }
         Value::Array(items) => items.iter().for_each(|item| collect_hashes(item, into)),
-        Value::Object(fields) => fields.values().for_each(|value| collect_hashes(value, into)),
+        Value::Object(fields) => {
+            fields.iter().filter(|(key, _)| !names_a_fingerprint(key)).for_each(|(_, value)| collect_hashes(value, into))
+        }
         _ => {}
     }
+}
+
+fn names_a_fingerprint(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    key.contains("fingerprint") || ["hassh", "ja3", "ja4", "jarm"].iter().any(|kind| key.starts_with(kind))
 }
 
 fn related_row(hit: &Value) -> RelatedEvent {
@@ -357,6 +368,22 @@ mod tests {
         assert!(found.contains(&"d41d8cd98f00b204e9800998ecf8427e".to_string()));
         assert!(found.contains(&"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string()));
         assert_eq!(found.len(), 2, "{found:?}");
+    }
+
+    #[test]
+    fn collect_hashes_leaves_fingerprints_out() {
+        let md5 = "f02b0c4629050efa53687c1acd216b58";
+        let sha256 = "a0cd12ce4a9a1c693cce774baa01b9f9c3bc58cb576cb534a558aafd810eb3d3";
+        let doc = json!({
+            "log": {"file": {"fingerprint": sha256}},
+            "honeypot": {"hassh": md5, "canonical_fingerprint": md5},
+            "fingerprint": {"kind": "HASSH", "value": md5},
+            "zeek": {"hasshServer": md5},
+            "suricata": {"eve": {"tls": {"ja3": {"hash": md5}, "ja3s": {"hash": md5}}, "fileinfo": {"md5": "d41d8cd98f00b204e9800998ecf8427e"}}}
+        });
+        let mut found = Vec::new();
+        collect_hashes(&doc, &mut found);
+        assert_eq!(found, ["d41d8cd98f00b204e9800998ecf8427e"]);
     }
 
     #[test]
