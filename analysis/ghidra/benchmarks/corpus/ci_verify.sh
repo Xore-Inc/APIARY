@@ -20,8 +20,8 @@
 #
 # CI splits this in two (#4995), because the toolchain is a 313 MB download:
 #   --install-only         install the toolchain and stop; run as an image build
-#                          step, so Docker reuses it until the base image or
-#                          this file changes
+#                          step, so Docker reuses it until the week or this
+#                          file changes
 #   --toolchain-installed  verify in a fresh container of that image
 set -euo pipefail
 

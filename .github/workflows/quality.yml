@@ -1451,15 +1451,19 @@ jobs:
               # caller that runs it as root in a mount.
               #
               # #4995: the toolchain (313 MB, up to 5 minutes on our own line)
-              # is a cached image layer, reused until debian:trixie-slim or
+              # is a cached image layer, installed again every week and when
               # ci_verify.sh changes. The rebuild itself still happens in a
-              # fresh container.
+              # fresh container. The base image is only pulled when missing:
+              # Docker Hub limits how often one address may ask.
               corpus=analysis/ghidra/benchmarks/corpus
-              scripts/ci-retry.sh -- docker pull -q debian:trixie-slim
-              docker build -t apiary-ci/corpus-toolchain -f - "$corpus" <<'DOCKERFILE'
+              docker image inspect debian:trixie-slim >/dev/null 2>&1 ||
+                scripts/ci-retry.sh -- docker pull -q debian:trixie-slim
+              docker build -t apiary-ci/corpus-toolchain --build-arg "WEEK=$(date -u +%G-%V)" \
+                -f - "$corpus" <<'DOCKERFILE'
               FROM debian:trixie-slim
+              ARG WEEK
               COPY ci_verify.sh /ci_verify.sh
-              RUN /ci_verify.sh --install-only
+              RUN echo "toolchain of week $WEEK" && /ci_verify.sh --install-only
               DOCKERFILE
               docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w \
                 apiary-ci/corpus-toolchain "$corpus/ci_verify.sh" --toolchain-installed
