@@ -241,6 +241,27 @@ Order used on 2026-10-10:
 5. Restore the recorded availability: all three `active` (the homeserver since #3722; it is `pause` only during its own rebuild).
 6. Verify: `docker node ls` from every manager (all `Ready`, one Leader), `wg show` handshakes on the node's tunnels, `ip route show exact 10.8.0.2/32` (or `10.8.0.3/32`) via `wg-fibre`, `peer-route.service` active, Arcane `precision` online, runners online, ingest rising with public `source.ip`.
 
+## Runbook: restart a service
+
+```bash
+docker service update --force <stack>_<service>   # on a manager
+```
+
+This keeps the pinned digest and lets swarm stop the old task first. Do not use
+either Arcane action instead:
+
+- **Force update** on a service drops the digest from the image reference and
+  runs whatever the tag points at now. On 2026-12-21 it moved Traefik to an image
+  that no commit named (#5005).
+- **Restart** on a task's container races with swarm's replacement
+  (`swarm/stacks/vps-traefik/README.md`, "Never restart a task's container").
+
+After a restart, the live image must still be the one in the stack file:
+
+```bash
+docker service inspect <stack>_<service> --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}'
+```
+
 ## Runbook: restart after a precision storage migration or reboot
 
 Lesson from #3584: Docker and the runners must never start on empty mountpoints.

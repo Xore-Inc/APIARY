@@ -27,7 +27,7 @@
 
 services:
   traefik:
-    image: ghcr.io/xore-inc/base-traefik:v3.8.3@sha256:713c0f76800ecd5f2cc98ad1f0d6999e120cdb772ce3a1eb577129d3e0ec2a9f
+    image: ghcr.io/xore-inc/base-traefik:v3.8.3@sha256:532ea9fef15b34111929b7cdbb5815b6b40f699fc8524366745f78a4f262f9e3
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
