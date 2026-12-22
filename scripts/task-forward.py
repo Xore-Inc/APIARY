@@ -21,9 +21,13 @@ import sys
 import tempfile
 import threading
 
-# The response decides when a connection ends: the request side is a
-# background copy that is stopped once the server has closed its side.
-BRIDGE = "exec 3<>/dev/tcp/127.0.0.1/{port} || exit 1; cat <&0 >&3 & copy=$!; cat <&3; kill $copy"
+# One copy per direction; the first that ends takes the other one with it. The
+# server may keep an answered connection open, so a client that has gone must
+# end the remote side too, or its session stays and sshd refuses the eleventh.
+BRIDGE = (
+    "exec 3<>/dev/tcp/127.0.0.1/{port} || exit 1; "
+    "cat <&0 >&3 & up=$!; cat <&3 & down=$!; wait -n; kill $up $down 2>/dev/null"
+)
 
 
 # Waits for the service's running task; the stack's update order is stop-first.
@@ -56,6 +60,9 @@ def pump(client: socket.socket, command: list[str]) -> None:
                 upstream.flush()
         except OSError:
             pass
+        finally:
+            with contextlib.suppress(OSError):
+                upstream.close()
 
     threading.Thread(target=upload, daemon=True).start()
     try:

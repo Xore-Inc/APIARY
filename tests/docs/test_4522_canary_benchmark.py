@@ -4,6 +4,7 @@ import http.client
 import importlib.util
 import pathlib
 import socket
+import threading
 
 import pytest
 import yaml
@@ -210,6 +211,7 @@ def test_a_deploy_during_the_run_is_waited_out(monkeypatch):
     answers = [
         ConnectionResetError(),
         http.client.RemoteDisconnected(),
+        (502, b"bad gateway", ""),
         (200, b'{"run":{"children":[{"analyzer_id":"r","state":"completed"}]}}', ""),
     ]
 
@@ -231,6 +233,25 @@ def test_a_forward_ends_the_client_connection_when_the_task_goes():
     theirs.settimeout(10)
     forward.pump(ours, ["false"])
     assert theirs.recv(1) == b""
+
+
+def test_a_gone_client_ends_the_remote_side():
+    """The server keeps the connection open; only the client's end can stop it."""
+    forward = load("task-forward")
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        ours, theirs = socket.socketpair()
+        bridge = forward.BRIDGE.format(port=server.getsockname()[1])
+        pump = threading.Thread(target=forward.pump, args=(ours, ["bash", "-c", bridge]))
+        pump.start()
+        connection, _ = server.accept()
+        theirs.sendall(b"question")
+        assert connection.recv(8) == b"question"
+        connection.sendall(b"answer")
+        assert theirs.recv(6) == b"answer"
+        theirs.close()
+        pump.join(10)
+        assert not pump.is_alive()
+        connection.close()
 
 
 def test_a_forward_looks_the_task_up_per_connection():
