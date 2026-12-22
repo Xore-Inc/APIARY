@@ -185,6 +185,24 @@ def call(
         connection.close()
 
 
+def call_again(method: str, path: str, base_env: str, until: float) -> tuple[int, bytes, str]:
+    """`call`, repeated until the monotonic time `until` while the connection
+    breaks or the answer is a 5xx: a deploy of the backend or of Elasticsearch
+    during the hour a run takes. For requests that may be sent twice."""
+    while True:
+        try:
+            answer = call(method, path, base_env=base_env)
+            if answer[0] < 500 or time.monotonic() > until:
+                return answer
+            problem = f"HTTP {answer[0]}"
+        except (OSError, http.client.HTTPException) as error:
+            if time.monotonic() > until:
+                raise
+            problem = repr(error)
+        print(f"{method} {path}: {problem}, asking again", file=sys.stderr)
+        time.sleep(30)
+
+
 def ok(status: int, payload: bytes, _content_type: str, what: str) -> bytes:
     if status != 200:
         sys.exit(f"{what}: HTTP {status}: {payload.decode(errors='replace')[:300]}")
@@ -331,9 +349,9 @@ def retire(args: argparse.Namespace) -> None:
 
 
 def retired(token: str) -> dict:
-    return json.loads(
-        ok(*call("POST", f"/api/v1/canarytokens/{urllib.parse.quote(token)}/retire"), "retire")
-    )
+    path = f"/api/v1/canarytokens/{urllib.parse.quote(token)}/retire"
+    until = time.monotonic() + 300
+    return json.loads(ok(*call_again("POST", path, "CANARY_BENCH_BACKEND_URL", until), "retire"))
 
 
 # --- One matrix cell, end to end (APIARY#4522's scripted rerun) ---
@@ -393,15 +411,7 @@ def wait_run(run_id: str, route: str, timeout: int) -> dict:
         sys.exit(f"not a run id: {run_id!r}")
     end = time.monotonic() + timeout
     while True:
-        try:
-            answer = call("GET", f"/api/v1/workbench/runs/{run_id}", base_env=MOUNTED)
-        except (OSError, http.client.HTTPException) as error:
-            # A deploy of the backend ends open connections; the run goes on.
-            if time.monotonic() > end:
-                raise
-            print(f"{run_id}: {error!r}, asking again", file=sys.stderr)
-            time.sleep(30)
-            continue
+        answer = call_again("GET", f"/api/v1/workbench/runs/{run_id}", MOUNTED, end)
         run = json.loads(ok(*answer, "run"))
         run = run.get("run", run)
         if child_of(run, route).get("state") in TERMINAL or time.monotonic() > end:
