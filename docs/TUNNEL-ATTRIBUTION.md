@@ -88,6 +88,11 @@ transport and target. That window was measured. On 10,000 cowrie connects, the
 sensor stamp minus the dial stamp was 0 s for 27%, 1 s for 69% and 2 s for 4%.
 Everything else was unrelated reuse of the port.
 
+galah's raw door is the one TCP exception (#4994): galah stamps its line when
+the LLM answer is finished, so its lead is 104 s (`GALAH_DIAL_LEAD_SECONDS`:
+its 100 s WriteTimeout plus the usual 4). The target port is always known
+there, so the port check and the ambiguity rule still hold.
+
 | Case | Result |
 |---|---|
 | TCP, one client in the window | attributed |
@@ -97,6 +102,10 @@ Everything else was unrelated reuse of the port.
 | no dial | **unmatched** (live: retried for `PENDING_TIMEOUT`, then flushed) |
 | no usable sensor time | never joined against a timed dial |
 
+A stamp the worker can't read makes a line unmatched, silently: from
+2026-12-02 to #4996 every elasticpot event was, because its stamp had both an
+offset and a `Z` (`...+00:00Z`).
+
 A wrong target-port mapping can only cost a match. While a connection is
 open, no other connection can dial the same target from the same source port.
 
@@ -104,6 +113,25 @@ Live only: an attribution is held back until the map has read past the end of
 its window, so a rival dial that is still in flight can't be missed. Backfill
 only: a window that overlaps a gap in `portbridge-v2` (no dial at all for more
 than 300 s) is `no_coverage` and never attributed.
+
+## Doors only the proxy chain can reach
+
+galah (8890), hellpot (8090) and snare in front of tanner are dialled by
+Traefik through socat, never by portbridge, so there is no dial to join. The
+client is in `X-Forwarded-For`, and `proxied_client` (`sensors.rs`) reads it
+only as far as the chain vouches for it (#4997). Traefik appends the peer it
+saw and first drops the header unless that peer is Cloudflare, so one hop is
+the caller itself, and with two or more Cloudflare was the peer and its
+`Cf-Connecting-Ip` (or the second-to-last hop) is the client. Without a hop
+from Traefik the event stays unattributed.
+
+## TFTP: two hops
+
+dionaea sees the tftp-relay's address, and the relay sees the tunnel peer
+(#4180). The relay's `sessions.json` maps its port to `client_ip` and
+`client_port`; when the client is the tunnel peer, `client_port` is
+portbridge's `via_port` and the ordinary UDP join answers. Lines from a relay
+that didn't log `client_port` yet come out `unmatched`.
 
 ## UDP: refresh lines
 

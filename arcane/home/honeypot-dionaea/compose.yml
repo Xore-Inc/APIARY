@@ -232,7 +232,7 @@ services:
     networks:
       - dionaea_net
       - dionaea_decoy
-    # #747: {relay_port, client_ip} per session, so ip-enrichment-worker can
+    # #747: {relay_port, client_ip, client_port} per session, so ip-enrichment-worker can
     # correct dionaea's TFTP events -- dionaea only ever sees this relay's
     # own internal address, never the real attacker.
     volumes:

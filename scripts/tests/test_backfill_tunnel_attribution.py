@@ -145,6 +145,7 @@ class Shapes(unittest.TestCase):
             "2026-09-29 06:51:15.000000000",
             "2026-09-29 08:51:15.402586836 +0200 CEST m=+485577.992530828",
             "2026-09-29T08:51:15+02:00",
+            "2026-09-29T06:51:15.362605+00:00Z",
         ):
             self.assertAlmostEqual(bt.parse_time(raw), base, delta=1, msg=raw)
         self.assertEqual(bt.parse_time("garbage"), 0)
@@ -152,6 +153,26 @@ class Shapes(unittest.TestCase):
     def test_loopback_is_a_healthcheck_never_a_join(self):
         doc = {"event": {"sensor": "conpot"}, "honeypot": {"src_ip": "127.0.0.1", "src_port": 1}}
         self.assertEqual(bt.classify(doc)[0], bt.LOOPBACK)
+
+    def test_a_slow_galah_answer_is_joined_within_its_write_timeout(self):
+        def outcome(answered):
+            doc = {
+                "event": {"sensor": "galah"},
+                "honeypot": {
+                    "srcIP": PEER,
+                    "srcPort": "39636",
+                    "port": "8888",
+                    "eventTime": iso(answered),
+                },
+            }
+            need = bt.classify(doc)[1][0]
+            pb = portbridge(dial("203.0.113.21", 39636, T, "10.8.0.2:8888"))
+            return bt.resolve(
+                pb, need.via_port, need.line_at, need.want_port, need.transport, need.lead
+            )[0]
+
+        self.assertEqual(outcome(T + 100), bt.ATTRIBUTED)
+        self.assertEqual(outcome(T + 140), bt.UNMATCHED)
 
     def test_hellpots_proxied_door_is_not_portbridges(self):
         doc = {
