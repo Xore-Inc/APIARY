@@ -44,51 +44,51 @@ class AllowlistEnforcementTests(unittest.TestCase):
 
     def test_perform_action_rejects_unsupported_action_for_an_allowed_name(self):
         with mock.patch.object(adapter, "docker_request") as mocked:
-            status, payload = adapter.perform_action("hp-cowrie", "delete")
+            status, payload = adapter.perform_action("hp-tanner-docker", "delete")
         self.assertEqual(status, 400)
         mocked.assert_not_called()
 
     def test_perform_action_succeeds_for_an_allowed_name_and_action(self):
         with mock.patch.object(adapter, "docker_request", return_value=(204, None)) as mocked:
-            status, payload = adapter.perform_action("hp-cowrie", "restart")
+            status, payload = adapter.perform_action("hp-tanner-docker", "restart")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
-        mocked.assert_called_once_with("POST", "/containers/hp-cowrie/restart")
+        mocked.assert_called_once_with("POST", "/containers/hp-tanner-docker/restart")
 
     def test_perform_action_passes_through_a_missing_container(self):
         with mock.patch.object(adapter, "docker_request", return_value=(404, None)):
-            status, _ = adapter.perform_action("hp-cowrie", "start")
+            status, _ = adapter.perform_action("hp-tanner-docker", "start")
         self.assertEqual(status, 404)
 
     def test_perform_action_reports_unexpected_docker_status_as_502(self):
         with mock.patch.object(adapter, "docker_request", return_value=(500, None)):
-            status, _ = adapter.perform_action("hp-cowrie", "stop")
+            status, _ = adapter.perform_action("hp-tanner-docker", "stop")
         self.assertEqual(status, 502)
 
     # #2185: the Engine answers 304 Not Modified when the requested state
     # already holds -- these are idempotent successes, not failures.
     def test_perform_action_start_on_a_running_container_succeeds_with_noop_flag(self):
         with mock.patch.object(adapter, "docker_request", return_value=(304, None)) as mocked:
-            status, payload = adapter.perform_action("hp-cowrie", "start")
+            status, payload = adapter.perform_action("hp-tanner-docker", "start")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["noop"])
         self.assertEqual(payload["action"], "start")
-        self.assertEqual(payload["name"], "hp-cowrie")
-        mocked.assert_called_once_with("POST", "/containers/hp-cowrie/start")
+        self.assertEqual(payload["name"], "hp-tanner-docker")
+        mocked.assert_called_once_with("POST", "/containers/hp-tanner-docker/start")
 
     def test_perform_action_stop_on_a_stopped_container_succeeds_with_noop_flag(self):
         with mock.patch.object(adapter, "docker_request", return_value=(304, None)) as mocked:
-            status, payload = adapter.perform_action("hp-dionaea", "stop")
+            status, payload = adapter.perform_action("hp-tanner-docker", "stop")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["noop"])
         self.assertEqual(payload["action"], "stop")
-        mocked.assert_called_once_with("POST", "/containers/hp-dionaea/stop")
+        mocked.assert_called_once_with("POST", "/containers/hp-tanner-docker/stop")
 
     def test_perform_action_restart_accepts_304_as_idempotent_success(self):
         with mock.patch.object(adapter, "docker_request", return_value=(304, None)):
-            status, payload = adapter.perform_action("hp-cowrie", "restart")
+            status, payload = adapter.perform_action("hp-tanner-docker", "restart")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
 
@@ -98,7 +98,7 @@ class AllowlistEnforcementTests(unittest.TestCase):
         # numerals even for genuine anomalies.
         for upstream_status in (409, 500, 503):
             with mock.patch.object(adapter, "docker_request", return_value=(upstream_status, None)):
-                _, payload = adapter.perform_action("hp-cowrie", "start")
+                _, payload = adapter.perform_action("hp-tanner-docker", "start")
             self.assertEqual(payload["error"], "docker engine returned an error")
 
     def test_fetch_logs_rejects_disallowed_name_without_calling_docker(self):
@@ -110,7 +110,7 @@ class AllowlistEnforcementTests(unittest.TestCase):
 
     def test_fetch_logs_caps_requested_lines(self):
         with mock.patch.object(adapter, "docker_request_raw", return_value=(200, b"")) as mocked:
-            adapter.fetch_logs("hp-cowrie", 999999)
+            adapter.fetch_logs("hp-tanner-docker", 999999)
         called_path = mocked.call_args.args[1]
         self.assertIn(f"tail={adapter.MAX_LOG_LINES}", called_path)
 
@@ -172,6 +172,156 @@ class ContainerStatusTests(unittest.TestCase):
             "hp-canarytokens-adapter",
         ):
             self.assertIn(name, adapter.ALLOWED_CONTAINERS)
+
+
+def swarm_service(name: str, count: int, previous: int | None = None) -> dict:
+    service = {
+        "ID": f"id-{name}",
+        "Version": {"Index": 7},
+        "Spec": {
+            "Name": name,
+            "Mode": {"Replicated": {"Replicas": count}},
+            "TaskTemplate": {
+                "ContainerSpec": {"Image": "x@sha256:1"},
+                "Resources": {"Reservations": {"GenericResources": ["gpu"]}},
+                "ForceUpdate": 2,
+            },
+        },
+    }
+    if previous is not None:
+        service["PreviousSpec"] = {"Mode": {"Replicated": {"Replicas": previous}}}
+    return service
+
+
+def swarm_task(service: str, state: str, container: str = "") -> dict:
+    status = {"State": state, "Timestamp": "2026-12-21T00:00:00Z"}
+    if container:
+        status["ContainerStatus"] = {"ContainerID": container}
+    return {"ServiceID": f"id-{service}", "Status": status}
+
+
+class SwarmServiceTests(unittest.TestCase):
+    """#3886: a name in SWARM_SERVICES reaches its service, never the stopped
+    Compose copy with the same name."""
+
+    def engine(self, services=(), tasks=(), containers=None):
+        calls = []
+
+        def answer(method, path, timeout=10.0, payload=None):
+            calls.append((method, path, payload))
+            if path == "/services":
+                return 200, list(services)
+            if path.startswith("/tasks?"):
+                return 200, list(tasks)
+            if method == "POST" and path.startswith("/services/"):
+                return 200, {}
+            if path.startswith("/services/"):
+                for service in services:
+                    if service["Spec"]["Name"] == path.removeprefix("/services/"):
+                        return 200, json.loads(json.dumps(service))
+                return 404, None
+            body = (containers or {}).get(path.split("/")[2])
+            return (200, body) if body else (404, None)
+
+        patcher = mock.patch.object(adapter, "docker_request", side_effect=answer)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def test_no_action_ever_touches_the_stopped_copy(self):
+        calls = self.engine()
+        for name in adapter.SWARM_SERVICES:
+            for action in adapter.ALLOWED_ACTIONS:
+                status, _ = adapter.perform_action(name, action)
+                self.assertEqual(status, 404)
+        self.assertEqual([c for c in calls if "/containers/" in c[1]], [])
+        self.assertEqual({c[0] for c in calls}, {"GET"})
+
+    def test_states_come_from_the_tasks(self):
+        self.engine(
+            services=[
+                swarm_service("sensor-cowrie_cowrie", 1),
+                swarm_service("galah-broker_broker", 2),
+                swarm_service("sensor-http_http", 0),
+                swarm_service("elk_arkime-viewer", 1),
+            ],
+            tasks=[
+                swarm_task("sensor-cowrie_cowrie", "running", "abc"),
+                swarm_task("galah-broker_broker", "running", "remote"),
+                swarm_task("galah-broker_broker", "starting"),
+                swarm_task("elk_arkime-viewer", "running", "remote"),
+            ],
+            containers={
+                "abc": {"State": {"Status": "running", "Health": {"Status": "healthy"}}},
+            },
+        )
+        rows = {row["name"]: row for row in adapter.list_services()}
+        self.assertEqual(rows["hp-cowrie"]["state"], "running")
+        self.assertEqual(rows["hp-cowrie"]["health"], "healthy")
+        self.assertEqual(rows["hp-galah-llm-broker"]["state"], "restarting")
+        self.assertEqual(rows["hp-http"]["state"], "exited")
+        self.assertEqual(rows["hp-arkime-viewer"]["state"], "running")
+        self.assertEqual(rows["hp-snare"]["state"], "not_found")
+
+    def test_an_engine_that_cannot_list_services_is_unknown_not_stopped(self):
+        with mock.patch.object(adapter, "docker_request", return_value=(503, None)):
+            self.assertEqual({row["state"] for row in adapter.list_services()}, {"unknown"})
+
+    def test_restart_forces_an_update_and_keeps_the_spec(self):
+        service = swarm_service("llm_ollama", 1)
+        calls = self.engine(services=[service])
+        self.assertEqual(adapter.perform_action("ghidra-ollama-1", "restart")[0], 200)
+        method, path, spec = calls[-1]
+        self.assertEqual((method, path), ("POST", "/services/id-llm_ollama/update?version=7"))
+        expected = json.loads(json.dumps(service["Spec"]))
+        expected["TaskTemplate"]["ForceUpdate"] = 3
+        self.assertEqual(spec, expected)
+
+    def test_stop_and_start_scale_the_service(self):
+        calls = self.engine(
+            services=[
+                swarm_service("sensor-http_http", 1),
+                swarm_service("galah-broker_broker", 0, previous=2),
+                swarm_service("sensor-snare_snare", 0),
+            ]
+        )
+        for name, action, count in (
+            ("hp-http", "stop", 0),
+            ("hp-galah-llm-broker", "start", 2),
+            ("hp-snare", "start", 1),
+        ):
+            status, payload = adapter.perform_action(name, action)
+            self.assertEqual((status, payload["ok"]), (200, True))
+            self.assertEqual(calls[-1][2]["Mode"]["Replicated"]["Replicas"], count)
+            self.assertEqual(calls[-1][2]["TaskTemplate"]["ForceUpdate"], 2)
+
+    def test_start_and_stop_that_change_nothing_are_noops(self):
+        calls = self.engine(
+            services=[swarm_service("sensor-http_http", 1), swarm_service("sensor-snare_snare", 0)]
+        )
+        for name, action in (("hp-http", "start"), ("hp-snare", "stop")):
+            self.assertTrue(adapter.perform_action(name, action)[1]["noop"])
+        self.assertEqual({c[0] for c in calls}, {"GET"})
+
+    def test_logs_come_from_the_service_in_time_order(self):
+        raw = docker_log_frame(1, b"2026-12-21T02 b\n") + docker_log_frame(2, b"2026-12-21T01 a\n")
+        with mock.patch.object(adapter, "docker_request_raw", return_value=(200, raw)) as mocked:
+            status, text = adapter.fetch_logs("hp-cowrie", 200)
+        self.assertEqual((status, text), (200, "2026-12-21T01 a\n2026-12-21T02 b\n"))
+        self.assertTrue(mocked.call_args.args[1].startswith("/services/sensor-cowrie_cowrie/logs?"))
+
+
+class SwarmNamesTests(unittest.TestCase):
+    def test_every_service_is_declared_by_a_stack(self):
+        root = HERE.parents[3]
+        for service in adapter.SWARM_SERVICES.values():
+            stack, _, key = service.partition("_")
+            files = list((root / "swarm" / "stacks" / stack).glob("*.yml"))
+            self.assertTrue(files, f"no stack {stack}")
+            self.assertTrue(
+                any(f"\n  {key}:\n" in path.read_text() for path in files),
+                f"{stack} does not declare {key}",
+            )
 
 
 class _UnixHTTPConnection(http.client.HTTPConnection):
@@ -276,13 +426,13 @@ class FullAdapterPathTests(unittest.TestCase):
             conn.close()
 
     def test_start_on_a_running_container_returns_success_through_the_handler(self):
-        status, payload = self._post_action("hp-cowrie", "start")
+        status, payload = self._post_action("hp-tanner-docker", "start")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["noop"])
 
     def test_stop_on_a_stopped_container_returns_success_through_the_handler(self):
-        status, payload = self._post_action("hp-dionaea", "stop")
+        status, payload = self._post_action("hp-tanner-docker", "stop")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["noop"])
@@ -290,7 +440,7 @@ class FullAdapterPathTests(unittest.TestCase):
     def test_a_genuine_engine_failure_still_surfaces_as_502_without_numerals(self):
         self.engine.status_line = b"HTTP/1.1 503 Service Unavailable"
         try:
-            status, payload = self._post_action("hp-cowrie", "start")
+            status, payload = self._post_action("hp-tanner-docker", "start")
         finally:
             self.engine.status_line = b"HTTP/1.1 304 Not Modified"
         self.assertEqual(status, 502)
