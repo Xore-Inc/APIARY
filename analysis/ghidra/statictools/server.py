@@ -465,6 +465,11 @@ def floss_scan(data: bytes) -> dict:
                 "only"
             }
         raise RuntimeError(f"floss exited {proc.returncode}: {(proc.stderr or '')[:2000]}")
+    if not proc.stdout.strip():
+        # floss exits 0 without any output when the file holds no printable
+        # string at all, before it looks at the format (floss/main.py). It
+        # decoded nothing, so this is not an empty result either (#4740).
+        return {"unsupported": "no printable strings in the file -- floss stops before decoding"}
 
     return _floss_summarise(json.loads(proc.stdout))
 

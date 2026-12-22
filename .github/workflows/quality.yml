@@ -2240,6 +2240,8 @@ jobs:
           python analysis/ghidra/statictools/tests/test_lief_parse.py
           # Embedded payload carving (#4338 C): pure Python, no lief needed.
           python analysis/ghidra/statictools/tests/test_embedded.py
+          # The comparison the Containers workflow runs in the built image (#4740).
+          python analysis/ghidra/statictools/tests/test_evidence_check.py
 
       - name: Guarded LLM worker contracts
         if: ${{ !cancelled() }}

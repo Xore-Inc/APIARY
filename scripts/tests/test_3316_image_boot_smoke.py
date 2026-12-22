@@ -790,7 +790,9 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # new row before bumping it.
         self.assertEqual(len(rows), 56, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
-        self.assertEqual(smoked, {"backend-service"})
+        # ghidra-statictools since #4740: no long-lived HTTP contract to probe,
+        # but its evidence is compared with a baseline in the built image.
+        self.assertEqual(smoked, {"backend-service", "ghidra-statictools"})
 
     def test_every_other_row_still_builds_exactly_as_before(self) -> None:
         """`push` unchanged, and `load` inert without the flag -- so the
@@ -826,8 +828,11 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         self.assertIn("matrix.boot_smoke", buildrow.group(1))
 
     def test_every_smoked_row_has_a_step_and_no_other_row_does(self) -> None:
-        steps = set(re.findall(r"- name: \"?Boot-smoke (\S+)", self.containers))
-        self.assertEqual(steps, {"backend-service"})
+        steps = re.findall(
+            r"if: matrix\.boot_smoke == true && matrix\.image == '([^']+)'", self.containers
+        )
+        smoked = [name for name, lines in self.matrix_rows().items() if "boot_smoke: true" in lines]
+        self.assertEqual(sorted(steps), sorted(smoked))
         for image in ("backend-service",):
             self.assertIn(f"matrix.image == '{image}'", self.containers)
 

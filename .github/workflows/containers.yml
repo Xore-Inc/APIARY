@@ -594,6 +594,21 @@ jobs:
             --expect-json 'backend readiness against the stub ES (/readyz)' /readyz \
               'd["ready"] is True and d["cluster"] == "green"'
 
+      # #4740: an analyzer upgrade can lose evidence while the service stays
+      # healthy. Generated harmless files only, and no network.
+      - name: "Compare the static tools' evidence with the baseline (#4740)"
+        if: matrix.boot_smoke == true && matrix.image == 'ghidra-statictools'
+        env:
+          IMAGE_ID: ${{ steps.bootsmoke.outputs.image_id }}
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp \
+            --env PYTHONDONTWRITEBYTECODE=1 --cap-drop ALL \
+            --security-opt no-new-privileges --memory 4g \
+            --volume "$PWD/analysis/ghidra/statictools/regression:/regression:ro,z" \
+            --entrypoint python3 "$IMAGE_ID" /regression/evidence_check.py \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
       # ---------------------------------------------------------------------
       # #3321: digest-bound SBOM for the dashboard images (backend-service
       # only since #3749).
