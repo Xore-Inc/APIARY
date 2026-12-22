@@ -12,7 +12,7 @@ const DEFINITIONS_DOC_ID: &str = "definitions";
 pub const GENERATED_INDEX: &str = "dashboard-generated-reports-v1";
 
 const MAX_REPORT_DEFINITIONS: usize = 200;
-const MAX_GENERATED_REPORTS_DEFAULT: usize = 100;
+pub const MAX_GENERATED_REPORTS_DEFAULT: usize = 100;
 const MAX_REPORT_APPENDIX: i64 = 500;
 const MAX_REPORT_NAME: usize = 60;
 

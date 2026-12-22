@@ -196,6 +196,9 @@ pub fn detail_for(sensor: &str, src: &Value) -> String {
         "http-honeypot" | "http" | "api-honeypot" => tanner_or_http_detail(sensor, hp),
         "suricata" => suricata_detail(eve),
         s if s.starts_with("conpot") => conpot_detail(hp),
+        // The observer is in the reading: `zeek` watches the public side of
+        // the relay, `zeek-proxy` the tunnel side of the same connection.
+        "zeek" | "zeek-proxy" if s(&src["event"]["category"]).starts_with("mqtt_") => mqtt_detail(sensor, src),
         _ => {
             let d = text(&hp["event"]);
             if d.is_empty() {
@@ -230,6 +233,88 @@ pub fn headline_of(detail: &str) -> String {
     } else {
         head
     }
+}
+
+/// Zeek's MQTT logs as one line (apiary-dashboard#574): what was asked, what
+/// was answered and who saw it. `false`, `0` and an empty text are values the
+/// log holds, so they are written out; a field the log left out is not. The
+/// message contents never appear, only their size: the record itself has them.
+fn mqtt_detail(sensor: &str, src: &Value) -> String {
+    let z = &src["zeek"];
+    let quoted = |v: &Value| match v.as_str() {
+        Some("") => Some("(empty)".to_string()),
+        Some(value) => Some(value.to_string()),
+        None => None,
+    };
+    let list = |v: &Value| match v {
+        Value::Array(items) => items
+            .iter()
+            .map(|item| item.as_str().map(String::from).unwrap_or_else(|| item.to_string()))
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Null => String::new(),
+        Value::String(value) => value.clone(),
+        other => other.to_string(),
+    };
+    let mut parts = Vec::new();
+    match s(&src["event"]["category"]) {
+        "mqtt_connect" => {
+            parts.push(match quoted(&z["connect_status"]) {
+                Some(status) => format!("MQTT connect, broker answered: {status}"),
+                None => "MQTT connect, no answer from the broker recorded".to_string(),
+            });
+            if let Some(id) = quoted(&z["client_id"]) {
+                parts.push(format!("client id: {id}"));
+            }
+            if let Some(version) = quoted(&z["proto_version"]) {
+                parts.push(format!("version: {version}"));
+            }
+        }
+        "mqtt_publish" => {
+            let direction = match z["from_client"].as_bool() {
+                Some(true) => ", client to broker",
+                Some(false) => ", broker to client",
+                None => "",
+            };
+            let topic = quoted(&z["topic"]).map(|topic| format!(", topic {topic}")).unwrap_or_default();
+            parts.push(format!("MQTT publish{direction}{topic}"));
+            if let Some(qos) = quoted(&z["qos"]) {
+                parts.push(format!("QoS requested: {qos}"));
+            }
+            if let Some(retain) = z["retain"].as_bool() {
+                parts.push(format!("retain: {}", if retain { "yes" } else { "no" }));
+            }
+            if let Some(length) = z["payload_len"].as_u64() {
+                parts.push(format!("message: {length} bytes"));
+            }
+        }
+        // A request, and what the broker made of it. A wildcard topic is
+        // shown as asked: whether it matters is a detection's call.
+        "mqtt_subscribe" => {
+            let verb = if s(&z["action"]).ends_with("UNSUBSCRIBE") { "unsubscribe" } else { "subscribe" };
+            let topics = list(&z["topics"]);
+            parts.push(if topics.is_empty() {
+                format!("MQTT {verb} request")
+            } else {
+                format!("MQTT {verb} request, topics: {topics}")
+            });
+            let requested = list(&z["qos_levels"]);
+            if !requested.is_empty() {
+                parts.push(format!("QoS requested: {requested}"));
+            }
+            // MQTT 3.1.1 section 3.9.3: 0x80 (128) in the answer is a refusal.
+            match (z["ack"].as_bool(), z["granted_qos_level"].as_u64()) {
+                (_, Some(level)) if level >= 128 => parts.push("broker refused it".to_string()),
+                (_, Some(level)) => parts.push(format!("broker granted QoS {level}")),
+                (Some(true), None) => parts.push("broker acknowledged it".to_string()),
+                (Some(false), None) => parts.push("no acknowledgment recorded".to_string()),
+                (None, None) => {}
+            }
+        }
+        other => parts.push(format!("MQTT {}", other.trim_start_matches("mqtt_"))),
+    }
+    parts.push(if sensor == "zeek-proxy" { "seen: behind the relay" } else { "seen: at the public edge" }.to_string());
+    parts.join("  ")
 }
 
 fn cowrie_detail(hp: &Value) -> String {
@@ -1095,6 +1180,63 @@ mod tests {
     fn wordpot_plugin_probe() {
         let v = src("wordpot", json!({"plugin": "akismet", "path": "/wp-content/plugins/akismet/readme.txt"}));
         assert_eq!(detail_for("wordpot", &v), "plugin probe: akismet  /wp-content/plugins/akismet/readme.txt");
+    }
+
+    fn zeek(sensor: &str, log: &str, fields: Value) -> String {
+        detail_for(sensor, &json!({"event": {"sensor": sensor, "category": log}, "zeek": fields}))
+    }
+
+    #[test]
+    fn mqtt_connect_says_what_the_broker_answered() {
+        assert_eq!(
+            zeek("zeek", "mqtt_connect", json!({"client_id": "", "connect_status": "Connection Accepted", "proto_version": "3.1.1"})),
+            "MQTT connect, broker answered: Connection Accepted  client id: (empty)  version: 3.1.1  seen: at the public edge"
+        );
+        let refused = zeek("zeek-proxy", "mqtt_connect", json!({"client_id": "probe", "connect_status": "Refused: not authorized"}));
+        assert_eq!(headline_of(&refused), "MQTT connect, broker answered: Refused: not authorized");
+        assert!(refused.ends_with("client id: probe  seen: behind the relay"), "{refused}");
+        // A log without an answer says so; it does not read as accepted.
+        assert!(zeek("zeek", "mqtt_connect", json!({"client_id": "x"})).starts_with("MQTT connect, no answer from the broker recorded"));
+    }
+
+    #[test]
+    fn mqtt_publish_keeps_false_and_zero_and_leaves_the_message_out() {
+        let line = zeek(
+            "zeek",
+            "mqtt_publish",
+            json!({"from_client": false, "retain": false, "qos": "at most once", "topic": "plant/1", "payload_len": 0, "payload": "secret text"}),
+        );
+        assert_eq!(
+            line,
+            "MQTT publish, broker to client, topic plant/1  QoS requested: at most once  retain: no  message: 0 bytes  seen: at the public edge"
+        );
+        assert!(!line.contains("secret text"));
+        assert_eq!(zeek("zeek", "mqtt_publish", json!({})), "MQTT publish  seen: at the public edge");
+    }
+
+    #[test]
+    fn mqtt_subscribe_tells_the_request_from_the_answer() {
+        let ask = |answer: Value| {
+            let mut fields = json!({"action": "MQTT::SUBSCRIBE", "topics": ["#", "a/b"], "qos_levels": [0, 1]});
+            for (key, value) in answer.as_object().unwrap() {
+                fields[key] = value.clone();
+            }
+            zeek("zeek", "mqtt_subscribe", fields)
+        };
+        let open = ask(json!({"ack": false}));
+        assert_eq!(headline_of(&open), "MQTT subscribe request, topics: #, a/b");
+        assert!(open.contains("QoS requested: 0, 1  no acknowledgment recorded"), "{open}");
+        assert!(ask(json!({"ack": true, "granted_qos_level": 0})).contains("broker granted QoS 0"));
+        assert!(ask(json!({"ack": true, "granted_qos_level": 128})).contains("broker refused it"));
+        assert_eq!(
+            headline_of(&zeek("zeek", "mqtt_subscribe", json!({"action": "MQTT::UNSUBSCRIBE", "topics": ["a"]}))),
+            "MQTT unsubscribe request, topics: a"
+        );
+    }
+
+    #[test]
+    fn other_zeek_logs_read_as_before() {
+        assert_eq!(zeek("zeek", "conn", json!({"uid": "C1"})), "");
     }
 
     #[test]

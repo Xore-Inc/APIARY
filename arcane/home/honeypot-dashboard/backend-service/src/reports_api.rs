@@ -223,6 +223,190 @@ mod page_tests {
     }
 }
 
+// --- The report history (apiary-dashboard#700) ---
+
+#[derive(Deserialize, Default)]
+pub struct HistoryQuery {
+    #[serde(default)]
+    origin: Option<String>,
+    #[serde(default)]
+    template: Option<String>,
+}
+
+/// The values of a comma list, without blanks.
+fn list_param(raw: Option<&str>) -> Vec<&str> {
+    raw.unwrap_or_default().split(',').map(str::trim).filter(|v| !v.is_empty()).collect()
+}
+
+const ORIGINS: [(&str, &str); 2] = [("manual", "Manual"), ("schedule", "Scheduled")];
+
+/// The history as the page lists it: the reports that match, newest first and
+/// with their labels, how many match and how many there are, and each filter's
+/// values with their count over the whole history. A chosen template neither
+/// the catalog nor a report has any more is still listed, so it can be seen
+/// and cleared.
+fn history_view(generated: &[GeneratedReportMeta], definitions: &[ReportDefinition], q: &HistoryQuery) -> Result<Value, String> {
+    let origins = list_param(q.origin.as_deref());
+    if let Some(unknown) = origins.iter().find(|o| !ORIGINS.iter().any(|(id, _)| id == *o)) {
+        return Err(format!("unknown origin {unknown:?} (manual or schedule)"));
+    }
+    let chosen = list_param(q.template.as_deref());
+    let mut templates: Vec<(String, String)> =
+        report_template_catalog().into_iter().map(|t| (t.id.to_string(), t.name.to_string())).collect();
+    for id in generated.iter().map(|g| g.template.as_str()).chain(chosen.iter().copied()) {
+        if !id.is_empty() && !templates.iter().any(|(known, _)| known == id) {
+            templates.push((id.to_string(), id.to_string()));
+        }
+    }
+    let rows: Vec<Value> = generated
+        .iter()
+        .map(|g| page_generated(&json!(g)))
+        .filter(|row| {
+            let picked = |list: &[&str], key: &str| list.is_empty() || list.iter().any(|v| row[key] == *v);
+            picked(&origins, "origin") && picked(&chosen, "template")
+        })
+        .map(|mut row| {
+            let label = |id: &Value| templates.iter().find(|(known, _)| id == known).map(|(_, name)| name.clone());
+            row["templateName"] = json!(label(&row["template"]).unwrap_or_default());
+            let definition = row["definitionId"].as_str().unwrap_or_default();
+            row["source"] = json!(match definitions.iter().find(|d| d.id == definition) {
+                _ if definition.is_empty() => "one-off",
+                Some(found) => &found.name,
+                None => "deleted definition",
+            });
+            row
+        })
+        .rev()
+        .collect();
+    let scheduled = generated.iter().filter(|g| g.origin == "schedule").count();
+    let origin_facet = ORIGINS.map(|(id, label)| {
+        let count = if id == "schedule" { scheduled } else { generated.len() - scheduled };
+        json!({"value": id, "label": label, "count": count})
+    });
+    let template_facet: Vec<Value> = templates
+        .iter()
+        .map(|(id, label)| json!({"value": id, "label": label, "count": generated.iter().filter(|g| g.template == *id).count()}))
+        .collect();
+    Ok(json!({
+        "matched": rows.len(),
+        "total": generated.len(),
+        "kept": reports_store::MAX_GENERATED_REPORTS_DEFAULT,
+        "rows": rows,
+        "origins": origin_facet,
+        "templates": template_facet,
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/reports/history",
+    summary = "The generated reports that match, newest first, with their labels, the totals and each filter's counts.",
+    description = "apiary-dashboard#700. The store keeps the newest `kept` reports, so the answer is the whole history, not a page of it.",
+    params(
+        ("origin" = inline(Option<String>), Query, description = "Comma list of `manual` and `schedule`. Unset, both."),
+        ("template" = inline(Option<String>), Query, description = "Comma list of template ids. Unset, every template."),
+    ),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch refused or failed a query.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn history(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<HistoryQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let (definitions, generated) =
+        tokio::try_join!(reports_store::list_definitions(&state), reports_store::list_generated(&state)).map_err(bad_gateway)?;
+    history_view(&generated, &definitions, &q).map(Json).map_err(bad_request)
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    fn report(id: &str, template: &str, origin: &str, definition_id: &str) -> GeneratedReportMeta {
+        GeneratedReportMeta {
+            id: id.into(),
+            template: template.into(),
+            origin: origin.into(),
+            definition_id: definition_id.into(),
+            title: format!("Report {id}"),
+            ..Default::default()
+        }
+    }
+
+    fn view(origin: &str, template: &str) -> Value {
+        let weekly: ReportDefinition = serde_json::from_value(json!({
+            "id": "d1", "name": "Weekly", "template": "executive", "theme": "", "branding": {},
+            "scope": {"window": "7d"}, "elements": ["cover"], "appendix_limit": 50,
+        }))
+        .unwrap();
+        // Oldest first, as the store lists them.
+        let generated = [
+            report("a", "executive", "schedule", "d1"),
+            report("b", "payload", "manual", ""),
+            report("c", "executive", "", "gone"),
+            report("d", "retired", "manual", ""),
+        ];
+        let q = HistoryQuery { origin: Some(origin.into()), template: Some(template.into()) };
+        history_view(&generated, &[weekly], &q).unwrap()
+    }
+    fn ids(view: &Value) -> Vec<&str> {
+        view["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect()
+    }
+    fn count(view: &Value, facet: &str, value: &str) -> Value {
+        view[facet].as_array().unwrap().iter().find(|f| f["value"] == value).map(|f| f["count"].clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_whole_history_is_newest_first_and_labelled() {
+        let all = view("", "");
+        assert_eq!(ids(&all), ["d", "c", "b", "a"]);
+        assert_eq!((&all["matched"], &all["total"], &all["kept"]), (&json!(4), &json!(4), &json!(100)));
+        let sources: Vec<&Value> = all["rows"].as_array().unwrap().iter().map(|r| &r["source"]).collect();
+        assert_eq!(sources, ["one-off", "deleted definition", "one-off", "Weekly"]);
+        assert_eq!(all["rows"][3]["templateName"], "Executive report");
+        // A template the catalog no longer has goes by its id.
+        assert_eq!(all["rows"][0]["templateName"], "retired");
+    }
+
+    #[test]
+    fn a_filter_narrows_the_rows_and_leaves_the_counts() {
+        for (origin, template, expected) in [
+            ("schedule", "", vec!["a"]),
+            // No origin on record is by hand.
+            ("manual", "executive", vec!["c"]),
+            ("manual,schedule", "payload, executive", vec!["c", "b", "a"]),
+            ("schedule", "payload", vec![]),
+        ] {
+            let found = view(origin, template);
+            assert_eq!(ids(&found), expected, "{origin} {template}");
+            assert_eq!(found["matched"], expected.len());
+            assert_eq!(found["total"], 4);
+            assert_eq!(count(&found, "origins", "manual"), 3);
+            assert_eq!(count(&found, "origins", "schedule"), 1);
+            assert_eq!(count(&found, "templates", "executive"), 2);
+        }
+    }
+
+    #[test]
+    fn a_chosen_template_nothing_has_any_more_stays_listed() {
+        let found = view("", "vanished");
+        assert!(ids(&found).is_empty());
+        assert_eq!(count(&found, "templates", "vanished"), 0);
+    }
+
+    #[test]
+    fn an_unknown_origin_is_refused_and_an_empty_store_is_not() {
+        let q = HistoryQuery { origin: Some("api".into()), template: None };
+        assert!(history_view(&[], &[], &q).unwrap_err().contains("api"));
+        let empty = history_view(&[], &[], &HistoryQuery::default()).unwrap();
+        assert_eq!((&empty["matched"], &empty["total"]), (&json!(0), &json!(0)));
+    }
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/reports/definitions",

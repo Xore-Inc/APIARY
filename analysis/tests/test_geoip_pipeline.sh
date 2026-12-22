@@ -682,5 +682,31 @@ case "$probe" in
   *) echo "SKIP: no GeoLite2 database in the test container, live-lookup cases not run" ;;
 esac
 
+# dashboard#574: Zeek's MQTT logs name no transport. They run over TCP only, so
+# the pipeline fills it in, and with it the flow and session keys.
+simulate_flow_keys() {
+  # simulate_flow_keys <zeek log> -> prints "network.transport network.community_id session.id"
+  curl -fsS -X POST "$es_url/_ingest/pipeline/geoip-honeypot/_simulate" \
+    -H 'Content-Type: application/json' \
+    --data-binary "{\"docs\":[{\"_source\":{\"@timestamp\":\"2026-12-21T18:06:31.857Z\",\"logset\":\"zeek\",\"log\":{\"file\":{\"path\":\"/logs/zeek/$1.log\"}},\"zeek\":{\"uid\":\"CK\",\"id.orig_h\":\"203.0.113.66\",\"id.orig_p\":48011,\"id.resp_h\":\"198.51.100.1\",\"id.resp_p\":1883}}}]}" |
+    python3 -c "
+import json, sys
+doc = json.load(sys.stdin)['docs'][0]['doc']['_source']
+net = doc.get('network', {})
+print(net.get('transport', ''), net.get('community_id', ''), doc.get('session', {}).get('id', ''))
+"
+}
+want="$(simulate_flow_keys ssh)"
+case "$want" in
+  "tcp 1:"*" f"*) ;;
+  *) fail "a Zeek ssh.log record got no flow and session key (got: '$want')" ;;
+esac
+for log in mqtt_connect mqtt_publish mqtt_subscribe; do
+  result="$(simulate_flow_keys "$log")"
+  [ "$result" = "$want" ] ||
+    fail "a Zeek $log.log record did not get its connection's keys (got: '$result', want '$want')"
+done
+pass "Zeek's MQTT logs carry the flow and session keys of their connection (dashboard#574)"
+
 echo
 echo "all geoip-honeypot pipeline tests passed"
