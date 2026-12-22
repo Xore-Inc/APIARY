@@ -51,6 +51,19 @@ class HomeserverAdminGuard(unittest.TestCase):
         self.assertIn("network=vps-keycloak-egress\n", installer)
         self.assertIn("bridge.name=br-kc-egress", installer)
 
+    def test_every_docker_user_guard_is_ordered_before_dockerd(self):
+        for name in (
+            "ops/firewall/home-wg-forward.service",
+            "ops/firewall/home-backend-tls-guard.service",
+            "ops/firewall/home-swarm-host-guard.service",
+            "ops/firewall/precision-swarm-host-guard.service",
+            "vps/apiary-homeserver-admin-guard.service",
+        ):
+            unit = (ROOT / name).read_text()
+            self.assertIn("\nBefore=docker.service\n", unit, name)
+            self.assertIn("\nWantedBy=docker.service\n", unit, name)
+            self.assertNotRegex(unit, r"(?m)^(Requires|PartOf|After)=.*docker\.service", name)
+
 
 if __name__ == "__main__":
     unittest.main()

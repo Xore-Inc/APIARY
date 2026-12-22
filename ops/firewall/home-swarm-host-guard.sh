@@ -215,8 +215,7 @@ is_applied() {
   iptables -w -S "$chain_in" 2>/dev/null | grep -q -- "--comment $1" || return 1
   ip6tables -w -C INPUT -j "$chain6" 2>/dev/null || return 1
   ip6tables -w -S "$chain6" 2>/dev/null | grep -q -- "--comment $1" || return 1
-  ! ip6tables -w -n -L DOCKER-USER >/dev/null 2>&1 ||
-    ip6tables -w -C DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6" 2>/dev/null
+  ip6tables -w -C DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6" 2>/dev/null
 }
 
 # Unhook and delete whatever exists of the three chains, complete or not.
@@ -295,6 +294,8 @@ case "$1" in
     # A failed apply, an older script or a changed list left something else
     # behind: remove it and build the state again, so a restart always heals.
     remove_chains
+    # At boot this runs before dockerd, which then keeps the chain it finds.
+    iptables -w -n -L DOCKER-USER >/dev/null 2>&1 || iptables -w -N DOCKER-USER
     iptables -w -N "$chain"
     iptables -w -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
     # Loopback-only ports first: no exemption below may open them.
@@ -377,11 +378,9 @@ case "$1" in
       [ -z "$tasks" ] || drop_task_flows ip6tables "$chain6"
       ip6tables -w -A "$chain6" -m comment --comment "$checksum" -j RETURN
       ip6tables -w -I INPUT 1 -j "$chain6"
-      # Only flows Docker's publish DNAT rewrote, as for IPv4 (#3769); Docker
-      # creates the IPv6 DOCKER-USER chain only with ip6tables enabled.
-      if ip6tables -w -n -L DOCKER-USER >/dev/null 2>&1; then
-        ip6tables -w -I DOCKER-USER 1 -m conntrack --ctstate DNAT -j "$chain6"
-      fi
+      # Only flows Docker's publish DNAT rewrote, as for IPv4 (#3769).
+      ip6tables -w -n -L DOCKER-USER >/dev/null 2>&1 || ip6tables -w -N DOCKER-USER
+      ip6tables -w -I DOCKER-USER 1 -m conntrack --ctstate DNAT -j "$chain6"
     fi
     iptables -w -I DOCKER-USER 1 -j "$chain"
     ;;

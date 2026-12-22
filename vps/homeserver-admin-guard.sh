@@ -68,6 +68,8 @@ render() {
 
 case "${1:-}" in
   apply)
+    # At boot this runs before dockerd, which then keeps the chain it finds.
+    iptables -w -n -L DOCKER-USER >/dev/null 2>&1 || iptables -w -N DOCKER-USER
     render | iptables-restore -w --noflush
     hook DOCKER-USER "$forward"
     hook OUTPUT "$output"
