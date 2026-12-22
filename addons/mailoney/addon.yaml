@@ -88,14 +88,13 @@ dashboard:
     - { header: event, field: event, mono: true }
     - { header: AUTH login, field: username, mono: true }
     - { header: command or message, field: [command, body_preview], mono: true }
-    - { header: size, field: body_size }
+    - { header: size, field: size }
   artefacts:
     - { label: SMTP exchange, field: [command, body_preview] }
   tops:
-    - { label: senders, field: mail_from }
-    - { label: recipients, field: rcpt_to }
+    - { label: SMTP commands, field: command }
     - { label: AUTH logins, field: username }
   measures:
     - { label: envelopes, match: { eq: { field: event, values: [envelope] } } }
     - { label: messages, match: { eq: { field: event, values: [mail-body] } } }
-    - { label: AUTH PLAIN logins, match: { equals: { field: logged_in, value: true } } }
+    - { label: AUTH logins, match: { eq: { field: event, values: [login] } } }

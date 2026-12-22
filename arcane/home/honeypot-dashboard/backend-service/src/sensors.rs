@@ -480,7 +480,7 @@ fn table_fields(sensor: &str) -> Vec<String> {
         "honeypot.eventid", "honeypot.event",
     ];
     match sensor {
-        "mailoney" => fields.extend(["honeypot.mail_from", "honeypot.rcpt_to"]),
+        "mailoney" => fields.push("honeypot.command"),
         "cowrie" => fields.push("honeypot.input"),
         _ => {}
     }
@@ -489,6 +489,45 @@ fn table_fields(sensor: &str) -> Vec<String> {
     fields.sort();
     fields.dedup();
     fields
+}
+
+/// mailoney logs an envelope as raw SMTP commands, one event each. Give every
+/// row of a session its sender and recipients, as far as this page has them.
+fn add_mail_envelopes(rows: &mut [SensorEvent]) {
+    let address = |command: &str, verb: &str| {
+        let head = command.get(..verb.len())?;
+        let rest = head.eq_ignore_ascii_case(verb).then(|| command[verb.len()..].trim_start_matches([' ', ':']))?;
+        let address = match rest.split_once('<') {
+            Some((_, tail)) => tail.split('>').next().unwrap_or_default(),
+            None => rest.split_whitespace().next().unwrap_or_default(),
+        };
+        Some(if address.is_empty() { "<>".to_string() } else { address.to_string() })
+    };
+    let mut envelopes: HashMap<String, (Option<String>, Vec<String>)> = HashMap::new();
+    for row in rows.iter() {
+        let (session, command) = (s(&row.fields["session_id"]), s(&row.fields["command"]));
+        if session.is_empty() || command.is_empty() {
+            continue;
+        }
+        let envelope = envelopes.entry(session).or_default();
+        if let Some(sender) = address(command.trim(), "mail from") {
+            envelope.0 = Some(sender);
+        } else if let Some(recipient) = address(command.trim(), "rcpt to") {
+            if !envelope.1.contains(&recipient) {
+                envelope.1.push(recipient);
+            }
+        }
+    }
+    for row in rows.iter_mut() {
+        let Some((sender, recipients)) = envelopes.get(&s(&row.fields["session_id"])) else { continue };
+        let Some(fields) = row.fields.as_object_mut() else { continue };
+        if let Some(sender) = sender {
+            fields.insert("mail_from".into(), json!(sender));
+        }
+        if !recipients.is_empty() {
+            fields.insert("rcpt_to".into(), json!(recipients.join(", ")));
+        }
+    }
 }
 
 #[utoipa::path(
@@ -535,7 +574,7 @@ pub async fn events(
     }
     let total = n(&result["hits"]["total"]["value"]);
     let hits = result["hits"]["hits"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let rows = hits
+    let mut rows: Vec<SensorEvent> = hits
         .iter()
         .map(|hit| {
             let source = &hit["_source"];
@@ -567,6 +606,9 @@ pub async fn events(
             }
         })
         .collect();
+    if table && sensor == "mailoney" {
+        add_mail_envelopes(&mut rows);
+    }
     Ok(Json(SensorEvents {
         sensor,
         total,
@@ -936,6 +978,39 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn every_row_of_a_mail_session_names_its_sender_and_recipients() {
+        let row = |session: &str, event: Value| {
+            let mut fields = event;
+            fields["session_id"] = json!(session);
+            SensorEvent {
+                id: String::new(), when: String::new(), src_ip: String::new(), src_port: 0, dst_port: 25, fields,
+            }
+        };
+        let mut rows = vec![
+            row("a", json!({"event": "mail-body", "size": 20})),
+            row("a", json!({"event": "envelope", "command": "rcpt to:<two@example.org>"})),
+            row("a", json!({"event": "envelope", "command": "RCPT TO: <one@example.org> NOTIFY=NEVER"})),
+            row("a", json!({"event": "envelope", "command": "rcpt to:<two@example.org>"})),
+            row("a", json!({"event": "envelope", "command": "mail from: <me@example.com>"})),
+            row("b", json!({"event": "envelope", "command": "MAIL FROM:<>"})),
+            row("c", json!({"event": "envelope", "command": "mail from:"})),
+            row("d", json!({"event": "login", "username": "x"})),
+            row("e", json!({"event": "envelope", "command": "ünïcode"})),
+            row("", json!({"event": "envelope", "command": "mail from:<nobody@example.com>"})),
+        ];
+        add_mail_envelopes(&mut rows);
+        for row in &rows[..5] {
+            assert_eq!(row.fields["mail_from"], "me@example.com");
+            assert_eq!(row.fields["rcpt_to"], "two@example.org, one@example.org");
+        }
+        assert_eq!((&rows[5].fields["mail_from"], &rows[5].fields["rcpt_to"]), (&json!("<>"), &Value::Null));
+        assert_eq!(rows[6].fields["mail_from"], "<>");
+        for row in &rows[7..] {
+            assert!(row.fields.get("mail_from").is_none(), "{}", row.fields);
+        }
+    }
+
+    #[test]
     fn history_projection_is_opt_in_and_keeps_totals_and_filtering() {
         let mut params = HashMap::from([("page".into(), "2".into())]);
         let legacy = event_request("mailoney", &params, false).unwrap();
@@ -947,10 +1022,10 @@ mod tests {
         assert_eq!(table["size"], 50);
         assert_eq!(table["track_total_hits"], true);
         assert_eq!(table["query"], legacy["query"]);
-        for name in ["honeypot.session_id", "session.id", "honeypot.mail_from", "honeypot.rcpt_to"] {
+        for name in ["honeypot.session_id", "session.id", "honeypot.command", "honeypot.size"] {
             assert!(table["_source"].as_array().unwrap().contains(&json!(name)));
         }
-        assert!(!table_fields("cowrie").iter().any(|f| f == "honeypot.mail_from"));
+        assert!(!table_fields("cowrie").iter().any(|f| f == "honeypot.command"));
         for page in ["0", "201", "invalid", "18446744073709551615"] {
             params.insert("page".into(), page.into());
             assert_eq!(event_request("mailoney", &params, true).unwrap_err().0, StatusCode::BAD_REQUEST);
