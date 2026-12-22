@@ -37,37 +37,56 @@
 # exemptions, so neither the VPS, a LAN client nor a local container can
 # open it through a host address.
 #
+# Swarm tasks need a second hook (#4990). Docker's publish DNAT skips flows
+# arriving on docker_gwbridge (`! -i docker_gwbridge`), the bridge every task
+# leaves through. Such a flow to a host address is plain host INPUT and lands
+# on docker-proxy, which FORWARD and DOCKER-USER never see. So the chain
+# APIARY-SWARM-INPUT, hooked from INPUT, drops NEW flows to a loopback-only
+# port on every interface but lo.
+#
+# Builder-only ports (#3587, the CI registry mirror): the optional third list
+# names ports only a container on the default bridge may open, and only at one
+# address (BRIDGE_IF docker0, BRIDGE_ADDR 172.16.0.1: where BuildKit builders
+# live and what CI_REGISTRY_MIRROR names). Host processes reach them too.
+# Everything else is dropped, on all three paths: the LAN, the tunnels, the
+# hub, other bridges and swarm tasks. The same script guards precision, which
+# has no hub-reachable list (an empty PORTS_FILE is fine).
+#
 # IPv6 (#4977): docker-proxy also listens on [::] for every published port,
 # and IPv6 is never DNATed here (no IPv6 Docker networks), so an IPv6 client
 # (e.g. a LAN host on the uplink's link-local address) reaches the proxy as
-# host INPUT, which the IPv4 DOCKER-USER rules never see. With a loopback list
-# the guard also builds the ip6tables chain APIARY-SWARM-HOST6: INPUT and
-# DNATed DOCKER-USER flows to a loopback-only port are logged
+# host INPUT, which the IPv4 DOCKER-USER rules never see. With a loopback or
+# builder list the guard also builds the ip6tables chain APIARY-SWARM-HOST6:
+# INPUT and DNATed DOCKER-USER flows to a port of either list are logged
 # ("apiary-swarm-loopback6: ") and dropped unless they arrive on lo. This does
 # not depend on the firewalld zones; scripts/install-homeserver.sh also takes
 # the cockpit (9090) service out of the `public` zone. The hub-reachable
 # sensor list stays IPv4-only: the hub path is IPv4 and firewalld `public`
 # rejects those ports on IPv6.
 #
-# Usage (root): home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE] | rollback | status
-# Rows in both files: `tcp 25` / `udp 69`; '#' comments. PORTS_FILE must name
+# Usage (root): home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE]] | rollback | status
+# Rows in every file: `tcp 25` / `udp 69`; '#' comments. PORTS_FILE must name
 # the published (host) port of every swarm sensor service; scripts/check-swarm-stacks.py
 # fails a homeserver-pinned stack whose host-mode port is in neither
 # ops/firewall/hosts/homeserver-swarm-host-ports.txt nor
-# ops/firewall/hosts/homeserver-swarm-loopback-ports.txt.
+# ops/firewall/hosts/homeserver-swarm-loopback-ports.txt (or, on either CI
+# host, in its builder list <host>-swarm-builder-ports.txt).
 set -eu
 chain=APIARY-SWARM-HOST
 chain6=APIARY-SWARM-HOST6
+chain_in=APIARY-SWARM-INPUT
 hub_if=${HUB_IF:-wg0}
 hub_peer=${HUB_PEER:-10.8.0.1/32}
 hub_addr=${HUB_ADDR:-10.8.0.2}
 local_ifs=${LOCAL_IFS:-docker0 docker_gwbridge br-+}
+bridge_if=${BRIDGE_IF:-docker0}
+bridge_addr=${BRIDGE_ADDR:-172.16.0.1}
 # Part of the applied-state checksum, so a changed rule shape with an
 # unchanged port list is not mistaken for the applied state.
-rules_version=scope-dnat-ipv6-2
+rules_version=scope-dnat-ipv6-input-3
 
 usage() {
-  echo 'usage: home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE]|rollback|status' >&2; exit 2
+  echo 'usage: home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE]]|rollback|status' >&2; exit 2
 }
 
 validate() {
@@ -87,18 +106,43 @@ validate() {
   done <"$1"
 }
 
+# LIST: log and drop every NEW flow to the list's ports that no RETURN above
+# let through, in the IPv4 INPUT chain and in the IPv6 chain.
+local_only_input() {
+  while read -r proto port extra; do
+    case "$proto" in '' | '#'*) continue ;; esac
+    iptables -w -A "$chain_in" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
+      -m limit --limit 6/min -j LOG --log-prefix "apiary-swarm-input: " --log-level 4
+    iptables -w -A "$chain_in" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" -j DROP
+  done <"$1"
+}
+
+local_only_ipv6() {
+  while read -r proto port extra; do
+    case "$proto" in '' | '#'*) continue ;; esac
+    ip6tables -w -A "$chain6" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
+      -m limit --limit 6/min -j LOG --log-prefix "apiary-swarm-loopback6: " --log-level 4
+    ip6tables -w -A "$chain6" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" -j DROP
+  done <"$1"
+}
+
 [ "$#" -ge 1 ] || usage
 case "$1" in
   apply)
-    { { [ "$#" -eq 2 ] || [ "$#" -eq 3 ]; } && [ -r "$2" ]; } || {
+    { [ "$#" -ge 2 ] && [ "$#" -le 4 ] && [ -r "$2" ]; } || {
       echo 'readable port list required' >&2; exit 2
     }
     loopback=${3:-}
     if [ -n "$loopback" ] && [ ! -r "$loopback" ]; then
       echo "loopback port list $loopback is not readable" >&2; exit 2
     fi
+    builder=${4:-}
+    if [ -n "$builder" ] && [ ! -r "$builder" ]; then
+      echo "builder port list $builder is not readable" >&2; exit 2
+    fi
     validate "$2"
     [ -z "$loopback" ] || validate "$loopback"
+    [ -z "$builder" ] || validate "$builder"
     checksum=$({
       cat "$2"
       echo "$rules_version"
@@ -106,12 +150,18 @@ case "$1" in
         echo loopback
         cat "$loopback"
       fi
+      if [ -n "$builder" ]; then
+        echo "builder $bridge_if $bridge_addr"
+        cat "$builder"
+      fi
     } | sha256sum | cut -c1-12)
     if iptables -w -n -L "$chain" >/dev/null 2>&1; then
       if iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null &&
         iptables -w -S "$chain" | grep -q -- "--comment $checksum" &&
-        { [ -z "$loopback" ] || {
-          ip6tables -w -C INPUT -j "$chain6" 2>/dev/null &&
+        { [ -z "$loopback$builder" ] || {
+          iptables -w -C INPUT -j "$chain_in" 2>/dev/null &&
+            iptables -w -S "$chain_in" | grep -q -- "--comment $checksum" &&
+            ip6tables -w -C INPUT -j "$chain6" 2>/dev/null &&
             ip6tables -w -S "$chain6" | grep -q -- "--comment $checksum"
         }; }; then
         exit 0
@@ -121,6 +171,10 @@ case "$1" in
     fi
     if ip6tables -w -n -L "$chain6" >/dev/null 2>&1; then
       echo "$chain6 already exists; rollback before applying" >&2
+      exit 1
+    fi
+    if iptables -w -n -L "$chain_in" >/dev/null 2>&1; then
+      echo "$chain_in already exists; rollback before applying" >&2
       exit 1
     fi
     iptables -w -N "$chain"
@@ -136,6 +190,19 @@ case "$1" in
           -m conntrack --ctstate DNAT -j DROP
       done <"$loopback"
     fi
+    # Builder-only ports: the default bridge at its one address, nothing else.
+    if [ -n "$builder" ]; then
+      while read -r proto port extra; do
+        case "$proto" in '' | '#'*) continue ;; esac
+        iptables -w -A "$chain" -i "$bridge_if" -m conntrack --ctstate NEW --ctproto "$proto" \
+          --ctorigdst "$bridge_addr" --ctorigdstport "$port" -j RETURN
+        iptables -w -A "$chain" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
+          -m conntrack --ctstate DNAT \
+          -m limit --limit 6/min -j LOG --log-prefix "apiary-swarm-builder: " --log-level 4
+        iptables -w -A "$chain" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
+          -m conntrack --ctstate DNAT -j DROP
+      done <"$builder"
+    fi
     iptables -w -A "$chain" -i "$hub_if" -s "$hub_peer" -m conntrack --ctorigdst "$hub_addr" -j RETURN
     for local_if in $local_ifs; do
       iptables -w -A "$chain" -i "$local_if" -m conntrack --ctorigdst "$hub_addr" -j RETURN
@@ -149,16 +216,20 @@ case "$1" in
         -m conntrack --ctstate DNAT -j DROP
     done <"$2"
     iptables -w -A "$chain" -m comment --comment "$checksum" -j RETURN
-    if [ -n "$loopback" ]; then
+    if [ -n "$loopback$builder" ]; then
+      # Swarm tasks arrive on docker_gwbridge, without DNAT, as host INPUT.
+      iptables -w -N "$chain_in"
+      iptables -w -A "$chain_in" -i lo -j RETURN
+      iptables -w -A "$chain_in" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+      [ -z "$loopback" ] || local_only_input "$loopback"
+      [ -z "$builder" ] || local_only_input "$builder"
+      iptables -w -A "$chain_in" -m comment --comment "$checksum" -j RETURN
+      iptables -w -I INPUT 1 -j "$chain_in"
       ip6tables -w -N "$chain6"
       ip6tables -w -A "$chain6" -i lo -j RETURN
       ip6tables -w -A "$chain6" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-      while read -r proto port extra; do
-        case "$proto" in '' | '#'*) continue ;; esac
-        ip6tables -w -A "$chain6" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
-          -m limit --limit 6/min -j LOG --log-prefix "apiary-swarm-loopback6: " --log-level 4
-        ip6tables -w -A "$chain6" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" -j DROP
-      done <"$loopback"
+      [ -z "$loopback" ] || local_only_ipv6 "$loopback"
+      [ -z "$builder" ] || local_only_ipv6 "$builder"
       ip6tables -w -A "$chain6" -m comment --comment "$checksum" -j RETURN
       ip6tables -w -I INPUT 1 -j "$chain6"
       # Only flows Docker's publish DNAT rewrote, as for IPv4 (#3769); Docker
@@ -177,6 +248,13 @@ case "$1" in
       iptables -w -F "$chain"
       iptables -w -X "$chain"
     fi
+    while iptables -w -C INPUT -j "$chain_in" 2>/dev/null; do
+      iptables -w -D INPUT -j "$chain_in"
+    done
+    if iptables -w -n -L "$chain_in" >/dev/null 2>&1; then
+      iptables -w -F "$chain_in"
+      iptables -w -X "$chain_in"
+    fi
     while ip6tables -w -C INPUT -j "$chain6" 2>/dev/null; do
       ip6tables -w -D INPUT -j "$chain6"
     done
@@ -191,6 +269,8 @@ case "$1" in
   status)
     iptables -w -S DOCKER-USER
     iptables -w -S "$chain"
+    iptables -w -S INPUT | grep -- "$chain_in" || true
+    iptables -w -S "$chain_in" 2>/dev/null || echo "$chain_in not present (no loopback or builder list applied)"
     ip6tables -w -S INPUT
     ip6tables -w -S "$chain6" 2>/dev/null || echo "$chain6 not present (no loopback list applied)"
     ;;

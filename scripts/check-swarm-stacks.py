@@ -61,6 +61,11 @@ Per service:
     stack, #3587) goes in ops/firewall/hosts/homeserver-swarm-loopback-ports.txt
     instead; the guard drops every DNATed flow to it, the hub path included.
     It counts as guarded, and no port may be in both lists.
+  - a port only the BuildKit builders on docker0 may use (the CI mirror, #3587)
+    goes in the host's builder list, ops/firewall/hosts/<host>-swarm-builder-ports.txt.
+    A service pinned to precision (`node.hostname == precision`) publishes only
+    with `mode: host` and only ports in precision's lists, for the same reason
+    as on the homeserver.
   - edge services (`node.labels.edge == true`, #3595: Traefik's 80/443) publish
     only with `mode: host` too. An ingress port would open on every node and
     the mesh would replace the client's address that Traefik logs and the
@@ -198,6 +203,12 @@ SWARM_HOST_PORTS = "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
 # #3587: ports only host processes may reach (127.0.0.1 through docker-proxy);
 # home-swarm-host-guard.sh drops every DNAT flow to them, hub path included.
 SWARM_LOOPBACK_PORTS = "ops/firewall/hosts/homeserver-swarm-loopback-ports.txt"
+# #3587: ports only the BuildKit builders on docker0 (and host processes) may
+# reach, one list per CI runner host.
+SWARM_BUILDER_PORTS = "ops/firewall/hosts/homeserver-swarm-builder-ports.txt"
+PRECISION_HOST_PORTS = "ops/firewall/hosts/precision-swarm-host-ports.txt"
+PRECISION_BUILDER_PORTS = "ops/firewall/hosts/precision-swarm-builder-ports.txt"
+PRECISION_PIN = re.compile(r"^node\.hostname\s*==\s*precision$")
 SENSOR_PIN = re.compile(r"^node\.labels\.sensor\s*==\s*true$")
 
 
@@ -213,18 +224,27 @@ def _port_list(root: Path, rel: str) -> set[tuple[str, int]]:
 
 
 def _guard_ports(root: Path) -> set[tuple[str, int]]:
-    """Every port the homeserver guard covers: hub-reachable or loopback-only."""
-    return _port_list(root, SWARM_HOST_PORTS) | _port_list(root, SWARM_LOOPBACK_PORTS)
+    """Every port the homeserver guard covers: hub-reachable, loopback-only or builder-only."""
+    return (
+        _port_list(root, SWARM_HOST_PORTS)
+        | _port_list(root, SWARM_LOOPBACK_PORTS)
+        | _port_list(root, SWARM_BUILDER_PORTS)
+    )
 
 
 def guard_list_overlap(root: Path) -> list[str]:
-    """A port in both lists would be dropped by the loopback rule anyway, but
-    the hub-list entry would read as reachable from the VPS; refuse it."""
-    both = _port_list(root, SWARM_HOST_PORTS) & _port_list(root, SWARM_LOOPBACK_PORTS)
-    return [
-        f"{proto} {port} is in both {SWARM_HOST_PORTS} and {SWARM_LOOPBACK_PORTS}"
-        for proto, port in sorted(both)
-    ]
+    """A port in two lists of one host would follow the stricter rule, but the
+    other entry would read as reachable; refuse it."""
+    errors = []
+    for a, b in (
+        (SWARM_HOST_PORTS, SWARM_LOOPBACK_PORTS),
+        (SWARM_HOST_PORTS, SWARM_BUILDER_PORTS),
+        (SWARM_LOOPBACK_PORTS, SWARM_BUILDER_PORTS),
+        (PRECISION_HOST_PORTS, PRECISION_BUILDER_PORTS),
+    ):
+        both = _port_list(root, a) & _port_list(root, b)
+        errors += [f"{proto} {port} is in both {a} and {b}" for proto, port in sorted(both)]
+    return errors
 
 
 HOST_GUARD = "ops/firewall/home-swarm-host-guard.sh"
@@ -248,11 +268,22 @@ def loopback_ipv6_cover(root: Path) -> list[str]:
         for needle in (
             "chain6=APIARY-SWARM-HOST6",
             'ip6tables -w -I INPUT 1 -j "$chain6"',
-            'done <"$loopback"',
+            'local_only_ipv6 "$loopback"',
         ):
             if needle not in text:
                 errors.append(
                     f"{HOST_GUARD}: no IPv6 drop for the loopback list ({needle!r} missing, #4977)"
+                )
+                break
+        # #4990: a swarm task reaches docker-proxy through docker_gwbridge as
+        # host INPUT, without DNAT, so DOCKER-USER alone does not cover it.
+        for needle in (
+            'iptables -w -I INPUT 1 -j "$chain_in"',
+            'local_only_input "$loopback"',
+        ):
+            if needle not in text:
+                errors.append(
+                    f"{HOST_GUARD}: no INPUT drop for the loopback list ({needle!r} missing, #4990)"
                 )
                 break
     installer = root / HOMESERVER_INSTALLER
@@ -530,6 +561,23 @@ def check_file(path: Path, root: Path, *, template: bool = False) -> list[str]:
                     err(
                         f"{where}: published {proto} {pub} is not in {SWARM_HOST_PORTS} "
                         f"(or {SWARM_LOOPBACK_PORTS}); home-swarm-host-guard.sh would leave it open on the LAN"
+                    )
+
+        elif any(PRECISION_PIN.match(c) for c in constraints):
+            # #3587: precision has a guard too since the CI mirror moved there.
+            guarded = _port_list(root, PRECISION_HOST_PORTS) | _port_list(
+                root, PRECISION_BUILDER_PORTS
+            )
+            for proto, pub, mode in published:
+                if mode != "host" or pub is None:
+                    err(
+                        f"{where}: a precision-pinned port must use long syntax with `mode: host` and an "
+                        "explicit `published:`; `mode: ingress` would open it on every node (#3587)"
+                    )
+                elif (proto, pub) not in guarded:
+                    err(
+                        f"{where}: published {proto} {pub} is not in {PRECISION_HOST_PORTS} or "
+                        f"{PRECISION_BUILDER_PORTS}; the guard would leave it open on the LAN (#3587)"
                     )
 
         elif any(EDGE_PIN.match(c) for c in constraints):

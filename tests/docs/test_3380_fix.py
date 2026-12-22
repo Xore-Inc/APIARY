@@ -165,8 +165,8 @@ def test_a_dead_mirror_is_announced_in_the_run_annotations():
         "the annotation must name the variable that is wrong, or the operator "
         f"cannot act on it (#3380); got: {warning!r}"
     )
-    assert "install-registry-mirror.sh" in warning, (
-        "the annotation must name the remediation script (#3380)"
+    assert "stackctl.py deploy ci-mirror-" in warning, (
+        "the annotation must name the remediation (#3380; a stack since #3587)"
     )
 
 
@@ -177,7 +177,7 @@ def test_the_summary_records_the_verdict_and_both_remedies():
         "aggregates on the run page instead of scrolling past in one row's log "
         "(#3380)"
     )
-    assert "install-registry-mirror.sh" in run and "gh variable delete" in run, (
+    assert "stackctl.py deploy ci-mirror-" in run and "gh variable delete" in run, (
         "#3380 offers two ways out (deploy the mirror, or unset the variable); "
         "the run must state both, since which one is right depends on the box"
     )
