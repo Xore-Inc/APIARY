@@ -320,7 +320,8 @@
       "indices": [
         {
           "names": [
-            "honeypot-v2-*"
+            "honeypot-v2-*",
+            "page-rollup-v1"
           ],
           "privileges": [
             "read",

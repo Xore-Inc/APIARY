@@ -1,0 +1,2 @@
+# Hub-reachable host ports of swarm services on precision (#3587): none. The
+# guard needs the file; a port here would be open to the VPS on wg0 only.

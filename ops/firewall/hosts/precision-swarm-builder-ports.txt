@@ -1,0 +1,7 @@
+# Builder-only host ports of swarm services on precision (#3587). Installed as
+# /etc/apiary/precision-swarm-builder-ports.txt; see
+# homeserver-swarm-builder-ports.txt. 172.16.0.1 is precision's dummy interface
+# ci-mirror0 (ops/swarm/hosts/precision.nm).
+#
+# The CI registry mirror (swarm/stacks/ci-mirror-precision).
+tcp 15555
