@@ -4,7 +4,8 @@
   "hosts": {
     "backup-host": "local",
     "homeserver": "homeserver",
-    "vps": "vps"
+    "vps": "vps",
+    "precision": "precision"
   },
   "routes": [
     {"label": "dashboard healthz", "url": "https://dashboard.honeypot.example/healthz", "expect": [200]},

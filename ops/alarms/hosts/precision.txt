@@ -1,3 +1,5 @@
 # Services with an alarm on this host, one per line (ops/alarms/README.md).
 # Their failures, and a stopped timer, open an issue. The timer has the same name
 # unless a second column gives another one.
+ci-mirror-watch.service
+ci-runner-maintenance.service
