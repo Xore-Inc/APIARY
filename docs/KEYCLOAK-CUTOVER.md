@@ -17,8 +17,8 @@ Status: accepted Phase 0 decision record for #976 and epic #986.
 >   five `oauth2-proxy` services in `vps/docker-compose.yml`: `oidc-kibana`,
 >   `oidc-tanner`, `oidc-evebox`, `oidc-arkime` and
 >   `oidc-traefik` (one `quay.io/oauth2-proxy/oauth2-proxy` image definition,
->   five services sharing its `oidc-gateway-environment` anchor). `arcane.*` and
->   the `dashboard.*`/`honeypot.*` row correctly have no gateway.
+>   five services sharing its `oidc-gateway-environment` anchor). The
+>   `dashboard.*`/`honeypot.*` row correctly has no gateway.
 > - Every identifier on the **Hard-cutover removal list** below is gone from
 >   live configuration. `auth-portal`, `strip-auth-identity`, `xore_sso`,
 >   `AUTH_INTROSPECTION_URL` and `AUTH_TARGET_HOST` now appear only in
@@ -75,9 +75,9 @@ pinned Keycloak runtime does not provide a recovery-code required-action factory
 | `arkime.*` | Arkime | Isolated gateway | `arkime` | `access` | Arkime trusts the gateway-injected `X-Forwarded-User` identity (`authMode=header+digest`, #979) -- safe only because the upstream is unreachable except through the gateway (verified) and oauth2-proxy strips any client-supplied copy of that header before injecting its own (`OAUTH2_PROXY_SKIP_AUTH_STRIP_HEADERS`, pinned). The pre-existing local "admin" digest account remains as a fallback. |
 | `tanner.*` | TANNER UI | Isolated gateway | `tanner` | `access` | Gateway-only upstream network; preserve API and static assets. |
 | `traefik.*` | Traefik read-only dashboard | Isolated gateway | `traefik-dashboard` | `admin` | Gateway fronts `api@internal`; callback is excluded from recursive auth. |
-| `arcane.*` | Arcane administrator UI (#1185, Dockge's replacement -- Dockge decommissioned) | Native authorization-code OIDC | `arcane` | `admin` | No gateway: Arcane authenticates directly against Keycloak. Root-equivalent risk (`/var/run/docker.sock` mounted read-write) -- `admin` role is granted only to the `administrators` group. |
+| none (private) | Arcane administrator UI (#1185) | Native authorization-code OIDC | `arcane` | `admin` | No public route: WireGuard and LAN only (`ops/lan-access/README.md`). Root-equivalent (`/var/run/docker.sock` mounted read-write); the `admin` role is granted only to the `administrators` group. |
 | `auth.example.invalid` | OIDC login, discovery, JWKS, account console | Direct Keycloak | n/a | public protocol endpoints; authenticated account actions | Rate-limited edge route to the Keycloak WireGuard bridge. |
-| `auth.example.invalid/admin` | Keycloak administration | Direct Keycloak | n/a | Keycloak administrator + MFA | Same host as the issuer (#1028); a `PathPrefix(/admin)` router gives the SPA's bootstrap burst a larger rate limit. Keycloak owns authentication; HTTP Basic would conflict with the SPA's Bearer API calls. |
+| none (private) | Keycloak administration, `master` realm | Direct Keycloak | n/a | Keycloak administrator + one-time code | The public host answers 403 for it (`docs/KEYCLOAK-OPERATIONS.md`, "Admin access"). |
 | decoy/static/API/status/file/blog hosts currently lacking `forward-auth` | Public honeypot or explicitly application-owned auth | Public / unchanged | none | none | Never attach operator SSO merely because the hostname exists. Public collection must remain independent of IdP availability. |
 
 Role names differ per row on purpose. The realm's low-privilege client role is

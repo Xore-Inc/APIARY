@@ -1086,6 +1086,16 @@ That is why the #1507 design is a tag *promoted onto a branch* rather than
 a tag tracked directly. The deployed commit would still always be a tagged
 one; the branch is only the pointer Arcane is able to follow.
 
+## Opening Arcane
+
+Arcane has no public address. In a browser on the LAN it is
+`http://<LAN address>:3552`, opened by
+[`ops/lan-access/install.sh`](../ops/lan-access/README.md); scripts and agents use
+`http://10.8.0.2:3552`. Sign in with Keycloak. `ARCANE_URL` in the stack's `.env`
+is the address Keycloak sends the browser back to, so it has to be the one people
+open, and `<ARCANE_URL>/auth/oidc/callback` has to be a redirect URI of the
+`arcane` client.
+
 ## Security implications of Arcane's Docker-socket access
 
 Arcane's own container bind-mounts `/var/run/docker.sock` — Arcane
@@ -1093,8 +1103,8 @@ compromise is host compromise, the same trust level Dockge held before it
 (#1185's own migration rationale). Nothing about directory-aware Git sync
 changes that boundary; it just changes *how* a project's files get onto the
 host, not what Arcane itself is trusted with once running. The existing
-mitigations remain: Arcane is only reachable over the WireGuard tunnel (no
-public exposure), native OIDC/MFA gates its own login, and the registered
+mitigations remain: Arcane is only reachable over the WireGuard tunnel and from
+the LAN (no public route), native OIDC/MFA gates its own login, and the registered
 Git credential (currently none needed — public repo) should stay
 least-privilege and read-only if the repository is ever made private.
 

@@ -25,7 +25,6 @@ BRIDGES = {
     "socat-hp-hellpot": ("hellpot", "proxy"),
     "socat-hp-galah": ("galah", "proxy"),
     "socat-hp-keycloak": ("keycloak", "proxy"),
-    "socat-hp-arcane": ("arcane", "proxy"),
     "socat-hp-dashboard-next": ("dashboard-next", "dashboard"),
 }
 # Compose gateway -> (stack, service, network Traefik reaches it on, client dir)

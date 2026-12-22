@@ -1,0 +1,15 @@
+[Unit]
+Description=Open and close the APIARY alarm issues: public routes, failed units, silent hosts (#4987, #4999)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The backup host's own user: it holds the ssh aliases and a logged-in gh, as in
+# apiary-live-file-drift-check.service. `sudo -n` reads the local records.
+User=xore
+Group=xore
+UMask=0077
+StateDirectory=apiary-alarm-collect
+ExecStart=/usr/local/libexec/apiary-alarm-collect.py
+TimeoutStartSec=300

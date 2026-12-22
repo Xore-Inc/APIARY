@@ -1,0 +1,6 @@
+# Services with an alarm on this host, one per line (ops/alarms/README.md).
+# Their failures, and a stopped timer, open an issue. The timer has the same name
+# unless a second column gives another one.
+apiary-cf-origin-refresh.service
+apiary-container-watchdog.service
+apiary-manual-blackhole-pull.service

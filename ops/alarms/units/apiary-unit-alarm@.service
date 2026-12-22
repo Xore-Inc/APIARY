@@ -1,0 +1,6 @@
+[Unit]
+Description=Record that %i failed, for the alarm collector on the backup host (#4999)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/apiary-unit-alarm record %i

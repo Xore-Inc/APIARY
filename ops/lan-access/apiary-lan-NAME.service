@@ -1,0 +1,14 @@
+[Unit]
+Description=@NAME@ for LAN browsers (proxy to @TARGET@)
+Requires=apiary-lan-@NAME@.socket
+After=apiary-lan-@NAME@.socket network-online.target
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=10min @TARGET@
+# No DynamicUser=, NoNewPrivileges= or an option that implies it: they would
+# keep the process in init_t instead of SELinux's systemd_socket_proxyd_t.
+User=nobody
+CapabilityBoundingSet=
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true

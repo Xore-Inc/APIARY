@@ -1,0 +1,9 @@
+# The scheduled watch scripts that run from systemd timers (#4999).
+# host role | watch | interval. `apiary-watch` knows how to run each one.
+homeserver container-memory 15min
+homeserver disk-usage 30min
+homeserver compose-drift 30min
+homeserver es-doc-count 1h
+homeserver feed-freshness 1h
+backup-host ci-queue 15min
+backup-host main-health 1h

@@ -29,11 +29,9 @@ addresses, passwords, client secrets, cookies, and realm users out of Git.
 - Keycloak publishes HTTP only on the homeserver WireGuard address. As a swarm
   host-mode port it binds every address; `home-swarm-host-guard` drops every
   flow except the VPS on `wg0` and local containers to that address.
-- VPS Traefik terminates TLS and forwards the issuer and administrator hosts
-  through `socat-hp-keycloak` over WireGuard.
-- The administrator host uses Keycloak realm-admin login and mandatory TOTP.
-  Do not add HTTP Basic: the admin SPA needs the `Authorization` header for its
-  Bearer API calls.
+- VPS Traefik terminates TLS and forwards the public `apiary` realm through
+  `socat-hp-keycloak` over WireGuard. The admin console, the admin API and the
+  `master` realm are private ("Admin access" in §2).
 - Each VPS-fronted application has its own Keycloak client, oauth2-proxy
   cookie, client secret, Docker network, and upstream bridge -- five gateways
   total (§3). The dashboard's client, `apiary-dashboard-rewrite`, is the
@@ -155,10 +153,36 @@ keeps the access token in a `0600` header file -- no password or secret is
 ever on a command line.
 
 `provision-master-realm.sh` applies `realm/master-realm-settings.json`: the
-master settings that are not Keycloak defaults (APIARY login/account theme,
-WebAuthn/passkey policy) plus `webauthn-authenticator` = `ALTERNATIVE` in
-`Browser - Conditional 2FA`. `--import-realm` cannot carry these: master
-exists before the import runs and the import skips existing realms.
+master settings that are not Keycloak defaults (theme, passkey policy,
+brute-force protection, password policy, login and admin events kept for 90
+days). It also makes the one-time code mandatory in the browser login, makes
+`CONFIGURE_TOTP` a default action, and turns password grants off for `admin-cli`.
+An account without a one-time code has to set one up at its next login; an
+existing password keeps working until it is changed. The service client
+`apiary-ops-admin` is not affected by any of this and stays the way back in.
+`--import-realm` cannot carry these settings: master exists before the import
+runs and the import skips existing realms.
+
+### Admin access
+
+The public Keycloak host serves the `apiary` realm and the login page's assets.
+Everything else on it (`/admin`, the `master` realm, any path nobody named)
+answers 403 from the Traefik router `keycloak-private`.
+
+| Who | Address |
+|---|---|
+| a person | `http://<LAN address>:18090/admin/master/console/`, set up by [`ops/lan-access/install.sh`](../ops/lan-access/README.md) |
+| scripts | the admin API on `http://10.8.0.2:18080` with the client `apiary-ops-admin` |
+
+Open the console with that full path. `/admin/` alone redirects to the public
+host, which refuses it. Administer the `apiary` realm from the same console, with
+its realm picker.
+
+The console signs in at the address of its realm, so `master` has its own:
+`KEYCLOAK_MASTER_URL` in the stack `.env`, written to the realm's `frontendUrl` by
+`provision-master-realm.sh`. Changing it ends open `master` sessions; the `apiary`
+realm keeps the public address. If the console ever points somewhere wrong, set
+the variable and run the script again: it uses the admin API, not the console.
 
 Human accounts are created by an operator with that client (or in the admin
 console once one exists): a named human in the `apiary` realm with a verified
@@ -292,35 +316,23 @@ docker service update --force vps-traefik_traefik
 
 ## 4. DNS, TLS, and Traefik behavior
 
-Create public DNS/TLS coverage for the issuer/administrator hostname (they are
-the same host, #1028) and the protected application hostnames. Traefik must
+Create public DNS/TLS coverage for the issuer hostname and the protected application hostnames. Traefik must
 preserve the original Host and forwarded HTTPS scheme. Only the Keycloak
 application port crosses WireGuard; PostgreSQL and Keycloak port 9000 remain
 private.
 
-The Keycloak administrator SPA embeds two issuer endpoints from itself for
-session/cookie checks. Because they're the same origin, this only needs a
-same-origin framing exception, not a cross-host CSP allowlist:
+Keycloak's own pages embed two issuer endpoints for session and cookie checks:
 
 - `/realms/apiary/protocol/openid-connect/3p-cookies/`
 - `/realms/apiary/protocol/openid-connect/login-status-iframe.html`
 
 The dedicated `keycloak-embedded-frames` router sets `X-Frame-Options:
 SAMEORIGIN` and `frame-ancestors 'self'` only for those paths. Every ordinary
-Keycloak page retains `X-Frame-Options: DENY`. A separate
-`keycloak-admin-console` router (`PathPrefix(/admin)` on the same host) exists
-only to give the admin SPA's asset burst a larger rate limit than login/token
-endpoints get.
+Keycloak page retains `X-Frame-Options: DENY`.
 
-Do not put Traefik BasicAuth in front of the admin path. The admin SPA calls
-`/admin/serverinfo`, `/admin/realms/`, and related endpoints using
-`Authorization: Bearer`; BasicAuth would consume the same header and cause an
-endless browser credential prompt. Keycloak realm-admin authorization and TOTP
-are the protection boundary.
-
-The admin route permits a browser-sized burst because the SPA loads many
-modules, fonts, and localization resources concurrently. A very small burst
-returns `429` for assets and looks like a broken console.
+The `keycloak` router is an allow-list. A path it does not name falls to
+`keycloak-private`, which refuses everyone, so a new Keycloak endpoint is private
+until somebody adds it.
 
 ## 5. Acceptance tests
 
@@ -432,9 +444,9 @@ sudo KEYCLOAK_RESTORE_CONFIRM=restore-keycloak-database \
 
 | Symptom | Cause | Resolution |
 |---|---|---|
-| Admin console assets return `429` while the console shell itself loads | The admin theme's JS bundle loads from `/resources/<build-fingerprint>/admin/keycloak.v2/assets/...`, not `/admin` itself -- `/admin` is only the SPA shell. A rate-limit router scoped to `PathPrefix(/admin)` alone misses it and it falls through to the tighter login/token limit. Caught live (#1028). | `keycloak-admin-console`'s rule must also match `PathRegexp(^/resources/[^/]+/admin/)`, not just `/admin`. |
-| Account Console (Device Activity, Sessions, etc.) returns `429` | `/realms/<realm>/account/...` REST calls are authenticated interactive SPA traffic, same as the admin console, but aren't covered by the admin-only rate-limit router. Caught live (#1028). | Route `PathRegexp(^/realms/[^/]+/account)` through the same looser rate limit (`keycloak-account-console` router). |
-| Browser reports X-Frame-Options `DENY` (or "Timeout when waiting for 3rd party check iframe message") anywhere in Keycloak's own UI | `keycloak-embedded-frames`'s path rule is scoped to a single realm | Match `/realms/[^/]+/protocol/openid-connect/...` (any realm) via `PathRegexp`, not a hardcoded realm name -- the admin console's 3rd-party cookie check runs against whichever realm the current session is in, including `master` while still on the bootstrap-admin login (before a named realm admin exists). Caught live (#1028): the original rule only matched the `apiary` realm and never covered `master`. |
+| `403` on the public Keycloak host for `/admin` or `/realms/master` | Intended: the admin side is private | Use the private address ("Admin access" in §2). |
+| Account Console (Device Activity, Sessions, etc.) returns `429` | `/realms/<realm>/account/...` REST calls are authenticated interactive SPA traffic. Caught live (#1028). | Route `PathRegexp(^/realms/apiary/account)` through the same looser rate limit (`keycloak-account-console` router). |
+| Browser reports X-Frame-Options `DENY` (or "Timeout when waiting for 3rd party check iframe message") on the public host | The page is not covered by `keycloak-embedded-frames`, which matches the `apiary` realm only | Extend that rule for a new public realm, together with the `keycloak` allow-list. |
 | Endless HTTP password prompts | BasicAuth conflicts with Keycloak Bearer calls | Remove BasicAuth and its htpasswd mount; use Keycloak login + MFA. |
 | Password update returns internal error | Unsupported recovery-code required action was imported | Rebuild from the validated realm without that action; do not patch database state. |
 | All gateways restart with secret read errors | UID 65532 cannot traverse/read host secret paths | Use `root:65532`, directory `0750`, files `0440`. |

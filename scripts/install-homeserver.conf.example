@@ -30,8 +30,7 @@ GIT_REF="main"
 AUTH_THEME_REPO_URL="<GIT_REMOTE_URL>"   # e.g. git@github.com:<org>/auth-backend.git
 
 # Public base domain the honeypot's own hostnames hang off (auth.<domain>,
-# arcane.<domain>, dashboard.<domain>, ...). #1504: step_arcane_install
-# derives Arcane's APP_URL (https://arcane.<domain>) and OIDC issuer
+# dashboard.<domain>, ...). #1504: step_arcane_install derives Arcane's OIDC issuer
 # (https://auth.<domain>/realms/apiary) from this for the honeypot-arcane
 # .env it generates. Use the SAME value as honeypot-keycloak's
 # KEYCLOAK_PUBLIC_DOMAIN.

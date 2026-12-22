@@ -8,6 +8,7 @@
 # drop-ins, apiary-log-mounts, the unsloth unit, benchmark-grader-view) or whose
 # installer renders it from a template does not belong here. A change on main
 # shows as "pending" for 24 h (merge does not deploy), then as drift.
+homeserver	/etc/apiary/alarm-units.txt	ops/alarms/hosts/homeserver.txt
 homeserver	/etc/systemd/system/analyzer-readiness.service	scripts/analyzer-readiness.service
 homeserver	/etc/systemd/system/analyzer-readiness.timer	scripts/analyzer-readiness.timer
 homeserver	/etc/systemd/system/apiary-feeds-daily.service	scripts/apiary-feeds-daily.service
@@ -21,6 +22,8 @@ homeserver	/etc/systemd/system/apiary-reputation-lookup.service	scripts/apiary-r
 homeserver	/etc/systemd/system/apiary-reputation-lookup.timer	scripts/apiary-reputation-lookup.timer
 homeserver	/etc/systemd/system/apiary-sigma-run.service	scripts/apiary-sigma-run.service
 homeserver	/etc/systemd/system/apiary-sigma-run.timer	scripts/apiary-sigma-run.timer
+homeserver	/etc/systemd/system/apiary-unit-alarm@.service	ops/alarms/units/apiary-unit-alarm@.service
+homeserver	/etc/systemd/system/apiary-watch@.service	ops/alarms/units/apiary-watch@.service
 homeserver	/etc/systemd/system/honeypot-cape-inetsim.service	sandbox/cape/honeypot-cape-inetsim.service
 homeserver	/etc/systemd/system/honeypot-cape-worker.path	sandbox/cape/worker/honeypot-cape-worker.path
 homeserver	/etc/systemd/system/honeypot-cape-worker.service	sandbox/cape/worker/honeypot-cape-worker.service
@@ -94,6 +97,15 @@ homeserver	/usr/local/libexec/apiary-pcap-sync-watchdog.sh	scripts/pcap-sync-wat
 homeserver	/usr/local/libexec/apiary-sensor-freshness-watch.py	scripts/sensor-freshness-watch.py
 homeserver	/usr/local/libexec/apiary-swarm-peer-route	ops/swarm/peer-route.sh
 homeserver	/usr/local/libexec/apiary-task-container.sh	scripts/lib/task-container.sh
+homeserver	/usr/local/libexec/apiary-unit-alarm	ops/alarms/apiary-unit-alarm
+homeserver	/usr/local/libexec/apiary-watch/apiary-watch	ops/alarms/apiary-watch
+homeserver	/usr/local/libexec/apiary-watch/bin/gh	ops/alarms/bin/gh
+homeserver	/usr/local/libexec/apiary-watch/scripts/compose-drift-watch.py	scripts/compose-drift-watch.py
+homeserver	/usr/local/libexec/apiary-watch/scripts/container-memory-watch.py	scripts/container-memory-watch.py
+homeserver	/usr/local/libexec/apiary-watch/scripts/disk-usage-watch.py	scripts/disk-usage-watch.py
+homeserver	/usr/local/libexec/apiary-watch/scripts/es-doc-count-watch.py	scripts/es-doc-count-watch.py
+homeserver	/usr/local/libexec/apiary-watch/scripts/feed-freshness-watch.py	scripts/feed-freshness-watch.py
+homeserver	/usr/local/libexec/apiary-watch/scripts/pcap-flow-watch.py	scripts/pcap-flow-watch.py
 homeserver	/usr/local/libexec/honeypot-cape/cape-inetsim.conf	sandbox/cape/cape-inetsim.conf
 homeserver	/usr/local/libexec/honeypot-github/build-sample-archive.py	analysis/github/build-sample-archive.py
 homeserver	/usr/local/libexec/honeypot-github/check-denylist.sh	analysis/github/check-denylist.sh
@@ -186,3 +198,6 @@ homeserver	/usr/local/libexec/honeypot-sandbox/windows/vnc-bridge/server.py	sand
 homeserver	/usr/local/libexec/honeypot-sandbox/worker.sh	sandbox/worker.sh
 homeserver	/usr/local/sbin/honeypot-sandbox-netctl	sandbox/netgw/honeypot-sandbox-netctl
 homeserver	/usr/local/sbin/honeypot-sandbox-submit	sandbox/submit-capture.sh
+vps	/etc/apiary/alarm-units.txt	ops/alarms/hosts/vps.txt
+vps	/etc/systemd/system/apiary-unit-alarm@.service	ops/alarms/units/apiary-unit-alarm@.service
+vps	/usr/local/libexec/apiary-unit-alarm	ops/alarms/apiary-unit-alarm

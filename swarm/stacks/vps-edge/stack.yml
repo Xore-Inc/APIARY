@@ -132,16 +132,6 @@ services:
       <<: *socat-health
       test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F90 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
 
-  arcane:
-    <<: *socat
-    command: ["TCP4-LISTEN:3552,fork,reuseaddr", "TCP4:10.8.0.2:3552"]
-    networks:
-      proxy:
-        aliases: [socat-hp-arcane]
-    healthcheck:
-      <<: *socat-health
-      test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:0DE0 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
-
   dashboard-next:
     <<: *socat
     # The Compose copy read DASHBOARD_CANDIDATE_HOST/PORT from the VPS .env;
