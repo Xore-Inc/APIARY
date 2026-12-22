@@ -515,12 +515,24 @@ pub(crate) async fn read_artifact(child: &WorkbenchChild, kind: &str, cap: u64) 
     let Some((root, names)) = artifact_candidates(child, kind) else { return Ok(None) };
     let HostFs::Local = host_fs::host() else { return Ok(None) };
     let dirs = host_fs::Dirs::from_env();
+    if !holds(&dirs, root) {
+        return Err(RUN_FILES_ELSEWHERE.into());
+    }
     let Some(path) = names.iter().find_map(|name| artifact_path(&dirs, root, name)) else { return Ok(None) };
     let size = tokio::fs::metadata(&path).await.map_err(|err| err.to_string())?.len();
     if size > cap {
         return Err(format!("the run's {kind} file is {size} bytes, over the {cap}-byte read limit"));
     }
     tokio::fs::read(&path).await.map(Some).map_err(|err| err.to_string())
+}
+
+/// The run files are mounted only on the backend that submits runs (#4869). On
+/// another one a missing file says nothing about the run, so it must not be
+/// reported as not captured.
+const RUN_FILES_ELSEWHERE: &str = "This backend does not hold the runs' files; the backend that submits runs does.";
+
+fn holds(dirs: &host_fs::Dirs, root: Root) -> bool {
+    dirs.dir(root).is_some_and(std::path::Path::is_dir)
 }
 
 /// Every connection stream a sandbox child kept (`<job>.stream-<conn>.jsonl`,
@@ -534,6 +546,9 @@ pub(crate) async fn stream_files(child: &WorkbenchChild) -> Result<Vec<(String, 
     let prefix = format!("{}.stream-", child.job);
     tokio::task::spawn_blocking(move || {
         let dirs = host_fs::Dirs::from_env();
+        if !holds(&dirs, root) {
+            return Err(RUN_FILES_ELSEWHERE.into());
+        }
         let filter = host_fs::ListFilter { prefix, ..host_fs::ListFilter::files_with_suffix(".jsonl") }.with_content(4 << 20);
         let mut files: Vec<(String, Vec<u8>)> = host_fs::local::list(&dirs, root, &filter)
             .map_err(|err| err.to_string())?
@@ -563,6 +578,7 @@ pub(crate) async fn stream_files(child: &WorkbenchChild) -> Result<Vec<(String, 
         (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 403, description = "A viewer: no raw capture downloads.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 404, description = "No such run or child, or the run kept no such file: `{error, state}`, `error` the sentence the dashboard shows as it is and `state` `not_captured` (the run never keeps it: a Linux run's replay, APIARY#4568; or it kept none) or `pending` (written when the run ends) (apiary-dashboard#619).", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 421, description = "This backend does not hold the runs' files: ask the backend that submits runs (#4869).", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 501, description = "This backend reaches host files through a gateway, which does not stream them.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch refused or failed the read.", body = inline(serde_json::Value), content_type = "application/json"),
     ),
@@ -592,6 +608,9 @@ pub async fn artifact(
         return Err(error(StatusCode::NOT_IMPLEMENTED, "captures are streamed only where the export directories are local"));
     };
     let dirs = host_fs::Dirs::from_env();
+    if !holds(&dirs, root) {
+        return Err(error(StatusCode::MISDIRECTED_REQUEST, RUN_FILES_ELSEWHERE));
+    }
     let (path, name) = names.iter().find_map(|name| artifact_path(&dirs, root, name).map(|p| (p, name.clone()))).ok_or_else(not_kept)?;
     // The caller's Range (the web-page analysis reads one body out of the bodies file).
     let mut inner = axum::http::Request::new(Body::empty());
@@ -803,6 +822,16 @@ mod tests {
 
     fn live(interactivity: &str) -> RunOptions {
         RunOptions { live_video: true, interactivity: interactivity.into(), duration_seconds: 120, ..Default::default() }
+    }
+
+    /// #4869: without the directory a missing file is no fact about the run.
+    #[test]
+    fn only_a_backend_with_the_run_files_may_say_one_is_missing() {
+        let (root, _) = artifact_candidates(&run_with("completed", live("none")).children[0], "sslkeys").unwrap();
+        let dirs = host_fs::Dirs::empty();
+        assert!(!holds(&dirs, root));
+        assert!(!holds(&dirs.with_root(root, "/nonexistent/run-files"), root));
+        assert!(holds(&host_fs::Dirs::empty().with_root(root, std::env::temp_dir()), root));
     }
 
     /// apiary-dashboard#619: a missing file says why, so "Load the recording"

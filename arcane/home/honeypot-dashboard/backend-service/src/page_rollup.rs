@@ -59,7 +59,6 @@ pub const INDEX: &str = "page-rollup-v1";
 pub const SOURCES: &str = "sources";
 pub const JA4L_FINGERPRINTS: &str = "ja4l-fingerprints";
 pub const SOURCE_HEALTH: &str = "source-health";
-pub const SOURCE_HEALTH_MODBUS: &str = "source-health-modbus";
 pub const OVERVIEW_MAIN: &str = "overview-dashboard-main";
 pub const OVERVIEW_BEHAVIOR: &str = "overview-dashboard-behavior";
 pub const OVERVIEW_KPIS_WINDOW: &str = "overview-kpis-window";
@@ -108,7 +107,7 @@ fn page(id: &'static str, indices: &'static [&'static str], body: Value) -> Page
 /// Keep the worker's refresh order. Only it needs the entire registry.
 fn pages() -> Vec<Page> {
     [
-        SOURCES, JA4L_FINGERPRINTS, SOURCE_HEALTH, SOURCE_HEALTH_MODBUS,
+        SOURCES, JA4L_FINGERPRINTS, SOURCE_HEALTH,
         OVERVIEW_MAIN, OVERVIEW_BEHAVIOR, OVERVIEW_KPIS_WINDOW, OVERVIEW_KPIS,
         FACETS_EVENTS, FACETS_EVENTS_PROVIDERS, FILTER_VALUES, TCP_STACK_CLUSTERS,
     ]
@@ -125,18 +124,17 @@ fn find(id: &str) -> Option<Page> {
     Some(match id {
         SOURCES => page(SOURCES, crate::es::EVENT_INDICES, crate::sources_list::population_body()),
         JA4L_FINGERPRINTS => page(JA4L_FINGERPRINTS, crate::charts::JA4L_INDICES, crate::charts::ja4l_body()),
-        SOURCE_HEALTH => page(SOURCE_HEALTH, crate::es::EVENT_INDICES_AGG, crate::health::all_time_body()),
-        SOURCE_HEALTH_MODBUS => page(SOURCE_HEALTH_MODBUS, crate::es::MODBUS_DETAIL_INDICES, crate::health::modbus_pdu_body()),
-        OVERVIEW_MAIN => page(OVERVIEW_MAIN, crate::es::EVENT_INDICES_AGG, crate::dashboard::main_body()),
-        OVERVIEW_BEHAVIOR => page(OVERVIEW_BEHAVIOR, crate::es::EVENT_INDICES_AGG, crate::dashboard::behavior_body()),
-        OVERVIEW_KPIS_WINDOW => page(OVERVIEW_KPIS_WINDOW, crate::es::EVENT_INDICES_AGG, crate::overview::live_window_body()),
-        OVERVIEW_KPIS => page(OVERVIEW_KPIS, crate::es::EVENT_INDICES_AGG, crate::overview::fallback_body()),
-        FACETS_EVENTS => page(FACETS_EVENTS, crate::es::EVENT_INDICES_AGG, crate::facets::default_facet_body()),
-        FACETS_EVENTS_PROVIDERS => page(FACETS_EVENTS_PROVIDERS, crate::es::EVENT_INDICES_AGG, crate::facets::default_provider_body()),
-        FILTER_VALUES => page(FILTER_VALUES, crate::es::EVENT_INDICES_AGG, crate::aggregates::filter_values_body()),
+        SOURCE_HEALTH => page(SOURCE_HEALTH, crate::es::EVENT_INDICES, crate::health::all_time_body()),
+        OVERVIEW_MAIN => page(OVERVIEW_MAIN, crate::es::EVENT_INDICES, crate::dashboard::main_body()),
+        OVERVIEW_BEHAVIOR => page(OVERVIEW_BEHAVIOR, crate::es::EVENT_INDICES, crate::dashboard::behavior_body()),
+        OVERVIEW_KPIS_WINDOW => page(OVERVIEW_KPIS_WINDOW, crate::es::EVENT_INDICES, crate::overview::live_window_body()),
+        OVERVIEW_KPIS => page(OVERVIEW_KPIS, crate::es::EVENT_INDICES, crate::overview::fallback_body()),
+        FACETS_EVENTS => page(FACETS_EVENTS, crate::es::EVENT_INDICES, crate::facets::default_facet_body()),
+        FACETS_EVENTS_PROVIDERS => page(FACETS_EVENTS_PROVIDERS, crate::es::EVENT_INDICES, crate::facets::default_provider_body()),
+        FILTER_VALUES => page(FILTER_VALUES, crate::es::EVENT_INDICES, crate::aggregates::filter_values_body()),
         TCP_STACK_CLUSTERS => page(TCP_STACK_CLUSTERS, crate::charts::TCP_STACK_INDICES, crate::charts::tcp_stack_body()),
         IOC_CATALOG => page(IOC_CATALOG, crate::es::EVENT_INDICES, crate::entity_details::catalog_default_body()),
-        KILL_CHAIN_SANKEY => page(KILL_CHAIN_SANKEY, crate::es::EVENT_INDICES_AGG, crate::kill_chain::sankey_body()),
+        KILL_CHAIN_SANKEY => page(KILL_CHAIN_SANKEY, crate::es::EVENT_INDICES, crate::kill_chain::sankey_body()),
         _ => {
             let (id, _, index, field) = crate::charts::ICS_FUNCTION_SOURCES.iter().find(|source| source.0 == id)?;
             page(id, std::slice::from_ref(index), crate::charts::ics_function_body(field))
@@ -449,7 +447,7 @@ mod tests {
         drifted.body["size"] = json!(1);
         assert!(usable(&doc, &drifted, now).is_none());
         let mut narrowed = page.clone();
-        narrowed.indices = crate::es::EVENT_INDICES_AGG;
+        narrowed.indices = crate::charts::JA4L_INDICES;
         assert!(usable(&doc, &narrowed, now).is_none());
         let mut unsigned = doc;
         unsigned["request"] = Value::Null;
@@ -478,7 +476,6 @@ mod tests {
                 SOURCES,
                 JA4L_FINGERPRINTS,
                 SOURCE_HEALTH,
-                SOURCE_HEALTH_MODBUS,
                 OVERVIEW_MAIN,
                 OVERVIEW_BEHAVIOR,
                 OVERVIEW_KPIS_WINDOW,
@@ -504,10 +501,8 @@ mod tests {
         assert_eq!(by_id(JA4L_FINGERPRINTS).body, crate::charts::ja4l_body());
         assert_eq!(by_id(TCP_STACK_CLUSTERS).indices, &["zeek-v1-conn-*"][..]);
         assert_eq!(by_id("ics-functions-modbus").indices, &["zeek-v1-modbus_detailed-*"][..]);
-        assert_eq!(by_id(SOURCE_HEALTH_MODBUS).indices, crate::es::MODBUS_DETAIL_INDICES);
-        // The fleet-wide reads skip the per-PDU Modbus log (#3908).
         for id in [SOURCE_HEALTH, OVERVIEW_MAIN, OVERVIEW_BEHAVIOR, OVERVIEW_KPIS_WINDOW, OVERVIEW_KPIS, FACETS_EVENTS, FILTER_VALUES, KILL_CHAIN_SANKEY] {
-            assert_eq!(by_id(id).indices, crate::es::EVENT_INDICES_AGG, "{id}");
+            assert_eq!(by_id(id).indices, crate::es::EVENT_INDICES, "{id}");
         }
         // Every page is one parameter-free request: rebuilding it gives the
         // same fingerprint, which is what lets the reader trust the writer.
@@ -536,7 +531,7 @@ mod tests {
         let filtered: crate::events::EventsQuery = serde_json::from_value(json!({"sensor": "cowrie"})).unwrap();
         let narrowed = crate::facets::facet_body(crate::events::build_filters(&filtered));
         assert!(matching(FACETS_EVENTS, facets.indices, &narrowed).is_none());
-        assert!(matching(FACETS_EVENTS, crate::es::EVENT_INDICES, &facets.body).is_none());
+        assert!(matching(FACETS_EVENTS, crate::charts::JA4L_INDICES, &facets.body).is_none());
         assert!(matching("no-such-page", facets.indices, &facets.body).is_none());
     }
 
