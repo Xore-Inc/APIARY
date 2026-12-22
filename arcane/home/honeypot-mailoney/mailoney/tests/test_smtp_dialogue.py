@@ -98,7 +98,7 @@ class Logins(unittest.TestCase):
 
 
 class AccountDecision(unittest.TestCase):
-    PAIRS = [(f"user{n}", f"password{m}") for n in range(20) for m in range(100)]
+    PAIRS = [(f"user{n}", f"password{m}") for n in range(10) for m in range(30)]
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

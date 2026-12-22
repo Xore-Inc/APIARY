@@ -10,7 +10,6 @@ core.py at image build.
 import base64
 import binascii
 import hashlib
-import hmac
 import os
 import secrets
 from pathlib import Path
@@ -113,8 +112,8 @@ class Accounts:
         if self.one_in <= 0 or not username or not password:
             return False
         pair = f"{username.lower()}\0{password}".encode()
-        digest = hmac.new(self.key, pair, hashlib.sha256).digest()
-        return int.from_bytes(digest[:8], "big") % self.one_in == 0
+        digest = hashlib.scrypt(pair, salt=self.key, n=4096, r=8, p=1, dklen=8)
+        return int.from_bytes(digest, "big") % self.one_in == 0
 
 
 def accounts_from_environment():
