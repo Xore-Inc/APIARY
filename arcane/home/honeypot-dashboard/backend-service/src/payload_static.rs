@@ -1007,6 +1007,7 @@ fn decode(doc: &Value) -> Option<Vec<u8>> {
 )]
 pub async fn static_analysis(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     verified: Option<Extension<VerifiedActor>>,
     Path(hash): Path<String>,
     Query(q): Query<StaticQuery>,
@@ -1016,7 +1017,8 @@ pub async fn static_analysis(
         tracing::warn!(error = %error, "payload static: search failed");
         (StatusCode::BAD_GATEWAY, "the payload's analyses could not be read".to_string())
     };
-    let subject = verified.as_ref().map(|Extension(v)| v.subject.as_str());
+    let verified_actor = verified.as_ref().map(|Extension(v)| v);
+    let subject = verified_actor.map(|v| v.subject.as_str());
     let reads = async {
         tokio::try_join!(
             state.es.search_index(&["dashboard-payload-inventory-v1"], json!({"size": 1, "query": {"term": {"Hash": hash}}})),
@@ -1054,7 +1056,15 @@ pub async fn static_analysis(
         ghidra: first_source(&ghidra),
         workbench,
     };
-    if src.inventory.is_none() && src.bytes.is_none() && src.yara.is_none() && src.ghidra.is_none() && src.workbench.is_none() {
+    if src.inventory.is_none()
+        && src.bytes.is_none()
+        && src.yara.is_none()
+        && src.ghidra.is_none()
+        && src.workbench.is_none()
+        // Known only by another analysis: the payload's page opens, so this
+        // tab answers too, each region saying there is no record.
+        && !crate::payload_detail::has_other_analysis(&state, &src.hash, &headers, verified_actor).await.map_err(bad)?
+    {
         return Err((StatusCode::NOT_FOUND, "no such payload".into()));
     }
     Ok(Json(answer(&src, q.strings_page.unwrap_or(1).max(1), &time)))
@@ -1063,6 +1073,41 @@ pub async fn static_analysis(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An Elasticsearch that holds nothing but the one document at `known`.
+    async fn state_knowing(known: &'static str) -> AppState {
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| async move {
+            use axum::response::IntoResponse;
+            let path = uri.path().replace("%3A", ":");
+            if path.ends_with("/_search") {
+                return axum::Json(json!({"took": 1, "timed_out": false, "_shards": {"total": 1, "successful": 1, "failed": 0}, "hits": {"total": {"value": 0, "relation": "eq"}, "hits": []}})).into_response();
+            }
+            if path == known {
+                return axum::Json(json!({"found": true, "_source": {"cape": {}}})).into_response();
+            }
+            (StatusCode::NOT_FOUND, axum::Json(json!({"found": false}))).into_response()
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind stub");
+        let url = format!("http://{}", listener.local_addr().expect("stub addr"));
+        tokio::spawn(async move { axum::serve(listener, app).await.ok() });
+        crate::page_rollup_tests::state_at(&url)
+    }
+
+    #[tokio::test]
+    async fn a_payload_known_only_by_another_analysis_answers_its_static_tab() {
+        let hash = "a".repeat(64);
+        let ask = |state: AppState| {
+            let query = serde_json::from_value(json!({})).expect("query");
+            static_analysis(State(state), axum::http::HeaderMap::new(), None, Path(hash.clone()), Query(query))
+        };
+        let cape = "/cape-analysis-v1/_doc/cape:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let answered = ask(state_knowing(cape).await).await.expect("answered").0;
+        assert_eq!(answered["sample_in_store"], false);
+        assert!(!answered["regions"].as_array().expect("regions").is_empty());
+        let refused = ask(state_knowing("/none").await).await.expect_err("unknown");
+        assert_eq!(refused.0, StatusCode::NOT_FOUND);
+    }
+
 
     fn regions(value: &Value) -> Vec<Value> {
         value["regions"].as_array().cloned().unwrap()
