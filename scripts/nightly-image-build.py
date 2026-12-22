@@ -138,8 +138,11 @@ def sweep(repo: str, now: datetime, dry_run: bool = False) -> int:
             *("issue", "create", "-R", repo, "--label", LABEL, "--label", "ops", "--label", "bug"),
             *("--title", "ci: the nightly image build failed or did not run", "--body", body),
         )
-    elif not any(marker in t for t in (issue["body"], *(c["body"] for c in issue["comments"]))):
-        mhw.gh("issue", "comment", str(issue["number"]), "-R", repo, "--body", body)
+    else:
+        # Only this workflow's own comments count: anyone can comment here.
+        own = [c["body"] for c in issue["comments"] if c["viewerDidAuthor"]]
+        if not any(marker in text for text in (issue["body"], *own)):
+            mhw.gh("issue", "comment", str(issue["number"]), "-R", repo, "--body", body)
     return 0
 
 

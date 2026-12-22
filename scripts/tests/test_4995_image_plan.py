@@ -408,6 +408,18 @@ class NightlyTests(unittest.TestCase):
         )
         self.assertEqual(self.sweep([run(4)], issues=[known]), [("issue", "close", "9")])
 
+    def test_an_outsiders_comment_cannot_silence_the_alarm(self) -> None:
+        red = [run(5, "failure"), run(29)]
+        marker = nightly.MARKER.format(key=red[0]["id"])
+        for ours, commented in ((False, 1), (True, 0)):
+            issue = {
+                "number": 9,
+                "body": "",
+                "comments": [{"body": marker, "viewerDidAuthor": ours}],
+            }
+            calls = self.sweep(red, issues=[issue])
+            self.assertEqual(calls.count(("issue", "comment", "9")), commented)
+
     def test_a_build_or_scan_that_stopped_running_is_reported(self) -> None:
         self.assertIn(("issue", "create", "-R"), self.sweep([run(41)]))
         self.assertIn(("issue", "create", "-R"), self.sweep([run(5)], scans=[run(41)]))
