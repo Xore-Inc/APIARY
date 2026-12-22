@@ -16,9 +16,9 @@ The backend image is the GHCR build pinned by digest; the backend API runs
 the same image, so a new backend build is a digest bump here as well.
 Elasticsearch is `elasticsearch:9200` on `apiary-es`, Filebeat's stats are
 `filebeat:5066` on `elk_metrics`. Spool binds and named volumes are the same
-host paths and volumes as in Compose. The Compose services stay in
-`arcane/home/honeypot-backend-workers/compose.yml` behind the `legacy` profile
-as the rollback.
+host paths and volumes as in Compose. The Compose services stay defined in
+`arcane/home/honeypot-backend-workers/compose.yml` behind the `legacy`
+profile; the worker containers are removed (#5006).
 
 ## Secrets (once, from stdin, never on a command line)
 
@@ -54,13 +54,7 @@ deploy.
 
 ## Rollback
 
-```bash
-for s in worker importer enrichment payload-inventory cowrie-download-readable services-adapter; do
-  docker service scale backend-workers_$s=0
-done
-# on the homeserver:
-for c in hp-apiary-worker hp-apiary-worker-importer hp-apiary-worker-enrichment \
-  hp-apiary-worker-payload-inventory hp-apiary-cowrie-download-readable hp-services-adapter; do
-  docker update --restart=unless-stopped $c && docker start $c
-done
-```
+Back to the previous image digest, together with `backend-api`:
+[`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md), "Rollback". There
+is no way back to Compose: the `hp-apiary-worker*` containers are removed
+(#5006).

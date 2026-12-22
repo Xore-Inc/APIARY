@@ -25,8 +25,8 @@ any change to `backend-service/src/canarytokens.rs` or
 
 ## Preconditions
 
-- [ ] `hp-canarytokens-frontend`, `hp-canarytokens-switchboard`,
-      `hp-canarytokens-redis` and `hp-apiary-backend` are up.
+- [ ] The stacks `canarytokens` and `canarytokens-redis` and the service
+      `backend-api_api` are up (`docker service ls`).
 - [ ] The stack's `CANARY_PUBLIC_HOSTNAME` is **not** a placeholder. The backend
       refuses to create tokens under `.example` / `.example.com` / `.example.net`
       / `.example.org` / `.invalid` (`canarytokens.rs`,

@@ -106,13 +106,14 @@ retained. Wire it into the same schedule as the existing host state copies
 
 **Audit/history (local files):**
 
-1. Stop the two writers of `dashboard-state`: `docker stop hp-apiary-backend
-   hp-apiary-backend-mounted` (`backend-service` and
-   `backend-service-mounted`). The dashboard UI (apiary-dashboard) holds no
-   audit files, so it can keep running.
+1. Stop the two writers of `dashboard-state`, the services of the `backend-api`
+   stack: `docker service scale backend-api_api=0 backend-api_mounted=0`. Wait
+   until `docker ps --filter name=backend-api_` lists nothing. The dashboard UI
+   (apiary-dashboard) holds no audit files, so it can keep running.
 2. Untar the chosen archive into the volume:
    `docker run --rm -v dashboard-state:/state -v <backup-dir>:/backup alpine:3 tar xzf /backup/dashboard-state-<ts>.tar.gz -C /state`
-3. Start them again: `docker start hp-apiary-backend hp-apiary-backend-mounted`.
+3. Start them again:
+   `docker service scale backend-api_api=1 backend-api_mounted=1`.
 
 **Config/users (Elasticsearch):** there is no per-dashboard-replica file to
 move. The documents come back from the essentials backup with

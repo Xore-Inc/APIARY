@@ -263,22 +263,19 @@ A rebuild can't bring the regression back unnoticed.
 
 Containers that bind-mount `/opt/stacks/apiary/logs` keep the old mount
 underneath them until they are recreated. Step 2 recreates the enrichment
-worker. Filebeat and pcap-sync also read these mounts, so redeploy
-`honeypot-elk` too (or restart `hp-filebeat`).
+worker. Filebeat and pcap-sync also read these mounts, so force
+`elk_filebeat` and `elk_pcap-sync` too (`docker service update --force`).
 
-### 2. Deploy the worker (Arcane)
+### 2. Deploy the worker
 
-This is a backend change, so use the documented order. Sync `honeypot-dashboard`
-first, then build and redeploy `honeypot-dashboard-backend`, then build and
-redeploy `honeypot-dashboard`. The last step recreates
-`hp-apiary-worker-enrichment` on the new image. The endpoints are in
-[ARCANE-GIT-SYNC.md](ARCANE-GIT-SYNC.md).
+This is a backend change: follow [BACKEND-DEPLOY.md](BACKEND-DEPLOY.md). The
+new worker is the service `backend-workers_enrichment`.
 
 Verify:
 
 ```sh
-docker exec hp-apiary-worker-enrichment head -c1 /logs/portbridge/portbridge.json && echo
-docker logs --since 2m hp-apiary-worker-enrichment 2>&1 | grep 'join stats' | tail
+docker exec "$(docker ps -qf name=backend-workers_enrichment)" head -c1 /logs/portbridge/portbridge.json && echo
+docker service logs --since 2m backend-workers_enrichment 2>&1 | grep 'join stats' | tail
 # attributed > 0 for cowrie/dionaea, portbridge_readable=true
 ```
 
