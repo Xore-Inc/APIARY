@@ -664,7 +664,9 @@ EXPOSURE_PORT = re.compile(r"(tcpx|tcp|udp)\(\s*(\d+)\s*,\s*(\d+)\s*\)")
 def portbridge_rules(text: str) -> list[str]:
     m = RULES_LINE.findall(text)
     if len(m) != 1:
-        raise Problem(f"{VPS_PORTBRIDGE_STACK}: expected exactly one '- \"RULES=...\"' line, found {len(m)}")
+        raise Problem(
+            f"{VPS_PORTBRIDGE_STACK}: expected exactly one '- \"RULES=...\"' line, found {len(m)}"
+        )
     return m[0][1].split()
 
 

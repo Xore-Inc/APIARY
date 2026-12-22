@@ -324,6 +324,8 @@ def compose_overlay_users(overlays: set[str]):
             if isinstance(v, dict) and v.get("external")
         }
         for _svc_name, svc in (doc.get("services") or {}).items():
+            if (svc or {}).get("restart") == "no":
+                continue  # run by hand; dockerd never restores it at boot
             svc_nets = (svc or {}).get("networks") or []
             keys = svc_nets if isinstance(svc_nets, list) else list(svc_nets)
             for key in keys:

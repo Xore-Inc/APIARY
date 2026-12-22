@@ -496,9 +496,7 @@ class InstallCycle(unittest.TestCase):
         # RULES string: a reinstalled token is appended, so only its position moves
         # (portbridge opens one listener per token; order carries no meaning).
         # The elk config version only moves forward (swarm configs are immutable).
-        self.assertEqual(
-            diff, {addon.VPS_PORTBRIDGE_STACK, addon.ELK_STACK}, diff
-        )
+        self.assertEqual(diff, {addon.VPS_PORTBRIDGE_STACK, addon.ELK_STACK}, diff)
         self.assertEqual(sorted(self.rules()), rules)
 
     def test_adopting_everything_changes_no_deployed_value(self):

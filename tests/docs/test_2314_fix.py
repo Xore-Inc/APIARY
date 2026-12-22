@@ -152,17 +152,17 @@ SAME_VERSION_REFRESHES = {
             "sha256:ccfa19b0d743e48927e1c8c14e39e0acb97b5cea347fef0bfe340247fea920cd",
         ],
         "new": "sha256:48332870af354a799964c0012ae1194a0bf2bf894eb508f945810596dc2d8d11",
-        "files": [
-            "arcane/home/honeypot-dashboard/compose.yml",
-        ],
+        # Pinned through base-images/ since; only the superseded digests
+        # are guarded here.
+        "files": [],
     },
     "postgres:18.6-bookworm": {
         "old": "sha256:7d2695c3aa88e792e8b3b233e7e4adb296a20412c6c0ca361e3edaaacfada108",
         "superseded": "sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af",
         "new": "sha256:3725f4e2499eef5134592b3b4ab79a543ed7f8e533b05b5b637af926630f6650",
-        "files": [
-            "arcane/home/honeypot-keycloak/compose.yml",
-        ],
+        # Pinned through base-images/ since; only the superseded digests
+        # are guarded here.
+        "files": [],
     },
     "redis:7-alpine": {
         "old": "sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2",

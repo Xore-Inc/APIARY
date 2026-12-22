@@ -13,14 +13,14 @@ dashboard cutover (#1628, completed 2026-08-22) — the Go dashboard is
 deleted from compose, and the TanStack Start + Rust tiers serve traffic.
 There is no runtime fallback and no profile gating left on the dashboard
 serving path (the dashboard project and, since #3592, the `backend-api` swarm
-stack; the old backend Compose projects keep only `legacy` rollback copies).
+stack; the old backend Compose projects are gone, #3956).
 Since 2026-10-30 the UI is Xore-Inc/apiary-dashboard (its own
 Arcane project); the in-repo `frontend-next` was removed in #3749. Other compose
 profiles still exist for optional/on-demand jobs and deprecated services
 elsewhere in the repo — `grep -rn 'profiles:' --include='*.yml'` finds
 all of them rather than this sentence trying to enumerate them and
 rotting again; as of this writing that turns up four distinct groups
-(`test`, `blackhole`, `file-extract`, `legacy`). `geoip-update` and
+(`test`, `canary`, `file-extract`, `legacy`). `geoip-update` and
 `threat-intel` were two of them until #4806 moved honeypot-init to the swarm
 stack `init`. `revdeck` used to be one of them until #4078 made that service
 default-on, and `mitm` until #3923 removed the sandbox compose's mitmproxy.

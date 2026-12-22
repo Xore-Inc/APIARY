@@ -25,16 +25,12 @@ is the single source of truth for which 39 stacks exist, what branch/path
 each syncs from, and any per-stack sync limits — `scripts/install-homeserver.sh`,
 CI, and this doc all read from it rather than maintaining separate lists.
 
-- The 32 `honeypot-*` stacks live under `arcane/home/<name>/`: their build
-  context and git-tracked config were moved there from repository root
-  (see each compose file's own `#1502` comment for what moved and why).
-  `unsloth` was the 33rd directory there (#3092, removed in #4072).
-- The 6 other stacks (`auth-events-worker`, `llm-worker`, `ml-worker`,
-  `analysis/ghidra`, `sandbox/ghosts`, `technitium`) were already
-  self-contained and stayed at their existing path — moving them would
-  have broken real references from `scripts/install-homeserver.sh`, CI
-  workflows, and `deploy.yml`'s own ghidra-worker resync step. See each
-  one's own compose file header for the specifics.
+- The 4 `honeypot-*` stacks live under `arcane/home/<name>/`: the ones that
+  stay on Compose (#3956). `honeypot-init`, `honeypot-elk` and
+  `honeypot-tanner` hold one-time setup jobs and the per-session sandbox
+  daemon; `honeypot-dionaea` goes once its Swarm service is proven (#4800).
+  Every other stack is a Swarm stack in `swarm/stacks/`.
+- The 2 other stacks (`sandbox/ghosts`, `technitium`) stay at their own path.
 - `honeypot-arcane` itself is **not** in the manifest and never will be —
   syncing the thing that has to already be running before any sync can
   happen is a bootstrap loop, not a simplification. It stays

@@ -5,10 +5,9 @@ name: Elastic release watch
 # unrelated audit sweep -- exactly the "drift that happened to nobody
 # noticing" #1956 warned about for the data plane. This owns the recurring
 # check so the next patch release doesn't wait for another accidental
-# discovery: resolves the current tag available for each pinned image in
-# arcane/home/honeypot-elk/compose.yml *and* arcane/home/honeypot-init/
-# compose.yml (elasticsearch is pinned in both, and the honeypot-init copy
-# is the one #2315 found stale) against docker.elastic.co directly (no web
+# discovery: resolves the current tag available for each pinned image in the
+# repository (stacks, base images, arcane/home/honeypot-init/compose.yml, the
+# test harnesses; #3995) against docker.elastic.co directly (no web
 # search, same as docs/CONTAINER-UPDATES.md's own method) and files (or
 # updates) one tracking issue when the trio has fallen behind.
 #

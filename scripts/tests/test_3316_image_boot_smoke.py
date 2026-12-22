@@ -786,9 +786,10 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # removed the agent-intrusion-worker row (the importer had no row); 56
         # since #3587 added the revdeck row (the ghidra stack's
         # analyst UI, loopback-only, not a dashboard service; its stack
-        # healthcheck covers boot). If this fails, the matrix moved: check the
+        # healthcheck covers boot); 53 since #3956 removed the
+        # last three retired Go workers. If this fails, the matrix moved: check the
         # new row before bumping it.
-        self.assertEqual(len(rows), 56, "the build matrix changed size")
+        self.assertEqual(len(rows), 53, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
         self.assertEqual(smoked, {"backend-service"})
 

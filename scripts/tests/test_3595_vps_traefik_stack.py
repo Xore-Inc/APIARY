@@ -89,10 +89,18 @@ class VpsTraefikStackTest(unittest.TestCase):
         self.assertIn("rotate &", script)
         self.assertTrue(script.rstrip().endswith("exec /entrypoint.sh traefik"))
 
-    def test_networks_are_the_overlays_compose_traefik_was_attached_to(self) -> None:
-        connected = set(re.findall(r"^connect traefik (\S+)\s*$", ATTACH, re.M))
+    def test_networks_are_the_front_overlays_of_everything_it_routes_to(self) -> None:
+        fronts = {
+            "edge-arkime_front",
+            "edge-evebox_front",
+            "edge-kibana_front",
+            "edge-tanner_front",
+            "vps-edge_dashboard",
+            "vps-edge_proxy",
+            "vps-edge_traefik-gw",
+        }
         nets = external_names(STACK)
-        self.assertEqual(set(nets.values()), connected)
+        self.assertEqual(set(nets.values()), fronts)
         self.assertEqual(set(T["networks"]), set(nets))
         # oidc-traefik's upstream is http://traefik:8081.
         self.assertEqual(T["networks"]["traefik-gw"]["aliases"], ["traefik"])

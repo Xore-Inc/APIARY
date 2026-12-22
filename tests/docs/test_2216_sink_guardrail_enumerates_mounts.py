@@ -159,7 +159,7 @@ def test_a_retired_stack_takes_its_ledger_entry_with_it(tmp_path):
     # fleet that no longer exists. Dropping a mounted stack must fail until
     # its entry goes too.
     root = build_root(tmp_path)
-    retired = root / "arcane" / "home" / "honeypot-endlessh"
+    retired = root / "swarm" / "stacks" / "sensor-endlessh"
     retired.unlink()
 
     result = run(root)
