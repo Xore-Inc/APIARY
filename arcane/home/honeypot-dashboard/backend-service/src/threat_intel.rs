@@ -236,6 +236,7 @@ async fn tag_ip(state: &AppState, ip: &str, label: &str, since: &str) -> anyhow:
              if (ctx._source.source.as == null) { ctx._source.source.as = [:]; } \
              ctx._source.source.as.type = params.label;",
             json!({"label": label}),
+            None,
         )
         .await
 }

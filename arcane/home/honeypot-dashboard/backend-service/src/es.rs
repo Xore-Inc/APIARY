@@ -737,20 +737,28 @@ impl Es {
     /// `delete_by_query`: a version conflict racing an in-flight write
     /// isn't worth aborting the whole sweep over, the next cycle will
     /// pick it up.
+    ///
+    /// `batch` changes at most that many and makes them visible at once, so
+    /// a caller can go through a large set in steps its query excludes when
+    /// done, none of them near the client's timeout.
     pub async fn update_by_query(
         &self,
         indices: &[&str],
         query: Value,
         script_source: &str,
         script_params: Value,
+        batch: Option<u64>,
     ) -> anyhow::Result<u64> {
         let body = serde_json::json!({
             "query": query,
             "script": {"source": script_source, "lang": "painless", "params": script_params},
         });
-        let response = self
-            .send(Method::POST, &[&indices.join(","), "_update_by_query"], &[("conflicts", "proceed")], Some(&body))
-            .await?;
+        let max_docs = batch.map(|n| n.to_string());
+        let mut options = vec![("conflicts", "proceed")];
+        if let Some(n) = &max_docs {
+            options.extend([("max_docs", n.as_str()), ("refresh", "true")]);
+        }
+        let response = self.send(Method::POST, &[&indices.join(","), "_update_by_query"], &options, Some(&body)).await?;
         let status = response.status();
         let body = response.json::<Value>().await.unwrap_or_default();
         if !status.is_success() {

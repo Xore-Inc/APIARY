@@ -716,6 +716,11 @@ pub async fn acknowledge(
     Ok(Json(json!({"ok": true, "key": key, "ack": body.ack})))
 }
 
+/// How many alerts one step of the bulk acknowledge changes, and how long the
+/// steps go on: a caller waits at most 30 s for its answer.
+const ACK_ALL_BATCH: u64 = 10_000;
+const ACK_ALL_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
+
 #[derive(Deserialize)]
 pub struct AckAllBody {
     #[serde(default)]
@@ -749,9 +754,9 @@ pub struct AckAllBody {
 /// Without `as_of` nothing is written: the answer is `matching`, the open
 /// alerts of the window, and `as_of`, the moment they were counted. With it,
 /// the open alerts last seen up to that moment are acknowledged; one that
-/// arrived or fired again since stays open. `skipped` counts those the alert
-/// worker rewrote at the same time: they stay open, and repeating the call
-/// takes them too.
+/// arrived or fired again since stays open. It works in batches for at most
+/// `ACK_ALL_BUDGET`; `remaining` counts what is still open of those counted,
+/// and repeating the call goes on with them.
 pub async fn acknowledge_all(
     State(state): State<AppState>,
     Json(body): Json<AckAllBody>,
@@ -769,16 +774,20 @@ pub async fn acknowledge_all(
     if body.as_of.is_none() {
         return Ok(Json(json!({"matching": matching, "as_of": as_of})));
     }
-    let acknowledged = state
-        .es
-        .update_by_query(&[INDEX], query, "ctx._source.Acknowledged = true", json!({}))
-        .await
-        .map_err(bad_gateway)?;
-    // The page reads the list again at once; a refresh that fails only delays it.
-    if let Err(error) = state.es.refresh(INDEX).await {
-        tracing::warn!(%error, "alert index refresh after the bulk acknowledge failed");
+    let started = std::time::Instant::now();
+    let mut acknowledged = 0;
+    while started.elapsed() < ACK_ALL_BUDGET {
+        let changed = state
+            .es
+            .update_by_query(&[INDEX], query.clone(), "ctx._source.Acknowledged = true", json!({}), Some(ACK_ALL_BATCH))
+            .await
+            .map_err(bad_gateway)?;
+        if changed == 0 {
+            break;
+        }
+        acknowledged += changed;
     }
-    Ok(Json(json!({"acknowledged": acknowledged, "skipped": matching.saturating_sub(acknowledged)})))
+    Ok(Json(json!({"acknowledged": acknowledged, "remaining": matching.saturating_sub(acknowledged)})))
 }
 
 /// The open alerts of the body's window, last seen up to `as_of`.
