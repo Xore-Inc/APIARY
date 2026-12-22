@@ -292,17 +292,17 @@ dashboard:
   ingress: [traefik]
   columns:
     - {header: request, field: path, mono: true}
-    - {header: detection, field: detection.name, badge: warning}
+    - {header: detection, field: response_msg.response.message.detection.name, badge: warning}
     - {header: status, field: status}
   artefacts:
     - {label: Headers, field: headers}
     - {label: POST data, field: post_data}
     - {label: Cookies, field: cookies}
-    - {label: Detection payload, field: detection}
+    - {label: Detection payload, field: response_msg.response.message.detection}
   tops:
     - {label: paths, field: path}
-    - {label: detections, field: detection.name}
+    - {label: detections, field: response_msg.response.message.detection.name}
     - {label: user agents, field: headers.user-agent}
   measures:
     - {label: requests, match: {has: path}}
-    - {label: attacks detected, match: {not_equals: {field: detection.name, value: index}}}
+    - {label: attacks detected, match: {not_equals: {field: response_msg.response.message.detection.name, value: index}}}

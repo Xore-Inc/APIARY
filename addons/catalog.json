@@ -621,7 +621,10 @@
       "columns": [
         {
           "header": "protocol",
-          "field": "data_type",
+          "field": [
+            "data_type",
+            "protocol"
+          ],
           "badge": "info"
         },
         {
@@ -630,20 +633,11 @@
           "mono": true
         }
       ],
-      "artefacts": [
-        {
-          "label": "Request",
-          "field": "request"
-        },
-        {
-          "label": "Response served",
-          "field": "response"
-        }
-      ],
+      "artefacts": [],
       "tops": [
         {
           "label": "protocols",
-          "field": "data_type"
+          "field": "protocol"
         },
         {
           "label": "requests",
@@ -660,12 +654,6 @@
                 "NEW_CONNECTION"
               ]
             }
-          }
-        },
-        {
-          "label": "requests answered",
-          "match": {
-            "has": "request"
           }
         }
       ]
@@ -1913,7 +1901,7 @@
         },
         {
           "header": "size",
-          "field": "body_size"
+          "field": "size"
         }
       ],
       "artefacts": [
@@ -1927,12 +1915,8 @@
       ],
       "tops": [
         {
-          "label": "senders",
-          "field": "mail_from"
-        },
-        {
-          "label": "recipients",
-          "field": "rcpt_to"
+          "label": "SMTP commands",
+          "field": "command"
         },
         {
           "label": "AUTH logins",
@@ -1963,11 +1947,13 @@
           }
         },
         {
-          "label": "AUTH PLAIN logins",
+          "label": "AUTH logins",
           "match": {
-            "equals": {
-              "field": "logged_in",
-              "value": true
+            "eq": {
+              "field": "event",
+              "values": [
+                "login"
+              ]
             }
           }
         }
@@ -2377,7 +2363,7 @@
         },
         {
           "header": "detection",
-          "field": "detection.name",
+          "field": "response_msg.response.message.detection.name",
           "badge": "warning"
         },
         {
@@ -2400,7 +2386,7 @@
         },
         {
           "label": "Detection payload",
-          "field": "detection"
+          "field": "response_msg.response.message.detection"
         }
       ],
       "tops": [
@@ -2410,7 +2396,7 @@
         },
         {
           "label": "detections",
-          "field": "detection.name"
+          "field": "response_msg.response.message.detection.name"
         },
         {
           "label": "user agents",
@@ -2428,7 +2414,7 @@
           "label": "attacks detected",
           "match": {
             "not_equals": {
-              "field": "detection.name",
+              "field": "response_msg.response.message.detection.name",
               "value": "index"
             }
           }
