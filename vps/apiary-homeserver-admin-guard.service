@@ -1,0 +1,19 @@
+[Unit]
+Description=Who on the VPS may open the homeserver's admin ports
+Documentation=file:///usr/local/libexec/apiary-homeserver-admin-guard
+# Before dockerd, which starts containers while it is still starting itself. It
+# keeps the DOCKER-USER chain it finds, and the rules stay when it restarts.
+Wants=network-online.target
+After=network-online.target firewalld.service
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/apiary-homeserver-admin-guard apply
+# In place, one transaction: a restart would run the rollback first.
+ExecReload=/usr/local/libexec/apiary-homeserver-admin-guard apply
+ExecStop=/usr/local/libexec/apiary-homeserver-admin-guard rollback
+
+[Install]
+WantedBy=docker.service

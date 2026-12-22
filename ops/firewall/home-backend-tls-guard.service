@@ -1,8 +1,10 @@
 [Unit]
 Description=Only named peers may open the backend mutual-TLS listeners (#3577)
-Requires=docker.service
-PartOf=docker.service
-After=docker.service firewalld.service
+# Before dockerd, which starts containers while it is still starting itself. It
+# keeps the DOCKER-USER chain it finds, and the rules stay when it restarts.
+Wants=network-online.target
+After=network-online.target firewalld.service
+Before=docker.service
 
 [Service]
 Type=oneshot

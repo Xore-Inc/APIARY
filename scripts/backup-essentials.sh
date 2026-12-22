@@ -344,6 +344,14 @@ for tls_dir in /etc/apiary/backend-tls-ca /etc/apiary/backend-tls; do
 done
 [ ! -d "$stage/backend-tls" ] || echo "  backend-tls: $(find "$stage/backend-tls" -type f | wc -l) files"
 
+# HTTPS for the private admin UIs (ops/lan-access): its domain and the DNS token
+# that renews the certificate. The certificate itself is issued again.
+for conf in /etc/apiary/admin-tls.env /etc/apiary/cloudflare-acme-token; do
+  [ -f "$conf" ] || continue
+  mkdir -p "$stage/admin-tls"
+  cp -p -- "$conf" "$stage/admin-tls/"
+done
+
 # The installer's answers file. install-homeserver.sh refuses to run without
 # one, and it holds the real hostnames, key paths and git remote that
 # install-homeserver.conf.example only placeholds. It lives on the root

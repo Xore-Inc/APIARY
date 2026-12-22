@@ -128,6 +128,9 @@ services:
     networks:
       proxy:
         aliases: [socat-hp-keycloak]
+      # Its own way out to the homeserver, so the VPS firewall can let this one
+      # task open Keycloak's port and nothing else.
+      keycloak-egress: {}
     healthcheck:
       <<: *socat-health
       test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F90 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
@@ -251,6 +254,10 @@ networks:
   hostnet:
     external: true
     name: host
+  # A bridge on the VPS, made by vps/install-homeserver-admin-guard.sh.
+  keycloak-egress:
+    external: true
+    name: vps-keycloak-egress
   proxy:
     driver: overlay
     attachable: true

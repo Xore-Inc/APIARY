@@ -95,6 +95,10 @@ services:
       # behavior -- Keycloak's own claim shape is a nested object per client,
       # not a flat list, and Arcane's docs don't confirm dotted-path support.
       ARCANE_OIDC_GROUPS_CLAIM: resource_access.arcane.roles
+      # ARCANE_LOCAL_LOGIN=false in .env leaves Keycloak as the only sign-in.
+      # The API key keeps working. Way back in: docs/ARCANE-GIT-SYNC.md,
+      # "Opening Arcane".
+      ARCANE_AUTH_LOCAL_ENABLED: ${ARCANE_LOCAL_LOGIN:-true}
       ARCANE_OIDC_AUTO_REDIRECT_TO_PROVIDER: "true"
       ARCANE_OIDC_PROVIDER_NAME: APIARY
       ARCANE_OIDC_ROLE_MAPPINGS: '[{"claimValue":"admin","roleId":"role_admin"}]'
