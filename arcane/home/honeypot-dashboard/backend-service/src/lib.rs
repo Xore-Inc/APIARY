@@ -146,6 +146,7 @@ mod rollup_read_tests;
 mod investigate_partial_tests;
 pub mod rollups;
 pub mod sandbox_submit;
+pub mod sensor_catalog;
 pub mod sensors;
 pub mod search;
 pub mod secrets_boundary;

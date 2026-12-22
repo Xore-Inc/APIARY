@@ -628,7 +628,7 @@ pub async fn ip_page(
         ("view" = inline(Option<String>), Query, description = "summary omits event history. The default retains the latest 200 events."),
     ),
     responses(
-        (status = 200, description = "{overview: GET /api/v1/sensors/{sensor}/overview, events: GET /api/v1/sensors/{sensor}/events?limit=200, feed_state: this sensor's state in GET /api/v1/source-health (null when it has none), exposure: this sensor's row in GET /api/v1/topology (null when it has none), feed: that source-health row as the page shows it ({sensor, state: fresh|delayed|stale|silent, documents, lastSeen, modbusPdus?}, null when none), exposure_view: this sensor's row of the topology page's `view` (null when none), sensors: every sensor name of GET /api/v1/sensors/catalog, busiest first}.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "{overview: GET /api/v1/sensors/{sensor}/overview, events: GET /api/v1/sensors/{sensor}/events?limit=200, feed_state: this sensor's state in GET /api/v1/source-health (null when it has none), exposure: this sensor's row in GET /api/v1/topology (null when it has none), feed: that source-health row as the page shows it ({sensor, state: fresh|delayed|stale|silent, documents, lastSeen, modbusPdus?}, null when none), exposure_view: this sensor's row of the topology page's `view` (null when none), about: {kind, what, protocols, ports, ingress} and reading: {what, nameLabel?, columns: [{header, field, mono?, badge?}], artefacts: [{label, field}]} from the sensor's add-on manifest, sensors: every sensor name of GET /api/v1/sensors/catalog, busiest first}.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
         (status = 404, description = "No such sensor.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch failed.", body = String, content_type = "text/plain"),
@@ -708,6 +708,8 @@ pub async fn sensor_page(
         "exposure": of_sensor(&topology),
         "feed": if feed.is_null() { Value::Null } else { feed_row(&feed) },
         "exposure_view": of_sensor(&view),
+        "about": crate::sensor_catalog::about(&sensor),
+        "reading": crate::sensor_catalog::reading(&sensor),
         "sensors": sensors,
     });
     if let Some(events) = events? {

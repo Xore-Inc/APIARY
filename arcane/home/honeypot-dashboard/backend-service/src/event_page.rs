@@ -56,6 +56,8 @@ pub struct EventPage {
     pub index: String,
     pub time: String,
     pub sensor: String,
+    /// How to read this sensor's own fields, from its add-on manifest (#4112).
+    pub reading: Value,
     pub src_ip: String,
     pub session: String,
     pub community_id: String,
@@ -183,7 +185,7 @@ async fn relation(state: &AppState, key: &str, filter: Value, exclude_id: &str) 
         ("id" = inline(String), Path, description = "Event document id."),
     ),
     responses(
-        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "The event: {id, index, time, sensor, reading: {what, nameLabel?, columns: [{header, field, mono?, badge?}], artefacts: [{label, field}]} from the sensor's add-on manifest (empty when none describes it), src_ip, session, community_id, hashes, record, row, session_events, flow_events, source_events, flow_link}.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
         (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
@@ -305,6 +307,7 @@ pub async fn get(
     let record = scrubbed.unwrap_or(source);
 
     Ok(Json(EventPage {
+        reading: crate::sensor_catalog::reading(&sensor),
         id,
         index: text(&hit["_index"]),
         time,

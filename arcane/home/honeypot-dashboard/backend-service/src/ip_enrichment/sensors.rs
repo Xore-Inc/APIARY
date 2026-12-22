@@ -510,10 +510,25 @@ pub fn enrich_line(line: &[u8], vm: &ViaMap, tftp_vm: &ViaMap, persona: &str) ->
 /// by shape, not a fixed key name, since the key varies by incident
 /// origin ("connection" for most, "child"/"parent" for
 /// dionaea.connection.link).
-fn rewrite_dionaea_connections(v: &mut Value, vm: &ViaMap, line_at: i64) -> DionaeaWalk {
+fn rewrite_dionaea_connections(v: &mut Value, vm: &ViaMap, tftp_vm: &ViaMap, line_at: i64) -> DionaeaWalk {
     let mut walk = DionaeaWalk { all_resolved: true, ..DionaeaWalk::default() };
     match v {
         Value::Object(map) => {
+            // #5031: a TFTP connection's peer is the relay. Its session names
+            // the relay's own client and, when that is the tunnel peer, the
+            // port portbridge dialled from (the same two hops as enrich_line).
+            let mut relayed_from = None;
+            if map.get("protocol").and_then(Value::as_str) == Some("TftpServerHandler") {
+                let relay_port = map.get("remote_port").and_then(Value::as_i64).unwrap_or(0);
+                match lookup_entry(tftp_vm, relay_port, line_at) {
+                    Some(session) => {
+                        map.insert("remote_ip".to_string(), Value::from(session.ip.clone()));
+                        walk.relayed = true;
+                        relayed_from = Some(session.src_port);
+                    }
+                    None => walk.all_resolved = false,
+                }
+            }
             if let Some(Value::String(ip)) = map.get("remote_ip") {
                 // #1917: dionaea's own healthcheck opens a real connection
                 // to itself -- smbd on 445 from 127.0.0.1 -- and it is
@@ -556,9 +571,10 @@ fn rewrite_dionaea_connections(v: &mut Value, vm: &ViaMap, line_at: i64) -> Dion
                             .unwrap_or_default();
                         let id = map.get("id").and_then(Value::as_str).map(str::to_string);
                         let query = JoinQuery {
-                            via_port: port as i64,
+                            via_port: relayed_from.unwrap_or(port as i64),
                             at: connection_start("dionaea-incident", id.as_deref(), line_at),
-                            want_port,
+                            // The port dionaea answers TFTP from is its own pick.
+                            want_port: if relayed_from.is_some() { 0 } else { want_port },
                             transport,
                             ..Default::default()
                         };
@@ -577,19 +593,20 @@ fn rewrite_dionaea_connections(v: &mut Value, vm: &ViaMap, line_at: i64) -> Dion
                                 // second, and the pending queue flushes it
                                 // unenriched if it never does.
                                 walk.unmatched += 1;
-                                walk.all_resolved = false;
+                                // A retry can't add a port the relay didn't log.
+                                walk.all_resolved &= relayed_from == Some(0);
                             }
                         }
                     }
                 }
             }
             for child in map.values_mut() {
-                walk.absorb(rewrite_dionaea_connections(child, vm, line_at));
+                walk.absorb(rewrite_dionaea_connections(child, vm, tftp_vm, line_at));
             }
         }
         Value::Array(arr) => {
             for child in arr {
-                walk.absorb(rewrite_dionaea_connections(child, vm, line_at));
+                walk.absorb(rewrite_dionaea_connections(child, vm, tftp_vm, line_at));
             }
         }
         _ => {}
@@ -602,6 +619,8 @@ fn rewrite_dionaea_connections(v: &mut Value, vm: &ViaMap, line_at: i64) -> Dion
 struct DionaeaWalk {
     /// How many nested remote_ip values were rewritten to a real client.
     changed: usize,
+    /// #5031: a TFTP relay address was replaced by the relay's client.
+    relayed: bool,
     /// #3573: tunnel connections two clients could have produced.
     ambiguous: usize,
     /// #3573: tunnel connections no dial fits (yet).
@@ -617,6 +636,7 @@ struct DionaeaWalk {
 impl DionaeaWalk {
     fn absorb(&mut self, child: DionaeaWalk) {
         self.changed += child.changed;
+        self.relayed |= child.relayed;
         self.ambiguous += child.ambiguous;
         self.unmatched += child.unmatched;
         self.all_resolved = self.all_resolved && child.all_resolved;
@@ -642,13 +662,13 @@ impl DionaeaWalk {
 /// incident record carries no top-level src_ip at all — the real signal
 /// is buried in "data". tftp_vm/persona are accepted only to match the
 /// shared enrich-function signature and are unused here.
-pub fn enrich_dionaea_incident_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _persona: &str) -> (Vec<u8>, bool) {
+pub fn enrich_dionaea_incident_line(line: &[u8], vm: &ViaMap, tftp_vm: &ViaMap, _persona: &str) -> (Vec<u8>, bool) {
     let Ok(mut e) = serde_json::from_slice::<Value>(line) else {
         return (line.to_vec(), true);
     };
     let line_at = extract_line_time(&e);
     let walk = match e.get_mut("data") {
-        Some(data) => rewrite_dionaea_connections(data, vm, line_at),
+        Some(data) => rewrite_dionaea_connections(data, vm, tftp_vm, line_at),
         None => DionaeaWalk { all_resolved: true, ..DionaeaWalk::default() },
     };
     let (changed, all_resolved) = (walk.changed, walk.all_resolved);
@@ -656,7 +676,7 @@ pub fn enrich_dionaea_incident_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap,
     let probe_marked = walk.saw_loopback && mark_probe_from(&mut e, "127.0.0.1");
     let canonicalized = promote_canonical_fields("dionaea-incident", &mut e);
     let attck_changed = super::attck::promote_attck_technique_fields("dionaea-incident", &mut e);
-    if changed == 0 && !marked && !canonicalized && !attck_changed && !probe_marked {
+    if changed == 0 && !walk.relayed && !marked && !canonicalized && !attck_changed && !probe_marked {
         return (line.to_vec(), all_resolved);
     }
     (serde_json::to_vec(&e).unwrap_or_else(|_| line.to_vec()), all_resolved)
@@ -2755,6 +2775,30 @@ mod tests {
         assert!(resolved);
         assert_eq!(field(&out, "src_ip").as_deref(), Some("203.0.113.9"));
         assert!(field(&out, "tunnel_attribution").is_none());
+    }
+
+    #[test]
+    fn a_tftp_incident_names_the_client_behind_relay_and_portbridge() {
+        let line = json!({
+            "timestamp": "2026-12-22T01:02:01.508606", "name": "dionaea", "origin": "dionaea.connection.udp.connect",
+            "data": {"connection": {
+                "protocol": "TftpServerHandler", "transport": "udp", "local_ip": "10.200.28.8", "local_port": 45682,
+                "remote_ip": "10.200.28.4", "remote_port": 43319, "id": "tftp-incident-1",
+            }},
+        })
+        .to_string();
+        let mut vm = ViaMap::new();
+        pb(&mut vm, "203.0.113.9", 59802, "2026-12-22T01:02:01Z", "10.8.0.2:1069", "udp");
+        read_past(&mut vm, "2026-12-22T01:03:00Z");
+        let run = |tftp: &ViaMap| {
+            let (out, resolved) = enrich_dionaea_incident_line(line.as_bytes(), &vm, tftp, "dionaea-incident");
+            let out: Value = serde_json::from_slice(&out).unwrap();
+            (out["data"]["connection"]["remote_ip"].clone(), out["tunnel_attribution"].clone(), resolved)
+        };
+        assert_eq!(run(&tftp_session(TUNNEL_PEER_IP, 59802)), (json!("203.0.113.9"), json!("portbridge"), true));
+        assert_eq!(run(&tftp_session("203.0.113.10", 50000)), (json!("203.0.113.10"), Value::Null, true));
+        assert_eq!(run(&tftp_session(TUNNEL_PEER_IP, 0)), (json!(TUNNEL_PEER_IP), json!("unmatched"), true));
+        assert_eq!(run(&ViaMap::new()), (json!("10.200.28.4"), Value::Null, false), "the session may still arrive");
     }
 
     #[test]

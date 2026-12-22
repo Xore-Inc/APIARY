@@ -66,8 +66,9 @@ The sections, in `addons/example-banner/addon.yaml` order:
 - `enrichment.roster`: `none` for a raw read, else the roster function (`enrich_line`).
   The conpot personas have no roster line of their own: the roster adds every `conpot-*`
   log directory it finds, and the check knows that.
-- `dashboard`: the sensor page entry, the same fields as the dashboard's
-  `sensorSpecs.ts`, with measures as data (`eq`, `has`, `type_in`, `equals`).
+- `dashboard`: the sensor page entry, served by the backend to the sensor
+  and event pages (`GET /api/v1/sensors/catalog`), with measures as data (`eq`, `has`,
+  `type_in`, `equals`).
 
 Fields only some sensors need, all under `stack`: `entrypoint` / `command`, `configs` with
 `config_files` (versioned external configs, cowrie), `named_volumes` (sentrypeer),
@@ -232,15 +233,16 @@ gets one new config version instead of one per sensor.
 Merging a cutover changes deployed files, so it is a coordinated deploy with a LOG line,
 owned together with whoever owns the Swarm stacks at the time:
 
-1. Guard list: on the homeserver run the installed guard's `rollback`, install the new
-   list as `/etc/apiary/homeserver-swarm-host-ports.txt`, then `apply` with both lists
-   (the checksum covers comments, so a moved row still needs it). The row set is
-   unchanged; a LAN probe of a moved port must still be dropped.
+1. Guard list: install the new list as `/etc/apiary/homeserver-swarm-host-ports.txt`, with a
+   backup of the old one. A cutover leaves the rows the same (compare them without the
+   comments), so the loaded rules stay right and nothing restarts. When rows changed, also
+   run `systemctl restart home-swarm-host-guard`; the ports are unguarded for about a
+   second, and a LAN probe of a new port must be dropped afterwards.
 2. Stacks: `ops/swarm/stackctl.py deploy <stack>` for each adopted stack. Expect no task
    restart: the spec is unchanged, so the task id stays the same.
 3. Filebeat, only when `filebeat.yml` changed: `ops/swarm/stackctl.py deploy elk` creates
    the new `elk_filebeat_config_vN` and replaces the `elk_filebeat` task (stop-first, one
-   registry reader). The other elk services keep their tasks. The path set is unchanged
+   registry reader); it returns after about two and a half minutes. The other elk services keep their tasks. The path set is unchanged
    and the registry keeps its offsets, so no line is re-read.
 4. Verify on documents indexed after the deploy: a probe through the VPS lands in
    `honeypot-v2-*` with the prober's address in `honeypot.src_ip` and the fields of the

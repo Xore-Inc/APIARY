@@ -1900,7 +1900,7 @@
         },
         {
           "header": "AUTH login",
-          "field": "auth_user",
+          "field": "username",
           "mono": true
         },
         {
@@ -1936,7 +1936,7 @@
         },
         {
           "label": "AUTH logins",
-          "field": "auth_user"
+          "field": "username"
         }
       ],
       "measures": [
@@ -2121,7 +2121,8 @@
       "status": "enabled",
       "active": true,
       "kind": "RDP honeypot",
-      "what": "RDP: the credentials offered and the security protocols requested",
+      "what": "RDP: the first connection request, with the name the client claimed in its mstshash cookie (if any) and the security protocols it asked for; the sensor closes before any authentication",
+      "nameLabel": "Claimed name",
       "protocols": [
         "rdp"
       ],
@@ -2148,16 +2149,11 @@
           "mono": true
         },
         {
-          "header": "username",
+          "header": "claimed name (mstshash cookie)",
           "field": [
             "canonical_user",
             "username"
           ],
-          "mono": true
-        },
-        {
-          "header": "password",
-          "field": "canonical_pass",
           "mono": true
         },
         {
@@ -2173,7 +2169,7 @@
       ],
       "tops": [
         {
-          "label": "cookie usernames",
+          "label": "names claimed in the cookie",
           "field": "username"
         },
         {
@@ -2194,7 +2190,7 @@
           }
         },
         {
-          "label": "usernames offered",
+          "label": "cookies with a name",
           "match": {
             "has": "username"
           }

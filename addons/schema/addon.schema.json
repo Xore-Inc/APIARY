@@ -626,7 +626,7 @@
       }
     },
     "dashboard": {
-      "description": "The sensor's catalog entry, the same fields as apiary-dashboard src/lib/sensorSpecs.ts, with measures as data instead of closures. Rendered into addons/catalog.json, the payload of the planned GET /api/v1/sensors/catalog.",
+      "description": "The sensor's catalog entry, with measures as data. Rendered into addons/catalog.json and served by the backend (sensor_catalog.rs) to the sensor and event pages.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -644,6 +644,10 @@
           "type": "string"
         },
         "what": {
+          "type": "string"
+        },
+        "nameLabel": {
+          "description": "What the event page calls the recorded name, where it is not a login's.",
           "type": "string"
         },
         "protocols": {
