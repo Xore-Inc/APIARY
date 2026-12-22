@@ -1,9 +1,12 @@
 //! Ported from ip-enrichment-worker/tftpsessions.go: dionaea's TFTP events
-//! reach it over a plain UDP forward (tftp-relay, #747), never the
-//! WireGuard/portbridge tunnel every other affected sensor goes through —
-//! so they need a different trigger than the tunnel-peer check, and a
-//! different port-to-real-IP map, joined against tftp-relay's own session
-//! log instead of portbridge's.
+//! reach it over a plain UDP forward (tftp-relay, #747), so dionaea sees the
+//! relay's address and not the tunnel peer every other affected sensor sees.
+//! They need a different trigger than the tunnel-peer check, and a different
+//! port-to-client map, joined against tftp-relay's own session log.
+//!
+//! #4180: portbridge now carries TFTP to the relay, so the relay's own client
+//! is the tunnel peer. The session's `client_port` is then portbridge's
+//! via_port, and `enrich_line` makes the second hop of the join with it.
 
 use serde_json::Value;
 use std::fs::File;
@@ -17,7 +20,7 @@ use super::viamap::ViaMap;
 /// The live sink tftp-relay appends to.
 const LIVE: &str = "sessions.json";
 
-/// Reads tftp-relay's own session log — a `{relay_port, client_ip}` line
+/// Reads tftp-relay's own session log — a `{relay_port, client_ip, client_port}` line
 /// per TFTP session — across the same two generations `ViaMapBuilder`
 /// reads for portbridge: the most recent rotated segment first, then the
 /// live file.
@@ -132,9 +135,8 @@ fn read_session_lines(path: &Path, m: &mut ViaMap) {
         let Ok(e) = serde_json::from_str::<Value>(&line) else { continue };
         let Some(ip) = e.get("client_ip").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
         let Some(port) = e.get("relay_port").and_then(Value::as_f64).filter(|p| *p != 0.0) else { continue };
-        // tftp-relay's sessions.json carries no timestamp, so these entries
-        // opt out of #1771's causality check (at 0) and keep their previous
-        // behaviour. Relay ports are handed out per
+        // These entries opt out of #1771's causality check (at 0) and keep
+        // their previous behaviour. Relay ports are handed out per
         // TFTP session from a small pool that turns over far more slowly
         // than portbridge's ephemeral range, so the reuse this guards
         // against is not a live concern here.
@@ -148,6 +150,8 @@ fn read_session_lines(path: &Path, m: &mut ViaMap) {
             target_port: 0,
             transport: super::viamap::Transport::Udp,
             until: 0,
+            // #4180: absent (0) in lines a relay before that change wrote.
+            src_port: e.get("client_port").and_then(Value::as_i64).unwrap_or(0),
             ..Default::default()
         });
     }

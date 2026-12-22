@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,8 +35,8 @@ func TestLogSessionWritesRelayPortAndClientIP(t *testing.T) {
 	defer f.Close()
 
 	r := &relay{sessionLog: f, sessionLogPath: path}
-	r.logSession(42285, "203.0.113.9")
-	r.logSession(42286, "203.0.113.10")
+	r.logSession(42285, &net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: 59802})
+	r.logSession(42286, &net.UDPAddr{IP: net.ParseIP("203.0.113.10"), Port: 48942})
 	f.Sync()
 
 	rf, err := os.Open(path)
@@ -56,7 +57,7 @@ func TestLogSessionWritesRelayPortAndClientIP(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("expected 2 session lines, got %d", len(lines))
 	}
-	if lines[0]["relay_port"] != float64(42285) || lines[0]["client_ip"] != "203.0.113.9" {
+	if lines[0]["relay_port"] != float64(42285) || lines[0]["client_ip"] != "203.0.113.9" || lines[0]["client_port"] != float64(59802) {
 		t.Fatalf("unexpected first line: %+v", lines[0])
 	}
 	if lines[0]["timestamp"] == nil || lines[0]["timestamp"] == "" {
@@ -68,7 +69,7 @@ func TestLogSessionNilFileIsNoop(t *testing.T) {
 	// Must not panic when the session log couldn't be opened -- logging
 	// attribution must never be why the relay itself breaks.
 	r := &relay{}
-	r.logSession(1, "203.0.113.9")
+	r.logSession(1, &net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: 1})
 }
 
 func TestOpenSessionLogUnwritablePathReturnsNilNotFatal(t *testing.T) {

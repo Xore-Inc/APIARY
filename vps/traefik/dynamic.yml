@@ -610,10 +610,13 @@ http:
     # The legacy dashboard-next and its socat-hp-dashboard bridge are gone.
     # The healthCheck stays: Traefik polls /healthz directly and serves a
     # clean 502 instead of hanging connections during a redeploy recreate.
+    # The URL names swarm's `tasks.` record, not the socat-hp-dashboard-next
+    # alias: after #4985 the alias still answered with the dead service VIP
+    # next to the task IP, and a new connection to the VIP hung for ~3 s (#4998).
     honeypot-dashboard:
       loadBalancer:
         servers:
-          - url: "http://socat-hp-dashboard-next:8092"
+          - url: "http://tasks.dashboard-next:8092"
         healthCheck:
           path: /healthz
           interval: "5s"
@@ -730,7 +733,9 @@ http:
         stsSeconds: 31536000
         stsIncludeSubdomains: true
         stsPreload: true
-        contentSecurityPolicy: "frame-ancestors 'self'; object-src 'none'"
+        # No contentSecurityPolicy here: the dashboard sends its own, with a
+        # nonce per request, and a header set here would replace it
+        # (apiary-dashboard#326).
         customResponseHeaders:
           X-Powered-By: ""
           Server: ""
