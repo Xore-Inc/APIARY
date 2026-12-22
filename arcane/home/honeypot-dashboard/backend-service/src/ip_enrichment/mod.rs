@@ -36,7 +36,7 @@ use pending::{EnrichFn, PendingQueue};
 use rotate::OutputWriter;
 use sensors::{
     enrich_beelzebub_line, enrich_dionaea_incident_line, enrich_galah_line, enrich_hellpot_line, enrich_line,
-    enrich_sentrypeer_line,
+    enrich_sentrypeer_line, enrich_tanner_line,
 };
 use viamap::{ViaMap, ViaMapBuilder};
 
@@ -161,7 +161,8 @@ fn discover_sources(
     // attacker IP via PROXY protocol, watched solely so canonical.go's
     // per-sensor promotion runs on their lines too.
     add("multipot", logs_dir.join("multipot").join("multipot.json"), enrich_line);
-    add("tanner", logs_dir.join("tanner").join("tanner_report.json"), enrich_line);
+    // #4997: the client is only in the headers the proxy chain added.
+    add("tanner", logs_dir.join("tanner").join("tanner_report.json"), enrich_tanner_line);
     add("http-honeypot", logs_dir.join("http-honeypot").join("http.json"), enrich_line);
     add("citrix-honeypot", logs_dir.join("citrix-honeypot").join("citrix-honeypot.json"), enrich_line);
     add("rdp-honeypot", logs_dir.join("rdp-honeypot").join("rdp-honeypot.json"), enrich_line);

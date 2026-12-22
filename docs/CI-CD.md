@@ -422,7 +422,7 @@ enabled for this workflow.
 | `Quality gate` | `quality.yml` | every Quality job pair, homeserver or GitHub-hosted twin |
 | `Containers gate` | `containers.yml` | the router and every image build row |
 | `Go formatting and tests` | `quality.yml` | Go fmt + tests, either executor |
-| `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix |
+| `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix and the three `short-checks-*` jobs |
 | `Base-image scan gate` | `image-security-scan.yml` | the router and the base-image scan (PR-scoped, see the base-image gate section) |
 | `Main is green` | `main-green.yml` | the newest main run of Quality, Containers and CodeQL (see the merge rule below) |
 
@@ -433,6 +433,14 @@ never reports leaves every PR pending forever. When adding a job pair to
 to its `pair` loop, or the new job is not gated. A skipped job counts as
 passing for GitHub, which is why each gate checks results itself instead of
 relying on skip semantics.
+
+**Where a new check goes (#4995).** A job costs about 15 seconds of checkout and
+setup and a place in the runner queue, so a check that finishes within seconds
+is a *step* of one of the three `short-checks-*` jobs in `quality.yml`
+(`-config` for docs, workflows, shell and Compose; `-sensors`; `-analysis` for
+sandbox, analysis and workers), with `if: ${{ !cancelled() }}` so that no
+failure hides another. A slow check, or one that may run in a throwaway VM
+(`fc: true`), is a row of the `scripts-and-compose` matrix.
 
 Required checks are strict=false (a PR does not have to be rebased onto the
 latest `main` before merging). In an emergency, a repository admin can set the
@@ -470,6 +478,27 @@ the check of every open PR whenever one of those workflows completes on `main`
 (and hourly), so a green PR flips red when `main` breaks and goes green on its own when `main`
 recovers. A PR that repairs `main` carries the label `fixes-main`, which lets
 only that PR through; use it only when the diff touches the failing lane.
+
+`main-green.yml` has no concurrency group on purpose (#4995). Opening a PR with
+labels starts one run per label in the same second; when those runs cancelled
+each other and a cancelled one ended up newest, the PR stayed BLOCKED with every
+check green.
+
+### Superseded runs and registry retries (#4995)
+
+A new push to a PR cancels that PR's older Quality, Containers and CodeQL runs.
+Runs on `main`, tags and schedules are never cancelled:
+their concurrency group contains the commit or the run id.
+
+Registry steps are retried, because one timeout used to turn `main` red:
+
+- logins go through `scripts/registry-login.sh` (four tries; a last step logs
+  out again, since the self-hosted runners keep their home directory);
+- `scripts/ci-retry.sh -- <command>` retries any other network command, such as
+  the pull of the BuildKit image. Don't wrap tests in it;
+- an image build that fails is run once more in the same builder, which keeps
+  the finished layers. A real error fails both times. The run shows a warning
+  when a second try was needed.
 
 The base-image scan is watched (the alarm opens an issue) but not part of this
 check yet: its full scan has been red since 2026-11-09 on upstream drift of 48
@@ -533,7 +562,7 @@ accumulate them indefinitely.
 | Lane | Artifact | Uploaded |
 | --- | --- | --- |
 | Dashboard backend-service (Rust) | `cargo-test.log` | `failure()` |
-| `scripts-and-compose` pytest rows | `ml-worker-junit.xml`, `auth-events-worker-junit.xml` | `always()` |
+| `scripts-and-compose` ml-worker row, `short-checks-analysis` | `ml-worker-junit.xml`, `auth-events-worker-junit.xml` | `always()` |
 
 JUnit XML is uploaded on `always()`, not only on failure, because it is the
 record of *what ran* rather than of what the exit code happened to be. The
@@ -2128,7 +2157,7 @@ Two halves, both required.
 
 **Authentication.** Repo secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
 (a "Public repo read-only" personal access token), consumed by a
-`docker/login-action` step that runs on `push` and `workflow_dispatch` only.
+`scripts/registry-login.sh` step that runs on `push` and `workflow_dispatch` only.
 It does not run on `pull_request` (decision 2026-11-27, #3991): a pull request
 build is untrusted code and must not hold a registry session. A cold
 `pull_request` run therefore pulls base images anonymously and can hit the

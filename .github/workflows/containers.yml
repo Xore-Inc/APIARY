@@ -17,6 +17,14 @@ on:
 # on ci-target and reaches no other job.
 permissions: {}
 
+# #4995: a new push to a pull request cancels that PR's older run. Every other
+# event gets a group of its own, so nothing on main, a tag or a schedule is
+# ever cancelled or queued behind another run (see quality.yml for why a shared
+# group on main loses commits).
+concurrency:
+  group: containers-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Executor routing ("homeserver first, GitHub-hosted fallback") -- the
   # same ci-target decision quality.yml documents in full: trusted events
@@ -433,6 +441,12 @@ jobs:
             fi
           fi
           echo "config=$cfg" >>"$GITHUB_OUTPUT"
+      # #4995: setup-buildx pulls this image once and gives up on the first
+      # error. It uses a local copy when its own pull fails, so a retried pull
+      # here is enough.
+      - name: Pull the BuildKit image (retried)
+        if: matrix.scoped != true || contains(fromJSON(needs.scope.outputs.images), matrix.image)
+        run: scripts/ci-retry.sh -- docker pull --quiet moby/buildkit:buildx-stable-1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         # #3597: a scoped row the PR did not touch skips buildx setup and the
         # build below. Always true for the unscoped rows and for every event
@@ -454,19 +468,20 @@ jobs:
       # 429 on base-image pulls. Those runs now pull anonymously, and the
       # pull-through cache (CI_REGISTRY_MIRROR, above) is the mitigation.
       # The secret guard is kept for push and dispatch runs.
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'pull_request' && env.DOCKERHUB_USERNAME != ''
+      # #4995: registry-login.sh retries; the logout step at the end of the job
+      # takes the place of login-action's post step.
+      - name: Log in to Docker Hub
+        if: github.event_name != 'pull_request' && env.REGISTRY_USER != ''
         env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+          REGISTRY_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: scripts/registry-login.sh login docker.io
+      - name: Log in to GHCR
         if: github.event_name != 'pull_request'
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/registry-login.sh login ghcr.io
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: metadata
         with:
@@ -561,12 +576,14 @@ jobs:
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        # id: build -- #3321 reads steps.build.outputs.digest, the pushed
-        # manifest digest, to key the dashboard rows' SBOM to the exact image
-        # rather than to a tag that can be moved underneath it.
-        id: build
+        # #4995: the first of two tries. Most red builds on main were a
+        # registry or package mirror that timed out once. The builder keeps
+        # every finished layer, so the second try only repeats the step that
+        # failed, and a real error fails again.
+        id: build_try
+        continue-on-error: true
         if: matrix.scoped != true || contains(fromJSON(needs.scope.outputs.images), matrix.image)
-        with:
+        with: &build_inputs
           context: ${{ matrix.context }}
           # #3597: compose's `dockerfile:` is relative to the context, this
           # input to the workspace. Empty for the rows that use ./Dockerfile,
@@ -630,6 +647,25 @@ jobs:
           # above is per-image on its own account.)
           cache-from: ${{ steps.cache.outputs.from }}
           cache-to: ${{ steps.cache.outputs.to }}
+      - name: Announce the second try
+        if: steps.build_try.outcome == 'failure'
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          echo "::warning::the first build of $IMAGE failed; trying once more"
+          sleep 20
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build_retry
+        if: steps.build_try.outcome == 'failure'
+        with: *build_inputs
+      # #3321: steps.build.outputs.digest is the pushed manifest digest. It keys
+      # the SBOM and the boot smoke to the exact image rather than to a tag that
+      # can be moved underneath them.
+      - name: Record the pushed digest
+        id: build
+        env:
+          DIGEST: ${{ steps.build_retry.outputs.digest || steps.build_try.outputs.digest }}
+        run: echo "digest=$DIGEST" >>"$GITHUB_OUTPUT"
       - name: Prune local buildx cache (#2822)
         # type=local has no eviction of any kind -- run unconditionally
         # (always(), not just on success) so a failed build still gets
@@ -855,6 +891,10 @@ jobs:
           # than being clamped.
           retention-days: 90
 
+      - name: Log out of the registries
+        if: always() && github.event_name != 'pull_request'
+        run: scripts/registry-login.sh logout docker.io ghcr.io
+
   # #3311: the one required status check for this workflow. Matrix row names
   # carry a "(GitHub-hosted)" suffix on fallback days, so no row is a stable
   # context for main's ruleset; this job is. always() so a failed router or
@@ -902,11 +942,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Log in to GHCR
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/registry-login.sh login ghcr.io
       - name: Resolve every pushed image to its digest
         env:
           OWNER: ${{ github.repository_owner }}
