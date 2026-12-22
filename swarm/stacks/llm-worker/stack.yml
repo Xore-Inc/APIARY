@@ -1,10 +1,8 @@
 # #3592 (#3587 phase E, group 3): the Compose project llm-worker (captured-data
 # deploy, docker-compose.captured-data-deploy.yml) as a stack pinned to the
-# homeserver. Same worker and settings as the live Compose container, whose
-# service stays in llm-worker/docker-compose.yml as the rollback under the
-# legacy profile (README.md next to this file). It also ends #4892 for this
-# worker: a swarm task that loses the overlay race at boot is retried by the
-# orchestrator, while a Compose container stayed exited.
+# homeserver. It also ends #4892 for this worker: a swarm task that loses the
+# overlay race at boot is retried by the orchestrator, while a Compose container
+# stayed exited.
 #
 # Differences a stack forces, and what covers them:
 # - The image is the CI build ghcr.io/xore-inc/honeypot-llm-worker, pinned by

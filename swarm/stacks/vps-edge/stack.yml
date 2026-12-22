@@ -1,7 +1,6 @@
 # #3595 (#3587 phase H, step 4): the VPS's APIARY TCP/UDP bridges and the
 # Traefik dashboard's gateway as a stack pinned to the edge node. Same work as
-# the `socat-hp-*` services and `oidc-traefik` of vps/docker-compose.yml, which
-# stay defined behind `profiles: [legacy]` as the rollback (README.md).
+# under Compose before.
 #
 # - The socats Traefik routes to directly answer on the attachable overlay
 #   `vps-edge_proxy` under their old Compose names (network aliases), so
@@ -193,8 +192,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     environment:
-      # Same settings as vps/docker-compose.yml's x-oidc gateways; the three
-      # that name the public domain are in the secret config (header).
+      # Same settings as the Compose gateways had; the three that
+      # name the public domain are in the secret config (header).
       OAUTH2_PROXY_PROVIDER: keycloak-oidc
       OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
       OAUTH2_PROXY_PING_PATH: /__apiary_ping

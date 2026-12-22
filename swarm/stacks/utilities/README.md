@@ -6,7 +6,8 @@ pinned to the homeserver (`node.hostname == supermicro`): `log-maintenance`,
 `reporter`. Every service is `apiary.pause: never`, as before.
 
 - The three scripts and the reporter whitelist are the swarm configs
-  `utilities_*_vN` from `configs/` (kept equal to the Compose copies by
+  `utilities_*_vN` from `configs/` (copies of the files in
+  `arcane/home/honeypot-utilities`, held equal by
   `scripts/tests/test_4806_utilities_stack.py`; bump `N` when one changes).
 - Each service joins only the network it uses: `proxy` (internal, the socket
   proxy and its two clients), `isolated` (internal, log-maintenance alone),
@@ -19,8 +20,6 @@ pinned to the homeserver (`node.hostname == supermicro`): `log-maintenance`,
   secrets here.
 - autoheal still restarts unhealthy Compose containers labelled
   `autoheal=true`. It retires with the last of them.
-
-The Compose services stay as `legacy` rollback copies.
 
 ## Secrets (once, from stdin)
 
@@ -35,30 +34,7 @@ for k in USERNAME PASSWORD; do
 done
 ```
 
-## Cutover
-
-1. Record the state: `reporter-data` `metrics.json` and dedup-store mtimes, the
-   last `docker-hygiene` and `disk-space-check` log lines.
-2. `docker stop hp-reporter hp-docker-hygiene hp-autoheal hp-disk-space-monitor
-   hp-log-maintenance hp-docker-socket-proxy` (kept as the rollback; one writer
-   per state file).
-3. `ops/swarm/stackctl.py ensure utilities`.
-4. Prove:
-   - all six tasks run on `supermicro`, `healthy`;
-   - autoheal and docker-hygiene reach the proxy (`/_ping` through it from the
-     autoheal task);
-   - disk-space-monitor reads `_cat/allocation` with its own user;
-   - log-maintenance keeps rotating (its next pass logs);
-   - the reporter rewrites `metrics.json` and reads past its saved offsets;
-   - Arcane lists the stack and its sync is `success`.
-
 ## Rollback
 
-```bash
-docker service scale utilities_reporter=0 utilities_docker-hygiene=0 \
-  utilities_autoheal=0 utilities_disk-space-monitor=0 \
-  utilities_log-maintenance=0 utilities_docker-socket-proxy=0
-# on the homeserver:
-docker start hp-docker-socket-proxy hp-log-maintenance hp-disk-space-monitor \
-  hp-autoheal hp-docker-hygiene hp-reporter
-```
+The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".

@@ -4,9 +4,7 @@
 # Consumers reach it as `ollama` on this stack's attachable overlay
 # `llm_ollama`: the Galah broker (stack network), the backend (connected by
 # apiary-overlay-attach) and the host-side Ghidra units (through the Compose
-# forwarder ollama-loopback on 127.0.0.1:11434). The Compose Ollama in
-# analysis/ghidra stays behind the `legacy` profile as the rollback
-# (README.md).
+# forwarder ollama-loopback on 127.0.0.1:11434).
 #
 # One owner of the GPU at a time: while the #3706 benchmark runs, this stack
 # is paused (`ops/swarm/stackctl.py pause llm`). Swarm does not see the

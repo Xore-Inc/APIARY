@@ -445,46 +445,8 @@ CAP_EXCEPTIONS=(
   "hp-tanner-docker|deliberate privileged exception -- runs its own disposable nested Docker daemon on an isolated tanner_local network with a tmpfs /var/lib/docker, and never touches the host socket. Its containment is the network and the throwaway daemon, not its capability set"
   "hp-arcane|the deploy control plane itself -- a third-party manager image that runs as root against the real /var/run/docker.sock, which is root-equivalent by construction. Dropping capabilities inside a container that can create privileged containers on the host buys nothing; the exposure that matters for it is the socket mount, which the 'Stack containers' section above already reports separately, deliberately and by name"
 )
-CAP_NOT_YET_HARDENED=(
-  # #2825's owner issue closed 2026-09-05 with these 14 rows still WARN
-  # (#3045). Eleven are now hardened and off this list: hp-pcap-sync,
-  # hp-geoipupdate, hp-threat-cidrs-refresh and hp-persona-apply each
-  # measured to need cap_drop: ALL + cap_add: [DAC_OVERRIDE] (a plain
-  # touch/write against their real bind mount/volume, each owned by a
-  # uid other than 0, failed without it and succeeded with only that
-  # added back); hp-log-init measured to CHOWN + FOWNER (its whole job is
-  # chown -R to per-sensor uids, then chmod on some of what it just
-  # chowned away from itself -- CHOWN alone got every chown to succeed
-  # but not the chmod); hp-arkime-capture, hp-arkime-viewer,
-  # hp-elasticsearch-setup, hp-honeypot-kibana-setup, hp-arkime-init and
-  # hp-snare-clone measured to need no cap_add at all, each run for real
-  # against the live cluster/host paths rather than assumed from owner
-  # bits alone (hp-arkime-capture's privilege drop is enforced by compose's
-  # `user: nobody:daemon` -- Docker-level, not advisory -- after #3074
-  # found the previous ARKIME__dropUser/dropGroup env vars never took
-  # effect in this offline-import mode (upstream's arkime_drop_privileges()
-  # is only reached when NOT reading pcap offline) and removed them).
-  #
-  # Those eleven will FAIL here (deploy drift, same shape as #2877 and as
-  # #2825 round 2) until the two projects that own them -- honeypot-elk
-  # (hp-pcap-sync, hp-arkime-capture, hp-arkime-viewer) and honeypot-init
-  # (the rest) -- are actually re-synced and redeployed. That is expected,
-  # not a regression. Five of the eleven still exist as running containers
-  # and so are the five that go red; the six one-shot jobs have already
-  # exited and contribute nothing. Unlike previous rounds the redeploy is
-  # not a few minutes away: it is blocked on #3051 (the Arcane API key is
-  # dead), so the window is open-ended. This note exists so that stays a
-  # known, dated gap rather than a section everyone learns to ignore --
-  # if it is still red once #3051 is unblocked and both projects are
-  # redeployed, that IS a regression.
-  #
-  # The remaining three are internal workers with their own `build:`
-  # step (not a pulled image), so they could not be measured inside this
-  # round's budget the same way -- still unmeasured, not to be guessed at.
-  "hp-attacker-identity-worker|#3045 -- internal worker, out of #2366's internet-facing scope, unmeasured (custom-built image)"
-  "hp-correlator-worker|#3045 -- internal worker, out of #2366's internet-facing scope, unmeasured (custom-built image)"
-  "hp-payload-inventory-worker|#3045 -- internal worker, out of #2366's internet-facing scope, unmeasured (custom-built image)"
-)
+# Empty since #3956 removed the last three rows with their containers.
+CAP_NOT_YET_HARDENED=()
 
 # Returns the reason string for $1 if it appears in the remaining arguments.
 cap_listed_reason() {

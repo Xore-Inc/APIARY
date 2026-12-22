@@ -1,9 +1,7 @@
 # kibana: Kibana on the homeserver (#3596, swarm phase 9 leg A)
 
 Kibana as one replica pinned to `node.hostname == supermicro`, with the same
-image digest as the Compose `kibana` in `arcane/home/honeypot-elk`. That
-Compose service stays behind `profiles: [legacy]` as the rollback; its
-container `hp-kibana` is kept, stopped.
+image digest as the Compose `kibana` in `arcane/home/honeypot-elk`.
 
 ## Paths
 
@@ -12,7 +10,7 @@ container `hp-kibana` is kept, stopped.
 | VPS `oidc-kibana` | Kibana | `edge-kibana_socat` → `10.8.0.2:19601` over `wg0` (unchanged) |
 | `honeypot-init` `honeypot-kibana-setup` (one-shot) | Kibana | `KIBANA_URL=http://10.8.0.2:19601` from its bridge (the guard's local-bridge exemption) |
 | homeserver host tools (`analysis/kibana-export.sh`, `kibana-import.sh`, `stackctl` probe) | Kibana | `http://10.8.0.2:19601` |
-| Kibana | Elasticsearch | `elasticsearch:9200` on the D2 overlay `apiary-es` (Compose ES attached by `apiary-overlay-attach` until leg D) |
+| Kibana | Elasticsearch | `elasticsearch:9200` on the D2 overlay `apiary-es` |
 
 `19601` is a host-mode port, so it binds every homeserver address. It is in
 `ops/firewall/hosts/homeserver-swarm-host-ports.txt`; `home-swarm-host-guard`
@@ -40,22 +38,10 @@ rules), so the new key made nothing unreadable. Rotation: create `_v2`, set
 `xpack.encryptedSavedObjects.keyRotation.decryptionOnlyKeys` to the old value,
 deploy, `POST /api/encrypted_saved_objects/_rotate_key`.
 
-## Cutover (done 2026-11-20, 48 s without Kibana)
-
-1. `stackctl ensure kibana` with `replicas: 0` (needs `apiary-es` and the secret).
-2. `docker stop hp-kibana` (kept).
-3. `docker service scale kibana_kibana=1`, wait for healthy.
-4. A follow-up commit sets `replicas: 1`.
-
 ## Rollback
 
-```bash
-docker service scale kibana_kibana=0     # wait until the task is gone (port free)
-docker start hp-kibana
-```
+The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".
 
-Then revert the stack commit to `replicas: 0` (or `stackctl pause kibana`), so
-the next deploy does not start it again. The same digest means no
-saved-object migration either way. Encrypted objects created under the swarm
-key are not readable by the Compose Kibana, which still uses the placeholder
-key (#3887).
+Kibana migrates its saved objects at the first start of a newer version, and an
+older one refuses them, so a version bump goes back only with a snapshot.

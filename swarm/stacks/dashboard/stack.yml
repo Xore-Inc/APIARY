@@ -1,10 +1,7 @@
-# #3592 (#3587 phase E, group 6): the dashboard (Xore-Inc/apiary-dashboard)
-# as a stack pinned to the homeserver, in place. It replaces the Compose
-# `dashboard` service of the Arcane project `apiary-dashboard`
-# (hp-apiary-dashboard, compose.yml + compose.honeynet.yml in the dashboard
-# repo). Same image digest, port, settings, secrets directory and host
-# paths; the Compose service stays there as the rollback under the legacy
-# profile (README.md).
+# #3592 (#3587 phase E, group 6): the dashboard (Xore-Inc/apiary-dashboard) as a
+# stack pinned to the homeserver, in place. It replaces the Compose `dashboard`
+# service of the Arcane project `apiary-dashboard` (hp-apiary-dashboard,
+# compose.yml + compose.honeynet.yml in the dashboard repo).
 #
 # Differences a stack forces, and what covers them:
 # - The image is pinned here by digest instead of the project's .env
