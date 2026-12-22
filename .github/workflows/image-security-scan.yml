@@ -49,14 +49,6 @@ on:
 # so that one grant stays on ci-target and reaches no other job.
 permissions: {}
 
-# #4995: a new push to a pull request cancels that PR's older run. Every other
-# event gets a group of its own, so nothing on main, a tag or a schedule is
-# ever cancelled or queued behind another run (see quality.yml for why a shared
-# group on main loses commits).
-concurrency:
-  group: base-image-scan-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   ci-target:
     name: Pick CI executor
