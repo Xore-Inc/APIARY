@@ -342,7 +342,7 @@ pub async fn create(es: &Es, owner: &str, input: ProfileInput) -> Result<Automat
         created_at: now.clone(),
         updated_at: now,
     };
-    es.index_doc(PROFILES_INDEX, &profile.id, json!(profile)).await.map_err(|e| e.to_string())?;
+    es.index_doc_listed(PROFILES_INDEX, &profile.id, json!(profile)).await.map_err(|e| e.to_string())?;
     Ok(profile)
 }
 
@@ -368,14 +368,14 @@ pub async fn update(es: &Es, actor: &str, admin: bool, id: &str, input: ProfileI
     profile.analyzers_after = input.analyzers_after;
     profile.defaults_for = input.defaults_for;
     profile.updated_at = chrono::Utc::now().to_rfc3339();
-    es.index_doc(PROFILES_INDEX, &profile.id, json!(profile)).await.map_err(|e| (502, e.to_string()))?;
+    es.index_doc_listed(PROFILES_INDEX, &profile.id, json!(profile)).await.map_err(|e| (502, e.to_string()))?;
     Ok(profile)
 }
 
 pub async fn delete(es: &Es, actor: &str, admin: bool, id: &str) -> Result<(), (u16, String)> {
     let profile = get(es, id).await.ok_or((404, "profile not found".to_string()))?;
     may_edit(&profile, actor, admin).map_err(|e| (403, e))?;
-    es.delete_doc(PROFILES_INDEX, id).await.map_err(|e| (502, e.to_string()))
+    es.delete_doc_listed(PROFILES_INDEX, id).await.map_err(|e| (502, e.to_string()))
 }
 
 #[cfg(test)]

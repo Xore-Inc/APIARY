@@ -824,7 +824,7 @@ pub async fn add_generated(
             Err(error) => return Err(error.into()),
         }
     } else {
-        state.es.index_doc(GENERATED_INDEX, &meta.id, doc).await?;
+        state.es.index_doc_listed(GENERATED_INDEX, &meta.id, doc).await?;
     }
     prune_generated(state).await;
     Ok(meta)
@@ -835,7 +835,7 @@ pub async fn add_generated(
 /// the per-report delete reports.html's Library grid had (#1682) and the
 /// port dropped. `delete_doc` is already idempotent on a missing id.
 pub async fn delete_generated(state: &AppState, id: &str) -> anyhow::Result<()> {
-    state.es.delete_doc(GENERATED_INDEX, id).await
+    state.es.delete_doc_listed(GENERATED_INDEX, id).await
 }
 
 async fn prune_generated(state: &AppState) {

@@ -648,7 +648,19 @@ impl Es {
 
     /// Index (upsert) one document by id.
     pub async fn index_doc(&self, index: &str, id: &str, doc: Value) -> anyhow::Result<()> {
-        let response = self.send(Method::POST, &[index, "_doc", id], &[], Some(&doc)).await?;
+        self.put(index, id, doc, &[]).await
+    }
+
+    /// `index_doc` for what an operator saves in a list: the list is a search,
+    /// read again right after the write, so the write is made visible to
+    /// search before it answers. Without it the list came back as it was
+    /// (apiary-dashboard#661). For small stores only: it forces a refresh.
+    pub async fn index_doc_listed(&self, index: &str, id: &str, doc: Value) -> anyhow::Result<()> {
+        self.put(index, id, doc, &[("refresh", "true")]).await
+    }
+
+    async fn put(&self, index: &str, id: &str, doc: Value, params: &[(&str, &str)]) -> anyhow::Result<()> {
+        let response = self.send(Method::POST, &[index, "_doc", id], params, Some(&doc)).await?;
         let status = response.status();
         if !status.is_success() {
             let body = response.json::<Value>().await.unwrap_or_default();
@@ -661,7 +673,17 @@ impl Es {
     /// (404) — the same idempotent-delete posture Go's docDelete callers
     /// (pruneGenerated's best-effort retention sweep) rely on.
     pub async fn delete_doc(&self, index: &str, id: &str) -> anyhow::Result<()> {
-        let response = self.send(Method::DELETE, &[index, "_doc", id], &[], None).await?;
+        self.remove(index, id, &[]).await
+    }
+
+    /// `delete_doc` for an operator's list, gone from it when this answers
+    /// (see `index_doc_listed`).
+    pub async fn delete_doc_listed(&self, index: &str, id: &str) -> anyhow::Result<()> {
+        self.remove(index, id, &[("refresh", "true")]).await
+    }
+
+    async fn remove(&self, index: &str, id: &str, params: &[(&str, &str)]) -> anyhow::Result<()> {
+        let response = self.send(Method::DELETE, &[index, "_doc", id], params, None).await?;
         let status = response.status();
         if !status.is_success() && status.as_u16() != 404 {
             let body = response.json::<Value>().await.unwrap_or_default();
@@ -1797,6 +1819,17 @@ mod tests {
         let es = Es::connect(&format!("{url}/proxy/es")).expect("client");
         es.delete_doc("idx", "9").await.expect("delete");
         assert_eq!(seen.lock().unwrap()[0].target, "/proxy/es/idx/_doc/9");
+    }
+
+    #[tokio::test]
+    async fn a_listed_write_is_visible_to_search_when_it_answers() {
+        let (url, seen) = recording_stub(ok_answer).await;
+        let es = Es::connect(&url).expect("client");
+        es.index_doc_listed("idx", "9", serde_json::json!({})).await.expect("index");
+        es.delete_doc_listed("idx", "9").await.expect("delete");
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!((seen[0].method.as_str(), seen[0].target.as_str()), ("POST", "/idx/_doc/9?refresh=true"));
+        assert_eq!((seen[1].method.as_str(), seen[1].target.as_str()), ("DELETE", "/idx/_doc/9?refresh=true"));
     }
 
     #[tokio::test]
