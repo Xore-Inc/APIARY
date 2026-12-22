@@ -328,12 +328,10 @@ jobs:
         # `find ... | sort` in this job's own history is the source of
         # truth if this list and the repo ever drift.
         module:
-          - arcane/home/honeypot-attacker-identity-worker/attacker-identity-worker
           - arcane/home/honeypot-canarytokens/canarytokens-adapter
           - arcane/home/honeypot-canarytokens/canarytokens-http-router
           - arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot
           - arcane/home/honeypot-citrix-honeypot/citrix-honeypot
-          - arcane/home/honeypot-correlator-worker/correlator-worker
           - arcane/home/honeypot-cowrie/honeyfs-implant
           - arcane/home/honeypot-dicompot/dicompot
           - arcane/home/honeypot-dionaea/tftp-relay
@@ -343,7 +341,6 @@ jobs:
           - arcane/home/honeypot-galah/galah-llm-broker
           - arcane/home/honeypot-http/http-honeypot
           - arcane/home/honeypot-multipot/multipot
-          - arcane/home/honeypot-payload-inventory-worker/payload-inventory-worker
           - arcane/home/honeypot-rdp-honeypot/rdp-honeypot
           - arcane/home/honeypot-sonicwall-sma/sonicwall-sma-honeypot
           - arcane/home/honeypot-utilities/reporter
@@ -2342,11 +2339,8 @@ jobs:
       # #1971: shared ES consume idioms. The canonical suite walks the
       # vendored-copy registry (byte-for-byte vs every consumer copy,
       # the gpu_queue.py discipline), drives the Python engine through
-      # the hand-computed cross-language fixture stream, and pins the
-      # inclusive-gte query shape -- the exact #168 boundary semantics.
-      # The Go twin of that same fixture stream runs in the go-test
-      # job (attacker-identity-worker's TestParityFixtures); disagreement
-      # between the two engines fails whichever side drifts.
+      # the hand-computed fixture stream, and pins the inclusive-gte
+      # query shape -- the exact #168 boundary semantics.
       - name: Shared ES consume patterns (#1971)
         if: ${{ !cancelled() }}
         run: python3 analysis/es-consume/tests/test_es_consume.py

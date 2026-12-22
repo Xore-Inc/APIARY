@@ -164,16 +164,14 @@ if ((golden_only == 0)); then
 
   echo "== CAPE INetSim (10.40.50.2), DHCP (10.40.50.3) and MongoDB (127.0.0.1:27018)"
   install -m 0644 -o root -g root "$script_dir/cape-inetsim.compose.yml" "$script_dir/cape-inetsim.conf" "$script_dir/cape-dhcp.pl" "$libexec/"
-  install -m 0644 -o root -g root "$script_dir/compose.yml" "$libexec/mongo.compose.yml"
   install -d -m 0700 -o root -g root /var/lib/honeypot-cape/inetsim
   install -m 0644 -o root -g root "$script_dir/honeypot-cape-inetsim.service" /etc/systemd/system/honeypot-cape-inetsim.service
   if ! docker image inspect honeypot-sandbox-inetsim:local >/dev/null 2>&1; then
     docker build -t honeypot-sandbox-inetsim:local "$sandbox_dir/windows/gateway/inetsim"
   fi
   # MongoDB is the swarm stack `cape-mongo` (#3587, swarm/stacks/cape-mongo),
-  # deployed through Arcane (`ops/swarm/stackctl.py ensure cape-mongo`).
-  # mongo.compose.yml above is only its legacy rollback definition. The stack
-  # mounts this volume by name and never creates it.
+  # deployed through Arcane (`ops/swarm/stackctl.py ensure cape-mongo`). The
+  # stack mounts this volume by name and never creates it.
   docker volume inspect cape_cape-mongo-data >/dev/null 2>&1 ||
     docker volume create cape_cape-mongo-data >/dev/null
   if timeout 3 bash -c '</dev/tcp/127.0.0.1/27018' 2>/dev/null; then

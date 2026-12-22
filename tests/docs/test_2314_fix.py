@@ -79,12 +79,9 @@ SELF_RELPATH = "tests/docs/test_2314_fix.py"
 OLD_GOLANG_DIGEST = "sha256:0178a641fbb4858c5f1b48e34bdaabe0350a330a1b1149aabd498d0699ff5fb2"
 NEW_GOLANG_DIGEST = "sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba"
 
-# Issue #2314's "real bump" section names exactly these six Dockerfiles
-# for the golang:1.26-alpine bump.
+# Issue #2314's "real bump" section names these Dockerfiles for the
+# golang:1.26-alpine bump (three more left with their retired workers).
 GOLANG_DOCKERFILES = {
-    "attacker-identity-worker": "arcane/home/honeypot-attacker-identity-worker/attacker-identity-worker/Dockerfile",
-    "correlator-worker": "arcane/home/honeypot-correlator-worker/correlator-worker/Dockerfile",
-    "payload-inventory-worker": "arcane/home/honeypot-payload-inventory-worker/payload-inventory-worker/Dockerfile",
     "beelzebub": "arcane/home/honeypot-beelzebub/beelzebub/Dockerfile",
     "canarytokens-adapter": "arcane/home/honeypot-canarytokens/canarytokens-adapter/Dockerfile",
     "canarytokens-http-router": "arcane/home/honeypot-canarytokens/canarytokens-http-router/Dockerfile",

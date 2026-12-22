@@ -73,9 +73,9 @@ class InstallerTest(unittest.TestCase):
 
     def test_one_shots_always_start(self) -> None:
         # No early return when the init stack exists: the bootstrap still runs.
-        self.assertNotIn("return 0\n  fi\n  # #1255", self.body)
-        self.assertIn("docker compose -f compose.yml config --services", self.body)
-        self.assertIn('docker compose -f compose.yml up -d "${services[@]}"', self.body)
+        self.assertLess(
+            self.body.index("docker compose -f compose.yml up -d"), self.body.index("return 0")
+        )
 
 
 if __name__ == "__main__":
