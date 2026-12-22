@@ -78,7 +78,10 @@ jobs:
         run: npm run lint
 
       - name: Spelling
-        run: uvx typos@1.53.0 --config site/typos.toml docs/index.md docs/start docs/use docs/operate docs/understand docs/reference docs/contribute
+        run: |
+          # Only the folders that have pages already.
+          mapfile -t folders < <(ls -d docs/{start,use,operate,understand,reference,contribute} 2>/dev/null)
+          uvx typos@1.53.0 --config site/typos.toml docs/index.md "${folders[@]}"
 
       - name: Wording (hints, never fails)
         if: github.event_name == 'pull_request'
