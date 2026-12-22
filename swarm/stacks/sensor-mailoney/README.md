@@ -1,5 +1,9 @@
 # sensor-mailoney (#3593, phase 6)
 
+> `stack.yml` is generated from `addons/mailoney/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The decoy `hp-mailoney` as a swarm stack pinned to the homeserver
 (`node.labels.sensor == true`), publishing host port 25/tcp in `mode: host`.
 The image is the GHCR build of `arcane/home/honeypot-mailoney/mailoney`, pinned by digest from the

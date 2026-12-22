@@ -4,7 +4,7 @@
   "sensors": [
     {
       "id": "dns-honeypot",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "DNS honeypot",
       "what": "DNS: the names queried and the record types asked for",
@@ -83,7 +83,7 @@
     },
     {
       "id": "endlessh",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Endlessh",
       "what": "SSH tarpit: how long a client was held on a banner that never ends",
@@ -155,7 +155,7 @@
     },
     {
       "id": "mailoney",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Mailoney",
       "what": "SMTP: the envelopes and messages spammers and relay testers send",
