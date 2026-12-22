@@ -7,5 +7,5 @@ apiary-backup-essentials.service
 apiary-watch@ci-queue.service
 apiary-watch@main-health.service
 apiary-watch@nightly-images.service
-apiary-watch@base-image-repin.service
+apiary-watch@digest-bumps.service
 apiary-alarm-collect.service

@@ -1,0 +1,20 @@
+name: Base image pins
+
+# Moves the pinned ghcr.io/xore-inc/base-* images to the digests their tags have now, as a branch
+# bump/base-<run id> (docs/CI-CD.md, "Derived base images"). apiary-build builds the images.
+on:
+  schedule:
+    - cron: "40 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: base-pins
+  cancel-in-progress: false
+
+jobs:
+  pins:
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-base-pins.yml@2a3d39174b9f532cbaa6957397d6312be8480edd
+    permissions:
+      contents: write

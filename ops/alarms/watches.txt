@@ -8,4 +8,4 @@ homeserver feed-freshness 1h
 backup-host ci-queue 15min
 backup-host main-health 1h
 backup-host nightly-images 1h
-backup-host base-image-repin 1h
+backup-host digest-bumps 1h

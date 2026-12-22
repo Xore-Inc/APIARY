@@ -27,7 +27,14 @@ install -d -m 0755 "$root" "$root/bin" "$root/scripts" "$root/arcane/manifests"
 install -m 0755 "$here/apiary-watch" "$root/apiary-watch"
 install -m 0755 "$here/bin/gh" "$root/bin/gh"
 install -m 0644 "$repo"/scripts/{container-memory,disk-usage,compose-drift,es-doc-count,feed-freshness,pcap-flow,ci-queue,main-health}-watch.py "$root/scripts/"
-install -m 0644 "$repo"/scripts/{nightly-image-build.py,open-base-image-repin-pr.sh} "$root/scripts/"
+install -m 0644 "$repo/scripts/nightly-image-build.py" "$root/scripts/"
+# From apiary-build, at the commit modules/lock.json pins.
+PYTHONPATH="$repo/ops/swarm" python3 - "$repo" >"$root/scripts/bump-pr.sh" <<'PY'
+import modules, pathlib, sys
+commit = modules.lock(pathlib.Path(sys.argv[1]))["apiary-build"]["commit"]
+sys.stdout.buffer.write(modules.show("apiary-build", commit, "tools/bump-pr.sh"))
+PY
+chmod 0644 "$root/scripts/bump-pr.sh"
 install -m 0644 "$repo/docker-compose.arcane.yml" "$root/"
 install -m 0644 "$repo/arcane/manifests/home-production.json" "$root/arcane/manifests/"
 install -m 0644 "$here/units/apiary-watch@.service" "$systemd/"
