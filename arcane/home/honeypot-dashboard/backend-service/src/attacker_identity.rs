@@ -1594,7 +1594,7 @@ pub async fn entity_events(
         serde_json::from_value(doc).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
 
     let mut page =
-        EventsPage { total: 0, offset: q.offset, rows: Vec::new(), fingerprint_ips: None };
+        EventsPage { total: 0, offset: q.offset, pageable: 0, rows: Vec::new(), fingerprint_ips: None };
     if entity.evidence.is_empty() {
         return Ok(Json(page)); // pre-#2045 doc or a quiet window: no evidence recorded yet
     }
@@ -1617,6 +1617,7 @@ pub async fn entity_events(
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
 
     page.total = result["hits"]["total"]["value"].as_u64().unwrap_or(0);
+    page.pageable = page.total; // at most EVIDENCE_CAP
     page.rows = result["hits"]["hits"]
         .as_array()
         .map(|hits| hits.iter().map(row_from_hit).collect())
