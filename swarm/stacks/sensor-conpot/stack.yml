@@ -2,9 +2,7 @@
 #
 # #3593 (phase 6, #3587 phase A): the base Conpot persona hp-conpot (template
 # s7_200, the flagship ICS surface) as a sensor stack, pinned to the
-# homeserver. Same container as the conpot service in
-# arcane/home/honeypot-conpot/compose.yml, which stays defined as the rollback
-# under the legacy profile (see README.md next to this file).
+# homeserver. Same container as under Compose before.
 #
 # Differences a stack forces, and what covers them:
 # - The ports publish in `mode: host` on every node address (Compose bound

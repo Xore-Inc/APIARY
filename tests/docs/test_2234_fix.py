@@ -13,17 +13,16 @@ The fix in two parts (landed in this PR):
    deliberately not `${ES_HOST:-...}`. ES_HOST is the compose-level
    signal worker.py's new compose_route_preflight() checks, so a bare
    bring-up refuses to start named and fast even when a shared .env
-   already carries production captured-data flags. The captured-data
-   overlay sets the real ES_HOST alongside the llm-data/llm-backend
-   networks that make it reachable; the synthetic canary overlay
-   leaves it empty on purpose because it never tries to reach ES.
+   already carries production captured-data flags. The swarm
+   stack sets the real ES_HOST alongside the networks that make it
+   reachable; the synthetic canary overlay leaves it empty on purpose because it never tries to reach ES.
 
 2. llm-worker/worker.py: new compose_route_preflight() runs before
    es_preflight() and the cycle loop, raises RuntimeError when
    LLM_DRY_RUN is false and ES_HOST is empty. The error message
-   names docker-compose.captured-data-deploy.yml and the symptom
+   names the swarm stack and the symptom
    (synthetic-only network, no ES route) so the next operator
-   reading the log immediately knows which file to use.
+   reading the log immediately knows what to deploy.
 
 This test asserts the source-level contract for both parts.
 
@@ -43,7 +42,7 @@ import pytest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 BASE_COMPOSE = REPO_ROOT / "llm-worker" / "docker-compose.yml"
-CAPTURED_DATA_OVERLAY = REPO_ROOT / "llm-worker" / "docker-compose.captured-data.yml"
+STACK = REPO_ROOT / "swarm" / "stacks" / "llm-worker" / "stack.yml"
 WORKER = REPO_ROOT / "llm-worker" / "worker.py"
 
 PREFLIGHT = "compose_route_preflight"
@@ -106,25 +105,19 @@ def test_base_compose_forces_es_host_empty():
     )
 
 
-def test_captured_data_overlay_sets_real_es_host():
-    """The captured-data overlay must set a real ES_HOST (not ''),
-    so the captured-data path still works after the base compose
-    change."""
-    text = _read(CAPTURED_DATA_OVERLAY)
-    m = re.search(
-        r"^[ \t]+ES_HOST:[ \t]*'([^']+)'[ \t]*$",
-        text,
-        re.MULTILINE,
-    )
-    assert m, "captured-data overlay must set ES_HOST to a real URL"
-    assert m.group(1).strip(), f"captured-data overlay's ES_HOST must not be empty: {m.group(1)!r}"
+def test_stack_sets_real_es_host():
+    """The swarm stack must set a real ES_HOST (not ''), so captured-data
+    mode still works after the base compose change."""
+    text = _read(STACK)
+    m = re.search(r"^[ \t]+ES_HOST:[ \t]*['\"]?(https?://\S+?)['\"]?[ \t]*$", text, re.MULTILINE)
+    assert m, "swarm/stacks/llm-worker must set ES_HOST to a real URL"
 
 
 def test_compose_route_preflight_refuses_captured_data_without_es_host():
     """worker.py's compose_route_preflight() must raise RuntimeError
     when dry_run is false and ES_HOST is empty, with a message
-    that names the overlay entrypoint so the next operator reading
-    the log knows which file to use."""
+    that names the stack so the next operator reading the log knows
+    what to deploy."""
     node = _worker_function(PREFLIGHT)
     body = _function_source(node)
     # Must gate on dry_run -- synthetic canary must not raise
@@ -139,10 +132,10 @@ def test_compose_route_preflight_refuses_captured_data_without_es_host():
         and stmt.exc.func.id == "RuntimeError"
         for stmt in ast.walk(node)
     ), f"{PREFLIGHT} must raise RuntimeError when the gate fails"
-    # The error message must name the overlay
-    assert "docker-compose.captured-data-deploy.yml" in body, (
-        "the RuntimeError message must name the overlay entrypoint so "
-        "the next operator reading the log knows which file to use"
+    # The error message must name the stack
+    assert "swarm/stacks/llm-worker" in body, (
+        "the RuntimeError message must name the stack so "
+        "the next operator reading the log knows what to deploy"
     )
     # And name the symptom (synthetic-only network)
     assert "synthetic-only" in body, (

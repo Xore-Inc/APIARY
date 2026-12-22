@@ -3,15 +3,13 @@ name: Container memory watch
 # Scheduled sentinel for #4196: hp-apiary-backend was OOM-killed 28 times in
 # 40 minutes on 2026-12-01 with nothing reporting it, and afterwards sat at
 # 97% of its 1 GiB limit with a restart count of 0. scripts/container-memory-watch.py
-# opens (or appends to) one `container-memory-alarm` issue while any
-# hp-apiary-* container is OOM-killed, restarted in place, or at 90% of its
-# memory limit, and closes it on recovery.
+# opens (or appends to) one `container-memory-alarm` issue while a container of
+# the backend, workers or dashboard stacks is OOM-killed, restarted in place, or
+# at 90% of its memory limit, and closes it on recovery.
 #
-# #4961: since #3592 phase E the backend, workers and dashboard are Swarm
-# tasks; the hp-apiary-* prefix now finds only stopped rollback copies. The
-# sweep also takes each APIARY stack's task containers (--stack), counts a
-# retained task that was OOM-killed in the last 6 h (Swarm replaces it, so
-# no restart count ever rises), and fails if a stack has no running task.
+# #4961: Swarm replaces a killed task, so no restart count ever rises: the
+# sweep counts a retained task that was OOM-killed in the last 6 h, and fails
+# if a stack has no running task.
 #
 # Runs ON the homeserver runner: it reads that host's docker daemon directly,
 # the same reasoning disk-usage-watch.yml gives.
@@ -42,13 +40,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Sweep APIARY stack tasks and hp-apiary-* containers on this host
+      - name: Sweep APIARY stack tasks on this host
         env:
           GH_TOKEN: ${{ github.token }}
           WARN_PERCENT: ${{ inputs.warn_percent || '90' }}
         run: |
           python3 scripts/container-memory-watch.py \
-            --prefix hp-apiary- \
             --stack backend-api \
             --stack backend-workers \
             --stack dashboard \

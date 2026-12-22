@@ -2,8 +2,7 @@
 
 The VPS's public reverse proxy as a stack pinned to the edge node
 (`node.labels.edge == true`). It replaces the Compose services `traefik` and
-`traefik-log-rotate` in `vps/docker-compose.yml`, which stay defined behind
-`profiles: [legacy]` as the rollback.
+`traefik-log-rotate` in `vps/docker-compose.yml`.
 
 | | Compose (before) | stack |
 |---|---|---|
@@ -67,34 +66,7 @@ Their compose file names `vps-edge_proxy`, so dockerd cannot restore them at
 boot before swarm is up. `apiary-overlay-attach` starts them once it is
 (`start` lines in `ops/swarm/hosts/vps-overlay-attach.txt`).
 
-## Cutover (2026-12-21)
-
-1. Baseline: the status code of every Traefik host (APIARY and non-APIARY),
-   the canarytoken catch-all and the default route, plus a non-Cloudflare
-   request to 443, which must be dropped.
-2. Install the merged `vps/docker-compose.yml` and
-   `ops/swarm/hosts/vps-overlay-attach.txt` (timestamped backups) and restart
-   `apiary-overlay-attach`.
-3. `vps-apps`: create the sync (files only), rename the 12 old containers to
-   `<name>-pre-3595`, stop them with `restart=no`, and deploy the project.
-4. Traefik: stop `traefik` and `hp-traefik-log-rotate` and set `restart=no`,
-   then `stackctl ensure vps-traefik`.
-5. Probe again; it must match the baseline. The access log keeps growing, and
-   Filebeat on the homeserver keeps shipping it.
-6. Stop `autoheal` and `docker-socket-proxy` with `restart=no`.
-
 ## Rollback
 
-```bash
-# from the workstation
-ops/swarm/stackctl.py pause vps-traefik
-# on the VPS
-docker update --restart=unless-stopped traefik hp-traefik-log-rotate
-docker start traefik hp-traefik-log-rotate
-systemctl restart apiary-overlay-attach   # re-attaches the seven overlays (connect lines)
-```
-
-The non-APIARY socats keep working for the Compose Traefik: they are on
-`vps-edge_proxy`, which it joins. To go back to the old socat containers,
-`docker compose -p vps-apps down` on the project, then rename each
-`<name>-pre-3595` back and `docker start` it.
+The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".

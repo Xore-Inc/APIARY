@@ -13,14 +13,14 @@ dashboard cutover (#1628, completed 2026-08-22) — the Go dashboard is
 deleted from compose, and the TanStack Start + Rust tiers serve traffic.
 There is no runtime fallback and no profile gating left on the dashboard
 serving path (the dashboard project and, since #3592, the `backend-api` swarm
-stack; the old backend Compose projects keep only `legacy` rollback copies).
+stack; the old backend Compose projects are gone, #3956).
 Since 2026-10-30 the UI is Xore-Inc/apiary-dashboard (its own
 Arcane project); the in-repo `frontend-next` was removed in #3749. Other compose
 profiles still exist for optional/on-demand jobs and deprecated services
 elsewhere in the repo — `grep -rn 'profiles:' --include='*.yml'` finds
 all of them rather than this sentence trying to enumerate them and
 rotting again; as of this writing that turns up four distinct groups
-(`test`, `blackhole`, `file-extract`, `legacy`). `geoip-update` and
+(`test`, `canary`, `file-extract`, `legacy`). `geoip-update` and
 `threat-intel` were two of them until #4806 moved honeypot-init to the swarm
 stack `init`. `revdeck` used to be one of them until #4078 made that service
 default-on, and `mitm` until #3923 removed the sandbox compose's mitmproxy.
@@ -230,12 +230,9 @@ Two structural facts the diagram encodes deliberately, because both were
 got wrong in an earlier draft:
 
 - Only `auth-events-worker`, `llm-worker`, `ml-worker` and `vault-worker`
-  are top-level directories. `arcane/home/honeypot-attacker-identity-worker/`,
-  `-correlator-worker/`, `-payload-inventory-worker/` and
-  `-agent-intrusion-worker/` still exist as Arcane sync entries, but every
-  service in all four is `profiles: ["legacy"]` — retired under #1649,
-  defined only for rollback. The loops run as `WORKER_LOOPS` roles on the
-  dashboard's backend image, not as those stacks.
+  are top-level directories. Attacker identity, correlation, payload inventory and
+  agent intrusion run as `WORKER_LOOPS` roles of the backend image
+  (`swarm/stacks/backend-workers`).
 - The property that holds about sensor networking is that **no sensor
   stack joins the shared `honeynet` network** — each keeps its own
   (`cowrie_net`, `dionaea_net`, six `conpot_*_net`, `tanner_local`, …). A

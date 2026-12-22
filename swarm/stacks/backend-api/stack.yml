@@ -1,9 +1,8 @@
-# #3592 (#3587 phase E, group 5): the two HTTP services of the Rust backend
-# as a stack pinned to the homeserver, in place. `api` is the Compose
+# #3592 (#3587 phase E, group 5): the two HTTP services of the Rust backend as a
+# stack pinned to the homeserver, in place. `api` is the Compose
 # `backend-service` (hp-apiary-backend, project honeypot-dashboard-backend),
 # `mounted` is `backend-service-mounted` (hp-apiary-backend-mounted, project
-# honeypot-dashboard). Same routes, settings, volumes and host paths; the
-# Compose services stay as the rollback under the legacy profile (README.md).
+# honeypot-dashboard).
 #
 # Moving them to precision behind the host gateway (#3582 D1/D3) is a later,
 # separate step: one change per cutover (plan on #3592).

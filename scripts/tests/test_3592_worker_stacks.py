@@ -1,8 +1,7 @@
-"""#3592 (#3587 phase E): the standalone worker stacks match their Compose services."""
+"""#3592 (#3587 phase E): settings the worker stacks must keep."""
 
 from __future__ import annotations
 
-import re
 import unittest
 from pathlib import Path
 
@@ -16,11 +15,6 @@ except ImportError:  # pragma: no cover
 ROOT = Path(__file__).resolve().parents[2]
 
 # stack -> (Compose file, Compose service)
-WORKERS = {
-    "ml-worker": ("ml-worker/docker-compose.yml", "ml-worker"),
-    "auth-events-worker": ("auth-events-worker/docker-compose.yml", "auth-events-worker"),
-    "llm-worker": ("llm-worker/docker-compose.yml", "llm-worker"),
-}
 
 
 def load(rel: str) -> dict:
@@ -29,11 +23,6 @@ def load(rel: str) -> dict:
 
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
 class WorkerStacksTest(unittest.TestCase):
-    def test_compose_services_are_legacy(self) -> None:
-        for stack, (compose, service) in WORKERS.items():
-            svc = load(compose)["services"][service]
-            self.assertEqual(svc.get("profiles"), ["legacy"], stack)
-
     def test_pinned_to_the_homeserver_one_writer(self) -> None:
         for stack in WORKERS:
             for name, svc in load(f"swarm/stacks/{stack}/stack.yml")["services"].items():
@@ -56,37 +45,20 @@ class WorkerStacksTest(unittest.TestCase):
                 self.assertTrue(svc["read_only"], name)
                 self.assertEqual(svc["cap_drop"], ["ALL"], name)
 
-    def test_same_settings_as_compose(self) -> None:
-        for stack, (compose, service) in WORKERS.items():
-            old = load(compose)["services"][service]["environment"]
-            new = load(f"swarm/stacks/{stack}/stack.yml")["services"][service]["environment"]
-            for key in (
-                "POLL_INTERVAL",
-                "LOG_LEVEL",
-                "ML_ALERT_THRESHOLD",
-                "AUTH_EVENTS_PAGE_SIZE",
-            ):
-                if key in old:
-                    # A `${VAR:-default}` in Compose compares by its default.
-                    want = re.sub(r"^\$\{[A-Z_]+:-(.*)\}$", r"\1", str(old[key]))
-                    self.assertEqual(str(new[key]), want, f"{stack} {key}")
-
     def test_ml_home_net_stays_out_of_git(self) -> None:
         svc = load("swarm/stacks/ml-worker/stack.yml")["services"]["ml-worker"]
         self.assertNotIn("ML_HOME_NET", svc["environment"])
         self.assertIn("/run/secrets/ml_home_net", " ".join(svc["entrypoint"]))
 
     def test_llm_worker_stays_in_captured_data_mode(self) -> None:
-        live = load("llm-worker/docker-compose.captured-data.yml")["services"]["llm-worker"]
         svc = load("swarm/stacks/llm-worker/stack.yml")["services"]["llm-worker"]
         env = svc["environment"]
         self.assertEqual(env["LLM_DRY_RUN"], "false")
         self.assertEqual(env["LLM_ALLOW_CAPTURED_DATA"], "true")
-        self.assertEqual(env["OLLAMA_URL"], live["environment"]["OLLAMA_URL"])
+        self.assertRegex(env["LLM_EXPECTED_MODEL_DIGEST"], r"^[0-9a-f]{64}$")
         self.assertEqual(
-            env["LLM_EXPECTED_MODEL_DIGEST"], live["environment"]["LLM_EXPECTED_MODEL_DIGEST"]
+            env["LLM_PAYLOAD_ROOTS"], "/payloads/cowrie:/payloads/scripts/script-payloads"
         )
-        self.assertEqual(env["LLM_PAYLOAD_ROOTS"], live["environment"]["LLM_PAYLOAD_ROOTS"])
         self.assertEqual(svc["networks"], ["es", "ollama"])
         mounts = {m["target"]: m for m in svc["volumes"]}
         for target in ("/payloads/cowrie", "/payloads/scripts"):
@@ -104,24 +76,15 @@ class WorkerStacksTest(unittest.TestCase):
         self.assertEqual(env["KEYCLOAK_ISSUER_URL"], "http://keycloak:8080/realms/apiary")
 
 
-BACKEND_WORKERS = "arcane/home/honeypot-backend-workers/compose.yml"
-# stack service -> Compose service of honeypot-backend-workers
+WORKERS = ("ml-worker", "auth-events-worker", "llm-worker")
 BACKEND_SERVICES = {
-    "worker": "backend-worker",
-    "importer": "backend-worker-importer",
-    "enrichment": "backend-worker-enrichment",
-    "payload-inventory": "backend-worker-payload-inventory",
-    "cowrie-download-readable": "cowrie-download-readable",
-    "services-adapter": "services-adapter",
+    "worker",
+    "importer",
+    "enrichment",
+    "payload-inventory",
+    "cowrie-download-readable",
+    "services-adapter",
 }
-
-
-def compose_env(svc: dict) -> dict:
-    out = {}
-    for item in svc.get("environment", []):
-        key, _, value = item.partition("=")
-        out[key] = value
-    return out
 
 
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
@@ -130,13 +93,9 @@ class BackendWorkersStackTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.stack = load("swarm/stacks/backend-workers/stack.yml")
-        self.compose = load(BACKEND_WORKERS)
 
-    def test_every_compose_service_moves_and_stays_as_legacy(self) -> None:
-        self.assertEqual(set(self.compose["services"]), set(BACKEND_SERVICES.values()))
-        self.assertEqual(set(self.stack["services"]), set(BACKEND_SERVICES))
-        for name, svc in self.compose["services"].items():
-            self.assertEqual(svc.get("profiles"), ["legacy"], name)
+    def test_every_worker_service_is_there(self) -> None:
+        self.assertEqual(set(self.stack["services"]), BACKEND_SERVICES)
 
     def test_one_writer_on_the_homeserver(self) -> None:
         for name, svc in self.stack["services"].items():
@@ -168,34 +127,6 @@ class BackendWorkersStackTest(unittest.TestCase):
             # #3790: the fleet's public addresses never in git.
             self.assertNotIn("HONEYPOT_SELF_IPS", env, name)
             self.assertEqual(env["HONEYPOT_SELF_IPS_FILE"], "/run/secrets/self_ips", name)
-
-    def test_same_loops_and_settings_as_compose(self) -> None:
-        for new_name, old_name in BACKEND_SERVICES.items():
-            old = compose_env(self.compose["services"][old_name])
-            new = self.stack["services"][new_name].get("environment", {})
-            for key in (
-                "WORKER_LOOPS",
-                "BACKEND_ROLE",
-                "LISTEN_ADDR",
-                "PAYLOAD_DIRS",
-                "IMPORTER_STATE",
-            ):
-                if key in old:
-                    self.assertEqual(str(new[key]), old[key], f"{new_name} {key}")
-            for key in old:
-                self.assertIn(
-                    key,
-                    set(new) | {"ELASTICSEARCH_PASSWORD", "HONEYPOT_SELF_IPS"},
-                    f"{new_name} lost {key}",
-                )
-
-    def test_same_mount_targets_as_compose(self) -> None:
-        for new_name, old_name in BACKEND_SERVICES.items():
-            old = set()
-            for m in self.compose["services"][old_name].get("volumes", []):
-                old.add(m["target"] if isinstance(m, dict) else m.split(":")[1])
-            new = {m["target"] for m in self.stack["services"][new_name].get("volumes", [])}
-            self.assertEqual(new, old, new_name)
 
     def test_no_network_services_stay_isolated(self) -> None:
         for name, net in (("enrichment", "isolated"), ("services-adapter", "adapter")):

@@ -1,10 +1,9 @@
 # llm: Ollama on the homeserver GPU (#3594)
 
-Phase 7 step 3 of [`docs/SWARM-GPU.md`](../../../docs/SWARM-GPU.md). One
-replica of Ollama, pinned to `node.labels.gpu == true`, reserving the whole
-card (`NVIDIA-GPU: 1`). It replaces the Compose `ollama` in
-`analysis/ghidra/docker-compose.ghidra.yml`, which stays behind the `legacy`
-profile as the rollback.
+Phase 7 step 3 of [`docs/SWARM-GPU.md`](../../../docs/SWARM-GPU.md). One replica
+of Ollama, pinned to `node.labels.gpu == true`, reserving the whole card
+(`NVIDIA-GPU: 1`). It replaces the Compose `ollama` in
+`analysis/ghidra/docker-compose.ghidra.yml`.
 
 ## How the card reaches the task
 
@@ -40,14 +39,14 @@ All of them reach `ollama:11434` on the attachable overlay `llm_ollama`:
 | Consumer | How it joins |
 |---|---|
 | `galah-broker` stack | stack network `llm` (external) |
-| `hp-apiary-backend` (Compose) | `connect` line in `ops/swarm/hosts/homeserver-overlay-attach.txt` |
+| `backend-api` stack | stack network (external) |
 | host units (`honeypot-ghidra-worker`, `gpu-queue-drain`, `model-drift`, `llm-injection-suite`) | `127.0.0.1:11434` -> `ollama-loopback` (socat) in the `ghidra` stack (#4974) |
 | Rev-Deck (`ghidra` stack) | stack network `llm` (external) |
 
 ## One GPU owner at a time
 
 Swarm does not see Compose or `docker run` device requests. While the #3706
-benchmark (or the legacy Ollama) holds the card, this stack is paused and the
+benchmark holds the card, this stack is paused and the
 forwarder is stopped:
 
 ```sh
@@ -58,12 +57,5 @@ ops/swarm/stackctl.py resume
 
 ## Rollback
 
-```sh
-ops/swarm/stackctl.py pause llm ghidra   # the ghidra stack's relay holds 127.0.0.1:11434
-cd analysis/ghidra   # the live checkout on the homeserver
-docker compose -f docker-compose.ghidra.yml -f docker-compose.ghidra.gpu.yml up -d ollama
-```
-
-`ghidra-ollama-1` joins `honeypot-llm` and `galah-broker_back` with the alias
-`ollama`, so the backend (still on `honeypot-llm`) and the broker (still on
-`back`) find it again without a config change.
+The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".

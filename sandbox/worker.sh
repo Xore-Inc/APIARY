@@ -54,8 +54,8 @@ sweep_stranded_running() {
 }
 
 # import_pcap JOB SHA: index export/JOB.host.pcap in Arkime, tagged sandbox-SHA.
-# #5002: capture is the swarm service elk_arkime-capture (the Compose name is
-# only its rollback), so the running container is looked up. Its start command
+# #5002: capture is the swarm service elk_arkime-capture, so its running task's
+# container is looked up. Its start command
 # exports the credentials from the secret files, which a `docker exec` does not
 # inherit, so they are read again here, inside the container. stderr is kept:
 # a silenced failure hid the stopped container.

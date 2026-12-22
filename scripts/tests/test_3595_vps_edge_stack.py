@@ -1,5 +1,5 @@
 """#3595 (#3587 phase H step 4): the vps-edge stack and the edge-* gateways do
-what the VPS Compose socat-hp-* bridges and oidc-* gateways did."""
+what the socat-hp-* bridges and oidc-* gateways do for the public routes."""
 
 from __future__ import annotations
 
@@ -12,20 +12,19 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 STACKS = ROOT / "swarm/stacks"
-COMPOSE = yaml.safe_load((ROOT / "vps/docker-compose.yml").read_text())
-CS = COMPOSE["services"]
 EDGE = yaml.safe_load((STACKS / "vps-edge/stack.yml").read_text())
 ES = EDGE["services"]
 
 # Compose bridge -> (vps-edge service, network)
 BRIDGES = {
-    "socat-hp-http": ("http", "proxy"),
-    "socat-hp-snare": ("snare", "proxy"),
-    "socat-hp-canarytokens": ("canarytokens", "proxy"),
-    "socat-hp-hellpot": ("hellpot", "proxy"),
-    "socat-hp-galah": ("galah", "proxy"),
-    "socat-hp-keycloak": ("keycloak", "proxy"),
-    "socat-hp-dashboard-next": ("dashboard-next", "dashboard"),
+    # alias Traefik routes to: (service, network, listen port, homeserver port)
+    "socat-hp-http": ("http", "proxy", 8081, 19081),
+    "socat-hp-snare": ("snare", "proxy", 8082, 19082),
+    "socat-hp-canarytokens": ("canarytokens", "proxy", 8083, 19427),
+    "socat-hp-hellpot": ("hellpot", "proxy", 8084, 8090),
+    "socat-hp-galah": ("galah", "proxy", 8085, 8890),
+    "socat-hp-keycloak": ("keycloak", "proxy", 8080, 18080),
+    "socat-hp-dashboard-next": ("dashboard-next", "dashboard", 8092, 19092),
 }
 # Compose gateway -> (stack, service, network Traefik reaches it on, client dir)
 GATEWAYS = {
@@ -37,15 +36,9 @@ GATEWAYS = {
 }
 # Settings the stacks take from gateway.cfg (they name the public domain),
 # the secret-file paths that moved, and the default the linter makes us drop.
-CFG_KEYS = {
-    "OAUTH2_PROXY_OIDC_ISSUER_URL": "oidc_issuer_url",
-    "OAUTH2_PROXY_BACKEND_LOGOUT_URL": "backend_logout_url",
-    "OAUTH2_PROXY_REDIRECT_URL": "redirect_url",
-}
-MOVED_FILES = {
-    "OAUTH2_PROXY_CLIENT_SECRET_FILE": "/run/secrets/oidc/client-secret",
-    "OAUTH2_PROXY_COOKIE_SECRET_FILE": "/run/secrets/oidc/cookie-secret",
-}
+
+
+ROLE = {"traefik-dashboard": "admin"}  # every other gateway: <client>:access
 
 
 def stack(name: str) -> dict:
@@ -64,27 +57,17 @@ def words(cmd) -> list[str]:
 
 
 class VpsEdgeStackTest(unittest.TestCase):
-    def test_compose_copies_are_legacy(self) -> None:
-        for name in [*BRIDGES, *GATEWAYS, "socat-hp-canarytokens-dns"]:
-            self.assertEqual(CS[name].get("profiles"), ["legacy"], name)
-
     def test_bridges_forward_the_same_ports_under_the_old_names(self) -> None:
-        for name, (svc, net) in BRIDGES.items():
-            compose = words(CS[name]["command"])
-            # dashboard-next's target came from .env with these defaults.
-            compose = [
-                w.replace("${DASHBOARD_CANDIDATE_HOST:-10.8.0.2}", "10.8.0.2").replace(
-                    "${DASHBOARD_CANDIDATE_PORT:-19092}", "19092"
-                )
-                for w in compose
-            ]
-            self.assertEqual(words(ES[svc]["command"]), compose, name)
+        for name, (svc, net, listen, target) in BRIDGES.items():
+            self.assertEqual(
+                words(ES[svc]["command"]),
+                [f"TCP4-LISTEN:{listen},fork,reuseaddr", f"TCP4:10.8.0.2:{target}"],
+                name,
+            )
             self.assertEqual(ES[svc]["networks"][net]["aliases"], [name])
-            self.assertEqual(ES[svc]["image"], CS[name]["image"], name)
-            listen = re.search(r"LISTEN:(\d+)", compose[0]).group(1)
             check = " ".join(ES[svc]["healthcheck"]["test"])
             # Reads the listening socket, never connects (a fake honeypot hit).
-            self.assertIn(f"00000000:{int(listen):04X} ", check)
+            self.assertIn(f"00000000:{listen:04X} ", check)
             self.assertIn("/proc/net/tcp", check)
             self.assertNotIn("TCP4:", check)
 
@@ -95,65 +78,62 @@ class VpsEdgeStackTest(unittest.TestCase):
         servers = dynamic["http"]["services"]["honeypot-dashboard"]["loadBalancer"]["servers"]
         self.assertEqual(servers, [{"url": "http://tasks.dashboard-next:8092"}])
 
-    def test_canarytokens_dns_keeps_host_network_and_caps(self) -> None:
-        c, s = CS["socat-hp-canarytokens-dns"], ES["canarytokens-dns"]
-        self.assertEqual(words(s["command"]), words(c["command"]))
-        self.assertEqual(s["networks"], ["hostnet"])
-        self.assertEqual(EDGE["networks"]["hostnet"], {"external": True, "name": "host"})
-        for key in ("user", "cap_drop", "cap_add", "read_only"):
-            self.assertEqual(s[key], c[key], key)
-        self.assertEqual(s["deploy"]["update_config"]["order"], "stop-first")
-        # The health check never sends a datagram (that would be a fake query).
-        self.assertIn("/proc/net/udp6", " ".join(s["healthcheck"]["test"]))
-
-    def test_gateways_keep_their_settings(self) -> None:
+    def test_gateways_keep_their_login_rules(self) -> None:
         for name, (stack_name, svc, net, client) in GATEWAYS.items():
             s = stack(stack_name)["services"][svc]
-            compose, stacked = env(CS[name]), env(s)
-            for key in CFG_KEYS:
-                compose.pop(key)
-            for key, path in MOVED_FILES.items():
-                self.assertEqual(
-                    compose.pop(key), f"/run/oidc-secrets/{key.split('_')[2].lower()}-secret"
-                )
-                self.assertEqual(stacked.pop(key), path)
-            self.assertEqual(compose.pop("OAUTH2_PROXY_PASS_ACCESS_TOKEN"), "false")
-            self.assertEqual(stacked, compose, name)
+            settings = env(s)
+            want = {
+                "PROVIDER": "keycloak-oidc",
+                "CLIENT_ID": client,
+                "ALLOWED_ROLES": f"{client}:{ROLE.get(client, 'access')}",
+                "CODE_CHALLENGE_METHOD": "S256",
+                "COOKIE_SECURE": "true",
+                "COOKIE_HTTPONLY": "true",
+                "COOKIE_EXPIRE": "30m",
+                "SKIP_AUTH_STRIP_HEADERS": "true",
+                "PASS_AUTHORIZATION_HEADER": "false",
+                "CLIENT_SECRET_FILE": "/run/secrets/oidc/client-secret",
+                "COOKIE_SECRET_FILE": "/run/secrets/oidc/cookie-secret",
+            }
+            for key, value in want.items():
+                self.assertEqual(settings[f"OAUTH2_PROXY_{key}"], value, f"{name} {key}")
             self.assertEqual(s["command"], ["--config=/run/secrets/oidc/gateway.cfg"])
-            self.assertEqual(s["image"], CS[name]["image"])
             mount = s["volumes"][0]
             self.assertEqual(mount["source"], f"/root/vps/secrets/oidc/{client}")
             self.assertEqual(mount["target"], "/run/secrets/oidc")
             self.assertTrue(mount["read_only"])
             self.assertEqual(s["networks"][net]["aliases"], [name])
 
-    def test_gateway_config_script_writes_the_domain_settings(self) -> None:
-        script = (ROOT / "vps/oidc-gateway-config.sh").read_text()
-        for key in CFG_KEYS.values():
-            self.assertIn(f"{key} = ", script)
-        for _, _, _, client in GATEWAYS.values():
-            self.assertIn(f"{client}:", script)
-        self.assertIn("traefik-dashboard:traefik", script)
-
-    def test_traefik_joins_every_new_overlay(self) -> None:
-        """Via apiary-overlay-attach `connect` lines, not its compose file, so a
-        dockerd restore of Traefik never depends on swarm (#3837)."""
-        attach = (ROOT / "ops/swarm/hosts/vps-overlay-attach.txt").read_text()
-        connected = set(re.findall(r"^connect traefik (\S+)\s*$", attach, re.M))
-        wanted = {f"vps-edge_{n}" for n in ("proxy", "dashboard", "traefik-gw")} | {
-            f"{st}_front" for st, *_ in GATEWAYS.values() if st != "vps-edge"
-        }
-        self.assertEqual(connected, wanted)
-        nets = COMPOSE["networks"]
-        for n in CS["traefik"]["networks"]:
-            self.assertNotEqual(nets[n].get("driver"), "overlay", n)
-            self.assertNotIn(nets[n].get("name"), wanted, n)
+    def test_gateway_networks_are_attachable(self) -> None:
         for n in ("proxy", "dashboard", "traefik-gw"):
             self.assertTrue(EDGE["networks"][n]["attachable"], n)
         for st, *_ in GATEWAYS.values():
             if st != "vps-edge":
                 front = stack(st)["networks"]["front"]
                 self.assertTrue(front["attachable"] and front["internal"], st)
+
+    def test_canarytokens_dns_keeps_host_network_and_caps(self) -> None:
+        s = ES["canarytokens-dns"]
+        self.assertEqual(
+            words(s["command"]),
+            ["-T", "5", "UDP6-RECVFROM:53,ipv6only=1,reuseaddr,fork", "UDP4:10.8.0.2:19354"],
+        )
+        self.assertEqual(s["networks"], ["hostnet"])
+        self.assertEqual(EDGE["networks"]["hostnet"], {"external": True, "name": "host"})
+        self.assertEqual(s["cap_drop"], ["ALL"])
+        self.assertEqual(s["cap_add"], ["NET_BIND_SERVICE"])
+        self.assertTrue(s["read_only"])
+        self.assertEqual(s["deploy"]["update_config"]["order"], "stop-first")
+        # The health check never sends a datagram (that would be a fake query).
+        self.assertIn("/proc/net/udp6", " ".join(s["healthcheck"]["test"]))
+
+    def test_gateway_config_script_writes_the_domain_settings(self) -> None:
+        script = (ROOT / "vps/oidc-gateway-config.sh").read_text()
+        for key in ("oidc_issuer_url", "backend_logout_url", "redirect_url"):
+            self.assertIn(f"{key} = ", script)
+        for _, _, _, client in GATEWAYS.values():
+            self.assertIn(f"{client}:", script)
+        self.assertIn("traefik-dashboard:traefik", script)
 
     def test_client_secret_sync_restarts_the_swarm_gateways(self) -> None:
         text = (ROOT / "arcane/home/honeypot-keycloak/keycloak/sync-client-secrets.sh").read_text()

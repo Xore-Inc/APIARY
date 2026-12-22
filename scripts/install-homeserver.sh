@@ -6,11 +6,17 @@
 #
 # Scope: this script provisions a MANUALLY installed base Ubuntu Server or
 # Rocky Linux 10 system into a running APIARY homeserver (Docker, NVIDIA/GPU
-# stack, Arcane, WireGuard, the repo checkout, secret restore, and starting
-# the Compose stacks in dependency order). It does NOT partition disks or
+# stack, Arcane, WireGuard, the repo checkout, secret restore, the one-time
+# setup containers and the host services). It does NOT partition disks or
 # install the OS itself — that's docs/autoinstall/homeserver-user-data.yaml
 # on Ubuntu, or a kickstart on Rocky (#2730), run once, separately, before
 # this script ever sees the box.
+#
+# Swarm stacks: Elasticsearch, Keycloak, the dashboard, the workers and all
+# sensors run as swarm stacks (swarm/stacks/<name>/README.md). This script does
+# not deploy them. A step that needs one checks for it (require_stack) and
+# otherwise fails with the command to run on the admin workstation; run the
+# installer again afterwards, finished steps are skipped.
 #
 # Distro support: every package operation goes through the pkg_* shim rather
 # than calling apt-get directly, and $DISTRO_FAMILY (debian|rhel) is resolved
@@ -231,19 +237,40 @@ pkg_install() {
   esac
 }
 
-# Arcane materializes each stack's directory with its compose file named exactly
-# as the manifest's dockerComposePath says -- which is compose.yml for the 33
-# honeypot-* stacks but docker-compose.yml for auth-events-worker, llm-worker
-# and ml-worker. Steps that hardcoded compose.yml silently did nothing for
-# those three (#2817). Resolve it instead of assuming.
-stack_compose_file() {
-  local dir="$1" f
-  for f in compose.yml docker-compose.yml; do
-    [[ -f "$dir/$f" ]] && {
-      printf '%s\n' "$f"; return 0
+# require_stack <stack>: the stack is deployed and every service has all its
+# tasks running (a task counts once its health check passes). Waits
+# STACK_WAIT_SECONDS for a stack that is still starting.
+require_stack() {
+  local stack="$1" waited=0 services pending
+  services=$(docker service ls --filter "label=com.docker.stack.namespace=$stack" --format '{{.Name}}')
+  if [[ -z "$services" ]]; then
+    echo "The swarm stack '$stack' is not deployed. On the admin workstation, in the repo checkout:" >&2
+    echo "  python3 -I ops/swarm/stackctl.py ensure $stack   (secrets first: swarm/stacks/$stack/README.md)" >&2
+    echo "This host must be a manager of the swarm. Then run this installer again; it continues here." >&2
+    return 1
+  fi
+  while :; do
+    pending=$(docker service ls --filter "label=com.docker.stack.namespace=$stack" \
+      --format '{{.Name}} {{.Replicas}}' | awk '{split($2, r, "/"); if (r[1] != r[2]) print $1 " " $2}')
+    [[ -z "$pending" ]] && {
+      echo "stack $stack is running"; return 0
     }
+    ((waited >= ${STACK_WAIT_SECONDS:-300})) && break
+    sleep 5
+    waited=$((waited + 5))
   done
+  echo "stack $stack is not complete: ${pending//$'\n'/, }" >&2
   return 1
+}
+
+# es_curl <curl args>: Elasticsearch over its overlay, with the admin login of
+# this host's tools (/etc/apiary, restored with the essentials archive).
+es_curl() {
+  docker run --rm -i --network apiary-es \
+    -v /etc/apiary/es-ca/ca.crt:/ca.crt:ro \
+    -v /etc/apiary/es-clients/apiary-admin.curlrc:/es.curlrc:ro --user 0:0 \
+    ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e \
+    -K /es.curlrc --cacert /ca.crt -sS -m 20 "$@"
 }
 
 # ---------------------------------------------------------------------------
@@ -1010,35 +1037,21 @@ EOF
 # 1:1 for everything except the DNS stack, which the backup captured a bare .env for
 # (no compose file was ever backed up for it -- see step_technitium_provision,
 # which reconstructs a minimal one since it isn't part of this git repo).
-# Stacks whose .env is restored from the backup host. This used to be a
-# hardcoded list of 17 and had silently drifted: the manifest carries 37
-# stacks, and the 2026-09-03 rebuild's backup held 38 real .env files, so 20
-# stacks with genuine secrets in the backup were never even looked for and got
-# .env.example placeholders from step_bootstrap_missing_envs instead
-# (honeypot-canarytokens, -beelzebub, -galah, -hellpot, -elasticpot,
-# -sentrypeer, -mailoney, -dicompot, -dns-honeypot, -citrix-honeypot,
-# -cisco-asa-honeypot, -rdp-honeypot, -endlessh, -dashboard-backend, the five
-# workers, ...). Derived from the Arcane manifest now -- the same single source
-# of truth step_arcane_import_stacks and step_bootstrap_missing_envs already
-# drive off -- so adding a stack there cannot leave its secrets behind again.
-#
-# honeypot-stack is appended explicitly: it is not in the manifest but does
-# hold a real, populated .env on the live host (confirmed during #1609's backup
-# pass), so dropping it would lose real configuration.
+# env_restore_stacks [stage]: every .env in the unpacked archive, or, for the
+# scp fallback, the projects known to hold one. The stack READMEs create swarm
+# secrets from these files, so projects without a Compose file count too.
 env_restore_stacks() {
-  local manifest="$REPO_DIR/arcane/manifests/home-production.json"
-  if [[ -r "$manifest" ]]; then
-    {
-      jq -r '.[].syncName' "$manifest"
-      echo honeypot-stack
-    } | sort -u
-  else
-    # Pre-clone fallback only -- the manifest lives in the repo checkout.
-    printf '%s\n' honeypot-keycloak honeypot-init honeypot-cowrie honeypot-dionaea \
-      honeypot-conpot honeypot-dnp3 honeypot-http honeypot-multipot honeypot-dashboard \
-      honeypot-payload-analysis honeypot-tanner honeypot-elk honeypot-utilities \
-      honeypot-stack ghidra ghosts technitium
+  local stage="${1:-}" manifest="$REPO_DIR/arcane/manifests/home-production.json"
+  if [[ -n "$stage" ]]; then
+    find "$stage/homeserver/env" -maxdepth 1 -name '*.env' -printf '%f\n' | sed 's/\.env$//' | sort
+    return
   fi
+  {
+    printf '%s\n' honeypot-keycloak honeypot-init honeypot-elk honeypot-tanner honeypot-canarytokens \
+      honeypot-backend-workers honeypot-utilities auth-events-worker ml-worker llm-worker \
+      apiary-dashboard ghosts technitium honeypot-stack
+    [[ ! -r "$manifest" ]] || jq -r '.[].syncName' "$manifest"
+  } | sort -u
 }
 
 # The stack .env files come out of the newest essentials archive on the LOCAL
@@ -1134,7 +1147,7 @@ step_restore_env_files() {
       echo "WARNING: no backed-up .env found for $name at $src (may not have existed pre-rebuild)"
       missing=$((missing + 1))
     fi
-  done < <(env_restore_stacks)
+  done < <(env_restore_stacks "$stage")
   [[ -z "$stage" ]] || rm -rf "$stage"
   echo "restored $restored .env file(s), $missing missing"
   if [[ $restored -eq 0 ]]; then
@@ -1148,65 +1161,15 @@ step_restore_env_files() {
 # ---------------------------------------------------------------------------
 # Phase 8 — stack provisioning + startup, in dependency order
 # ---------------------------------------------------------------------------
-# Format: "dockge-stack-name|repo-relative-compose-file"
-# Order matters for the first three entries only (see STACK-REBUILD.md):
-# Elasticsearch (honeypot-elk) must be healthy BEFORE honeypot-init runs its
-# elasticsearch-setup/arkime-init one-shot jobs, which is the OPPOSITE of
-# what a naive alphabetical/README-table order would suggest and is the #1
-# trap STACK-REBUILD.md documents from the first live reset (2026-08-02).
-# Everything after honeypot-init has no real cross-stack ordering
-# requirement (shared volumes are non-external and get created empty by
-# whichever stack starts first).
-# #1502: the 32 honeypot-* stacks (STACK_DEFS' old 21 plus the 11 that had
-# drifted out of it -- see arcane/manifests/home-production.json's own
-# generation history) are no longer symlinked in from a shared
-# /var/stacks/apiary checkout. Each one's build context and config now
-# lives self-contained under arcane/home/<name>/ (or, for the 6 stacks that
-# were already self-contained before this migration -- auth-events-worker,
-# llm-worker, ml-worker, analysis/ghidra, sandbox/ghosts, technitium -- at its
-# existing path), and Arcane's own directory-aware Git sync owns
-# materializing and deploying it, driven by this manifest.
+# Order: Elasticsearch (a stack) must run BEFORE honeypot-init's
+# elasticsearch-setup/arkime-init jobs, the first trap docs/STACK-REBUILD.md
+# documents from the first live reset (2026-08-02).
 #
-# #1505: of those 6, three (auth-events-worker, llm-worker, ml-worker) are
-# now ALSO imported by step_arcane_import_stacks below -- confirmed to have
-# no host-local state beyond .env (no bind-mounted persistent directories,
-# no ownership requirements a generic directory sync wouldn't already get
-# right), so folding them in was safe without a disposable host to verify
-# against. Their old dedicated steps (step_auth_events_worker_start,
-# step_ml_worker_start, step_llm_worker_selftest) are kept, but trimmed down
-# to just the parts Arcane's own sync can't do: readiness verification
-# (polling each container's own log line, since neither has a Docker
-# HEALTHCHECK Arcane's `up --wait` could rely on alone -- see each step's
-# own comment, #593) and, for llm-worker, its actual --selftest invocation.
-#
-# The other 3 stay fully on their own dedicated steps, deliberately not
-# folded in:
-#   - technitium (step_technitium_provision/-start/-verify): real host-local state
-#     beyond .env -- config/ (zones, settings, blocklists)
-#     directory that needs non-root ownership for its distroless image
-#     (chown 65532:65532). #1502's own cutover lost this exact state once
-#     already (disclosed in that issue's own comments) when it wasn't
-#     accounted for -- a generic Arcane directory sync has no way to know
-#     about it either.
-#   - analysis/ghidra (step_ghidra_stack_provision/-start): needs a second,
-#     conditional compose file layered on top (docker-compose.ghidra.gpu.yml,
-#     only when ENABLE_GPU_STACK=true) that the Arcane manifest's single
-#     dockerComposePath can't express, plus the relative-build-context
-#     breakage this step's own comment already documents from the first
-#     live attempt to symlink only the compose file instead of the whole
-#     directory. GPU-stack correctness is expensive to get wrong and hard
-#     to verify without a GPU-enabled disposable host.
-#   - sandbox/ghosts (step_ghosts_host_install): ghosts-api's remote Git
-#     build context (GHOSTS.git#<ref>:src) hits a confirmed Arcane v2.8.0
-#     limitation (#1506 -- its image-prep step only resolves refs under
-#     refs/heads/, so a tag or commit SHA both fail) -- not unverified, but
-#     confirmed *broken* through Arcane's own directory sync today. Folding
-#     this in would trade a working installer step for a non-functional one.
-# All three needed the same kind of live verification this honeypot-*
-# replacement got before being deemed safe to fold in; pihole/ghidra/ghosts
-# either failed that bar for a real reason above, or -- for pihole and
-# ghidra specifically -- couldn't be checked at all without a disposable
-# test host to break, which wasn't a safe call to make unilaterally.
+# What still runs on Compose, and why, is the manifest below: one-time setup
+# containers (swarm jobs loop on this cluster, #4910) and the privileged
+# nested daemon of the tanner stack (#4838). Technitium and sandbox/ghosts are
+# Compose too, with their own steps: host-local state and a build context
+# Arcane's directory sync can't express (#1506).
 ARCANE_STACK_MANIFEST="$REPO_DIR/arcane/manifests/home-production.json"
 
 # The four Keycloak provisioner scripts moved under arcane/home/honeypot-keycloak/
@@ -1217,12 +1180,6 @@ ARCANE_STACK_MANIFEST="$REPO_DIR/arcane/manifests/home-production.json"
 # One variable so a single fix keeps covering all four, as their own comments
 # intend.
 KEYCLOAK_PROVISION_DIR="$REPO_DIR/arcane/home/honeypot-keycloak/keycloak"
-
-# Rev·Deck's upstream source (see step_revdeck_source). Deliberately NOT in the
-# required-config list above: revdeck is an optional analyst UI, and a host that
-# cannot reach GitHub should still complete an install without it. Override in
-# the answer file to build from a fork or an internal mirror.
-REVDECK_REPO_URL="${REVDECK_REPO_URL:-https://github.com/biniamf/ai-reverse-engineering}"
 
 # arcane_api <method> <path> [json-body] -- authenticated call against this
 # host's own Arcane instance. ARCANE_URL/ARCANE_API_TOKEN are operator-
@@ -1353,10 +1310,10 @@ step_arcane_import_stacks() {
     # deadlocked on itself until honeypot-elk was imported out of band by hand.
     #
     # Deploy order is not this step's job. start-elasticsearch -> start-init ->
-    # start-remaining exist precisely to honour the ordering
-    # docs/STACK-REBUILD.md documents, they run immediately after this step,
-    # and they cover every stack imported here. Syncing without deploying keeps
-    # exactly one place responsible for start order.
+    # start-tanner-docker exist precisely to honour the ordering
+    # docs/STACK-REBUILD.md documents, and they cover every project imported
+    # here. Syncing without deploying keeps exactly one place responsible for
+    # start order.
 
     if [[ "$status" != "success" ]]; then
       # Reported for every stack now, not only ones without a staged .env: the
@@ -1368,15 +1325,11 @@ step_arcane_import_stacks() {
       echo "  $name: sync reported '$status' (often expected pre-secrets -- see: $resp)"
       failures=$((failures + 1))
     fi
-    # #1505: also imports auth-events-worker/llm-worker/ml-worker -- see this
-    # file's own header comment (Phase 8) for why those 3 of the 6 non-
-    # honeypot-* stacks were safe to fold in and the other 3 (pihole, ghidra,
-    # ghosts) deliberately weren't.
     # Entries from another repository are always imported (that repository
     # owns its own stack list). apiary entries sync the installer's GIT_REF, as
     # the checkout itself does; other repositories sync the branch their entry
     # names (apiary-dashboard has no production branch).
-  done < <(jq -r --arg ref "$GIT_REF" '.[] | select((.gitRepo != "apiary") or (.syncName | startswith("honeypot-")) or (.syncName as $n | ["auth-events-worker","llm-worker","ml-worker"] | index($n) != null)) | [.syncName, .dockerComposePath, .gitRepo, (if .gitRepo == "apiary" then $ref else .branch end)] | @tsv' "$ARCANE_STACK_MANIFEST")
+  done < <(jq -r --arg ref "$GIT_REF" '.[] | select(.syncName | startswith("honeypot-")) | [.syncName, .dockerComposePath, .gitRepo, (if .gitRepo == "apiary" then $ref else .branch end)] | @tsv' "$ARCANE_STACK_MANIFEST")
 
   echo "$failures stack(s) reported a non-success initial sync (see above -- often just missing secrets, not a hard failure)."
   return 0
@@ -1464,59 +1417,8 @@ step_bootstrap_missing_envs() {
       n=$((n + 1))
       echo "bootstrapped placeholder .env for $name from ${example#"$REPO_DIR"/}"
     fi
-  done < <(jq -r '.[] | select((.syncName | startswith("honeypot-")) or (.syncName as $n | ["auth-events-worker","llm-worker","ml-worker"] | index($n) != null)) | [.syncName, .dockerComposePath] | @tsv' "$ARCANE_STACK_MANIFEST")
+  done < <(jq -r '.[] | select(.syncName | startswith("honeypot-")) | [.syncName, .dockerComposePath] | @tsv' "$ARCANE_STACK_MANIFEST")
   echo "Bootstrapped $n placeholder .env file(s) — review for CHANGE_ME values."
-}
-
-# #2498: honeypot-canarytokens' compose interpolates
-# ${CANARY_PUBLIC_HOSTNAME:-honeypot.example}, and until now nothing in any
-# deploy path ever supplied the real value -- the sed passes reach only
-# vps/traefik/dynamic.yml, step_bootstrap_missing_envs copies this stack's
-# .env.example verbatim (shipped placeholder included), there is no second
-# domain-scoped variable inside this stack's own interpolation scope to chain
-# a compose-level fallback onto, and step_restore_env_files can only restore
-# what a LAN backup once captured. Every fresh install baked unresolvable
-# 'honeypot.example' into every created token unless an operator hand-typed
-# the apex afterwards -- the exact same bare-apex string this config already
-# knows (and validates non-placeholder, above) as KEYCLOAK_PUBLIC_DOMAIN, and
-# the exact string docs/CGNAT-DEPLOYMENT.md instructs typing into this stack's
-# .env by hand. Runs AFTER both env steps above so it sees whichever of
-# {restored backup, example copy} landed:
-#   - key absent                    -> appended with the apex
-#   - empty or shipped 'honeypot.example' -> replaced with the apex
-#   - anything else                 -> left untouched (a real hand-set override
-#                                      always wins; re-runs stay idempotent)
-step_seed_canary_public_hostname() {
-  # CANARY_STACK_DIR exists purely so the seeding branches can be exercised
-  # against a scratch directory in tests; every real invocation takes the
-  # default below, matching how every other step addresses stack dirs.
-  local env_file="${CANARY_STACK_DIR:-/var/dockge/stacks/honeypot-canarytokens}/.env"
-  if [[ ! -f "$env_file" ]]; then
-    echo "honeypot-canarytokens has no .env yet -- skipping CANARY_PUBLIC_HOSTNAME seed"
-    return 0
-  fi
-  local current
-  current=$(grep -E '^CANARY_PUBLIC_HOSTNAME=' "$env_file" | tail -1 | cut -d= -f2-)
-  case "$current" in
-    "" | "honeypot.example")
-      if grep -qE '^CANARY_PUBLIC_HOSTNAME=' "$env_file"; then
-        sed -i "s|^CANARY_PUBLIC_HOSTNAME=.*|CANARY_PUBLIC_HOSTNAME=${KEYCLOAK_PUBLIC_DOMAIN}|" "$env_file"
-        echo "seeded CANARY_PUBLIC_HOSTNAME=${KEYCLOAK_PUBLIC_DOMAIN} in honeypot-canarytokens/.env (replaced '${current}')"
-      else
-        {
-          echo ""
-          echo "# seeded by install-homeserver.sh (#2498) from KEYCLOAK_PUBLIC_DOMAIN"
-          echo "CANARY_PUBLIC_HOSTNAME=${KEYCLOAK_PUBLIC_DOMAIN}"
-        } >>"$env_file"
-        echo "seeded CANARY_PUBLIC_HOSTNAME=${KEYCLOAK_PUBLIC_DOMAIN} in honeypot-canarytokens/.env (key was absent)"
-      fi
-      chmod 600 "$env_file"
-      ;;
-    *)
-      echo "honeypot-canarytokens/.env already sets CANARY_PUBLIC_HOSTNAME=${current} -- leaving it alone"
-      ;;
-  esac
-  return 0
 }
 
 step_create_shared_resources() {
@@ -1526,27 +1428,12 @@ step_create_shared_resources() {
   # STACK-REBUILD.md documents this exact trap.
   docker network inspect honeynet >/dev/null 2>&1 || docker network create honeynet
 
-  # arcane/home/honeypot-dashboard/compose.yml also declares honeypot-llm as external:true
-  # (its query-time embedding call to Ollama), but unlike honeynet it has a
-  # real owner: analysis/ghidra/docker-compose.ghidra.yml defines it for
-  # real (internal:true, no external:true) and only creates it when
-  # ghidra-start runs -- much later than start-remaining, which is what
-  # actually starts honeypot-dashboard. Found live during #787's homeserver
-  # reinstall (2026-08-09), only visible now that with_retry propagates
-  # failure correctly (#1078): "network honeypot-llm declared as external,
-  # but could not be found", honeypot-dashboard never came up. --internal
-  # matches ghidra's own definition exactly, so when ghidra-start's compose
-  # run later reconciles this same network name it finds a config it
-  # already agrees with rather than a conflicting one.
-  docker network inspect honeypot-llm >/dev/null 2>&1 || docker network create honeypot-llm --internal
-
   docker volume inspect dionaea-lib >/dev/null 2>&1 || docker volume create dionaea-lib
   docker volume inspect yara-results >/dev/null 2>&1 || docker volume create yara-results
 
-  # #3596 (swarm phase 9): data volumes shared by a Compose project (legacy
-  # rollback) and a swarm stack are external on both sides, so neither side
-  # creates them. Created here with their old project-scoped names, so a
-  # fresh host and a migrated host look the same.
+  # #3596 (swarm phase 9): the stacks declare these data volumes external, so
+  # they don't create them. The names are the old Compose projects', so a fresh
+  # host and a migrated host look the same.
   local v
   for v in honeypot-elk_es-data honeypot-keycloak_keycloak-postgres \
     honeypot-canarytokens_canarytokens-redis-data; do
@@ -1693,81 +1580,12 @@ step_provision_image_sbom() {
   echo "  $sbom_dir writable by $runner_user ${extra_users[*]} (verified)"
 }
 
-step_build_zeek_image() {
-  # honeypot-elk's zeek-proxy runs the same Zeek build as the VPS sensor, so
-  # both load an identical parser set -- a divergence there would quietly make
-  # the two sensors disagree about the same traffic.  The build context stays
-  # in vps/zeek rather than being copied into the elk stack, because two
-  # copies drift.
-  #
-  # Arcane syncs one directory per project, so the elk compose cannot use a
-  # build: context that escapes its own directory.  It names the local tag
-  # with pull_policy: never instead, which means nothing in that compose
-  # builds it -- and without pull_policy Arcane tries to `docker pull
-  # xore-zeek:local` and fails the entire project deploy on a tag that exists
-  # in no registry.  Building it here is what makes that reference resolve on
-  # a clean install.
-  local ctx="$REPO_DIR/vps/zeek"
-  [[ -d "$ctx" ]] || {
-    echo "missing Zeek build context: $ctx" >&2; return 1
-  }
-  docker build -f "$ctx/Containerfile" -t xore-zeek:local "$ctx"
-  docker image inspect xore-zeek:local >/dev/null
-}
-
-# #2959: start the whole honeypot-elk stack, but only GATE on elasticsearch.
-#
-# `up -d --wait` waits for every service in the stack, and one of them --
-# pcap-sync -- cannot become healthy at this point by construction. Its
-# healthcheck asserts that the newest file under /src is recent, and /src is
-# the sshfs-backed VPS Suricata pcap directory, which is mounted by
-# step_sshfs_mounts. Those mounts need logs/<name> to exist, which
-# honeypot-init's log-init job creates, which needs a healthy elasticsearch --
-# i.e. this step. The dependency is circular, so on a from-scratch host this
-# step burned all three retries and failed every time, on pcap-sync alone,
-# while elasticsearch, kibana, evebox, filebeat, zeek-proxy, arkime-capture and
-# arkime-viewer all reached Healthy. Measured on the 2026-09-04 rebuild.
-#
-# Everything still gets started; only the readiness gate is narrowed to the
-# service the next step actually depends on. pcap-sync is left to come healthy
-# on its own once sshfs-mounts runs -- it has restart: unless-stopped and
-# autoheal watches it, and this was confirmed live: the moment the mounts
-# appeared it went healthy without intervention.
-#
-# #3596 (swarm phase 9 leg D): with the elasticsearch stack, ES is the swarm
-# task and the Compose `elasticsearch` is the legacy rollback; the gate is the
-# stack's own task (its clients join the apiary-es overlay; the Compose shim
-# retired in #4892 and is a legacy rollback copy). Never name `elasticsearch`
-# then: an explicitly named service runs even behind a disabled profile, and
-# two nodes on one data path must not start. Without the stack (a fresh
-# install), the legacy ES comes up and the shim stays out; the legacy Kibana
-# stays out too, as before (the kibana stack).
+# Elasticsearch, Filebeat, EveBox, Arkime and Zeek are the stacks elasticsearch
+# and elk. Compose keeps the one-time setup of the pcap volume (#4910).
 step_start_elasticsearch_first() {
+  require_stack elasticsearch || return 1
   cd /var/dockge/stacks/honeypot-elk || return 1
-  if docker service inspect elasticsearch_es >/dev/null 2>&1; then
-    # #4806 (#3587 phase D step 4): with the elk stack, filebeat, evebox,
-    # Arkime, pcap-sync and zeek-proxy are its tasks; Compose runs only the
-    # one-shots (filebeat-relay and elasticsearch-shim are legacy rollback
-    # copies since #3592 and #4892). Without it, their legacy Compose services
-    # come up instead, never the legacy elasticsearch or kibana (stacks) and
-    # never the relay or the shim.
-    if docker service inspect elk_filebeat >/dev/null 2>&1; then
-      with_retry 3 15 docker compose -f compose.yml up -d
-    else
-      local legacy=()
-      mapfile -t legacy < <(docker compose -f compose.yml --profile legacy config --services |
-        grep -vx -e elasticsearch -e kibana -e filebeat-relay -e elasticsearch-shim)
-      # --no-deps: evebox's depends_on would otherwise start the legacy ES
-      # (enabled by the same profile) next to the stack's node.
-      with_retry 3 15 docker compose -f compose.yml --profile legacy up -d --no-deps "${legacy[@]}"
-    fi
-    return
-  fi
-  local services=()
-  mapfile -t services < <(docker compose -f compose.yml --profile legacy config --services |
-    grep -vx -e elasticsearch-shim -e kibana -e filebeat-relay)
-  with_retry 3 15 docker compose -f compose.yml --profile legacy up -d "${services[@]}"
-  with_retry 3 15 docker compose -f compose.yml --profile legacy up -d --wait --no-recreate elasticsearch
+  with_retry 3 15 docker compose -f compose.yml up -d
 }
 
 # #1609 follow-up: make Elasticsearch actually load the GeoIP databases.
@@ -1800,8 +1618,7 @@ step_geoip_reload_elasticsearch() {
   # Ask the live pipeline whether it can geolocate. Any public IP will do.
   local probe='{"docs":[{"_source":{"honeypot":{"src_ip":"8.8.8.8"}}}]}'
   local out
-  out=$(docker run --rm --network honeynet curlimages/curl:latest -sS -m 20 \
-    -X POST "http://elasticsearch:9200/_ingest/pipeline/geoip-honeypot/_simulate" \
+  out=$(es_curl -X POST "https://elasticsearch:9200/_ingest/pipeline/geoip-honeypot/_simulate" \
     -H 'Content-Type: application/json' -d "$probe" 2>/dev/null) || {
       echo "could not reach Elasticsearch to probe the geoip pipeline -- skipping"
       return 0
@@ -1814,21 +1631,10 @@ step_geoip_reload_elasticsearch() {
 
   echo "geoip pipeline reports _geoip_database_unavailable despite the databases"
   echo "being present -- restarting Elasticsearch to reinstantiate its processors"
-  local waited=0
-  if docker service inspect elasticsearch_es >/dev/null 2>&1; then
-    # #3596: the swarm task. --force replaces it (stop-first, 120 s grace);
-    # the command returns once the new task is running and healthy.
-    docker service update --force --detach=false --quiet elasticsearch_es >/dev/null
-  else
-    docker restart hp-elasticsearch >/dev/null
-    while ((waited < 180)); do
-      [[ "$(docker inspect hp-elasticsearch --format '{{.State.Health.Status}}' 2>/dev/null)" == healthy ]] && break
-      sleep 5
-      waited=$((waited + 5))
-    done
-  fi
-  out=$(docker run --rm --network honeynet curlimages/curl:latest -sS -m 20 \
-    -X POST "http://elasticsearch:9200/_ingest/pipeline/geoip-honeypot/_simulate" \
+  # --force replaces the task (stop-first, 120 s grace); the command returns
+  # once the new task is running and healthy.
+  docker service update --force --detach=false --quiet elasticsearch_es >/dev/null
+  out=$(es_curl -X POST "https://elasticsearch:9200/_ingest/pipeline/geoip-honeypot/_simulate" \
     -H 'Content-Type: application/json' -d "$probe" 2>/dev/null) || true
   if grep -q '_geoip_database_unavailable' <<<"$out"; then
     echo "geoip STILL unavailable after restart -- check the mmdb mount and file modes" >&2
@@ -1839,68 +1645,24 @@ step_geoip_reload_elasticsearch() {
 
 step_start_init() {
   # The bootstrap one-shots and the init-complete sentinel are this Compose
-  # project's default services and always run here: swarm jobs re-run forever
-  # on this cluster (#4910). The two updaters run in the init stack (#4806);
-  # their Compose copies are the legacy rollback and start only when the stack
-  # is absent (a fresh install). Naming a profiled service starts it.
-  local init_stack=0
-  if docker service inspect init_threat-cidrs-refresh >/dev/null 2>&1; then
-    init_stack=1
-  fi
-  # #1255's investigation: honeypot-init.env.example already carries
-  # MAXMIND_ACCOUNT_ID/MAXMIND_LICENSE_KEY placeholders (optional, empty by
-  # default), but nothing ever actually enabled the geoip-update Compose
-  # profile those gate -- a fresh install with real credentials filled in
-  # would still silently end up with no GeoIP databases, no attack-origin
-  # map markers, and every ingested document tagged
-  # _geoip_database_unavailable_GeoLite2-*. Enable the profile automatically
-  # whenever both values are actually filled in; leave it off (with a clear
-  # message, not a silent gap) otherwise.
-  local init_env="/var/dockge/stacks/honeypot-init/.env"
-  # #1226: threat-cidrs-refresh (Spamhaus/Tor/AWS/GCP -- all free, zero-auth
-  # sources per refresh-threat-cidrs.sh's own header) has no credential to
-  # gate on the way geoip-update below does, so unlike that one it belongs
-  # on unconditionally rather than behind an env-driven check. Nothing
-  # enabled it before this: a fresh install left threat-cidrs.csv never
-  # created at all, so campaigns.go's Provider/Intel classification (and
-  # #1218's correlator-worker Providers grouping) silently had no CIDR data
-  # to classify against.
-  local -a services=()
-  mapfile -t services < <(cd /var/dockge/stacks/honeypot-init &&
-    docker compose -f compose.yml config --services)
-  if ((init_stack)); then
-    echo "honeypot-init: the init stack runs geoipupdate and threat-cidrs-refresh (#4806)."
-  elif [[ -f "$init_env" ]] &&
-    grep -qE '^MAXMIND_ACCOUNT_ID=.+' "$init_env" &&
-    grep -qE '^MAXMIND_LICENSE_KEY=.+' "$init_env"; then
-    services+=(threat-cidrs-refresh geoipupdate)
-    echo "honeypot-init: MAXMIND_ACCOUNT_ID/LICENSE_KEY are set — starting geoipupdate."
-  else
-    services+=(threat-cidrs-refresh)
-    echo "honeypot-init: MAXMIND_ACCOUNT_ID/MAXMIND_LICENSE_KEY not set in $init_env —"
-    echo "  skipping GeoIP database provisioning. The attack-origin map and every"
-    echo "  GeoIP-derived field will stay empty until you fill those in (a free"
-    echo "  MaxMind account + license key, see docs/GEOIP-THREAT-INTEL.md)"
-    echo "  and re-run: cd /var/dockge/stacks/honeypot-init && docker compose -f compose.yml --profile legacy up -d geoipupdate"
-  fi
-  if ! (cd /var/dockge/stacks/honeypot-init && with_retry 3 15 docker compose -f compose.yml up -d "${services[@]}"); then
+  # project: swarm jobs re-run forever on this cluster (#4910). The updaters
+  # (geoipupdate, threat-cidrs-refresh) are the init stack (#4806); it needs
+  # MaxMind credentials as secrets, see swarm/stacks/init/README.md.
+  require_stack elasticsearch || return 1
+  if ! (cd /var/dockge/stacks/honeypot-init && with_retry 3 15 docker compose -f compose.yml up -d); then
     echo "honeypot-init: docker compose up -d failed" >&2
     return 1
   fi
-  # honeypot-init's jobs are one-shots; give them a bounded window to exit 0
-  # rather than racing straight into the sensor stacks that assume its log
-  # paths/ES templates/persona state already exist. geoipupdate (and
-  # threat-cidrs-refresh, same shape) are deliberately long-running
-  # (restart: unless-stopped) and excluded from this check -- them still
-  # running is the success case, not something to wait out. So is the
-  # init-complete sentinel (#4072): it only starts after every leaf job
-  # exited 0, and then idles.
+  # Give the one-shots a bounded window to exit 0 rather than racing into
+  # steps that assume its log paths, ES templates and persona state exist. The
+  # init-complete sentinel (#4072) starts after every leaf job exited 0 and
+  # then idles, so it isn't waited out.
   local waited=0
   while ((waited < 120)); do
     local running
-    running=$(docker compose -f /var/dockge/stacks/honeypot-init/compose.yml --profile legacy ps --status running -q 2>/dev/null |
+    running=$(docker compose -f /var/dockge/stacks/honeypot-init/compose.yml ps --status running -q 2>/dev/null |
       xargs -r docker inspect --format '{{.Name}}' 2>/dev/null |
-      grep -vE '/hp-(geoipupdate|threat-cidrs-refresh|init-complete)$' | wc -l)
+      grep -vE '/hp-init-complete$' | wc -l)
     ((running == 0)) && return 0
     sleep 5
     waited=$((waited + 5))
@@ -1913,8 +1675,7 @@ step_start_init() {
 # snare is the one Tanner-group sensor whose log directory must be root-owned.
 # honeypot-init's log-init job creates every logs/<sensor> directory uniformly
 # as 65534:65534, which is right for all of them except this one, so this runs
-# between start-init (which creates the directory) and start-remaining (which
-# starts the container that needs it).
+# after start-init, which creates the directory.
 #
 # The mechanism, which docs/STACK-REBUILD.md already records: hp-snare runs as
 # root but with cap_drop: ALL and only SETGID/SETUID added -- deliberately no
@@ -1939,97 +1700,28 @@ step_fix_snare_ownership() {
   echo "logs/snare (and its contents) set root:root for snare's pre-drop check_privileges()"
 }
 
-step_start_remaining_stacks() {
-  # #1502: Arcane's own directory sync already brought each stack up as
-  # part of step_arcane_import_stacks -- this step is now a safety-net
-  # re-assertion (idempotent: `up -d --wait` on an already-running,
-  # unchanged stack is a no-op), not the primary start mechanism. Kept
-  # rather than removed so a secret provisioned by a step *after* the
-  # import (e.g. keycloak's, dashboard's) still gets a real `up` against
-  # it even if that step didn't call Arcane's own /up endpoint itself.
-  local failures=0 name compose_path
-  while IFS=$'\t' read -r name compose_path; do
-    [[ "$name" == "honeypot-elk" || "$name" == "honeypot-init" ]] && continue
-    local dir="/var/dockge/stacks/$name"
-    # Use the manifest's OWN dockerComposePath basename, not a hardcoded
-    # "compose.yml". Arcane materializes each stack's directory with the file
-    # named exactly as the manifest says, and three of the stacks this loop
-    # covers -- auth-events-worker, llm-worker, ml-worker -- carry
-    # docker-compose.yml. Testing for compose.yml therefore skipped all three
-    # silently (`|| continue`, no message), so they were never started at all
-    # on a from-scratch install. Their dedicated readiness steps below then
-    # reported nonsense about containers that had never been created
-    # ("running but never logged its startup line"), because `docker logs` on a
-    # nonexistent container just fails the grep. That is #2817: llm-worker
-    # completely undeployed, zero containers, and nothing saying so.
-    local compose_file="${compose_path##*/}"
-    [[ -n "$compose_file" ]] || compose_file="compose.yml"
-    if [[ ! -f "$dir/$compose_file" ]]; then
-      echo "-- $name: no $compose_file in $dir, skipping"
-      continue
-    fi
-    # A stack whose every service sits behind a Compose profile has nothing to
-    # start by default: `up` exits non-zero with "no service selected". That is
-    # the correct state, not a failure -- honeypot-correlator-worker,
-    # -attacker-identity-worker, -payload-inventory-worker and
-    # -agent-intrusion-worker are all gated behind the "legacy" profile,
-    # deliberately off since the #1628 Go-worker retirement. Counting them as
-    # failures put four spurious FAILEDs in the summary of every clean install,
-    # which is exactly the expected-noise problem that trains an operator to
-    # skim past a real one.
-    # #3596 (swarm phase 9): both honeypot-keycloak services sit behind the
-    # `legacy` profile because Keycloak + Postgres run as swarm/stacks/keycloak.
-    # The provisioning steps below need a running Keycloak, and this script
-    # deploys no swarm stack, so a host without a keycloak stack bootstraps the
-    # identity tier on Compose. Moving it to the stack afterwards is the
-    # cutover in swarm/stacks/keycloak/README.md. Never both: one PGDATA.
-    local profile_args=() service_args=()
-    if [[ "$name" == "honeypot-keycloak" ]] && ! docker service inspect keycloak_postgres >/dev/null 2>&1; then
-      profile_args=(--profile legacy)
-    fi
-    # #3596 leg C: the same for the stores that run as swarm stacks. Without
-    # the stack, the Compose store (profile legacy) comes up and the relay
-    # stays down: its external overlay does not exist yet, and one failed
-    # container aborts the whole `compose up`. Naming the other services
-    # leaves the relay out.
-    local store_service="" relay=""
-    case "$name" in
-      honeypot-canarytokens) store_service=canarytokens-redis_redis relay=canarytokens-redis-relay ;;
-      honeypot-tanner) store_service=tanner-redis_redis relay=tanner_redis_relay ;;
-    esac
-    if [[ -n "$store_service" ]] && ! docker service inspect "$store_service" >/dev/null 2>&1; then
-      profile_args=(--profile legacy)
-      mapfile -t service_args < <(cd "$dir" && docker compose -f "$compose_file" --profile legacy config --services | grep -vx "$relay")
-    fi
-    echo "-- $name: docker compose -f $compose_file ${profile_args[*]} up -d --wait ${service_args[*]}"
-    local out rc
-    out=$( (cd "$dir" && with_retry 3 15 docker compose -f "$compose_file" "${profile_args[@]}" up -d --wait "${service_args[@]}") 2>&1)
-    rc=$?
-    printf '%s\n' "$out"
-    if ((rc != 0)); then
-      if printf '%s' "$out" | grep -qi 'no service selected'; then
-        echo "   $name: all services are profile-gated, nothing to start by default -- skipping"
-      else
-        echo "FAILED: $name"
-        failures=$((failures + 1))
-      fi
-    fi
-  done < <(jq -r '.[] | select((.syncName | startswith("honeypot-")) or (.syncName as $n | ["auth-events-worker","llm-worker","ml-worker"] | index($n) != null)) | [.syncName, .dockerComposePath] | @tsv' "$ARCANE_STACK_MANIFEST")
-  [[ $failures -eq 0 ]]
+# The tanner stack's nested Docker daemon is privileged, which a swarm service
+# can't express (#4838). It joins the stack's network, so the stack is first.
+step_start_tanner_docker() {
+  docker network inspect tanner_sandbox >/dev/null 2>&1 || {
+    require_stack tanner
+    return 1
+  }
+  cd /var/dockge/stacks/honeypot-tanner || return 1
+  with_retry 3 15 docker compose -f compose.yml up -d --wait
 }
 
 # ---------------------------------------------------------------------------
 # Phase 8a1 — auth-events-worker (#1066): Keycloak/gateway auth-failure
-# telemetry. Runs here, after start-remaining, because it needs hp-keycloak
-# actually healthy (to grant its service-account client the view-events
-# role) -- `up -d --wait` in the previous step already confirmed that.
+# telemetry. Needs a healthy Keycloak (to grant its service-account client the
+# view-events role); the first step below waits for the keycloak stack.
 # ---------------------------------------------------------------------------
 step_provision_keycloak_admin_client() {
   # #3824: replace the temporary bootstrap admin client Keycloak created from
   # bootstrap-admin-client-secret with the permanent master admin client every
   # provisioner below authenticates with, delete the bootstrap one, then apply
   # the repo's master-realm settings (--import-realm cannot carry master).
-  # Keycloak is healthy here: start-remaining waited for it.
+  require_stack keycloak || return 1
   KEYCLOAK_STACK_DIR=/var/dockge/stacks/honeypot-keycloak \
     "$KEYCLOAK_PROVISION_DIR/provision-admin-client.sh"
   KEYCLOAK_STACK_DIR=/var/dockge/stacks/honeypot-keycloak \
@@ -2046,20 +1738,14 @@ step_provision_events_poller_secrets() {
     "$KEYCLOAK_PROVISION_DIR/provision-events-poller.sh"
 }
 
-# #1609 follow-up: pin the real deploy-runner GID into the .env of every
-# project that joins a container to that group.
-#
-# Two consumers, both numeric because /etc/group does not exist inside the
-# images: apiary-dashboard (the dashboard reads its OIDC client secret and
-# actor-assertion key through it) and honeypot-backend-workers (the enrichment
-# worker writes its output through it). It used to be the literal 980. System
-# GIDs are assigned in creation order, so they describe how a host was built
-# rather than being constants: after the 2026-09-03 rebuild 980 was
-# github-ci-runner-3 and deploy-runner had become 977. The legacy dashboard
-# joined an unrelated CI group, could not read the secret, and every sign-in
-# failed with EACCES. (#3749: the legacy dashboard-next is gone; #3575: the
-# workers moved out of honeypot-dashboard.)
-step_pin_deploy_runner_gid() {
+# #1609 follow-up: two containers join the deploy-runner group by number,
+# because /etc/group does not exist inside the images: the dashboard (reads its
+# OIDC client secret and actor-assertion key through it) and the enrichment
+# worker (writes its output through it). System GIDs are assigned in creation
+# order, so they describe how a host was built: after the 2026-09-03 rebuild
+# the old number was a CI group, the dashboard could not read its secret, and
+# every sign-in failed with EACCES.
+step_deploy_runner_group() {
   local group="${DASHBOARD_SECRETS_GROUP:-deploy-runner}" gid env_file
   gid="$(getent group "$group" | cut -d: -f3)"
   [[ -n "$gid" ]] || {
@@ -2076,65 +1762,20 @@ step_pin_deploy_runner_gid() {
   done
   echo "provisioned enrichment output/state dirs group-owned by $group"
 
-  local project
-  for project in honeypot-backend-workers apiary-dashboard; do
-    env_file=/var/dockge/stacks/$project/.env
-    [[ -f "$env_file" ]] || {
-      echo "no $env_file yet -- skipping $project"; continue
-    }
-    if grep -q '^DEPLOY_RUNNER_GID=' "$env_file"; then
-      sed -i "s/^DEPLOY_RUNNER_GID=.*/DEPLOY_RUNNER_GID=${gid}/" "$env_file"
-    else
-      printf '\n# GID of %s on THIS host, for this compose group_add.\n' "$group" >>"$env_file"
-      printf 'DEPLOY_RUNNER_GID=%s\n' "$gid" >>"$env_file"
-    fi
-    echo "pinned DEPLOY_RUNNER_GID=$gid ($group) in $project"
-  done
-
-  # Writing the .env is not enough. group_add is a CREATE-time property: an
-  # already-running container keeps whatever supplementary GID it was built
-  # with, and `restart: unless-stopped` will never change it -- only a
-  # recreate re-reads the value. This step runs after step_start_remaining_
-  # stacks, so the containers already exist by now and are still on the
-  # compose fallback GID.
-  #
-  # Left unrecreated, the enrichment worker joins the wrong group and cannot
-  # write its own offset files:
-  #
-  #   WARN apiary_backend::ip_enrichment: ip-enrichment: save offset failed
-  #        source=tanner error=Permission denied (os error 13)
-  #
-  # It logs that at WARN, stays healthy, and re-reads the same input every
-  # tick forever -- a spin that ships no enrichment while `docker ps` shows
-  # nothing wrong. Confirmed live on the 2026-09-04 rebuild: the container
-  # carried GID 979 (the compose fallback) while deploy-runner was 977.
-  # #3592: the enrichment worker is the swarm stack backend-workers now, and
-  # its Compose service is a legacy rollback copy that must stay stopped
-  # (#1628: no dual-running workers), so it is not recreated here. The stack
-  # carries the GID as the task's primary group (`user: 65534:<gid>`); a host
-  # whose deploy-runner GID differs needs that line changed before the stack
-  # is deployed.
-  local stack_file="$REPO_DIR/swarm/stacks/backend-workers/stack.yml"
-  if [[ -f "$stack_file" ]] && ! grep -q "user: \"65534:${gid}\"" "$stack_file"; then
-    echo "WARNING: $stack_file does not run enrichment as 65534:${gid} ($group); fix it before deploying backend-workers" >&2
+  # The stacks carry the number (enrichment's primary group, the dashboard's
+  # group_add); a host whose GID differs needs it changed there.
+  local stacks="$REPO_DIR/swarm/stacks"
+  if ! grep -q "user: \"65534:${gid}\"" "$stacks/backend-workers/stack.yml" ||
+    ! grep -q "group_add: \[\"${gid}\"" "$stacks/dashboard/stack.yml"; then
+    echo "$group is GID $gid on this host, but swarm/stacks/backend-workers and swarm/stacks/dashboard name another one; fix them before deploying" >&2
+    return 1
   fi
-  [[ -d /var/dockge/stacks/apiary-dashboard ]] && { (cd /var/dockge/stacks/apiary-dashboard &&
-    docker compose up -d dashboard) ||
-    echo "could not recreate the dashboard -- DEPLOY_RUNNER_GID will not take effect until it is"; }
-  return 0
+  echo "both stacks use GID $gid ($group)"
 }
 
 step_provision_dashboard_oidc_secret() {
-  # The dashboard is apiary-dashboard (client apiary-dashboard-rewrite,
-  # secret under that project's secrets/). apiary-dashboard is one of the
-  # generic STACK_DEFS stacks
-  # step_start_remaining_stacks already started (and it has no secret yet
-  # at that point, so it crash-loops on first boot) -- this step runs
-  # after that, once Keycloak is actually up, same as
-  # step_provision_events_poller_secrets right above. No need to also
-  # restart the dashboard here: it has restart: unless-stopped, so its
-  # own crash-restart loop picks up the freshly written secret within
-  # seconds.
+  # Client apiary-dashboard-rewrite; the dashboard stack mounts the secrets/
+  # folder of the old project read-only.
   local secrets_dir="/var/dockge/stacks/honeypot-keycloak/secrets"
   [[ -f "$secrets_dir/admin-client-secret" ]] || {
     echo "no admin-client-secret at $secrets_dir -- was provision-keycloak-admin-client skipped?" >&2
@@ -2149,10 +1790,8 @@ step_provision_dashboard_oidc_secret() {
 step_provision_arcane_oidc_secret() {
   # #1504: step_arcane_install stood Arcane up with a placeholder OIDC secret
   # (good enough for the API-token-driven import, not for interactive login).
-  # Now that Keycloak is up (start-remaining above waited it healthy, same as
-  # for dashboard/events-poller right above), fetch the real per-realm
-  # `arcane` client secret Keycloak generated on --import-realm and re-up
-  # Arcane with it. Path convention deliberately identical to its two sibling
+  # Now that Keycloak is up, fetch the real per-realm `arcane` client secret
+  # Keycloak generated on --import-realm and re-up Arcane with it. Path convention deliberately identical to its two sibling
   # provisioner steps above so a single fix covers all three.
   local secrets_dir="/var/dockge/stacks/honeypot-keycloak/secrets"
   [[ -f "$secrets_dir/admin-client-secret" ]] || {
@@ -2243,32 +1882,8 @@ step_fix_apiary_backend_permissions() {
 }
 
 step_auth_events_worker_start() {
-  # #1505: provisioning (materializing the directory, `docker compose up`)
-  # is now step_arcane_import_stacks/step_start_remaining_stacks' job, same
-  # as any honeypot-* stack -- no more repo-checkout symlink here, which
-  # would fight Arcane's own ownership of /var/dockge/stacks/auth-events-worker
-  # (a real directory Arcane's sync materializes, not something to replace
-  # with a symlink out from under it). This step runs after
-  # provision-events-poller-secrets (its secret doesn't exist yet when
-  # start-remaining first runs it -- restart: unless-stopped's own
-  # crash-loop picks up the freshly written secret within seconds, same
-  # reasoning step_provision_dashboard_oidc_secret's own comment already
-  # documents for dashboard) and just verifies real readiness.
-  #
-  # No Docker HEALTHCHECK signal this step can trust alone (#593): poll the
-  # log for the line worker.py actually emits once it's genuinely ready,
-  # instead of trusting compose's "running" status.
-  local waited=0 max_wait=60
-  while ((waited < max_wait)); do
-    if docker logs hp-auth-events-worker 2>&1 | grep -q 'auth-events-worker starting'; then
-      echo "auth-events-worker confirmed ready"
-      return 0
-    fi
-    sleep 5
-    waited=$((waited + 5))
-  done
-  echo "auth-events-worker container is running but never logged its startup line within ${max_wait}s" >&2
-  return 1
+  # Its health check passes only once the worker polls (#593).
+  require_stack auth-events-worker
 }
 
 # ---------------------------------------------------------------------------
@@ -2276,7 +1891,7 @@ step_auth_events_worker_start() {
 # (and, since #518, the pcap/ subdirectory Suricata's pcap-log writes into
 # once its output-directory ownership is fixed VPS-side -- see the earlier
 # #518 issue comment on that bug). Filebeat and pcap-sync/Arkime both depend
-# on these; must run after start-remaining, since honeypot-init's log-init
+# on these; must run after start-init, since honeypot-init's log-init
 # job is what creates the mount-point directories in the first place.
 # ---------------------------------------------------------------------------
 step_sshfs_install() {
@@ -2597,74 +2212,9 @@ step_host_resolver_order() {
 # ---------------------------------------------------------------------------
 # Phase 9 — LLM/ML worker (GPU-dependent, gated behind ENABLE_GPU_STACK)
 # ---------------------------------------------------------------------------
-step_ghidra_stack_provision() {
-  # docker-compose.ghidra.yml uses RELATIVE build contexts (`build: ./statictools`,
-  # `context: ./revdeck/ai-reverse-engineering`). Symlinking only compose.yml
-  # into a separate /var/dockge/stacks/ghidra directory breaks those --
-  # confirmed live (first #518 test run): "unable to prepare context: path
-  # .../ghidra/statictools not found", because Compose resolves relative
-  # build paths against the compose FILE's own directory, which was the
-  # symlink's location, not analysis/ghidra/ where statictools/ actually
-  # lives. Symlink the whole directory instead so relative paths resolve
-  # correctly, matching what a real Dockge "point at this folder" stack
-  # would do.
-  local src="$REPO_DIR/analysis/ghidra"
-  [[ -d "$src" ]] || {
-    echo "missing $src"; return 1
-  }
-  # step_restore_env_files ran earlier and put ghidra's .env at
-  # /var/dockge/stacks/ghidra/.env (a plain directory at that point) --
-  # rescue it before replacing that path with a symlink, since Compose
-  # will read .env from wherever we `cd` to run it (the real analysis/ghidra
-  # directory once symlinked).
-  if [[ -f /var/dockge/stacks/ghidra/.env && ! -L /var/dockge/stacks/ghidra ]]; then
-    mv /var/dockge/stacks/ghidra/.env "$src/.env"
-  fi
-  rm -rf /var/dockge/stacks/ghidra
-  ln -sfn "$src" /var/dockge/stacks/ghidra
-  ln -sf "$src/docker-compose.ghidra.yml" "$src/compose.yml"
-  [[ -f "$src/docker-compose.ghidra.gpu.yml" ]] && ln -sf "$src/docker-compose.ghidra.gpu.yml" "$src/compose.gpu.yml"
-}
-
-step_revdeck_source() {
-  # Rev·Deck's build context is upstream source this repo deliberately does not
-  # vendor: analysis/ghidra/docker-compose.ghidra.yml builds it from
-  # ./revdeck/ai-reverse-engineering, and that directory has only ever been
-  # created by hand. So every rebuild silently loses the service -- the
-  # 2026-09-04 rebuild included, where rev.<domain> answered 302 from a healthy
-  # oauth2-proxy on the VPS while no revdeck container existed on this host at
-  # all. Nothing reported a fault: the profile keeps it out of `docker compose
-  # up`, so an absent service is indistinguishable from a disabled one, and a
-  # health sweep that counts running containers can never see it.
-  #
-  # Same class as #2923 (a manual step that no script owned, lost on rebuild).
-  # Cloning it here is what makes `--profile revdeck` below safe to pass
-  # unconditionally.
-  local dest="$REPO_DIR/analysis/ghidra/revdeck/ai-reverse-engineering"
-  if [[ -d "$dest/.git" ]]; then
-    # Already present: fast-forward, but never fail the install over it. A
-    # network blip must not take out the whole run for an optional analyst UI.
-    (cd "$dest" && git fetch -q origin && git merge -q --ff-only FETCH_HEAD) 2>/dev/null ||
-      echo "revdeck source present but could not be updated -- keeping the existing checkout"
-    return 0
-  fi
-  mkdir -p "$(dirname "$dest")"
-  if ! with_retry 3 10 git clone -q "$REVDECK_REPO_URL" "$dest"; then
-    echo "could not clone revdeck source from $REVDECK_REPO_URL -- revdeck will stay absent"
-    rm -rf "$dest"
-    return 0
-  fi
-  # webui/Dockerfile is the build target the compose file names; a clone that
-  # lacks it would fail the build rather than skip the service.
-  [[ -f "$dest/webui/Dockerfile" ]] || {
-    echo "revdeck clone has no webui/Dockerfile -- upstream layout changed, leaving revdeck disabled"
-    rm -rf "$dest"
-  }
-}
-
 step_ghidra_stack_start() {
   # Rocky enables cockpit.socket by default and it listens on *:9090, which is
-  # the port analysis/ghidra/docker-compose.ghidra.yml publishes ghidra's API on
+  # the port the ghidra stack publishes its API on
   # (127.0.0.1:9090). A wildcard listener blocks the loopback bind, so the
   # container never starts:
   #
@@ -2699,16 +2249,8 @@ step_ghidra_stack_start() {
       firewall-cmd --zone=public --remove-service=cockpit >/dev/null
     fi
   fi
-  # #4981: since #4974 ghidra, statictools, revdeck and the Ollama relay are
-  # the swarm stack `ghidra` (swarm/stacks/ghidra), deployed through Arcane
-  # from the admin workstation (`ops/swarm/stackctl.py ensure ghidra`).
-  # Every service in docker-compose.ghidra.yml is behind the `legacy`
-  # profile, so a Compose `up` here would start nothing. Check the stack
-  # instead, as analysis/ghidra/install-analysis-host.sh does.
-  if ! docker service inspect ghidra_ghidra >/dev/null 2>&1; then
-    echo "the ghidra stack is not deployed yet -- run ops/swarm/stackctl.py ensure ghidra from the admin workstation (swarm/stacks/ghidra/README.md)"
-    return 0
-  fi
+  # ghidra, statictools, revdeck and the Ollama relay (#4974, #4981).
+  require_stack ghidra || return 1
   local name url tries
   for name in ghidra:http://127.0.0.1:9090/v1/health statictools:http://127.0.0.1:9091/v1/health \
     revdeck:http://127.0.0.1:19500/healthz ollama-loopback:http://127.0.0.1:11434/api/tags; do
@@ -2730,14 +2272,13 @@ step_ollama_model_pull() {
   # #4981: the models live in the `llm` swarm stack's Ollama (#3594,
   # swarm/stacks/llm), whose overlay has no egress, so nothing can be pulled
   # here. Its volume llm_ollama_models is seeded once (swarm/stacks/llm/
-  # README.md, "Model volume"). The legacy ghidra-ollama-1 this step used to
-  # pull into is a stopped rollback copy. Check through the ghidra stack's
+  # README.md, "Model volume"). Check through the ghidra stack's
   # relay on 127.0.0.1:11434 that every consumer's model is present and warn
   # about a gap; a missing model does not fail the install.
   #
   # The models: the ghidra slot of analysis/ghidra/models/approved-models.json
   # (triage), nomic-embed-text:latest (the dashboard's semantic search,
-  # #1236) and galah's LLM_MODEL (arcane/home/honeypot-galah/compose.yml;
+  # #1236) and galah's LLM_MODEL (swarm/stacks/sensor-galah/stack.yml;
   # without it galah answers HTTP 500 to every request).
   local tags model galah_model missing=0
   if ! tags=$(curl -sf -m 10 http://127.0.0.1:11434/api/tags); then
@@ -2745,8 +2286,8 @@ step_ollama_model_pull() {
     return 0
   fi
   model=$(jq -r '.slots.ghidra.artifact.tag // empty' "$REPO_DIR/analysis/ghidra/models/approved-models.json" 2>/dev/null)
-  galah_model=$(sed -n 's/^[[:space:]]*-[[:space:]]*LLM_MODEL=\(.*\)$/\1/p' \
-    "$REPO_DIR/arcane/home/honeypot-galah/compose.yml" 2>/dev/null | head -1)
+  galah_model=$(sed -n 's/^[[:space:]]*-\{0,1\}[[:space:]]*LLM_MODEL[=:][[:space:]]*\(.*\)$/\1/p' \
+    "$REPO_DIR/swarm/stacks/sensor-galah/stack.yml" 2>/dev/null | head -1)
   for m in "$model" nomic-embed-text:latest "$galah_model"; do
     [[ -n "$m" ]] || continue
     if jq -e --arg m "$m" '.models[] | select(.name == $m)' <<<"$tags" >/dev/null; then
@@ -2785,85 +2326,20 @@ step_ghidra_worker_install() {
 }
 
 step_ml_worker_start() {
-  # #1505: provisioning is now step_arcane_import_stacks/
-  # step_start_remaining_stacks' job -- the relative-build-context breakage
-  # this step used to work around by symlinking the whole directory
-  # (confirmed live, first #518 test run: "failed to read dockerfile: open
-  # Dockerfile: no such file or directory") is exactly what Arcane's own
-  # directory-aware sync solves generically for every stack, which is the
-  # entire point of #1502. Symlinking here now would fight Arcane's
-  # ownership of /var/dockge/stacks/ml-worker instead. This step just
-  # verifies real readiness.
-  #
-  # #593: compose's own `--wait` (in step_start_remaining_stacks) only
-  # waits for the container to reach "running" -- ml-worker has no Docker
-  # HEALTHCHECK defined, so trusting that alone reported OK on every run
-  # even while the container was stuck in its own internal 5-minute
-  # Elasticsearch-connect retry loop (a real requirements.txt regression,
-  # #599) or had built against a broken dependency set entirely. Neither
-  # failure mode makes the container exit or crash-loop at the Docker
-  # level, so `--wait` alone can never catch either one. Poll the
-  # container's own log for the exact line worker.py emits once it's
-  # genuinely ready, instead of trusting compose's exit code.
-  local waited=0 max_wait=90
-  while ((waited < max_wait)); do
-    if docker logs hp-ml-worker 2>&1 | grep -q 'Worker ready\.'; then
-      echo "ml-worker confirmed ready (found 'Worker ready.' in logs)"
-      return 0
-    fi
-    sleep 5
-    waited=$((waited + 5))
-  done
-  echo "ml-worker container is running but never logged 'Worker ready.' within ${max_wait}s -- likely stuck retrying a dependency (see #593)" >&2
-  return 1
+  # Its health check passes only once the worker is ready (#593, #599).
+  require_stack ml-worker
 }
 
 step_llm_worker_selftest() {
-  # llm-worker's compose file (restart: unless-stopped, container_name
-  # hp-llm-worker) keeps a persistent but harmless container running by
-  # default -- LLM_ENABLED defaults to false and the base compose joins
-  # only an internal synthetic-only network (per #66/#83), so "persistent"
-  # here means "safely idle", not "actively processing". The worker itself
-  # is CPU-only by design (Ollama holds the GPU reservation, see
-  # docs/gpu-llm-analysis-worker.md's Architecture Overview) -- no --gpus
-  # needed. The actual selftest invocation is documented in
-  # docs/llm-worker/README.md's Quick Start: bring the container up, then exec
-  # into it. My first attempt here (docker run <image> --selftest as a
-  # one-shot) was wrong on both counts -- confirmed live (#518 test run):
-  # it failed with "exec: --selftest: executable file not found in $PATH"
-  # because the image has no ENTRYPOINT, so args replace CMD rather than
-  # appending to it.
-  #
-  # #1505: runs against Arcane's own materialized directory now, not
-  # $REPO_DIR/llm-worker directly -- container_name is fixed (hp-llm-worker)
-  # so a stray `up` from the repo checkout would likely still reconcile
-  # against the same container rather than duplicate it, but running it
-  # from the same directory Arcane manages avoids relying on that and
-  # matches step_ghidra_worker_install's own "reconcile in place, don't
-  # deploy a second copy" precedent. `up -d --build --wait` on an
-  # already-running, unchanged stack is a safe no-op here, same reasoning.
-  # Resolve the compose file from the manifest, not by guessing. llm-worker's
-  # base docker-compose.yml is the Safe #66 synthetic-only file and forces
-  # ES_HOST empty on purpose (#2234); captured-data mode lives in
-  # docker-compose.captured-data-deploy.yml, which `include`s both. Starting the
-  # base file on a host authorized for captured data gives a container that
-  # believes it is in captured-data mode (LLM_ALLOW_CAPTURED_DATA=true) while
-  # unable to resolve elasticsearch -- it crash-loops on
-  #   configuration error: ES_HOST must be an uncredentialed local/internal HTTP endpoint
-  # which is #1751's exact failure, hit again on the 2026-09-04 rebuild.
-  local dir="/var/dockge/stacks/llm-worker" cf
-  cf="$(jq -r '.[] | select(.syncName=="llm-worker") | .dockerComposePath' \
-    "$ARCANE_STACK_MANIFEST" 2>/dev/null)"
-  cf="${cf##*/}"
-  if [[ -z "$cf" || ! -f "$dir/$cf" ]]; then
-    cf="$(stack_compose_file "$dir")" || {
-      echo "no compose file in $dir -- was arcane-import-stacks skipped or llm-worker not yet synced?"
-      return 1
-    }
-  fi
-  (cd "$dir" &&
-    with_retry 3 15 docker compose -f "$cf" up -d --build --wait &&
-    docker exec hp-llm-worker python worker.py --selftest)
+  # The image has no ENTRYPOINT, so the selftest runs inside the task
+  # (docs/llm-worker/README.md).
+  require_stack llm-worker || return 1
+  local task
+  task=$(docker ps -q --filter label=com.docker.swarm.service.name=llm-worker_llm-worker | head -1)
+  [[ -n "$task" ]] || {
+    echo "llm-worker's task does not run on this host" >&2; return 1
+  }
+  docker exec "$task" python worker.py --selftest
 }
 
 step_backup_timer_install() {
@@ -2911,8 +2387,7 @@ step_verify_exited() {
 }
 
 step_verify_elasticsearch_events() {
-  docker run --rm --network honeynet ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e -sf \
-    http://elasticsearch:9200/honeypot-v2-*/_count >/dev/null
+  es_curl -f 'https://elasticsearch:9200/honeypot-v2-*/_count' >/dev/null
 }
 
 # ---------------------------------------------------------------------------
@@ -3466,40 +2941,35 @@ run_step host-guards "Install the Docker port guards (hub allowlist, swarm host 
 run_step arcane-install "Install Arcane (stack-management UI + import target)" step_arcane_install
 
 run_step restore-env-files "Restore .env files from LAN backup" step_restore_env_files
-run_step arcane-import-stacks "Import honeypot-* + auth-events-worker/llm-worker/ml-worker as Arcane Git syncs" step_arcane_import_stacks
+run_step arcane-import-stacks "Import the Compose projects as Arcane Git syncs" step_arcane_import_stacks
 run_step stage-keycloak-theme "Check out and sync the Keycloak login theme" step_stage_keycloak_theme
 run_step bootstrap-missing-envs "Bootstrap any still-missing .env from .example" step_bootstrap_missing_envs
-run_step seed-canary-hostname "Seed honeypot-canarytokens' CANARY_PUBLIC_HOSTNAME from KEYCLOAK_PUBLIC_DOMAIN (#2498)" step_seed_canary_public_hostname
 run_step provision-keycloak-secrets "Generate Keycloak secrets (postgres + temporary bootstrap admin client)" step_provision_keycloak_secrets
 
 run_step shared-resources "Create honeynet + placeholder volumes" step_create_shared_resources
 run_step provision-buildx-cache "Create /var/buildx-cache for the CI runners (#2822)" step_provision_buildx_cache
 run_step provision-image-sbom "Create /var/image-sbom for digest-bound SBOMs (#3321)" step_provision_image_sbom
-run_step build-zeek-image "Build xore-zeek:local for zeek-proxy" step_build_zeek_image
-run_step start-elasticsearch "Start honeypot-elk, wait healthy" step_start_elasticsearch_first
+run_step start-elasticsearch "Wait for the elasticsearch stack, set up the pcap volume" step_start_elasticsearch_first
 run_step start-init "Start honeypot-init, wait for one-shots" step_start_init
-# #2959: the sshfs mounts move up here, ahead of start-remaining. They can only
-# run after start-init (honeypot-init's log-init job is what creates the
-# logs/<name> mount points), but honeypot-elk's pcap-sync reads them, so
-# leaving them until after every sensor had started meant pcap-sync sat
-# unhealthy for the whole middle of the run and start-elasticsearch could never
-# gate on it. Placed at the first point in the run where they can succeed.
+# #2959: the sshfs mounts come at the first point where they can succeed:
+# honeypot-init's log-init job creates the logs/<name> mount points, and the elk
+# stack's pcap-sync stays unhealthy until they are there.
 run_step sshfs-install "Install sshfs, place VPS key" step_sshfs_install
 run_step sshfs-mounts "Mount VPS Suricata/portbridge logs" step_sshfs_mounts
 run_step sshfs-boot-ordering "Install WireGuard-aware mount ordering" step_sshfs_boot_ordering
 
 run_step geoip-reload-es "Reload ES if geoip databases arrived after it started" step_geoip_reload_elasticsearch
 run_step fix-snare-ownership "Set logs/snare root-owned (snare drops caps)" step_fix_snare_ownership
-run_step start-remaining "Start remaining sensor/dashboard stacks" step_start_remaining_stacks
+run_step start-tanner-docker "Start the tanner stack's nested Docker daemon" step_start_tanner_docker
 
 run_step provision-keycloak-admin-client "Permanent master admin client, drop the bootstrap one, master realm settings (#3824)" step_provision_keycloak_admin_client
 run_step provision-events-poller-secrets "Grant auth-events-poller view-events + write its secret" step_provision_events_poller_secrets
-run_step pin-deploy-runner-gid "Pin deploy-runner GID + enrichment dirs for the dashboard and workers" step_pin_deploy_runner_gid
+run_step deploy-runner-group "Enrichment dirs + check the deploy-runner GID in the stacks" step_deploy_runner_group
 run_step provision-dashboard-oidc-secret "Write dashboard's OIDC client secret from Keycloak" step_provision_dashboard_oidc_secret
 run_step fix-apiary-backend-permissions "Grant apiary-backend's nobody uid ACL access to dashboard-state/dionaea-lib/services-adapter-socket" step_fix_apiary_backend_permissions
 run_step provision-arcane-oidc-secret "Sync Arcane's real OIDC client secret from Keycloak, re-up" step_provision_arcane_oidc_secret
 run_step provision-account-console-scopes "Give Keycloak's account-console client its default scopes (#1697)" step_provision_account_console_scopes
-run_step auth-events-worker-start "Start auth-events-worker" step_auth_events_worker_start
+run_step auth-events-worker-start "Check the auth-events-worker stack" step_auth_events_worker_start
 
 run_step technitium-provision "Install Technitium DNS config" step_technitium_provision
 run_step technitium-lan-route "Assert LAN NIC owns lowest-metric route" step_technitium_lan_route
@@ -3508,19 +2978,16 @@ run_step technitium-verify "Resolve container and LAN" step_technitium_verify
 run_step host-resolver-order "Point host resolver at Technitium before public DNS" step_host_resolver_order
 
 if [[ "$ENABLE_GPU_STACK" == "true" ]]; then
-  run_step ghidra-provision "Link ghidra compose.yml" step_ghidra_stack_provision
-  run_step revdeck-source "Clone Rev·Deck build context" step_revdeck_source
   run_step ghidra-start "Check the ghidra stack (#4974)" step_ghidra_stack_start
   run_step ollama-model-pull "Check the llm stack has the pinned models" step_ollama_model_pull
   run_step ghidra-worker-install "Install ghidra-worker.py systemd service" step_ghidra_worker_install
-  run_step ml-worker-start "Start ml-worker" step_ml_worker_start
+  run_step ml-worker-start "Check the ml-worker stack" step_ml_worker_start
   run_step llm-worker-selftest "Run llm-worker --selftest" step_llm_worker_selftest
 else
-  skip_step ghidra-provision "Link ghidra compose.yml" "ENABLE_GPU_STACK=false"
   skip_step ghidra-start "Check the ghidra stack (#4974)" "ENABLE_GPU_STACK=false"
   skip_step ollama-model-pull "Check the llm stack has the pinned models" "ENABLE_GPU_STACK=false"
   skip_step ghidra-worker-install "Install ghidra-worker.py systemd service" "ENABLE_GPU_STACK=false"
-  skip_step ml-worker-start "Start ml-worker" "ENABLE_GPU_STACK=false"
+  skip_step ml-worker-start "Check the ml-worker stack" "ENABLE_GPU_STACK=false"
   skip_step llm-worker-selftest "Run llm-worker --selftest" "ENABLE_GPU_STACK=false"
 fi
 

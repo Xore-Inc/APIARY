@@ -300,18 +300,12 @@ design sketch retained for context and must not be copied into production:
   safe synthetic-only base, read-only, non-root, no ports or capture mounts;
 - [`../llm-worker/docker-compose.synthetic-canary.yml`](../llm-worker/docker-compose.synthetic-canary.yml)
   — one-shot synthetic real-model test with no capture/Elasticsearch access;
-- [`../llm-worker/docker-compose.production-session-canary.yml`](../llm-worker/docker-compose.production-session-canary.yml)
-  — bounded U1-only production acceptance with no payload mounts;
-- [`../llm-worker/docker-compose.captured-data.yml`](../llm-worker/docker-compose.captured-data.yml)
-  — separately authorized #83 network and read-only volume grant;
-- [`../llm-worker/docker-compose.captured-data-deploy.yml`](../llm-worker/docker-compose.captured-data-deploy.yml)
-  — the **deployed** entrypoint: this is `dockerComposePath` for the
-  `llm-worker` entry in `arcane/manifests/home-production.json`, and it is
-  what a bare `docker-compose.yml` bring-up is missing (#2234). A local
-  `docker compose up` against `llm-worker/docker-compose.yml` alone will
-  not reproduce the live worker.
-- [`../analysis/ghidra/docker-compose.ghidra.yml`](../analysis/ghidra/docker-compose.ghidra.yml)
-  — the pinned shared Ollama service and narrow `honeypot-llm` network.
+- [`../swarm/stacks/llm-worker/stack.yml`](../swarm/stacks/llm-worker/stack.yml)
+  — the **deployed** worker with the separately authorized #83 network and
+  read-only volume grants. The base Compose file alone does not reproduce it
+  (#2234);
+- [`../swarm/stacks/llm/stack.yml`](../swarm/stacks/llm/stack.yml)
+  — the pinned shared Ollama service.
 
 The base is the only mode exercised by #66:
 

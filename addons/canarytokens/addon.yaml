@@ -17,9 +17,8 @@ stack:
   service: adapter
   header: |
     #4839 (#3587 phase G): the canarytokens platform as a stack pinned to the
-    homeserver. Same four services as arcane/home/honeypot-canarytokens/
-    compose.yml (frontend, switchboard, http-router, adapter), which keeps them
-    defined behind `profiles: [legacy]` as the rollback; see README.md.
+    homeserver. Same four services as under Compose before (frontend,
+    switchboard, http-router, adapter); see README.md.
 
     Differences a stack forces, and what covers them:
     - The six per-deployment values the Compose project interpolated from its
