@@ -141,6 +141,12 @@ class EvidenceCheckTest(unittest.TestCase):
             CAPA_SIGS_DIR=str(HERE / "none"),
             tree_digest=lambda _root: "",
             lief_parse=lambda _data: None,
+            embedded_mod=types.SimpleNamespace(
+                embedded=lambda _data, include_data: {"children": []}, upx_version=lambda: ""
+            ),
+            dotnet=types.SimpleNamespace(
+                decompile=lambda _data: {"unsupported": "x"}, version=lambda: ""
+            ),
             fuzzy_hash=broken,
             _capa_summarise=lambda _doc: {
                 "capabilities": [],

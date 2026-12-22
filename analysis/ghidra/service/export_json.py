@@ -27,7 +27,12 @@ import os
 import jarray
 from java.io import File
 from ghidra.app.decompiler import DecompInterface
+from ghidra.app.plugin.core.analysis import StoredAnalyzerTimes
+from ghidra.app.services import Analyzer
+from ghidra.feature.fid.db import FidFileManager
 from ghidra.program.model.data import Structure, Union, Enum, TypeDef
+from ghidra.program.model.listing import Program
+from ghidra.util.classfinder import ClassSearcher
 from ghidra.util.task import ConsoleTaskMonitor
 
 args = getScriptArgs() or []
@@ -52,18 +57,38 @@ def addr_str(address):
 prog = currentProgram
 listing = prog.getListing()
 
+# --- library functions (#4631) ------------------------------------------
+# Function ID leaves an analysis bookmark on every function it recognised,
+# e.g. "Library Function - Single Match, printf". The databases are Ghidra's
+# own (Visual Studio) and the uClibc ones in fid/. go_symbols.py leaves one on
+# the functions of Go's standard library.
+def library_matches():
+    found = {}
+    marks = prog.getBookmarkManager().getBookmarksIterator("Analysis")
+    while marks.hasNext():
+        mark = marks.next()
+        if mark.getCategory() in ("Function ID Analyzer", "Go line table"):
+            found[addr_str(mark.getAddress())] = mark.getComment()
+    return found
+
+
+library_functions = library_matches()
+
 # --- functions.json ---------------------------------------------------
 functions = []
 func_iter = listing.getFunctions(True)
 while func_iter.hasNext():
     fn = func_iter.next()
-    functions.append({
+    entry = {
         "addr": addr_str(fn.getEntryPoint()),
         "name": fn.getName(),
         "canonical_name": fn.getName(True),
         "signature": fn.getSignature().getPrototypeString(False),
         "size": int(fn.getBody().getNumAddresses()),
-    })
+    }
+    if entry["addr"] in library_functions:
+        entry["library_match"] = library_functions[entry["addr"]]
+    functions.append(entry)
 write_json("functions.json", {
     "total": len(functions),
     "offset": 0,
@@ -74,8 +99,8 @@ write_json("functions.json", {
 # --- xrefs.json + decompiled.json ---------------------------------------
 # Xrefs are cheap (just the reference graph Ghidra's own analysis already
 # built) and computed for every function. Decompilation is the expensive
-# part, so it is bounded: only the first MAX_DECOMPILE_FUNCTIONS get real
-# pseudocode, each capped at DECOMPILE_TIMEOUT_SECONDS, so one pathological
+# part, so it is bounded: only MAX_DECOMPILE_FUNCTIONS functions get real
+# pseudocode, the program's own before library code (#4631), each capped at DECOMPILE_TIMEOUT_SECONDS, so one pathological
 # function or an unusually large binary can't blow the whole job's own
 # ANALYSIS_TIMEOUT. A function past the cap still has working xrefs; the
 # analyst can decompile it by hand in the interactive Ghidra GUI if needed.
@@ -89,9 +114,9 @@ xref_monitor = ConsoleTaskMonitor()
 xrefs = {}
 decompiled = {}
 decompiled_count = 0
-func_iter2 = listing.getFunctions(True)
-while func_iter2.hasNext():
-    fn = func_iter2.next()
+own_first = sorted(
+    listing.getFunctions(True), key=lambda f: addr_str(f.getEntryPoint()) in library_functions)
+for fn in own_first:
     key = addr_str(fn.getEntryPoint())
 
     callers = []
@@ -295,6 +320,36 @@ try:
 finally:
     mem_out.close()
 write_json("memory_map.json", {"blocks": memory_map, "total_bytes": file_offset})
+
+# --- analyzers.json (#4631) -------------------------------------------------
+# Which of Ghidra's analyzers could run on this program, which did, and for how
+# long. "disabled" and "no_time" are different answers: the second was switched
+# on and left no run time, so whether it did anything is unknown.
+options = prog.getOptions(Program.ANALYSIS_PROPERTIES)
+times = StoredAnalyzerTimes.getStoredAnalyzerTimes(prog)
+analyzers = []
+for analyzer in ClassSearcher.getInstances(Analyzer):
+    name = analyzer.getName()
+    try:
+        if not analyzer.canAnalyze(prog):
+            continue
+    except Exception:
+        continue
+    enabled = options.contains(name) and options.getBoolean(name, False)
+    spent = times.getTime(name)
+    analyzers.append({
+        "name": name,
+        "state": "disabled" if not enabled else "no_time" if spent is None else "ran",
+        "ms": int(spent) if enabled and spent is not None else None,
+    })
+write_json("analyzers.json", {
+    "language": str(prog.getLanguageID()),
+    "compiler_spec": str(prog.getCompilerSpec().getCompilerSpecID()),
+    "format": prog.getExecutableFormat(),
+    "compiler": prog.getCompiler(),
+    "function_id_databases": sorted([f.getName() for f in FidFileManager.getInstance().getFidFiles()]),
+    "analyzers": sorted(analyzers, key=lambda a: a["name"]),
+})
 
 print("[export_json] wrote %d functions, %d strings, %d imports, %d globals, %d types, "
       "%d xrefs, %d/%d decompiled, %d memory block(s) (%d bytes)" % (

@@ -20,7 +20,7 @@ REST service:
 
     GET  /v1/health       -> {"status": "ok"}
     GET  /v1/stages       -> {stage: {"identity": digest, "tool": "name version"}}
-                               for lief, fuzzy_hashes, capa, floss, embedded:
+                               for lief, fuzzy_hashes, capa, floss, dotnet, embedded:
                                changes when the stage's result could (#4667)
     POST /v1/fuzzy-hash    body: raw bytes
                             -> {"ssdeep": str|null, "ssdeep_error": str|null,
@@ -39,6 +39,10 @@ REST service:
                                 source, archive?, data_b64}], "truncated"}
                                nested PE/ELF images and ZIP archives found
                                by structure (embedded.py, #4338)
+    POST /v1/dotnet         body: raw bytes
+                            -> C# source, types, references and resources of
+                               a .NET program (200), or {"unsupported": ...}
+                               (422) for anything else (dotnet.py, #3564)
     POST /v1/floss          body: raw bytes
                             -> string summary (200), or
                                {"error": "...", "unsupported": "..."} (422) if
@@ -67,6 +71,7 @@ import lief
 # embedded.py sits next to this file (/app in the image); a test that loads
 # this module by path does not have that directory on sys.path otherwise.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dotnet  # noqa: E402
 import embedded as embedded_mod  # noqa: E402
 import ssdeep
 import tlsh
@@ -581,7 +586,15 @@ def stage_identities() -> dict:
         "fuzzy_hashes": [],
         "capa": [tree_digest(Path(CAPA_RULES_DIR)), tree_digest(Path(CAPA_SIGS_DIR)), CAPA_TIMEOUT],
         "floss": [FLOSS_TIMEOUT],
-        "embedded": [hashlib.sha256((here / "embedded.py").read_bytes()).hexdigest()],
+        "embedded": [
+            hashlib.sha256((here / "embedded.py").read_bytes()).hexdigest(),
+            embedded_mod.upx_version(),
+        ],
+        "dotnet": [
+            hashlib.sha256((here / "dotnet.py").read_bytes()).hexdigest(),
+            dotnet.version(),
+            *(tree_digest(Path(d)) for d in dotnet.REFERENCES),
+        ],
     }
     tools = {
         "lief": ["lief"],
@@ -589,12 +602,14 @@ def stage_identities() -> dict:
         "capa": ["flare-capa"],
         "floss": ["flare-floss"],
         "embedded": [],
+        "dotnet": [],
     }
     versions = dict(p.split("==", 1) for p in packages)
     return {
         stage: {
             "identity": hashlib.sha256(json.dumps([common, extra]).encode()).hexdigest(),
-            "tool": " ".join(f"{t} {versions.get(t, '?')}" for t in tools[stage]) or "embedded.py",
+            "tool": " ".join(f"{t} {versions.get(t, '?')}" for t in tools[stage])
+            or {"embedded": "embedded.py", "dotnet": inputs["dotnet"][1]}[stage],
         }
         for stage, extra in inputs.items()
     }
@@ -679,6 +694,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(embedded_mod.embedded(data))
             except (ValueError, OSError, MemoryError) as e:
                 return self._json({"error": f"{type(e).__name__}: {e}"[:300]}, 500)
+        if self.path == "/v1/dotnet":
+            data = self._read_body()
+            if data is None:
+                return
+            try:
+                result = dotnet.decompile(data)
+            except subprocess.TimeoutExpired:
+                return self._json({"error": "ilspycmd timed out"}, 500)
+            except (RuntimeError, OSError, ValueError) as e:
+                return self._json({"error": str(e)}, 500)
+            if "unsupported" in result:
+                return self._json({"error": result["unsupported"], **result}, 422)
+            return self._json(result)
         if self.path == "/v1/floss":
             data = self._read_body()
             if data is None:

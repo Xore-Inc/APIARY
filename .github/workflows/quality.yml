@@ -995,6 +995,8 @@ jobs:
               python analysis/ghidra/worker/tests/test_revdeck_followup.py
               # Static stage records, refresh planning, nested files (#4667, #4672).
               python analysis/ghidra/worker/tests/test_static_stages.py
+              # Library code last, results without code (#4631).
+              python analysis/ghidra/worker/tests/test_library_code.py
               # Local-LLM YARA rule generation (#4245 phase 3): extraction, the
               # retry on a compile error, what is offered; yara checks skip
               # when the CLI is missing.
@@ -2246,6 +2248,7 @@ jobs:
           python analysis/ghidra/statictools/tests/test_lief_parse.py
           # Embedded payload carving (#4338 C): pure Python, no lief needed.
           python analysis/ghidra/statictools/tests/test_embedded.py
+          python analysis/ghidra/statictools/tests/test_dotnet.py
           # The comparison the Containers workflow runs in the built image (#4740).
           python analysis/ghidra/statictools/tests/test_evidence_check.py
 

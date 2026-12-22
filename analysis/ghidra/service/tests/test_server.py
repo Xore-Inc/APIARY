@@ -50,10 +50,9 @@ def check(cond, label):
 
 
 FAKE_HEADLESS = r"""#!/bin/sh
-# $1=project_dir $2=proj_<id> $3=-import $4=<sample> $5=-scriptPath
-# $6=<script_dir> $7=-postScript $8=export_json.py $9=<artifacts_dir>
-# $10=-deleteProject -- matches server.py's _command() argv order exactly.
-artifacts_dir="$9"
+# The export script is followed by the directory it writes to.
+while [ "$1" != "export_json.py" ]; do shift; done
+artifacts_dir="$2"
 mkdir -p "$artifacts_dir"
 cat > "$artifacts_dir/functions.json" <<'EOF'
 {"total": 2, "offset": 0, "limit": 100, "functions": [
@@ -85,6 +84,10 @@ cat > "$artifacts_dir/types.json" <<'EOF'
   "fields": [{"name": "x", "type": "int", "offset": 0, "size": 4}, {"name": "y", "type": "int", "offset": 4, "size": 4}]}]}
 EOF
 printf '\220\220\220\220HELLOBIN\000\000\000\000' > "$artifacts_dir/memory.bin"
+cat > "$artifacts_dir/analyzers.json" <<'EOF'
+{"language": "x86:LE:64:default", "analyzers": [{"name": "Function ID", "state": "ran", "ms": 40}]}
+EOF
+echo '{"programs_searched": 3, "related": []}' > "$artifacts_dir/bsim.json"
 cat > "$artifacts_dir/memory_map.json" <<'EOF'
 {"blocks": [{"name": ".text", "start": "0x401000", "end": "0x40100f", "file_offset": 0, "size": 16}], "total_bytes": 16}
 EOF
@@ -697,6 +700,13 @@ def test_v1_types_globals_hexdump():
                 "v1 globals route serves globals.json",
             )
 
+            ran = get(f"{base}/v1/results/{job_id}/analyzers")
+            check(
+                ran.get("analyzers", [{}])[0].get("name") == "Function ID",
+                "v1 analyzers route serves analyzers.json",
+            )
+            related = get(f"{base}/v1/results/{job_id}/related")
+            check(related.get("programs_searched") == 3, "v1 related route serves bsim.json")
             mem = get(f"{base}/v1/results/{job_id}/memory")
             check(
                 len(mem["blocks"]) == 1
@@ -1475,7 +1485,7 @@ def test_admission_limits():
                 status == 429 and headers.get("Retry-After", "").isdigit(),
                 "a third waiting job is refused with Retry-After",
             )
-            check(len(list(jobs_dir.iterdir())) == 2, "and took no scratch space")
+            check(len(list(jobs_dir.glob("[0-9a-f]" * 32))) == 2, "and took no scratch space")
             check(upload(base, b"one")[2].get("reused_job_id") == first, "a known sample is not")
             check(
                 upload(base, b"three", REVDECK_TOKEN)[0] == 200,

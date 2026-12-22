@@ -60,7 +60,11 @@ RUN curl -fsSL -o /tmp/ghidra.zip \
 
 COPY server.py /opt/service/server.py
 COPY security_index.py /opt/service/security_index.py
-COPY export_json.py /opt/service/export_json.py
+COPY enable_analyzers.py go_symbols.py export_json.py BSimLocal.java /opt/service/
+
+# #4631: names for uClibc's functions in stripped ARM and MIPS programs. The
+# databases Ghidra brings cover Visual Studio only. fid/build.sh made them.
+COPY fid/*.fidbf /opt/ghidra/Ghidra/Features/FunctionID/data/
 
 RUN mkdir -p /data/ghidra_projects \
     && useradd -u 65532 -m -d /home/ghidra -s /usr/sbin/nologin ghidra \

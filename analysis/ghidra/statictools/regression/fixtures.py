@@ -6,6 +6,7 @@ the ELF files exit at once. They are parsed, never run.
 
 import base64
 import struct
+import zlib
 
 # One line per function in the PE, so a capability can be told from its neighbour.
 FUNCTIONS = [
@@ -235,4 +236,129 @@ SIGNED = {
     "pe-signed-twice": signed(SIGNED_NESTED),
     "pe-tampered": tampered(),
     "pe-garbled-signature": garbled(),
+}
+
+# A .NET program (C#: two methods of one name, an async one, a native import),
+# compiled once with the .NET 10 SDK. It is read by dotnet.py, never run.
+DOTNET = zlib.decompress(
+    base64.b85decode(
+        "c-"
+        "rk)U2Ggz6+Scj>vin<r;bw+JL7di7CT<AW49!c?ZoyviA($wuYaHfHnY3e_R!gxWoFi~l_pI@i&Q{uBDD{^6e{%r`a+8"
+        "GP-qe438)%WL4k_UQa}|HiB_tLR8cAByLV>2YuBjl15e~Sd+t5wp8MVJo_puaos8dinS4a#$8T+o=s9xBQTpg|5x?5qK"
+        "dz-~RX5t6lTO}fn_1FqrC^zhmYP?xs$rOpl3|KfG!)HHl9MSVZ{}FMrY5q-"
+        "!<ZT+Iw|>R;(OnDq=fqhMX6d!5N(4Jc5Ux=Kqw_*N8PsU@+K<Rf|TqweRSqwqB`-"
+        "fT(4K6d>6Qr9^_U37K=RN(s&4dyXX@XWu3YxVdy6+^ti)T9Mtbeymf6W^R9q66Sr(DOCC4A_8<@XMn9O3#x16sSr>+L7"
+        "Fc(F$ZvQv%~v|y`h*w~pqJZ-"
+        "u7S7&J>bsviArO_N8KdG*UK@miA1(ncQyn=k2S)$_xNr_{q=OH`SaDG;G^1szsG9e5j3%&NJmtTVN|Ew(U_3wv+fe=8z"
+        "_eDik#<L-"
+        "9YkrpQxM8OQL?jHOEkOdRnZ3W6fD`C~$i)hR6lYMs97DV|Vfz*gL`V8F5Cy^BhNu1ot1Yo6s$v<CDa;qiHrnY-"
+        "^BXJ5YD^%iH%x#LRN|yq{O@{IVRwh|br~$mh6qoBRN;ZZ)BEr`+TX0m!ESQf-ZZScne@#&*K+dUK7u`<9C;;HqM~xVdq"
+        "oHP+%1m&D->(aM9=jHpTXxZS>3tJ^=Ex_4L-yXT&T<-T|#-"
+        "ka#{IYeSdb;v!Ky!`^vWz;8lJLOoKv1oITSFz)#QMb>gs4wI`EA7W;$C9X%&<lWWAJ)x`x8Imtns1g{tN1zox7179-"
+        "Ltd9jjebt!(Pqpph;C;pX}L6b!FQp&_9sel?3U6RFs4Cq>wdIM!tid;G0Ve!tzVG3i3C^Wv{TjCH)ZcUE=Lu3Hy_xeTR"
+        "@cgnygx?2@^h0492U-"
+        "2Q^Z<#kE%1?dPZ5n7X9h9yiK^BZ(naM~xN8|ymyv@FSY3C)Ks!e&ty+95Ff8+ZjNDgO>~zwZyi=QS@?T~Xq`H=$4Q3_w"
+        "@tYxEYhZ?0=^BOZ@?T2%fQqVjuBtCK%KO#dmgukSbwUVeICXn&TPeO&ulo2xyGEpemY;o~wX+WSTOIuLuXAE#xB>WQP="
+        "1sS2w2+I&;9i0+(l{l(O9BmbrT|&0eBck^Ty(o3jQ<R`y$eYqZ`aZo%gLDbGd=j$CHv{>mq|zAOgny41^{gk4k%O~(N`"
+        "4p#%cdvbd78eB_8amK!0>7L8Z1rn^N|05|0Tg;AGK3Xic>YMQJfknjP_32CuPB4Lb^zul#nh_ic-"
+        "=;^f~%6g8oI=_tCwyfHl|R9Qd$n_4KxMfgVLDd=&Rd<iEH%pWTOFq(Z+=kBPd{_9DF}yYCyBc4IZ|;NMG6yPf@m#dNxd"
+        "W>owBGj26>R@EG4LF=C`8iToXx|jOL&0JAugS5z;^iXPKY>ZN?w!`xAu}R8M(mZSErkYEtjw&GRRU=CRXx6aR1vY7nnE"
+        "8Uv9F`LhV|H0jvMgS@bWGD(2^8}>TAtCE07^Nk!^YL@l4ihzIU97lQkhfrBAZz)Fq&q|%(5AcSPcDGWluUST!~MNsjTD"
+        "7U=|FyAqVLtQ$$yiWr~Z7YDQ;e+eA^<H(EZ#X)^$`PH4FtGs^a9wva*;oYiRr(JtFvE~=xM#x&E_7165b_u|0a(3R12%"
+        "~>t?4zEIt8i*dUBOSBM{IF`Xd-"
+        "~jTNymAlM2kn9ZwuYeEQ9I22jV$hr>u}8rr}to?nR!)Rn6cr9$m?@0%yZH&`Inqv)q+)pmF9bnYrPjrgL-upp#B#JO#6"
+        "Q2Z-WX$FxdYn$*-"
+        "q!?YbOYj4`+cxgvc%v#p6%=W?v<~Vgw=Pkeu={jHU`rw%*>?~h+oD;HXGV>LdbxOSx%%OR(;B=;$UDO@Es8Va)CqB<IB"
+        "f7>67#-Decr<Ws92z&5*#y4<m1g7ZB1eOVZR%`ZGjirx8nP^PRXj&SDLh%zG>gAsGHD8VEJ1Vh1>~n$<dai0L!)R-"
+        ";+dbNyJ=q7SMa<~BaaQ>kD9X>XCT*DsC8tG3~A7b{>uIsdFJt_l0Uj)-~9R2xJ7<NlEOZPqyQTA^;|Zz2-"
+        "(BC0=(H02!!O8KsZ2X)*`_+oPxQwB@n8U(A!GBh!pULr21{>s~-v_V6AJ#HG^9eYS>#7@`qajP4#zUe8ZtCMQUpJ5{C-"
+        "9H7<<2uaSbT3+Tv^ge-"
+        "HAx>hL?kzKn$gBQtsazXM?`0A1LgZ00S91g#9u5s-~*K4QbVAvO|ACiN$p%Nb6(SDL@YlD0N7)esY-dg@v2ut40wUxiB"
+        "X5{VjmRguFjrAjoqhX%4xu1JsZINh)cg*ANN$xCXHuCcqWW@7DJ0M<}7+k&8{jqM7{)>)s`!A($fGx@^9hF*o#I#0Nn0"
+        "VOocGk2Q6AvRVYkNsKO1H~aMHcZ#h%fT{+m!n?RZ-mA&cQA0rBAP|{FnZV{|h)0m$4Q5E53X7%YBe@c#6}Iqj-8#xHC-"
+        "B1oSb;WA4`){lx#ytrAXUIa2XGxVhK8`OM)KV*y7)4!|1_8DIhVfR{aD)C_u6SZ(yH$QGK&8g9Aj|CYotQX-"
+        "4+?6J57(vt8=tpD{P(<J!X5MOECKZ&1BS%Fj7Fb_ZC2|R;k-"
+        "#Pp&c$a+=$Y13j$HsFkI5@)B0CyenQYjCeFi)Ivu<&OfCU~5LeNlLg0JVVo9A~nK-Euq*eFAgRvuhq^iIcG<cAwxqC30"
+        "*I89fWM&FnXGKPbiw!NZ1U9?{alM)}BbFX3zUPZgW|&htO*KeCe76@E2Ao*Ibu#1m14d2jH6=<Lj~u7gnp_Y@<i>ZZX4"
+        "qN~h~9vO^8`c>Oz`Ha4*0Kl*ZqD9L%Y-g8PUbVaOTGldcbHVA#n)$=3osTc~M3ua1Xba4C<|=0!j3~-"
+        "F))+1+4z3g%2=TwDVyJn{KE66sDCk;N+)LtWp%CpB0FG6(oiSs<{FrPGh<P#4X4xX%=Bus>gT=mD1V@&evb1Gf0v4J5F"
+        ")@3iC6G!OWYuhuvptCmpswg#4n$RZ%vd&Y`-v(=Z77R72JjbD-"
+        "Dd8B1V;B3Ts+#{mAw1A*OxyS>F+KDbMSV0{$CWu{eOb@4&M&N|6}<N5Ggtc"
+    )
+)
+
+# A MIPS program of two segments (exit(0) and filler), packed once with
+# `upx -9` 5.3.1. It is unpacked by embedded.py, never run.
+MIPS_PACKED = base64.b85decode(
+    "e??420RjO4000000000000ICA00001073&00000q00000000mL05kv~00ICg00000000010000006+i$06+i$000mG00"
+    "BUd00006009610000100000073u&073u&000s*000s*0000500961+ac-8RZv(V4=@gi00000002Oc002Oc0001V0000"
+    "+0ssI2H}@p}e??420RjO40ssgF5I_LTbx*o<6f_V82_PE)I}dg?FhBzUFJKu58ylnr0S`d~01*Iy)15FG1_A&800000K"
+    ">q*$F6;mR0pkJy007gKxBnyp51{}6ASD0<3@5z<0Zr31O#%Z11qKH+P17_82?`4g(=<)f4Gs?w5lz!HO%f9n6&4pXP17"
+    "_O85$cL(=<)f9UdPbAx+aXO(G*CB_<~{P17_eDJm;0(=<)fEiNxGF-_AnO)@hyH8wXiP17_uIXXK$(=<)fJw87`K~2*%"
+    "O+rINMMg(7P17_;NlHsh(=<)fO-@fxQBBh{O;S@-RaRFtP17`3Sz23M(=<)fU0z>cVNKICO=4qYWoBnIP17`JX=-b1(="
+    "<)fZEkOHaZS@SO>%Q|b#`|&P17`Zd3t+%(=<)feSUv{flbpiO@f1jg@%VTP17`piHeJi(=<)fjgF6ykxkPyO_Gz8m6n$"
+    "@P17`(nVOrN(=<)fot~edp-s~?O`@ZurKYDeP17`}sj922(=<)ft*)=Iu}#x7O|rAJwYIl3P17{Exw^Z&(=<)fy}rM|!"
+    "A;XNO~S*(#m2`pP17{U$;!*j(=<)f&Cbuz(M{7dP14iU)z;TEP17{k+1lIO(=<)f-QM5e;Z4&tP2%I^<>u!!P17{!>FV"
+    "q3(=<)f?e6dJ@lDe-P4e^f_4fBPP17{^`TG0(1xQWP{r>;|0FVIyR8UDE0001h06+o&{{R3HFaQ7mC;|Wg0D%4f|3Oem"
+    "K~h;DaA9L>Wn>^`X?S#Xa%BJ&0ANKx000000001x{{R30000000001t0009F1Q7tQC;k8cC%ymtufG5Q0Hi1&tmXg!JP"
+    "m*V0iZ}BBntom1Q7s2Bo6=q5x@Wikd6QVB!mC~B*p*%5CH%Apw9pQ1Q7r_01tRT1Q7r@0q%Gq5y1cZBn|)q74857CGY?"
+    "J5C8xN0bqC`kd6QV01tWq0q%GqCGP+M5#RtYB!mC~1Q7r#0pM660l;7(1Q7ry01RM20ghlH6@UN-C5-?6Bn$un1Q7rs0"
+    "1RM21Q7rq0ghlH5y1cZE$$5gC5!+B0ghlJ0MB?Mk?sHhC5-?7CGP+MB*p*%6@dTypw9pQ5CH$r00000h=~9In27)bJOK"
+    "dzG$8>0010ve0l{!20U<~v00~L}0WL@-010#g00~S00WL@-B!mD2010=(00~Gy1K<D%B`E*_5vl*~010=(1K<D%00~Gy"
+    "jN<?R0ENIKkG}u_uebmJ0AL^?0K+IFtmOazBnAKjBmxjK0000CkD>qo1K<D%C%pg!C%ymRue<;dkJ111C)NM-0<owfBn"
+    "1Ev1Q7rN1K=Pbb#Qn9Bmxlv0000C5a0k106@4Q5TF19Bt`$~5TO6|000001Q7rP00000FJxtQFLP*Z00000BnAP%JOuz"
+    "jG^GFn1K=PbBmxhm0000Cj*|cY1EBCBud@IgBmw{U1GDHO1EJ_7j*$QSBmw{Y0s(*|f`|YJuhRe+C&vI71E4S=j)edO1"
+    "QGvwCWHVCue<;Nlc4|rkD~x25Fh{pkD&k{ucH7Iub}`C0$?y91E44&0^lGaBmxhl0000C6yN|81HkAZC%ymZub==FueS"
+    "gYBnJQiBnAKlj)edK001B%Bmxim0000C6yN{|C%pg|uc81LBwqjs0^lGaBmxhn0000C1K<D%0<eG~0000DjDr9GB!mD2"
+    "6kz}T0D!O|1K<D%BnSWo1QGxFC!_!b1QGxD0>B_4jDr9GB!mD65NH4cjDr9C6kz}RBmxis0000000Q751QGwBC-eXW00"
+    "01t000wg000Yq0ssI2Y@cnA01yW~n1Ta{0@8fH0|Vdy2oH#uW83!M2N)p)5dZ>@;tT%(#5`Y&3|aFKA&f#`BjKdo23w9"
+    "l2qJ4hA^<`CZT7D-FC;?${5KCLz5n>Hzu*1XtqD8-<|sfACy&29f(Rr4fore(mmr}iAS4119T5zVF9X^XGTAfP28(+j-"
+    "RU<oKQNAyfBkN^od7anBNQM51E7cS5boB>wg(umL7!TzVF$ZC*q37zR{#4a93*KstY8;(<=8gAuq%v6F9_XkrTeUC3u7"
+    "z)`5&Mm8N2+0Hyb1Y03fX+pkV_6HMF~~0uwz410;7dHw6#f|KHCPFK}{iV=r@MY-TTIcx7h=S0HZxBex;P52XeV{{rAB"
+    "A&;ahuc8YtU)KW{_16Rf0HSN4+<v*0AjkXwKp_IaI0K+CL$__XASjmtq97pS1S=E9+IH|Ej!kGASIr-LgSF2O`;Vwovk"
+    "nUqxbAItNFjm?uL}^bsc#3jXUuRbSGgQ0)j#^WEz)(55DTVT91j@Zb*<co03ef(fC~f{q5uBMhvCAnpg)d*dk-LC#&7u"
+    "t00@5rz(?CI-#+{hfB+xgFoJ6oKmZ(2A@Gdb=D2SO4~&CP6lHctyU>Gxx2%T;#{(q@8`r(Z`4DLU4wnEs3kS%L?c@~z5"
+    "f23WtwpuA{qP2@M|%VFBo%*4V;S$!z7zlGB!q`c0B_CR+Z~K+jDi_oMi46nx?pExXTS##XH(v17j{HX0H%MC;xeE%cX^"
+    "CrQvnpCB<IUZ1a%YEO~-;;BM$)Aa5I31;25v5|FCXhn`CK#h+m>iV1VxrhF^o{rPu$`tD6M-+h2a06o5PeAy|*2M>IlE"
+    "RTN^YGuR|Njv^}u!#Z7SKD;NV6kvnv)2V|nb~`8k{Wk&!M8B?GI3ECH2ZI?BucUupm~|f{cTfNHjs=ebfCFF$>l}|O?O"
+    "z0syN1~yw~PPi1a}jz8|Icnt`DCNBb&yWlDP>Jvv&*+1)qCe={KhHmH(SZ1iK~8Bmx41wyp%zG?)TQkB?(^>82SVkZiB"
+    "MBd@pB8vlRkueQmrwE$eNv;bJIvj9}DvW!-tYZ`w{Nar+j2hz~=+pl{#ucrV!CqTm-c3rtJf}5|P0|W;M5Z%7FSr-hAm"
+    "Ai*KjOM4$g1Z-t<$nh>ltV{$-J}a|5Mmqe1v4y+)^*P|KPXcmBXca<EbA-?UHJo90A?dzPeZ-sKHEDGI6_1BE0l083w-"
+    "-4{*Mch045Na1|zjX!Lg+%CyUPyzGT`yTO<=QBtKvO|BS+fU8X@u|3i$!kJnC^5Z^^$cask6#z+)m;{ih(P<vocSmOf%"
+    "V;7hqf7eua=@P>RB*tfJ<rW2Q-?D@47@MT18m>@ig;k?hx8EC<>)*zrxJh$I0ahdsdmKi-v9(dt7<&*B08{(hKJ2~ATN"
+    "eW2px=PwI$HT#+b|(EM+gENf9lt4AHL5LRzQ$1V*+Po1OM)TBohY$mnb6wKp-mv12DXA4IfY=0+6617rQvV-9?W>`~p`"
+    "a0#%SB2S8|JJXbmIqQ-w84YX%07^PFF11Rpw7`TrgrvfWP62K!5;}PcujwAm73?`wC8C-kY6lS}BI_R3-!^1plxeo&{T"
+    "jrYs+$OaE0ZRk0x>ndT*UPI96bIu6>weQb19MRi7;}I$V`4z}G<99O1~5YBdm)1$_XNhXWrH1i!;E6XlnmAl!h52RMw6"
+    "Y%&XxCP8;)#&WHbfWXDS<-v1A5^k5H$n!GQh8jzafhpL?u%c&-!^&s!Ko3+{#`S_j8|Is&*M$F4hF;T!|PpC=gG0sG%)"
+    "gM|wBAoJh>?{hF+OUuGU59dS{mwk)>;nOvBbQ?n)n;<ksA;GwbUoSAmiw6i2E5aackzX?phi)T8*RVE8w_k4{`rb9s4-"
+    "zLhFH->`NMmG=5^q4a90P|_$}!i#{*jXq$8#`ZUbrv)s{_yz026>Ci=ThZ)S3o>+gk{~0v`e)dwn+oaG2{w7wg_24ZJ`"
+    "Trzj|!{K5?{8($2srCU4#1Hd#GE|$SVgFiFidN_0&dt;7s(Quk37juFK11o1dHlsrz)3*ab4g)t+n<FGFb2A60Yo7|Ng"
+    "#)_;zu|CAx(f*Jd3XukJD+END3|?^3GX{Nmq+6$6I0~5&<qhAg8}{)?43Fn*AoIKum`{z7(!1k2w&2pLThVlH*d2M!99"
+    "2Z`?s4r8ey!iGjC;=32U=RH(^%acl&qXl1^uXlkscYvF<K3O%N(S1ST=ZF7`N`4Cj-V?`R`5NLwE#1)|Ev!s(AowTP2Y"
+    "4<!!0uagrK0k0X_n)DE-@L-BB>0Eqt4+UQW_mjKR@VdiC3(GeH2nJi8hW|hi7key?!0GNA6s%&0r|16B&?e9)JjY)nrU"
+    "Hkt?qj>~&!9Umu+E=H0iF;5{=^$iv`ZQos}L6}k2FowG>?yukB^Y13Db{XOh}q0nr3jgKwCUGX_}^KG%zeEBq*_9q99Y"
+    "R;9J8I+7|Gb_oy2K7enX^Ulcn7N9|#{6A<%biyqz+I^VTd{Lv%lC%d1e=NsRTI0h%EUqGP4lO|i!K&Sm+dwn+qVF{M!<"
+    "18j{_lOU(*en+n7X<g)RiQ^+J7W(B?+cru?>9pMcTWUQUy!YgTrlGTU~@mpr}@SZSC;}nFd<d1poaX~kn;nZ{oki!z#6"
+    "|8n>j}Z@vx2ur+WdX0wO3C8Y2hUQ#S{uX&Oe8K#x2)G?1ognlLOVBp}O$%VkLK@DL1p5C{;!WvP_}M7MyTh{Dk0*YA+0"
+    "1p^;f&VbZ$7ncJo6{h>1@EdOc`rD6Bk7%A?nvakB5D@SkhMH-o0B5fU49(F4!;pxVR~vU@t*M7dvs{A&!A}@%kveK{!>"
+    "0dBrIU1K>qpy+OZ1`vA`~u=$G5W!YPzm<kj9@oZ!-V{Y^GbBJ69+m8xOx55Db{xOZ?JwlOjJK00ht6lWq^HkD&~oG$if"
+    "1?UN({K=|vS8>cJ52-(0hOS9o8PXQsWqt->g^!@Ke3j@AXfB{#HN<0mK0JYt<TSp`d26I9r4+jw%YNvKTkd7-08v)%-9"
+    "d7xc&R>fUct9sO)vc@Y0q%GqHx5S??$>T8)$i|zsRsdI7dum3d$%Wg03#Pq;QNQ$)>wpJD$Q7@z+g+aZJ~uHIbcPO3l)"
+    "L~CF|bUt&9^S3?m^I2Ok@NYwh1-E$$5gAJ-3iuiL)!&v+w|ZvZd<Tc1CDLHAlCpQq0+iC-xHvICd{JOKdzG$Dy{0s+C@"
+    "-nO@J@*zkh3ra99NF@h!0^A-UvI|V#33tK+NI<>!?mlNFDYL2n?h_9ea5aO_+X0{G5Fcoors<;q005Yf4&G=lb2G1XaC"
+    "mTu0|&k!4~su%A5Me0c>n4a=NE-z8Qf$07X}3>vlHjFx9`6PFJxtQFLP*ZZ#+9eG^I*r=tAQ!>p28LA4@A;By;QMHxWz"
+    "!|NnngP*^QBE-)Z>VQzGDAZ=xBW@KMua%Ew3Whf~uApalM{%>+1Ze?X;7+xqWPhV6`P)12iMKz7Z=qxD;`)74iJ*>6v)"
+    "dx`z_Z6GZpW5v`9Z~`ZK+h8vU@y~qbtfMK0W%wq?{<2&D?l=f2m6#O*FC8g)O#iZD<Tg~(=}EA7Z3*w2m}oHf;0fv4Qo"
+    "8%h!jVYzo4<PP%t&~>l7FL(R`llQy&HZ2Y{iaxs*)S(t#)Y0G+`uktatq=XWHS1rIRA=W{PiH!Nchk5`ON&j6<r>*KC7"
+    "B^x4dJ2RmNG)?D%_umiort{M@P1F7HwC}T`X_`yz5d!PS>8~8oId2E&H>YWu&IO+b<Fes~Xqu*_-=p1!bWPWEFWVXq*{"
+    "TQE0002cqyR_&0RIXABuQ>&Z#p1UXlZjGW@&6?AZc?TaA9L>Wn>_CX>@2HbZBKDRZv(UWq4&{b#!53Y-J#DVPk7$av*4"
+    "QbZ|N^FLiKuE^}rsZe?^JBnki|Nn|=8RZv(UH7+wTAVY6(d2(rIXmlVbLn$CJIXN~hGB7eWAarPDAXQLUAXH^xZ7v`|Y"
+    "-}J>X=iA3b0AV>b7gXNWn?ZOBnkik00000RZv(V00000RZv(V4v7K@002Oc000s|SZxUuv+Vg3002Oc0000#0001h"
+)
+# Seen by embedded.py only.
+PACKED = {
+    "elf-mips-upx": MIPS_PACKED,
+    "elf-mips-upx-altered": MIPS_PACKED.replace(b"UPX!", b"YTS\x99"),
+    # a capture that lost its end: UPX cannot unpack it, and must say so
+    "elf-mips-upx-cut": MIPS_PACKED[:3000],
 }

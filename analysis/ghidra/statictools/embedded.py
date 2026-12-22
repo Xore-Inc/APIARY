@@ -17,6 +17,11 @@ This module finds those payloads by structure, never by running anything:
   and end; the members are *listed* (name, sizes, encrypted flag), never
   decompressed or decrypted here.
 
+A file packed with UPX (#4631) is unpacked with UPX's own decompressor, which
+reads the compressed blocks and never runs the file. The unpacked program is
+reported as a child, so it gets its own analysis; without it Ghidra sees only
+the loader stub, or nothing at all.
+
 Only top-level payloads are reported: an image found inside an image that was
 already reported belongs to that child, and the worker recurses into children
 itself (with its own depth bound). Everything is bounded (count, per-child
@@ -32,7 +37,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import os
+import resource
 import struct
+import subprocess
+import tempfile
 import zipfile
 
 MAX_CHILDREN = 16
@@ -41,6 +50,11 @@ MAX_TOTAL_BYTES = 96 * 1024 * 1024
 MIN_CHILD_BYTES = 1024
 MAX_ARCHIVE_ENTRIES = 200
 MAX_PE_SECTIONS = 96
+
+UPX = os.environ.get("UPX_BIN", "/usr/local/bin/upx")
+UPX_MARK = b"UPX!"
+UPX_TIMEOUT = 60
+UPX_HEADER_AREA = 0x400
 
 
 def _u16(data: bytes, off: int) -> int:
@@ -253,6 +267,109 @@ def carve(
     }
 
 
+def upx_version() -> str:
+    try:
+        out = subprocess.run([UPX, "--version"], capture_output=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "absent"
+    return out.decode("utf-8", "replace").split("\n", 1)[0]
+
+
+def _upx_limits() -> None:
+    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_CHILD_BYTES, MAX_CHILD_BYTES))
+    resource.setrlimit(resource.RLIMIT_CPU, (UPX_TIMEOUT, UPX_TIMEOUT))
+
+
+def repair_upx(data: bytes) -> bytes | None:
+    """A copy of a packed ELF with UPX's own markers put back, or None when
+    nothing was altered. Malware overwrites the magic or zeroes the sizes so
+    that `upx -d` refuses the file, while the stub still runs without them.
+    The pack header near the end of the file holds the original values."""
+    if data[:4] != b"\x7fELF" or data[4:5] != b"\x01" or len(data) < 512:
+        return None
+    e = "<" if data[5] == 1 else ">"
+    phoff = struct.unpack_from(e + "I", data, 0x1C)[0]
+    phentsize, phnum = struct.unpack_from(e + "HH", data, 0x2A)
+    info = phoff + phentsize * phnum  # l_info: checksum, magic, size, version, format
+    if not 52 <= info <= UPX_HEADER_AREA:
+        return None
+    magic = data[info + 4 : info + 8]
+    tail = data.rfind(magic, max(0, len(data) - 64))
+    # Version and format repeat in both headers: that, not the magic, is what
+    # says the file is UPX's work.
+    if (
+        tail < 0
+        or tail + 28 > len(data)
+        or data[info + 10 : info + 12] != data[tail + 4 : tail + 6]
+    ):
+        return None
+    file_size = data[tail + 24 : tail + 28]
+    if data[info + 11] >= 128 and e == "<" or data[info + 11] < 128 and e == ">":
+        return None
+    out = bytearray(data)
+    sizes = info + 12 + 4  # p_info: program id, file size, block size
+    if out[sizes : sizes + 4] != file_size:
+        out[sizes : sizes + 8] = file_size * 2
+    if magic != UPX_MARK:
+        out = bytearray(bytes(out).replace(magic, UPX_MARK))
+    return bytes(out) if out != data else None
+
+
+def unpack_upx(data: bytes, include_data: bool = True) -> tuple[dict, dict | None] | None:
+    """The program inside a UPX-packed one: (what happened, child or None).
+    None when the file carries no UPX mark. A mark alone proves nothing, and
+    UPX answers "not packed" for a capture that lost its end too, so its own
+    words are kept instead of being read as a verdict."""
+    kind = "pe" if data[:2] == b"MZ" else "elf" if data[:4] == b"\x7fELF" else None
+    repaired = repair_upx(data) if kind == "elf" else None
+    if kind is None or (UPX_MARK not in data and not repaired):
+        return None
+    note = {"packer": "upx", "state": "failed", "reason": None, "repaired": bool(repaired)}
+    with tempfile.TemporaryDirectory() as tmp:
+        packed, out = os.path.join(tmp, "in"), os.path.join(tmp, "out")
+        with open(packed, "wb") as fh:
+            fh.write(repaired or data)
+        try:
+            run = subprocess.run(
+                [UPX, "-d", "-q", "-o", out, packed],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=UPX_TIMEOUT,
+                preexec_fn=_upx_limits,
+            )
+            said = run.stderr.decode("utf-8", "replace").strip()
+            if run.returncode == 0:
+                with open(out, "rb") as fh:
+                    blob = fh.read(MAX_CHILD_BYTES + 1)
+            else:
+                blob = b""
+                note["reason"] = (
+                    said.splitlines()[-1].rpartition("in: ")[2][:200]
+                    if said
+                    else f"exit {run.returncode}"
+                )
+        except subprocess.TimeoutExpired:
+            blob, note["reason"] = b"", f"no result within {UPX_TIMEOUT} s"
+        except OSError as e:
+            blob, note["reason"] = b"", f"{type(e).__name__}: {e.strerror}"
+    if not blob:
+        return note, None
+    if len(blob) > MAX_CHILD_BYTES:
+        note["reason"] = "child_too_large"
+        return note, None
+    note["state"] = "unpacked"
+    child = {
+        "kind": kind,
+        "offset": 0,
+        "size": len(blob),
+        "sha256": hashlib.sha256(blob).hexdigest(),
+        "source": "unpacked:upx",
+    }
+    if include_data:
+        child["data_b64"] = base64.b64encode(blob).decode()
+    return note, child
+
+
 def pe_labels(data: bytes) -> list[tuple[int, int, str]]:
     """File ranges of a PE's resources and overlay, labelled, via lief (best effort)."""
     try:
@@ -294,4 +411,15 @@ def pe_labels(data: bytes) -> list[tuple[int, int, str]]:
 
 def embedded(data: bytes, include_data: bool = True) -> dict:
     labels = pe_labels(data) if data[:2] == b"MZ" else []
-    return carve(data, labels, include_data)
+    out = carve(data, labels, include_data)
+    unpacked = unpack_upx(data, include_data)
+    if unpacked:
+        out["unpacking"], child = unpacked
+        # UPX's compressed copy of the program's own header starts with the
+        # ELF magic too; it is part of the packed stream, not a payload.
+        out["children"] = [
+            c for c in out["children"] if c["kind"] != "elf" or c["offset"] >= UPX_HEADER_AREA
+        ]
+        if child:
+            out["children"].insert(0, child)
+    return out

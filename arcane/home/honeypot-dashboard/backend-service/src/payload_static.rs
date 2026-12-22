@@ -200,6 +200,11 @@ fn file_region(src: &Sources, time: &TimeDisplay) -> Region {
         "Size",
         if size > 0 { format!("{} bytes ({})", display::count(size), display::bytes(size)) } else { display::UNKNOWN_TIME.into() },
     );
+    // #4043: a partial download reads like an inactive program otherwise.
+    let truncated = inv.is_some_and(|v| v["Truncated"] == true);
+    if truncated {
+        region.fact("Completeness", "Incomplete capture: the file ends before the program does");
+    }
     region.code_fact("SHA-256", src.hash.clone());
     match &src.bytes {
         Some(bytes) if bytes.len() as u64 == src.size_bytes && !bytes.is_empty() => {
@@ -229,7 +234,10 @@ fn file_region(src: &Sources, time: &TimeDisplay) -> Region {
         region.fact("Captured by", or_dash(&sources.join(", ")));
         region.fact("First captured", time.absolute(&field("MtimeUTC")));
         region.fact("Copies", display::count(inv.map(|v| count_of(&v["Copies"])).unwrap_or(0)));
-        region.fact("Analysis path", or_dash(&field("AnalysisPath")));
+        region.fact(
+            "Analysis path",
+            if truncated { "Static analysis only: an incomplete program fails when it is loaded".into() } else { or_dash(&field("AnalysisPath")) },
+        );
     } else {
         region.text.push("The captured file is not in the store; the analyses recorded for its hash are shown.".into());
     }
@@ -523,6 +531,47 @@ fn floss_region(ghidra: Option<&Value>, time: &TimeDisplay) -> Region {
     region
 }
 
+/// The program's own source, for .NET (#3564).
+fn dotnet_region(ghidra: Option<&Value>, time: &TimeDisplay) -> Region {
+    let title = ".NET source (ILSpy)";
+    let Some(g) = ghidra else { return Region::absent("dotnet", title, NO_STATICTOOLS) };
+    let stage = &g["ghidra"]["static_stages"]["dotnet"];
+    let dotnet = &g["ghidra"]["dotnet"];
+    if dotnet.is_null() {
+        let why = no_value("ILSpy", stage);
+        return Region::absent("dotnet", title, why.unwrap_or_else(|| "The analysis is older than this step.".into()));
+    }
+    if let Some(why) = declined("ILSpy", dotnet) {
+        return Region::absent("dotnet", title, why);
+    }
+    let mut region = Region::new("dotnet", title).description("C# source decompiled from the program's metadata and bytecode, close to what its author wrote. Nothing is run.");
+    stage_facts(&mut region, stage, time);
+    if let Some(entry) = dotnet["bundle_entry"].as_str() {
+        region.code_fact("Read from the single-file program", entry);
+    }
+    let failed = count_of(&dotnet["methods_failed"]);
+    if failed > 0 {
+        region.fact("Methods not decompiled", display::count(failed));
+    }
+    let types = strings_of(&Value::Array(dotnet["types"].as_array().into_iter().flatten().map(|t| t["name"].clone()).collect()));
+    for (id, caption, items, total) in [
+        ("types", "Types", types, count_of(&dotnet["types_total"])),
+        ("native_libraries", "Native libraries it calls", strings_of(&dotnet["native_libraries"]), 0),
+        ("resources", "Resources", strings_of(&dotnet["resources"]), count_of(&dotnet["resources_total"])),
+        ("references", "Referenced assemblies", strings_of(&dotnet["references"]), count_of(&dotnet["references_total"])),
+    ] {
+        let total = total.max(items.len() as u64);
+        let note = kept_note(items.len(), total, "the analyzer");
+        let items = items.iter().map(|s| shown_string(s)).collect();
+        region.lists.push(List::new(id, format!("{caption} ({})", display::count(total)), items, true).note(note).empty("None."));
+    }
+    if dotnet["source_truncated"] == true {
+        region.text.push(format!("The source is cut: it has {} bytes in full.", display::count(count_of(&dotnet["source_size"]))));
+    }
+    region.code_block = text(&dotnet["source"]).to_string();
+    region
+}
+
 fn capa_region(ghidra: Option<&Value>, time: &TimeDisplay) -> Region {
     let title = "Capabilities (capa)";
     let Some(g) = ghidra else { return Region::absent("capa", title, NO_STATICTOOLS) };
@@ -759,7 +808,7 @@ fn embedded_region(ghidra: Option<&Value>) -> Region {
         return Region::absent("embedded", title, why);
     }
     let mut region = Region::new("embedded", title)
-        .description("Payloads carried inside the sample (nested executables, appended archives), found by structure; nothing is run, decompressed or decrypted.");
+        .description("Payloads carried inside the sample (nested executables, appended archives), found by structure, and the program inside a UPX-packed one. Nothing is run and no archive is opened.");
     let children = embedded["children"].as_array().cloned().unwrap_or_default();
     let child_rows: Vec<Row> = children
         .iter()
@@ -778,6 +827,26 @@ fn embedded_region(ghidra: Option<&Value>) -> Region {
             )
         })
         .collect();
+    let unpacking = &embedded["unpacking"];
+    if unpacking.is_object() {
+        let packer = or_dash(text(&unpacking["packer"])).to_uppercase();
+        region.fact(
+            "Packer",
+            if unpacking["state"] == "unpacked" {
+                let altered = if unpacking["repaired"] == true {
+                    " after its overwritten markers were restored"
+                } else {
+                    ""
+                };
+                format!("{packer}, unpacked{altered}; the program is the first entry below")
+            } else {
+                format!(
+                    "Carries the {packer} mark but could not be unpacked: {}",
+                    or_dash(text(&unpacking["reason"]))
+                )
+            },
+        );
+    }
     let coverage = &embedded["coverage"];
     if coverage.is_object() {
         let n = |key: &str| display::count(count_of(&coverage[key]));
@@ -908,6 +977,80 @@ fn crypto_region(ghidra: Option<&Value>) -> Region {
     region
 }
 
+/// Which of Ghidra's analyzers applied to the program, and what became of each
+/// (#4631). None for a run made before this was recorded.
+fn analyzers_table(run: &Value) -> Option<Table> {
+    let analyzers = run["analyzers"].as_array().filter(|a| !a.is_empty())?;
+    let rows = analyzers
+        .iter()
+        .map(|a| {
+            let name = or_dash(text(&a["name"]));
+            Row::new(
+                name.clone(),
+                vec![
+                    ("name", name),
+                    (
+                        "state",
+                        match text(&a["state"]) {
+                            "ran" => "Ran".to_string(),
+                            "disabled" => "Switched off".to_string(),
+                            "no_time" => "Switched on, left no run time".to_string(),
+                            other => or_dash(other),
+                        },
+                    ),
+                    (
+                        "ms",
+                        a["ms"]
+                            .as_u64()
+                            .map(display::count)
+                            .unwrap_or_else(|| display::UNKNOWN_TIME.into()),
+                    ),
+                ],
+            )
+        })
+        .collect();
+    let columns = vec![
+        Column::text("name", "Analyzer"),
+        Column::text("state", "Outcome"),
+        Column::number("ms", "Time (ms)"),
+    ];
+    Some(Table::new(
+        "analyzers",
+        format!("Analyzers that apply to this program ({})", analyzers.len()),
+        columns,
+        rows,
+    ))
+}
+
+/// Programs analysed before that share functions with this one, most first
+/// (#4631). Recognised library code is not compared. None when not looked up.
+fn related_table(related: &Value) -> Option<Table> {
+    let programs = related["related"].as_array()?;
+    let rows = programs
+        .iter()
+        .map(|p| {
+            let sha256 = or_dash(text(&p["sha256"]));
+            Row::new(
+                sha256.clone(),
+                vec![
+                    ("sha256", sha256),
+                    ("shared", display::count(count_of(&p["shared_functions"]))),
+                ],
+            )
+        })
+        .collect();
+    let columns = vec![
+        Column::text("sha256", "SHA-256"),
+        Column::number("shared", "Shared functions"),
+    ];
+    let title = format!(
+        "Shares code with ({} of {} programs analysed before)",
+        display::count(count_of(&related["related_total"])),
+        display::count(count_of(&related["programs_searched"]))
+    );
+    Some(Table::new("related", title, columns, rows))
+}
+
 fn ghidra_region(ghidra: Option<&Value>, time: &TimeDisplay) -> Region {
     let title = "Ghidra";
     let Some(g) = ghidra else { return Region::absent("ghidra", title, "No Ghidra or Static tools run has analysed this payload.") };
@@ -917,16 +1060,43 @@ fn ghidra_region(ghidra: Option<&Value>, time: &TimeDisplay) -> Region {
     if let Some(error) = gh["error"].as_str().filter(|e| !e.is_empty()) {
         region.fact("Error", error);
     }
+    if gh["nothing_recovered"].as_bool() == Some(true) {
+        region.fact(
+            "Code",
+            "None recognised: the file is packed, encrypted or incomplete",
+        );
+    }
     region.fact("Requested", time.absolute(text(&gh["requested_at"])));
     region.fact("Started", time.absolute(text(&gh["started_at"])));
     region.fact("Completed", time.absolute(text(&gh["completed_at"])));
     if let Some(deepened) = gh["functions_deepened"].as_u64() {
         region.fact("Functions analysed in depth", display::count(deepened));
     }
+    // Function ID names library code in stripped programs (#4631).
+    let library: Vec<String> = gh["functions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|f| f["library_match"].as_str().is_some_and(|m| !m.is_empty()))
+        .map(|f| text(&f["name"]).to_string())
+        .collect();
+    if !library.is_empty() {
+        region.fact(
+            "Library functions recognised",
+            display::count(library.len() as u64),
+        );
+    }
+    region.tables.extend(related_table(&gh["related_programs"]));
+    region
+        .tables
+        .extend(analyzers_table(&gh["ghidra_analyzers"]));
     let imports = strings_of(&gh["imports"]);
     region.fact("Imports", display::count(imports.len() as u64));
     let strings = strings_of(&gh["strings"]);
     region.lists.push(List::new("imports", format!("Imports ({})", display::count(imports.len() as u64)), imports, true).empty("No imports."));
+    if !library.is_empty() {
+        region.lists.push(List::new("library", format!("Library functions recognised ({})", display::count(library.len() as u64)), library, true));
+    }
     region.lists.push(
         List::new("strings", format!("Strings Ghidra defined ({})", display::count(strings.len() as u64)), strings.iter().map(|s| shown_string(s)).collect(), true)
             .empty("None."),
@@ -970,6 +1140,7 @@ pub fn answer(src: &Sources, strings_page: usize, time: &TimeDisplay) -> Value {
         indicators_region(src),
         strings_region(src, strings_page),
         floss_region(ghidra, time),
+        dotnet_region(ghidra, time),
         capa_region(ghidra, time),
         structure_region(ghidra, time),
         embedded_region(ghidra),
@@ -1106,15 +1277,22 @@ mod tests {
 
     #[test]
     fn the_file_region_carries_type_hashes_and_capture() {
-        let answer = answer(&sample(), 1, &TimeDisplay::absolute_utc());
-        let regions = regions(&answer);
-        let file = region(&regions, "file");
+        let shown = regions(&answer(&sample(), 1, &TimeDisplay::absolute_utc()));
+        let file = region(&shown, "file");
         assert_eq!(fact(file, "File type"), "Linux ELF executable");
         assert_eq!(fact(file, "Magic"), "ELF executable/shared object");
         assert_eq!(fact(file, "First captured"), "19 Oct, 04:57:32 UTC");
         assert_eq!(fact(file, "SHA-1").len(), 40);
         assert_eq!(fact(file, "MD5").len(), 32);
         assert_eq!(fact(file, "Captured by"), "cowrie");
+        assert!(!file.to_string().contains("Completeness"));
+
+        let mut cut = sample();
+        cut.inventory.as_mut().unwrap()["Truncated"] = json!(true);
+        let shown = regions(&answer(&cut, 1, &TimeDisplay::absolute_utc()));
+        let file = region(&shown, "file");
+        assert!(fact(file, "Completeness").starts_with("Incomplete capture"));
+        assert!(fact(file, "Analysis path").starts_with("Static analysis only"));
     }
 
     #[test]
@@ -1147,7 +1325,65 @@ mod tests {
         for id in ["floss", "capa", "structure", "embedded", "crypto", "ghidra", "triage"] {
             assert!(!region(&regions, id)["empty"].as_str().unwrap_or("").is_empty(), "{id} should be empty");
         }
-        assert_eq!(regions.len(), 14);
+        assert_eq!(regions.len(), 15);
+    }
+
+    #[test]
+    fn dotnet_source_is_shown_whole_or_says_what_is_missing() {
+        let mut src = sample();
+        src.ghidra = Some(json!({"ghidra": {
+            "dotnet": {
+                "types": [{"kind": "class", "name": "Control.Loader"}], "types_total": 1, "references": ["System.Runtime 10.0.0.0"],
+                "references_total": 1, "resources": [], "resources_total": 0, "native_libraries": ["kernel32.dll"], "bundle_entry": null,
+                "source": "internal class Loader\n{\n}\n", "source_size": 5000000, "source_truncated": true, "methods_failed": 0,
+            },
+            "static_stages": {"dotnet": {"state": "findings"}},
+        }}));
+        let shown = regions(&answer(&src, 1, &TimeDisplay::absolute_utc()));
+        let dotnet = region(&shown, "dotnet");
+        assert_eq!(dotnet["code_block"], "internal class Loader\n{\n}\n");
+        assert_eq!(dotnet["lists"][0]["items"][0], "Control.Loader");
+        assert_eq!(dotnet["text"][0], "The source is cut: it has 5,000,000 bytes in full.");
+
+        src.ghidra = Some(json!({"ghidra": {"dotnet": {"unsupported": "not a .NET program"}}}));
+        let shown = regions(&answer(&src, 1, &TimeDisplay::absolute_utc()));
+        assert_eq!(region(&shown, "dotnet")["empty"], "ILSpy does not cover this sample: not a .NET program.");
+    }
+
+    #[test]
+    fn packed_programs_library_code_and_analyzers_are_told_apart() {
+        let mut src = sample();
+        src.ghidra = Some(json!({"ghidra": {
+            "nothing_recovered": true,
+            "embedded": {"scan": "scanned", "children": [], "unpacking": {"packer": "upx", "state": "failed", "reason": "header corrupted"}},
+        }}));
+        let shown = regions(&answer(&src, 1, &TimeDisplay::absolute_utc()));
+        assert_eq!(
+            fact(region(&shown, "embedded"), "Packer"),
+            "Carries the UPX mark but could not be unpacked: header corrupted"
+        );
+        assert!(fact(region(&shown, "ghidra"), "Code").starts_with("None recognised"));
+
+        src.ghidra = Some(json!({"ghidra": {
+            "functions": [{"name": "connect", "library_match": "Library Function - Single Match, connect"}, {"name": "FUN_10"}],
+            "related_programs": {"programs_searched": 40, "related_total": 1, "related": [{"sha256": "ab12", "shared_functions": 507}]},
+            "embedded": {"scan": "scanned", "children": [], "unpacking": {"packer": "upx", "state": "unpacked", "reason": null, "repaired": true}},
+            "ghidra_analyzers": {"analyzers": [{"name": "Function ID", "state": "ran", "ms": 1200}, {"name": "Condense Filler Bytes", "state": "disabled", "ms": null}]},
+        }}));
+        let shown = regions(&answer(&src, 1, &TimeDisplay::absolute_utc()));
+        let ghidra = region(&shown, "ghidra");
+        assert_eq!(fact(ghidra, "Library functions recognised"), "1");
+        assert!(fact(region(&shown, "embedded"), "Packer").contains("markers were restored"));
+        let related = &ghidra["tables"][0];
+        assert_eq!(
+            related["caption"],
+            "Shares code with (1 of 40 programs analysed before)"
+        );
+        assert_eq!(related["rows"][0]["cells"]["shared"], "507");
+        let rows = &ghidra["tables"][1]["rows"];
+        assert_eq!(rows[0]["cells"]["state"], "Ran");
+        assert_eq!(rows[1]["cells"]["state"], "Switched off");
+        assert_eq!(rows[1]["cells"]["ms"], display::UNKNOWN_TIME);
     }
 
     #[test]

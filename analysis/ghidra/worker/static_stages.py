@@ -20,7 +20,7 @@ No I/O here: ghidra-worker.py does the calls.
 """
 
 SCHEMA = 1
-STAGES = ("lief", "fuzzy_hashes", "capa", "floss")
+STAGES = ("lief", "fuzzy_hashes", "capa", "floss", "dotnet")
 ANSWERED = ("findings", "empty", "unsupported")
 MAX_ATTEMPTS = 3
 STRING_TOTALS = tuple(f"{k}_strings_total" for k in ("static", "stack", "tight", "decoded"))
@@ -33,6 +33,7 @@ def outcome(stage: str, value: dict) -> str:
         "fuzzy_hashes": value.get("ssdeep") or value.get("tlsh"),
         "capa": value.get("capabilities"),
         "floss": any(value.get(k) for k in STRING_TOTALS),
+        "dotnet": value.get("types") or value.get("source"),
     }[stage]
     return "findings" if found else "empty"
 

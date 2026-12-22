@@ -204,6 +204,33 @@ anything was left out (#4672). PE files list their embedded Authenticode
 signatures with the certificate's SHA-256 and whether the signature still
 covers the file; trust, revocation and timestamps are not checked (#4668).
 
+### What Ghidra runs, in order
+
+Every analysis takes the same steps ([`service/`](../../../analysis/ghidra/service), #4631):
+
+1. `enable_analyzers.py` switches on the parameter recovery Ghidra leaves off
+   for ELF and large PE files.
+2. Ghidra's own analysis. Function ID names library code; the image adds
+   uClibc databases for ARM and MIPS to the Visual Studio ones Ghidra brings
+   (`fid/build.sh` rebuilds them).
+3. `go_symbols.py` names the functions of a Go program from the table Go
+   itself writes, because Ghidra refuses Go releases newer than it knows.
+4. `export_json.py` writes the evidence. Recognised library code carries
+   `library_match` and comes last wherever a limit applies, for decompilation
+   and for the language model.
+5. `BSimLocal.java` compares the program's own functions with every program
+   analysed before (`related_programs` in the result) and then adds it to the
+   database in `bsim/` on the `ghidra_projects` volume. Shared functions mean
+   shared code, not the same family. Deleting the database only forgets.
+
+`ghidra_analyzers` in the result says which analyzers applied to the program,
+which ran and for how long. The statictools `embedded` stage unpacks UPX
+without running the sample, also when its markers were overwritten, which is
+what the captured MIPS programs do; `unpacking` records it.
+
+The Containers workflow runs these steps once in every new image
+(`tests/image_check.py`).
+
 ### Upgrading an analyzer
 
 The Containers workflow runs every new `ghidra-statictools` image once, without

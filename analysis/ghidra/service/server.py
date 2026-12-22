@@ -72,6 +72,9 @@ import security_index
 GHIDRA_BIN = os.environ.get("GHIDRA_ANALYZE_HEADLESS", "/opt/ghidra/support/analyzeHeadless")
 SCRIPT_DIR = os.environ.get("GHIDRA_SCRIPT_DIR", "/opt/service")
 DATA_DIR = Path(os.environ.get("GHIDRA_DATA_DIR", "/data/ghidra_projects"))
+# Functions of every program analysed here, for "seen before" (#4631). Derived
+# data: deleting it only forgets, and analysing a sample again adds it back.
+BSIM_DATABASE = DATA_DIR / "bsim" / "apiary"
 ANALYSIS_TIMEOUT = int(os.environ.get("ANALYSIS_TIMEOUT", "3600"))
 PORT = int(os.environ.get("PORT", "9090"))
 # Mirrors export_json.py's own MAX_DECOMPILE_FUNCTIONS env var (same name,
@@ -384,14 +387,10 @@ def _run_job(job_id: str) -> None:
             _active_job = None
 
 
-def _analyze(job_id: str) -> None:
-    jdir = job_dir(job_id)
-    artifacts_dir = jdir / "artifacts"
-    sample_path = jdir / "sample.bin"
-    project_dir = jdir / "project"
-    project_dir.mkdir(parents=True, exist_ok=True)
-
-    command = [
+def _command(job_id, sha256, sample_path, project_dir, artifacts_dir) -> list[str]:
+    """Identification first, then the export everything depends on, then what
+    only adds to it (#4631)."""
+    return [
         GHIDRA_BIN,
         str(project_dir),
         f"proj_{job_id}",
@@ -399,11 +398,31 @@ def _analyze(job_id: str) -> None:
         str(sample_path),
         "-scriptPath",
         SCRIPT_DIR,
+        "-preScript",
+        "enable_analyzers.py",
+        "-postScript",
+        "go_symbols.py",
         "-postScript",
         "export_json.py",
         str(artifacts_dir),
+        "-postScript",
+        "BSimLocal.java",
+        str(BSIM_DATABASE),
+        str(artifacts_dir / "bsim.json"),
+        sha256,
         "-deleteProject",
     ]
+
+
+def _analyze(job_id: str) -> None:
+    jdir = job_dir(job_id)
+    artifacts_dir = jdir / "artifacts"
+    sample_path = jdir / "sample.bin"
+    project_dir = jdir / "project"
+    project_dir.mkdir(parents=True, exist_ok=True)
+
+    BSIM_DATABASE.parent.mkdir(parents=True, exist_ok=True)
+    command = _command(job_id, _jobs[job_id]["sha256"], sample_path, project_dir, artifacts_dir)
     with _lock:
         # Cancelled between the claim and here: there was no process to kill.
         if _jobs[job_id]["status"] != "running":
@@ -506,6 +525,8 @@ TOOL_ARTIFACT_FILES = {
     "globals.json",
     "types.json",
     "memory_map.json",
+    "analyzers.json",
+    "bsim.json",
 }
 
 
@@ -964,6 +985,8 @@ V1_CAPABILITIES = {
     "deduplication": True,
     "string_references": False,
     "security_index": True,
+    "analyzers": True,
+    "related": True,
 }
 
 
@@ -1473,6 +1496,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             handler = _v1_list_types if kind == "types" else _v1_list_globals
             status, result = handler(job_id, params)
             self._json(status, result)
+            return
+
+        # #4631: which analyzers could run, which ran, and for how long; and
+        # the programs analysed before that share functions with this one.
+        match = re.match(r"^/v1/results/([a-f0-9]{32})/(analyzers|related)$", path)
+        if match:
+            job_id, kind = match.groups()
+            job = owned_job(job_id, self.client)
+            name = "analyzers.json" if kind == "analyzers" else "bsim.json"
+            data = _read_job_artifact(job_id, name) if job else None
+            if job is None or job.get("status") != "done" or data is None:
+                self._json(404, {"error": "result not available"})
+                return
+            self._json(200, data)
             return
 
         # #1167: memory_map block metadata -- a prerequisite for the

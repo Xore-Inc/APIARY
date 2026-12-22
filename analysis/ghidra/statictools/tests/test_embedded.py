@@ -10,6 +10,7 @@ import hashlib
 import io
 import struct
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -134,6 +135,72 @@ def test_zip_without_central_directory():
     )
 
 
+def with_upx(script: str, data: bytes) -> dict:
+    """Run embedded() with a stand-in for the UPX program; the real one is
+    exercised in the image by regression/evidence_check.py."""
+    with tempfile.TemporaryDirectory() as tmp:
+        fake = Path(tmp) / "upx"
+        fake.write_text("#!/bin/sh\n" + script)
+        fake.chmod(0o755)
+        before, embedded.UPX = embedded.UPX, str(fake)
+        try:
+            return embedded.embedded(data)
+        finally:
+            embedded.UPX = before
+
+
+def test_upx_packed_program():
+    # called as: upx -d -q -o OUT IN
+    packed = bytearray(elf64(8192) + b"UPX!")
+    packed[156:160] = b"\x7fELF"  # the packed copy of the program's own header
+    packed[156 + 4], packed[156 + 5] = 1, 1
+    packed[156 + 0x34 : 156 + 0x38] = b"\x01\0\0\0"
+    packed = bytes(packed)
+    r = with_upx('printf "\\177ELFunpacked" > "$4"', packed)
+    child = r["children"][0]
+    check(
+        r["unpacking"] == {"packer": "upx", "state": "unpacked", "reason": None, "repaired": False}
+        and base64.b64decode(child["data_b64"]) == b"\x7fELFunpacked"
+        and (child["kind"], child["source"]) == ("elf", "unpacked:upx"),
+        "the unpacked program is the first child, with its bytes",
+    )
+    r = with_upx('echo "upx: $5: CantUnpackException: header corrupted" >&2; exit 1', packed)
+    check(
+        r["unpacking"]["state"] == "failed"
+        and r["unpacking"]["reason"] == "CantUnpackException: header corrupted"
+        and r["children"] == [],
+        "a file UPX refuses is reported with UPX's reason, without a path",
+    )
+    before, embedded.UPX = embedded.UPX, "/nonexistent/upx"
+    try:
+        r = embedded.embedded(packed)
+    finally:
+        embedded.UPX = before
+    check(
+        r["unpacking"]["state"] == "failed", "a missing unpacker is a failure, not 'nothing found'"
+    )
+    check(
+        "unpacking" not in embedded.embedded(elf64(2048))
+        and "unpacking" not in embedded.embedded(b"notes about UPX!" * 200),
+        "no mark, or a mark in a file that is no program, says nothing about packing",
+    )
+
+
+def test_upx_markers_put_back():
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "regression"))
+    from fixtures import MIPS_PACKED as packed
+
+    info = 52 + 2 * 32  # behind the ELF header and two program headers
+    no_sizes = bytearray(packed)
+    no_sizes[info + 16 : info + 24] = bytes(8)
+    renamed = packed.replace(b"UPX!", b"YTS\x99")
+    check(embedded.repair_upx(packed) is None, "an unaltered file is left alone")
+    check(embedded.repair_upx(renamed) == packed, "a replaced magic is put back everywhere")
+    check(embedded.repair_upx(bytes(no_sizes)) == packed, "zeroed sizes are restored")
+    check(embedded.repair_upx(renamed[:3000]) is None, "without the pack header nothing is guessed")
+    check(embedded.repair_upx(elf64(8192)) is None, "an ordinary program is not UPX's work")
+
+
 def test_bounds_and_garbage():
     fake = b"MZ" + b"\x00" * 0x3A + struct.pack("<I", 0x7FFFFFFF) + bytes(200)
     check(
@@ -158,6 +225,8 @@ if __name__ == "__main__":
     test_zip_listed_not_extracted()
     test_zip_without_central_directory()
     test_bounds_and_garbage()
+    test_upx_packed_program()
+    test_upx_markers_put_back()
     if fails:
         print(f"\n{len(fails)} failure(s)")
         sys.exit(1)

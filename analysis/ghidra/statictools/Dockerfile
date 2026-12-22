@@ -74,7 +74,51 @@ RUN curl -fsSL -o /tmp/capa.tar.gz \
     && tar -xzf /tmp/capa.tar.gz -C /app/capa-sigs --strip-components=2 "capa-${CAPA_SIGS_VERSION#v}/sigs" \
     && rm /tmp/capa.tar.gz
 
+# #4631: UPX's own decompressor for embedded.py. Most captured MIPS programs
+# are UPX-packed; `upx -d` reads the compressed blocks and never runs the file.
+ARG UPX_VERSION=5.3.1
+ARG UPX_SHA256=a559745c9de96101f77cab4a71c396556181b748fcade73e51cc5a6268dcecad
+RUN curl -fsSL -o /tmp/upx.tar.xz \
+      "https://github.com/upx/upx/releases/download/v${UPX_VERSION}/upx-${UPX_VERSION}-amd64_linux.tar.xz" \
+    && echo "${UPX_SHA256}  /tmp/upx.tar.xz" > /tmp/upx.sha256 \
+    && sha256sum -c /tmp/upx.sha256 \
+    && mkdir -p /usr/local/share/doc/upx \
+    && python3 -c "import tarfile; t = tarfile.open('/tmp/upx.tar.xz'); d = 'upx-${UPX_VERSION}-amd64_linux/'; [open(o, 'wb').write(t.extractfile(d + n).read()) for n, o in (('upx', '/usr/local/bin/upx'), ('COPYING', '/usr/local/share/doc/upx/COPYING'), ('LICENSE', '/usr/local/share/doc/upx/LICENSE'))]" \
+    && chmod 0755 /usr/local/bin/upx \
+    && rm /tmp/upx.tar.xz /tmp/upx.sha256 \
+    && /usr/local/bin/upx --version | head -n 1
+
+# #3564: ILSpy's command line for .NET programs (MIT), a self-contained native
+# program: no .NET runtime. dotnet.py uses it to read samples, never to run
+# them. The package signature and metadata stay out of the image.
+ARG ILSPY_VERSION=11.3.0.10298
+ARG ILSPY_SHA256=3b903b2d54eca2a1efa5299a4020acde4908edafd8a3162beb90e822f135fc03
+RUN curl -fsSL -o /tmp/ilspy.nupkg \
+      "https://api.nuget.org/v3-flatcontainer/ilspycmd.linux-x64/${ILSPY_VERSION}/ilspycmd.linux-x64.${ILSPY_VERSION}.nupkg" \
+    && echo "${ILSPY_SHA256}  /tmp/ilspy.nupkg" > /tmp/ilspy.sha256 \
+    && sha256sum -c /tmp/ilspy.sha256 \
+    && python3 -c "import zipfile; open('/usr/local/bin/ilspycmd', 'wb').write(zipfile.ZipFile('/tmp/ilspy.nupkg').read('tools/any/linux-x64/ilspycmd'))" \
+    && chmod 0755 /usr/local/bin/ilspycmd \
+    && rm /tmp/ilspy.nupkg /tmp/ilspy.sha256 \
+    && HOME=/tmp /usr/local/bin/ilspycmd --disable-updatecheck --version
+
+# What the system libraries declare (MIT, declarations only). Without them
+# ILSpy leaves async methods and native imports half decompiled.
+ARG NETCORE_REF_VERSION=11.0.1
+ARG NETCORE_REF_SHA256=bfac48f29c233676ff6e96e74f79f7e63cff0ba39bae052ba5ce4fc5a70ca497
+ARG NETFX_REF_VERSION=1.0.3
+ARG NETFX_REF_SHA256=8a7e348538e7eb91351696911689f49e3d4f63f8bab517432bbe159b8b1104a2
+RUN curl -fsSL -o /tmp/core.nupkg \
+      "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.ref/${NETCORE_REF_VERSION}/microsoft.netcore.app.ref.${NETCORE_REF_VERSION}.nupkg" \
+    && curl -fsSL -o /tmp/framework.nupkg \
+      "https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net48/${NETFX_REF_VERSION}/microsoft.netframework.referenceassemblies.net48.${NETFX_REF_VERSION}.nupkg" \
+    && printf '%s  /tmp/core.nupkg\n%s  /tmp/framework.nupkg\n' "${NETCORE_REF_SHA256}" "${NETFX_REF_SHA256}" > /tmp/refs.sha256 \
+    && sha256sum -c /tmp/refs.sha256 \
+    && python3 -c "import pathlib, zipfile; [(pathlib.Path('/app/dotnet-refs', k).mkdir(parents=True), [pathlib.Path('/app/dotnet-refs', k, n.split('/')[-1]).write_bytes(z.read(n)) for z in [zipfile.ZipFile(f'/tmp/{k}.nupkg')] for n in z.namelist() if n.endswith('.dll') and '/Facades/' not in n]) for k in ('core', 'framework')]" \
+    && rm /tmp/core.nupkg /tmp/framework.nupkg /tmp/refs.sha256
+
 COPY server.py /app/server.py
+COPY dotnet.py /app/dotnet.py
 COPY embedded.py /app/embedded.py
 
 # py-tlsh's compiled extension calls into libstdc++ (C++ exception-handling

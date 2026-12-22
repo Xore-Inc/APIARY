@@ -609,6 +609,20 @@ jobs:
             --entrypoint python3 "$IMAGE_ID" /regression/evidence_check.py \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # #4631: the analysis steps are scripts inside Ghidra, which a unit test
+      # cannot run. A program of the image itself, and no network.
+      - name: "Run the Ghidra analysis in the built image (#4631)"
+        if: matrix.boot_smoke == true && matrix.image == 'ghidra'
+        env:
+          IMAGE_ID: ${{ steps.bootsmoke.outputs.image_id }}
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop ALL \
+            --env PYTHONDONTWRITEBYTECODE=1 \
+            --security-opt no-new-privileges --memory 6g \
+            --volume "$PWD/analysis/ghidra/service/tests:/tests:ro,z" \
+            --entrypoint python3 "$IMAGE_ID" /tests/image_check.py
+
       # ---------------------------------------------------------------------
       # #3321: digest-bound SBOM for the dashboard images (backend-service
       # only since #3749).

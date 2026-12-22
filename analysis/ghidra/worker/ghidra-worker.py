@@ -381,6 +381,9 @@ TRIAGE_PROMPT_VERSION = "ghidra-triage-v1"
 TRIAGE_MAX_STRINGS = int(os.environ.get("GHIDRA_TRIAGE_MAX_STRINGS", "200"))
 TRIAGE_MAX_IMPORTS = int(os.environ.get("GHIDRA_TRIAGE_MAX_IMPORTS", "150"))
 TRIAGE_MAX_FUNCTIONS = int(os.environ.get("GHIDRA_TRIAGE_MAX_FUNCTIONS", "100"))
+# .NET source replaces the other evidence's weakest part: Ghidra reads such a
+# program as native code and finds neither its strings nor a readable body.
+TRIAGE_SOURCE_CHARS = int(os.environ.get("GHIDRA_TRIAGE_SOURCE_CHARS", "12000"))
 TRIAGE_STRING_CHARS = int(os.environ.get("GHIDRA_TRIAGE_STRING_CHARS", "200"))
 
 # ── Rev·Deck automated triage (#78) ─────────────────────────────────────────
@@ -870,6 +873,16 @@ def read_api_token() -> str:
         return ""
 
 
+def by_interest(functions: list) -> list:
+    """Largest first, recognised library code after everything else (#4631): in
+    a statically linked program libc fills the top of a list by size, and the
+    sample's own functions are what an analyst or the model has to see."""
+    return sorted(
+        functions,
+        key=lambda f: (bool(f.get("library_match")), -(f.get("size") or 0), f.get("address", "")),
+    )
+
+
 class GhidraClient:
     """Every call to the Ghidra REST service lives here.
 
@@ -1021,6 +1034,8 @@ class GhidraClient:
                     # Kept for the call-graph seeding below, which must pick the
                     # largest functions rather than the first ones.
                     "size": f.get("size") or 0,
+                    # What Function ID recognised it as (#4631), absent otherwise.
+                    **({"library_match": f["library_match"]} if f.get("library_match") else {}),
                 }
                 for f in items
             )
@@ -1125,7 +1140,7 @@ class GhidraClient:
         # GRAPH_SEEDS uses and for the same reason: the small PLT thunks and
         # init stubs that dominate address-order/first-N are the least
         # interesting things to spend a decompile+xrefs round trip on.
-        ranked = sorted(functions, key=lambda f: -(f.get("size") or 0))
+        ranked = by_interest(functions)
         seeds = [f["address"] for f in ranked[:DEEPDIVE_MAX_FUNCTIONS] if f.get("address")]
         by_addr = {f["address"]: f for f in functions}
         deepened = 0
@@ -1141,6 +1156,8 @@ class GhidraClient:
                 target["callers"] = xrefs.get("callers", [])
                 target["callees"] = xrefs.get("callees", [])
             deepened += 1
+        out["analyzers"] = self._v1_bulk(f"/results/{job}/analyzers")
+        out["related"] = self._v1_bulk(f"/results/{job}/related")
         out["functions_deepened"] = deepened
         out["functions_deepened_truncated"] = len(functions) > DEEPDIVE_MAX_FUNCTIONS
         return out
@@ -1186,6 +1203,7 @@ STATIC_PATHS = {
     "fuzzy_hashes": "/v1/fuzzy-hash",
     "capa": "/v1/capa",
     "floss": "/v1/floss",
+    "dotnet": "/v1/dotnet",
 }
 
 
@@ -2923,19 +2941,50 @@ def _evidence(parts: dict) -> tuple[str, str]:
     imports = sorted({_clean(i, 120) for i in parts.get("imports", []) if i})
     shown_imports = imports[:TRIAGE_MAX_IMPORTS]
 
-    functions = sorted(
-        parts.get("functions", []), key=lambda f: (-(f.get("size") or 0), f.get("address", ""))
+    # Library code is named in one line instead: in a program without imports it
+    # says what the program can do, but its bodies say nothing about the sample.
+    library = sorted(
+        {
+            _clean(f.get("name", ""), 60)
+            for f in parts.get("functions", [])
+            if f.get("library_match")
+        }
     )
+    shown_library = library[:TRIAGE_MAX_IMPORTS]
+    functions = [f for f in by_interest(parts.get("functions", [])) if not f.get("library_match")]
     shown_functions = [
         _clean(f.get("signature") or f.get("name") or f.get("address", ""), 160)
         for f in functions[:TRIAGE_MAX_FUNCTIONS]
     ]
 
+    source = (parts.get("dotnet") or {}).get("source") or ""
+    # The assembly attributes in front say nothing about behaviour.
+    source = source[max(0, source.find("\nnamespace ")) :]
+    shown_source = [_clean(line, 400) for line in source[:TRIAGE_SOURCE_CHARS].splitlines()]
+
     block = "\n".join(
         [
+            *(
+                [
+                    f"DECOMPILED C# SOURCE ({min(len(source), TRIAGE_SOURCE_CHARS)} shown of {len(source)} characters):",
+                    *(f"  {line}" for line in shown_source),
+                    "",
+                ]
+                if source
+                else []
+            ),
             f"IMPORTS ({len(shown_imports)} shown of {len(imports)}):",
             *(f"  {i}" for i in shown_imports),
             "",
+            *(
+                [
+                    f"LIBRARY FUNCTIONS RECOGNISED ({len(shown_library)} shown of {len(library)}):",
+                    f"  {', '.join(shown_library)}",
+                    "",
+                ]
+                if library
+                else []
+            ),
             f"STRINGS ({len(shown_strings)} shown of {len(strings)}, longest first):",
             *(f"  {s}" for s in shown_strings),
             "",
@@ -2948,6 +2997,12 @@ def _evidence(parts: dict) -> tuple[str, str]:
         f"{len(shown_strings)}/{len(strings)} strings (longest first, "
         f"deduplicated, >=6 chars), "
         f"{len(shown_functions)}/{len(functions)} functions (largest first)"
+        + (f", {len(shown_library)}/{len(library)} library functions" if library else "")
+        + (
+            f", {min(len(source), TRIAGE_SOURCE_CHARS)}/{len(source)} characters of C# source"
+            if source
+            else ""
+        )
     )
     return block, note
 
@@ -3646,6 +3701,7 @@ def ghidra_failure_result(sha: str, requested_at: str, error: str) -> dict:
         "lief": None,
         "capa": None,
         "floss": None,
+        "dotnet": None,
         "revdeck": None,
         "revdeck_chat_threads": None,
         "revdeck_recovery": None,
@@ -4309,6 +4365,8 @@ def analyse_embedded(
         "children": children,
         "truncated": bool(found.get("truncated")),
         "skipped": found.get("skipped") or {},
+        # {packer, state, reason} when the file carries a packer's mark (#4631)
+        "unpacking": found.get("unpacking"),
         "max_depth": EMBEDDED_MAX_DEPTH,
         "coverage": _embedded_coverage("scanned", found, children),
     }
@@ -4328,17 +4386,6 @@ def analyse_one(
     status = client.wait(job)
     parts = client.collect(job)
 
-    # Every section empty means the API contract is broken, not that the binary
-    # is empty. Reporting that as a clean "ok" result is the failure mode this
-    # worker most needs to avoid: the dashboard would render a tidy analysis
-    # showing no imports and no strings, and an analyst would read it as a fact
-    # about the sample. A real binary always yields at least one of the three.
-    if not any(parts[k] for k in ("functions", "strings", "imports")):
-        raise GhidraError(
-            f"job {job} completed but returned no functions, strings or "
-            f"imports - the API contract is probably broken (run --selftest)"
-        )
-
     truncated = len(parts["functions"]) >= MAX_FUNCTIONS
     if truncated:
         log(f"  [!] function list truncated at {MAX_FUNCTIONS}")
@@ -4349,9 +4396,28 @@ def analyse_one(
         f"{len(deep['types'])} type(s), {len(deep['globals'])} global(s)"
     )
 
+    # Every section empty is either a broken API contract or a file without
+    # recognisable code: a packed program, or a capture that lost most of its
+    # bytes. The memory map tells them apart. Without one, nothing was read and
+    # this must fail: the dashboard would render a tidy analysis showing no
+    # imports and no strings, and an analyst would read it as a fact about the
+    # sample. With one, the result says so (#4631) and its embedded payloads,
+    # the unpacked program among them, still get analysed.
+    nothing_recovered = not any(parts[k] for k in ("functions", "strings", "imports"))
+    if nothing_recovered and not deep["memory_map"]:
+        raise GhidraError(
+            f"job {job} completed but returned no functions, strings, imports or "
+            f"memory map - the API contract is probably broken (run --selftest)"
+        )
+
+    # Before triage, which reads the source of a .NET program (#3564).
+    static, static_records, _ = run_static_stages(sha, sample)
+    parts["dotnet"] = static.get("dotnet")
+
     # After collection, from the collected artifacts only: the model never sees
     # the sample itself, and it runs last so nothing above depends on it.
-    ai_triage = triage(parts, sha)
+    nothing_to_read = nothing_recovered and not (parts["dotnet"] or {}).get("source")
+    ai_triage = None if nothing_to_read else triage(parts, sha)
     if ai_triage:
         log(
             f"  [+] triage ({ai_triage['workflow']}): "
@@ -4359,7 +4425,6 @@ def analyse_one(
             f"family={ai_triage['family_guess'] or 'none offered'}"
         )
 
-    static, static_records, _ = run_static_stages(sha, sample)
     # #4078: with the GPU queue on, Rev·Deck is a queued job the drainer runs
     # after this result is written (drain_ghidra_one), not a call made here
     # that holds the card while triage waits behind it.
@@ -4400,6 +4465,7 @@ def analyse_one(
         "service_sha256": status.get("sha256", ""),
         "functions": parts["functions"],
         "functions_truncated": truncated,
+        "nothing_recovered": nothing_recovered,
         "functions_deepened": deep["functions_deepened"],
         "functions_deepened_truncated": deep["functions_deepened_truncated"],
         "strings": parts["strings"],
@@ -4410,6 +4476,9 @@ def analyse_one(
         "globals": deep["globals"],
         "annotations": deep["annotations"],
         "memory_map": deep["memory_map"],
+        "ghidra_analyzers": deep.get("analyzers"),
+        # Programs analysed before that share functions with this one.
+        "related_programs": deep.get("related"),
         "ai_triage": ai_triage,
         **static,
         "static_stages": static_records,

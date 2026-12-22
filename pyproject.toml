@@ -21,6 +21,8 @@ extend-exclude = [
     # comma after *args/**kwargs in a split call). `Python syntax` still
     # byte-compiles them.
     "analysis/ghidra/service/export_json.py",
+    "analysis/ghidra/service/enable_analyzers.py",
+    "analysis/ghidra/service/go_symbols.py",
     "analysis/ghidra/scripts/export_imports.py",
     "graphify-out",
 ]
@@ -96,6 +98,8 @@ exclude = [
     "sandbox/ghosts/vendor",
     "sandbox/cape/packer/agent/agent.py",
     "analysis/ghidra/service/export_json.py",
+    "analysis/ghidra/service/enable_analyzers.py",
+    "analysis/ghidra/service/go_symbols.py",
     "analysis/ghidra/scripts/export_imports.py",
     "graphify-out",
 ]

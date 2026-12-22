@@ -102,11 +102,23 @@ def state(summary: dict | None) -> str:
         or any(summary.get(f"{k}_total") for k in STRING_KINDS)
         or summary.get("ssdeep")
         or summary.get("tlsh")
+        or summary.get("children")
+        or summary.get("source")
         else "empty"
     )
 
 
 # --- collecting, inside the image -----------------------------------------
+
+
+def unpacked(server):
+    """What embedded.py finds without the bytes themselves (#4631)."""
+
+    def scan(data: bytes) -> dict:
+        found = server.embedded_mod.embedded(data, include_data=False)
+        return {k: found[k] for k in ("unpacking", "children", "skipped") if k in found}
+
+    return scan
 
 
 def engines(server) -> dict:
@@ -115,10 +127,13 @@ def engines(server) -> dict:
         "fuzzy": (server.fuzzy_hash, None, None, None),
         "capa": (server.capa_scan, "_capa_summarise", capa_evidence, capa_mismatches),
         "floss": (server.floss_scan, "_floss_summarise", floss_evidence, floss_mismatches),
+        "embedded": (unpacked(server), None, None, None),
+        "dotnet": (server.dotnet.decompile, None, None, None),
     }
 
 
-def collect(server, fixtures: dict, only_lief: dict | None = None) -> dict:
+def collect(server, fixtures: dict, only: dict | None = None) -> dict:
+    """`only` adds files that a single engine sees: {engine: {name: bytes}}."""
     results, timing = {}, {}
     for engine, (scan, summarise_name, typed, mismatches) in engines(server).items():
         seen: list = []
@@ -131,7 +146,7 @@ def collect(server, fixtures: dict, only_lief: dict | None = None) -> dict:
 
             setattr(server, summarise_name, spy)
         durations = []
-        inputs = {**fixtures, **(only_lief or {})} if engine == "lief" else fixtures
+        inputs = {**fixtures, **(only or {}).get(engine, {})}
         for fixture, data in inputs.items():
             seen.clear()
             record: dict = {}
@@ -171,6 +186,8 @@ def pins(server) -> dict:
         "python": sys.version.split()[0],
         "capa-rules": server.tree_digest(Path(server.CAPA_RULES_DIR)),
         "capa-sigs": server.tree_digest(Path(server.CAPA_SIGS_DIR)),
+        "upx": server.embedded_mod.upx_version(),
+        "ilspycmd": server.dotnet.version(),
         "server.py": hashlib.sha256(Path(server.__file__).read_bytes()).hexdigest(),
         **{
             f"package {d.metadata['Name'].lower()}": d.version
@@ -285,9 +302,11 @@ def main() -> int:
         parser.error("a new baseline needs a reason")
     sys.path[:0] = [str(HERE), "/app"]
     import server
-    from fixtures import FIXTURES, SIGNED
+    from fixtures import DOTNET, FIXTURES, PACKED, SIGNED
 
-    candidate = collect(server, FIXTURES, SIGNED)
+    candidate = collect(
+        server, FIXTURES, {"lief": SIGNED, "embedded": PACKED, "dotnet": {"dotnet": DOTNET}}
+    )
     if args.new_baseline is not None:
         broken = [
             f"{key}: {r['state']} {r.get('mismatches') or ''}"

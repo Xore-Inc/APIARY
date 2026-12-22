@@ -44,6 +44,11 @@ class Sidecar:
             "/v1/fuzzy-hash": (HASHES, "ok", ""),
             "/v1/capa": (CAPA, "ok", ""),
             "/v1/floss": (FLOSS, "ok", ""),
+            "/v1/dotnet": (
+                {"unsupported": "not a .NET program"},
+                "unsupported",
+                "not a .NET program",
+            ),
         }
         self.asked: list = []
 
@@ -96,7 +101,7 @@ class RefreshTest(unittest.TestCase):
 
     def test_new_capa_rules_schedule_only_capa(self) -> None:
         first = self.request()
-        self.assertEqual(len(self.sidecar.asked), 4)
+        self.assertEqual(len(self.sidecar.asked), len(st.STAGES))
         self.sidecar.identities["capa"]["identity"] = "capa-2"
         second = self.request()
         self.assertEqual(self.sidecar.asked, ["capa"])
@@ -165,7 +170,7 @@ class RefreshTest(unittest.TestCase):
         self.worker._statictools_call = answering
         up = self.request()
         self.assertEqual(up["static_coverage"], "complete")
-        self.assertEqual(len(self.sidecar.asked), 4)
+        self.assertEqual(len(self.sidecar.asked), len(st.STAGES))
 
     def test_nothing_answered_is_an_error(self) -> None:
         self.worker._statictools_call = lambda _p, _d: (None, "transient_failure", "refused")

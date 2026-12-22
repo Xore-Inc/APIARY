@@ -102,6 +102,8 @@ images:
     context: arcane/home/honeypot-galah/galah-llm-broker
   - image: ghidra
     context: analysis/ghidra/service
+    # #4631: the built image analyses one of its own programs once, offline.
+    boot_smoke: true
   - image: ghidra-statictools
     context: analysis/ghidra/statictools
     # #4740: the built image is run once, offline, to compare its evidence with
