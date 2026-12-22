@@ -43,6 +43,10 @@ COPY router_patch.py /tmp/router_patch.py
 RUN python3 /tmp/router_patch.py
 COPY xff_trust_patch.py /tmp/xff_trust_patch.py
 RUN python3 /tmp/xff_trust_patch.py
+# Every client arrives from the tunnel peer: upstream's cap of 10 connections
+# per address would be a cap for all attackers together.
+COPY conn_limit_patch.py /tmp/conn_limit_patch.py
+RUN python3 /tmp/conn_limit_patch.py
 RUN go mod download
 # #4578: upstream's go.mod (v0.5.4+build2, also master) pins brotli v1.2.0,
 # klauspost/compress v1.18.0, fasthttp v1.63.0, mapstructure v2.3.0 and
