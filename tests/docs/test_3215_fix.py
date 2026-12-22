@@ -16,7 +16,7 @@ read closely:
   decoy "can log the *request*; only a trusted audit stream from a real
   appliance can establish the *outcome*".
 
-Everything below pins the *document*, because Niklas's call on #3215 was
+Everything below pins the *document*, because the maintainer's call on #3215 was
 contract-only: no ingestion pipeline, no normalizer, no connector, no reader of
 a live audit stream, no index, no worker. A doc-only change has exactly one
 failure mode worth testing -- that the contract quietly stops saying the thing

@@ -1177,6 +1177,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(run_report_llm::request))
         // APIARY#4560: a run's whole data as one zip, built here.
         .routes(utoipa_axum::routes!(run_zip::zip))
+        // apiary-dashboard#727: one export of a run, as the archive carries it.
+        .routes(utoipa_axum::routes!(run_zip::export))
         .routes(utoipa_axum::routes!(detail::github_analysis_run))
         .routes(utoipa_axum::routes!(detail::attackers_graph))
         .routes(utoipa_axum::routes!(detail::attack_vectors))

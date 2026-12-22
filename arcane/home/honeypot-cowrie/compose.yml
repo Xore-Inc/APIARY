@@ -56,7 +56,7 @@ services:
       - ./cowrie/userdb.txt:/cowrie/cowrie-git/etc/userdb.txt:ro
       - /opt/stacks/apiary/logs/cowrie:/cowrie/cowrie-git/var/log/cowrie
       # #239: cowrie writes its SSH host keys (ssh_host_{rsa,ecdsa,ed25519}_key
-      # (.pub)), its own uuid file, and auth_random.json directly into
+      # (.pub)), its own uuid file, and accounts.txt directly into
       # var/lib/cowrie -- not a subdirectory, so the more specific
       # downloads/tty mounts below layer on top of this one rather than
       # replacing it. Found live via a real read_only:true test run

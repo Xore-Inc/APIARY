@@ -4,7 +4,7 @@ Record of the [PentAGI](https://github.com/vxcontrol/pentagi) autonomous-pentest
 stack on the `homeserver` (SSH alias; `supermicro`, NVIDIA RTX 4000 Ada), kept
 current as of **2026-09-27**. Reference: #3277.
 
-**Status: RUNNING, and wanted in service.** Niklas decided 2026-09-27 that
+**Status: RUNNING, and wanted in service.** The maintainer decided 2026-09-27 that
 PentAGI is *not wanted in the fleet* and had it torn down; that decision was
 **reversed the same day** and the stack was brought back with
 `docker compose up -d` in `/var/pentagi`. It is serving now
@@ -319,7 +319,7 @@ Recommendation, **not applied**:
 fs.inotify.max_user_instances=1024
 ```
 
-This is left unapplied pending Niklas. It is a host-wide change on a box running
+This is left unapplied pending the maintainer. It is a host-wide change on a box running
 the honeypot fleet, and it is his call, not this doc's. Verify the current value
 and the live instance count before changing it; the diagnosis above is what
 makes the change safe to make, not the number itself.

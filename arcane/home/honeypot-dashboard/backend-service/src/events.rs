@@ -262,10 +262,9 @@ pub struct EventRow {
     /// resolve to a city; the country code is always on the row separately.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub city: Option<String>,
-    /// Normalized severity: "high", "medium" or "low". Absent when the event
-    /// carries no rating, which is most events: the honeypots write none of
-    /// their own. See `severity_from_source` for the mapping. It is never
-    /// defaulted to a value for an unrated event.
+    /// Normalized severity: "critical", "high", "medium" or "low". Absent when
+    /// the event carries no rating. See `severity_from_source` for the mapping.
+    /// It is never defaulted to a value for an unrated event.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub severity: Option<&'static str>,
     /// Normalized event kind: "connection", "login", "command", "download",
@@ -273,8 +272,8 @@ pub struct EventRow {
     /// map onto one of these. See `kind_from_source` for the mapping.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<&'static str>,
-    /// MITRE ATT&CK technique ids the rule that fired assigned to this event,
-    /// e.g. "T1190". Empty (and omitted) when no rule assigned one.
+    /// MITRE ATT&CK technique ids of this event, e.g. "T1190", from the rule
+    /// that fired or the sensor enrichment. Empty (and omitted) without one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub techniques: Vec<String>,
     pub proto: String,
@@ -608,8 +607,9 @@ fn since_to_range(since: &Option<String>) -> String {
 /// detail text; the row uses high/medium/low because that is the vocabulary
 /// the dashboard's severity badge and filter expect.
 ///
-/// The honeypot sensors write no rating of their own (no `event.severity`,
-/// no `honeypot.severity` in the index), so their rows are unrated.
+/// - Other sensors: `honeypot.canonical_severity`, which the enrichment
+///   derives from what happened (ip_enrichment/severity.rs). Events without
+///   evidence, and those from before #3559, are unrated.
 pub(crate) fn severity_from_source(src: &Value, pivots: &EventPivots) -> Option<&'static str> {
     if let Some(rating) = src["suricata"]["eve"]["alert"]["severity"].as_u64() {
         return match rating {
@@ -619,9 +619,11 @@ pub(crate) fn severity_from_source(src: &Value, pivots: &EventPivots) -> Option<
             _ => None,
         };
     }
-    match pivots.ics_severity.as_str() {
-        "critical" => Some("critical"),
-        "high" => Some("high"),
+    match (pivots.ics_severity.as_str(), src["honeypot"]["canonical_severity"].as_str()) {
+        ("critical", _) | (_, Some("critical")) => Some("critical"),
+        ("high", _) | (_, Some("high")) => Some("high"),
+        (_, Some("medium")) => Some("medium"),
+        (_, Some("low")) => Some("low"),
         _ => None,
     }
 }
@@ -641,8 +643,8 @@ pub(crate) fn severity_from_source(src: &Value, pivots: &EventPivots) -> Option<
 ///   `conn` -> connection, `http` -> http, `files` -> download (files.log
 ///   records each file transferred).
 ///
-/// The honeypot docs' `event.category` is deliberately not read here. It is
-/// the attack class ("scan", "login-probe", ...), not an event kind.
+/// The honeypot docs' `event.category` is deliberately not read here: it is
+/// the ECS category, and before #3559 it was the attack class ("scan", ...).
 pub(crate) fn kind_from_source(src: &Value) -> Option<&'static str> {
     let hp = &src["honeypot"];
     match hp["eventid"].as_str().unwrap_or("") {
@@ -668,17 +670,27 @@ pub(crate) fn kind_from_source(src: &Value) -> Option<&'static str> {
     }
 }
 
-/// MITRE ATT&CK technique ids from the Suricata rule that fired, read from
+/// MITRE ATT&CK technique ids: `threat.technique.*`, which the ingest pipeline
+/// writes for validated ids, a sub-technique in place of its parent. Documents
+/// without it fall back to the Suricata rule's own
 /// `suricata.eve.alert.metadata.mitre_technique_id` (an array in eve.json).
-///
-/// `threat.technique.id` is the ECS home for this, and it is written by no
-/// producer in the index, so it is not read.
 pub(crate) fn techniques_from_source(src: &Value) -> Vec<String> {
-    match &src["suricata"]["eve"]["alert"]["metadata"]["mitre_technique_id"] {
-        Value::Array(ids) => ids.iter().filter_map(Value::as_str).filter(|id| !id.is_empty()).map(String::from).collect(),
-        Value::String(id) if !id.is_empty() => vec![id.clone()],
-        _ => Vec::new(),
+    let ids = |v: &Value| -> Vec<String> {
+        match v {
+            Value::Array(ids) => ids.iter().filter_map(Value::as_str).filter(|id| !id.is_empty()).map(String::from).collect(),
+            Value::String(id) if !id.is_empty() => vec![id.clone()],
+            _ => Vec::new(),
+        }
+    };
+    let technique = &src["threat"]["technique"];
+    let subs = ids(&technique["subtechnique"]["id"]);
+    let mut out = ids(&technique["id"]);
+    out.retain(|id| !subs.iter().any(|sub| sub.starts_with(&format!("{id}."))));
+    out.extend(subs);
+    if out.is_empty() {
+        out = ids(&src["suricata"]["eve"]["alert"]["metadata"]["mitre_technique_id"]);
     }
+    out
 }
 
 /// `source.port`, or the Suricata alert's own `src_port` when the document
@@ -1538,9 +1550,20 @@ mod row_field_tests {
         assert_eq!(row.kind, Some("login"));
         assert_eq!(row.src_port, Some(41822));
         assert_eq!(row.city.as_deref(), Some("Shanghai"));
-        // Cowrie writes no rating, so it stays unrated.
+        // Stored before the enrichment rated events: unrated, not guessed.
         assert_eq!(row.severity, None);
         assert!(row.techniques.is_empty());
+    }
+
+    #[test]
+    fn the_enrichment_rating_and_ecs_techniques_reach_the_row() {
+        let row = row_from_source(&json!({
+            "event": {"sensor": "cowrie"},
+            "honeypot": {"eventid": "cowrie.command.input", "canonical_severity": "high"},
+            "threat": {"technique": {"id": ["T1059", "T1105"], "subtechnique": {"id": ["T1059.004"]}}}
+        }));
+        assert_eq!(row.severity, Some("high"));
+        assert_eq!(row.techniques, ["T1105", "T1059.004"]);
     }
 
     #[test]

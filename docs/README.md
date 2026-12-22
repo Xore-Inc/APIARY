@@ -52,7 +52,7 @@ homeserver — how it runs, its config shape, and a host-side inotify finding).
 
 ## Design references — component deep-dives
 
-[Sensors](SENSORS.md) · [sensor add-ons: example (#4112)](addons/EXAMPLE.md) ·
+[Sensors](SENSORS.md) · [severity and category of an event](EVENT-SEVERITY.md) · [sensor add-ons: example (#4112)](addons/EXAMPLE.md) ·
 [sensor wiring inventory (#4112)](addons/INVENTORY.md) · [persona design](persona-design.md) ·
 [deception extensions](DECEPTION-EXTENSIONS.md) ·
 [FMC management-audit contract (#3215: specified, not built)](FMC-MANAGEMENT-AUDIT-CONTRACT.md) ·

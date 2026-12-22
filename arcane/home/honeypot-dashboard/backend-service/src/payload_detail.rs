@@ -114,6 +114,29 @@ pub(crate) async fn workbench_static(state: &AppState, hash: &str) -> Option<Val
     workbench_static_from(&runs)
 }
 
+/// Whether an analysis outside the static tab's own records knows `hash`:
+/// the other results `detail` counts as the payload existing. A sandbox
+/// result counts only within what the caller may see.
+pub(crate) async fn has_other_analysis(
+    state: &AppState,
+    hash: &str,
+    headers: &axum::http::HeaderMap,
+    verified: Option<&crate::trust::VerifiedActor>,
+) -> anyhow::Result<bool> {
+    let (revdeck_id, cape_id, github_id) = (format!("revdeck:{hash}"), format!("cape:{hash}"), format!("github_analysis:{hash}"));
+    let (revdeck, cape, github) = tokio::try_join!(
+        state.es.get_doc("revdeck-analysis-v1", &revdeck_id),
+        state.es.get_doc("cape-analysis-v1", &cape_id),
+        state.es.get_doc("github-analysis-v1", &github_id),
+    )?;
+    if revdeck.is_some() || cape.is_some() || github.is_some() {
+        return Ok(true);
+    }
+    let actor = crate::workbench_api::require_actor(headers).ok();
+    let scope = actor.as_deref().map(|name| crate::workbench_api::run_list_scope(verified, name));
+    Ok(crate::payload_sandbox::overview(state, hash, scope).await?.is_some())
+}
+
 pub(crate) fn hexdump(bytes: &[u8]) -> Vec<String> {
     bytes
         .chunks(16)
