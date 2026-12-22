@@ -10,12 +10,25 @@ gateway, as a stack pinned to the edge node (`node.labels.edge == true`):
 | `canarytokens-dns` | `socat-hp-canarytokens-dns` | host network, UDP6 `:53` | `10.8.0.2:19354` |
 | `oidc-traefik` | `oidc-traefik` | `vps-edge_traefik-gw`, `oidc-traefik` | `traefik:8081` |
 
-`dashboard-next` runs with `endpoint_mode: dnsrr` (#4984), so its alias
-resolves to the task IP and there is no service VIP. On 2026-12-21 the VIP
-10.200.61.2 stopped answering Traefik ("no route to host"), and the public
-dashboard answered 503 while the task itself was healthy. Force-updating
-either service did not bring the VIP back. With one replica and no published
-port, DNS round-robin routes the same way.
+`dashboard-next` runs with `endpoint_mode: dnsrr` (#4984), and Traefik reaches
+it as `tasks.dashboard-next`, which resolves to the task IP only. The alias
+`socat-hp-dashboard-next` is not safe to route to: on 2026-12-21 the overlay's
+load-balancer sandbox lost its link, the VIP 10.200.61.2 stopped answering, and
+the alias kept returning that VIP next to the task IP even after the switch to
+dnsrr (#4998). The trigger was a direct restart of Traefik's task container, see
+"Never restart a task's container" in `../vps-traefik/README.md`.
+
+To check for the same fault on any overlay of a node:
+
+```bash
+# as root; prints every load-balancer sandbox whose link is down (none expected)
+for ns in /run/docker/netns/lb_*; do
+  nsenter --net="$ns" ip -o link show eth0 | grep -q LOWERLAYERDOWN && echo "$ns"
+done
+```
+
+Force-updating the services does not repair it. A dockerd restart or a reboot
+should (not tried yet).
 
 The gateways for Kibana, EveBox, Arkime and TANNER moved into their own
 `edge-*` stacks, next to their socats, as the service `oidc` on that stack's
@@ -87,6 +100,8 @@ ops/swarm/stackctl.py pause edge-kibana   # and the other edge-* stacks
 ```
 
 With the stacks paused, the old names resolve only to the Compose copies
-again. `stackctl pause` on an `edge-*` stack also pauses its socat. Bring
-that socat's Compose copy back too, with
+again. `tasks.dashboard-next` exists only in the stack: point the
+`honeypot-dashboard` URL in the live `dynamic.yml` back at
+`http://socat-hp-dashboard-next:8092`. `stackctl pause` on an `edge-*` stack
+also pauses its socat. Bring that socat's Compose copy back too, with
 `docker compose --profile legacy up -d socat-hp-<app>`.
