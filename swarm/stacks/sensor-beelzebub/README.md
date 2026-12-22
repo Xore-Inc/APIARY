@@ -1,5 +1,9 @@
 # sensor-beelzebub (#3593, phase 6)
 
+> `stack.yml` is generated from `addons/beelzebub/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The adaptive SSH, LDAP and HTTP decoy `hp-beelzebub` as a swarm stack pinned to
 the homeserver (`node.labels.sensor == true`). Same image (GHCR, pinned by digest
 from the `image-digests` manifest of the Containers run on main `40cb3fa6`) and

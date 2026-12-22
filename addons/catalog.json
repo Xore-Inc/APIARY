@@ -4,7 +4,7 @@
   "sensors": [
     {
       "id": "api-honeypot",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "API honeypot",
       "what": "Fake API surface: the calls made against it and the status each got",
@@ -86,7 +86,7 @@
     },
     {
       "id": "beelzebub",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Beelzebub",
       "what": "Multi-protocol deception: what the emulated service was asked for",
@@ -183,7 +183,7 @@
     },
     {
       "id": "canarytokens",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Canarytokens",
       "what": "Canarytokens: which planted token fired, and what the trigger carried",
@@ -242,7 +242,7 @@
     },
     {
       "id": "cisco-asa-honeypot",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Cisco ASA",
       "what": "HTTP requests against an emulated Cisco ASA VPN portal, plus IKE on UDP 500",
@@ -337,7 +337,7 @@
     },
     {
       "id": "citrix-honeypot",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Citrix ADC",
       "what": "HTTP requests against an emulated Citrix ADC gateway, including CVE-2019-19781 path traversal scans",
@@ -415,7 +415,7 @@
     },
     {
       "id": "conpot",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Conpot",
       "what": "Industrial control protocol: the request an attacker sent and the response the emulated device served",
@@ -518,7 +518,7 @@
     },
     {
       "id": "conpot-guardian",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Conpot",
       "what": "Guardian AST tank-gauge emulation: the fuel inventory commands a scanner sends",
@@ -595,7 +595,7 @@
     },
     {
       "id": "conpot-iec104",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Conpot",
       "what": "IEC 60870-5-104 substation emulation: telecontrol start/stop and interrogation commands",
@@ -672,7 +672,7 @@
     },
     {
       "id": "conpot-kamstrup",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Conpot",
       "what": "Kamstrup smart-meter emulation: meter register reads and management-protocol commands",
@@ -754,7 +754,7 @@
     },
     {
       "id": "conpot-s7-1200",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Conpot",
       "what": "Siemens S7-1200 PLC emulation: S7comm and Modbus against a small controller",
@@ -836,7 +836,7 @@
     },
     {
       "id": "conpot-s7-1500",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Conpot",
       "what": "Siemens S7-1500 PLC emulation: S7comm and Modbus against a large controller",
@@ -918,7 +918,7 @@
     },
     {
       "id": "cowrie",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Cowrie",
       "what": "SSH and telnet sessions: the credentials tried and the commands run",
@@ -1023,7 +1023,7 @@
     },
     {
       "id": "dicompot",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "DICOMpot",
       "what": "DICOM: which application entities tried to talk to the emulated imaging node",
@@ -1112,7 +1112,7 @@
     },
     {
       "id": "dionaea",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Dionaea",
       "what": "Service emulation: SMB, FTP, MSSQL, MySQL, SIP and PPTP exchanges, and the malware they drop",
@@ -1268,7 +1268,7 @@
     },
     {
       "id": "dnp3",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "DNP3",
       "what": "DNP3: the function codes requested against the emulated outstation",
@@ -1589,7 +1589,7 @@
     },
     {
       "id": "galah",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Galah",
       "what": "LLM-generated web responses: the full request received and the response served back",
@@ -1676,7 +1676,7 @@
     },
     {
       "id": "hellpot",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "HellPot",
       "what": "Tarpit: how long a crawler stayed and how many bytes it swallowed",
@@ -1763,7 +1763,7 @@
     },
     {
       "id": "http-honeypot",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "HTTP honeypot",
       "what": "Web honeypot behind the reverse proxy: landing pages, logins and exploit paths, with tarpitting",
@@ -2118,7 +2118,7 @@
     },
     {
       "id": "rdp-honeypot",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "RDP honeypot",
       "what": "RDP: the credentials offered and the security protocols requested",
@@ -2203,7 +2203,7 @@
     },
     {
       "id": "sentrypeer",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "SentryPeer",
       "what": "SIP / VoIP fraud probing: the SIP request exactly as it arrived",
@@ -2291,7 +2291,7 @@
     },
     {
       "id": "sonicwall-sma-honeypot",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "SonicWall SMA",
       "what": "HTTP requests against an emulated SonicWall SMA1000 appliance and its management console relay",
@@ -2357,7 +2357,7 @@
     },
     {
       "id": "tanner",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Snare/Tanner",
       "what": "Web application honeypot: requests classified by attack type (LFI, RFI, SQLi, XSS, command execution)",

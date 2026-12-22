@@ -1,16 +1,16 @@
-# sentrypeer as an add-on (#4112). Pilot: the hand-written files own every deployed item and
-# CI proves this manifest renders the same. image.ref names the repository only; the digest
-# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+# sentrypeer as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
 apiVersion: apiary.addon/v1
 name: sentrypeer
 kind: sensor
-status: pilot
+status: enabled
 description: >-
   SIP honeypot (vendored SentryPeer): records VoIP fraud probes and the numbers they
   call.
 issues: [1424, 3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-sentrypeer
+  ref: ghcr.io/xore-inc/honeypot-sentrypeer@sha256:641b5404f1d009d5b72945aad40401e08a53aaddb403b41945e0fb1f8afb5138
   source: arcane/home/honeypot-sentrypeer/sentrypeer
 stack:
   name: sensor-sentrypeer

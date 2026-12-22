@@ -1,16 +1,16 @@
-# canarytokens as an add-on (#4112). Pilot: the hand-written files own every deployed item and
-# CI proves this manifest renders the same. image.ref names the repository only; the digest
-# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+# canarytokens as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
 apiVersion: apiary.addon/v1
 name: canarytokens
 kind: sensor
-status: pilot
+status: enabled
 description: >-
   Canarytokens platform: token creation, the HTTP and DNS trigger channels, and the
   adapter that writes one event per fired token.
 issues: [1426, 4839, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-canarytokens-adapter
+  ref: ghcr.io/xore-inc/honeypot-canarytokens-adapter@sha256:64545c5a7ccf8f585ee55823c28da938362ef5a43273db88428057818fe7be05
   source: arcane/home/honeypot-canarytokens/canarytokens-adapter
 stack:
   name: canarytokens
@@ -100,7 +100,7 @@ stack:
 
     services:
       frontend:
-        image: ghcr.io/xore-inc/honeypot-canarytokens
+        image: ghcr.io/xore-inc/honeypot-canarytokens@sha256:629f23d356bcfab53c571bb3d0847af95af738c360c3c663691745671ecf9cd0
         entrypoint: *settings-entrypoint
         command: ["bash", "-c", "cd frontend && exec uv run --no-sync python -m uvicorn app:app --host 0.0.0.0 --port 8082"]
         environment:
@@ -153,7 +153,7 @@ stack:
             apiary.pause.reason: "UNIT honeypot-canarytokens in scripts/honeypot-pause.sh: router->adapter->switchboard->redis"
 
       switchboard:
-        image: ghcr.io/xore-inc/honeypot-canarytokens
+        image: ghcr.io/xore-inc/honeypot-canarytokens@sha256:629f23d356bcfab53c571bb3d0847af95af738c360c3c663691745671ecf9cd0
         entrypoint: *settings-entrypoint
         command: ["bash", "-c", "cd switchboard && rm -f switchboard.pid && exec uv run --no-sync twistd -noy switchboard.tac --pidfile=switchboard.pid"]
         environment:
@@ -209,7 +209,7 @@ stack:
       # Rewrites the Host-header token into the path before switchboard sees it,
       # and alerts the two types switchboard has no HTTP handler for (#1487).
       http-router:
-        image: ghcr.io/xore-inc/honeypot-canarytokens-http-router
+        image: ghcr.io/xore-inc/honeypot-canarytokens-http-router@sha256:74468a539c08aa28200e33b6764a1955ed5e7b7dc8b4defecb74f894fd004178
         environment:
           TZ: Europe/Berlin
           LISTEN_ADDR: ":8083"
@@ -249,7 +249,7 @@ stack:
 
       # Receives the token webhooks and writes canarytokens.json for Filebeat.
       adapter:
-        image: ghcr.io/xore-inc/honeypot-canarytokens-adapter
+        image: ghcr.io/xore-inc/honeypot-canarytokens-adapter@sha256:64545c5a7ccf8f585ee55823c28da938362ef5a43273db88428057818fe7be05
         environment:
           TZ: Europe/Berlin
         volumes:

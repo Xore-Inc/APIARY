@@ -1,16 +1,16 @@
-# dnp3 as an add-on (#4112). Pilot: the hand-written files own every deployed item and
-# CI proves this manifest renders the same. image.ref names the repository only; the digest
-# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+# dnp3 as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
 apiVersion: apiary.addon/v1
 name: dnp3
 kind: sensor
-status: pilot
+status: enabled
 description: >-
   DNP3 outstation decoy: decodes link and application function codes and records
   malformed frames.
 issues: [3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-dnp3-honeypot
+  ref: ghcr.io/xore-inc/honeypot-dnp3-honeypot@sha256:7472f5194610171a1b67d46cfea0bd2f66b87669099ba44725e53fbcabe096c0
   source: arcane/home/honeypot-dnp3/dnp3-honeypot
 stack:
   name: sensor-dnp3

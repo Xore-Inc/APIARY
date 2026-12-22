@@ -1,15 +1,15 @@
-# conpot-kamstrup as an add-on (#4112). Pilot: the hand-written files own every deployed item and
-# CI proves this manifest renders the same. image.ref names the repository only; the digest
-# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+# conpot-kamstrup as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
 apiVersion: apiary.addon/v1
 name: conpot-kamstrup
 kind: sensor
-status: pilot
+status: enabled
 description: >-
   Conpot, Kamstrup 382 smart-meter persona.
 issues: [3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-conpot
+  ref: ghcr.io/xore-inc/honeypot-conpot@sha256:51aebb2632bb4abc43dc5b278eb41395175a4e6df82f65f7c6cddab495325d6d
   source: arcane/home/honeypot-conpot/conpot
 stack:
   name: sensor-conpot-kamstrup

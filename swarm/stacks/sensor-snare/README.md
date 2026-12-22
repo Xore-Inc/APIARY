@@ -1,5 +1,9 @@
 # sensor-snare (#3593, phase 6)
 
+> `stack.yml` is generated from `addons/snare/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The web decoy `hp-snare` as a swarm stack pinned to the homeserver
 (`node.labels.sensor == true`), publishing host port 19082/tcp (container
 8080) in `mode: host`. The VPS reaches it through Traefik

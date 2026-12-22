@@ -1,16 +1,16 @@
-# citrix-honeypot as an add-on (#4112). Pilot: the hand-written files own every deployed item and
-# CI proves this manifest renders the same. image.ref names the repository only; the digest
-# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+# citrix-honeypot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
 apiVersion: apiary.addon/v1
 name: citrix-honeypot
 kind: sensor
-status: pilot
+status: enabled
 description: >-
   Citrix ADC / NetScaler Gateway decoy over TLS, including the CVE-2019-19781 path
   traversal scans.
 issues: [3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-citrix-honeypot
+  ref: ghcr.io/xore-inc/honeypot-citrix-honeypot@sha256:64cedd830cfebb9045acd3a63089d8e422c9f82b72942869e24d5193f62a5d9e
   source: arcane/home/honeypot-citrix-honeypot/citrix-honeypot
 stack:
   name: sensor-citrix

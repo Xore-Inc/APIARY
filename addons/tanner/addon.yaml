@@ -1,16 +1,16 @@
-# tanner as an add-on (#4112). Pilot: the hand-written files own every deployed item and
-# CI proves this manifest renders the same. image.ref names the repository only; the digest
-# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+# tanner as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
 apiVersion: apiary.addon/v1
 name: tanner
 kind: sensor
-status: pilot
+status: enabled
 description: >-
   Event sink of snare (vendored tanner): classifies each request by attack type; with
   its API, web UI and PHP sandbox.
 issues: [1099, 4838, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-tanner
+  ref: ghcr.io/xore-inc/honeypot-tanner@sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643
   source: arcane/home/honeypot-tanner/tanner/tanner
 stack:
   name: tanner
@@ -56,7 +56,7 @@ stack:
       overlay only (#4629).
   compose:
     x-tanner-common: &tanner-common
-      image: ghcr.io/xore-inc/honeypot-tanner
+      image: ghcr.io/xore-inc/honeypot-tanner@sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643
       read_only: true
       cap_drop: [ALL]
       security_opt: [no-new-privileges:true]
@@ -193,7 +193,7 @@ stack:
             apiary.pause.reason: "part of the tanner group, NEVER in scripts/honeypot-pause.sh"
 
       tanner_phpox:
-        image: ghcr.io/xore-inc/honeypot-tanner-phpox
+        image: ghcr.io/xore-inc/honeypot-tanner-phpox@sha256:a6ea2c4f49ee49f3eacb01ed77b1157813f49e4c73bb4e269a1ad36f07e6bd27
         read_only: true
         cap_drop: [ALL]
         security_opt: [no-new-privileges:true]

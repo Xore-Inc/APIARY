@@ -1,5 +1,9 @@
 # sensor-dionaea (#3593, phase 6)
 
+> `stack.yml` is generated from `addons/dionaea/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The decoy `hp-dionaea` as a swarm stack pinned to the homeserver
 (`node.labels.sensor == true`), publishing its 14 host ports in `mode: host`:
 tcp 21, 135, 445, 1433, 1723, 1883, 3306, 5060, 9100, 11211, 27017 and udp 69,

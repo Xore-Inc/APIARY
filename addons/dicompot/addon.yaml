@@ -1,16 +1,16 @@
-# dicompot as an add-on (#4112). Pilot: the hand-written files own every deployed item and
-# CI proves this manifest renders the same. image.ref names the repository only; the digest
-# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+# dicompot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
 apiVersion: apiary.addon/v1
 name: dicompot
 kind: sensor
-status: pilot
+status: enabled
 description: >-
   DICOM imaging-node decoy: associations, C-ECHO, C-FIND and C-STORE attempts with their
   application entity titles.
 issues: [3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-dicompot
+  ref: ghcr.io/xore-inc/honeypot-dicompot@sha256:ab3c628bf265137c0ea637fd2e21de67edcc00ac9206d2f0721cb574253f6508
   source: arcane/home/honeypot-dicompot/dicompot
 stack:
   name: sensor-dicompot

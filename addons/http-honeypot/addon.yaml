@@ -1,16 +1,16 @@
-# http-honeypot as an add-on (#4112). Pilot: the hand-written files own every deployed item and
-# CI proves this manifest renders the same. image.ref names the repository only; the digest
-# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+# http-honeypot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
 apiVersion: apiary.addon/v1
 name: http-honeypot
 kind: sensor
-status: pilot
+status: enabled
 description: >-
   Web decoy (one Go binary, two sensors): landing pages, logins and exploit paths behind
   Traefik hostnames and on a raw port, with tarpitting of exploit paths.
 issues: [3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-http-honeypot
+  ref: ghcr.io/xore-inc/honeypot-http-honeypot@sha256:d091f79a311f2f7df5c8c7eeaa2451e27dfa25d5898ef585aec3bce43d1f370a
   source: arcane/home/honeypot-http/http-honeypot
 stack:
   name: sensor-http

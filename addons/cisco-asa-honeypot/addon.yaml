@@ -1,15 +1,15 @@
-# cisco-asa-honeypot as an add-on (#4112). Pilot: the hand-written files own every deployed item and
-# CI proves this manifest renders the same. image.ref names the repository only; the digest
-# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+# cisco-asa-honeypot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
 apiVersion: apiary.addon/v1
 name: cisco-asa-honeypot
 kind: sensor
-status: pilot
+status: enabled
 description: >-
   Cisco ASA decoy: the WebVPN portal over TLS and IKE on UDP 500.
 issues: [3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-cisco-asa-honeypot
+  ref: ghcr.io/xore-inc/honeypot-cisco-asa-honeypot@sha256:a64cd14736f394b34240b121e28e4235a2a8decc95bf1f8747ecdbbe89cb843a
   source: arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot
 stack:
   name: sensor-cisco-asa

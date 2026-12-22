@@ -1,5 +1,9 @@
 # sensor-sonicwall-sma (#3593, phase 6)
 
+> `stack.yml` is generated from `addons/sonicwall-sma-honeypot/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The SonicWall SMA1000 decoy `hp-sonicwall-sma-honeypot` as a swarm stack
 pinned to the homeserver (`node.labels.sensor == true`), publishing host port
 8543/tcp (container 8443) in `mode: host`. From the VPS, portbridge forwards

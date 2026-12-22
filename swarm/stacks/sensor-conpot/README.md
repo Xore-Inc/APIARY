@@ -1,5 +1,9 @@
 # sensor-conpot (#3593, phase 6; #3587 phase A)
 
+> `stack.yml` is generated from `addons/conpot/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The base Conpot persona `hp-conpot` (template `s7_200`) as a swarm stack pinned
 to the homeserver (`node.labels.sensor == true`), publishing in `mode: host`
 the same host ports Compose bound on `10.8.0.2`: 102, 502 and 44818/tcp, and

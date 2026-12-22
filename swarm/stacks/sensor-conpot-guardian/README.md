@@ -1,5 +1,9 @@
 # sensor-conpot-guardian (#3593, phase 6)
 
+> `stack.yml` is generated from `addons/conpot-guardian/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The Conpot Guardian AST persona `hp-conpot-guardian` as a swarm stack pinned
 to the homeserver (`node.labels.sensor == true`), publishing host port
 10001/tcp in `mode: host`. From the VPS, portbridge forwards public 10001
