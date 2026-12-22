@@ -13,8 +13,11 @@ stays the single deploy path; nothing here runs `docker stack deploy`.
                              for convergence like deploy does.
   deploy STACK               run the stack's sync, then wait until every service
                              update is `completed` (exit 0), was rolled back by
-                             swarm (exit 3), or failed or timed out (exit 1)
-  status STACK               services, replicas and update state
+                             swarm (exit 3), or failed or timed out (exit 1).
+                             deploy and ensure also put back the generic
+                             resource reservations Arcane drops (#4988)
+  status STACK               services, replicas, update state; exit 1 when a
+                             generic resource reservation is missing
   rollback STACK [-s SVC]    swarm rollback to each service's previous spec.
                              Git still holds the bad commit: revert it and deploy,
                              or the next sync re-applies it.
@@ -510,6 +513,99 @@ def wait_rollout(
         sleep(poll)
 
 
+# ---------------------------------------------------------------------------
+# generic resources (#4988)
+# ---------------------------------------------------------------------------
+#
+# Arcane up to and including v3.4.2 copies only CPU and memory reservations
+# into the service spec and silently drops `generic_resources`
+# (getarcaneapp/arcane#5730, fixed on its main branch after v3.4.2). Without
+# the NVIDIA-GPU reservation the scheduler starts a second GPU task next to
+# the first. So after a rollout stackctl compares the reservations with the
+# stack file, puts back what is missing through Arcane's service update, and
+# fails if they still differ. With a fixed Arcane there is nothing to put
+# back and only the check is left.
+
+
+def stack_reservations(
+    stack: str, compose_path: str, commit: str, reader: Callable[[str, str], bytes] | None = None
+) -> dict[str, dict[str, int]]:
+    """{service name in the swarm: {kind: value}} from the stack file at `commit`."""
+    import yaml  # as in stack_configs
+
+    doc = yaml.safe_load((reader or show)(commit, compose_path)) or {}
+    out = {}
+    for name, svc in (doc.get("services") or {}).items():
+        resources = ((svc or {}).get("deploy") or {}).get("resources") or {}
+        wanted = {}
+        for item in (resources.get("reservations") or {}).get("generic_resources") or []:
+            spec = item.get("discrete_resource_spec") or {}
+            wanted[str(spec["kind"])] = int(spec["value"])
+        out[f"{stack}_{name}"] = wanted
+    return out
+
+
+def spec_reservations(spec: dict) -> dict[str, int]:
+    resources = (spec.get("TaskTemplate") or {}).get("Resources") or {}
+    out = {}
+    for item in (resources.get("Reservations") or {}).get("GenericResources") or []:
+        discrete = item.get("DiscreteResourceSpec") or {}
+        out[discrete.get("Kind")] = discrete.get("Value")
+    return out
+
+
+def reservation_drift(
+    api: Arcane, stack: str, wanted: dict[str, dict[str, int]]
+) -> list[tuple[dict, dict, dict[str, int]]]:
+    """(service row, service detail, wanted) for every service that differs."""
+    drift = []
+    for row in api.stack_services(stack):
+        want = wanted.get(row["name"])
+        if want is None:  # not in the stack file; nothing to compare with
+            continue
+        detail = api.service(row["id"])
+        if spec_reservations(detail.get("spec") or {}) != want:
+            drift.append((row, detail, want))
+    return drift
+
+
+def repair_reservations(
+    api: Arcane, stack: str, wanted: dict[str, dict[str, int]], timeout: int = 900
+) -> int:
+    """Put back the generic resources Arcane dropped, then verify them.
+
+    Runs after the sync's own rollout has settled, so the spec swarm falls
+    back to if this update fails is the one that just proved healthy.
+    """
+    drift = reservation_drift(api, stack, wanted)
+    if not drift:
+        return EXIT_OK
+    before = snapshot(api, stack)
+    for row, detail, want in drift:
+        # Arcane <= v3.4.2 blanks the mode of a global service in its answer;
+        # writing that spec back would change the mode.
+        if row.get("mode") != "replicated":
+            raise Abort(f"{row['name']}: generic resources on a {row.get('mode')} service")
+        spec = detail["spec"]
+        resources = spec["TaskTemplate"].setdefault("Resources", {})
+        reservations = resources.get("Reservations") or {}
+        reservations["GenericResources"] = [
+            {"DiscreteResourceSpec": {"Kind": kind, "Value": value}} for kind, value in want.items()
+        ]
+        resources["Reservations"] = reservations
+        api.call(
+            "PUT",
+            f"/agents/{{env}}/swarm/services/{row['id']}",
+            {"version": detail["version"]["Index"], "spec": spec},
+        )
+        log(f"{row['name']}: Arcane dropped the reservation {want}; put back (#4988)")
+    rc = wait_rollout(api, stack, before, timeout=timeout)
+    if left := reservation_drift(api, stack, wanted):
+        log(f"{stack}: reservation still missing on {', '.join(r['name'] for r, _, _ in left)}")
+        return EXIT_FAIL
+    return rc
+
+
 def run_sync(api: Arcane, sync_id: str) -> None:
     res = api.call("POST", f"/agents/{{env}}/gitops/syncs/{sync_id}?action=sync").get("data") or {}
     if not res.get("success"):
@@ -582,7 +678,11 @@ def cmd_ensure(api: Arcane, args) -> int:
                 f"{plan.stack}: Arcane deployed {str(deployed)[:8]}, configs came from {commit[:8]}; retry ensure/deploy"
             )
             rc = EXIT_FAIL
-        rc = max(rc, wait_rollout(api, plan.stack, {}, timeout=args.timeout))
+        waited = wait_rollout(api, plan.stack, {}, timeout=args.timeout)
+        if waited == EXIT_OK:
+            wanted = stack_reservations(plan.stack, stacks[plan.stack], deployed or commit)
+            waited = repair_reservations(api, plan.stack, wanted, args.timeout)
+        rc = max(rc, waited)
     return rc
 
 
@@ -606,9 +706,16 @@ def cmd_deploy(api: Arcane, args) -> int:
             f"Arcane deployed {deployed[:8]}, configs were prepared from {commit[:8]} "
             "(a push landed in between). Run deploy again."
         )
+    wanted = stack_reservations(args.stack, sync["composePath"], commit)
     if args.no_wait:
+        if any(wanted.values()):
+            log(
+                f"{args.stack}: generic resource reservations NOT checked; `status` shows them (#4988)"
+            )
         return EXIT_FAIL if mismatch else EXIT_OK
     rc = wait_rollout(api, args.stack, before, timeout=args.timeout)
+    if rc == EXIT_OK and not mismatch:
+        rc = repair_reservations(api, args.stack, wanted, args.timeout)
     if rc == EXIT_ROLLED_BACK:
         log(
             f"{args.stack}: swarm ROLLED BACK the update (failure_action: rollback). "
@@ -628,7 +735,21 @@ def cmd_status(api: Arcane, args) -> int:
             f"{s['name']:40} {s['mode']:10} {s['running']}/{s['replicas']} v{s['version']} "
             f"update={u.get('State') or '-'} {u.get('Message') or ''}"
         )
-    return 0
+    return report_reservations(api, args.stack)
+
+
+def report_reservations(api: Arcane, stack: str) -> int:
+    """Compare the running reservations with the stack file the sync deployed."""
+    sync = find_sync(api, stack) or {}
+    if not sync.get("lastSyncCommit"):
+        return EXIT_OK
+    fetch_ref(sync["branch"])  # the deployed commit may be newer than this checkout
+    wanted = stack_reservations(stack, sync["composePath"], sync["lastSyncCommit"])
+    drift = reservation_drift(api, stack, wanted)
+    for row, detail, want in drift:
+        have = spec_reservations(detail.get("spec") or {})
+        log(f"{row['name']}: reserves {have or 'nothing'}, the stack file says {want} (#4988)")
+    return EXIT_FAIL if drift else EXIT_OK
 
 
 def cmd_rollback(api: Arcane, args) -> int:
@@ -641,6 +762,11 @@ def cmd_rollback(api: Arcane, args) -> int:
         log(f"rollback requested: {before[sid]['name']}")
     rc = wait_rollout(api, args.stack, before, timeout=args.timeout)
     log("Git still holds the rolled-back change. Revert it on main, then `deploy`.")
+    if report_reservations(api, args.stack) != EXIT_OK:
+        # The previous spec was the one before the repair: same version, no
+        # reservation.
+        log(f"{args.stack}: the rollback only undid the reservation. Revert on main and `deploy`.")
+        return EXIT_FAIL
     # A manual rollback is a ServiceUpdate to PreviousSpec, so swarm reports it
     # as rollback_completed; for this command that is success.
     return EXIT_OK if rc in (EXIT_OK, EXIT_ROLLED_BACK) else rc

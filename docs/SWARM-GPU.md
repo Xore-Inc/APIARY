@@ -108,6 +108,27 @@ generic resource** instead.
    reservation without `node.labels.gpu == true`, and either order not
    `stop-first`.
 
+4. **Deploy with `stackctl`, which checks the reservation (#4988).** Arcane up
+   to and including v3.4.2 drops `generic_resources` when it converts a stack
+   file (getarcaneapp/arcane#5730, fixed on their main branch on 2026-12-21).
+   The bind mount still handed over the card, so `llm` worked without any
+   reservation and nothing stopped a second GPU task. `stackctl deploy` and
+   `ensure` now compare the deployed reservations with the stack file, put
+   back what is missing through Arcane's service update, and fail if they
+   still differ. `stackctl status <stack>` exits 1 while one is missing.
+   - A sync started in the Arcane UI does not run this check. Run
+     `stackctl status` or `deploy` afterwards.
+   - With an affected Arcane, every deploy of a GPU stack restarts the task
+     twice: once for the sync, once for the repair.
+   - For the same reason, `stackctl rollback` on such a stack only undoes the
+     repair, and says so. Go back by reverting on main and deploying.
+   - Once a release with the fix is pinned, the repair finds nothing to do.
+
+   *Proof (2026-12-22):* with `llm` paused, `llm-bench_bench-ollama` ran with
+   `DOCKER_RESOURCE_NVIDIA-GPU` set, and a second GPU task (`gpu-canary`)
+   stayed pending with "no suitable node (insufficient resources on 3 nodes)".
+   With `llm` restored and redeployed, the canary stayed pending again.
+
 ### Accounting gap: Compose and swarm do not see each other
 
 Swarm counts generic resources only for swarm tasks. A Compose container

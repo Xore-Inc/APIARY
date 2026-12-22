@@ -19,6 +19,10 @@ GUARD = ROOT / "ops/firewall/home-swarm-host-guard.sh"
 PORTS = ROOT / "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
 LOOPBACK = ROOT / "ops/firewall/hosts/homeserver-swarm-loopback-ports.txt"
 SERVICE = ROOT / "ops/firewall/home-swarm-host-guard.service"
+BUILDER = ROOT / "ops/firewall/hosts/homeserver-swarm-builder-ports.txt"
+PRECISION_SERVICE = ROOT / "ops/firewall/precision-swarm-host-guard.service"
+PRECISION_PORTS = ROOT / "ops/firewall/hosts/precision-swarm-host-ports.txt"
+PRECISION_BUILDER = ROOT / "ops/firewall/hosts/precision-swarm-builder-ports.txt"
 
 FAKE = textwrap.dedent(
     """\
@@ -270,6 +274,86 @@ class GuardTest(unittest.TestCase):
         ports.write_text("tcp 25\n")
         self.assertEqual(self.run_guard("apply", str(ports)).returncode, 0)
         self.assertEqual(self.calls6(), "")
+
+    def write_list(self, name: str, text: str) -> str:
+        path = self.dir / name
+        path.write_text(text)
+        return str(path)
+
+    def test_loopback_ports_dropped_on_input_for_swarm_tasks(self) -> None:
+        """#4990: a flow from docker_gwbridge is not DNATed; it reaches
+        docker-proxy as host INPUT. Only lo may open a loopback-only port."""
+        ports = self.write_list("ports.txt", "tcp 25\n")
+        loopback = self.write_list("loopback.txt", "tcp 9090\n")
+        r = self.run_guard("apply", ports, loopback)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = self.calls().splitlines()
+        rules = [ln for ln in lines if ln.startswith("-w -A APIARY-SWARM-INPUT")]
+        self.assertEqual(rules[0], "-w -A APIARY-SWARM-INPUT -i lo -j RETURN")
+        self.assertIn(
+            "-w -A APIARY-SWARM-INPUT -m conntrack --ctstate NEW --ctproto tcp "
+            "--ctorigdstport 9090 -j DROP",
+            rules,
+        )
+        self.assertIn("-w -I INPUT 1 -j APIARY-SWARM-INPUT", lines)
+        # Local containers may still use the hub-reachable list (#3769).
+        self.assertFalse([ln for ln in rules if "--ctorigdstport 25" in ln])
+
+    def test_builder_ports_open_to_docker0_only(self) -> None:
+        """#3587: the CI mirror answers a container on docker0 at 172.16.0.1
+        and nobody else: the DROP precedes the hub and bridge exemptions."""
+        ports = self.write_list("ports.txt", "")
+        builder = self.write_list("builder.txt", "tcp 15555\n")
+        r = self.run_guard("apply", ports, "", builder)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = self.calls().splitlines()
+        allow = lines.index(
+            "-w -A APIARY-SWARM-HOST -i docker0 -m conntrack --ctstate NEW --ctproto tcp "
+            "--ctorigdst 172.16.0.1 --ctorigdstport 15555 -j RETURN"
+        )
+        drop = next(
+            i
+            for i, ln in enumerate(lines)
+            if "APIARY-SWARM-HOST " in ln
+            and "--ctorigdstport 15555 -m conntrack --ctstate DNAT -j DROP" in ln
+        )
+        hub = next(i for i, ln in enumerate(lines) if "-i wg0 -s 10.8.0.1/32" in ln)
+        self.assertLess(allow, drop)
+        self.assertLess(drop, hub)
+        self.assertTrue(
+            any(
+                "APIARY-SWARM-INPUT" in ln and "--ctorigdstport 15555 -j DROP" in ln for ln in lines
+            )
+        )
+        self.assertIn("--ctorigdstport 15555 -j DROP", self.calls6())
+
+    def test_builder_list_is_checked_and_changes_the_checksum(self) -> None:
+        ports = self.write_list("ports.txt", "tcp 25\n")
+        for bad in (str(self.dir / "missing"), self.write_list("bad.txt", "tcp x\n")):
+            self.assertNotEqual(self.run_guard("apply", ports, "", bad).returncode, 0)
+        self.assertEqual(self.calls(), "")
+
+        def checksum() -> str:
+            return next(ln for ln in self.calls().splitlines() if "-m comment --comment" in ln)
+
+        self.assertEqual(self.run_guard("apply", ports).returncode, 0)
+        without = checksum()
+        self.log.unlink()
+        builder = self.write_list("builder.txt", "tcp 15555\n")
+        self.assertEqual(self.run_guard("apply", ports, "", builder).returncode, 0)
+        self.assertNotEqual(without, checksum())
+
+    def test_both_hosts_apply_their_builder_list(self) -> None:
+        self.assertIn("/etc/apiary/homeserver-swarm-builder-ports.txt", SERVICE.read_text())
+        self.assertIn(
+            'apply /etc/apiary/precision-swarm-host-ports.txt "" '
+            "/etc/apiary/precision-swarm-builder-ports.txt",
+            PRECISION_SERVICE.read_text(),
+        )
+        r = self.run_guard("apply", str(PORTS), str(LOOPBACK), str(BUILDER))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_guard("apply", str(PRECISION_PORTS), "", str(PRECISION_BUILDER))
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_usage(self) -> None:
         self.assertEqual(self.run_guard().returncode, 2)
