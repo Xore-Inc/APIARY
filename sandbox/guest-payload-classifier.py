@@ -72,10 +72,46 @@ def pe_is_dll(data):
 
 
 def elf_is_library(data):
+    """Whether this ELF is only ever loaded by another program. Same rule as
+    Elf::is_library in the backend's payload_kind.rs (#3982): a static-PIE
+    executable is ET_DYN without an interpreter too, so look for DF_1_PIE, or
+    for an entry point in code with neither a library name nor dependencies."""
     try:
-        byteorder = "<" if data[5] == 1 else ">"
-        elf_type = struct.unpack_from(byteorder + "H", data, 16)[0]
-        return elf_type == 3 and b"/lib" not in data[:65536]
+        order = "<" if data[5] == 1 else ">"
+        is64 = data[4] == 2
+        word = order + ("Q" if is64 else "I")
+        size = struct.calcsize(word)
+        elf_type = struct.unpack_from(order + "H", data, 16)[0]
+        entry = struct.unpack_from(word, data, 24)[0]
+        phoff = struct.unpack_from(word, data, 32 if is64 else 28)[0]
+        phentsize, phnum = struct.unpack_from(order + "HH", data, 54 if is64 else 42)
+        if elf_type != 3:
+            return False
+        entry_is_code = False
+        dynamic = []
+        for base in range(phoff, phoff + phnum * phentsize, phentsize or 1):
+            if is64:
+                kind, flags, offset, vaddr, _, filesz = struct.unpack_from(
+                    order + "IIQQQQ", data, base
+                )
+            else:
+                kind, offset, vaddr, _, filesz, _, flags = struct.unpack_from(
+                    order + "IIIIIII", data, base
+                )
+            if kind == 3:  # PT_INTERP
+                return False
+            if kind == 1 and flags & 1 and entry and 0 <= entry - vaddr < filesz:
+                entry_is_code = True
+            if kind == 2:  # PT_DYNAMIC
+                for at in range(offset, min(offset + filesz, len(data) - 2 * size + 1), 2 * size):
+                    tag = struct.unpack_from(word, data, at)[0]
+                    if tag == 0:
+                        break
+                    dynamic.append((tag, struct.unpack_from(word, data, at + size)[0]))
+        if any(tag == 0x6FFFFFFB and value & 0x08000000 for tag, value in dynamic):
+            return False
+        # DT_NEEDED, DT_SONAME
+        return not entry_is_code or any(tag in (1, 14) for tag, _ in dynamic)
     except (IndexError, struct.error):
         return False
 
@@ -120,7 +156,12 @@ def classify(data):
 
     text = payload_text(data[: 1024 * 1024])
     lower = text.lower()
-    head = lower[:65536]
+    # Loose words deep inside binary data mean nothing; padding in front of a
+    # script does not hide it (#3982).
+    sample = text[:8192].encode("utf-8", "replace")
+    printable = sum(byte in b"\r\n\t" or 0x20 <= byte < 0x7F for byte in sample)
+    mostly_text = bool(sample) and printable * 100 // len(sample) >= 85
+    head = lower if mostly_text else lower[:65536]
     first = head[:256].strip()
     if first.startswith("<?php"):
         return result("php", "PHP script", "Cross-platform", "script", "PHP CLI under strace", True)
@@ -291,9 +332,7 @@ def classify(data):
     for signature, identified in signatures:
         if data.startswith(signature):
             return identified
-    sample = data[:8192]
-    printable = sum(byte in b"\r\n\t" or 0x20 <= byte < 0x7F for byte in sample)
-    if sample and printable * 100 // len(sample) >= 85:
+    if mostly_text:
         return result(
             "text",
             "Plain-text artifact",
