@@ -1093,8 +1093,8 @@ Arcane has no public address. In a browser on the LAN it is
 [`ops/lan-access/install.sh`](../ops/lan-access/README.md); scripts and agents use
 `http://10.8.0.2:3552`. Sign in with Keycloak. `ARCANE_URL` in the stack's `.env`
 is the address Keycloak sends the browser back to, so it has to be the one people
-open, and `<ARCANE_URL>/auth/oidc/callback` has to be a redirect URI of the
-`arcane` client.
+open. After changing it, run `keycloak/provision-arcane-oidc-secret.sh`: it gives
+the address to the `arcane` client and recreates Arcane.
 
 ## Security implications of Arcane's Docker-socket access
 

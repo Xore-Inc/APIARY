@@ -20,8 +20,8 @@ filter by source.
 
 Each service has to know the address people use:
 
-- Arcane: `ARCANE_URL` in its `.env`, plus `<ARCANE_URL>/auth/oidc/callback` as a
-  redirect URI of the `arcane` client.
+- Arcane: `ARCANE_URL` in its `.env`, then `provision-arcane-oidc-secret.sh`, which
+  gives the address to the `arcane` client and recreates Arcane.
 - Keycloak: `KEYCLOAK_MASTER_URL` in its `.env`, then `provision-master-realm.sh`.
 
 Check from a LAN machine: both addresses answer.

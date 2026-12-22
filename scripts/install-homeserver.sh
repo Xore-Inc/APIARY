@@ -944,9 +944,9 @@ step_arcane_install() {
   # (rotating ENCRYPTION_KEY would make every stored secret undecryptable).
   local env_file="$dir/.env"
   if [[ ! -f "$env_file" ]]; then
-    # Arcane is private: its own address is the WireGuard one, which the realm
-    # template allows as a redirect URI (docs/ARCANE-GIT-SYNC.md, "Opening
-    # Arcane"). The issuer is the public Keycloak host, from the same
+    # Arcane is private: its own address is the WireGuard one, and
+    # provision-arcane-oidc-secret.sh gives it to the Keycloak client
+    # (docs/ARCANE-GIT-SYNC.md, "Opening Arcane"). The issuer is the public Keycloak host, from the same
     # KEYCLOAK_PUBLIC_DOMAIN the realm's example.invalid substitution uses.
     local app_url="http://${HP_BIND:-10.8.0.2}:${ARCANE_PORT:-3552}"
     local issuer_url="https://auth.${KEYCLOAK_PUBLIC_DOMAIN}/realms/apiary"

@@ -55,7 +55,7 @@ services:
     # is no longer read.
     environment:
       # The address people open. It decides where Keycloak sends them back to, so
-      # <ARCANE_URL>/auth/oidc/callback must be a redirect URI of the client.
+      # run provision-arcane-oidc-secret.sh after changing it.
       ARCANE_APP_URL: ${ARCANE_URL:-http://10.8.0.2:3552}
       ARCANE_PORT: "3552"
       PUID: "0"
