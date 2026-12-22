@@ -30,9 +30,9 @@ install -m 0644 "$repo"/scripts/{container-memory,disk-usage,compose-drift,es-do
 install -m 0644 "$repo/scripts/nightly-image-build.py" "$root/scripts/"
 # From apiary-build, at the commit modules/lock.json pins.
 PYTHONPATH="$repo/ops/swarm" python3 - "$repo" >"$root/scripts/bump-pr.sh" <<'PY'
-import modules, pathlib, sys
-commit = modules.lock(pathlib.Path(sys.argv[1]))["apiary-build"]["commit"]
-sys.stdout.buffer.write(modules.show("apiary-build", commit, "tools/bump-pr.sh"))
+import module_pins, pathlib, sys
+commit = module_pins.lock(pathlib.Path(sys.argv[1]))["apiary-build"]["commit"]
+sys.stdout.buffer.write(module_pins.show("apiary-build", commit, "tools/bump-pr.sh"))
 PY
 chmod 0644 "$root/scripts/bump-pr.sh"
 install -m 0644 "$repo/docker-compose.arcane.yml" "$root/"
