@@ -570,6 +570,11 @@ step_cf_origin_guard() {
   sh "${REPO_DIR}/vps/install-cloudflare-origin-guard.sh"
 }
 
+# Only the Keycloak relay and Arcane's agent may open the homeserver's admin ports.
+step_homeserver_admin_guard() {
+  sh "${REPO_DIR}/vps/install-homeserver-admin-guard.sh"
+}
+
 # ---------------------------------------------------------------------------
 # Phase 5 -- NIC offload fix (#342 -- see vps/disable-nic-hw-gro.sh's own
 # header for the full Suricata-truncated-packet story this works around)
@@ -857,6 +862,7 @@ run_step render-traefik-dynamic "Substitute real domain into dynamic.yml" step_r
 run_step prepare-log-dirs "Create host-side log/pcap directories" step_prepare_log_dirs
 run_step compose-up "docker compose up -d --build --remove-orphans" step_compose_up
 run_step cf-origin-guard "Only Cloudflare may open published 80/443 (#4189)" step_cf_origin_guard
+run_step homeserver-admin-guard "Limit who may open the homeserver's admin ports" step_homeserver_admin_guard
 run_step wireguard-verify "Verify wg0 interface is up" step_wireguard_verify
 run_step verify-containers "Verify no unhealthy/restarting containers" step_verify_containers_healthy
 

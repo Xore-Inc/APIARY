@@ -1089,12 +1089,22 @@ one; the branch is only the pointer Arcane is able to follow.
 ## Opening Arcane
 
 Arcane has no public address. In a browser on the LAN it is
-`http://<LAN address>:3552`, opened by
+`https://arcane.<internal domain>:9443`, or `http://<LAN address>:3552` where HTTPS is
+not set up, both opened by
 [`ops/lan-access/install.sh`](../ops/lan-access/README.md); scripts and agents use
 `http://10.8.0.2:3552`. Sign in with Keycloak. `ARCANE_URL` in the stack's `.env`
 is the address Keycloak sends the browser back to, so it has to be the one people
 open. After changing it, run `keycloak/provision-arcane-oidc-secret.sh`: it gives
 the address to the `arcane` client and recreates Arcane.
+
+With `ARCANE_LOCAL_LOGIN=false` in the same `.env`, Keycloak is the only way to sign
+in and Arcane refuses local passwords. Set it only after an administrator has signed
+in through Keycloak and has the admin role. The way back in when Keycloak is down:
+
+- The API key works without any sign-in, so syncs and deploys go on.
+- For the web page, as root on the homeserver: set `ARCANE_LOCAL_LOGIN=true` in the
+  stack's `.env`, run `docker compose up -d` in its directory, and sign in with the
+  local administrator. Set it back afterwards.
 
 ## Security implications of Arcane's Docker-socket access
 

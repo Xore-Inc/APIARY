@@ -105,3 +105,11 @@ again. `tasks.dashboard-next` exists only in the stack: point the
 `http://socat-hp-dashboard-next:8092`. `stackctl pause` on an `edge-*` stack
 also pauses its socat. Bring that socat's Compose copy back too, with
 `docker compose --profile legacy up -d socat-hp-<app>`.
+
+## The Keycloak relay's own way out
+
+`keycloak` is also attached to `vps-keycloak-egress`, a bridge on the VPS that nothing
+else uses. `vps/homeserver-admin-guard.sh` lets that bridge open Keycloak's port on the
+homeserver, lets Arcane's edge agent open Arcane's port, and drops every other flow
+from this host to the homeserver's admin ports. `vps/install-homeserver-admin-guard.sh`
+makes the network and has to run before this stack is deployed.

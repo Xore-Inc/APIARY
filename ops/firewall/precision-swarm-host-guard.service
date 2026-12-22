@@ -1,8 +1,10 @@
 [Unit]
 Description=Keep swarm host-mode ports on precision off the LAN (#3587)
-Requires=docker.service
-PartOf=docker.service
-After=docker.service firewalld.service wg-quick@wg0.service
+# Before dockerd, which starts containers while it is still starting itself. It
+# keeps the DOCKER-USER chain it finds, and the rules stay when it restarts.
+Wants=network-online.target
+After=network-online.target firewalld.service
+Before=docker.service
 # A failed apply is retried five times, 10 s apart; then the unit fails and
 # the unit alarm (ops/alarms) records it.
 StartLimitIntervalSec=300

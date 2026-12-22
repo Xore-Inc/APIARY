@@ -636,6 +636,10 @@ pub struct CreateRunRequest {
     pub recipe_name: String,
     pub analyzers: Vec<WorkbenchSelection>,
     pub privacy: crate::run_options::RunPrivacy,
+    /// apiary-dashboard#683: the run this one repeats (run_again.rs). Its
+    /// analyzers and recipe are taken as they were, and the new run is
+    /// refused if anything about them would differ.
+    pub repeats: Option<Box<WorkbenchRun>>,
 }
 
 pub enum CreateRunError {
@@ -675,8 +679,10 @@ pub async fn create_run(
     };
     let url_run = url_target.is_some();
 
-    let (mut selections, recipe_id, recipe_revision, recipe_name) = if !request.recipe_id.is_empty()
-    {
+    let repeats = request.repeats.as_deref();
+    let (mut selections, recipe_id, recipe_revision, recipe_name) = if let Some(old) = repeats {
+        (crate::run_again::selections_of(old), old.recipe_id.clone(), old.recipe_revision, old.recipe_name.clone())
+    } else if !request.recipe_id.is_empty() {
         let recipe = crate::workbench_es::recipe(
             &state.es,
             &request.recipe_id,
@@ -731,12 +737,17 @@ pub async fn create_run(
                 continue;
             };
             selection.run.automation_profile = profile.id.clone();
-            selection.run.automation = Some(profile.spec());
+            selection.run.automation = repeats
+                .and_then(|old| crate::run_again::automation_of(old, &selection.analyzer_id))
+                .or_else(|| Some(profile.spec()));
             // The Linux guest's automated user is its interaction module.
             if selection.analyzer_id == crate::run_options::LINUX_ROUTE && selection.run.interactivity == "default" {
                 selection.run.interactivity = "automated".into();
             }
-            add.extend(profile.analyzers_after.iter().cloned());
+            // A repeated run has its companions among its own analyzers.
+            if repeats.is_none() {
+                add.extend(profile.analyzers_after.iter().cloned());
+            }
         }
         let registry = workbench_domain::registry(&classification);
         for id in add {
@@ -787,6 +798,9 @@ pub async fn create_run(
     for selection in &mut selections {
         crate::run_options::check_inventory_live(&selection.analyzer_id, &mut selection.run, url_run, readiness.as_ref(), chrono::Utc::now())
             .map_err(CreateRunError::Validation)?;
+    }
+    if let Some(old) = repeats {
+        crate::run_again::unchanged(old, &selections).map_err(CreateRunError::Validation)?;
     }
     let privacy = crate::run_options::normalize_privacy(request.privacy.clone())
         .map_err(CreateRunError::Validation)?;

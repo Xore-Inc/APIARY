@@ -1,0 +1,52 @@
+# Traefik's routes for apiary-admin-tls.service. One wildcard certificate, so the
+# public certificate logs show the internal domain but no service name.
+{{ $domain := env "ADMIN_TLS_DOMAIN" }}
+http:
+  routers:
+    arcane:
+      entryPoints: [tls]
+      rule: "Host(`arcane.{{ $domain }}`)"
+      service: arcane
+      tls: &tls
+        certResolver: le
+        domains:
+          - main: "*.{{ $domain }}"
+    keycloak:
+      entryPoints: [tls]
+      rule: "Host(`keycloak.{{ $domain }}`)"
+      service: keycloak
+      tls: *tls
+    arcane-plain:
+      entryPoints: [arcane-plain]
+      rule: "PathPrefix(`/`)"
+      middlewares: [arcane-https]
+      service: noop@internal
+    keycloak-plain:
+      entryPoints: [keycloak-plain]
+      rule: "PathPrefix(`/`)"
+      middlewares: [keycloak-https]
+      service: noop@internal
+  middlewares:
+    # Not permanent: a browser would keep a 301 even after a way back.
+    arcane-https:
+      redirectRegex:
+        regex: "^http://[^/]+/(.*)"
+        replacement: "https://arcane.{{ $domain }}:9443/${1}"
+    keycloak-https:
+      redirectRegex:
+        regex: "^http://[^/]+/(.*)"
+        replacement: "https://keycloak.{{ $domain }}:9443/${1}"
+  services:
+    arcane:
+      loadBalancer:
+        servers:
+          - url: "http://10.8.0.2:3552"
+    keycloak:
+      loadBalancer:
+        servers:
+          - url: "http://10.8.0.2:18080"
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+      sniStrict: true

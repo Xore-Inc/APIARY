@@ -104,6 +104,8 @@ case "$1" in
       echo "$chain already exists; rollback before changing the peers file" >&2
       exit 1
     fi
+    # At boot this runs before dockerd, which then keeps the chain it finds.
+    iptables -w -n -L DOCKER-USER >/dev/null 2>&1 || iptables -w -N DOCKER-USER
     iptables -w -N "$chain"
     iptables -w -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
     for port in $ports; do
