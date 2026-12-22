@@ -222,9 +222,11 @@ class BackupEssentialsCollectorTest(Base):
         ssh.write_text(FAKE_SSH_CAPTURE)
         ssh.chmod(ssh.stat().st_mode | stat.S_IXUSR)
         cap = self.tmp / "remote.sh"
+        memory = tempfile.mkdtemp(dir="/dev/shm")
+        self.addCleanup(shutil.rmtree, memory, ignore_errors=True)
         env = self.env(
             CAPTURE=str(cap),
-            BACKUP_ENCRYPT="0",
+            MEMORY_DIR=memory,
             REPO_DIR=str(self.tmp / "none"),
             DEST_SERVER_USB=str(self.tmp / "s"),
             **extra,

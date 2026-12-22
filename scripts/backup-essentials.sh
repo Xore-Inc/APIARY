@@ -64,7 +64,7 @@
 #   RETENTION        newest archives to keep on the USB disk (default: 30)
 #   RETENTION_MONTHS also keep the first archive of each of the last N calendar
 #                    months, whatever their age       (default: 12, #4517)
-#   BACKUP_ENCRYPT   1 = gpg-encrypt the archive        (default: 1)
+#   MEMORY_DIR       a tmpfs folder to collect in      (default: makes one)
 #   PASSPHRASE_FILE  gpg symmetric passphrase           (default: /etc/apiary-backup.pass)
 #   MAX_AGE_HOURS    --check staleness threshold        (default: 48)
 #   INSTALL_STAMP    sha256 stamp install-backup-essentials.sh wrote for this
@@ -84,7 +84,6 @@ DEST_SERVER_USB=${DEST_SERVER_USB:-/mnt/usb-recovery/apiary-backups}
 REPO_DIR=${REPO_DIR:-$HOME/Github/APIARY-grit}
 RETENTION=${RETENTION:-30}
 RETENTION_MONTHS=${RETENTION_MONTHS:-12}
-BACKUP_ENCRYPT=${BACKUP_ENCRYPT:-1}
 PASSPHRASE_FILE=${PASSPHRASE_FILE:-/etc/apiary-backup.pass}
 MAX_AGE_HOURS=${MAX_AGE_HOURS:-48}
 SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
@@ -101,12 +100,12 @@ if [ -z "$TASK_CONTAINER_LIB" ]; then
     }
   done
 fi
-# Copies the values of the Swarm secrets (#5105), prepended to both collectors.
-SWARM_SECRETS_LIB=${SWARM_SECRETS_LIB:-}
-if [ -z "$SWARM_SECRETS_LIB" ]; then
-  for candidate in "$(dirname -- "$SELF")/lib/swarm-secrets.sh" "$(dirname -- "$SELF")/apiary-swarm-secrets.sh"; do
+# Memory-only folders and the Swarm secrets (#5105), prepended to both collectors.
+COLLECT_LIB=${COLLECT_LIB:-}
+if [ -z "$COLLECT_LIB" ]; then
+  for candidate in "$(dirname -- "$SELF")/lib/backup-collect.sh" "$(dirname -- "$SELF")/apiary-backup-collect.sh"; do
     [ -f "$candidate" ] && {
-      SWARM_SECRETS_LIB=$candidate; break
+      COLLECT_LIB=$candidate; break
     }
   done
 fi
@@ -269,8 +268,8 @@ check_installed_copy
 [ -n "$TASK_CONTAINER_LIB" ] && [ -r "$TASK_CONTAINER_LIB" ] ||
   fail "task-container helper not found next to $SELF (scripts/lib/task-container.sh or apiary-task-container.sh); re-run: sudo $REPO_DIR/scripts/install-backup-essentials.sh"
 
-[ -n "$SWARM_SECRETS_LIB" ] && [ -r "$SWARM_SECRETS_LIB" ] ||
-  fail "swarm-secrets helper not found next to $SELF (scripts/lib/swarm-secrets.sh or apiary-swarm-secrets.sh); re-run: sudo $REPO_DIR/scripts/install-backup-essentials.sh"
+[ -n "$COLLECT_LIB" ] && [ -r "$COLLECT_LIB" ] ||
+  fail "collect helper not found next to $SELF (scripts/lib/backup-collect.sh or apiary-backup-collect.sh); re-run: sudo $REPO_DIR/scripts/install-backup-essentials.sh"
 
 for host in "$HOMESERVER_SSH" "$VPS_SSH"; do
   ssh "${SSH_OPTS[@]}" "$host" true 2>/dev/null ||
@@ -279,16 +278,29 @@ done
 ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" 'sudo -n true' 2>/dev/null ||
   fail "passwordless sudo is not available on '$HOMESERVER_SSH'; the stack .env files are root-owned and unreadable without it"
 
-if [ "$BACKUP_ENCRYPT" -eq 1 ] && [ "$dry_run" -eq 0 ]; then
-  command -v gpg >/dev/null || fail "gpg not installed but BACKUP_ENCRYPT=1"
+if [ "$dry_run" -eq 0 ]; then
+  command -v gpg >/dev/null || fail "gpg not installed; archives are only ever written encrypted"
   [ -s "$PASSPHRASE_FILE" ] ||
-    fail "passphrase file '$PASSPHRASE_FILE' missing or empty — run scripts/install-backup-essentials.sh, or set BACKUP_ENCRYPT=0 to write plaintext archives"
+    fail "passphrase file '$PASSPHRASE_FILE' missing or empty — run scripts/install-backup-essentials.sh"
 fi
 
-staging=$(mktemp -d -t apiary-essentials.XXXXXX)
-workdir=$(mktemp -d -t apiary-essentials-out.XXXXXX)
-chmod 700 "$staging" "$workdir"
-trap 'rm -rf "$staging" "$workdir"' EXIT INT TERM
+# Everything collected stays in memory until it is encrypted (#5105). The unit
+# sets MEMORY_DIR to its own folder under /run and may not swap; a run by hand
+# makes one. Never a folder on a disk.
+# shellcheck source=lib/backup-collect.sh
+. "$COLLECT_LIB"
+if [ -n "${MEMORY_DIR:-}" ]; then
+  [ "$(stat -f -c %T "$MEMORY_DIR" 2>/dev/null)" = tmpfs ] || fail "MEMORY_DIR=$MEMORY_DIR is not in memory (tmpfs)"
+  scratch=$(mktemp -d -p "$MEMORY_DIR" apiary-backup.XXXXXX)
+  trap 'rm -rf "$scratch"' EXIT
+else
+  scratch=$(memory_dir 4g) || fail "could not make a folder in memory (needs sudo without a password)"
+  trap 'drop_memory_dir "$scratch"' EXIT
+fi
+trap 'exit 1' HUP INT TERM
+staging=$scratch/collected
+workdir=$scratch/out
+mkdir -m 700 "$staging" "$workdir"
 
 # --- homeserver -------------------------------------------------------------
 #
@@ -304,16 +316,16 @@ mkdir -p "$staging/homeserver"
 # task_container (scripts/lib/task-container.sh, #3596) is prepended to the
 # remote script: the far side has no checkout to source it from.
 {
-  cat -- "$TASK_CONTAINER_LIB" "$SWARM_SECRETS_LIB"
+  cat -- "$TASK_CONTAINER_LIB" "$COLLECT_LIB"
   printf 'ES_STATE_PY_B64=%s\n' "$([ -n "$ES_STATE_PY" ] && base64 -w0 -- "$ES_STATE_PY")"
   cat
 } <<'REMOTE' |
 set -euo pipefail
 exec 3>&1 1>&2
 
-stage=$(mktemp -d /tmp/apiary-ess.XXXXXX)
-chmod 700 "$stage"
-trap 'rm -rf "$stage"' EXIT
+stage=$(memory_dir 4g)
+trap 'drop_memory_dir "$stage"' EXIT
+trap 'exit 1' HUP INT TERM PIPE
 
 stacks=/var/dockge/stacks
 
@@ -537,15 +549,15 @@ REMOTE
 log "collecting VPS state"
 mkdir -p "$staging/vps"
 {
-  cat -- "$SWARM_SECRETS_LIB"
+  cat -- "$COLLECT_LIB"
   cat
 } <<'REMOTE' | ssh "${SSH_OPTS[@]}" "$VPS_SSH" 'bash -s' |
 set -euo pipefail
 exec 3>&1 1>&2
 
-stage=$(mktemp -d /tmp/apiary-ess.XXXXXX)
-chmod 700 "$stage"
-trap 'rm -rf "$stage"' EXIT
+stage=$(memory_dir 4g)
+trap 'drop_memory_dir "$stage"' EXIT
+trap 'exit 1' HUP INT TERM PIPE
 
 # The VPS's whole configuration surface is well under a megabyte. Its scripts
 # and compose file live in git, but .env, the OIDC client secrets and the
@@ -747,24 +759,18 @@ EOF
 
 # --- package ----------------------------------------------------------------
 
-archive="$workdir/$base.tar.gz"
-tar -C "$staging" -czf "$archive" .
-
 if [ "$dry_run" -eq 1 ]; then
   log "dry run — collected tree:"
   (cd "$staging" && du -ah --max-depth=2 . | sort -k2) >&2
-  log "archive would be $(du -h "$archive" | cut -f1); nothing written to any destination"
+  log "archive would be $(tar -C "$staging" -cz . | wc -c | numfmt --to=iec); nothing written to any destination"
   [ "${#missing[@]}" -eq 0 ] || fail "dry run: ${#missing[@]} required item(s) missing (listed above)"
   exit 0
 fi
 
-if [ "$BACKUP_ENCRYPT" -eq 1 ]; then
+archive="$workdir/$base.tar.gz.gpg"
+tar -C "$staging" -cz . |
   gpg --batch --yes --quiet --symmetric --cipher-algo AES256 \
-    --passphrase-file "$PASSPHRASE_FILE" \
-    --output "$archive.gpg" "$archive"
-  rm -f "$archive"
-  archive="$archive.gpg"
-fi
+    --passphrase-file "$PASSPHRASE_FILE" --output "$archive"
 artifact=$(basename "$archive")
 chmod 600 "$archive"
 (cd "$workdir" && sha256sum "$artifact" >"$artifact.sha256")

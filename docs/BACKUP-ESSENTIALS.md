@@ -218,8 +218,8 @@ stores it at `/etc/apiary-backup.pass` (0600, owned by the run user) and prints
 it once. **Save it somewhere other than the machine being backed up** — a
 passphrase that only exists on the dead host is not a passphrase.
 
-`BACKUP_ENCRYPT=0` writes plaintext archives. Only reasonable if the
-destination is trusted, which today it is not.
+Nothing unencrypted touches a disk (#5105). All three hosts collect in a folder in
+memory that can't be swapped out, and the archive goes straight into `gpg`.
 
 If the passphrase file is missing but archives from a previous passphrase
 already exist on **the homeserver's USB disk**, the installer refuses to mint a new one — that would
