@@ -54,6 +54,11 @@
 #                        The image carrying one revision while the container
 #                        running from it reports another is its own finding.
 #   --repo-root DIR      clone to read origin/main from (default: cwd).
+#   --same-path PATH     also accept an older revision when PATH (the image's
+#                        build context) is identical in it and in the expected
+#                        one. CI keeps an image whose sources did not change
+#                        (#4995), so the image that belongs to main's tip can
+#                        carry the revision of an earlier commit.
 #   --behind-days N      report lag once the deployed commit is more than N
 #                        days old (default 3; 0 disables the lag check).
 #   --warn-only          print every finding, exit 0 anyway. For callers that
@@ -153,6 +158,43 @@ compare_revision() {
   return 1
 }
 
+# check_revision <observed> <expected> <repo-root> [same-path]
+#
+# compare_revision, plus --same-path: two different commits agree when the path
+# is the same tree in both.
+check_revision() {
+  local observed=$1 expected=$2 root=$3 path=${4:-} verdict rev
+  if verdict=$(compare_revision "$observed" "$expected"); then
+    echo "$verdict"
+    return 0
+  fi
+  if [ -z "$path" ] || ! is_object_name "$observed"; then
+    echo "$verdict"
+    return 1
+  fi
+  for rev in "$observed" "$expected"; do
+    git_at "$root" cat-file -e "$rev^{commit}" 2>/dev/null && continue
+    # A workflow checkout has one commit. Stay shallow there, and never turn a
+    # full clone into a shallow one.
+    local depth=()
+    [ "$(git_at "$root" rev-parse --is-shallow-repository)" != true ] || depth=(--depth=1)
+    if ! git_at "$root" fetch --quiet "${depth[@]}" origin "$rev" 2>/dev/null; then
+      echo "$verdict"
+      echo "INFO  $rev is not in $root and could not be fetched, so $path was not compared"
+      return 1
+    fi
+  done
+  local deployed_tree expected_tree
+  deployed_tree=$(git_at "$root" rev-parse --verify --quiet "$observed:$path") || deployed_tree=""
+  expected_tree=$(git_at "$root" rev-parse --verify --quiet "$expected:$path") || expected_tree=""
+  if [ -n "$deployed_tree" ] && [ "$deployed_tree" = "$expected_tree" ]; then
+    echo "PASS  deployed $observed; $path has not changed between it and $expected"
+    return 0
+  fi
+  echo "$verdict ($path differs)"
+  return 1
+}
+
 # evaluate_lag <behind-count> <age-days> <behind-days-threshold> [subject]
 #
 # Only ever called once the deployed revision has been resolved to a real
@@ -246,7 +288,7 @@ read_image_revision() {
 
 main() {
   local healthz_url="" healthz_exec="" image="" repo_root="$PWD"
-  local behind_days=$DEFAULT_BEHIND_DAYS warn_only=0 expected=""
+  local behind_days=$DEFAULT_BEHIND_DAYS warn_only=0 expected="" same_path=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -264,6 +306,10 @@ main() {
         ;;
       --repo-root)
         repo_root=${2:?--repo-root needs a value}
+        shift 2
+        ;;
+      --same-path)
+        same_path=${2:?--same-path needs a value}
         shift 2
         ;;
       --behind-days)
@@ -316,7 +362,7 @@ main() {
   # set -e: read_healthz_revision's die() runs in this command substitution's
   # subshell, and the "we could not tell" code has to survive that hop.
   observed=$(read_healthz_revision "$healthz_url" "$healthz_exec") || exit 2
-  compare_revision "$observed" "$expected" || failures=$((failures + 1))
+  check_revision "$observed" "$expected" "$repo_root" "$same_path" || failures=$((failures + 1))
 
   if [ -n "$image" ]; then
     command -v "$DOCKER_BIN" >/dev/null ||
@@ -333,7 +379,7 @@ main() {
         die "no such image: $image"
       fi
     else
-      compare_revision "$label" "$expected" || failures=$((failures + 1))
+      check_revision "$label" "$expected" "$repo_root" "$same_path" || failures=$((failures + 1))
     fi
   fi
 

@@ -6,10 +6,22 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      full:
+        description: >-
+          Build every image without the layer cache, changed or not. Started
+          every night by scripts/nightly-image-build.py.
+        type: boolean
+        default: false
+
+# The nightly run is found again by this title (scripts/nightly-image-build.py).
+# Empty means GitHub's normal title.
+run-name: ${{ inputs.full && 'Full image build' || '' }}
 
 # #3313: workflow level defaults to none; each job declares what it spends.
 # packages: write belongs to the build job alone -- it is what pushes the
-# 18 images to ghcr, and the gate below needs no token at all. The ci-target
+# images to ghcr (the digest-manifest job tags them), and the gate below needs
+# no token at all. The ci-target
 # router dispatches the ci-heartbeat canary with GITHUB_TOKEN, and a called
 # reusable workflow can never exceed the caller's envelope -- under-granting
 # it startup-fails the whole run as "Invalid workflow file" (quality.yml's
@@ -52,45 +64,47 @@ jobs:
     with:
       ci_homeserver_prs: ${{ vars.CI_HOMESERVER_PRS || '' }}
 
-  # #3597: which of the `scoped: true` rows a pull request has to build.
-  # The matrix now holds one row per compose build context (~50 images) and
-  # only about nine runners exist, so a PR that touches one context must not
-  # queue every image. This job diffs the PR against its base and hands the
-  # build job the list of scoped images to build; everything outside a
-  # pull_request builds in full. Fail-safe by construction: an unreadable diff
-  # or a change to this workflow selects every row. A skipped row still
-  # occupies a runner for the few seconds its checkout takes, but runs no
-  # buildx setup and no build. The older, unscoped rows are not affected.
+  # #4995: which images this run builds. Only those whose build context, list
+  # entry or CI scripts changed since the PR's base or, on main, since the last
+  # commit whose digest manifest was published. The digest-manifest job gives
+  # the others this commit's tag by copying their last digest. Tags and `full`
+  # runs build everything, and so does any run that cannot tell what changed.
+  # Rules and reasons: scripts/container-image-plan.py, docs/CI-CD.md.
   scope:
     name: Scope image builds
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Reads the last digest manifest, a workflow artifact.
+      actions: read
     outputs:
-      images: ${{ steps.scope.outputs.images }}
+      count: ${{ steps.plan.outputs.count }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      copies: ${{ steps.plan.outputs.copies }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The diff needs the PR's base commit, which a depth-1 checkout
-          # does not have.
+          # The diff needs the commit it compares with.
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-      - name: Select the scoped rows to build
-        id: scope
+      - name: Select the images to build
+        id: plan
         env:
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha || '' }}
+          FULL: ${{ (github.ref_type == 'tag' || inputs.full) && '--full' || '' }}
         run: |
           set -euo pipefail
-          python3 -m pip install -q pyyaml
-          python3 scripts/check-swarm-images.py scope --event "$EVENT" --base "$BASE_SHA"
+          scripts/ci-retry.sh -- python3 -m pip install -q pyyaml
+          python3 scripts/container-image-plan.py plan --pr-base "$PR_BASE" ${FULL:+"$FULL"}
 
   build:
     name: ${{ matrix.image }}${{ needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
     needs: [ci-target, scope]
+    if: needs.scope.outputs.count != '0'
     runs-on: ${{ needs.ci-target.outputs.homeserver == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
     timeout-minutes: ${{ needs.ci-target.outputs.homeserver == 'true' && 120 || 360 }}
     permissions:
@@ -103,216 +117,8 @@ jobs:
       packages: write
     strategy:
       fail-fast: false
-      # #1502: contexts below repointed at arcane/home/honeypot-<name>/ for
-      # every image whose stack migrated there (build context now lives
-      # self-contained next to its own compose.yml, not at repository
-      # root) -- llm-worker/portbridge/vps-portbridge are untouched, their
-      # stacks either stayed at their existing self-contained path or are
-      # VPS-side and out of #1502's scope entirely.
-      matrix:
-        include:
-          - image: backend-service
-            context: arcane/home/honeypot-dashboard/backend-service
-            # #3321: the image whose contents had no inventory, so
-            # "are we affected?" for a backend CVE meant rebuilding or
-            # exec-ing into the running container. `sbom: true` opts the row
-            # into the digest-keyed CycloneDX + Trivy steps below. Absent on
-            # the other sixteen rows, so they build exactly as before.
-            sbom: true
-            # #3315: this image reports which commit it was built from --
-            # compiled into the binary (where /livez and its /healthz alias
-            # answer it as `revision`) and on the image's
-            # org.opencontainers.image.revision label. Only this Dockerfile
-            # declares `ARG GIT_SHA`, so only this row passes it; the other
-            # rows would take an unused-build-arg warning per build for an
-            # arg they do not read.
-            stamp: true
-            # #3316: ...and, as the image actually deployed as a
-            # long-lived HTTP service, it is also started and waited on
-            # below. `boot_smoke: true` is the reason a build row needs a
-            # local image to run, which is a different requirement on each
-            # event -- see the `load:` input's comment. The remaining rows
-            # are one-shot capture daemons whose whole job is to stay up;
-            # there is no entrypoint contract to break and no endpoint to
-            # answer, so they keep building exactly as before. (No count
-            # here on purpose: #3131 grew this matrix after #3321's
-            # comments named a number, and a stale number reads as a
-            # fresh fact. The smoke tests assert the row names instead.)
-            boot_smoke: true
-          - image: cisco-asa-honeypot
-            context: arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot
-          - image: citrix-honeypot
-            context: arcane/home/honeypot-citrix-honeypot/citrix-honeypot
-          - image: conpot
-            context: arcane/home/honeypot-conpot/conpot
-          - image: dicompot
-            context: arcane/home/honeypot-dicompot/dicompot
-          - image: dionaea
-            context: arcane/home/honeypot-dionaea/dionaea
-          - image: dnp3-honeypot
-            context: arcane/home/honeypot-dnp3/dnp3-honeypot
-          - image: dns-honeypot
-            context: arcane/home/honeypot-dns-honeypot/dns-honeypot
-          - image: endlessh-honeypot
-            context: arcane/home/honeypot-endlessh/endlessh-honeypot
-          - image: http-honeypot
-            context: arcane/home/honeypot-http/http-honeypot
-          - image: llm-worker
-            context: llm-worker
-          - image: multipot
-            context: arcane/home/honeypot-multipot/multipot
-          - image: portbridge
-            context: portbridge
-          - image: rdp-honeypot
-            context: arcane/home/honeypot-rdp-honeypot/rdp-honeypot
-          - image: sonicwall-sma-honeypot
-            context: arcane/home/honeypot-sonicwall-sma/sonicwall-sma-honeypot
-          - image: tftp-relay
-            context: arcane/home/honeypot-dionaea/tftp-relay
-          - image: vps-portbridge
-            context: vps/portbridge
-          # ---------------------------------------------------------------
-          # #3597 (epic #3587): every other compose `build:` context in the
-          # repository. Swarm ignores `build:` and a worker node cannot pull a
-          # local tag, so each stack has to run `ghcr.io/<owner>/honeypot-<image>`
-          # by digest; the rows above only covered part of the tree.
-          #
-          # `scoped: true` -- on a pull_request these rows build only when the
-          # `scope` job finds a changed path inside their context (or this
-          # file changed). On main, tags and workflow_dispatch they all build
-          # and push, which is what the digest manifest job reads. The older
-          # rows above are deliberately not scoped and build every time.
-          # `dockerfile:` is relative to the context, exactly as in compose.
-          # `also_contexts:` names byte-identical copies that compose builds
-          # from a second path; scripts/check-swarm-images.py proves the copy
-          # has not drifted. That script also proves, on every PR, that each
-          # row builds what its compose `build:` block builds (Dockerfile,
-          # target, build args) and that no compose context lacks a row.
-          # ---------------------------------------------------------------
-          - image: attacker-identity-worker
-            context: arcane/home/honeypot-attacker-identity-worker/attacker-identity-worker
-            scoped: true
-          - image: auth-events-worker
-            context: auth-events-worker
-            scoped: true
-          - image: beelzebub
-            context: arcane/home/honeypot-beelzebub/beelzebub
-            scoped: true
-          - image: canarytokens
-            context: arcane/home/honeypot-canarytokens/canarytokens
-            scoped: true
-          - image: canarytokens-adapter
-            context: arcane/home/honeypot-canarytokens/canarytokens-adapter
-            scoped: true
-          - image: canarytokens-http-router
-            context: arcane/home/honeypot-canarytokens/canarytokens-http-router
-            scoped: true
-          - image: correlator-worker
-            context: arcane/home/honeypot-correlator-worker/correlator-worker
-            scoped: true
-          - image: cowrie
-            context: arcane/home/honeypot-cowrie/cowrie
-            scoped: true
-          - image: elasticpot
-            context: arcane/home/honeypot-elasticpot/elasticpot
-            scoped: true
-          - image: galah
-            context: arcane/home/honeypot-galah/galah
-            scoped: true
-          - image: galah-llm-broker
-            context: arcane/home/honeypot-galah/galah-llm-broker
-            scoped: true
-          - image: ghidra
-            context: analysis/ghidra/service
-            scoped: true
-          - image: ghidra-statictools
-            context: analysis/ghidra/statictools
-            scoped: true
-          - image: ghosts-api
-            context: sandbox/ghosts
-            dockerfile: Dockerfile.api-prep
-            scoped: true
-          - image: ghosts-client
-            context: sandbox/ghosts
-            dockerfile: Dockerfile.client-prep
-            scoped: true
-          - image: hellpot
-            context: arcane/home/honeypot-hellpot/hellpot
-            scoped: true
-          - image: geoipupdate
-            context: arcane/home/honeypot-init/geoipupdate
-            scoped: true
-          - image: honeyfs-implant
-            context: arcane/home/honeypot-cowrie/honeyfs-implant
-            scoped: true
-          - image: inetsim
-            context: sandbox/windows/gateway/inetsim
-            scoped: true
-          - image: sandbox-tcpdump
-            context: sandbox/windows/gateway/tcpdump
-            scoped: true
-          - image: mailoney
-            context: arcane/home/honeypot-mailoney/mailoney
-            scoped: true
-          - image: ml-worker
-            context: ml-worker
-            scoped: true
-          - image: payload-inventory-worker
-            context: arcane/home/honeypot-payload-inventory-worker/payload-inventory-worker
-            scoped: true
-          - image: reporter
-            context: arcane/home/honeypot-utilities/reporter
-            scoped: true
-          # #3587: Rev·Deck for the ghidra stack. The Dockerfile fetches the
-          # pinned upstream commit itself and bakes in the two APIARY files
-          # next to it (the Compose service built a hand-cloned checkout).
-          - image: revdeck
-            context: analysis/ghidra/revdeck-proxyfix
-            scoped: true
-          - image: sentrypeer
-            context: arcane/home/honeypot-sentrypeer/sentrypeer
-            scoped: true
-          - image: services-adapter
-            context: arcane/home/honeypot-dashboard/services-adapter
-            scoped: true
-          - image: socat
-            context: vps/socat
-            scoped: true
-          - image: snare
-            context: arcane/home/honeypot-tanner/snare
-            also_contexts: arcane/home/honeypot-init/snare
-            scoped: true
-          - image: tanner
-            context: arcane/home/honeypot-tanner/tanner/tanner
-            scoped: true
-          - image: tanner-phpox
-            context: arcane/home/honeypot-tanner/tanner/phpox
-            scoped: true
-          - image: tanner-redis
-            context: arcane/home/honeypot-tanner/tanner/redis
-            scoped: true
-          - image: technitium
-            context: technitium/image
-            scoped: true
-          - image: tanner-sandbox
-            context: arcane/home/honeypot-tanner/tanner/sandbox
-            scoped: true
-          - image: vault-worker
-            context: vault-worker
-            scoped: true
-          - image: vps-huginn-sidecar
-            context: vps/huginn-sidecar
-            scoped: true
-          - image: vps-p0f
-            context: vps/p0f
-            scoped: true
-          - image: vps-zeek
-            context: vps/zeek
-            dockerfile: Containerfile
-            scoped: true
-          - image: yara-scanner
-            context: arcane/home/honeypot-payload-analysis/analysis/yara
-            scoped: true
+      # The rows come from .github/container-images.yml.
+      matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -445,13 +251,8 @@ jobs:
       # error. It uses a local copy when its own pull fails, so a retried pull
       # here is enough.
       - name: Pull the BuildKit image (retried)
-        if: matrix.scoped != true || contains(fromJSON(needs.scope.outputs.images), matrix.image)
         run: scripts/ci-retry.sh -- docker pull --quiet moby/buildkit:buildx-stable-1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        # #3597: a scoped row the PR did not touch skips buildx setup and the
-        # build below. Always true for the unscoped rows and for every event
-        # that is not a pull_request (the scope job lists them all there).
-        if: matrix.scoped != true || contains(fromJSON(needs.scope.outputs.images), matrix.image)
         with:
           # Concurrent matrix rows share the single self-hosted runner
           # instance; without an explicit stop+rm at job end, a builder
@@ -463,7 +264,7 @@ jobs:
       # pull_request run (decision 2026-11-27, #3991). A pull_request build
       # is untrusted code and must not hold a registry session. The Hub
       # login used to run on pull_request for #2819: anonymous Hub pulls
-      # are metered per source IP, and all 18 matrix rows leave the
+      # are metered per source IP, and all matrix rows leave the
       # homeserver through one address, so a cold pull_request run can
       # 429 on base-image pulls. Those runs now pull anonymously, and the
       # pull-through cache (CI_REGISTRY_MIRROR, above) is the mitigation.
@@ -486,11 +287,9 @@ jobs:
         id: metadata
         with:
           images: ghcr.io/${{ github.repository_owner }}/honeypot-${{ matrix.image }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=tag
-            type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
+          # Only the commit's own tag. `main`, `latest` and release tags are
+          # moved by the digest-manifest job once every image is there.
+          tags: type=sha
       # #2822: the type=gha layer cache measured 10.59 GB against GitHub's
       # 10 GB per-repository ceiling -- over quota means GitHub is
       # continuously LRU-evicting while the cache is in use, so it was not
@@ -507,20 +306,23 @@ jobs:
       # unbounded-growth incident for a slower one.
       - name: Pick cache backend
         id: cache
+        env:
+          IMAGE: ${{ matrix.image }}
+          SELF_HOSTED: ${{ needs.ci-target.outputs.homeserver }}
         run: |
           # scripts/github-ci-runner/provision-buildx-cache.sh (#3606) owns
           # creating /var/buildx-cache for the runner users (/var itself
           # is root:root 0755, so this step cannot create it). Degrade to
-          # type=gha rather than `bash -e`-failing all 18 matrix rows if
+          # type=gha rather than `bash -e`-failing every matrix row if
           # that step has not run on this box yet -- losing the local cache
           # is a slow build, failing here is a Containers outage.
           # A runner executes one job at a time, so its own cache cannot be
           # pruned while another job exports the same image (#3605).
-          dir="/var/buildx-cache/$RUNNER_NAME/${{ matrix.image }}"
+          dir="/var/buildx-cache/$RUNNER_NAME/$IMAGE"
           # Keep the runner's directories group-writable for cache repair
           # and future runner-account changes on this host.
           umask 002
-          if [ "${{ needs.ci-target.outputs.homeserver }}" = "true" ] \
+          if [ "$SELF_HOSTED" = "true" ] \
              && mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ]; then
             {
               echo "from=type=local,src=$dir"
@@ -528,11 +330,11 @@ jobs:
               echo "dir=$dir"
             } >> "$GITHUB_OUTPUT"
           else
-            if [ "${{ needs.ci-target.outputs.homeserver }}" = "true" ]; then
+            if [ "$SELF_HOSTED" = "true" ]; then
               echo "::warning::$dir is not usable by $(id -un) on $RUNNER_NAME (groups: $(id -Gn)) -- falling back to type=gha. Run scripts/github-ci-runner/provision-buildx-cache.sh as root on this host (#3606)."
             fi
-            echo "from=type=gha,scope=${{ matrix.image }}" >> "$GITHUB_OUTPUT"
-            echo "to=type=gha,mode=max,scope=${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+            echo "from=type=gha,scope=$IMAGE" >> "$GITHUB_OUTPUT"
+            echo "to=type=gha,mode=max,scope=$IMAGE" >> "$GITHUB_OUTPUT"
           fi
       # #3316: build the label list HERE, in a shell, because the newline has
       # to be real. This used to be a single `labels:` expression:
@@ -582,7 +384,6 @@ jobs:
         # failed, and a real error fails again.
         id: build_try
         continue-on-error: true
-        if: matrix.scoped != true || contains(fromJSON(needs.scope.outputs.images), matrix.image)
         with: &build_inputs
           context: ${{ matrix.context }}
           # #3597: compose's `dockerfile:` is relative to the context, this
@@ -590,6 +391,11 @@ jobs:
           # which build-push-action treats as "not given".
           file: ${{ matrix.dockerfile && format('{0}/{1}', matrix.context, matrix.dockerfile) || '' }}
           push: ${{ github.event_name != 'pull_request' }}
+          # #4995: the nightly build starts from nothing, so a package or
+          # upstream file that has gone away shows up, and packages that are
+          # installed at build time are the current ones.
+          no-cache: ${{ inputs.full == true }}
+          pull: ${{ inputs.full == true }}
           # #3316: the boot-smoke below needs an image it can `docker run`,
           # and the two ways to get one are mutually exclusive here -- a
           # build either pushes it or loads it into the local daemon. On a
@@ -597,8 +403,7 @@ jobs:
           # covers forks too (which #3321's SBOM cannot: it needs a pushed
           # digest and so skips PRs entirely). On a push the image is already
           # in ghcr and the step that resolves an image ID pulls that exact
-          # digest back down. Unset on the other sixteen rows, so they
-          # build byte-identically to before.
+          # digest back down. Unset on the other rows.
           load: ${{ matrix.boot_smoke == true && github.event_name == 'pull_request' }}
           tags: ${{ steps.metadata.outputs.tags }}
           # The docker exporter does not carry a tag, so a loaded image
@@ -612,7 +417,7 @@ jobs:
           # boot-smoke rows: on a push it is redundant (the digest names the
           # image) and the manifest should not carry a CI run id. The
           # `steps.buildrow.outputs.labels ||` is what keeps the other
-          # sixteen rows byte-identical: that step is skipped for them, so
+          # rows byte-identical: that step is skipped for them, so
           # the output is empty and this falls back to exactly the
           # metadata-action list they have always built with.
           labels: ${{ steps.buildrow.outputs.labels || steps.metadata.outputs.labels }}
@@ -902,39 +707,48 @@ jobs:
   containers-gate:
     name: Containers gate
     if: always()
-    needs: [ci-target, build]
+    needs: [ci-target, scope, build]
     runs-on: ubuntu-latest
     # No permissions block on purpose (#3313): this job only reads the
-    # two `needs:` results above, which is job metadata rather than an API
+    # `needs:` results above, which is job metadata rather than an API
     # call, so it inherits the workflow's empty envelope and runs with no
     # token at all.
     steps:
-      - name: Fail unless the router and every image row succeeded
+      # `build` is skipped, not successful, when no image had to be built.
+      - name: Fail unless the router, the plan and every image row succeeded
         env:
           ROUTER: ${{ needs.ci-target.result }}
+          SCOPE: ${{ needs.scope.result }}
+          COUNT: ${{ needs.scope.outputs.count }}
           BUILD: ${{ needs.build.result }}
         run: |
-          if [ "$ROUTER" != "success" ] || [ "$BUILD" != "success" ]; then
-            echo "::error::ci-target=$ROUTER build=$BUILD"
+          want=success
+          [ "$COUNT" != "0" ] || want=skipped
+          if [ "$ROUTER" != "success" ] || [ "$SCOPE" != "success" ] || [ "$BUILD" != "$want" ]; then
+            echo "::error::ci-target=$ROUTER scope=$SCOPE images=$COUNT build=$BUILD (expected $want)"
             exit 1
           fi
 
-  # #3597: the digest manifest phase 3 (#3590) pins swarm stacks from.
-  # Matrix rows cannot hand a value to a later job (the last row to write an
-  # output wins, and .github/ has no download-artifact), so this job asks the
-  # registry instead: every row pushes `:sha-<short>`, a tag that names this
-  # exact commit, and `imagetools inspect` returns the digest `docker pull
-  # repo@digest` resolves -- the index digest for a multi-platform push, the
-  # same value build-push-action reports as `digest`. Runs on every event
-  # that pushes, so the manifest also exists for tags and manual runs.
+  # #3597: the digest manifest that swarm stacks are pinned from, and since
+  # #4995 the step that publishes. Every row pushes `:sha-<short>`, a tag that
+  # names this commit. This job points the same tag at the last digest of every
+  # image that was not built, resolves all of them in the registry, and only
+  # then moves `main` and `latest` (or the release tag). A commit without this
+  # artifact counts as not published: the next push compares with, and copies
+  # from, the last commit that has one.
   digest-manifest:
     name: Image digest manifest
-    needs: [build]
-    if: github.event_name != 'pull_request' && needs.build.result == 'success'
+    needs: [scope, build]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && needs.scope.result == 'success' &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.scope.outputs.count == '0'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: read
+      # Asks whether a newer commit has published already.
+      actions: read
+      # Tags the unchanged images.
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -947,15 +761,17 @@ jobs:
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: scripts/registry-login.sh login ghcr.io
-      - name: Resolve every pushed image to its digest
+      - name: Tag the unchanged images and resolve every image to its digest
         env:
+          GH_TOKEN: ${{ github.token }}
           OWNER: ${{ github.repository_owner }}
           COMMIT: ${{ github.sha }}
+          COPIES: ${{ needs.scope.outputs.copies }}
         run: |
           set -euo pipefail
-          python3 -m pip install -q pyyaml
+          scripts/ci-retry.sh -- python3 -m pip install -q pyyaml
           mkdir -p "$RUNNER_TEMP/digests"
-          python3 scripts/check-swarm-images.py manifest \
+          python3 scripts/container-image-plan.py publish \
             --owner "$OWNER" --sha "$COMMIT" \
             --out "$RUNNER_TEMP/digests/image-digests.json"
       - name: Upload the digest manifest

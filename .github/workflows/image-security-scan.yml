@@ -41,6 +41,8 @@ on:
     # Europe/Berlin) so a base-image advisory and a tag-bump proposal land
     # in the same operator sweep instead of two different days.
     - cron: "45 3 * * 1"
+  # #4995: scripts/nightly-image-build.py starts the full scan every night.
+  workflow_dispatch:
 
 # #3313: workflow level defaults to none; each job declares what it spends.
 # The ci-target router dispatches the ci-heartbeat canary with GITHUB_TOKEN,
