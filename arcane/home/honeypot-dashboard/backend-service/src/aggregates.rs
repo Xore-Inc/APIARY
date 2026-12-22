@@ -37,7 +37,7 @@ fn default_size() -> u64 {
 
 // ── Attack sources (/ips): top source IPs with activity window ───────────
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct SourceRow {
     pub ip: String,
     pub country: String,
@@ -49,12 +49,13 @@ pub struct SourceRow {
     pub last: String,
     /// The AS organization name ("" when unknown). Omitted by the
     /// legacy unfiltered /sources endpoint.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub org: Option<String>,
     /// What the upstream feeds and lookup services say about the address
     /// (#4339 feeds-2): worst verdict, how many sources flagged it, their
     /// names. Absent when nothing is known (and past the busiest rows).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Read per request, never stored with the snapshot's rows.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub rep: Option<crate::reputation::Badge>,
 }
 
@@ -97,14 +98,20 @@ pub async fn sources(
         let result = state.es.search(sources_body_for(wanted, Some(&ips))).await.map_err(bad_gateway)?;
         return Ok(Json(with_reputation(&state, sources_page(&result, 0, wanted)).await));
     }
-    let size = (q.offset + q.size).min(SOURCES_CAP);
+    let size = q.offset.saturating_add(q.size).min(SOURCES_CAP);
     // #3756: the worker's ranked snapshot, when a
     // recent one exists; otherwise the live aggregation.
-    let result = match crate::page_rollup::read(&state, crate::page_rollup::SOURCES).await {
-        Some(snapshot) => snapshot,
-        None => state.es.search(sources_body(size)).await.map_err(bad_gateway)?,
+    let mut page = match crate::sources_list::recent(&state).await {
+        Some(snapshot) => {
+            let listed = &snapshot.listed;
+            SourcesPage {
+                total_unique: listed.total_unique,
+                truncated: listed.total_unique > size.min(listed.rows.len() as u64),
+                rows: listed.rows.iter().take(size as usize).skip(q.offset as usize).cloned().collect(),
+            }
+        }
+        None => sources_page(&state.es.search(sources_body(size)).await.map_err(bad_gateway)?, q.offset, size),
     };
-    let mut page = sources_page(&result, q.offset, size);
     for row in &mut page.rows {
         row.org = None;
     }
@@ -126,11 +133,9 @@ pub(crate) async fn profiles(state: &AppState, ips: &[String]) -> Result<Vec<Sou
         }
     }
     let mut found: std::collections::HashMap<String, SourceRow> = std::collections::HashMap::new();
-    if let Some(snapshot) = crate::page_rollup::read(state, crate::page_rollup::SOURCES).await {
-        for row in sources_page(&snapshot, 0, SOURCES_CAP).rows {
-            if wanted.contains(&row.ip) {
-                found.insert(row.ip.clone(), row);
-            }
+    if let Some(snapshot) = crate::sources_list::recent(state).await {
+        for row in snapshot.listed.rows.iter().filter(|row| wanted.contains(&row.ip)) {
+            found.insert(row.ip.clone(), row.clone());
         }
     }
     let missing: Vec<String> = wanted.iter().filter(|ip| !found.contains_key(*ip)).cloned().collect();
@@ -248,6 +253,32 @@ pub(crate) fn sources_body_for(size: u64, ips: Option<&[String]>) -> Value {
     body
 }
 
+/// One bucket of the `ips` aggregation as a listed source.
+pub(crate) fn source_row(bucket: &Value) -> SourceRow {
+    SourceRow {
+        ip: text(&bucket["key"]),
+        country: bucket["country"]["buckets"]
+            .as_array()
+            .and_then(|c| c.first())
+            .map(|c| text(&c["key"]))
+            .unwrap_or_default(),
+        events: bucket["doc_count"].as_u64().unwrap_or(0),
+        logins: bucket["logins"]["doc_count"].as_u64().unwrap_or(0),
+        sessions: bucket["sessions"]["value"].as_u64().unwrap_or(0),
+        sensors: bucket["sensors"]["buckets"]
+            .as_array()
+            .map(|s| s.iter().map(|b| text(&b["key"])).collect())
+            .unwrap_or_default(),
+        first: text(&bucket["first"]["value_as_string"]),
+        last: text(&bucket["last"]["value_as_string"]),
+        // Present for named addresses and the searchable population.
+        org: bucket.get("org").map(|org| {
+            org["buckets"].as_array().and_then(|b| b.first()).map(|b| text(&b["key"])).unwrap_or_default()
+        }),
+        rep: None,
+    }
+}
+
 /// The page for `offset` out of an answer to `sources_body`. `size` is the
 /// number of ranked buckets to consider before applying the offset.
 pub(crate) fn sources_page(result: &Value, offset: u64, size: u64) -> SourcesPage {
@@ -259,32 +290,7 @@ pub(crate) fn sources_page(result: &Value, offset: u64, size: u64) -> SourcesPag
         .take(size as usize)
         .collect();
     let total_unique = result["aggregations"]["unique"]["value"].as_u64().unwrap_or(0);
-    let rows = buckets
-        .iter()
-        .skip(offset as usize)
-        .map(|bucket| SourceRow {
-            ip: text(&bucket["key"]),
-            country: bucket["country"]["buckets"]
-                .as_array()
-                .and_then(|c| c.first())
-                .map(|c| text(&c["key"]))
-                .unwrap_or_default(),
-            events: bucket["doc_count"].as_u64().unwrap_or(0),
-            logins: bucket["logins"]["doc_count"].as_u64().unwrap_or(0),
-            sessions: bucket["sessions"]["value"].as_u64().unwrap_or(0),
-            sensors: bucket["sensors"]["buckets"]
-                .as_array()
-                .map(|s| s.iter().map(|b| text(&b["key"])).collect())
-                .unwrap_or_default(),
-            first: text(&bucket["first"]["value_as_string"]),
-            last: text(&bucket["last"]["value_as_string"]),
-            // Present for named addresses and the searchable population.
-            org: bucket.get("org").map(|org| {
-                org["buckets"].as_array().and_then(|b| b.first()).map(|b| text(&b["key"])).unwrap_or_default()
-            }),
-            rep: None,
-        })
-        .collect();
+    let rows = buckets.iter().skip(offset as usize).map(|bucket| source_row(bucket)).collect();
     // The cardinality agg counts the whole window while the terms agg
     // silently stops at its size ceiling; when they disagree, IPs exist
     // that no row shows (#2044).

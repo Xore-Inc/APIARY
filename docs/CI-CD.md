@@ -471,6 +471,27 @@ the check of every open PR whenever one of those workflows completes on `main`
 recovers. A PR that repairs `main` carries the label `fixes-main`, which lets
 only that PR through; use it only when the diff touches the failing lane.
 
+`main-green.yml` has no concurrency group on purpose (#4995). Opening a PR with
+labels starts one run per label in the same second; when those runs cancelled
+each other and a cancelled one ended up newest, the PR stayed BLOCKED with every
+check green.
+
+### Superseded runs and registry retries (#4995)
+
+A new push to a PR cancels that PR's older Quality, Containers and CodeQL runs.
+Runs on `main`, tags and schedules are never cancelled:
+their concurrency group contains the commit or the run id.
+
+Registry steps are retried, because one timeout used to turn `main` red:
+
+- logins go through `scripts/registry-login.sh` (four tries; a last step logs
+  out again, since the self-hosted runners keep their home directory);
+- `scripts/ci-retry.sh -- <command>` retries any other network command, such as
+  the pull of the BuildKit image. Don't wrap tests in it;
+- an image build that fails is run once more in the same builder, which keeps
+  the finished layers. A real error fails both times. The run shows a warning
+  when a second try was needed.
+
 The base-image scan is watched (the alarm opens an issue) but not part of this
 check yet: its full scan has been red since 2026-11-09 on upstream drift of 48
 references (#3923), and gating on it would stop every merge, including the ones
@@ -2125,7 +2146,7 @@ Two halves, both required.
 
 **Authentication.** Repo secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
 (a "Public repo read-only" personal access token), consumed by a
-`docker/login-action` step that runs on `push` and `workflow_dispatch` only.
+`scripts/registry-login.sh` step that runs on `push` and `workflow_dispatch` only.
 It does not run on `pull_request` (decision 2026-11-27, #3991): a pull request
 build is untrusted code and must not hold a registry session. A cold
 `pull_request` run therefore pulls base images anonymously and can hit the

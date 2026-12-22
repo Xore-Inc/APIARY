@@ -382,9 +382,12 @@ pub async fn ips_csv(
     State(state): State<AppState>,
     Query(query): Query<SourceExport>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
-    let (listed, _) = crate::sources_list::sources(&state).await?;
-    let cap = export_cap(&state).await;
-    Ok(source_response(&listed, query.q.as_deref(), cap))
+    crate::sources_list::in_time(async {
+        let snapshot = crate::sources_list::sources(&state).await?;
+        let cap = export_cap(&state).await;
+        Ok(source_response(&snapshot.listed, query.q.as_deref(), cap))
+    })
+    .await
 }
 
 #[derive(serde::Deserialize)]
@@ -394,7 +397,8 @@ pub struct SourceExport {
 
 pub(crate) fn source_response(listed: &crate::aggregates::SourcesPage, q: Option<&str>, cap: usize) -> axum::response::Response {
     let (_, matched) = crate::sources_list::filtered(listed, q);
-    let status = if matched.len() > cap { "limited" } else { "complete" };
+    // A truncated list may lack matches, whatever the export's own cap.
+    let status = if matched.len() > cap || listed.truncated { "limited" } else { "complete" };
     let rows: Vec<Vec<String>> = matched.iter().take(cap)
         .map(|row| {
             vec![
