@@ -51,3 +51,22 @@ def test_every_elasticsearch_pin_in_the_repo_agrees():
     assert len({ref for _, _, ref in pins}) == 1, "elasticsearch upstream pins disagree"
     assert len({ref for _, _, ref in derived}) == 1, "elasticsearch derived pins disagree"
     assert {v for _, v, _ in pins + derived} == {"9.6.0"}
+
+
+def test_only_our_own_tracking_issue_is_reused():
+    watch = _load()
+    title = "Elastic trio has a newer release available"
+    ours = {"number": 3, "title": title, "author": {"login": "app/github-actions"}}
+    outsider = {"number": 1, "title": title, "author": {"login": "someone"}}
+    similar = {"number": 2, "title": title + " too", "author": {"login": "Xore"}}
+    assert watch.tracking_issue([outsider, similar, ours], title) == 3
+    assert watch.tracking_issue([outsider, similar], title) is None
+
+
+def test_every_copy_of_the_trusted_logins_agrees():
+    scripts = REPO_ROOT / "scripts"
+    wanted = 'TRUSTED_LOGINS = frozenset({"xore", "xore-agent", "github-actions"})'
+    for name in ("main-health-watch", "elastic-release-watch", "live-file-drift-check"):
+        assert wanted in (scripts / f"{name}.py").read_text(encoding="utf-8"), name
+    wrapper = (REPO_ROOT / "ops/alarms/bin/gh").read_text(encoding="utf-8")
+    assert '["xore", "xore-agent", "github-actions"]' in wrapper

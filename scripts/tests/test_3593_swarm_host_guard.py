@@ -7,8 +7,10 @@ address (#3769). Run against a fake iptables that logs
 its arguments.
 """
 
+import ipaddress
 import json
 import os
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -232,20 +234,85 @@ class SelfHealTest(unittest.TestCase):
         self.assertNotIn("--dport 53", str(self.chains()))
         self.assertEqual(self.run_script(self.guard), 0)
         self.assertNotIn("apiary-swarm-task", str(self.chains()))
-        for row in ("tcp 18083", "tcp host 1", "tcp 10.8.0.2 0", "tcp 10.8.0.2 1 2"):
+        for row in (
+            "tcp 18083",
+            "tcp host 1",
+            "tcp 10.8.0.2 0",
+            "tcp 10.8.0.2 1 2",
+            "deny",
+            "deny host",
+            "deny 10.8.0.3 22",
+            "deny dns",
+            "deny 0.0.0.0/0",
+        ):
             tasks.write_text(row + "\n")
             self.assertEqual(self.run_script(command), 2, row)
 
+    def test_tasks_reach_only_the_listed_endpoints_of_other_hosts(self) -> None:
+        tasks = self.dir / "tasks"
+        tasks.write_text("udp dns 53\ndeny 192.0.2.0/24\ndeny 10.8.0.3\n")
+        resolv = self.dir / "resolv.conf"
+        resolv.write_text("nameserver 192.0.2.53\n")
+        command = (*self.guard, "", str(tasks))
+        self.assertEqual(self.run_script(command, RESOLV_CONF=str(resolv)), 0)
+        chains = self.chains()["iptables"]
+        forward = chains["APIARY-SWARM-HOST"]
+        for bridge in ("docker_gwbridge", "br-tanner"):
+            allowed = forward.index(
+                f"-i {bridge} -m conntrack --ctstate NEW --ctproto udp "
+                "--ctorigdst 192.0.2.53 --ctorigdstport 53 -j RETURN"
+            )
+            for address in ("192.0.2.0/24", "10.8.0.3"):
+                dropped = forward.index(
+                    f"-i {bridge} -d {address} -m conntrack --ctstate NEW -j DROP"
+                )
+                self.assertLess(allowed, dropped)
+        # A deny row is about other machines; it never opens anything here.
+        self.assertNotIn("10.8.0.3", str(chains["APIARY-SWARM-INPUT"]))
+
+    def test_tanners_compose_bridge_has_the_name_the_guard_knows(self) -> None:
+        compose = (ROOT / "arcane/home/honeypot-tanner/compose.yml").read_text()
+        self.assertIn("com.docker.network.bridge.name: br-tanner\n", compose)
+        self.assertIn("TASK_IFS:-docker_gwbridge br-tanner}", GUARD.read_text())
+
     def test_the_repo_task_list_names_no_management_port(self) -> None:
-        rows = [
+        listed = [
             line.split()
             for line in TASK_HOSTS.read_text().splitlines()
             if line and not line.startswith("#")
         ]
+        rows = [row for row in listed if row[0] != "deny"]
         self.assertTrue(rows)
         management = {"22", "2377", "3020", "3552", "5380", "5666", "7946", "18080", "19092"}
         self.assertEqual({port for _, _, port in rows} & management, set())
         self.assertIn(f"/etc/apiary/{TASK_HOSTS.name}", SERVICE.read_text())
+
+    def test_no_network_of_ours_uses_a_denied_net(self) -> None:
+        denied = [
+            ipaddress.ip_network(line.split()[1])
+            for line in TASK_HOSTS.read_text().splitlines()
+            if line.startswith("deny ") and "/" in line
+        ]
+        self.assertEqual(len(denied), 2)
+        tracked = subprocess.run(
+            ["git", "ls-files", "*.yml", "*.yaml", "*.xml", "*.conf.example"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        pattern = re.compile(
+            r"subnet: *[\"']?([0-9.]+/[0-9]+)|<ip address=[\"']([0-9.]+)[\"']|^Address *= *([0-9.]+/[0-9]+)",
+            re.MULTILINE,
+        )
+        seen = 0
+        for name in tracked:
+            for match in pattern.finditer((ROOT / name).read_text(errors="replace")):
+                net = ipaddress.ip_network(next(g for g in match.groups() if g), strict=False)
+                seen += 1
+                for closed in denied:
+                    self.assertFalse(net.overlaps(closed), f"{name}: {net} overlaps {closed}")
+        self.assertGreater(seen, 50)
 
     def test_the_units_retry_and_then_raise_the_alarm(self) -> None:
         for unit in (SERVICE, PRECISION_SERVICE, WG_SERVICE):

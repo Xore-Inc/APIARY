@@ -177,7 +177,6 @@ pub async fn create_run(
     Json(body): Json<CreateRunBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let actor = require_actor(&headers)?;
-    let share_links = body.privacy.share_links.clone();
     let request = CreateRunRequest {
         payload_sha256: body.payload_sha256,
         target_url: body.target_url,
@@ -189,30 +188,38 @@ pub async fn create_run(
         recipe_name: body.recipe_name,
         analyzers: body.analyzers,
         privacy: body.privacy,
+        repeats: None,
     };
-    match workbench_orchestrator::create_run(&state, request).await {
-        Ok((run, reused)) => {
-            // #4228: the share links asked for at queue time, each with its own
-            // access code (shown once here; only its hash is kept). A reused run
-            // gets them too: it is the same owner's run (the owner is part of its
-            // id), and the codes of any links it got before were shown only then.
-            // The live-link cap applies as on the report.
-            let mut shares = Vec::new();
-            for link in &share_links {
-                match issue_share(&state, &run.id, &actor, RunScope::Owner(&actor), link.expires_in_days, &link.label).await {
-                    Ok(issued) => shares.push(issued),
-                    Err((_, Json(err))) => shares.push(json!({"label": link.label, "error": err["error"]})),
-                }
-            }
-            let run = if shares.is_empty() { run } else { workbench_es::find_run(&state.es, &run.id, &actor).await.unwrap_or(run) };
-            Ok(Json(json!({"run": run, "reused": reused, "shares": shares})))
+    queue_run(&state, request, &actor).await.map_err(|failure| match failure {
+        CreateRunError::Validation(message) => error(StatusCode::BAD_REQUEST, message),
+        CreateRunError::NotFound => error(StatusCode::NOT_FOUND, "captured payload not found"),
+        CreateRunError::Storage(err) => error(StatusCode::BAD_GATEWAY, err.to_string()),
+    })
+}
+
+/// Queues a run and makes the share links asked for with it: what starting a
+/// run and repeating one (run_again.rs) both answer.
+pub(crate) async fn queue_run(
+    state: &AppState,
+    request: CreateRunRequest,
+    actor: &str,
+) -> Result<Json<Value>, CreateRunError> {
+    let share_links = request.privacy.share_links.clone();
+    let (run, reused) = workbench_orchestrator::create_run(state, request).await?;
+    // #4228: the share links asked for at queue time, each with its own
+    // access code (shown once here; only its hash is kept). A reused run
+    // gets them too: it is the same owner's run (the owner is part of its
+    // id), and the codes of any links it got before were shown only then.
+    // The live-link cap applies as on the report.
+    let mut shares = Vec::new();
+    for link in &share_links {
+        match issue_share(state, &run.id, actor, RunScope::Owner(actor), link.expires_in_days, &link.label).await {
+            Ok(issued) => shares.push(issued),
+            Err((_, Json(err))) => shares.push(json!({"label": link.label, "error": err["error"]})),
         }
-        Err(CreateRunError::Validation(message)) => Err(error(StatusCode::BAD_REQUEST, message)),
-        Err(CreateRunError::NotFound) => {
-            Err(error(StatusCode::NOT_FOUND, "captured payload not found"))
-        }
-        Err(CreateRunError::Storage(err)) => Err(error(StatusCode::BAD_GATEWAY, err.to_string())),
     }
+    let run = if shares.is_empty() { run } else { workbench_es::find_run(&state.es, &run.id, actor).await.unwrap_or(run) };
+    Ok(Json(json!({"run": run, "reused": reused, "shares": shares})))
 }
 
 #[utoipa::path(

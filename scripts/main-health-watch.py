@@ -45,8 +45,18 @@ WORKFLOWS = ("quality.yml", "containers.yml", "image-security-scan.yml", "securi
 UNTESTED_WORKFLOWS = ("quality.yml", "containers.yml")
 MARKER = "<!-- main-red-head: {sha} -->"
 MARKER_RE = re.compile(r"<!-- main-red-head: ([0-9a-f]{40}) -->")
+# The repository is public: anyone can open an issue or comment on one. Only
+# these authors are ever read (the maintainers and the workflow token).
+TRUSTED_LOGINS = frozenset({"xore", "xore-agent", "github-actions"})
 HISTORY = 30  # push runs to look back through for the last green one
 UNTESTED_AFTER = timedelta(hours=1)  # CI for a fresh head may simply still be queued
+
+
+def is_ours(item: dict) -> bool:
+    """True for an issue or comment written by one of TRUSTED_LOGINS. gh spells
+    the bot `github-actions`, `app/github-actions` or `github-actions[bot]`."""
+    login = (item.get("author") or {}).get("login") or ""
+    return login.lower().removeprefix("app/").removesuffix("[bot]") in TRUSTED_LOGINS
 
 
 def gh(*args: str) -> str:
@@ -210,13 +220,13 @@ def open_issue(repo: str) -> dict | None:
         "--state",
         "open",
         "--json",
-        "number,comments,body",
+        "number,author,comments,body",
     )
-    return found[0] if found else None
+    return next((issue for issue in found or [] if is_ours(issue)), None)
 
 
 def last_marker(issue: dict) -> str | None:
-    texts = [issue["body"], *(c["body"] for c in issue["comments"])]
+    texts = [issue["body"], *(c["body"] for c in issue["comments"] if is_ours(c))]
     for text in reversed(texts):
         if m := MARKER_RE.search(text or ""):
             return m.group(1)

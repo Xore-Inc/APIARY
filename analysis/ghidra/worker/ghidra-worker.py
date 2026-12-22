@@ -170,6 +170,10 @@ SAMPLE_STORE_REQUIRED = os.environ.get("GHIDRA_SAMPLE_STORE_REQUIRED", "true").s
 )
 BYTES_INDEX = "dashboard-payload-bytes-v1"
 API_BASE = os.environ.get("GHIDRA_API_BASE", "http://127.0.0.1:9090").rstrip("/")
+# #3974: this worker's token for the Ghidra service, readable by root only.
+API_TOKEN_FILE = Path(
+    os.environ.get("GHIDRA_SERVICE_TOKEN_FILE", "/etc/apiary/ghidra-service-token")
+)
 LOCK_FILE = Path(os.environ.get("GHIDRA_LOCK", "/run/lock/honeypot-ghidra-worker.lock"))
 
 # Ghidra's own analysis budget is ANALYSIS_TIMEOUT in docker-compose.ghidra.yml
@@ -853,6 +857,17 @@ def resolve_key(key: str) -> tuple[str, Path] | None:
 class GhidraError(RuntimeError):
     """Anything that means this sample did not get analysed."""
 
+    status: int | None = None  # the HTTP status, when there was an answer
+    retry_after = 0
+
+
+def read_api_token() -> str:
+    try:
+        return API_TOKEN_FILE.read_text().strip()
+    except OSError as e:
+        log(f"  [!] no Ghidra service token: {e}")
+        return ""
+
 
 class GhidraClient:
     """Every call to the Ghidra REST service lives here.
@@ -883,6 +898,7 @@ class GhidraClient:
 
     def __init__(self, base: str) -> None:
         self.base = base
+        self.token = read_api_token()
 
     def _request(
         self,
@@ -894,6 +910,8 @@ class GhidraClient:
         timeout: int | None = None,
     ):
         req = urllib.request.Request(f"{self.base}{path}", data=body, method=method)
+        if self.token:
+            req.add_header("Authorization", f"Bearer {self.token}")
         if content_type:
             req.add_header("Content-Type", content_type)
         try:
@@ -906,17 +924,27 @@ class GhidraClient:
                     return json.loads(raw)
                 return raw
         except urllib.error.HTTPError as e:
-            raise GhidraError(f"{method} {path} -> HTTP {e.code}: {e.read()[:200]!r}") from e
+            error = GhidraError(f"{method} {path} -> HTTP {e.code}: {e.read()[:200]!r}")
+            error.status = e.code
+            retry_after = e.headers.get("Retry-After") or ""
+            error.retry_after = int(retry_after) if retry_after.isdecimal() else 0
+            raise error from e
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise GhidraError(f"{method} {path} -> {e}") from e
 
     def ready(self) -> bool:
-        """/v1/health. The compose healthcheck used /readyz, which 404s."""
+        """/v1/health, plus one authenticated read: a missing or wrong token
+        must leave the queue intact, not fail every sample in it (#3974)."""
         try:
             resp = self._request("GET", "/v1/health", timeout=10)
-            return isinstance(resp, dict) and resp.get("status") == "ok"
-        except GhidraError:
+            if not isinstance(resp, dict) or resp.get("status") != "ok":
+                return False
+            self._request("GET", "/v1/capabilities", timeout=10)
+        except GhidraError as e:
+            if e.status in (401, 403):
+                log(f"  [!] the Ghidra service refuses the token in {API_TOKEN_FILE}")
             return False
+        return True
 
     def analyze(self, sample: Path) -> str:
         """Upload a binary. Returns the job id used by every later call."""
@@ -930,13 +958,22 @@ class GhidraClient:
             sample.read_bytes(),
             f"\r\n--{boundary}--\r\n".encode(),
         ]
-        resp = self._request(
-            "POST",
-            "/analyze",
-            body=b"".join(parts),
-            content_type=f"multipart/form-data; boundary={boundary}",
-            timeout=ANALYSIS_TIMEOUT,
-        )
+        deadline = time.monotonic() + ANALYSIS_TIMEOUT
+        while True:
+            try:
+                resp = self._request(
+                    "POST",
+                    "/analyze",
+                    body=b"".join(parts),
+                    content_type=f"multipart/form-data; boundary={boundary}",
+                    timeout=ANALYSIS_TIMEOUT,
+                )
+                break
+            except GhidraError as e:
+                # Full queue or upload slots (#3974): the sample is fine, wait.
+                if e.status not in (429, 503) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(e.retry_after or POLL_INTERVAL)
         if isinstance(resp, dict) and resp.get("job_id"):
             return str(resp["job_id"])
         raise GhidraError(f"/analyze gave no job_id: {resp!r}")
@@ -4558,7 +4595,7 @@ def selftest() -> int:
     client = GhidraClient(API_BASE)
     ok = client.ready()
     print(f"API_BASE      : {API_BASE}")
-    print(f"/v1/health    : {'OK' if ok else 'UNREACHABLE'}")
+    print(f"/v1/health    : {'OK' if ok else 'UNREACHABLE, or the token is refused'}")
     print(f"REQUEST_DIR   : {REQUEST_DIR} (exists={REQUEST_DIR.is_dir()})")
     print(f"RESULTS_DIR   : {RESULTS_DIR} (exists={RESULTS_DIR.is_dir()})")
     print(f"SAMPLES_DIR   : {SAMPLES_DIR} (exists={SAMPLES_DIR.is_dir()})")
@@ -4580,7 +4617,8 @@ def selftest() -> int:
         print("REVDECK_SPOOL : disabled (REVDECK_REQUEST_DIR/_RESULTS_DIR not set)")
     if not ok:
         print("\nStart it with:")
-        print("  docker compose -f analysis/ghidra/docker-compose.ghidra.yml up -d ghidra")
+        print("  ops/swarm/stackctl.py deploy ghidra   # from the admin workstation")
+        print(f"or check the token in {API_TOKEN_FILE} (swarm/stacks/ghidra/README.md)")
         return 1
 
     # Exercise the whole chain on a known-good local binary. Anything with code

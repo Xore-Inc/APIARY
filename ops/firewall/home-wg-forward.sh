@@ -41,6 +41,8 @@ case "$1" in
       iptables -w -S "$chain" 2>/dev/null | grep -q -- "--comment $checksum"; then
       exit 0
     fi
+    # At boot this runs before dockerd, which then keeps the chain it finds.
+    iptables -w -n -L DOCKER-USER >/dev/null 2>&1 || iptables -w -N DOCKER-USER
     # A half-built chain, a lost hook or an older list: build it again.
     remove_chain
     iptables -w -N "$chain"

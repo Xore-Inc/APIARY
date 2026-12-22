@@ -34,6 +34,9 @@ GHIDRA_SAMPLES_DIR=/var/lib/honeypot-sandbox/inbox/samples
 # ── Ghidra REST service ──────────────────────────────────────────────────────
 # Published on loopback by docker-compose.ghidra.yml.
 GHIDRA_API_BASE=http://127.0.0.1:9090
+# This worker's token for it (#3974), root 0600. How to create it:
+# swarm/stacks/ghidra/README.md, "Service tokens".
+#GHIDRA_SERVICE_TOKEN_FILE=/etc/apiary/ghidra-service-token
 
 # Per-binary budget, in seconds. Longer than the container's own
 # ANALYSIS_TIMEOUT (3600) so a slow-but-progressing analysis is not killed by

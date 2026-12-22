@@ -24,6 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import hermetic  # noqa: F401 - closes every live default (#4172)
+
 HERE = Path(__file__).resolve().parent
 WORKER_DIR = HERE.parent
 sys.path.insert(0, str(WORKER_DIR))

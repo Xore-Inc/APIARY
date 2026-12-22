@@ -172,7 +172,7 @@ answers 403 from the Traefik router `keycloak-private`.
 
 | Who | Address |
 |---|---|
-| a person | `http://<LAN address>:18090/admin/master/console/`, set up by [`ops/lan-access/install.sh`](../ops/lan-access/README.md) |
+| a person | `https://keycloak.<internal domain>:9443/admin/master/console/`, or `http://<LAN address>:18090/admin/master/console/` where HTTPS is not set up; both by [`ops/lan-access/install.sh`](../ops/lan-access/README.md) |
 | scripts | the admin API on `http://10.8.0.2:18080` with the client `apiary-ops-admin` |
 
 Open the console with that full path. `/admin/` alone redirects to the public

@@ -106,6 +106,10 @@ def _request(
     req = urllib.request.Request(url, data=body, method=method or ("POST" if body else "GET"))
     if content_type:
         req.add_header("Content-Type", content_type)
+    # #3974: every route but /v1/health needs a client token.
+    token_file = os.environ.get("GHIDRA_SERVICE_TOKEN_FILE")
+    if token_file:
+        req.add_header("Authorization", f"Bearer {Path(token_file).read_text().strip()}")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as response:
             raw = response.read()

@@ -3,6 +3,8 @@
 # to a host address is dropped, so a decoy cannot reach SSH, the swarm manager,
 # Arcane, Keycloak, the dashboard or another decoy's published port.
 # A service that needs another stack joins one of its overlays instead.
+# A `deny NET` row closes our other machines to tasks, except for the endpoints
+# listed here (the name servers' port 53).
 
 # The name servers in the host's /etc/resolv.conf; one of them is the host
 udp dns 53
@@ -12,3 +14,13 @@ tcp 10.8.0.2 18083
 # backend-api: canarytokens frontend and honeyfs-implant control
 tcp 10.8.0.2 19426
 tcp 10.8.0.2 19428
+
+# The LAN and the client net behind the router. No Docker, libvirt or VPN
+# network may use these ranges (test_3593_swarm_host_guard.py checks the repo).
+deny 192.168.42.0/24
+deny 10.0.255.0/24
+# precision's other addresses: fibre, hub and both tunnels
+deny 10.254.250.2
+deny 10.8.0.3
+deny 10.8.1.2
+deny 10.8.2.2

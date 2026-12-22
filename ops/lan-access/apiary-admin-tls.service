@@ -1,0 +1,59 @@
+[Unit]
+Description=HTTPS for the private admin UIs (ops/lan-access)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+# install-admin-tls.sh takes the traefik binary out of this image. The pin sits
+# here so that a re-pin shows up as live file drift until it is installed:
+# image: ghcr.io/xore-inc/base-traefik:v3.8.3@sha256:532ea9fef15b34111929b7cdbb5815b6b40f699fc8524366745f78a4f262f9e3
+#
+# Loopback only: systemd sockets with a source filter (apiary-lan-*.socket)
+# take the connections. Public resolvers for the DNS-01 check, because the LAN's
+# own DNS answers for ADMIN_TLS_DOMAIN and does not know the public TXT record.
+ExecStart=/usr/local/libexec/apiary-admin-tls/traefik \
+  --global.checknewversion=false \
+  --global.sendanonymoususage=false \
+  --log.level=INFO \
+  --entrypoints.tls.address=127.0.0.1:9443 \
+  --entrypoints.tls.transport.respondingtimeouts.readtimeout=0 \
+  --entrypoints.arcane-plain.address=127.0.0.1:18552 \
+  --entrypoints.keycloak-plain.address=127.0.0.1:18553 \
+  --providers.file.filename=/etc/apiary/admin-tls.yml \
+  --providers.file.watch=false \
+  --certificatesresolvers.le.acme.storage=/var/lib/apiary-admin-tls/acme.json \
+  --certificatesresolvers.le.acme.dnschallenge.provider=cloudflare \
+  --certificatesresolvers.le.acme.dnschallenge.resolvers=1.1.1.1:53,9.9.9.9:53
+# ADMIN_TLS_DOMAIN: the internal domain, not in git.
+EnvironmentFile=/etc/apiary/admin-tls.env
+LoadCredential=cloudflare-token:/etc/apiary/cloudflare-acme-token
+Environment=CF_DNS_API_TOKEN_FILE=%d/cloudflare-token
+Restart=on-failure
+RestartSec=10
+DynamicUser=yes
+StateDirectory=apiary-admin-tls
+StateDirectoryMode=0700
+UMask=0077
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
