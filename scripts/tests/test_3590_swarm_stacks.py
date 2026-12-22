@@ -596,6 +596,7 @@ class CommitRaceTest(unittest.TestCase):
             "projectName": "probe",
             "branch": "main",
             "composePath": "swarm/stacks/probe/stack.yml",
+            "repositoryId": "repo",
             "lastSyncCommit": "newer",
         }
         api = FakeArcane({})
@@ -658,6 +659,7 @@ class FakeArcane:
 
     def __init__(self, services: dict[str, dict], script=None):
         self.services = services
+        self.repositories = lambda: [{"id": "repo", "name": "apiary"}]
         self.script = script or (lambda fake: None)
         self.calls: list[tuple] = []
         self.syncs_rows: list[dict] = []
@@ -809,6 +811,7 @@ class ReservationTest(unittest.TestCase):
                 "projectName": "probe",
                 "branch": "main",
                 "composePath": "swarm/stacks/probe/stack.yml",
+                "repositoryId": "repo",
                 "lastSyncCommit": "c",
             }
         ]
@@ -829,6 +832,7 @@ class ReservationTest(unittest.TestCase):
             "projectName": "probe",
             "branch": "main",
             "composePath": "swarm/stacks/probe/stack.yml",
+            "repositoryId": "repo",
             "lastSyncCommit": "c",
         }
         api.syncs_rows = [sync]
@@ -870,6 +874,7 @@ class ListTest(unittest.TestCase):
         out = io.StringIO()
         with (
             mock.patch.object(stackctl, "repo_stacks", return_value={"probe": {}}),
+            mock.patch.object(stackctl.modules, "stacks", return_value={}),
             redirect_stdout(out),
         ):
             self.assertEqual(stackctl.cmd_list(fake, argparse.Namespace()), 0)

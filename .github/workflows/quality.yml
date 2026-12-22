@@ -1399,6 +1399,15 @@ jobs:
               python3 scripts/apiary_addon.py parity
               python3 -m pytest scripts/tests/test_4112_addons.py -v
 
+          # #4111: the pinned platform files of the module repositories: hashes, ports and
+          # subnets used twice, and the shared files rendered from them (docs/MODULES.md).
+          - name: Module repositories, pins and clashes (#4111)
+            home: true
+            run: |
+              uv pip install -q pytest pyyaml
+              python3 scripts/apiary_modules.py check
+              python3 -m pytest scripts/tests/test_4111_modules.py -v
+
           # #4112: the ingest half of the add-on parity proof. Real Filebeat (the
           # honeypot-elk pin) and the real geoip-honeypot pipeline on a throwaway
           # Elasticsearch, once with the repo's filebeat.yml and once with the

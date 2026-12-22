@@ -1,0 +1,9 @@
+{
+  "apiary-build": {
+    "commit": "b29ea13d5666f9c01e5db45dd0c71df3844fb359"
+  },
+  "apiary-sensors": {
+    "commit": "07022b65f6a337351950c37a5cb70c58c44706f6",
+    "sha256": "933ac40089656b1c1b6b1d0bf43493a979033f6b52206e145f3e320549afc916"
+  }
+}
