@@ -455,8 +455,30 @@ fn ioc_scope(filters: Vec<Value>, extra_must_not: Vec<Value>) -> Value {
     json!({"bool": {"filter": filters, "must_not": must_not}})
 }
 
+/// The window clause of a `range`: `now-<window>`, or one of the timeline's
+/// two further forms (`timeline_window`), a `<start>..<end>` span and `all`.
 fn time_range(range: &str) -> Value {
-    json!({"range": {"@timestamp": {"gte": range}}})
+    match range.split_once("..") {
+        Some((start, end)) => json!({"range": {"@timestamp": {"gte": start, "lte": end}}}),
+        None if range == "all" => json!({"exists": {"field": "@timestamp"}}),
+        None => json!({"range": {"@timestamp": {"gte": range}}}),
+    }
+}
+
+/// The timeline's window: the five windows, every event on record (`all`) or
+/// a custom span, written the way the events endpoint takes both.
+fn timeline_window(value: &Option<String>) -> Result<String, (StatusCode, String)> {
+    if value.as_deref() == Some("all") {
+        return Ok("all".to_string());
+    }
+    match crate::events::since_span(value.as_deref()) {
+        Some(Ok((start, end))) => {
+            let text = |at: chrono::DateTime<chrono::Utc>| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            Ok(format!("{}..{}", text(start), text(end)))
+        }
+        Some(Err(error)) => Err((StatusCode::BAD_REQUEST, error.replacen("since", "range", 1))),
+        None => range_or(value, "24h"),
+    }
 }
 
 /// `now-<window>` for an optional `range` parameter, falling back to
@@ -1673,7 +1695,7 @@ fn entity_json(entity: &Entity) -> Value {
 #[utoipa::path(get, path = "/api/v1/entities/{id}/timeline", summary = "Chronological activity for one entity: events, alerts, canary triggers, ML anomalies and LLM analyses.",
     params(
         ("id" = inline(String), Path, description = "Entity id `kind:value`: ip:1.2.3.4 (alias source:), cidr:1.2.3.0/24 (network:; encode the slash), asn:13335, session:<id>, payload:<sha256> (hash:), identity:<attackers-v1 id>, campaign:<cidr>, cluster:<kind>:<value>, ioc:<kind>:<value>. A bare id is inferred: address, CIDR, AS<n>, 32/40/64-digit hex hash, else session."),
-        ("range" = inline(Option<String>), Query, description = "1h, 6h, 24h (default), 7d or 30d."),
+        ("range" = inline(Option<String>), Query, description = "1h, 6h, 24h (default), 7d, 30d, `all` for every event on record, or a span `<start>..<end>` of two UTC instants (RFC 3339 or 2026-11-01T00:00Z)."),
         ("limit" = inline(Option<u64>), Query, description = "Items to return, 1-500 (default 100). Without `size` only."),
         ("size" = inline(Option<usize>), Query, description = "Items per page, 1-100 (apiary-dashboard#450). With it the answer is one page of the newest 500 items and carries `paging`, `kinds`, `kind` and `note`."),
         ("page" = inline(Option<usize>), Query, description = "With `size`: the 1-based page; past the last page answers the last."),
@@ -1687,7 +1709,7 @@ fn entity_json(entity: &Entity) -> Value {
         (status = 502, description = "Elasticsearch failed.", body = String)
     ), security(("serviceToken" = [])))]
 pub async fn entity_timeline(State(state): State<AppState>, Path(id): Path<String>, Query(query): Query<TimelineQuery>) -> Response {
-    let range = range_or(&query.range, "24h")?;
+    let range = timeline_window(&query.range)?;
     let paged = timeline_page(&query)?;
     // Pages are cut from everything one read may hold.
     let limit = if paged.is_some() { TIMELINE_MAX_LIMIT } else { query.limit.unwrap_or(TIMELINE_DEFAULT_LIMIT) };
@@ -2969,6 +2991,20 @@ mod tests {
         assert_eq!((ids(&alerts).len(), alerts["paging"]["pages"].clone(), alerts["kind"].clone()), (12, json!(1), json!("alert")));
         let none = read(0, None, Some("llm"));
         assert_eq!((ids(&none).len(), none["kinds"][3].clone()), (0, json!({"value": "llm", "label": "LLM analysis (0)"})));
+    }
+
+    #[test]
+    fn a_timeline_reads_all_time_and_a_custom_span() {
+        let window = |text: &str| timeline_window(&Some(text.to_string()));
+        assert_eq!(timeline_window(&None).unwrap(), "now-24h");
+        assert_eq!(window("7d").unwrap(), "now-7d");
+        assert_eq!(time_range(&window("all").unwrap()), json!({"exists": {"field": "@timestamp"}}));
+        assert_eq!(
+            time_range(&window("2026-11-01T00:00Z..2026-11-02T06:30Z").unwrap()),
+            json!({"range": {"@timestamp": {"gte": "2026-11-01T00:00:00Z", "lte": "2026-11-02T06:30:00Z"}}})
+        );
+        assert!(window("2026-11-02T00:00Z..2026-11-01T00:00Z").is_err());
+        assert!(window("90d").is_err());
     }
 
     #[test]

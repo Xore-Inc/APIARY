@@ -4932,7 +4932,7 @@
             }
           },
           {
-            "description": "1h, 6h, 24h (default), 7d or 30d.",
+            "description": "1h, 6h, 24h (default), 7d, 30d, `all` for every event on record, or a span `<start>..<end>` of two UTC instants (RFC 3339 or 2026-11-01T00:00Z).",
             "in": "query",
             "name": "range",
             "required": false,

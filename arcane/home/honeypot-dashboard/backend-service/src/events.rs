@@ -544,7 +544,7 @@ type Span = (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>);
 /// (`2026-11-01T00:00Z`). `None` when `since` is not a span; an error when
 /// it is one but cannot be read or ends before it starts. The dashboard
 /// passes its range through unchanged and the window is read here.
-fn since_span(since: Option<&str>) -> Option<Result<Span, String>> {
+pub(crate) fn since_span(since: Option<&str>) -> Option<Result<Span, String>> {
     let (start, end) = since?.split_once("..")?;
     let instant = |text: &str| {
         chrono::DateTime::parse_from_rfc3339(text)
