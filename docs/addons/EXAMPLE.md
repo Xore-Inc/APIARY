@@ -56,14 +56,33 @@ The sections, in `addons/example-banner/addon.yaml` order:
   policy (stop-first: host-mode ports) and the log and init-marker binds are fixed.
 - `ports[]`: `public` (VPS), `host` (homeserver, what portbridge dials), `container`, and
   `attribution`: `proxy-protocol` when the sensor parses a PROXY header (the RULES token
-  gets `:pp`), `tunnel-join` when it does not.
+  gets `:pp`), `tunnel-join` when it does not. A port only the VPS itself dials over the
+  hub (hellpot's and galah's Traefik listeners, tanner's web UI) has neither `public` nor
+  `attribution`: it gets a guard row, no RULES token and no firewall port.
 - `logs`: the directory under `/opt/stacks/apiary/logs` and the file name.
 - `ingest`: `read_from: raw` (Filebeat tails `logs.dir`) or `enriched` (the enrichment
   worker writes `/logs/enriched/<name>.json`; a tunnel-join sensor needs this), `index`
   (`honeypot-v2`, or `custom`, below) and an optional `persona`.
 - `enrichment.roster`: `none` for a raw read, else the roster function (`enrich_line`).
+  The conpot personas have no roster line of their own: the roster adds every `conpot-*`
+  log directory it finds, and the check knows that.
 - `dashboard`: the sensor page entry, the same fields as the dashboard's
   `sensorSpecs.ts`, with measures as data (`eq`, `has`, `type_in`, `equals`).
+
+Fields only some sensors need, all under `stack`: `entrypoint` / `command`, `configs` with
+`config_files` (versioned external configs, cowrie), `named_volumes` (sentrypeer),
+`extra_networks` (galah joins the broker's overlay), `attachable` (snare),
+`update_monitor` (120 s for the conpot healthcheck), and `pause: unit|never`.
+
+A sensor made of several services (dionaea with its TFTP relay, tanner, canarytokens)
+carries its whole stack in `stack.compose` instead of the single-service fields. Its `x-`
+blocks hold YAML anchors and are not rendered. Each service's image follows the same digest
+ownership as `image.ref`, and `repin` moves all of them.
+
+`ingest.read_from: none` is for a sensor that ships no events itself (snare: tanner records
+its requests); it has no dashboard entry. `ingest.streams` names a second log with its own
+hand-written Filebeat input (dionaea's incident stream): checked, not generated, and not
+part of the golden test.
 
 ## 3. Validate and render
 

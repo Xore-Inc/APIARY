@@ -1,0 +1,8 @@
+{"DST_PORT":"8080","REMOTE_ADDR":"10.8.0.1:42444","URL":"/","USERAGENT":"","XFF":"","level":"info","message":"NEW","path":"/","protocol":"HTTP","sensor":"hellpot","src_ip":"10.8.0.1","time":"2026-12-10T06:45:28Z","tunnel_attribution":"unmatched"}
+{"DST_PORT":"8080","REMOTE_ADDR":"203.0.113.11:46012","URL":"/","USERAGENT":"","XFF":"","error":"connection closed","level":"trace","message":"END_ON_ERR","path":"/","protocol":"HTTP","sensor":"hellpot","src_ip":"203.0.113.11","src_port":46012,"time":"2026-12-08T10:29:12Z"}
+{"BYTES":1510042,"DST_PORT":"8080","DURATION":187.32286,"REMOTE_ADDR":"203.0.113.12:35960","URL":"/","USERAGENT":"","XFF":"","level":"info","message":"FINISH","path":"/","protocol":"HTTP","sensor":"hellpot","src_ip":"203.0.113.12","src_port":35960,"time":"2026-12-11T22:47:20Z"}
+{"level":"debug","time":"2026-12-07T23:37:03Z","message":"error when serving connection \"192.0.2.13:8080\"<->\"10.8.0.1:60084\": empty hex number"}
+{"level":"debug","time":"2026-12-07T20:37:35Z","message":"The number of connections from 10.8.0.1 exceeds MaxConnsPerIP=10"}
+{"level":"info","caller":"0.0.0.0:8080","time":"2026-12-14T00:32:16Z","message":"Listening and serving HTTP..."}
+{"level":"warn","time":"2026-12-14T00:32:09Z","message":"Shutting down server..."}
+{"level":"info","caller":"config","file":"/config.toml","time":"2026-12-14T00:32:16Z","message":"/config.toml"}
