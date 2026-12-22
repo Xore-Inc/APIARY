@@ -635,7 +635,8 @@ the session derived from it, as it moves through
   `EARLY_NAVIGATION_SCRIPT`, a constant from `src/lib/earlyNavigation.ts` with no
   request data in it, emitted with the CSP nonce. The CSP is `default-src 'self'`
   plus the attack map's tile host, inline styles allowed, `script-src 'self'
-  'nonce-<per request>'`, `object-src 'none'`, `base-uri 'self'` and
+  'nonce-<per request>'` and Cloudflare's analytics script (that one path, no
+  other of the host), `object-src 'none'`, `base-uri 'self'` and
   `frame-ancestors 'self'` (`src/lib/cspNonce.server.ts`); the edge does not
   replace the header. **What is gone:** the old
   `csp.test.ts` allowlist check. Nothing in the new repository pins the sink: no test
