@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::report_pdf::{AlertRecord, Kv, ReportData, ReportEventRow, ReportSummary};
 use crate::reports_store::{report_window_duration, ReportScope};
-use crate::es::logins_filter;
+use crate::es::{claimed_names_filter, logins_filter};
 use crate::AppState;
 
 fn text(v: &Value) -> String {
@@ -286,6 +286,12 @@ fn findings(summary: &ReportSummary) -> Vec<String> {
             summary.logins
         ));
     }
+    if summary.claimed_names > 0 {
+        out.push(format!(
+            "{} RDP connections named a user without trying to sign in; they are not counted as authentication attempts.",
+            summary.claimed_names
+        ));
+    }
     if summary.payloads > 0 {
         out.push(format!(
             "{} payload observations require static and isolated sandbox triage.",
@@ -370,6 +376,7 @@ pub async fn report_data_for(
                 {"range": {"suricata.eve.alert.severity": {"lte": 2}}}
             ]}}},
             "logins": {"filter": logins_filter()},
+            "claimed_names": {"filter": claimed_names_filter()},
             "payloads": {"filter": {"exists": {"field": "honeypot.shasum"}}},
             "commands": {"filter": {"exists": {"field": "honeypot.canonical_command"}}},
             "sessions": {"cardinality": {"field": "honeypot.session"}},
@@ -426,6 +433,7 @@ pub async fn report_data_for(
         high_severity: aggs["high_severity"]["doc_count"].as_i64().unwrap_or(0),
         unique_sources: aggs["unique_sources"]["value"].as_i64().unwrap_or(0),
         logins: aggs["logins"]["doc_count"].as_i64().unwrap_or(0),
+        claimed_names: aggs["claimed_names"]["doc_count"].as_i64().unwrap_or(0),
         payloads: aggs["payloads"]["doc_count"].as_i64().unwrap_or(0),
         sessions: aggs["sessions"]["value"].as_i64().unwrap_or(0),
         commands: aggs["commands"]["doc_count"].as_i64().unwrap_or(0),
@@ -588,6 +596,7 @@ fn element_rows(id: &str, data: &ReportData, appendix_limit: i64) -> ([String; 2
                 pair("Alert records", summary.alerts.to_string()),
                 pair("High severity", summary.high_severity.to_string()),
                 pair("Login attempts", summary.logins.to_string()),
+                pair("Claimed names (RDP)", summary.claimed_names.to_string()),
                 pair("Payload observations", summary.payloads.to_string()),
                 pair("Sessions", summary.sessions.to_string()),
                 pair("Risk rating", format!("{} - {}", summary.risk_score, summary.risk_level.to_uppercase())),

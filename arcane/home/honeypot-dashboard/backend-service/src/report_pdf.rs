@@ -271,6 +271,7 @@ pub struct ReportSummary {
     pub high_severity: i64,
     pub unique_sources: i64,
     pub logins: i64,
+    pub claimed_names: i64,
     pub payloads: i64,
     pub sessions: i64,
     pub commands: i64,

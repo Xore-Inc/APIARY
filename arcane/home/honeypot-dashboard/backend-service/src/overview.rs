@@ -28,7 +28,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::{
-    es::{internal_probe_exclusion, logins_filter},
+    es::{claimed_names_filter, internal_probe_exclusion, logins_filter},
     events::SESSION_FIELDS,
     rollups::{self},
     AppState,
@@ -76,6 +76,10 @@ pub struct OverviewKpis {
     /// rolling on the live one). `logins` above is their sum.
     pub logins_24h: u64,
     pub logins_previous24h: u64,
+    /// RDP connections that name a user, over the same two windows; not in
+    /// `logins` (es.rs `claimed_names_filter`, #5051).
+    pub claimed_names_24h: u64,
+    pub claimed_names_previous24h: u64,
     /// The last 24 hours as 24 hourly buckets, oldest first, with an ISO
     /// timestamp and per-protocol counts. Totals match `hourly`.
     pub hourly_by_protocol: Vec<HourlyByProtocol>,
@@ -123,6 +127,8 @@ struct RollupKpis {
     logins: u64,
     logins_24h: u64,
     logins_previous24h: u64,
+    claimed_names_24h: u64,
+    claimed_names_previous24h: u64,
 }
 
 fn kpis_from_rollup(
@@ -140,19 +146,24 @@ fn kpis_from_rollup(
     let mut logins = 0u64;
     let mut logins_24h = 0u64;
     let mut logins_previous24h = 0u64;
+    let mut claimed_names_24h = 0u64;
+    let mut claimed_names_previous24h = 0u64;
     let mut by_hour: std::collections::HashMap<chrono::DateTime<chrono::Utc>, u64> =
         std::collections::HashMap::new();
     for (hour, doc) in &docs {
         let events = doc["events"].as_u64().unwrap_or(0);
         let hour_logins = doc["logins"].as_u64().unwrap_or(0);
+        let hour_names = doc["claimed_names"].as_u64().unwrap_or(0);
         total += events;
         logins += hour_logins;
         if *hour >= day_start {
             last24h += events;
             logins_24h += hour_logins;
+            claimed_names_24h += hour_names;
         } else if *hour >= prev_start {
             previous24h += events;
             logins_previous24h += hour_logins;
+            claimed_names_previous24h += hour_names;
         }
         by_hour.insert(*hour, events);
     }
@@ -175,6 +186,8 @@ fn kpis_from_rollup(
         logins,
         logins_24h,
         logins_previous24h,
+        claimed_names_24h,
+        claimed_names_previous24h,
     })
 }
 
@@ -419,6 +432,8 @@ pub(crate) async fn kpis_24h(state: AppState) -> Result<Json<OverviewKpis>, (Sta
                 unique_ips_previous24h: window.unique_ips_previous24h,
                 logins_24h: rolled.logins_24h,
                 logins_previous24h: rolled.logins_previous24h,
+                claimed_names_24h: rolled.claimed_names_24h,
+                claimed_names_previous24h: rolled.claimed_names_previous24h,
                 hourly_by_protocol: window.hourly_by_protocol,
                 ready: true,
             }));
@@ -456,6 +471,8 @@ pub(crate) fn fallback_body() -> Value {
     aggs["logins"] = json!({"filter": logins_filter()});
     aggs["logins_last24h"] = json!({"filter": {"bool": {"filter": [logins_filter(), {"range": {"@timestamp": {"gte": "now-24h"}}}]}}});
     aggs["logins_previous24h"] = json!({"filter": {"bool": {"filter": [logins_filter(), {"range": {"@timestamp": {"gte": "now-48h", "lt": "now-24h"}}}]}}});
+    aggs["claimed_names_last24h"] = json!({"filter": {"bool": {"filter": [claimed_names_filter(), {"range": {"@timestamp": {"gte": "now-24h"}}}]}}});
+    aggs["claimed_names_previous24h"] = json!({"filter": {"bool": {"filter": [claimed_names_filter(), {"range": {"@timestamp": {"gte": "now-48h", "lt": "now-24h"}}}]}}});
     json!({
         "size": 0,
         "track_total_hits": true,
@@ -482,6 +499,12 @@ fn kpis_from_answer(result: &Value) -> OverviewKpis {
     let logins_previous24h = result["aggregations"]["logins_previous24h"]["doc_count"]
         .as_u64()
         .unwrap_or(0);
+    let claimed_names_24h = result["aggregations"]["claimed_names_last24h"]["doc_count"]
+        .as_u64()
+        .unwrap_or(0);
+    let claimed_names_previous24h = result["aggregations"]["claimed_names_previous24h"]["doc_count"]
+        .as_u64()
+        .unwrap_or(0);
     let hourly: Vec<u64> = result["aggregations"]["last24h"]["hourly"]["buckets"]
         .as_array()
         .into_iter()
@@ -506,6 +529,8 @@ fn kpis_from_answer(result: &Value) -> OverviewKpis {
         unique_ips_previous24h: window.unique_ips_previous24h,
         logins_24h,
         logins_previous24h,
+        claimed_names_24h,
+        claimed_names_previous24h,
         hourly_by_protocol: window.hourly_by_protocol,
         ready: true,
     }
@@ -730,13 +755,14 @@ mod tests {
                 let recent = back < 24;
                 (
                     current - chrono::Duration::hours(back),
-                    json!({"events": 10, "logins": if recent { 3 } else { 1 }}),
+                    json!({"events": 10, "logins": if recent { 3 } else { 1 }, "claimed_names": if recent { 5 } else { 2 }}),
                 )
             })
             .collect();
         let rolled = kpis_from_rollup(now, docs).expect("48 hours cover the window");
         assert_eq!((rolled.last24h, rolled.previous24h), (240, 240));
         assert_eq!((rolled.logins_24h, rolled.logins_previous24h), (72, 24));
+        assert_eq!((rolled.claimed_names_24h, rolled.claimed_names_previous24h), (120, 48));
         assert_eq!(rolled.logins, 96);
     }
 

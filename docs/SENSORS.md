@@ -71,6 +71,19 @@ Because RFC 1350 TFTP switches to a dynamic transfer-ID port, the internal
 `tftp-relay` keeps public UDP 69 stable while forwarding that exchange to
 Dionaea inside `honeynet`; it is infrastructure and is not shown as a sensor.
 
+### RDP: claimed names are not logins
+
+`rdp-honeypot` closes after the first request, so the name in an RDP cookie comes
+before any password or authentication. Since 2026-12-22 (#5051) these connections are
+counted as **claimed names**: a tile of their own on the overview and a line of their
+own in reports. They are no longer part of any login count and no longer carry the
+ATT&CK technique T1110 (brute force).
+
+The change also covers the past: the login counts are read from the stored events or
+from hourly sums that were computed again, and the T1110 tag was removed from the
+stored RDP events. A login total noted down before that day can therefore be higher
+than the one shown now. Reports made earlier keep their numbers.
+
 ## Every sensor field in the dashboard (#4373)
 
 Every field a sensor or enricher writes is shown on the dashboard's event page

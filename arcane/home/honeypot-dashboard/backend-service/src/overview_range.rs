@@ -19,7 +19,7 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{es::logins_filter, overview::change24h_str, AppState};
+use crate::{es::{claimed_names_filter, logins_filter}, overview::change24h_str, AppState};
 
 /// Longest span a unique-source count reads. A cardinality over All time is
 /// a full-history aggregation; the cap is shown on the page, not hidden.
@@ -63,6 +63,9 @@ pub struct RangeKpis {
     pub change: String,
     pub logins: u64,
     pub previous_logins: Option<u64>,
+    /// RDP connections that name a user, not in `logins` (#5051).
+    pub claimed_names: u64,
+    pub previous_claimed_names: Option<u64>,
     pub unique_ips: u64,
     /// Where `unique_ips` starts counting (RFC 3339). Equal to `from` unless the window is capped.
     pub unique_ips_from: String,
@@ -174,7 +177,8 @@ fn range_clause(start: Option<DateTime<Utc>>, end: DateTime<Utc>) -> Value {
 /// asked, the histogram and the unique-source count over its own span.
 async fn count_span(state: &AppState, span: Span, histogram: bool) -> anyhow::Result<Value> {
     let mut aggs = json!({
-        "logins": {"filter": {"bool": {"filter": [logins_filter(), range_clause(span.start, span.end)]}}}
+        "logins": {"filter": {"bool": {"filter": [logins_filter(), range_clause(span.start, span.end)]}}},
+        "claimed_names": {"filter": {"bool": {"filter": [claimed_names_filter(), range_clause(span.start, span.end)]}}}
     });
     if histogram {
         aggs["unique_ips"] = json!({
@@ -199,6 +203,10 @@ async fn count_span(state: &AppState, span: Span, histogram: bool) -> anyhow::Re
     state.es.search_agg(body).await
 }
 
+fn agg_count(result: &Value, agg: &str) -> u64 {
+    result["aggregations"][agg]["doc_count"].as_u64().unwrap_or(0)
+}
+
 fn count(result: &Value) -> u64 {
     result["hits"]["total"]["value"].as_u64().unwrap_or(0)
 }
@@ -217,15 +225,10 @@ pub async fn kpis_over(state: &AppState, span: Span) -> anyhow::Result<RangeKpis
         None => None,
     };
     let events = count(&current);
-    let logins = current["aggregations"]["logins"]["doc_count"]
-        .as_u64()
-        .unwrap_or(0);
+    let logins = agg_count(&current, "logins");
     let previous_events = previous.as_ref().map(count);
-    let previous_logins = previous.as_ref().map(|p| {
-        p["aggregations"]["logins"]["doc_count"]
-            .as_u64()
-            .unwrap_or(0)
-    });
+    let previous_logins = previous.as_ref().map(|p| agg_count(p, "logins"));
+    let previous_claimed_names = previous.as_ref().map(|p| agg_count(p, "claimed_names"));
     let capped = unique_from(span);
     let stamp =
         |at: Option<DateTime<Utc>>| at.map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true));
@@ -251,6 +254,8 @@ pub async fn kpis_over(state: &AppState, span: Span) -> anyhow::Result<RangeKpis
             .unwrap_or_default(),
         logins,
         previous_logins,
+        claimed_names: agg_count(&current, "claimed_names"),
+        previous_claimed_names,
         unique_ips: current["aggregations"]["unique_ips"]["ips"]["value"]
             .as_u64()
             .unwrap_or(0),
