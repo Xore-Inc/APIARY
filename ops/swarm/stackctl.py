@@ -7,7 +7,8 @@ Every call goes through the Arcane API of the manager environment, so Arcane
 stays the single deploy path; nothing here runs `docker stack deploy`.
 
   list                       repo stacks, their syncs, and what runs in the swarm
-  ensure [STACK...]          one GitOps sync per swarm/stacks/<name>/stack.yml,
+  ensure [STACK...]          one GitOps sync per swarm/stacks/<name>/stack.yml and
+                             per stack of the module repositories (modules/),
                              created or corrected idempotently. Creating a sync
                              makes Arcane deploy it at once, so ensure then waits
                              for convergence like deploy does.
@@ -65,9 +66,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import module_pins  # noqa: E402  # beside this file
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STACKS_DIR = "swarm/stacks"
 STACK_FILES = ("stack.yml", "stack.yaml")
+# This repository's name among Arcane's git repositories. A module repository is
+# registered there under its own name, e.g. apiary-sensors.
+HOME = "apiary"
 KEY_FILE = Path(
     os.environ.get("ARCANE_API_KEY_FILE", "~/.config/apiary/arcane-api-key")
 ).expanduser()
@@ -212,6 +219,56 @@ def repo_stacks(root: Path = REPO_ROOT) -> dict[str, str]:
     return out
 
 
+def checkout(repository: str) -> Path:
+    """The git directory that holds a repository's commits."""
+    return REPO_ROOT if repository == HOME else module_pins.clone(repository)
+
+
+def sync_checkout(api: Arcane, sync: dict) -> Path:
+    """The git directory behind the repository an existing sync deploys from."""
+    for row in api.repositories():
+        if row.get("id") == sync.get("repositoryId"):
+            return checkout(row["name"])
+    raise Abort(f"sync {sync.get('name')}: Arcane has no git repository {sync.get('repositoryId')}")
+
+
+def stack_homes(
+    names: list[str], syncs: list[dict], repositories: list[dict], wanted: str | None = None
+) -> dict[str, dict[str, str]]:
+    """{repository: {stack: path}} for these stacks, or for every stack.
+
+    While a stack moves it exists in both repositories. Its sync then stays where it is,
+    unless `wanted` names the repository to move it to.
+    """
+    ids = {r.get("id"): r.get("name") for r in repositories}
+    offers: dict[str, dict[str, str]] = {n: {HOME: p} for n, p in repo_stacks().items()}
+    for stack, (repo, path) in module_pins.stacks(REPO_ROOT).items():
+        offers.setdefault(stack, {})[repo] = path
+    if missing := [n for n in names if n not in offers]:
+        raise Abort(f"no stack file here or in modules/ for: {', '.join(missing)}")
+    homes: dict[str, dict[str, str]] = {}
+    for stack in names or sorted(offers):
+        offer = offers[stack]
+        current = next(
+            (
+                ids.get(s.get("repositoryId"))
+                for s in syncs
+                if s.get("targetType") == "swarm_stack" and s.get("projectName") == stack
+            ),
+            None,
+        )
+        if wanted:
+            if wanted not in offer:
+                if names:
+                    raise Abort(f"{stack} is not in {wanted}, only in {', '.join(offer)}")
+                continue
+            repo = wanted
+        else:
+            repo = current if current in offer else next(iter(offer))
+        homes.setdefault(repo, {})[stack] = offer[repo]
+    return homes
+
+
 @dataclass
 class SyncPlan:
     stack: str
@@ -313,6 +370,10 @@ def show(commit: str, path: str, root: Path = REPO_ROOT) -> bytes:
     return subprocess.run(
         ["git", "-C", str(root), "show", f"{commit}:{path}"], check=True, capture_output=True
     ).stdout
+
+
+def reader_of(root: Path) -> Callable[[str, str], bytes]:
+    return lambda commit, path: show(commit, path, root)
 
 
 def stack_configs(
@@ -639,12 +700,12 @@ def run_sync(api: Arcane, sync_id: str) -> None:
 
 
 def cmd_list(api: Arcane, args) -> int:
-    stacks = repo_stacks()
+    stacks = set(repo_stacks()) | set(module_pins.stacks(REPO_ROOT))
     syncs = [s for s in api.syncs() if s.get("targetType") == "swarm_stack"]
     live = {s.get("name"): s.get("services") for s in api.stacks()}
     # A sync row without projectName or a live stack without a name has no
     # stack to list under; None would also break sorted() and the f-string.
-    candidates = set(stacks) | {s.get("projectName") for s in syncs} | set(live)
+    candidates = stacks | {s.get("projectName") for s in syncs} | set(live)
     names = sorted(n for n in candidates if n)
     print(f"{'stack':24} {'repo':5} {'sync':40} {'last':8} {'commit':9} services")
     for n in names:
@@ -658,21 +719,25 @@ def cmd_list(api: Arcane, args) -> int:
 
 
 def cmd_ensure(api: Arcane, args) -> int:
-    stacks = repo_stacks()
-    if args.stacks:
-        missing = [s for s in args.stacks if s not in stacks]
-        if missing:
-            raise Abort(f"no swarm/stacks/<name>/stack.yml for: {', '.join(missing)}")
-        stacks = {k: v for k, v in stacks.items() if k in args.stacks}
-    if not stacks:
-        log("no stacks under swarm/stacks/")
-        return 0
-    repo_id = resolve_repository(api, args.repository)
-    rc = EXIT_OK
     syncs = api.syncs()
+    homes = stack_homes(args.stacks, syncs, api.repositories(), args.repository)
+    if not homes:
+        log("no stacks to ensure")
+    rc = EXIT_OK
+    for repository, stacks in homes.items():
+        rc = max(rc, ensure_from(api, args, repository, stacks, syncs))
+    return rc
+
+
+def ensure_from(
+    api: Arcane, args, repository: str, stacks: dict[str, str], syncs: list[dict]
+) -> int:
+    repo_id = resolve_repository(api, repository)
+    root = checkout(repository)
+    rc = EXIT_OK
     plans = plan_syncs(stacks, syncs, repo_id, args.branch)
     if any(plan.action == "ok" for plan in plans):
-        fetch_ref(args.branch)  # the deployed commits may be newer than this checkout
+        fetch_ref(args.branch, root)  # the deployed commits may be newer than this checkout
     for plan in plans:
         if plan.action == "ok":
             log(f"{plan.stack}: sync {plan.sync_id} already matches")
@@ -687,8 +752,8 @@ def cmd_ensure(api: Arcane, args) -> int:
                 f"{plan.stack}: sync {plan.sync_id} updated {sorted(plan.body)}; run `deploy {plan.stack}` to apply"
             )
             continue
-        commit = fetch_ref(args.branch)
-        for line in push_configs(api, plan.stack, stacks[plan.stack], commit):
+        commit = fetch_ref(args.branch, root)
+        for line in push_configs(api, plan.stack, stacks[plan.stack], commit, reader_of(root)):
             log(f"{plan.stack}: config {line}")
         log(f"{plan.stack}: creating sync (Arcane deploys it immediately)")
         created = api.call("POST", "/agents/{env}/gitops/syncs", plan.body).get("data") or {}
@@ -705,7 +770,9 @@ def cmd_ensure(api: Arcane, args) -> int:
             rc = EXIT_FAIL
         waited = wait_rollout(api, plan.stack, {}, timeout=args.timeout)
         if waited == EXIT_OK:
-            wanted = stack_reservations(plan.stack, stacks[plan.stack], deployed or commit)
+            wanted = stack_reservations(
+                plan.stack, stacks[plan.stack], deployed or commit, reader_of(root)
+            )
             waited = repair_reservations(api, plan.stack, wanted, args.timeout)
         rc = max(rc, waited)
     return rc
@@ -719,8 +786,9 @@ def cmd_deploy(api: Arcane, args) -> int:
         raise Abort(
             f"{args.stack} is recorded as paused; a deploy would restore its replicas. `resume` first."
         )
-    commit = fetch_ref(sync["branch"])
-    for line in push_configs(api, args.stack, sync["composePath"], commit):
+    root = sync_checkout(api, sync)
+    commit = fetch_ref(sync["branch"], root)
+    for line in push_configs(api, args.stack, sync["composePath"], commit, reader_of(root)):
         log(f"config {line}")
     before = snapshot(api, args.stack)
     run_sync(api, sync["id"])
@@ -731,7 +799,7 @@ def cmd_deploy(api: Arcane, args) -> int:
             f"Arcane deployed {deployed[:8]}, configs were prepared from {commit[:8]} "
             "(a push landed in between). Run deploy again."
         )
-    wanted = stack_reservations(args.stack, sync["composePath"], commit)
+    wanted = stack_reservations(args.stack, sync["composePath"], commit, reader_of(root))
     if args.no_wait:
         if any(wanted.values()):
             log(
@@ -768,8 +836,9 @@ def report_reservations(api: Arcane, stack: str) -> int:
     sync = find_sync(api, stack) or {}
     if not sync.get("lastSyncCommit"):
         return EXIT_OK
-    fetch_ref(sync["branch"])  # the deployed commit may be newer than this checkout
-    wanted = stack_reservations(stack, sync["composePath"], sync["lastSyncCommit"])
+    root = sync_checkout(api, sync)
+    fetch_ref(sync["branch"], root)  # the deployed commit may be newer than this checkout
+    wanted = stack_reservations(stack, sync["composePath"], sync["lastSyncCommit"], reader_of(root))
     drift = reservation_drift(api, stack, wanted)
     for row, detail, want in drift:
         have = spec_reservations(detail.get("spec") or {})
@@ -1034,12 +1103,14 @@ def cmd_pause_status(api: Arcane, args) -> int:
 
 def cmd_configs(api: Arcane, args) -> int:
     sync = find_sync(api, args.stack)
-    branch = args.branch or (sync or {}).get("branch") or "main"
-    path = (sync or {}).get("composePath") or repo_stacks().get(args.stack)
-    if not path:
-        raise Abort(f"no stack file for {args.stack!r}")
-    commit = fetch_ref(branch)
-    for line in push_configs(api, args.stack, path, commit):
+    if sync:
+        root, path = sync_checkout(api, sync), sync["composePath"]
+    else:
+        homes = stack_homes([args.stack], [], [])
+        ((repository, stacks),) = homes.items()
+        root, path = checkout(repository), stacks[args.stack]
+    commit = fetch_ref(args.branch or (sync or {}).get("branch") or "main", root)
+    for line in push_configs(api, args.stack, path, commit, reader_of(root)):
         log(f"config {line}")
     return 0
 
@@ -1267,7 +1338,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("ensure")
     p.add_argument("stacks", nargs="*")
     p.add_argument("--branch", default="main")
-    p.add_argument("--repository", default="apiary", help="Arcane git repository name")
+    p.add_argument(
+        "--repository",
+        help="move the syncs to this repository; without it a stack stays where its sync is",
+    )
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--timeout", type=int, default=900)
     p = sub.add_parser("deploy")

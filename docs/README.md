@@ -43,6 +43,7 @@ kind of truth it holds.
 Point-in-time records kept because the decisions in them still bind:
 [CGNAT-DEPLOYMENT.md](CGNAT-DEPLOYMENT.md) (the deployment pattern itself),
 [ARCANE-GIT-SYNC.md](ARCANE-GIT-SYNC.md) (how commits reach the live host),
+[MODULES.md](MODULES.md) (the other repositories and what is pinned from them),
 [DASHBOARD-CUTOVER.md](DASHBOARD-CUTOVER.md) (the Go→TanStack/Rust cutover,
 completed 2026-08-22), [KEYCLOAK-CUTOVER.md](KEYCLOAK-CUTOVER.md),
 [HOMESERVER-DISK-LAYOUT.md](HOMESERVER-DISK-LAYOUT.md) (physical disks +
