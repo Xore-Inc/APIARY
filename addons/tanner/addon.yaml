@@ -284,7 +284,7 @@ ingest:
     asset_id: customer-portal-02
     organization: Meridian Retail Systems Ltd.
 enrichment:
-  roster: enrich_line
+  roster: enrich_tanner_line
 dashboard:
   kind: Snare/Tanner
   what: "Web application honeypot: requests classified by attack type (LFI, RFI, SQLi, XSS, command execution)"
