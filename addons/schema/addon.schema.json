@@ -646,6 +646,10 @@
         "what": {
           "type": "string"
         },
+        "nameLabel": {
+          "description": "What the event page calls the recorded name, where it is not a login's.",
+          "type": "string"
+        },
         "protocols": {
           "type": "array",
           "items": {

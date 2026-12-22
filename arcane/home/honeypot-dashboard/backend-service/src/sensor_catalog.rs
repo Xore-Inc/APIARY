@@ -54,10 +54,15 @@ pub fn about(sensor: &str) -> Value {
     pick(sensor, &["kind", "what", "protocols", "ports", "ingress"])
 }
 
-/// How to read its events: `{what, columns, artefacts}`. A column's `field` is
-/// a path under `honeypot`, or several names of which the first present counts.
+/// How to read its events: `{what, nameLabel?, columns, artefacts}`. A column's
+/// `field` is a path under `honeypot`, or several names of which the first
+/// present counts. `nameLabel` is there when the recorded name is not a login's.
 pub fn reading(sensor: &str) -> Value {
-    pick(sensor, &["what", "columns", "artefacts"])
+    let mut reading = pick(sensor, &["what", "columns", "artefacts"]);
+    if let Some(label) = CATALOG.get(sensor).and_then(|row| row.get("nameLabel")) {
+        reading["nameLabel"] = label.clone();
+    }
+    reading
 }
 
 /// The document fields the event table needs: every column and the first
@@ -89,6 +94,22 @@ mod tests {
             assert!(!reading["columns"].as_array().unwrap().is_empty(), "{sensor}");
             assert_ne!(about(sensor)["kind"], "", "{sensor}");
         }
+    }
+
+    /// apiary-dashboard#573: the RDP sensor closes before any authentication,
+    /// so nothing in its description may read as a login.
+    #[test]
+    fn rdp_speaks_of_a_claimed_name_not_of_credentials() {
+        let rdp = reading("rdp-honeypot");
+        assert_eq!(rdp["nameLabel"], "Claimed name");
+        assert!(rdp["what"].as_str().unwrap().contains("claimed in its mstshash cookie"));
+        let all = CATALOG["rdp-honeypot"].to_string().to_lowercase();
+        for word in ["credential", "password", "login"] {
+            assert!(!all.contains(word), "{word}");
+        }
+        let cowrie = reading("cowrie");
+        assert!(cowrie["what"].as_str().unwrap().contains("credentials tried"));
+        assert!(cowrie.get("nameLabel").is_none());
     }
 
     #[test]

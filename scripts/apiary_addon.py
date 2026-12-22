@@ -584,6 +584,7 @@ def catalog_entry(a: dict) -> dict:
         "active": a["status"] in ("pilot", "enabled"),
         "kind": d["kind"],
         "what": d["what"],
+        **({"nameLabel": d["nameLabel"]} if "nameLabel" in d else {}),
         "protocols": d["protocols"],
         "ports": [{"proto": p["proto"], "port": p["public"]} for p in public_ports(a)],
         "ingress": d["ingress"],
