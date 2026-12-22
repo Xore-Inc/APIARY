@@ -27,6 +27,11 @@ stays in the Compose project and keeps writing the shared honeyfs and marker
 paths; an implant marker fails the healthcheck and swarm replaces the task,
 which re-merges honeyfs on start (the job autoheal did under Compose).
 
+Logins: `auth_class = AccountList` accepts one password per account from
+`/opt/stacks/apiary/logs/cowrie/lib-cowrie/accounts.txt` (`user:password` lines, mode 0600, uid
+2000). A missing file is generated once at random; an edit applies to the next login without a
+restart. The file is private to the installation, never commit it.
+
 ## Cutover
 
 1. `home-swarm-host-guard` (DNAT-scoped since #3769) is active with `tcp 19022` and `tcp 19023` in
