@@ -104,8 +104,17 @@ async fn state_with(docs: HashMap<String, Value>, live: Value) -> (AppState, Arc
     let url = format!("http://{}", listener.local_addr().expect("stub addr"));
     let app = Router::new().fallback(answer).with_state(stub.clone());
     tokio::spawn(async move { axum::serve(listener, app).await.ok() });
-    let state = AppState {
-        es: Arc::new(es::Es::connect(&url).expect("client")),
+    (state_at(&url), stub)
+}
+
+/// A state whose Elasticsearch does not answer, for tests that never ask it.
+pub(crate) fn offline_state() -> AppState {
+    state_at("http://127.0.0.1:1")
+}
+
+fn state_at(url: &str) -> AppState {
+    AppState {
+        es: Arc::new(es::Es::connect(url).expect("client")),
         trust: Arc::new(trust::Trust::bff_only(None)),
         audit: Arc::new(audit::AuditLogger::new(
             std::env::temp_dir().join("apiary-3910-audit.jsonl"),
@@ -114,8 +123,7 @@ async fn state_with(docs: HashMap<String, Value>, live: Value) -> (AppState, Arc
             std::env::temp_dir().join("apiary-3910-history.jsonl"),
         )),
         observability: Arc::new(obs::Obs::new(String::new())),
-    };
-    (state, stub)
+    }
 }
 
 fn searches(stub: &Stub) -> Vec<String> {
@@ -422,13 +430,14 @@ async fn kpis_without_rollup_coverage_read_the_fallback_snapshot() {
 
 #[tokio::test]
 async fn source_page_reuses_the_snapshot_even_when_the_map_is_empty() {
-    let source = es_answer(json!({"ips": {"buckets": []}, "source_events": {
+    let mut source = es_answer(json!({"ips": {"buckets": []}, "source_events": {
         "doc_count": 3,
         "countries": {
             "buckets": [{"key":"DE","doc_count":2},{"key":"-","doc_count":1}],
             "sum_other_doc_count": 0, "doc_count_error_upper_bound": 0
         }
     }}));
+    source["rows"] = json!([]);
     let (id, doc) = fresh(page_rollup::SOURCES, &source);
     let generated = doc["generated_at"].clone();
     let (state, _) = state_with(HashMap::from([(id, doc)]), es_answer(json!({
@@ -484,6 +493,12 @@ async fn source_export_matches_all_filtered_pages_including_the_second_batch() {
     let (state, stub) = state_with(HashMap::from([("source_tail".into(), tail)]), first).await;
     let snapshot = sources_list::population(&state, Utc::now()).await.unwrap();
     assert_eq!(searches(&stub).len(), 2);
+    // #4951: past the cap the busiest stay and the total still counts all.
+    let capped = sources_list::walk(&state, Utc::now(), 400, std::time::Duration::from_secs(60)).await.unwrap();
+    assert_eq!(capped["rows"].as_array().unwrap().len(), 400);
+    assert_eq!(capped["rows"][0]["events"], 2);
+    assert_eq!(capped["aggregations"]["unique"]["value"], 1003);
+    assert!(sources_list::walk(&state, Utc::now(), 400, std::time::Duration::ZERO).await.is_err(), "the walk has a time limit");
     let docs = HashMap::from([fresh(page_rollup::SOURCES, &snapshot)]);
     let (state, _) = state_with(docs, es_answer(json!({"points": {"doc_count": 0, "by_place": {"buckets": []}}}))).await;
     for (q, expected, cap) in [
@@ -500,8 +515,8 @@ async fn source_export_matches_all_filtered_pages_including_the_second_batch() {
             if answer["pages"] == page { break; }
         }
         assert_eq!(addresses.len(), expected, "{q:?}");
-        let (listed, _) = sources_list::sources(&state).await.unwrap();
-        let response = exports::source_response(&listed, q, cap);
+        let snapshot = sources_list::sources(&state).await.unwrap();
+        let response = exports::source_response(&snapshot.listed, q, cap);
         assert_eq!(response.headers()["x-export-state"], if expected > cap { "limited" } else { "complete" });
         assert_eq!(response.headers()["x-export-limit"], cap.to_string());
         assert_eq!(response.headers()["x-export-rows"], expected.min(cap).to_string());
@@ -509,6 +524,71 @@ async fn source_export_matches_all_filtered_pages_including_the_second_batch() {
         let mut lines = std::str::from_utf8(&bytes).unwrap().lines();
         assert_eq!(lines.next(), Some("ip,country,events,logins,sessions,sensors,first,last"));
         assert!(lines.map(|line| line.split(',').next().unwrap()).eq(addresses.iter().take(cap)));
+    }
+}
+
+fn no_map() -> Value {
+    es_answer(json!({"points": {"doc_count": 0, "by_place": {"buckets": []}}}))
+}
+
+fn source_rows(events: u64) -> Value {
+    json!([{"ip": "192.0.2.1", "country": "NL", "events": events, "logins": 0, "sessions": 1,
+        "sensors": ["cowrie"], "first": "2026-12-20T00:00:00.000Z", "last": "2026-12-21T00:00:00.000Z", "org": "Example"}])
+}
+
+/// #4951: when the worker stops renewing the snapshot, a request serves the
+/// last one and says how old it is. It searches nothing for the list.
+#[tokio::test]
+async fn an_old_source_snapshot_is_served_with_its_age() {
+    let mut source = es_answer(json!({"unique": {"value": 1}, "source_events": {"doc_count": 0, "countries": {
+        "buckets": [], "sum_other_doc_count": 0, "doc_count_error_upper_bound": 0
+    }}}));
+    source["rows"] = source_rows(7);
+    let doc = snapshot_doc(page_rollup::SOURCES, Utc::now() - Duration::hours(3), &source);
+    let (state, stub) = state_with(HashMap::from([(page_rollup::SOURCES.to_string(), doc)]), no_map()).await;
+    let load = || crate::sources_list::page(State(state.clone()), None, Query(Default::default()));
+    let page = load().await.unwrap().0;
+    assert_eq!(page["rows"][0]["ip"], "192.0.2.1");
+    assert!(page["snapshot_age_seconds"].as_i64().unwrap() >= 3 * 3600);
+    assert!(page["listed_note"].as_str().unwrap().contains("The list is 3 hours old"));
+    let fleet = searches(&stub).iter().filter(|path| path.contains("suricata-v2")).count();
+    assert_eq!(fleet, 1, "the map's search only: {:?}", searches(&stub));
+    let metrics = state.observability.metrics.render();
+    assert!(metrics.contains("apiary_backend_page_expired_reads_total{page=\"sources\"} 1"), "{metrics}");
+    // `/api/v1/sources` promises recent data, so it does not take the old one.
+    assert!(crate::sources_list::recent(&state).await.is_none());
+}
+
+/// #4951: with no usable snapshot (none, too old, or in the layout before
+/// this one) a request reads the busiest addresses in one search.
+#[tokio::test]
+async fn without_a_snapshot_the_source_page_reads_the_busiest_and_says_so() {
+    let live = es_answer(json!({
+        "unique": {"value": 53_577},
+        "ips": {"buckets": [{"key": "192.0.2.9", "doc_count": 12, "org": {"buckets": [{"key": "Example"}]}}]},
+        "source_events": {"doc_count": 12, "countries": {
+            "buckets": [{"key": "NL", "doc_count": 12}], "sum_other_doc_count": 0, "doc_count_error_upper_bound": 0
+        }},
+        "points": {"doc_count": 0, "by_place": {"buckets": []}}
+    }));
+    let mut old = es_answer(json!({"unique": {"value": 1}}));
+    old["rows"] = source_rows(7);
+    let too_old = snapshot_doc(page_rollup::SOURCES, Utc::now() - Duration::hours(25), &old);
+    let mut buckets = snapshot_doc(page_rollup::SOURCES, Utc::now(), &live);
+    buckets["request"] = json!("the fingerprint of the bucket layout");
+    for doc in [None, Some(too_old), Some(buckets)] {
+        let docs = doc.into_iter().map(|doc| (page_rollup::SOURCES.to_string(), doc)).collect();
+        let (state, stub) = state_with(docs, live.clone()).await;
+        let page = crate::sources_list::page(State(state.clone()), None, Query(Default::default())).await.unwrap().0;
+        assert_eq!(page["rows"][0]["ip"], "192.0.2.9");
+        assert_eq!(page["truncated"], true);
+        assert_eq!(page["stats"]["unique"], 53_577);
+        assert!(page["listed_note"].as_str().unwrap().contains("The busiest 1 of 53,577 sources are listed."));
+        let fleet = searches(&stub).iter().filter(|path| path.contains("suricata-v2")).count();
+        assert!(fleet <= 2, "one search for the list, one for the map: {:?}", searches(&stub));
+        let response = crate::exports::ips_csv(State(state), Query(serde_json::from_value(json!({"q": "NL"})).unwrap()))
+            .await.unwrap().into_response();
+        assert_eq!(response.headers()["x-export-state"], "limited", "a truncated list may lack matches");
     }
 }
 
