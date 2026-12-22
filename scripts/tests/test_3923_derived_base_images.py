@@ -15,6 +15,7 @@ Each case runs the real scripts copied into a throwaway git repository.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -176,3 +177,36 @@ def test_label_lookup_drops_the_tag_skopeo_refuses(monkeypatch):
     assert seen[-1][-1] == f"docker://ghcr.io/xore-inc/base-golang@sha256:{D_NEW}"
     mod.image_label(f"localhost:5000/base-x@sha256:{D_NEW}", "k")
     assert seen[-1][-1] == f"docker://localhost:5000/base-x@sha256:{D_NEW}"
+
+
+def test_a_pull_request_builds_only_the_definitions_it_changes(tmp_path):
+    spec = importlib.util.spec_from_file_location("base_images", SCRIPTS / "base-images.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.REPO_ROOT = tmp_path
+    module.MANIFEST = tmp_path / "base-images/images.yml"
+    names = ("alpine-3.25", "node-26", "zeek-9")
+
+    def write(tags: dict) -> None:
+        rows = "".join(
+            f"  - {{dir: {n}, name: {n}, tag: '{tags.get(n, 1)}', upstream: 'x:1'}}\n"
+            for n in names
+        )
+        module.MANIFEST.write_text(f"images:\n{rows}")
+
+    for name in names:
+        (tmp_path / "base-images" / name).mkdir(parents=True)
+        (tmp_path / "base-images" / name / "Dockerfile").write_text("FROM x\n")
+    write({})
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+
+    def changed() -> list[str]:
+        return [r["dir"] for r in module.changed_since(module.load(), "HEAD")]
+
+    assert changed() == ["alpine-3.25"]  # only the loop itself changed: one sample
+    (tmp_path / "base-images/node-26/Dockerfile").write_text("FROM y\n")
+    assert changed() == ["node-26"]
+    write({"zeek-9": 2})
+    assert changed() == ["node-26", "zeek-9"]

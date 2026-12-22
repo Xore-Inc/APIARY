@@ -316,15 +316,15 @@ reference the repository pulls is scanned with the same flags.
 | step | what happens |
 |---|---|
 | plan (daily 02:20 UTC, push to `main` under `base-images/`, manual) | a definition is rebuilt when no consumer pins it yet, its pinned output was built from another Dockerfile (label `apiary.base-image.definition`), its upstream tag moved to a new digest, or its pinned output has fixable CRITICAL/HIGH findings now (or cannot be measured). A manual run with `force` rebuilds all. An unchanged, clean image is not rebuilt, so nothing is re-pinned without a reason. |
-| build | `--pull --no-cache`, pushed as `<tag>` and `<tag>-<run id>`, scanned with the gate's flags (a dirty image fails its row and is not re-pinned), digest-bound SBOM uploaded with the digest. On a pull request the rows build and scan without pushing. |
+| build | `--pull --no-cache`, pushed as `<tag>` and `<tag>-<run id>`, scanned with the gate's flags (a dirty image fails its row and is not re-pinned), digest-bound SBOM uploaded with the digest. On a pull request only the definitions it changes are built and scanned, without pushing (one small one when it changes the loop itself); all of them take two hours. |
 | re-pin | the clean digests replace every digest-pinned consumer ref of the upstream `repo:tag` (any spelling) and of the derived image, in Dockerfiles, compose/stack files, shell, units and Python outside `base-images/`, docs, tests and vendored trees. A moved upstream digest is written into the definition. The PR (label `base-image-repin`) supersedes any older open one and names rows that were rebuilt but not clean. |
 
 The Xore-Inc organization does not allow GitHub Actions to create pull
 requests (an organization setting; it is not changed for this), so the job
 pushes `ci/base-image-repin-<run id>` and comments on #3923 with the branch,
-the operator step and the finished PR body. **Operator step**: the
-orchestrator (or whoever reads the comment) opens the PR from a machine with
-`gh` logged in:
+the operator step and the finished PR body. A machine with `gh` logged in opens
+the PR. With `--auto` the script is meant for a timer: it does nothing when the
+newest branch already had a PR or its pins are on `main`. By hand:
 
 ```bash
 scripts/open-base-image-repin-pr.sh [<run id>]   # default: the newest ci/base-image-repin-* branch
