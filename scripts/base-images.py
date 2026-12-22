@@ -171,10 +171,38 @@ def image_label(ref: str, key: str) -> str | None:
     return (json.loads(proc.stdout).get("Labels") or {}).get(key)
 
 
+# What a pull request builds when it changes the loop but no definition.
+SAMPLE = "alpine-3.25"
+
+
+def changed_since(rows: list[dict], rev: str) -> list[dict]:
+    """The definitions whose directory or images.yml row differs from REV."""
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=REPO_ROOT, check=True, capture_output=True, text=True
+        ).stdout
+
+    files = git("diff", "--no-renames", "--name-only", rev, "--", "base-images/").splitlines()
+    dirs = {f.split("/")[1] for f in files}
+    before = {
+        r["dir"]: {**r, "tag": str(r["tag"])}
+        for r in yaml.safe_load(git("show", f"{rev}:base-images/images.yml"))["images"]
+    }
+    changed = []
+    for row in rows:
+        old = before.get(row["dir"])
+        if row["dir"] in dirs or old is None or any(row[k] != v for k, v in old.items()):
+            changed.append(row)
+    return changed or [r for r in rows if r["dir"] == SAMPLE]
+
+
 def cmd_plan(rows: list[dict], args) -> int:
     """A definition is rebuilt when any of these holds (reason on stderr):
 
-    forced          workflow_dispatch with force, or a pull_request (build check)
+    forced          workflow_dispatch with force
+    changed         a pull_request changes the definition (build check; every
+                    other definition is left out, --changed-since)
     unpinned        no consumer pins its output yet (first adoption)
     definition      the pinned output was built from a different Dockerfile
     upstream        the upstream tag now resolves to a newer digest
@@ -184,6 +212,8 @@ def cmd_plan(rows: list[dict], args) -> int:
     Nothing else triggers a rebuild, so an unchanged clean image is not
     re-pinned (and redeployed) just because a week passed.
     """
+    if args.changed_since:
+        rows = changed_since(rows, args.changed_since)
     plan = []
     for row in rows:
         pinned = pinned_from(row).split("@", 1)[1]
@@ -191,6 +221,8 @@ def cmd_plan(rows: list[dict], args) -> int:
         reasons = []
         if args.force:
             reasons.append("forced")
+        if args.changed_since:
+            reasons.append("changed")
         outputs = pinned_outputs(row)
         if not outputs:
             reasons.append("unpinned")
@@ -308,6 +340,7 @@ def main(argv: list[str] | None = None) -> int:
     o.add_argument("digest")
     pl = sub.add_parser("plan")
     pl.add_argument("--force", action="store_true")
+    pl.add_argument("--changed-since", metavar="REV")
     h = sub.add_parser("definition-hash")
     h.add_argument("dir")
     args = p.parse_args(argv)

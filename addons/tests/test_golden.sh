@@ -67,17 +67,10 @@ cannot_run() {
 command -v docker >/dev/null 2>&1 || cannot_run "docker is not installed"
 docker info >/dev/null 2>&1 || cannot_run "docker daemon is not reachable"
 # Both images are pinned by digest, so a local copy is as good as a pull.
-have_image() {
-  local try
-  docker image inspect "$1" >/dev/null 2>&1 && return 0
-  for try in 1 2 3; do
-    docker pull -q "$1" >/dev/null && return 0
-    sleep $((try * 10))
-  done
-  return 1
-}
 for img in "$ES_IMAGE" "$FB_IMAGE"; do
-  have_image "$img" || cannot_run "could not pull $img"
+  docker image inspect "$img" >/dev/null 2>&1 ||
+    "$src_root/scripts/ci-retry.sh" --attempts 3 -- docker pull -q "$img" >/dev/null ||
+    cannot_run "could not pull $img"
 done
 
 container="es-addon-golden-$$"

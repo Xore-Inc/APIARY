@@ -597,7 +597,7 @@ GID=$(getent group deploy-runner | cut -d: -f3)
 install -d -m 2775 -o root -g "$GID" \
   /var/dockge/stacks/apiary/logs/enriched \
   /var/dockge/stacks/apiary/state/ip-enrichment-worker
-docker restart hp-apiary-worker-enrichment
+docker service update --force backend-workers_enrichment
 ```
 
 `logs/enriched/*.json` fill within a minute.

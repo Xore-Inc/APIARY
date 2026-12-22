@@ -195,7 +195,7 @@ already use that name; it is a rename-with-a-twist, not a rename.
 
 ### Worker loops that write files (#3719)
 
-The `ip-enrichment` loop (`hp-apiary-worker-enrichment`, `network_mode: none`) only writes
+The `ip-enrichment` loop (service `backend-workers_enrichment`) only writes
 files, so Elasticsearch says nothing about it. It twice sat `(healthy)` for days while it
 could not open a single output (the host directories were left root-owned after a rebuild).
 It now registers with `loop_health`, and `/livez` answers **503** with the reasons in
@@ -325,7 +325,7 @@ echo "GIT_SHA=$(git rev-parse HEAD)" >> /var/dockge/stacks/honeypot-dashboard/.e
 
 followed by the `POST /projects/{id}/build` that a content-change sync does
 *not* do. CI (`.github/workflows/containers.yml`) passes `github.sha` for the
-two Dockerfiles that declare the arg.
+one Dockerfile that declares the arg.
 
 **Running the check.** `scripts/verify-deploy.sh` compares the live revision,
 the image label, and an expected revision — which it takes from `origin/main`
@@ -334,13 +334,18 @@ in a real clone, or from an argument:
 ```console
 # On a host with a clone of apiary, the full check:
 scripts/verify-deploy.sh --healthz-exec \
-  'docker exec hp-apiary-backend curl -sf http://172.16.6.200:8081/healthz' \
-  --image apiary-backend:latest
+  'docker exec $(docker ps -qf name=backend-api_api) curl -sf http://127.0.0.1:8081/healthz' \
+  --image "$(docker service inspect backend-api_api --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}')"
 
 # Without one, name the expected revision yourself:
 scripts/verify-deploy.sh --behind-days 0 "$(git rev-parse origin/main)" \
-  --healthz-exec 'docker exec hp-apiary-backend curl -sf http://172.16.6.200:8081/healthz'
+  --healthz-exec 'docker exec $(docker ps -qf name=backend-api_api) curl -sf http://127.0.0.1:8081/healthz'
 ```
+
+CI keeps an image whose sources did not change (#4995), so the newest image can
+carry the revision of an earlier commit. Add
+`--same-path arcane/home/honeypot-dashboard/backend-service` to accept that when
+the sources are the same in both commits.
 
 The dashboard (Xore-Inc/apiary-dashboard) carries its revision in the image
 label `org.opencontainers.image.revision` (`docker image inspect` of the
@@ -861,9 +866,9 @@ partial set — it takes the named stacks whole, in dependency order.
 | --- | --- | --- |
 | `honeypot-elk` | the swarm stacks `elasticsearch`, `kibana` (#3596) and `elk` (filebeat, zeek-proxy, arkime-capture, arkime-viewer, evebox, pcap-sync, extracted-file-importer; #4806), all `apiary.pause: never`; Compose keeps only the one-shots; `hp-filebeat-relay` (#3592) and `hp-elasticsearch-shim` (#4892) are stopped legacy copies, like the other Compose containers | The capture pipeline. Freezing `arkime-capture`/`zeek-proxy`/`pcap-sync` stops packet capture at the point of arrival — silent data loss. Freezing `hp-elasticsearch` stalls every sensor's event write. Not a decoy; it is what makes the decoys worth running. Highest single allocation on the host (~10.6 GiB) and the least safe to interrupt. |
 | `apiary-dashboard` | the swarm stack `dashboard` (`apiary.pause: never`) since #3592 group 6; its session store is the swarm stack `dashboard-sessions` (#3596). `hp-apiary-dashboard` and `hp-apiary-dashboard-oidc-sessions-relay` are the stopped Compose rollback | The operator surface (Xore-Inc/apiary-dashboard). A frozen dashboard means you cannot observe the stand-down you are performing — which defeats the point of recording it. |
-| `honeypot-dashboard` | `hp-apiary-backend-mounted` | The mounted write API (analyzer submissions, Workbench). Freezing it makes every submission hang instead of failing cleanly. |
-| `honeypot-backend-workers` | `hp-apiary-worker`, `-worker-enrichment`, `-worker-importer`, `-worker-payload-inventory`, `hp-services-adapter` | The ES write consumers and the service-control adapter (#3575). Freezing the workers buffers Elasticsearch bulk queues; a frozen adapter makes every service action hang. |
-| `honeypot-dashboard-backend` | `hp-apiary-backend` | Auth and API surface. A frozen backend fails every dashboard and CLI call with a hang, not a clean error. |
+| `honeypot-dashboard` | the service `backend-api_mounted` | The mounted write API (analyzer submissions, Workbench). Freezing it makes every submission hang instead of failing cleanly. |
+| `honeypot-backend-workers` | the swarm stack `backend-workers` | The ES write consumers and the service-control adapter (#3575). Freezing the workers buffers Elasticsearch bulk queues; a frozen adapter makes every service action hang. |
+| `honeypot-dashboard-backend` | the service `backend-api_api` | Auth and API surface. A frozen backend fails every dashboard and CLI call with a hang, not a clean error. |
 | `honeypot-keycloak` | `hp-keycloak`, `hp-keycloak-postgres` | Identity tier. Dashboard, Arcane and the OIDC login tests all authenticate through it. |
 | `honeypot-arcane` | `hp-arcane` | GitOps control plane — the container that would *re-create* a paused decoy on its next sync, so freezing it is arguably necessary. But it is also what reconciles the fleet, and a control plane held frozen across a long leg cannot report or repair drift. Reconcile first, pause decoys, do not freeze the orchestrator. |
 | `honeypot-utilities` | the swarm stack `utilities` (docker-socket-proxy, disk-space-monitor, docker-hygiene, log-maintenance, reporter, autoheal; #4806), all `apiary.pause: never`. The Compose containers are stopped legacy copies | Host watchdogs. Freezing the disk and hygiene monitors during exactly the memory-hungry leg they exist to catch removes the guard against the failure you are creating. `hp-docker-socket-proxy` is also the socket autoheal drives. |

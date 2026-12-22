@@ -39,7 +39,32 @@ SUITE_VERSION = "revdeck-v3"
 # 64k: the phase-1 runs showed 32k overflowing on the candidates' first turn.
 PRODUCTION_OPTIONS = {"temperature": 0.2, "seed": 144, "num_ctx": 65536, "num_predict": 4096}
 MAX_TOOL_ROUNDS_FIRST = 12  # Rev·Deck's _DEFAULT_MAX_AUTONOMOUS_STEPS
-CONTAINER = os.environ.get("LLMBENCH_REVDECK_CONTAINER", "ghidra-revdeck-1")
+REVDECK_SERVICE = "ghidra_revdeck"
+
+
+def revdeck_container() -> str:
+    """The running Rev·Deck task (#5007), or LLMBENCH_REVDECK_CONTAINER."""
+    if name := os.environ.get("LLMBENCH_REVDECK_CONTAINER"):
+        return name
+    names = subprocess.run(
+        [
+            "docker",
+            "ps",
+            "--filter",
+            f"label=com.docker.swarm.service.name={REVDECK_SERVICE}",
+            "--filter",
+            "status=running",
+            "--format",
+            "{{.Names}}",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    if len(names) != 1:
+        raise RuntimeError(f"expected one running {REVDECK_SERVICE} task, found {names or 'none'}")
+    return names[0]
+
 
 # Fixed regression cases (#4338 part C): always in the suite, whatever
 # max_cases is, and scored pass/fail on top of the usual score. The WannaCry
@@ -158,7 +183,7 @@ class ToolBridge:
     """Rev·Deck's own tool validator and dispatcher, as a long-lived process
     inside the ghidra-revdeck container (stdin/stdout JSON lines)."""
 
-    def __init__(self, container: str = CONTAINER, command: list[str] | None = None):
+    def __init__(self, container: str | None = None, command: list[str] | None = None):
         self.proc = subprocess.Popen(
             command
             or [
@@ -167,7 +192,7 @@ class ToolBridge:
                 "-i",
                 "-w",
                 "/app/webui",
-                container,
+                container or revdeck_container(),
                 "python3",
                 "-u",
                 "-c",
@@ -327,7 +352,7 @@ def build(
                 "exec",
                 "-w",
                 "/app/webui",
-                CONTAINER,
+                revdeck_container(),
                 "python3",
                 "-c",
                 "import json, tools; print(json.dumps([s.openai_schema() for s in tools.REGISTRY.values()]))",

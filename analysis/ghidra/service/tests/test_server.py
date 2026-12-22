@@ -16,6 +16,7 @@ import base64
 import io
 import json
 import os
+import random
 import socket
 import stat
 import subprocess
@@ -209,14 +210,23 @@ def wait_status(base, job_id, timeout=10):
 
 
 def free_port():
-    """A port the kernel just handed out, not a hardcoded one. Several CI
-    jobs share one self-hosted runner host, so two concurrent runs of this
-    file on fixed ports collide: the loser's server exits on EADDRINUSE
-    while its own wait_health() happily talks to the winner's server, and
-    both then drive one server's job directory."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A free port that no other process is about to take. Several CI jobs
+    share one self-hosted runner host, so fixed ports collide: the loser's
+    server exits on EADDRINUSE while its own wait_health() happily talks to
+    the winner's server. Port 0 is not enough either: the kernel hands it out
+    of the range every outgoing connection uses (32768 and up), so it can be
+    gone before the server binds it."""
+    while True:
+        port = random.randrange(20000, 32768)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
+
+
+SERVERS = {}
 
 
 def run_server(fake_headless_script, port, data_dir, extra_env=None):
@@ -234,9 +244,11 @@ def run_server(fake_headless_script, port, data_dir, extra_env=None):
     )
     if extra_env:
         env.update(extra_env)
-    return subprocess.Popen(
+    proc = subprocess.Popen(
         [sys.executable, SERVER], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     )
+    SERVERS[f"http://127.0.0.1:{port}"] = proc
+    return proc
 
 
 def fake_ghidra_install(root, version):
@@ -256,9 +268,13 @@ def fake_ghidra_install(root, version):
     return install
 
 
-def wait_health(base, timeout=10):
+def wait_health(base, timeout=60):
+    proc = SERVERS[base]
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            output = proc.stdout.read().decode(errors="replace")
+            raise RuntimeError(f"server exited with {proc.returncode}:\n{output[-2000:]}")
         try:
             resp = get(f"{base}/v1/health")
             if resp.get("status") == "ok":

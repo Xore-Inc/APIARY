@@ -9,12 +9,15 @@ more.
 
 ## The chain
 
-1. **Merge to `main`.** `.github/workflows/containers.yml` builds and pushes
+1. **Merge to `main`.** `.github/workflows/containers.yml` publishes
    `ghcr.io/xore-inc/honeypot-backend-service:sha-<short>` (and
-   `honeypot-services-adapter:sha-<short>`) for every main commit.
-2. **Read the digest.** Take it from that Containers run, job
-   `backend-service` (or `services-adapter`), from the line
-   `pushing manifest for ghcr.io/xore-inc/honeypot-backend-service:sha-<short>@sha256:…`.
+   `honeypot-services-adapter:sha-<short>`) for every main commit. It builds an
+   image only when its sources changed; otherwise the new tag points at the
+   digest that was there before, and there is nothing to deploy.
+2. **Read the digest.** Take it from the table in the summary of that Containers
+   run (job `Image digest manifest`), or from its artifact:
+   `gh run download <run-id> -n image-digests`, then
+   `jq -r '.images["backend-service"].digest' image-digests.json`.
    With GHCR credentials, `docker buildx imagetools inspect
    ghcr.io/xore-inc/honeypot-backend-service:sha-<short> --format
    '{{.Manifest.Digest}}'` gives the same value.
@@ -39,8 +42,10 @@ more.
 5. **Verify the running code, not the machinery.**
    - `docker service inspect backend-api_api --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}'`
      shows the new digest, and the task was created after the merge.
-   - `/livez` reports the merged commit as `revision` (#3315), and the boot
-     log line carries it too.
+   - `/livez` reports the commit the image was built from as `revision`
+     (#3315), and the boot log line carries it too. That is `source_commit` in
+     the digest manifest: the merged commit, or an earlier one when the merge
+     did not touch the backend.
    - `/readyz` and `/healthz` answer 200 on `backend-service:8081` from
      `backend-api_bff`. The dashboard's `/readyz` and `/healthz` answer 200
      and `/` answers 307 on `10.8.0.2:19092`.
@@ -80,15 +85,35 @@ Until 2026-12-21 the API was a local build: sync `honeypot-dashboard` first
 `honeypot-dashboard-backend` (the only project that built
 `apiary-backend:latest`), then redeploy `honeypot-dashboard`. The workers ran
 the GHCR image pinned in `honeypot-backend-workers/.env`. Those three Arcane
-projects now hold only the stopped `legacy` rollback copies, and their
-containers are removed under #3956. Do not build or redeploy them.
+projects run nothing any more. Do not build or redeploy them.
 
 ## Rollback
 
-- **Bad build:** `ops/swarm/stackctl.py rollback backend-api` (and
-  `backend-workers`) returns each service to its previous spec. Then revert
-  the re-pin commit, because the next sync would apply it again.
-- **Back to Compose:** see the Rollback sections of
-  `swarm/stacks/backend-api/README.md`,
-  `swarm/stacks/backend-workers/README.md` and
-  `swarm/stacks/dashboard/README.md`.
+The way back is the previous image digest. The Compose copies of the backend,
+the workers and Filebeat are gone (#5006): they could no longer reach
+Elasticsearch and held an old service credential.
+
+1. **Fast, no commit:** swarm keeps the spec from before the last update.
+   Check that it holds the digest you want, because a restart from the
+   services page or `docker service update --force` also counts as an update
+   and leaves the same digest in both:
+
+   ```bash
+   # on the homeserver
+   docker service inspect backend-workers_worker --format \
+     '{{.Spec.TaskTemplate.ContainerSpec.Image}} <- {{with .PreviousSpec}}{{.TaskTemplate.ContainerSpec.Image}}{{end}}'
+   # on the workstation, one service or (without -s) the whole stack
+   ops/swarm/stackctl.py rollback backend-workers -s backend-workers_worker
+   ```
+
+   Then revert the re-pin commit on `main`: until that is merged, the next
+   `deploy` or sync applies the new digest again.
+2. **Any older digest:** put it into `swarm/stacks/backend-api/stack.yml` and
+   `swarm/stacks/backend-workers/stack.yml` in a PR (the digests are in the
+   files' git history, and GHCR keeps the images), then `stackctl deploy` both
+   stacks after the merge.
+
+Going forward again is a normal `ops/swarm/stackctl.py deploy <stack>`. The
+API and the workers have to run the same backend build, so roll both stacks
+back unless the fault is in `services-adapter` alone. The same two steps work
+for every other stack, Filebeat (`elk`) included.

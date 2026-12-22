@@ -822,6 +822,39 @@ class ReservationTest(unittest.TestCase):
             stackctl.repair_reservations(api, "probe", self.wanted)
             self.assertEqual(stackctl.cmd_status(api, args), 0)
 
+    def ensure(self, api, dry_run=False):
+        sync = {
+            "id": "s1",
+            "targetType": "swarm_stack",
+            "projectName": "probe",
+            "branch": "main",
+            "composePath": "swarm/stacks/probe/stack.yml",
+            "lastSyncCommit": "c",
+        }
+        api.syncs_rows = [sync]
+        plan = stackctl.SyncPlan("probe", "ok", {}, "s1")
+        with (
+            mock.patch.object(
+                stackctl, "repo_stacks", return_value={"probe": "swarm/stacks/probe/stack.yml"}
+            ),
+            mock.patch.object(stackctl, "resolve_repository", return_value="repo"),
+            mock.patch.object(stackctl, "plan_syncs", return_value=[plan]),
+            mock.patch.object(stackctl, "fetch_ref", return_value="c"),
+            mock.patch.object(stackctl, "show", return_value=GPU_STACK),
+        ):
+            args = argparse.Namespace(
+                stacks=["probe"], repository="apiary", branch="main", dry_run=dry_run, timeout=30
+            )
+            return stackctl.cmd_ensure(api, args)
+
+    def test_ensure_repairs_the_reservation_of_a_sync_that_already_matches(self):
+        api = DroppingArcane({"a": svc(), "b": svc(name="probe_relay")})
+        self.assertEqual(self.ensure(api, dry_run=True), 1, "a dry run only reports")
+        self.assertEqual(self.puts(api), [])
+        self.assertEqual(self.ensure(api), 0)
+        self.assertEqual(len(self.puts(api)), 1)
+        self.assertEqual(self.ensure(api, dry_run=True), 0)
+
 
 class ListTest(unittest.TestCase):
     """`stackctl list` must not crash on a sync row or live stack without a

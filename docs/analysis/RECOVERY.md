@@ -51,7 +51,7 @@ On a replacement host:
 4. Start setup jobs and sensors, then run `sudo python3 analysis/verify-stack.py`. It
    signs with the `diagnostics` service identity (#4424, root-only key under
    `/etc/apiary/service-identities`), reads the backend's source-health
-   directly (`docker exec` into `hp-apiary-backend`) and exits nonzero on any
+   directly (`docker exec` into the `backend-api_api` task) and exits nonzero on any
    failure.
 
 Never restore a volume archive into a running container. Captured malware must

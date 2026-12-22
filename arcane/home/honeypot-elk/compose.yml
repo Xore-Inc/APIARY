@@ -45,7 +45,7 @@ x-runtime-defaults: &runtime-defaults
 services:
   elasticsearch:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:c0cab173f756cfbb131ac7bf9b75804e38bf4b092120403f0b3473346ced185a
+    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:8a154f8b4818f17af8fcac1e81419c07af4a56b70d1fdd55bc8b11662f96fdf7
     container_name: hp-elasticsearch
     # #3596 (swarm phase 9 leg D): Elasticsearch runs as
     # swarm/stacks/elasticsearch on the same volume. This container is the
@@ -223,7 +223,7 @@ services:
           memory: 128M
   kibana:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-kibana:9.6.0@sha256:0f2aca632609447417085bac215a979834a563c63b300dd3858e1a6298a41e7b
+    image: ghcr.io/xore-inc/base-kibana:9.6.0@sha256:cdbdb4a76a3e9685e7bb17b6b05f4f7f2a47e5b7dbf30c054a1667814db858eb
     container_name: hp-kibana
     # #3596 (swarm phase 9): Kibana runs as swarm/stacks/kibana. This
     # container is the rollback only: kept stopped, never started by a
@@ -328,7 +328,7 @@ services:
 
   filebeat:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:3671243afc8617c5dccc47c7e15ac9837927040b92937347f722cb912c69283b
+    image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:5813fa4612d124d52cb2a8ead2a976f9fc4a5c1fdea1059c6d19b2ecfe073e8b
     container_name: hp-filebeat
     # #4806 (#3587 phase D step 4): LEGACY, the rollback for the swarm
     # stack elk (filebeat); not started by a plain `up`.

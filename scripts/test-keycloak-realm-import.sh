@@ -112,6 +112,14 @@ sed -E "s|https://[a-zA-Z0-9.-]*\\.example\\.invalid|http://127.0.0.1:${kc_port}
 # domain substituted -- so world-readable is fine.
 chmod 644 "${rendered_realm}"
 
+# #4995: fetch missing images first, with retries. A registry hiccup in the
+# middle of the test otherwise fails it with exit 125. Images that are here are
+# not asked for again: Docker Hub limits how often one address may ask.
+for image in $(grep -oE '[a-z0-9./-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' "${BASH_SOURCE[0]}" | sort -u); do
+  docker image inspect "${image}" >/dev/null 2>&1 ||
+    "$(dirname "${BASH_SOURCE[0]}")/ci-retry.sh" -- docker pull -q "${image}" >/dev/null
+done
+
 docker network create "${network}" >/dev/null
 
 docker run -d --name "${pg}" --network "${network}" \
@@ -129,7 +137,7 @@ docker run -d --name "${kc}" --network "${network}" -p "127.0.0.1:${kc_port}:808
   -e "KC_HOSTNAME=http://127.0.0.1:${kc_port}" -e KC_HTTP_ENABLED=true -e KC_HEALTH_ENABLED=true \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=test-admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=test-only-not-real \
   -v "${rendered_realm}:/opt/keycloak/data/import/apiary-realm.json:ro" \
-  quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222 \
+  ghcr.io/xore-inc/base-keycloak:26.8.4@sha256:89b191f6dc6834fd8794dd21c5c7b4be6a8c138089d212bead3717809d442a89 \
   start --http-port=8080 --import-realm >/dev/null
 
 printf 'Waiting for realm import against a real Postgres (up to 240s)...\n'
