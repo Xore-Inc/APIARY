@@ -282,6 +282,12 @@ pub struct EventRow {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub headline: String,
     pub detail: String,
+    /// What the line means, from fixed rules over the recorded fields
+    /// (#5133, `readings`). Absent when no rule matched: nothing is guessed.
+    /// It is an addition; `detail` and `record` are what they were. Its
+    /// offsets point into `detail`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reading: Option<crate::readings::Reading>,
     pub session: String,
     /// Detail-pane pivot groups (#1653) — see EventPivots.
     pub pivots: EventPivots,
@@ -739,8 +745,11 @@ pub fn row_from_source(src: &Value) -> EventRow {
     let src_ip = attacker_ip(src);
     let detail = detail_for(&sensor, src);
     let headline = crate::event_detail::headline_of(&detail);
+    // `src` is already past the secrets boundary, as `detail` is.
+    let reading = crate::readings::for_event(&sensor, &src["honeypot"], &detail);
     EventRow {
         headline,
+        reading,
         src_ip_claimed: {
             let claimed = text(&src["honeypot"]["src_ip_claimed"]);
             // Never echo our own address as a claim, for the same reason
