@@ -90,12 +90,65 @@ pub fn family_for_path(path: &str) -> String {
 }
 
 fn status_class(status: u16) -> &'static str {
+    if status == CALLER_GONE {
+        return "dropped";
+    }
     match status / 100 {
         2 => "2xx",
         3 => "3xx",
         4 => "4xx",
         5 => "5xx",
         _ => "other",
+    }
+}
+
+/// What nginx logs for the same case: the caller closed the connection
+/// before there was an answer. Never sent to anybody.
+const CALLER_GONE: u16 = 499;
+
+/// A request between its start and its answer (#5000). When the caller gives
+/// up (the dashboard does after 30 s), the server drops the handler's future
+/// and nothing after its `await` runs, so the record is made on drop.
+struct InFlight {
+    observability: std::sync::Arc<Obs>,
+    started: std::time::Instant,
+    family: String,
+    method: String,
+    path: String,
+    request_id: String,
+    answered: bool,
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        if self.answered {
+            return;
+        }
+        let duration_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        // A panicking handler unwinds through here too; the caller did not leave.
+        let status = if std::thread::panicking() { 500 } else { CALLER_GONE };
+        self.observability.metrics.record(&self.family, status, duration_ms);
+        tracing::warn!(
+            request_id = %self.request_id, method = %self.method, path = %self.path, status, duration_ms,
+            "request ended without an answer"
+        );
+        self.observability.log_request(self.line(status, duration_ms));
+    }
+}
+
+impl InFlight {
+    fn line(&self, status: u16, duration_ms: u64) -> serde_json::Value {
+        json!({
+            "@timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "event.category": "api_request",
+            "service": "backend-service",
+            "request.id": self.request_id,
+            "http.request.method": self.method,
+            "url.path": self.path,
+            "status_code": status,
+            "duration_ms": duration_ms,
+            "level": match status { 500.. => "error", CALLER_GONE => "warn", _ => "info" },
+        })
     }
 }
 
@@ -117,6 +170,19 @@ pub struct Obs {
 impl Obs {
     pub fn new(log_file: String) -> Self {
         Self { metrics: Metrics::new(), log_file, sink_lock: tokio::sync::Mutex::new(()) }
+    }
+
+    /// Appends one line to the durable request log without holding up the
+    /// request. Without a runtime (the process is shutting down) it is lost.
+    fn log_request(self: &std::sync::Arc<Self>, line: serde_json::Value) {
+        if self.log_file.is_empty() {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let observability = self.clone();
+        runtime.spawn(async move {
+            append_line(Path::new(&observability.log_file), &observability.sink_lock, MAX_SINK_BYTES, &line).await;
+        });
     }
 }
 
@@ -359,7 +425,15 @@ pub async fn observe(
     let uri_path = request.uri().path().to_string();
     let inbound = headers.get("x-request-id").and_then(|v| v.to_str().ok()).map(str::to_string);
     let request_id = mint_request_id(inbound.as_deref());
-    let family = family_for_path(&uri_path);
+    let mut in_flight = InFlight {
+        observability: state.observability.clone(),
+        started,
+        family: family_for_path(&uri_path),
+        method: method.clone(),
+        path: uri_path.clone(),
+        request_id: request_id.clone(),
+        answered: false,
+    };
 
     // Named span fields put the id into every log line any inner handler
     // emits — grepping stdout for one id answers which handler ran and what
@@ -380,45 +454,25 @@ pub async fn observe(
     }
     .instrument(span)
     .await;
+    in_flight.answered = true;
 
     let status = response.status().as_u16();
     let dev = response.extensions().get::<crate::trust::DevRequest>().is_some();
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    state.observability.metrics.record(&family, status, duration_ms);
+    state.observability.metrics.record(&in_flight.family, status, duration_ms);
 
     let mut response = response;
     if let Ok(value) = HeaderValue::from_str(&request_id) {
         response.headers_mut().insert("x-request-id", value);
     }
 
-    if !state.observability.log_file.is_empty() {
-        let mut line = json!({
-            "@timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            "event.category": "api_request",
-            "service": "backend-service",
-            "request.id": request_id,
-            "http.request.method": method,
-            "url.path": uri_path,
-            "status_code": status,
-            "duration_ms": duration_ms,
-            "level": if status >= 500 { "error" } else { "info" },
-        });
-        // Only a dev request carries the field (#3866): a production line is
-        // byte for byte what it was.
-        if dev {
-            line["credential"] = json!("dev");
-        }
-        let observability = state.observability.clone();
-        tokio::spawn(async move {
-            append_line(
-                Path::new(&observability.log_file),
-                &observability.sink_lock,
-                MAX_SINK_BYTES,
-                &line,
-            )
-            .await;
-        });
+    let mut line = in_flight.line(status, duration_ms);
+    // Only a dev request carries the field (#3866): a production line is
+    // byte for byte what it was.
+    if dev {
+        line["credential"] = json!("dev");
     }
+    state.observability.log_request(line);
     response
 }
 
@@ -493,6 +547,40 @@ mod tests {
         assert!(body.contains(plus_inf));
         assert!(body.contains("apiary_backend_request_duration_seconds_sum 10.542000"));
         assert!(body.contains("apiary_backend_request_duration_seconds_count 3"));
+    }
+
+    /// #5000: a caller that gives up must leave a line and a count behind.
+    #[tokio::test]
+    async fn a_request_the_caller_abandons_is_counted_and_logged() {
+        use axum::{body::Body, routing::get, Router};
+        use tower::ServiceExt;
+        let live = sink_path("dropped");
+        scrub(&live);
+        let mut state = crate::page_rollup_tests::offline_state();
+        state.observability = std::sync::Arc::new(Obs::new(live.to_string_lossy().into_owned()));
+        let app = Router::new()
+            .route("/api/v1/slow", get(std::future::pending::<&'static str>))
+            .route("/api/v1/quick", get(|| async { "ok" }))
+            .layer(axum::middleware::from_fn_with_state(state.clone(), observe))
+            .with_state(state.clone());
+        let call = |path: &str| app.clone().oneshot(Request::builder().uri(path).body(Body::empty()).unwrap());
+        assert_eq!(call("/api/v1/quick").await.unwrap().status(), 200);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(30), call("/api/v1/slow")).await.is_err());
+
+        let metrics = state.observability.metrics.render();
+        assert!(metrics.contains("apiary_backend_requests_total{family=\"slow\",status=\"dropped\"} 1"), "{metrics}");
+        assert!(metrics.contains("apiary_backend_requests_total{family=\"quick\",status=\"2xx\"} 1"), "{metrics}");
+        for _ in 0..100 {
+            if live.exists() && line_count(&live) == 2 { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let text = std::fs::read_to_string(&live).unwrap();
+        let lines: Vec<serde_json::Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(lines.len(), 2, "one line a request: {text}");
+        let dropped = lines.iter().find(|line| line["url.path"] == "/api/v1/slow").unwrap();
+        assert_eq!((&dropped["status_code"], &dropped["level"]), (&json!(499), &json!("warn")));
+        assert!(dropped["duration_ms"].as_u64().unwrap() >= 30);
+        scrub(&live);
     }
 
     // Process-unique scratch paths under the OS temp dir: this crate has no
