@@ -45,6 +45,8 @@ COPY = [
     addon.GUARD,
     # #4974: the stack lint also reads the loopback-only guard list (ghidra).
     "ops/firewall/hosts/homeserver-swarm-loopback-ports.txt",
+    "ops/firewall/hosts/homeserver-swarm-builder-ports.txt",
+    "ops/firewall/hosts/precision-swarm-builder-ports.txt",
     addon.FILEBEAT,
     addon.VPS_COMPOSE,
     addon.FIREWALL,

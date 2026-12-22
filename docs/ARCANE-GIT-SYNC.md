@@ -343,6 +343,12 @@ gap that re-verification is for.
   writing — posting to a third-party repo needs separate authorization this
   work didn't have; the code citation above is what to attach if that's
   ever decided.
+- **A Swarm stack sync drops `deploy.resources.reservations.generic_resources`
+  (#4988), confirmed on v3.4.1 and in the v3.4.2 source.** CPU and memory
+  reservations are kept. Fixed upstream after v3.4.2
+  (getarcaneapp/arcane#5730). Until that release is pinned here,
+  `stackctl deploy` puts the reservation back; see
+  [`SWARM-GPU.md`](SWARM-GPU.md).
 - **A `:?required` compose variable used inside a port-binding host-IP
   position breaks Arcane's own compose validator.** The same `:?required`
   pattern works correctly inside an `environment:` block (Arcane surfaces

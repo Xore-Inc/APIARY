@@ -2157,21 +2157,23 @@ credentials. Authenticated pulls meter against the account rather than the
 shared IP.
 
 **Pull-through cache.** The durable half, and the one that actually cuts
-traffic rather than raising the ceiling:
+traffic rather than raising the ceiling. Since 2026-12-22 (#3587) it is one
+swarm stack per runner host, `ci-mirror-homeserver` and `ci-mirror-precision`:
 
 ```bash
-sudo scripts/github-ci-runner/install-registry-mirror.sh \
-    --username <hub-user> --token <hub-read-only-PAT>
-gh variable set CI_REGISTRY_MIRROR --repo Xore/APIARY --body '172.16.0.1:5555'
+ops/swarm/stackctl.py deploy ci-mirror-homeserver
+ops/swarm/stackctl.py deploy ci-mirror-precision
+gh variable get CI_REGISTRY_MIRROR --repo Xore-Inc/APIARY    # 172.16.0.1:15555
 ```
 
-A `registry:3` proxy in front of Docker Hub, run under
-`ci-registry-mirror.service`, storing to `/var/ci-registry-mirror` (not
-`/var`, which is the docker data root and sits near full) with a 168h
-upstream TTL. Eighteen rows times N bases collapse to one upstream fetch,
-and it keeps them across runs.
+Each is a `registry` proxy in front of Docker Hub with its own cache volume
+and a 168h upstream TTL. Eighteen rows times N bases collapse to one upstream
+fetch, and it keeps them across runs. Secrets, guard, watch and rollback are in
+[the stack README](../swarm/stacks/ci-mirror-homeserver/README.md).
+`install-registry-mirror.sh` and its unit `ci-registry-mirror.service` (port
+5555) are the rollback path.
 
-Run it on **every** executor that should have one, not just the first. The
+Every executor that should have one needs its own, not just the first. The
 variable is global and the mirror is not, which is the whole of the next
 point.
 
@@ -2187,8 +2189,8 @@ Three things about it are easy to get wrong:
   with nothing listening on it. `containers.yml` therefore probes
   `http://$CI_REGISTRY_MIRROR/v2/` **on the executor that is about to use
   it** and writes the mirror into `buildkitd.toml` only on a `200`. That is
-  the same check `install-registry-mirror.sh` gates its own install on, so
-  the two cannot drift. Any other answer — connection refused, or some other
+  the same check the stacks use as their healthcheck, so the two cannot
+  drift. Any other answer — connection refused, or some other
   service holding the port (on the homeserver `5555` is also the multipot
   honeypot's, on the WireGuard address) — means the honest empty config is
   written instead, and the run says so in a `::warning::` annotation and its
@@ -2212,30 +2214,30 @@ Three things about it are easy to get wrong:
   `buildkitd.toml` from `CI_REGISTRY_MIRROR` and passes it to
   `setup-buildx-action` as `buildkitd-config`. Installing the service
   without setting the variable changes nothing.
-- **It is applied only on the self-hosted executor.** The address is bound
-  to the docker0 gateway (`172.16.0.1:5555`), reachable from any container
-  on the box but not from the LAN -- an unauthenticated proxy pulling with
+- **It is applied only on the self-hosted executor.** The address is
+  the docker0 gateway (`172.16.0.1:15555`; on precision a dummy interface). A
+  swarm port binds every address, so the host guard's builder-only list keeps
+  it to containers on `docker0` and host processes -- an unauthenticated proxy pulling with
   our Hub credentials should not be an open relay. A GitHub-hosted fallback
   runner cannot dial it, and a mirror it cannot dial turns every `FROM`
   into a timeout, so the workflow gates the config on
   `needs.ci-target.outputs.homeserver == 'true'`.
 
-The installer authenticates the host daemon with the same credentials
-before pulling `registry:3`, because the bootstrap otherwise 429s on
-exactly the limit it is being installed to fix. The image is pinned
-(`registry:3.1.4`), not the floating `registry:3` tag.
+The image is pinned (`registry:3.1.4` by digest), not the floating
+`registry:3` tag.
 
 **Empty blob answers (#4497).** On 2026-12-11 both mirrors, running registry
 3.1.2, answered an uncached Hub layer with `200`, the layer's `Content-Length`
 and an empty body, within 1 ms, with nothing in the registry log and no blob on
 disk; buildkit then fails with `short read: expected N bytes but got 0` and
 does not fall back to Hub. A restart of `ci-registry-mirror.service` healed it
-(the disk cache is kept). The installer therefore also installs
-`ci-registry-mirror-watch.timer` (every 3 minutes): `registry-mirror-watch.sh`
+(the disk cache is kept). Each runner host therefore runs
+`ci-mirror-watch.timer` (every 3 minutes): `registry-mirror-watch.sh`
 looks in the registry's access log for a blob `GET` answered `200 0`, fetches it
-through the mirror again, and restarts the unit if the answer is still shorter
-than its `Content-Length` (at most once per 15 minutes). By hand:
-`registry-mirror-watch.sh --check-only` reports without restarting. The cause
+through the mirror again, and stops the task if the answer is still shorter
+than its `Content-Length` (at most once per 15 minutes); swarm starts a fresh
+one. By hand: `registry-mirror-watch.sh --check-only`, with the unit's
+`MIRROR_LABEL` and `MIRROR_ADDR` set, reports without restarting. The cause
 was not reproduced on a scratch registry; registry 3.1.3 changed when the
 in-memory blob descriptor cache is filled (distribution/distribution#5105), which
 is the candidate.

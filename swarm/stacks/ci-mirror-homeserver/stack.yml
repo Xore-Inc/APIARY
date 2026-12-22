@@ -1,0 +1,111 @@
+# #3587: the Docker Hub pull-through cache for CI (#2819) on homeserver, as a stack
+# instead of the systemd unit ci-registry-mirror.service. One stack per runner
+# host, because BuildKit reaches the mirror at an address of its own host. The
+# twin is swarm/stacks/ci-mirror-precision; keep the two files alike.
+#
+# BuildKit dials 172.16.0.1:15555, the value of the repo variable
+# CI_REGISTRY_MIRROR. A swarm port binds every address, so 15555 is on the
+# host guard's builder-only list: only containers on docker0 and host processes
+# reach it. The mirror answers with our Docker Hub account and must not become
+# an open relay.
+services:
+  mirror:
+    # Pinned to 3.1.4 on purpose: 3.1.2 served empty blobs (#4497).
+    image: registry:3.1.4@sha256:638d463b27fba27db23aede408d3460dbf887a5062d5035d05cfeea5505df1e7
+    labels:
+      # scripts/github-ci-runner/registry-mirror-watch.sh finds the task by this.
+      apiary.ci-mirror: hub
+    # The registry reads its proxy credentials from the environment or the
+    # config file only, so they are exported here and stay out of the spec.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >
+        REGISTRY_PROXY_USERNAME="$$(cat /run/secrets/hub_username)";
+        REGISTRY_PROXY_PASSWORD="$$(cat /run/secrets/hub_token)";
+        export REGISTRY_PROXY_USERNAME REGISTRY_PROXY_PASSWORD;
+        exec /entrypoint.sh /etc/distribution/config.yml
+    environment:
+      REGISTRY_PROXY_REMOTEURL: https://registry-1.docker.io
+      # A base image nobody references any more leaves the cache after a week.
+      REGISTRY_PROXY_TTL: 168h
+      REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY: /var/lib/registry
+      REGISTRY_LOG_LEVEL: warn
+      OTEL_TRACES_EXPORTER: none
+    secrets:
+      - source: hub_username
+        target: hub_username
+        mode: 0400
+      - source: hub_token
+        target: hub_token
+        mode: 0400
+    volumes:
+      - type: volume
+        source: cache
+        target: /var/lib/registry
+    read_only: true
+    cap_drop: [ALL]
+    networks: [egress]
+    ports:
+      - target: 5000
+        published: 15555
+        protocol: tcp
+        mode: host
+    healthcheck:
+      # The question the CI probe asks (containers.yml, #3380).
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:5000/v2/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.hostname == supermicro
+      resources:
+        limits:
+          memory: 1G
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 120s
+        failure_action: rollback
+        max_failure_ratio: 0
+        order: stop-first      # one host port, one cache volume
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 120s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "CI probes the mirror per job and pulls from Docker Hub directly without it"
+
+secrets:
+  hub_username:
+    external: true
+    name: ci-mirror_hub_username_v1
+  hub_token:
+    external: true
+    name: ci-mirror_hub_token_v1
+
+volumes:
+  # Only a cache; safe to lose.
+  cache:
+
+networks:
+  # Not internal: the mirror pulls from Docker Hub and publishes a host port.
+  egress:
+    driver: overlay
+    ipam:
+      config:
+        - subnet: 10.200.75.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
