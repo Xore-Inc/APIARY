@@ -1,18 +1,26 @@
 # Arcane Git sync
 
-How the 39 home-hosted stacks (32 that live under `arcane/home/` plus 7
-that were already self-contained and stayed at their existing path) get to
-the live host, replacing the old model of copying or symlinking top-level
-`docker-compose.*.yml` files into place. Everything here was confirmed live
-against the pinned Arcane `v2.8.0` API during #1502's own migration, not
-taken from Arcane's docs — see the risk that motivated that in "Version/API
-compatibility" below. Census numbers and the live sync-store state were
-re-verified 2026-08-27 against the pinned `v2.9.0` image and its own sqlite
-store (#2549): 31 in-tree directories + 6 self-contained = 37, exactly the
-manifest's entry count *at that date*. The manifest has since grown to 39 —
-#2911 swapped the `pihole` entry for `technitium` and #3092 added `unsloth`
-directly under `arcane/home/` (removed again in #4072, 2026-12-05) — re-counted 2026-09-27 from
-`arcane/manifests/home-production.json`: 33 in-tree + 6 self-contained = 39.
+How the Compose projects that are left get to the live host. Everything else
+runs as Docker Swarm stacks (`swarm/stacks/`, deployed with
+[`ops/swarm/stackctl.py`](../ops/swarm/README.md), also through Arcane).
+Everything here was confirmed live, not taken from Arcane's docs. The parts on
+the move from host Compose files (#1502) describe the time when all 39 projects
+were synced this way.
+
+## What stays on Compose, and why
+
+| Project | Why Swarm doesn't run it |
+|---|---|
+| `honeypot-arcane` | deploys everything else, so it has to start without itself |
+| `technitium` | the DNS server the hosts need before the Swarm is up |
+| `honeypot-init`, and the setup jobs of `honeypot-elk` and `vps/docker-compose.yml` | they run once per deploy. Swarm jobs repeat without end on this cluster (#4910): a manager that loses the leader role keeps its job scheduler running ([moby/moby#53632](https://github.com/moby/moby/issues/53632), open as of Docker 29.10.2) |
+| `honeypot-tanner` | a disposable Docker daemon; it needs `privileged`, which Swarm services can't have |
+| `sandbox/*` | one set of containers per run, started by the workers on the host |
+| `vps-apps` | bridges for services that aren't part of APIARY |
+| `honeypot-dionaea` | only until the Swarm service is proven (#4800) |
+
+A test rejects jobs in `swarm/stacks/`. Before moving a setup job there, run a bare
+`busybox` job on the cluster and check that it runs once.
 
 ## The model
 
@@ -21,7 +29,7 @@ Each stack gets its own **directory-aware Git sync**: Arcane clones the
 selected `compose.yml` (not just that one file) under
 `/var/dockge/stacks/<syncName>/`, and deploys it. The manifest at
 [`arcane/manifests/home-production.json`](../arcane/manifests/home-production.json)
-is the single source of truth for which 39 stacks exist, what branch/path
+is the single source of truth for which Compose projects exist, what branch/path
 each syncs from, and any per-stack sync limits — `scripts/install-homeserver.sh`,
 CI, and this doc all read from it rather than maintaining separate lists.
 
