@@ -2692,67 +2692,65 @@ step_ghidra_stack_start() {
       firewall-cmd --zone=public --remove-service=cockpit >/dev/null
     fi
   fi
-  local dir="/var/dockge/stacks/ghidra"
-  local files=(-f compose.yml)
-  [[ -f "$dir/compose.gpu.yml" ]] && files+=(-f compose.gpu.yml)
-  # Bring up revdeck too, but only when step_revdeck_source actually produced a
-  # build context. Passing --profile revdeck without one fails the whole
-  # `up` ("unable to prepare context"), taking ghidra and ollama down with it --
-  # which is exactly why the service is profile-gated in the first place.
-  local profiles=()
-  [[ -f "$dir/revdeck/ai-reverse-engineering/webui/Dockerfile" ]] && profiles=(--profile revdeck)
-  (cd "$dir" && with_retry 3 15 docker compose "${files[@]}" "${profiles[@]}" up -d --wait)
+  # #4981: since #4974 ghidra, statictools, revdeck and the Ollama relay are
+  # the swarm stack `ghidra` (swarm/stacks/ghidra), deployed through Arcane
+  # from the admin workstation (`ops/swarm/stackctl.py ensure ghidra`).
+  # Every service in docker-compose.ghidra.yml is behind the `legacy`
+  # profile, so a Compose `up` here would start nothing. Check the stack
+  # instead, as analysis/ghidra/install-analysis-host.sh does.
+  if ! docker service inspect ghidra_ghidra >/dev/null 2>&1; then
+    echo "the ghidra stack is not deployed yet -- run ops/swarm/stackctl.py ensure ghidra from the admin workstation (swarm/stacks/ghidra/README.md)"
+    return 0
+  fi
+  local name url tries
+  for name in ghidra:http://127.0.0.1:9090/v1/health statictools:http://127.0.0.1:9091/v1/health \
+    revdeck:http://127.0.0.1:19500/healthz ollama-loopback:http://127.0.0.1:11434/api/tags; do
+    url=${name#*:}
+    tries=60
+    until curl -sf -m 3 "$url" >/dev/null 2>&1; do
+      tries=$((tries - 1))
+      if [[ $tries -le 0 ]]; then
+        echo "ghidra stack: ${name%%:*} does not answer at $url"
+        return 1
+      fi
+      sleep 5
+    done
+    echo "ghidra stack: ${name%%:*} answers"
+  done
 }
 
 step_ollama_model_pull() {
-  # Pinned model per analysis/ghidra/models/approved-models.json -- resolved
-  # at runtime rather than hardcoded so a model-pin bump doesn't require
-  # editing this script too. The file is a manifest object keyed by
-  # `slots.<slot>.artifact.tag`, not a plain array -- confirmed live
-  # (first #518 test run); the ghidra slot's pinned tag is what
-  # ghidra-ollama-1 actually needs loaded.
-  local model
+  # #4981: the models live in the `llm` swarm stack's Ollama (#3594,
+  # swarm/stacks/llm), whose overlay has no egress, so nothing can be pulled
+  # here. Its volume llm_ollama_models is seeded once (swarm/stacks/llm/
+  # README.md, "Model volume"). The legacy ghidra-ollama-1 this step used to
+  # pull into is a stopped rollback copy. Check through the ghidra stack's
+  # relay on 127.0.0.1:11434 that every consumer's model is present and warn
+  # about a gap; a missing model does not fail the install.
+  #
+  # The models: the ghidra slot of analysis/ghidra/models/approved-models.json
+  # (triage), nomic-embed-text:latest (the dashboard's semantic search,
+  # #1236) and galah's LLM_MODEL (arcane/home/honeypot-galah/compose.yml;
+  # without it galah answers HTTP 500 to every request).
+  local tags model galah_model missing=0
+  if ! tags=$(curl -sf -m 10 http://127.0.0.1:11434/api/tags); then
+    echo "the llm stack's Ollama does not answer on 127.0.0.1:11434 (ghidra stack relay) -- models not checked"
+    return 0
+  fi
   model=$(jq -r '.slots.ghidra.artifact.tag // empty' "$REPO_DIR/analysis/ghidra/models/approved-models.json" 2>/dev/null)
-  [[ -n "$model" ]] || {
-    echo "could not resolve pinned model from approved-models.json"; return 1
-  }
-  docker exec ghidra-ollama-1 ollama pull "$model"
-
-  # #1236: the dashboard's own semantic search (dashboard/main.go's
-  # LLM_EMBEDDING_MODEL, default "nomic-embed-text:latest") hits this same
-  # ollama instance for embeddings -- a completely different kind of model
-  # (embedding, not chat/completion) than the three qualification-gated
-  # slots above, so it deliberately isn't in approved-models.json's own
-  # benchmark/gate manifest. Without this, semantic search 404'd on every
-  # fresh install with "model \"nomic-embed-text:latest\" not found, try
-  # pulling it first" until someone happened to pull it by hand.
-  docker exec ghidra-ollama-1 ollama pull nomic-embed-text:latest
-
-  # galah is a fourth consumer of this same ollama, reaching it through
-  # hp-galah-llm-broker, and it needs a model none of the above provide.
-  # Exactly the #1236 failure repeated: without this the sensor comes up
-  # "healthy", accepts connections, and returns HTTP 500 to every request --
-  #
-  #   ERRO GALAH: error generating response: contentGenerationError:
-  #                model 'qwen2.5:7b-instruct-q4_K_M' not found
-  #
-  # -- so it captures nothing while looking fine in `docker ps`. Found on the
-  # 2026-09-04 rebuild, live, with zero galah events in 24h.
-  #
-  # Its model is deliberately NOT one of the qwen3 family (galah's vendored
-  # langchaingo client cannot send `think: false`, and Qwen3's unsuppressable
-  # thinking mode blows past galah's hardcoded 10s WriteTimeout) -- see
-  # arcane/home/honeypot-galah/compose.yml's own comment for the full
-  # reasoning. Resolved from that compose file rather than hardcoded here so
-  # the two cannot drift apart.
-  local galah_model
   galah_model=$(sed -n 's/^[[:space:]]*-[[:space:]]*LLM_MODEL=\(.*\)$/\1/p' \
     "$REPO_DIR/arcane/home/honeypot-galah/compose.yml" 2>/dev/null | head -1)
-  if [[ -n "$galah_model" ]]; then
-    docker exec ghidra-ollama-1 ollama pull "$galah_model"
-  else
-    echo "could not resolve galah's LLM_MODEL from its compose -- galah will 500 on every request"
-  fi
+  for m in "$model" nomic-embed-text:latest "$galah_model"; do
+    [[ -n "$m" ]] || continue
+    if jq -e --arg m "$m" '.models[] | select(.name == $m)' <<<"$tags" >/dev/null; then
+      echo "llm stack has $m"
+    else
+      echo "WARNING: the llm stack's Ollama has no $m -- seed llm_ollama_models per swarm/stacks/llm/README.md"
+      missing=1
+    fi
+  done
+  [[ $missing -eq 0 ]] || echo "WARNING: models missing (see above); the consumers that need them fail until they are seeded"
+  return 0
 }
 
 step_ghidra_worker_install() {
@@ -3504,15 +3502,15 @@ run_step host-resolver-order "Point host resolver at Technitium before public DN
 if [[ "$ENABLE_GPU_STACK" == "true" ]]; then
   run_step ghidra-provision "Link ghidra compose.yml" step_ghidra_stack_provision
   run_step revdeck-source "Clone Rev·Deck build context" step_revdeck_source
-  run_step ghidra-start "Start ghidra/ollama stack" step_ghidra_stack_start
-  run_step ollama-model-pull "Pull pinned Ollama model" step_ollama_model_pull
+  run_step ghidra-start "Check the ghidra stack (#4974)" step_ghidra_stack_start
+  run_step ollama-model-pull "Check the llm stack has the pinned models" step_ollama_model_pull
   run_step ghidra-worker-install "Install ghidra-worker.py systemd service" step_ghidra_worker_install
   run_step ml-worker-start "Start ml-worker" step_ml_worker_start
   run_step llm-worker-selftest "Run llm-worker --selftest" step_llm_worker_selftest
 else
   skip_step ghidra-provision "Link ghidra compose.yml" "ENABLE_GPU_STACK=false"
-  skip_step ghidra-start "Start ghidra/ollama stack" "ENABLE_GPU_STACK=false"
-  skip_step ollama-model-pull "Pull pinned Ollama model" "ENABLE_GPU_STACK=false"
+  skip_step ghidra-start "Check the ghidra stack (#4974)" "ENABLE_GPU_STACK=false"
+  skip_step ollama-model-pull "Check the llm stack has the pinned models" "ENABLE_GPU_STACK=false"
   skip_step ghidra-worker-install "Install ghidra-worker.py systemd service" "ENABLE_GPU_STACK=false"
   skip_step ml-worker-start "Start ml-worker" "ENABLE_GPU_STACK=false"
   skip_step llm-worker-selftest "Run llm-worker --selftest" "ENABLE_GPU_STACK=false"
