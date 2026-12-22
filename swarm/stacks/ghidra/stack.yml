@@ -29,7 +29,7 @@
 services:
   ghidra:
     # Headless Ghidra behind the REST/queue wrapper (analysis/ghidra/service).
-    image: ghcr.io/xore-inc/honeypot-ghidra@sha256:62dc292901aa6e3af91a740241c836f176f46a0c0e25a5f39d3d4a5fc9e04bf7
+    image: ghcr.io/xore-inc/honeypot-ghidra@sha256:d71294d6617a762958ba683a6cb95d4370fbfe258a56a82086d790b18376f4f7
     labels:
       apiary.swarm.migration: ghidra
     environment:
@@ -89,7 +89,7 @@ services:
 
   statictools:
     # ssdeep/tlsh, lief, capa and floss for the worker (analysis/ghidra/statictools).
-    image: ghcr.io/xore-inc/honeypot-ghidra-statictools@sha256:c2bb0b8335443cd29137e9794396d6acf1a1a0ae40e3f9738008045ae9512f9a
+    image: ghcr.io/xore-inc/honeypot-ghidra-statictools@sha256:5c92e0ff617dc3bb020675a96a9e3132ae0d2e5b12ea6a1014c4e3434a2df672
     labels:
       apiary.swarm.migration: ghidra
     read_only: true
@@ -125,7 +125,7 @@ services:
     # Rev·Deck, the analyst chat and workflows the worker drives through
     # REVDECK_API_BASE (http://127.0.0.1:19500, #4078). Triage does not go
     # through it.
-    image: ghcr.io/xore-inc/honeypot-revdeck@sha256:e1ae5b6bda5640bcf5759495a671855d7ec0278a68b58d54cf00bcb3d8229931
+    image: ghcr.io/xore-inc/honeypot-revdeck@sha256:706170c5253f49b7f02398e2e4f8570ce8d2db96ac703e60d9990c4ebef72ce2
     labels:
       apiary.swarm.migration: ghidra
     read_only: true
