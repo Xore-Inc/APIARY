@@ -84,3 +84,31 @@ def test_changed_file_is_rescanned(tmp_path, monkeypatch):
     )
     mod.scan_all(rules())
     assert calls == [MD5]
+
+
+def test_intermediate_reports_keep_every_known_name(tmp_path, monkeypatch):
+    """#4882: new rules make every sample due. Until a file is rescanned, all its
+    names keep their previous result in the reports written meanwhile."""
+    mod = load(tmp_path)
+    names = set()
+    for i in range(250):
+        original = mod.ROOTS[0] / f"{i:032x}"
+        original.write_bytes(f"sample {i}".encode())
+        os.link(original, mod.ROOTS[0] / f"{i:064x}")
+        names |= {f"{i:032x}", f"{i:064x}"}
+    monkeypatch.setattr(mod, "scan_batch", lambda _r, paths: ({}, {}, ""))
+    mod.write_report(mod.scan_all(rules()))
+
+    gone = mod.ROOTS[0] / f"{249:064x}"
+    gone.unlink()  # a deleted capture is not carried along
+    names.discard(gone.name)
+    reports = []
+    monkeypatch.setattr(mod, "write_report", reports.append)
+    new_rules = rules()
+    new_rules.version = "v2"
+    final = mod.scan_all(new_rules)
+    assert len(reports) == 2
+    for report in [*reports, final]:
+        assert set(report["samples"]) == names
+    assert {s["rules_version"] for s in reports[0]["samples"].values()} == {"v1", "v2"}
+    assert {s["rules_version"] for s in final["samples"].values()} == {"v2"}

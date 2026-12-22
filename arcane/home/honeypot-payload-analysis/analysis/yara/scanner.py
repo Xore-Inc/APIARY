@@ -336,13 +336,16 @@ def scan_all(rules: RuleSet) -> dict:
                 samples[alias_key] = {**result, "source": alias_source}
         # A full rescan takes hours: publish what is done after every batch,
         # with the not-yet-rescanned samples' previous results kept, so the
-        # importer and the dashboard never lose a sample meanwhile.
+        # importer and the dashboard never lose a sample meanwhile. That
+        # includes the other names of each waiting file (#4882).
         if start + 100 < len(todo):
-            pending = {
-                k: {**previous.get(p.name, previous.get(k, {})), "source": src}
-                for p, _, k, src in todo[start + 100 :]
-                if previous.get(p.name, previous.get(k))
-            }
+            pending = {}
+            for p, stat, k, src in todo[start + 100 :]:
+                if prev := previous.get(p.name, previous.get(k)):
+                    pending[k] = {**prev, "source": src}
+                for alias_key, alias_source in pending_alias[(stat.st_dev, stat.st_ino)]:
+                    if prev := previous.get(alias_key):
+                        pending[alias_key] = {**prev, "source": alias_source}
             write_report(build_report(rules, {**pending, **samples}, errors))
     return build_report(rules, samples, errors)
 

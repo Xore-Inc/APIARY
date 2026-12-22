@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import time
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -75,8 +76,46 @@ def candidates(roots):
                 continue
 
 
+def open_index(state: Path) -> sqlite3.Connection:
+    """The pass's own index, on disk next to the state file (#4901).
+
+    Held in memory it grew with the capture corpus: at 1.78 million paths it
+    filled the container's 2 GiB and swapped on every pass. It is rebuilt each
+    pass, so a crash costs nothing and it needs no journal or fsync.
+    """
+    path = state.with_suffix(".index")
+    path.unlink(missing_ok=True)
+    index = sqlite3.connect(path, isolation_level=None)
+    index.execute("PRAGMA journal_mode=OFF")
+    index.execute("PRAGMA synchronous=OFF")
+    index.execute("PRAGMA cache_size=-32768")
+    # Paths are bytes: a captured file name need not be valid UTF-8.
+    index.execute(
+        "CREATE TABLE names (path BLOB PRIMARY KEY, dev INTEGER, ino INTEGER, size INTEGER)"
+        " WITHOUT ROWID"
+    )
+    index.execute(
+        "CREATE TABLE canonical (size INTEGER, sha256 TEXT, dev INTEGER, path BLOB,"
+        " PRIMARY KEY (size, sha256, dev)) WITHOUT ROWID"
+    )
+    return index
+
+
 def dedupe(roots, state: Path) -> dict:
-    canonical = {}
+    state.parent.mkdir(parents=True, exist_ok=True)
+    index = open_index(state)
+    try:
+        result = _dedupe(roots, index, state.with_suffix(".index"))
+    finally:
+        index.close()
+        state.with_suffix(".index").unlink(missing_ok=True)
+    temporary = state.with_suffix(".tmp")
+    temporary.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(state)
+    return result
+
+
+def _dedupe(roots, index: sqlite3.Connection, index_path: Path) -> dict:
     hashed = 0
     linked = 0
     reclaimed = 0
@@ -92,9 +131,10 @@ def dedupe(roots, state: Path) -> dict:
     # group is hashed once and every member reuses that digest, instead of
     # rereading and rehashing every pathname on every pass regardless of
     # whether it was already linked.
-    inode_paths: dict[tuple[int, int], list[Path]] = {}
-    stats: dict[Path, os.stat_result] = {}
-    for path in sorted(candidates(roots), key=lambda item: str(item)):
+    index.execute("BEGIN")
+    for path in candidates(roots):
+        if path == index_path:
+            continue
         try:
             stat = path.stat()
         except OSError as error:
@@ -102,49 +142,61 @@ def dedupe(roots, state: Path) -> dict:
             continue
         if stat.st_size == 0:
             continue
-        paths_examined += 1
-        stats[path] = stat
-        inode_paths.setdefault((stat.st_dev, stat.st_ino), []).append(path)
+        # OR IGNORE: overlapping roots reach the same path twice.
+        paths_examined += index.execute(
+            "INSERT OR IGNORE INTO names VALUES (?, ?, ?, ?)",
+            (os.fsencode(path), stat.st_dev, stat.st_ino, stat.st_size),
+        ).rowcount
+    index.execute("CREATE INDEX by_inode ON names (dev, ino, path)")
+    index.execute("COMMIT")
 
-    # Groups are visited in the same order the very first path in the group
-    # would have been reached under the old flat, sorted-by-path loop, so
-    # which physical file ends up canonical for a given piece of content is
-    # unchanged.
-    for _, paths in sorted(inode_paths.items(), key=lambda item: str(item[1][0])):
-        representative = paths[0]
-        stat = stats[representative]
+    # One row per inode, its first name in path order, and the inodes in the
+    # order of those names: that decides which physical file ends up canonical.
+    groups = index.execute(
+        "SELECT path, dev, ino, size FROM names AS n WHERE NOT EXISTS"
+        " (SELECT 1 FROM names AS o WHERE o.dev = n.dev AND o.ino = n.ino AND o.path < n.path)"
+        " ORDER BY path"
+    )
+    index.execute("BEGIN")
+    for raw, dev, ino, size in groups:
+        representative = Path(os.fsdecode(raw))
         try:
             sha256 = digest(representative)
         except (OSError, PermissionError) as error:
             errors.append(f"{representative}: {error}")
             continue
         hashed += 1
-        bytes_hashed += stat.st_size
-        content_key = (stat.st_size, sha256)
-        device_key = (stat.st_dev, stat.st_size, sha256)
-        if content_key in canonical and canonical[content_key].stat().st_dev != stat.st_dev:
-            cross_device += 1
-        first = canonical.get(device_key)
-        if first is None:
-            canonical[device_key] = representative
-            canonical.setdefault(content_key, representative)
+        bytes_hashed += size
+        known = dict(
+            index.execute(
+                "SELECT dev, path FROM canonical WHERE size = ? AND sha256 = ?", (size, sha256)
+            )
+        )
+        if dev not in known:
+            if known:
+                cross_device += 1
+            index.execute("INSERT INTO canonical VALUES (?, ?, ?, ?)", (size, sha256, dev, raw))
             continue
         # Every name in this group already shares one inode, distinct from
         # `first`'s -- relink each of them so every pathname ends up
         # pointing at the canonical inode, same as the old per-path loop did
         # one path at a time.
-        for path in paths:
+        first = os.fsdecode(known[dev])
+        for (name,) in index.execute(
+            "SELECT path FROM names WHERE dev = ? AND ino = ? ORDER BY path", (dev, ino)
+        ):
+            path = Path(os.fsdecode(name))
             try:
                 temporary = path.with_name(f".{path.name}.dedupe-{os.getpid()}")
                 temporary.unlink(missing_ok=True)
                 os.link(first, temporary)
                 os.replace(temporary, path)
                 linked += 1
-                reclaimed += stat.st_size
+                reclaimed += size
             except (OSError, PermissionError) as error:
                 errors.append(f"{path}: {error}")
 
-    result = {
+    return {
         "completed_at": datetime.now(UTC).isoformat(),
         "paths_examined": paths_examined,
         "files_hashed": hashed,
@@ -154,11 +206,6 @@ def dedupe(roots, state: Path) -> dict:
         "cross_device_duplicates_retained": cross_device,
         "errors": errors[:50],
     }
-    state.parent.mkdir(parents=True, exist_ok=True)
-    temporary = state.with_suffix(".tmp")
-    temporary.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(state)
-    return result
 
 
 def main():

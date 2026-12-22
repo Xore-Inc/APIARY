@@ -175,7 +175,7 @@ services:
 configs:
   dedupe_script:
     external: true
-    name: payload-analysis_dedupe_script_v1
+    name: payload-analysis_dedupe_script_v2
     x-apiary-file: ./configs/dedupe-payloads.py
 
 volumes:
