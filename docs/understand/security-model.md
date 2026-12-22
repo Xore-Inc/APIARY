@@ -17,17 +17,7 @@ APIARY invites attacks on purpose. Everything an attacker can touch is treated a
 | Dashboard | Yes, but it holds no data | The backend API |
 | Signed-in people | By role: viewer or admin | The dashboard |
 
-```mermaid
-flowchart LR
-  A[Attacker] --> P[Public server]
-  P -->|tunnel| S[Sensors]
-  S -->|log files| W[Workers]
-  W --> E[(Elasticsearch)]
-  B[Backend API] --> E
-  D[Dashboard] -->|signed request| B
-  H[Analyst] -->|sign-in| D
-  B -->|hash only| X[Sandbox]
-```
+![Diagram of who can reach what. Attackers reach the public server and the sensors, which hand over only log files. Analysts reach only the dashboard. The backend sends the sandbox only the hash of a file.](../assets/diagrams/security-model.svg)
 
 **In words:** Attackers reach the sensors through the public server. Sensors hand over log files and nothing else. Workers read those files and write to the database. Analysts sign in to the dashboard, which asks the backend with a signed request. The backend sends a sandbox only the hash of a file, never the file or a command.
 
@@ -40,7 +30,7 @@ flowchart LR
 
 ## Captured files never run on a server
 
-The backend sends an analyzer the SHA-256 of a file. A worker on the host finds the file by that hash and starts a fresh virtual machine from a clean image. The result comes back as files that the backend can only read.
+The backend sends an analysis tool the SHA-256 of a file. A worker on the host finds the file by that hash and starts a fresh virtual machine from a clean image. The result comes back as files that the backend can only read.
 
 The sandbox networks have no route out, unless the person who starts the run picks a mode that needs one. [Sandbox network modes](../sandbox/network-modes.md) explains the choices. `scripts/isolation-audit.sh` checks these barriers on the live host, and the diagnostics workflow runs it. If the script can't measure something, it reports that as a failure.
 

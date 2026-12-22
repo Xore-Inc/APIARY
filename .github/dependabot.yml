@@ -300,3 +300,17 @@ updates:
       python-tools:
         patterns: ["*"]
     labels: [dependencies, python]
+
+  # #5071: the documentation site. Build tools only: the published site is
+  # static HTML, so they are grouped into one weekly pull request.
+  - package-ecosystem: npm
+    directory: /site
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Berlin
+    groups:
+      docs-site:
+        patterns: ["*"]
+    labels: [dependencies, documentation]

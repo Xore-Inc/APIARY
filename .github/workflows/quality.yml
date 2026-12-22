@@ -25,7 +25,7 @@ on:
 # grant is what dispatches the ci-heartbeat canary with GITHUB_TOKEN, and a
 # called reusable workflow can never exceed the caller's envelope, so
 # under-granting it startup-fails the whole run as "Invalid workflow file"
-# (containers.yml, security.yml and pages.yml grant the same way for the same
+# (containers.yml and security.yml grant the same way for the same
 # reusable ci-router.yml).
 permissions: {}
 
@@ -73,7 +73,7 @@ jobs:
   #     fallback direction manually -- e.g. while servicing the
   #     homeserver, or when a suspect result needs ruling out as
   #     runner-specific.
-  #   - Unlike containers.yml/security.yml/pages.yml's single
+  #   - Unlike containers.yml/security.yml's single
   #     executor-agnostic job, every home-executable check below ships as
   #     a PAIR of conditional jobs that take turns off ci-target's answer
   #     -- exactly one twin does real work per run, the other reports

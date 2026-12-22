@@ -2,7 +2,7 @@ name: CI executor router
 
 # Reusable homeserver-first routing decision, shared by every workflow that
 # can execute jobs on the homeserver's honeypot-ci runner (containers.yml,
-# security.yml, pages.yml, quality.yml -- #2571 migrated quality.yml's own
+# security.yml, quality.yml -- #2571 migrated quality.yml's own
 # copy onto this one). The full rationale for the decision procedure is
 # documented here and in docs/CI-CD.md; the short form:
 #

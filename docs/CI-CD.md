@@ -79,14 +79,13 @@ flowchart TB
     quality["quality.yml —<br/>the only checks any PR<br/>ever depends on"]
     containerBuild["Container build<br/>(PR: build only,<br/>main/tag: build + publish to GHCR)"]
     codeql["CodeQL — go / js-ts / python"]
-    pages["Branding site build"]
+    pages["Pages build<br/>(branding page and documentation)"]
   end
 
   subgraph ciSelfHosted["honeypot-ci — self-hosted, docker-capable,<br/>not wired to pull_request by default"]
     qualityHome["quality.yml paired jobs + home-flagged<br/>scripts-and-compose rows"]
     containersHome["containers.yml — all image builds"]
     securityHome["security.yml — all CodeQL languages"]
-    pagesHome["pages.yml artifact build"]
     imageScanHome["image-security-scan.yml"]
   end
 
@@ -98,7 +97,7 @@ flowchart TB
   mainPush --> containerBuild
   mainPush --> codeql
   mainPush --> pages
-  mainPush -.->|"those five workflows' ci-target jobs —<br/>only after passing the ci-router<br/>trust gate + heartbeat; pull_request needs<br/>repo variable CI_HOMESERVER_PRS,<br/>and forks can never qualify"| ciSelfHosted
+  mainPush -.->|"those four workflows' ci-target jobs —<br/>only after passing the ci-router<br/>trust gate + heartbeat; pull_request needs<br/>repo variable CI_HOMESERVER_PRS,<br/>and forks can never qualify"| ciSelfHosted
 ```
 
 **`honeypot-ci` does not see `pull_request` by default, by design.** A
@@ -109,9 +108,10 @@ home-network infrastructure. A malicious test file in an unreviewed PR
 runner has access — the same reasoning `production-home`'s own deployment
 runner (below) already applies. Executor routing is a caller-side job named
 `ci-target`, which since #2571 calls the shared
-`.github/workflows/ci-router.yml`. Five of the repo's twenty workflows have
-one: `quality.yml`, `containers.yml`, `security.yml`, `pages.yml` and
-`image-security-scan.yml`. It trusts
+`.github/workflows/ci-router.yml`. Four of the repo's workflows have
+one: `quality.yml`, `containers.yml`, `security.yml` and
+`image-security-scan.yml`. (`pages.yml` always runs on GitHub's machines,
+because it installs npm packages and a browser.) It trusts
 push-to-main (already reviewed and merged), the `schedule` and
 `workflow_dispatch` (an operator's own machinery); same-repo pull
 requests need the repository variable `CI_HOMESERVER_PRS=true`, and fork
@@ -1379,7 +1379,7 @@ A second, separate self-hosted runner from the deployment one above --
 different labels, different systemd service, different host access. It is
 the PRIMARY executor for every workflow's compute jobs (#2565): all of
 Quality (including the docker-bound rows, the frontend build and the
-browser matrix), all of containers.yml, all CodeQL, and the pages build,
+browser matrix), all of containers.yml and all CodeQL,
 whenever it is online. Warm toolchain caches in its persistent HOME plus
 warm Rust/Go build directories make it cheaper per run than spinning an
 ephemeral GitHub-hosted VM -- and unlike raw CPU, that warmth is most of
@@ -1489,7 +1489,7 @@ successful canary keeps being vouched for until the window expires. Only a
 the fail-safe direction is preserved. Quality
 ships each eligible check as a PAIR of conditional jobs fed by that
 single answer -- exactly one twin runs, the other reports skipped.
-containers/security/pages instead give their one executor-agnostic job a
+containers/security instead give their one executor-agnostic job a
 conditional `runs-on`. When the box is off, paused, unregistered, or the
 runners API itself errors, everything falls back to its `(GitHub-hosted)`
 twin/suffix and the workflow looks exactly like a conventional run:

@@ -1,0 +1,35 @@
+/* A little wider than Starlight's default, so the diagrams stay readable. */
+:root {
+  --sl-content-width: 50rem;
+}
+
+.figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+}
+
+/* The pictures ask for the reader's colour scheme. Passing on the one chosen
+   on the site makes them follow the switch in the header. */
+:root[data-theme='light'] .figure img {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] .figure img {
+  color-scheme: dark;
+}
+
+/* Until a Mermaid diagram is drawn, its source is hidden but keeps some room. */
+.mermaid {
+  font-family: var(--__sl-font, system-ui, sans-serif);
+  background: none;
+  border: 0;
+  text-align: center;
+  overflow-x: auto;
+}
+
+.mermaid:not([data-processed]) {
+  min-height: 12rem;
+  color: transparent;
+}
