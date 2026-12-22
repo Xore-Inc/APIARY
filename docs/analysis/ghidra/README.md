@@ -311,6 +311,7 @@ which documents each setting inline. The ones worth knowing:
 | Variable | Default | Notes |
 |---|---|---|
 | `GHIDRA_API_BASE` | `http://127.0.0.1:9090` | The headless REST service |
+| `GHIDRA_SERVICE_TOKEN_FILE` | `/etc/apiary/ghidra-service-token` | The worker's token for that service, see [Service tokens](../../../swarm/stacks/ghidra/README.md#service-tokens). Missing or refused: the queue stays intact |
 | `GHIDRA_ANALYSIS_TIMEOUT` | `4200` | Per binary. Deliberately longer than the container's own `ANALYSIS_TIMEOUT` |
 | `GHIDRA_TRIAGE_API_BASE` | `http://127.0.0.1:11434/v1` | Empty switches triage off |
 | `GHIDRA_TRIAGE_MODEL` | `qwen3:14b` | Recorded in every result. `qwen3:14b` for all three slots (ghidra/sessions/revdeck) since the #568 re-evaluation — see the [model evaluation](../../local-llm-model-evaluation.md) |

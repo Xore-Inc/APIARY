@@ -32,6 +32,50 @@ passes FORWARD. Inside the stack, `revdeck` talks to `ghidra` on the overlay.
 `scripts/check-swarm-stacks.py` accepts a homeserver port from either guard list
 and refuses a port that is in both.
 
+## Service tokens
+
+The `ghidra` service answers only `GET /v1/health` without a token (#3974).
+Every other route needs `Authorization: Bearer <token>`. There are two clients,
+and neither can see, change or delete the other's jobs:
+
+| Client | Reads its token from |
+|---|---|
+| `worker` (the host units) | `/etc/apiary/ghidra-service-token` on the homeserver, root, `0600` |
+| `revdeck` | Swarm secret `ghidra_revdeck_token_v1` |
+
+The service reads both from the Swarm secret `ghidra_service_tokens_v1`, one
+`<client> <token>` line each. It does not start without that list. A client
+that uploads bytes another client already submitted shares the existing
+analysis.
+
+To create the tokens, on the admin workstation. The values only pass through
+pipes and shell variables, never through a command line:
+
+```sh
+worker=$(openssl rand -hex 32); revdeck=$(openssl rand -hex 32)
+printf '%s\n' "$worker" | ssh homeserver 'sudo -n sh -c "umask 077; cat > /etc/apiary/ghidra-service-token"'
+printf 'worker %s\nrevdeck %s\n' "$worker" "$revdeck" | ops/swarm/stackctl.py secret create ghidra_service_tokens_v1
+printf '%s\n' "$revdeck" | ops/swarm/stackctl.py secret create ghidra_revdeck_token_v1
+unset worker revdeck
+```
+
+To rotate, do the same with `_v2` names, bump both names in `stack.yml` and
+deploy. The tokens are not in the backup: after a reinstall, create new ones.
+
+`benchmarks/ghidra_cache.py` sends the token from the file named in
+`GHIDRA_SERVICE_TOKEN_FILE`.
+
+Limits, each an environment variable of the service:
+
+| Variable | Default | Answer when exceeded |
+|---|---|---|
+| `GHIDRA_MAX_UPLOAD_BYTES` | 256 MiB | 413 |
+| `GHIDRA_MAX_PENDING_JOBS` (queued or running, per client) | 16 | 429, `Retry-After` |
+| `GHIDRA_MAX_CONCURRENT_UPLOADS` | 4 | 503, `Retry-After` |
+| `GHIDRA_MIN_FREE_BYTES` on the projects volume | 5 GiB | 507 |
+
+A running job cannot be deleted (409): cancel it first.
+
 ## Volumes
 
 The Compose volumes are kept under their names and declared `external`, so the
