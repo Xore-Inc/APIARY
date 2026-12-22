@@ -176,7 +176,7 @@ pub async fn upload_sample(
         for attachment in &mail.attachments {
             match upload_store::store_bytes(&attachment.data, &dir, max).await {
                 Ok(part) => {
-                    let part_head = &attachment.data[..attachment.data.len().min(64 << 10)];
+                    let part_head = &attachment.data[..attachment.data.len().min(crate::payload_kind::HEAD_BYTES)];
                     let kind = crate::payload_kind::classify_payload_sized(part_head, part.size);
                     record(&state, UPLOADS_INDEX, json!({
                         "sha256": part.sha256, "size": part.size, "name": attachment.name, "origin": "uploaded",

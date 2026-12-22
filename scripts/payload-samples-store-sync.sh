@@ -68,7 +68,9 @@ es_curl -sf -m 300 -H 'Content-Type: application/json' \
   -d '{"size":10000,"track_total_hits":true,"query":{"match_all":{}},"_source":["file.hash.sha256","yara.matches"]}' \
   >"$WORK/yara.json"
 
-exec nice -n 10 ionice -c3 /usr/bin/python3 -I "$ROOT/payload-samples-store.py" \
+# Not `exec`: it would replace this shell and skip the EXIT trap, which left one
+# work directory with both dumps in /run on every run (#4890).
+nice -n 10 ionice -c3 /usr/bin/python3 -I "$ROOT/payload-samples-store.py" \
   --inventory "$WORK/inventory.json" \
   --yara "$WORK/yara.json" \
   --store "dionaea=/var/lib/docker/volumes/dionaea-lib/_data/binaries" \

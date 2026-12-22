@@ -46,7 +46,7 @@ pub struct Stored {
 }
 
 /// Bytes of an upload kept for classification.
-pub const HEAD_BYTES: usize = 64 << 10;
+pub use crate::payload_kind::HEAD_BYTES;
 
 #[derive(Debug, thiserror::Error)]
 pub enum UploadError {
@@ -87,7 +87,7 @@ where
     let guard = TempGuard(Some(temp.clone()));
     let mut hasher = Sha256::new();
     let mut size: u64 = 0;
-    let mut head: Vec<u8> = Vec::with_capacity(HEAD_BYTES);
+    let mut head: Vec<u8> = Vec::new();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| UploadError::Interrupted(e.to_string()))?;
         size += chunk.len() as u64;
