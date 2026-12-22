@@ -422,7 +422,7 @@ enabled for this workflow.
 | `Quality gate` | `quality.yml` | every Quality job pair, homeserver or GitHub-hosted twin |
 | `Containers gate` | `containers.yml` | the router and every image build row |
 | `Go formatting and tests` | `quality.yml` | Go fmt + tests, either executor |
-| `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix |
+| `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix and the three `short-checks-*` jobs |
 | `Base-image scan gate` | `image-security-scan.yml` | the router and the base-image scan (PR-scoped, see the base-image gate section) |
 | `Main is green` | `main-green.yml` | the newest main run of Quality, Containers and CodeQL (see the merge rule below) |
 
@@ -433,6 +433,14 @@ never reports leaves every PR pending forever. When adding a job pair to
 to its `pair` loop, or the new job is not gated. A skipped job counts as
 passing for GitHub, which is why each gate checks results itself instead of
 relying on skip semantics.
+
+**Where a new check goes (#4995).** A job costs about 15 seconds of checkout and
+setup and a place in the runner queue, so a check that finishes within seconds
+is a *step* of one of the three `short-checks-*` jobs in `quality.yml`
+(`-config` for docs, workflows, shell and Compose; `-sensors`; `-analysis` for
+sandbox, analysis and workers), with `if: ${{ !cancelled() }}` so that no
+failure hides another. A slow check, or one that may run in a throwaway VM
+(`fc: true`), is a row of the `scripts-and-compose` matrix.
 
 Required checks are strict=false (a PR does not have to be rebased onto the
 latest `main` before merging). In an emergency, a repository admin can set the
@@ -533,7 +541,7 @@ accumulate them indefinitely.
 | Lane | Artifact | Uploaded |
 | --- | --- | --- |
 | Dashboard backend-service (Rust) | `cargo-test.log` | `failure()` |
-| `scripts-and-compose` pytest rows | `ml-worker-junit.xml`, `auth-events-worker-junit.xml` | `always()` |
+| `scripts-and-compose` ml-worker row, `short-checks-analysis` | `ml-worker-junit.xml`, `auth-events-worker-junit.xml` | `always()` |
 
 JUnit XML is uploaded on `always()`, not only on failure, because it is the
 record of *what ran* rather than of what the exit code happened to be. The

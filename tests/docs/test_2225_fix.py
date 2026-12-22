@@ -50,11 +50,10 @@ STEP_NAME = "Validate home and VPS Compose"
 def _validate_compose_row():
     yaml = pytest.importorskip("yaml", reason="PyYAML not installed; workflow parse skipped")
     workflow = yaml.safe_load(QUALITY_WORKFLOW.read_text(encoding="utf-8"))
-    rows = workflow["jobs"]["scripts-and-compose"]["strategy"]["matrix"]["include"]
-    matches = [row for row in rows if row.get("name") == STEP_NAME]
+    steps = workflow["jobs"]["short-checks-config"]["steps"]
+    matches = [step for step in steps if step.get("name") == STEP_NAME]
     assert len(matches) == 1, (
-        f"expected exactly one {STEP_NAME!r} row in scripts-and-compose's "
-        f"matrix, found {len(matches)}"
+        f"expected exactly one {STEP_NAME!r} step in short-checks-config, found {len(matches)}"
     )
     return matches[0]
 
@@ -69,7 +68,7 @@ def test_deploy_entrypoint_file_exists():
 
 
 def test_deploy_entrypoint_validated_in_same_gate_as_main_compose():
-    """The core #2225 fix: same matrix row, same `docker compose ... config`
+    """The core #2225 fix: same check, same `docker compose ... config`
     treatment as llm-worker/docker-compose.yml, not a separate/skipped gate."""
     row = _validate_compose_row()
     run = row.get("run", "")
