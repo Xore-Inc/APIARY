@@ -30,8 +30,8 @@ Keys, preshared keys, join tokens, the VPS public endpoint and the homeserver LA
 | `hosts/homeserver.env`, `hosts/precision.env` | `/etc/apiary/swarm-peer.env` | homeserver, precision |
 | `../firewall/swarm-plane.sh`, `../firewall/hosts/*.env` | env rendered to `/etc/apiary/swarm-plane.env` (precision: `REPLACE_WITH_HOMESERVER_LAN_IP` filled in); every host has `SWARM_MANAGER=1` | all three |
 | `../firewall/home-wg-forward.{sh,service}`, `../firewall/hosts/homeserver-wg-ports.txt` | `/usr/local/libexec/apiary-home-wg-forward`, `/etc/systemd/system/home-wg-forward.service`, `/etc/apiary/homeserver-wg-ports.txt` | homeserver |
-| `../firewall/home-swarm-host-guard.{sh,service}`, `../firewall/hosts/homeserver-swarm-host-ports.txt`, `../firewall/hosts/homeserver-swarm-loopback-ports.txt` | `/usr/local/libexec/apiary-home-swarm-host-guard`, `/etc/systemd/system/home-swarm-host-guard.service`, `/etc/apiary/homeserver-swarm-host-ports.txt` (#3593), `/etc/apiary/homeserver-swarm-loopback-ports.txt` (#3587), `/etc/apiary/homeserver-swarm-builder-ports.txt` (#3587) | homeserver |
-| `../firewall/home-swarm-host-guard.sh`, `../firewall/precision-swarm-host-guard.service`, `../firewall/hosts/precision-swarm-{host,builder}-ports.txt` | the same guard script, `/etc/systemd/system/precision-swarm-host-guard.service`, `/etc/apiary/precision-swarm-host-ports.txt`, `/etc/apiary/precision-swarm-builder-ports.txt` (#3587) | precision |
+| `../firewall/home-swarm-host-guard.{sh,service}`, `../firewall/hosts/homeserver-swarm-host-ports.txt`, `../firewall/hosts/homeserver-swarm-loopback-ports.txt` | `/usr/local/libexec/apiary-home-swarm-host-guard`, `/etc/systemd/system/home-swarm-host-guard.service`, `/etc/apiary/homeserver-swarm-host-ports.txt` (#3593), `/etc/apiary/homeserver-swarm-loopback-ports.txt` (#3587), `/etc/apiary/homeserver-swarm-builder-ports.txt` (#3587); installed by `../firewall/install-host-guards.sh` | homeserver |
+| `../firewall/home-swarm-host-guard.sh`, `../firewall/precision-swarm-host-guard.service`, `../firewall/hosts/precision-swarm-{host,builder}-ports.txt` | the same guard script, `/etc/systemd/system/precision-swarm-host-guard.service`, `/etc/apiary/precision-swarm-host-ports.txt`, `/etc/apiary/precision-swarm-builder-ports.txt` (#3587); installed by `../firewall/install-host-guards.sh` | precision |
 | `scripts/github-ci-runner/registry-mirror-watch.sh`, `ci-mirror-watch.{service,timer}` | `/usr/local/libexec/apiary-ci/registry-mirror-watch.sh`, `/etc/systemd/system/` (the CI mirror stacks, #3587) | homeserver, precision |
 | `nm-profiles.sh`, `hosts/homeserver.nm`, `hosts/precision.nm` | NetworkManager profiles (LAN, fibre, MTU 9000, metrics, zones); placeholders from `/etc/apiary/host.env` | homeserver, precision |
 | `hosts/precision-multihome.conf` | `/etc/sysctl.d/90-apiary-multihome.conf` | precision |
@@ -264,21 +264,20 @@ Two things a Compose file sets per service cannot be expressed in a swarm stack:
 
 **Audit before the homeserver change (2026-10-31, live, every running container):** 67 of about 80 homeserver containers already run with `no-new-privileges` per service. Among the others (13 to 15, depending on short-lived containers), no process had gained privilege by setuid, setgid or file capabilities (per-process real/effective IDs and `CapEff` from `/proc`), and no repository Dockerfile `RUN` uses a setuid tool. Suricata on the VPS drops to its own user with retained capabilities (libcap-ng), which works under the flag: it already runs that way there, and a test container with the flag reached `Engine started`. Watch after the restart: `hp-tanner-docker` (exempted), the privileged `buildx_buildkit_*` builders (their `RUN` steps inherit the flag; run one CI image build), and `technitium-dns` and the Arkime containers (root, no gain seen).
 
-Guard install (homeserver, inside the `swarm-plane.sh`-style dead-man, before the first sensor stack):
+**Install or update the guards.** One script for a first install, a changed port list and a new version:
 
 ```bash
-sudo install -m 0755 ops/firewall/home-swarm-host-guard.sh /usr/local/libexec/apiary-home-swarm-host-guard
-sudo install -m 0644 ops/firewall/hosts/homeserver-swarm-host-ports.txt /etc/apiary/homeserver-swarm-host-ports.txt
-sudo install -m 0644 ops/firewall/hosts/homeserver-swarm-loopback-ports.txt /etc/apiary/homeserver-swarm-loopback-ports.txt
-sudo install -m 0644 ops/firewall/hosts/homeserver-swarm-builder-ports.txt /etc/apiary/homeserver-swarm-builder-ports.txt
-sudo install -m 0644 ops/firewall/home-swarm-host-guard.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now home-swarm-host-guard.service
+sudo ops/firewall/install-host-guards.sh homeserver   # home-wg-forward and home-swarm-host-guard
+sudo ops/firewall/install-host-guards.sh precision    # precision-swarm-host-guard
 sudo /usr/local/libexec/apiary-home-swarm-host-guard status
 ```
 
-On precision, install the same script, `precision-swarm-host-ports.txt`, `precision-swarm-builder-ports.txt` and `precision-swarm-host-guard.service` the same way, then `systemctl enable --now precision-swarm-host-guard.service`. Neither host needs a firewalld reload.
+- It backs up every file it changes, puts the script, lists and units in place, and only then restarts the units. Keep that order when you do it by hand: never `systemctl stop` first and install after it, because the old script's rollback does not know the chains of a newer version. The restart leaves the ports unguarded for about a second. Neither host needs a firewalld reload.
+- On a host without a guard, arm the timed rollback from the script's header first.
+- `apply` does nothing when the state is complete. Anything else (a half-built chain, a lost hook, an older list) it removes and builds again, so `systemctl restart` always repairs. The units retry a failed apply five times, then fail and raise the unit alarm.
+- `scripts/install-homeserver.sh` runs it (step `host-guards`) before the first stack starts.
 
-Changing a port list: `systemctl stop` (rollback), install the new list (and the unit, if it changed: `daemon-reload`), `systemctl start`. Prove each port from the LAN (`nmap` against the LAN address: `filtered`, an `apiary-swarm-host:` kernel log line) and through the VPS (a real request indexed with its public `source.ip`).
+After a list change, prove each port from the LAN (`nmap` against the LAN address: `filtered`, an `apiary-swarm-host:` kernel log line) and through the VPS (a real request indexed with its public `source.ip`).
 
 ## Runbook: lost quorum
 

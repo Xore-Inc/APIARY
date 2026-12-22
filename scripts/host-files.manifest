@@ -149,6 +149,7 @@ homeserver	/usr/local/libexec/honeypot-sandbox/rebuild-netgw-images.sh	sandbox/r
 homeserver	/usr/local/libexec/honeypot-sandbox/run-linux-sample.sh	sandbox/run-linux-sample.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/seal-linux-base.sh	sandbox/seal-linux-base.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/status-export.py	sandbox/status-export.py
+homeserver	/usr/local/libexec/honeypot-sandbox/task-container.sh	scripts/lib/task-container.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/verify-cape-isolation.py	sandbox/cape/verify-cape-isolation.py
 homeserver	/usr/local/libexec/honeypot-sandbox/verify-netgw.py	sandbox/netgw/verify-netgw.py
 homeserver	/usr/local/libexec/honeypot-sandbox/windows-isolation.nft	sandbox/windows/setup/windows-isolation.nft

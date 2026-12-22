@@ -897,6 +897,14 @@ step_clone_repo() {
   fi
 }
 
+step_host_guards() {
+  # The port guards must exist before the first stack publishes a port: a
+  # swarm `mode: host` port and docker-proxy's IPv6 listener bind every
+  # address of the host, and home-wg-forward scopes what the VPS hub may
+  # open (ops/swarm/README.md, #3587, #3593).
+  bash "$REPO_DIR/ops/firewall/install-host-guards.sh" homeserver
+}
+
 # ---------------------------------------------------------------------------
 # Phase 6 — Arcane (#1504: replaces the old step_dockge_install)
 # ---------------------------------------------------------------------------
@@ -3455,6 +3463,7 @@ run_step wireguard-sync-vps "Sync home pubkey+PSK to VPS peer config" step_wireg
 run_step wireguard-verify "Verify tunnel is up" step_wireguard_verify
 
 run_step clone-repo "Clone/update APIARY to $REPO_DIR" step_clone_repo
+run_step host-guards "Install the Docker port guards (hub allowlist, swarm host ports)" step_host_guards
 run_step arcane-install "Install Arcane (stack-management UI + import target)" step_arcane_install
 
 run_step restore-env-files "Restore .env files from LAN backup" step_restore_env_files

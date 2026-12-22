@@ -53,6 +53,34 @@ sweep_stranded_running() {
   done
 }
 
+# import_pcap JOB SHA: index export/JOB.host.pcap in Arkime, tagged sandbox-SHA.
+# #5002: capture is the swarm service elk_arkime-capture (the Compose name is
+# only its rollback), so the running container is looked up. Its start command
+# exports the credentials from the secret files, which a `docker exec` does not
+# inherit, so they are read again here, inside the container. stderr is kept:
+# a silenced failure hid the stopped container.
+import_pcap() {
+  local container
+  # Installed next to this script by install-worker.sh.
+  # shellcheck source=scripts/lib/task-container.sh
+  . "$libexec/task-container.sh" || return 1
+  container=$(task_container elk_arkime-capture hp-arkime-capture) || return 1
+  # shellcheck disable=SC2016  # expands in the container
+  docker exec "$container" sh -c '
+    if [ -r /run/secrets/arkime_es_basic_auth ]; then
+      ARKIME__elasticsearchBasicAuth=$(cat /run/secrets/arkime_es_basic_auth)
+      export ARKIME__elasticsearchBasicAuth
+    fi
+    if [ -r /run/secrets/arkime_password_secret ]; then
+      ARKIME__passwordSecret=$(cat /run/secrets/arkime_password_secret)
+      export ARKIME__passwordSecret
+    fi
+    exec /opt/arkime/bin/capture -c /opt/arkime/etc/config.ini \
+      -r "/opt/arkime/sandbox-import/$1.host.pcap" --copy \
+      -n honeypot-sandbox --host honeypot-sandbox -t "sandbox-$2"
+  ' sh "$1" "$2" >/dev/null
+}
+
 # APIARY#4582: a job is <sha>.json (a capture queued without options) or
 # <sha>-<run tag>.json (one workbench run, which carries its options). Several
 # runs of one sample can be queued at once; they share inbox/samples/<sha>, so
@@ -218,19 +246,14 @@ while true; do
           if [[ -f $root/export/$job.host.pcap ]]; then
             # #498: --wait-for-db is not a real arkime-capture option (6.6.0's
             # own --help has no such flag, ES connection info comes from
-            # config.ini, not a CLI arg) -- confirmed live that this made
-            # every single import fail outright with "option parsing failed",
-            # never actually reaching the point of talking to Elasticsearch
-            # at all. The best-effort framing above was written assuming
-            # ES/Arkime *availability* was the risk; the real failure mode
-            # this whole time was a flag that never worked, on any run.
-            docker exec hp-arkime-capture /opt/arkime/bin/capture \
-              -c /opt/arkime/etc/config.ini \
-              -r "/opt/arkime/sandbox-import/$job.host.pcap" --copy \
-              -n honeypot-sandbox --host honeypot-sandbox \
-              -t "sandbox-$sha" \
-              >/dev/null 2>&1 ||
+            # config.ini and the environment, not a CLI arg) -- confirmed live
+            # that this made every single import fail outright with "option
+            # parsing failed", never reaching Elasticsearch at all.
+            if import_pcap "$job" "$sha"; then
+              echo "Arkime import done for $job (sandbox-$sha)"
+            else
               echo "Arkime import failed for $job (continuing)" >&2
+            fi
           fi
           mv "$running" "$root/inbox/completed/$name"
           rm -f "$log" "$run_options_file"
