@@ -213,6 +213,7 @@ install -m 0644 -o root -g root "$here/worker/llm_rules.py" "$target/worker/llm_
 # #4146: the run report's summary and Sigma jobs (gpu-queue-drain.py imports
 # report_llm.py); sigma_lint.py runs inside the apiary-sigma image.
 install -m 0644 -o root -g root "$here/worker/report_llm.py" "$target/worker/report_llm.py"
+install -m 0644 -o root -g root "$here/worker/static_stages.py" "$target/worker/static_stages.py"
 install -m 0644 -o root -g root "$here/worker/sigma_lint.py" "$target/worker/sigma_lint.py"
 install -m 0644 -o root -g root "$here/worker/sigma_events.py" "$target/worker/sigma_events.py"
 # #4417: apiary/custom for Sigma. A rule that passes the gate is written to custom-sigma/ by
