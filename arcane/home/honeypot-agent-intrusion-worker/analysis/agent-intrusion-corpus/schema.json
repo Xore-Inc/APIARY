@@ -38,7 +38,7 @@
     "trust_boundary": {
       "type": "string",
       "minLength": 1,
-      "description": "The boundary this event's technique crosses, in APIARY's own terms (e.g. 'honeypot-session -> local-filesystem-recon'), not a generic label -- matches docs/agent-intrusion-threat-model.md's own per-area boundary language."
+      "description": "The boundary this event's technique crosses, in APIARY's own terms (e.g. 'honeypot-session -> local-filesystem-recon'), not a generic label -- matches the per-area boundaries of the research for #154."
     },
     "sensor": {
       "type": "string",

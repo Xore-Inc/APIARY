@@ -135,8 +135,8 @@ services:
 
   # docker-socket-proxy is the one service in this stack that still holds
   # the real host /var/run/docker.sock -- narrowing what autoheal below can
-  # do with it, per the finding in docs/agent-intrusion-threat-model.md
-  # item 5: a raw bind mount of docker.sock is root-equivalent (arbitrary
+  # do with it, per the research for #154
+  # (area 5): a raw bind mount of docker.sock is root-equivalent (arbitrary
   # container create/exec/volume/network/image access), a far bigger grant
   # than "restart the containers labeled autoheal=true" actually needs.
   #

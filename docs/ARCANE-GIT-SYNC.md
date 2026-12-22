@@ -1122,7 +1122,7 @@ least-privilege and read-only if the repository is ever made private.
 
 Each remote agent (`precision`, `vps`) authenticates with its own agent API
 key (`arc_...`), the agent's `ARCANE_AGENT_TOKEN`. The live agent composes
-inline it (`/home/xore/arcane-agent/compose.yml` on precision,
+inline it (`~/arcane-agent/compose.yml` on precision,
 `/root/vps/arcane-agent/compose.yml` on the VPS, both 0600; template
 [`ops/arcane-agent/compose.yml`](../ops/arcane-agent/compose.yml)). The v2
 keys carried over to v3 unchanged; no re-enrollment was needed in B11.

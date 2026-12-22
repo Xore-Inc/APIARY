@@ -885,7 +885,7 @@ partial set — it takes the named stacks whole, in dependency order.
 | `auth-events-worker` | `hp-auth-events-worker` | Consumes Keycloak auth-failure events. Freezing it drops the signal that tier exists to capture. |
 | `ghidra` | `ghidra-ollama-1`, `ghidra-revdeck-1`, `ghidra-statictools-1`, `ghidra-ghidra-1` | **Hard prohibition.** `ghidra-ollama-1` is the GPU slot holder, named explicitly in #3135: never pause it while a benchmark holds the GPU. `ghidra-revdeck-1` is in the cold protocol's `LIVE_WORKERS`. These are also the containers a leg runs to make room *for*. |
 | `rex86-eval` | `rex86-eval` | The eval leg itself, same reasoning. |
-| `technitium` | `technitium-dns` | Real recursive DNS for `192.168.42.50`, not a decoy. A frozen resolver takes the host's name resolution with it. |
+| `technitium` | `technitium-dns` | Real recursive DNS for the home network, not a decoy. A frozen resolver takes the host's name resolution with it. |
 | `pentagi` | `graphiti`, `neo4j`, `pentagi`, `pgvector`, `pentagi-ollama-embedding`, `pgexporter`, `scraper` | Unrelated product stack, not part of the honeypot. Out of scope. |
 | `ghosts` | `ghosts-ghosts-api-1`, `ghosts-ghosts-postgres-1` | Belongs to the sandbox isolation stack that #3312 audits. Standing that down is a separate, declared act (`scripts/sandbox-standdown.sh`), not a decoy pause. |
 | `dashkcnext-dashkcchaos` | `dashkcnext-{pg,kc,redis}-414734`, `dashkcchaos-{pg,kc,redis}-404812` | OIDC chaos-test fixtures — these **are** an active test. "Depended on by an active test" is an explicit not-pause-safe condition in #3135. |
