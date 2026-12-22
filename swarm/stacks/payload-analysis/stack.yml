@@ -104,7 +104,7 @@ services:
         apiary.pause.reason: "pipeline stage, not a decoy; NEVER in scripts/honeypot-pause.sh"
 
   yara-scanner:
-    image: ghcr.io/xore-inc/honeypot-yara-scanner@sha256:5248aa23b5ae9305ecee8b1db103731d2d8a55ffd794926c65d9f47be311d028
+    image: ghcr.io/xore-inc/honeypot-yara-scanner@sha256:d5a4afceabd7d76b08f9c557fdb4dece94be3a17b23f6db8965cbe4e04144c1c
     user: "0:0"
     read_only: true
     entrypoint:
