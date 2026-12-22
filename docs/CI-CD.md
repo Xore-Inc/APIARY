@@ -843,6 +843,26 @@ multi-platform push).
 - In the GitHub UI: the package page under the repository's Packages lists
   each tag with its digest.
 
+### Build attestations (#3512)
+
+Every image a push or tag build publishes carries a signed build provenance
+attestation that binds its digest to the commit and workflow run that built it;
+rows with `sbom: true` also carry a signed SBOM attestation. Signing is keyless
+(the job's OIDC token, Sigstore), so there is no key to store or rotate. A
+failed attestation fails the image row and with it the `Containers gate`.
+Pull requests push nothing and are not attested.
+
+```bash
+gh attestation verify oci://ghcr.io/xore-inc/honeypot-<image>@sha256:<digest> \
+  --repo Xore-Inc/APIARY
+```
+
+It prints the source commit and workflow, and exits non-zero for a digest this
+repository's workflows did not build, including a changed one. An unchanged
+image keeps its digest when a later commit copies it, so the attestation names
+the commit that built it, not the one in the newest tag. Images published before
+#3512 have no attestation until they are built again.
+
 ### Pinning and rolling back
 
 To pin, copy `ref` from the manifest into the stack file's `image:` line,

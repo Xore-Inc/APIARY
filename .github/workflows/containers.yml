@@ -115,6 +115,10 @@ jobs:
       # carry no package-write token; on a pull_request the rows do not
       # push, and GitHub downgrades the grant to read for fork PRs anyway.
       packages: write
+      # #3512: the OIDC token Sigstore signs with, and the write to the
+      # repository's attestation store. Unused on a pull_request.
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       # The rows come from .github/container-images.yml.
@@ -674,6 +678,36 @@ jobs:
           IMAGE: ${{ matrix.image }}
           SBOM_DIR: ${{ runner.temp }}/sbom
         run: scripts/scan-image-sbom.sh --sbom "$SBOM_DIR/$IMAGE.sbom.json" --name "$IMAGE" --report "$SBOM_DIR/$IMAGE.trivy.json"
+
+      # #3512: bind the pushed digest to the commit and workflow run that built
+      # it, keyless. A failure here fails the row and so the Containers gate. A
+      # pull_request row pushes nothing, so there is no digest to sign. An
+      # image copied to a later commit keeps its digest and with it the
+      # attestation of the commit that really built it. Verify: docs/CI-CD.md.
+      - name: "Name the attestation subject (#3512)"
+        id: subject
+        if: github.event_name != 'pull_request'
+        env:
+          OWNER: ${{ github.repository_owner }}
+          IMAGE: ${{ matrix.image }}
+        run: echo "name=ghcr.io/${OWNER,,}/honeypot-$IMAGE" >>"$GITHUB_OUTPUT"
+
+      - name: "Attest the build provenance (#3512)"
+        if: github.event_name != 'pull_request'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.subject.outputs.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: "Attest the SBOM (#3512)"
+        if: matrix.sbom == true && github.event_name != 'pull_request'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.subject.outputs.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/sbom/${{ matrix.image }}.sbom.json
+          push-to-registry: true
 
       - name: "Bound the homeserver SBOM store (#3321)"
         if: always() && matrix.sbom == true && github.event_name != 'pull_request' && needs.ci-target.outputs.homeserver == 'true'
