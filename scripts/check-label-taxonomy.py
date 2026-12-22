@@ -59,7 +59,6 @@ LEDGER: dict[str, dict[str, str]] = {
     # --- applies: Dependabot puts these on the PRs it opens -----------------
     "dependencies": {"kind": "applies", "why": "every dependabot.yml entry carries it"},
     "python": {"kind": "applies", "why": "pip entries"},
-    "documentation": {"kind": "applies", "why": "npm entry of the documentation site"},
     "go": {"kind": "applies", "why": "gomod entry; created 2026-09-27, closing #3216 decision 1"},
     "github-actions": {
         "kind": "applies",

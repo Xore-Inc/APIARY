@@ -313,4 +313,4 @@ updates:
     groups:
       docs-site:
         patterns: ["*"]
-    labels: [dependencies, documentation]
+    labels: [dependencies]
