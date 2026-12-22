@@ -3,8 +3,10 @@
 # - the Red Hat fixes (curl, glibc, openssl, python, sqlite, ...) applied with microdnf;
 # - the node modules the gate flags are replaced in place with their fixed releases:
 #   cross-spawn 7.0.6 -> 7.1.1, dompurify 3.4.17 -> 3.5.0, minimatch 11.0.4 -> 11.0.7,
-#   ws 8.22.0 -> 8.23.0, tedious 20.0.0 -> 20.4.1 (same majors) and tar 7.5.22 -> 8.0.2 (the 7.x line has no fix
-#   for most of its findings; tar 8 has no dependencies of its own). Each package is
+#   ws 8.22.0 -> 8.23.0, tedious 20.0.0 -> 20.4.1, mysql2 3.24.3 -> 3.25.0 (same majors),
+#   tar 7.5.22 -> 8.0.2 (the 7.x line has no fix for most of its findings; tar 8 has no
+#   dependencies of its own) and parse5 7.3.0 -> 8.1.1 (version 8 ships only
+#   as an ES module, which Kibana's node 24 can require()). Each package is
 #   installed with its dependencies by npm in a throwaway stage (Debian's own npm,
 #   which does not use the tar module being replaced) and copied over the old
 #   directory with the dependencies nested next to it, so no other module sees a
@@ -22,7 +24,7 @@ RUN apt-get update \
 # every spec in the loop is pinned to an exact version
 # hadolint ignore=DL3016
 RUN set -eu; \
-    for spec in cross-spawn@7.1.1 dompurify@3.5.0 minimatch@11.0.7 ws@8.23.0 tedious@20.4.1 tar@8.0.2; do \
+    for spec in cross-spawn@7.1.1 dompurify@3.5.0 minimatch@11.0.7 ws@8.23.0 tedious@20.4.1 mysql2@3.25.0 parse5@8.1.1 tar@8.0.2; do \
         name=${spec%@*}; \
         mkdir -p "/stage/$name"; cd "/stage/$name"; \
         npm install --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock --prefix . "$spec"; \
@@ -39,8 +41,9 @@ RUN set -eu; \
 FROM upstream
 USER root
 RUN microdnf -y upgrade && microdnf clean all
-RUN for p in cross-spawn dompurify minimatch ws tedious tar; do rm -rf "/usr/share/kibana/node_modules/$p"; done
+RUN for p in cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar; do rm -rf "/usr/share/kibana/node_modules/$p"; done
 COPY --from=modules --chown=root:root /out/ /usr/share/kibana/node_modules/
-RUN chown -R root:root /usr/share/kibana/node_modules/cross-spawn /usr/share/kibana/node_modules/dompurify /usr/share/kibana/node_modules/minimatch /usr/share/kibana/node_modules/ws /usr/share/kibana/node_modules/tedious /usr/share/kibana/node_modules/tar \
-    && chmod -R go-w,a+rX /usr/share/kibana/node_modules/cross-spawn /usr/share/kibana/node_modules/dompurify /usr/share/kibana/node_modules/minimatch /usr/share/kibana/node_modules/ws /usr/share/kibana/node_modules/tedious /usr/share/kibana/node_modules/tar
+RUN cd /usr/share/kibana/node_modules \
+    && chown -R root:root cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar \
+    && chmod -R go-w,a+rX cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar
 USER 1000:0

@@ -3,10 +3,17 @@ Description=Keep swarm host-mode ports on precision off the LAN (#3587)
 Requires=docker.service
 PartOf=docker.service
 After=docker.service firewalld.service wg-quick@wg0.service
+# A failed apply is retried five times, 10 s apart; then the unit fails and
+# the unit alarm (ops/alarms) records it.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+OnFailure=apiary-unit-alarm@%n.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+Restart=on-failure
+RestartSec=10
 Environment=HUB_ADDR=10.8.0.3
 # The empty argument: precision has no loopback-only list.
 ExecStart=/usr/local/libexec/apiary-home-swarm-host-guard apply /etc/apiary/precision-swarm-host-ports.txt "" /etc/apiary/precision-swarm-builder-ports.txt

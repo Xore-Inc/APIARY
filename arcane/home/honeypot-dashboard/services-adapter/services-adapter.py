@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Narrow, allowlisted control surface for sensor/probe/analysis-worker
-containers (#197).
+"""Narrow, allowlisted control surface for the sensor/probe/analysis-worker
+services (#197).
 
 The dashboard receives no host file mount, no libvirt/systemd/Docker access,
 and no network endpoint into this host's Docker daemon -- per
@@ -13,7 +13,7 @@ allowlist -- never "any container", matching hp-autoheal's own scoping
 autoheal=true). There is no shell-out to the `docker` CLI anywhere in this
 file: every Docker Engine API call goes over the unix socket via stdlib
 http.client, with the container name passed as a URL path segment after an
-exact allowlist match, never interpolated into a shell command.
+exact allowlist match (or the service it maps to), never interpolated into a shell command.
 
 Zero third-party dependencies, matching
 analysis/ghidra/models/model-status-adapter.py's philosophy -- one more
@@ -30,76 +30,77 @@ import socketserver
 from http import client as http_client
 from http.server import BaseHTTPRequestHandler
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 DOCKER_SOCK = "/var/run/docker.sock"
 
-# Explicit, hardcoded allowlist -- the sensor/probe/analysis-worker
-# containers this pane is for. Deliberately excludes hp-dashboard,
-# hp-elasticsearch, hp-kibana, hp-filebeat, hp-evebox, hp-autoheal, and
-# anything Dockge/infrastructure-related: a request for any other name is
-# rejected before any Docker API call is made, not filtered after the fact.
-ALLOWED_CONTAINERS = frozenset(
-    {
-        "hp-cowrie",
-        "hp-multipot",
-        "hp-http",
-        "hp-api-honeypot",
-        "hp-dionaea",
-        "hp-tftp-relay",
-        "hp-dnp3",
-        "hp-dicompot",
-        "hp-dns-honeypot",
-        "hp-citrix-honeypot",
-        "hp-cisco-asa-honeypot",
-        "hp-rdp-honeypot",
-        "hp-snare",
-        "hp-tanner",
-        "hp-tanner-api",
-        "hp-tanner-web",
-        "hp-tanner-redis",
-        "hp-tanner-phpox",
-        "hp-tanner-docker",
-        "hp-conpot",
-        "hp-conpot-s7-1200",
-        "hp-conpot-s7-1500",
-        "hp-conpot-iec104",
-        "hp-conpot-guardian",
-        "hp-conpot-kamstrup",
-        "hp-yara-scanner",
-        "hp-payload-dedupe",
-        "hp-pcap-sync",
-        "hp-arkime-capture",
-        "hp-arkime-viewer",
-        "hp-ml-worker",
-        "hp-llm-worker",
-        "ghidra-ghidra-1",
-        "ghidra-ollama-1",
-        "ghidra-statictools-1",
-        "ghidra-revdeck-1",
-        # Post-#1418 sensor stacks (#2089): these shipped after the allowlist was
-        # first written and none of them ever joined it, so /v1/services reported
-        # nothing at all for them -- which reads as healthy rather than as
-        # "not observable".
-        "hp-beelzebub",
-        "hp-hellpot",
-        # wordpot retired from this allowlist with its stack (#2381).
-        "hp-mailoney",
-        "hp-galah",
-        "hp-galah-llm-broker",
-        "hp-sentrypeer",
-        "hp-elasticpot",
-        "hp-endlessh",
-        "hp-honeyfs-implant",
-        "hp-zeek-proxy",
-        # The canarytokens switchboard is five containers acting as one sensor.
-        "hp-canarytokens-redis",
-        "hp-canarytokens-frontend",
-        "hp-canarytokens-switchboard",
-        "hp-canarytokens-http-router",
-        "hp-canarytokens-adapter",
-    }
-)
+# Explicit, hardcoded allowlist -- the sensor/probe/analysis-worker services
+# this pane is for, by the name the pane and the topology use. Deliberately
+# excludes hp-dashboard, hp-elasticsearch, hp-kibana, hp-filebeat, hp-evebox,
+# hp-autoheal and the infrastructure: a request for any other name is rejected
+# before any Docker API call is made, not filtered after the fact.
+#
+# Swarm runs these services (#3587). The old Compose copy with the same name
+# may still exist, stopped, as a rollback (#3956); starting it would run a
+# second sensor or worker next to the real one. So a name in this table only
+# ever reaches its Swarm service and never falls back to the container (#3886).
+SWARM_SERVICES = {
+    "hp-cowrie": "sensor-cowrie_cowrie",
+    "hp-multipot": "sensor-multipot_multipot",
+    "hp-http": "sensor-http_http",
+    "hp-api-honeypot": "sensor-api-honeypot_api-honeypot",
+    "hp-dionaea": "sensor-dionaea_dionaea",
+    "hp-tftp-relay": "sensor-dionaea_tftp-relay",
+    "hp-dnp3": "sensor-dnp3_dnp3",
+    "hp-dicompot": "sensor-dicompot_dicompot",
+    "hp-dns-honeypot": "sensor-dns-honeypot_dns-honeypot",
+    "hp-citrix-honeypot": "sensor-citrix_citrix",
+    "hp-cisco-asa-honeypot": "sensor-cisco-asa_cisco-asa",
+    "hp-sonicwall-sma-honeypot": "sensor-sonicwall-sma_sonicwall-sma",
+    "hp-rdp-honeypot": "sensor-rdp_rdp",
+    "hp-snare": "sensor-snare_snare",
+    "hp-tanner": "tanner_tanner",
+    "hp-tanner-api": "tanner_tanner_api",
+    "hp-tanner-web": "tanner_tanner_web",
+    "hp-tanner-phpox": "tanner_tanner_phpox",
+    "hp-tanner-redis": "tanner-redis_redis",
+    "hp-conpot": "sensor-conpot_conpot",
+    "hp-conpot-s7-1200": "sensor-conpot-s7-1200_conpot",
+    "hp-conpot-s7-1500": "sensor-conpot-s7-1500_conpot",
+    "hp-conpot-iec104": "sensor-conpot-iec104_conpot",
+    "hp-conpot-guardian": "sensor-conpot-guardian_conpot",
+    "hp-conpot-kamstrup": "sensor-conpot-kamstrup_conpot",
+    "hp-yara-scanner": "payload-analysis_yara-scanner",
+    "hp-payload-dedupe": "payload-analysis_payload-dedupe",
+    "hp-pcap-sync": "elk_pcap-sync",
+    "hp-arkime-capture": "elk_arkime-capture",
+    "hp-arkime-viewer": "elk_arkime-viewer",
+    "hp-zeek-proxy": "elk_zeek-proxy",
+    "hp-ml-worker": "ml-worker_ml-worker",
+    "hp-llm-worker": "llm-worker_llm-worker",
+    "ghidra-ghidra-1": "ghidra_ghidra",
+    "ghidra-ollama-1": "llm_ollama",
+    "ghidra-statictools-1": "ghidra_statictools",
+    "ghidra-revdeck-1": "ghidra_revdeck",
+    "hp-beelzebub": "sensor-beelzebub_beelzebub",
+    "hp-hellpot": "sensor-hellpot_hellpot",
+    "hp-mailoney": "sensor-mailoney_mailoney",
+    "hp-galah": "sensor-galah_galah",
+    "hp-galah-llm-broker": "galah-broker_broker",
+    "hp-sentrypeer": "sensor-sentrypeer_sentrypeer",
+    "hp-elasticpot": "sensor-elasticpot_elasticpot",
+    "hp-endlessh": "sensor-endlessh_endlessh",
+    "hp-honeyfs-implant": "honeyfs-implant_implant",
+    # The canarytokens switchboard is five services acting as one sensor.
+    "hp-canarytokens-redis": "canarytokens-redis_redis",
+    "hp-canarytokens-frontend": "canarytokens_frontend",
+    "hp-canarytokens-switchboard": "canarytokens_switchboard",
+    "hp-canarytokens-http-router": "canarytokens_http-router",
+    "hp-canarytokens-adapter": "canarytokens_adapter",
+}
+# Still plain Compose containers (ops/swarm/README.md, "What stays Compose").
+COMPOSE_CONTAINERS = frozenset({"hp-tanner-docker"})
+ALLOWED_CONTAINERS = COMPOSE_CONTAINERS | SWARM_SERVICES.keys()
 
 ALLOWED_ACTIONS = frozenset({"start", "stop", "restart"})
 MAX_LOG_LINES = 1000
@@ -120,10 +121,17 @@ class DockerUnixConnection(http_client.HTTPConnection):
         self.sock.connect(DOCKER_SOCK)
 
 
-def docker_request(method: str, path: str, timeout: float = 10.0) -> tuple[int, Any]:
+def docker_request(
+    method: str, path: str, timeout: float = 10.0, payload: Any = None
+) -> tuple[int, Any]:
     conn = DockerUnixConnection(timeout=timeout)
+    headers = {"Host": "docker"}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode()
+        headers["Content-Type"] = "application/json"
     try:
-        conn.request(method, path, headers={"Host": "docker"})
+        conn.request(method, path, body=data, headers=headers)
         resp = conn.getresponse()
         raw = resp.read()
         body = None
@@ -182,8 +190,86 @@ def container_status(name: str) -> dict[str, Any]:
     return result
 
 
+def replicas(spec: dict[str, Any] | None) -> int:
+    mode = (spec or {}).get("Mode") or {}
+    return (mode.get("Replicated") or {}).get("Replicas") or 0
+
+
+def service_status(name: str, wanted: int, tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    """One Swarm service in the container vocabulary the pane already reads."""
+    if wanted == 0:
+        return {"name": name, "state": "exited"}
+    running = [t for t in tasks if (t.get("Status") or {}).get("State") == "running"]
+    if len(running) < wanted:
+        # Swarm keeps trying: pulling, starting, or replacing a failed task.
+        return {"name": name, "state": "restarting"}
+    task = running[0]
+    result = {"name": name, "state": "running", "started_at": task["Status"].get("Timestamp")}
+    # Only a task on this host can be inspected; elsewhere "running" is all
+    # there is (Swarm calls a task with a health check running once it passes).
+    container = (task["Status"].get("ContainerStatus") or {}).get("ContainerID")
+    if container:
+        local = container_status(container)
+        result.update({k: local[k] for k in ("started_at", "health") if local.get(k)})
+    return result
+
+
+def list_swarm_services() -> list[dict[str, Any]]:
+    status, services = docker_request("GET", "/services")
+    wanted_tasks = quote(json.dumps({"desired-state": ["running"]}))
+    tasks_status, tasks = docker_request("GET", f"/tasks?filters={wanted_tasks}")
+    if status != 200 or tasks_status != 200:
+        return [{"name": name, "state": "unknown"} for name in SWARM_SERVICES]
+    by_name = {service["Spec"]["Name"]: service for service in services or []}
+    by_service: dict[str, list[dict[str, Any]]] = {}
+    for task in tasks or []:
+        by_service.setdefault(task.get("ServiceID", ""), []).append(task)
+    out = []
+    for name, service_name in SWARM_SERVICES.items():
+        service = by_name.get(service_name)
+        if service is None:
+            out.append({"name": name, "state": "not_found"})
+        else:
+            tasks_here = by_service.get(service["ID"], [])
+            out.append(service_status(name, replicas(service["Spec"]), tasks_here))
+    return out
+
+
 def list_services() -> list[dict[str, Any]]:
-    return [container_status(name) for name in sorted(ALLOWED_CONTAINERS)]
+    rows = list_swarm_services() + [container_status(name) for name in COMPOSE_CONTAINERS]
+    return sorted(rows, key=lambda row: row["name"])
+
+
+def perform_service_action(name: str, action: str) -> tuple[int, dict[str, Any]]:
+    """start/stop scale the service between 0 and its replicas; restart is
+    `docker service update --force`. The spec goes back otherwise unchanged,
+    and the next stack deploy restores the declared replicas."""
+    status, service = docker_request("GET", f"/services/{SWARM_SERVICES[name]}")
+    if status == 404:
+        return 404, {"error": "service not found"}
+    if status != 200 or not isinstance(service, dict):
+        return 502, {"error": "docker engine returned an error"}
+    spec = service["Spec"]
+    if "Replicated" not in spec["Mode"]:
+        return 502, {"error": "only replicated services can be controlled"}
+    current = replicas(spec)
+    done = {"ok": True, "action": action, "name": name}
+    if action == "stop" and current == 0 or action == "start" and current > 0:
+        return 200, {**done, "noop": True}
+    if action == "stop":
+        spec["Mode"]["Replicated"]["Replicas"] = 0
+    elif current == 0:
+        before = replicas(service.get("PreviousSpec"))
+        spec["Mode"]["Replicated"]["Replicas"] = before or 1
+    else:
+        template = spec["TaskTemplate"]
+        template["ForceUpdate"] = template.get("ForceUpdate", 0) + 1
+    version = service["Version"]["Index"]
+    path = f"/services/{service['ID']}/update?version={version}"
+    status, _ = docker_request("POST", path, payload=spec)
+    if status != 200:
+        return 502, {"error": "docker engine returned an error"}
+    return 200, done
 
 
 def perform_action(name: str, action: str) -> tuple[int, dict[str, Any]]:
@@ -191,6 +277,8 @@ def perform_action(name: str, action: str) -> tuple[int, dict[str, Any]]:
         return 403, {"error": "container not in allowlist"}
     if action not in ALLOWED_ACTIONS:
         return 400, {"error": "unsupported action"}
+    if name in SWARM_SERVICES:
+        return perform_service_action(name, action)
     status, _ = docker_request("POST", f"/containers/{name}/{action}")
     if status == 404:
         return 404, {"error": "container not found"}
@@ -214,14 +302,21 @@ def fetch_logs(name: str, lines: int) -> tuple[int, str]:
     if name not in ALLOWED_CONTAINERS:
         return 403, ""
     lines = max(1, min(lines, MAX_LOG_LINES))
+    service = SWARM_SERVICES.get(name)
+    source = f"/services/{service}" if service else f"/containers/{name}"
     status, raw = docker_request_raw(
-        "GET", f"/containers/{name}/logs?stdout=true&stderr=true&tail={lines}&timestamps=true"
+        "GET", f"{source}/logs?stdout=true&stderr=true&tail={lines}&timestamps=true"
     )
     if status == 404:
         return 404, ""
     if status != 200:
         return 502, ""
-    return 200, _demux_docker_log_stream(raw)
+    text = _demux_docker_log_stream(raw)
+    if service:
+        # `tail` counts per task, and a service's tasks arrive one after the
+        # other: put them in time order (every line starts with its timestamp).
+        text = "".join(sorted(text.splitlines(keepends=True))[-lines:])
+    return 200, text
 
 
 class ServicesHandler(BaseHTTPRequestHandler):

@@ -78,6 +78,8 @@ pairs=(
   "$here/live/linux_replay.py:$libexec/live/linux_replay.py"
   "$here/live/recorder.py:$libexec/live/recorder.py"
   "$here/worker.sh:$libexec/worker.sh"
+  # #5002: worker.sh sources it to find the running Arkime capture task.
+  "$here/../scripts/lib/task-container.sh:$libexec/task-container.sh"
   "$here/live/live_session.py:$libexec/live/live_session.py"
   "$here/live/live_control.py:$libexec/live/live_control.py"
   # #4182: the Linux desktop guest (documents, URL runs, the persona's hardware).

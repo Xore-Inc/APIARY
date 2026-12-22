@@ -76,7 +76,11 @@ es_run() { # es_run <user> <args...>: a throwaway container on the ES client net
 
 yara_build() {
   local image
-  image=$(docker inspect hp-yara-scanner --format '{{.Image}}' 2>/dev/null) || image=honeypot-payload-analysis-yara-scanner:latest
+  # The rules are tested with the YARA the live scanner runs (#5007).
+  image=$(docker service inspect payload-analysis_yara-scanner --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}') || {
+    log "no swarm service payload-analysis_yara-scanner to take the YARA image from"
+    return 1
+  }
   urf benign-list | sed 's|^|/benign|' >"$rules/benign.txt" || return 1
   local mounts=(-v /usr/bin:/benign/usr/bin:ro -v /usr/sbin:/benign/usr/sbin:ro -v /usr/lib64:/benign/usr/lib64:ro)
   [ -d /opt/CAPEv2/analyzer/windows/bin ] && mounts+=(-v /opt/CAPEv2/analyzer/windows/bin:/benign/opt/CAPEv2/analyzer/windows/bin:ro)
