@@ -1,8 +1,6 @@
-# #4974 (epic #3587): the Ghidra tooling as one stack pinned to the
-# homeserver, in place of the Compose project `ghidra`
-# (analysis/ghidra/docker-compose.ghidra.yml, containers ghidra-*-1). The same
-# volumes and host ports; the Compose services stay there as the rollback
-# under the legacy profile (README.md).
+# #4974 (epic #3587): the Ghidra tooling as one stack pinned to the homeserver,
+# in place of the Compose project `ghidra`
+# (analysis/ghidra/docker-compose.ghidra.yml, containers ghidra-*-1).
 #
 # - ghidra, statictools: the CI builds of analysis/ghidra/service and
 #   analysis/ghidra/statictools (GHCR, by digest). No tool is removed.

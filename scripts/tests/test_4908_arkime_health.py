@@ -92,12 +92,6 @@ class ArkimeHealthTest(unittest.TestCase):
         self.fake("curl", 'cat >/dev/null; echo "{}"')
         self.assertEqual(self.run_check(), 0)
 
-    def test_no_comment_swallows_the_legacy_check(self):
-        script = check("arcane/home/honeypot-elk/compose.yml")
-        live = [line for line in script.splitlines() if not line.lstrip().startswith("#")]
-        self.assertIn("arkime_files_v30/_search", "\n".join(live))
-        self.assertGreater(len(live), 5)
-
 
 if __name__ == "__main__":
     unittest.main()

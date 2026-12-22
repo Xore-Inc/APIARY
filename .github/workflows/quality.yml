@@ -328,12 +328,10 @@ jobs:
         # `find ... | sort` in this job's own history is the source of
         # truth if this list and the repo ever drift.
         module:
-          - arcane/home/honeypot-attacker-identity-worker/attacker-identity-worker
           - arcane/home/honeypot-canarytokens/canarytokens-adapter
           - arcane/home/honeypot-canarytokens/canarytokens-http-router
           - arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot
           - arcane/home/honeypot-citrix-honeypot/citrix-honeypot
-          - arcane/home/honeypot-correlator-worker/correlator-worker
           - arcane/home/honeypot-cowrie/honeyfs-implant
           - arcane/home/honeypot-dicompot/dicompot
           - arcane/home/honeypot-dionaea/tftp-relay
@@ -343,7 +341,6 @@ jobs:
           - arcane/home/honeypot-galah/galah-llm-broker
           - arcane/home/honeypot-http/http-honeypot
           - arcane/home/honeypot-multipot/multipot
-          - arcane/home/honeypot-payload-inventory-worker/payload-inventory-worker
           - arcane/home/honeypot-rdp-honeypot/rdp-honeypot
           - arcane/home/honeypot-sonicwall-sma/sonicwall-sma-honeypot
           - arcane/home/honeypot-utilities/reporter
@@ -1399,6 +1396,15 @@ jobs:
               python3 scripts/apiary_addon.py parity
               python3 -m pytest scripts/tests/test_4112_addons.py -v
 
+          # #4111: the pinned platform files of the module repositories: hashes, ports and
+          # subnets used twice, and the shared files rendered from them (docs/MODULES.md).
+          - name: Module repositories, pins and clashes (#4111)
+            home: true
+            run: |
+              uv pip install -q pytest pyyaml
+              python3 scripts/apiary_modules.py check
+              python3 -m pytest scripts/tests/test_4111_modules.py -v
+
           # #4112: the ingest half of the add-on parity proof. Real Filebeat (the
           # honeypot-elk pin) and the real geoip-honeypot pipeline on a throwaway
           # Elasticsearch, once with the repo's filebeat.yml and once with the
@@ -1706,7 +1712,9 @@ jobs:
       # variable, AUTH_VARS in the script and this gate move together.
       - name: WORKER_LOOPS consumers carry the apiary-backend auth pair (#2320)
         if: ${{ !cancelled() }}
-        run: python scripts/check-backend-boot-contract.py
+        run: |
+          uv pip install -q pyyaml
+          python scripts/check-backend-boot-contract.py
 
       # #3597 (epic #3587): swarm ignores `build:` and a worker cannot pull
       # a local tag, so every compose build context needs a containers.yml
@@ -1890,18 +1898,6 @@ jobs:
           # external reference; config validation does not require those to
           # actually exist, so no APIARY setup is needed here either.
           docker compose -f arcane/home/honeypot-init/compose.yml config --quiet
-          # The modernization-port ("next" profile) services validate
-          # along with the rest — config resolves every service
-          # regardless of profile gating, profiles only affect `up`.
-          # Split apart since #1622: honeypot-dashboard-backend
-          # resolves backend-service:8081 against the sibling stack by
-          # bare service-name DNS at runtime (shared honeynet
-          # network), which config validation doesn't need to prove.
-          # #3592: both backends are the swarm stack backend-api; the
-          # Compose services are its legacy rollback copies
-          # (profiles: [legacy]), validated with that profile on.
-          COMPOSE_PROFILES=legacy docker compose -f arcane/home/honeypot-dashboard/compose.yml config --quiet
-          COMPOSE_PROFILES=legacy docker compose -f arcane/home/honeypot-dashboard-backend/compose.yml config --quiet
           docker compose -f vps/docker-compose.yml config --quiet
           docker compose -f vps/apps/compose.yml config --quiet
           # The sandbox gateway is never started here — it answers live malware
@@ -1909,65 +1905,13 @@ jobs:
           # it still matters: run_sample.py shells out to this file mid-detonation,
           # and a syntax error would surface as a failed run on the analysis host.
           docker compose -f docker-compose.sandbox.yml config --quiet
-          # Same reasoning for the analysis host: not started here, but
-          # install-analysis-host.sh runs it unattended on a box with a GPU and
-          # captured malware on it. Both the base file and the GPU overlay,
-          # because the overlay is only ever used on top of the base one.
-          docker compose -f analysis/ghidra/docker-compose.ghidra.yml config --quiet
-          docker compose -f analysis/ghidra/docker-compose.ghidra.yml \
-            -f analysis/ghidra/docker-compose.ghidra.gpu.yml config --quiet
-          # #66's base file is synthetic and network-isolated. Validate both
-          # #83 overlays, but start neither worker nor model in CI.
-          # #3592: the Compose llm-worker is the legacy rollback of the swarm
-          # stack llm-worker (profiles: [legacy]). Without the profile
-          # `config` drops the service and the #2225 checks below see no
-          # llm-worker at all.
-          export COMPOSE_PROFILES=legacy
+          # The synthetic checks of the llm-worker image (the worker itself is
+          # the swarm stack llm-worker). Without the profile `config` drops
+          # the service.
+          export COMPOSE_PROFILES=canary
           docker compose -f llm-worker/docker-compose.yml config --quiet
           docker compose -f llm-worker/docker-compose.yml \
             -f llm-worker/docker-compose.synthetic-canary.yml config --quiet
-          docker compose -f llm-worker/docker-compose.yml \
-            -f llm-worker/docker-compose.production-session-canary.yml config --quiet
-          docker compose -f llm-worker/docker-compose.yml \
-            -f llm-worker/docker-compose.captured-data.yml config --quiet
-          # #2225: docker-compose.captured-data-deploy.yml (#1751) is the
-          # entrypoint live redeploys authorized under #83 actually run --
-          # `include:`, not a stacked `-f base -f overlay` pair, so
-          # neither line above proves anything about it. Unvalidated, a
-          # bad include path or an invalid key sails through both and
-          # first surfaces as a failed (or silently mis-scoped) live
-          # redeploy, which is how #1751's incident happened.
-          docker compose -f llm-worker/docker-compose.captured-data-deploy.yml config --quiet
-          # Syntactic validity alone isn't enough: stripping an include
-          # (e.g. losing docker-compose.captured-data.yml) still resolves
-          # to valid, synthetic-only config. So does keeping both includes
-          # but listing them as two separate `include:` entries instead of
-          # one list-valued `path:` -- separate entries are independent
-          # models, the first to claim services.llm-worker keeps it, and
-          # the base's deliberate `ES_HOST: ''` wins. That is what this
-          # check caught on its first run. Resolve exactly the one file
-          # the live deploy points at -- adding `-f base -f overlay`
-          # alongside it would supply the authorization from the command
-          # line and prove nothing about the include chain. Assert the
-          # resolved model still carries what this file exists to record.
-          resolved="$(docker compose -f llm-worker/docker-compose.captured-data-deploy.yml config --format json)"
-          es_host="$(jq -r '.services["llm-worker"].environment.ES_HOST // empty' <<<"$resolved")"
-          if [ -z "$es_host" ]; then
-            echo "::error::captured-data-deploy.yml resolved with empty ES_HOST -- the captured-data authorization overlay is not being applied (#2225)"
-            exit 1
-          fi
-          for net in honeypot-llm-data honeypot-llm; do
-            if ! jq -e --arg n "$net" '.networks | to_entries[] | select(.value.name == $n)' <<<"$resolved" >/dev/null; then
-              echo "::error::captured-data-deploy.yml resolved without the $net network attached -- the captured-data authorization overlay is not being applied (#2225)"
-              exit 1
-            fi
-          done
-          for target in /payloads/cowrie /payloads/scripts; do
-            if ! jq -e --arg t "$target" '.services["llm-worker"].volumes[]? | select(.target == $t and .read_only == true)' <<<"$resolved" >/dev/null; then
-              echo "::error::captured-data-deploy.yml resolved without a read-only mount at $target -- the captured-data authorization overlay is not being applied (#2225)"
-              exit 1
-            fi
-          done
 
   short-checks-sensors:
     name: Short checks (sensors)${{ needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
@@ -2343,11 +2287,8 @@ jobs:
       # #1971: shared ES consume idioms. The canonical suite walks the
       # vendored-copy registry (byte-for-byte vs every consumer copy,
       # the gpu_queue.py discipline), drives the Python engine through
-      # the hand-computed cross-language fixture stream, and pins the
-      # inclusive-gte query shape -- the exact #168 boundary semantics.
-      # The Go twin of that same fixture stream runs in the go-test
-      # job (attacker-identity-worker's TestParityFixtures); disagreement
-      # between the two engines fails whichever side drifts.
+      # the hand-computed fixture stream, and pins the inclusive-gte
+      # query shape -- the exact #168 boundary semantics.
       - name: Shared ES consume patterns (#1971)
         if: ${{ !cancelled() }}
         run: python3 analysis/es-consume/tests/test_es_consume.py

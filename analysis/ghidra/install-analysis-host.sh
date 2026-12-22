@@ -17,8 +17,7 @@
 # that is not (see endpoint_is_local in worker/ghidra-worker.py).
 #
 # This script installs the host-side worker and its units, and checks that
-# the stack answers. It no longer builds or starts containers; the Compose
-# file docker-compose.ghidra.yml is the legacy rollback.
+# the stack answers. It does not build or start containers.
 #
 # Idempotent: safe to re-run after a pull, a model change, or a reboot. An
 # existing /etc/default/honeypot-ghidra is never overwritten.
@@ -48,9 +47,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 env_file=/etc/default/honeypot-ghidra
 target=/opt/honeypot-ghidra
 # Rev·Deck (#4078): the upstream commit the image is built from. The stack's
-# image (analysis/ghidra/revdeck-proxyfix/Dockerfile) and the legacy Compose
-# build pin the same commit; scripts/tests/test_3587_revdeck_image.py checks
-# the Dockerfile against this line. Bump both together.
+# image (analysis/ghidra/revdeck-proxyfix/Dockerfile) pins the same commit;
+# scripts/tests/test_3587_revdeck_image.py checks it against this line. Bump both together.
 # shellcheck disable=SC2034 # read by the test and the docs, not by this script
 REVDECK_REF="741520f4756f0e0758eba0faa0cd12a58220deca"
 
@@ -118,11 +116,9 @@ if [ "$HOST_FILES_ONLY" != 1 ]; then
   # ghidra, statictools, revdeck and the Ollama relay on 127.0.0.1:11434 are
   # the swarm stack `ghidra` (swarm/stacks/ghidra), deployed by Arcane from the
   # admin workstation with `ops/swarm/stackctl.py deploy ghidra`. Images come
-  # from GHCR by digest; the model is the `llm` stack's Ollama. This script no
-  # longer builds or starts containers: docker-compose.ghidra.yml is the legacy
-  # rollback (every service behind the `legacy` profile, see
-  # swarm/stacks/ghidra/README.md). It checks that the stack answers on the
-  # loopback ports the worker uses, and that the triage model is present.
+  # from GHCR by digest; the model is the `llm` stack's Ollama. This script
+  # checks that the stack answers on the loopback ports the worker uses, and
+  # that the triage model is present.
   command -v docker >/dev/null 2>&1 || die "docker is required"
   command -v curl >/dev/null 2>&1 || die "curl is required (the readiness checks use it)"
   docker info >/dev/null 2>&1 ||
@@ -362,12 +358,6 @@ python3 "$target/models/model-governance.py" check-runtime \
   --warn-only || true
 
 say "done"
-echo "The dashboard needs these in its .env to show the queue:"
-echo "  GHIDRA_REQUEST_DIR=/ghidra-requests"
-echo "  GHIDRA_RESULTS_DIR=/ghidra-results"
-echo "Then bring up the mounted API in arcane/home/honeypot-dashboard/compose.yml,"
-echo "which serves the queue to the dashboard (apiary-dashboard):"
-echo "  docker compose up -d backend-service-mounted"
-echo "(backend-service-mounted reuses apiary-backend:latest, which is built by"
-echo "the sibling honeypot-dashboard-backend stack and never pushed to any registry.)"
+echo "The queue is served to the dashboard by the backend-api stack"
+echo "(swarm/stacks/backend-api), which mounts the spools created above."
 systemctl --no-pager --plain is-active honeypot-ghidra-worker.path

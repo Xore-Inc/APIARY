@@ -77,8 +77,6 @@ images:
     context: arcane/home/honeypot-dionaea/tftp-relay
   - image: vps-portbridge
     context: vps/portbridge
-  - image: attacker-identity-worker
-    context: arcane/home/honeypot-attacker-identity-worker/attacker-identity-worker
   - image: auth-events-worker
     context: auth-events-worker
   - image: beelzebub
@@ -89,8 +87,6 @@ images:
     context: arcane/home/honeypot-canarytokens/canarytokens-adapter
   - image: canarytokens-http-router
     context: arcane/home/honeypot-canarytokens/canarytokens-http-router
-  - image: correlator-worker
-    context: arcane/home/honeypot-correlator-worker/correlator-worker
   - image: cowrie
     context: arcane/home/honeypot-cowrie/cowrie
   - image: elasticpot
@@ -123,8 +119,6 @@ images:
     context: arcane/home/honeypot-mailoney/mailoney
   - image: ml-worker
     context: ml-worker
-  - image: payload-inventory-worker
-    context: arcane/home/honeypot-payload-inventory-worker/payload-inventory-worker
   - image: reporter
     context: arcane/home/honeypot-utilities/reporter
   # #3587: Rev·Deck for the ghidra stack. The Dockerfile fetches the

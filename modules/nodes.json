@@ -1,0 +1,7 @@
+{
+  "sensor=true": ["supermicro"],
+  "gpu=true": ["supermicro"],
+  "sensor=false": ["precision", "vps"],
+  "edge=true": ["vps"],
+  "role=manager": ["precision", "supermicro"]
+}

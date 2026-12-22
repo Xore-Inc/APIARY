@@ -4,11 +4,10 @@ canonical one byte-for-byte -- the gpu_queue.py vendoring discipline
 precedent for exactly this check).
 
 The checkpoint semantics this worker pioneered (#168/#188/#190) now live in
-the vendored module and are additionally asserted against the cross-language
-fixture stream in analysis/es-consume/fixtures/es-consume-parity.json by
-analysis/es-consume/tests/test_es_consume.py (Python half) and
-arcane/home/honeypot-attacker-identity-worker/attacker-identity-worker/
-esconsume_test.go (Go half). This file only guards the copy itself.
+the vendored module and are additionally asserted against the fixture stream in
+analysis/es-consume/fixtures/es-consume-parity.json by
+analysis/es-consume/tests/test_es_consume.py. This file only guards the copy
+itself.
 
 Run: python -m pytest ml-worker/tests/test_es_consume_vendoring.py -v
 """

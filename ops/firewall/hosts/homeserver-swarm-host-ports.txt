@@ -1,8 +1,8 @@
 # Published (host) ports of swarm sensor services with `mode: host` on the
 # homeserver (#3593). Only the VPS hub path (10.8.0.1 on wg0 to 10.8.0.2)
 # may open them; home-swarm-host-guard.sh drops every other NEW flow.
-# A sensor add-on's ports are rendered into the region at the end from its manifest
-# (#4112); every other stack's ports are added here in the change that adds the stack;
+# The ports of the module repositories are rendered into the region at the end from
+# modules/ (#4111, docs/MODULES.md); a stack of this repository adds its ports above it;
 # scripts/check-swarm-stacks.py enforces it. Rows: `tcp PORT` / `udp PORT`.
 # Since phase 9 (#3596) the same holds for every homeserver-pinned stack
 # that publishes a port, not only sensors.
@@ -20,49 +20,49 @@ tcp 19080
 # #3592 (#3587 phase E group 6): the dashboard (swarm/stacks/dashboard), reached by
 # the VPS vps-edge dashboard-next socat over the hub; the same host port as Compose
 tcp 19092
-# BEGIN GENERATED apiary-addon:guard-rows (scripts/apiary addon; edit addons/*/addon.yaml)
-# addon api-honeypot (swarm/stacks/sensor-api-honeypot/stack.yml)
+# BEGIN GENERATED apiary-addon:guard-rows (scripts/apiary_modules.py, from modules/)
+# sensor-api-honeypot
 tcp 18083
-# addon beelzebub (swarm/stacks/sensor-beelzebub/stack.yml)
+# sensor-beelzebub
 tcp 19220
 tcp 19389
 tcp 19800
 tcp 19880
-# addon canarytokens (swarm/stacks/canarytokens/stack.yml)
+# canarytokens
 tcp 19426
 udp 19354
 tcp 19427
-# addon cisco-asa-honeypot (swarm/stacks/sensor-cisco-asa/stack.yml)
+# sensor-cisco-asa
 tcp 8443
 udp 500
-# addon citrix-honeypot (swarm/stacks/sensor-citrix/stack.yml)
+# sensor-citrix
 tcp 443
-# addon conpot (swarm/stacks/sensor-conpot/stack.yml)
+# sensor-conpot
 tcp 102
 tcp 502
 tcp 44818
 udp 19161
 udp 47808
 udp 623
-# addon conpot-guardian (swarm/stacks/sensor-conpot-guardian/stack.yml)
+# sensor-conpot-guardian
 tcp 10001
-# addon conpot-iec104 (swarm/stacks/sensor-conpot-iec104/stack.yml)
+# sensor-conpot-iec104
 tcp 2404
-# addon conpot-kamstrup (swarm/stacks/sensor-conpot-kamstrup/stack.yml)
+# sensor-conpot-kamstrup
 tcp 1025
 tcp 50100
-# addon conpot-s7-1200 (swarm/stacks/sensor-conpot-s7-1200/stack.yml)
+# sensor-conpot-s7-1200
 tcp 1102
 tcp 1502
-# addon conpot-s7-1500 (swarm/stacks/sensor-conpot-s7-1500/stack.yml)
+# sensor-conpot-s7-1500
 tcp 2102
 tcp 2502
-# addon cowrie (swarm/stacks/sensor-cowrie/stack.yml)
+# sensor-cowrie
 tcp 19022
 tcp 19023
-# addon dicompot (swarm/stacks/sensor-dicompot/stack.yml)
+# sensor-dicompot
 tcp 11112
-# addon dionaea (swarm/stacks/sensor-dionaea/stack.yml)
+# sensor-dionaea
 tcp 21
 tcp 445
 tcp 1433
@@ -78,25 +78,25 @@ tcp 11211
 udp 69
 udp 1900
 udp 1069
-# addon dnp3 (swarm/stacks/sensor-dnp3/stack.yml)
+# sensor-dnp3
 tcp 20000
-# addon dns-honeypot (swarm/stacks/sensor-dns-honeypot/stack.yml)
+# sensor-dns-honeypot
 udp 19053
-# addon elasticpot (swarm/stacks/sensor-elasticpot/stack.yml)
+# sensor-elasticpot
 tcp 9201
-# addon endlessh (swarm/stacks/sensor-endlessh/stack.yml)
+# sensor-endlessh
 tcp 19024
-# addon galah (swarm/stacks/sensor-galah/stack.yml)
+# sensor-galah
 tcp 8888
 tcp 8890
-# addon hellpot (swarm/stacks/sensor-hellpot/stack.yml)
+# sensor-hellpot
 tcp 8080
 tcp 8090
-# addon http-honeypot (swarm/stacks/sensor-http/stack.yml)
+# sensor-http
 tcp 19081
-# addon mailoney (swarm/stacks/sensor-mailoney/stack.yml)
+# sensor-mailoney
 tcp 25
-# addon multipot (swarm/stacks/sensor-multipot/stack.yml)
+# sensor-multipot
 tcp 19200
 tcp 19432
 tcp 19379
@@ -107,15 +107,15 @@ tcp 19143
 tcp 19180
 tcp 19257
 tcp 19555
-# addon rdp-honeypot (swarm/stacks/sensor-rdp/stack.yml)
+# sensor-rdp
 tcp 3389
-# addon sentrypeer (swarm/stacks/sensor-sentrypeer/stack.yml)
+# sensor-sentrypeer
 tcp 5070
 udp 5070
-# addon snare (swarm/stacks/sensor-snare/stack.yml)
+# sensor-snare
 tcp 19082
-# addon sonicwall-sma-honeypot (swarm/stacks/sensor-sonicwall-sma/stack.yml)
+# sensor-sonicwall-sma
 tcp 8543
-# addon tanner (swarm/stacks/tanner/stack.yml)
+# tanner
 tcp 19091
 # END GENERATED apiary-addon:guard-rows

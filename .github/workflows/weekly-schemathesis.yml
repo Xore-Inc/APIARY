@@ -90,8 +90,7 @@ jobs:
     services:
       elasticsearch:
         image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
-        # Same pin as arcane/home/honeypot-elk/compose.yml and
-        # arcane/home/honeypot-init/compose.yml. #2315 is why a fuzz run
+        # Same version as swarm/stacks/elasticsearch/stack.yml. #2315 is why a fuzz run
         # must not quietly measure a different cluster than the one that
         # ships.
         env:

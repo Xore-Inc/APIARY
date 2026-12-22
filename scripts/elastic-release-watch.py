@@ -273,9 +273,7 @@ def main(dry_run: bool = False) -> int:
         "Filed automatically by `scripts/elastic-release-watch.py` (the #2315 monthly cadence).\n\n"
         + "\n".join(behind)
         + "\n\nMust-move-together: elasticsearch/kibana/filebeat may not lead or lag each other -- "
-        "bump all three in one change even if only one moved. Every pin listed above is pinned in "
-        "both `arcane/home/honeypot-elk/compose.yml` and (for elasticsearch) "
-        "`arcane/home/honeypot-init/compose.yml` -- move them together. Follow "
+        "bump all three in one change even if only one moved, in every file named above. Follow "
         "`docs/CONTAINER-UPDATES.md`'s checklist, including the Arkime-as-second-ES-consumer check "
         "and running the ES_IMAGE-hardcoding tests under `analysis/tests/` for real against the new "
         "digest before merging."

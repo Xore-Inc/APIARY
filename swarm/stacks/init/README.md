@@ -32,20 +32,7 @@ MAXMIND_LICENSE_KEY init_maxmind_license_key_v1
 LIST
 ```
 
-## Cutover
-
-1. Record the newest `.mmdb` and threat-CIDR file mtimes.
-2. `docker stop hp-geoipupdate hp-threat-cidrs-refresh`. They are kept as the
-   rollback; one writer per database directory.
-3. `ops/swarm/stackctl.py ensure init`.
-4. Prove: both services are `healthy` on `supermicro`, threat-cidrs-refresh
-   rewrites its CSV after its start delay, geoipupdate logs a run, and Arcane
-   lists the stack with its sync `success`.
-
 ## Rollback
 
-```bash
-docker service scale init_geoipupdate=0 init_threat-cidrs-refresh=0
-# on the homeserver:
-docker start hp-geoipupdate hp-threat-cidrs-refresh
-```
+The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".

@@ -33,7 +33,7 @@ counts when the retained task finished with OOMKilled inside
 set must not be empty: an empty sweep is a failure, never a clean one.
 
 Usage:
-  scripts/container-memory-watch.py [--dry-run] [--prefix hp-apiary-]
+  scripts/container-memory-watch.py [--dry-run] [--stack NAME ...] [--prefix NAME]
       [--stack backend-api ...] [--task-window-hours 6] [--warn-percent 90]
 """
 
@@ -163,7 +163,7 @@ def collect(prefix: str, stacks: list[str] | None = None) -> tuple[list[dict], d
             if n not in names:
                 names.append(n)
     if not names:
-        fail(f"no container named {prefix}* -- refusing to read that as healthy")
+        fail("no container to check (--stack or --prefix) -- refusing to read that as healthy")
     inspect = json.loads(run("docker", "inspect", *names))
     stats = {}
     for line in run(
@@ -195,7 +195,7 @@ def open_alarm_issue() -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--prefix", default="hp-apiary-")
+    ap.add_argument("--prefix", default="")
     ap.add_argument("--stack", action="append", default=[], help="Swarm stack to sweep")
     ap.add_argument("--task-window-hours", type=float, default=6)
     ap.add_argument("--warn-percent", type=int, default=90)

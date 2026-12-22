@@ -5,7 +5,6 @@ The bootstrap one-shots stay Compose while swarm jobs loop on this cluster (#491
 
 from __future__ import annotations
 
-import re
 import unittest
 from pathlib import Path
 
@@ -52,22 +51,9 @@ class InitStackTest(unittest.TestCase):
                 self.assertNotIn(mode, ("replicated-job", "global-job"), f"{stack_file}: {name}")
 
     def test_one_shots_are_default_compose_services(self) -> None:
-        self.assertEqual(sorted(self.cs), sorted(ONE_SHOTS + UPDATERS))
+        self.assertEqual(sorted(self.cs), sorted(ONE_SHOTS))
         for name in ONE_SHOTS:
             self.assertNotIn("profiles", self.cs[name], name)
-        for name in UPDATERS:
-            self.assertEqual(self.cs[name].get("profiles"), ["legacy"], name)
-
-    def test_updaters_match_compose(self) -> None:
-        # Compose builds ./geoipupdate; the stack runs CI's build of it.
-        geo = self.stack["services"]["geoipupdate"]
-        self.assertEqual(self.cs["geoipupdate"]["build"], "./geoipupdate")
-        self.assertTrue(geo["image"].startswith("ghcr.io/xore-inc/honeypot-geoipupdate@sha256:"))
-        threat = self.stack["services"]["threat-cidrs-refresh"]
-        self.assertEqual(threat["image"], self.cs["threat-cidrs-refresh"]["image"])
-        compose_cmd = self.cs["threat-cidrs-refresh"]["command"]
-        for cmd in (" ".join(threat["command"]), compose_cmd):
-            self.assertIn("bash /geoip/refresh-threat-cidrs.sh", cmd)
 
     def test_credentials_only_as_secrets(self) -> None:
         env = self.stack["services"]["geoipupdate"]["environment"]
@@ -87,15 +73,9 @@ class InstallerTest(unittest.TestCase):
 
     def test_one_shots_always_start(self) -> None:
         # No early return when the init stack exists: the bootstrap still runs.
-        self.assertNotIn("return 0\n  fi\n  # #1255", self.body)
-        self.assertIn("docker compose -f compose.yml config --services", self.body)
-        self.assertIn('docker compose -f compose.yml up -d "${services[@]}"', self.body)
-
-    def test_legacy_updaters_only_without_the_stack(self) -> None:
-        self.assertIn("docker service inspect init_threat-cidrs-refresh", self.body)
-        added = re.findall(r"services\+=\(([^)]*)\)", self.body)
-        self.assertEqual(added, ["threat-cidrs-refresh geoipupdate", "threat-cidrs-refresh"])
-        self.assertRegex(self.body, r"if \(\(init_stack\)\); then\n\s+echo")
+        self.assertLess(
+            self.body.index("docker compose -f compose.yml up -d"), self.body.index("return 0")
+        )
 
 
 if __name__ == "__main__":

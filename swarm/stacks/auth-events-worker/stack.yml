@@ -1,7 +1,5 @@
 # #3592 (#3587 phase E, group 2): the Compose project auth-events-worker as a
-# stack pinned to the homeserver. Same poller and settings as
-# auth-events-worker/docker-compose.yml, whose service stays there as the
-# rollback under the legacy profile (README.md next to this file).
+# stack pinned to the homeserver.
 #
 # Differences a stack forces, and what covers them:
 # - The image is the CI build ghcr.io/xore-inc/honeypot-auth-events-worker,

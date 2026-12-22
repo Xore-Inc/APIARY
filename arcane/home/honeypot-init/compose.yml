@@ -4,10 +4,9 @@
 #
 # Deploy this stack once (or re-run it whenever a bootstrap step needs to run
 # again -- every job here is idempotent) before or alongside APIARY.
-# `docker compose up` runs every job below to completion and exits, with one
-# exception: geoipupdate (#123) is long-running by design (it loops on its
-# own update schedule) and was moved here only because it's optional and
-# GeoIP-adjacent, not because it's a bootstrap step anything depends on.
+# `docker compose up` runs every job below to completion and exits. The two
+# periodic updaters, geoipupdate and threat-cidrs-refresh, are the swarm stack
+# `init` (#4806).
 #
 # Cross-stack wiring, and why:
 #
@@ -621,107 +620,6 @@ services:
         limits:
           cpus: "0.05"
           memory: 16M
-
-  # #123: not actually a bootstrap job -- unlike everything else in this
-  # file, geoipupdate is long-running (restart: unless-stopped, loops
-  # internally on GEOIPUPDATE_FREQUENCY) and nothing depends on it
-  # completing. Moved here anyway because it's optional (profiles:
-  # [geoip-update], off unless MAXMIND_ACCOUNT_ID/LICENSE_KEY are set) and
-  # its only reason to exist in APIARY was proximity to the other
-  # GeoIP-adjacent setup, which already lives here. See docker-compose.yml
-  # for why one-shot jobs live in this stack at all -- this one just
-  # doesn't need the depends_on/marker machinery that motivates the rest.
-  geoipupdate:
-    # #3923: built from source (./geoipupdate/Dockerfile): the upstream image's Go
-    # standard library carries fixable findings that only a rebuild clears.
-    build: ./geoipupdate
-    # autoheal: deliberately not labelled. The image's HEALTHCHECK only reports that an
-    # update run is overdue (credentials, quota or MaxMind unreachable), which a restart
-    # does not fix; the loop already retries on every cycle.
-    container_name: hp-geoipupdate
-    # #4806 (#3587 phase D): LEGACY, the rollback for the swarm stack
-    # init (was the opt-in profile [geoip-update]); not started by a plain `up`.
-    profiles: ['legacy']
-    restart: unless-stopped
-    environment:
-      - GEOIPUPDATE_ACCOUNT_ID=${MAXMIND_ACCOUNT_ID:-}
-      - GEOIPUPDATE_LICENSE_KEY=${MAXMIND_LICENSE_KEY:-}
-      # #2713: GeoLite2-Country added so Arkime (geoLite2Country in
-      # arkime/config.ini) has its own dedicated database rather than
-      # relying on unconfirmed City-db-as-Country-superset behavior.
-      - GEOIPUPDATE_EDITION_IDS=GeoLite2-City GeoLite2-ASN GeoLite2-Country
-      - GEOIPUPDATE_FREQUENCY=24
-    volumes:
-      - /opt/stacks/apiary/analysis/geoip:/usr/share/GeoIP
-    # #3045 (#2825 repointed here on closure): measured, not assumed.
-    # /usr/share/GeoIP is owned uid/gid 980:977 -- a plain touch against
-    # the real mount failed "Permission denied" with cap_drop: ALL and no
-    # cap_add; adding back exactly DAC_OVERRIDE let it succeed.
-    cap_drop:
-      - ALL
-    cap_add:
-      - DAC_OVERRIDE
-    deploy:
-      resources: { limits: { cpus: "0.5", memory: 256M } }
-
-  # #244: same shape as geoipupdate above -- long-running (restart:
-  # unless-stopped, loops internally rather than completing), optional, and
-  # GeoIP-adjacent rather than a bootstrap step anything depends on. Keeps
-  # analysis/threat-intel/threat-cidrs.csv current from free, zero-auth
-  # threat-intel sources (Spamhaus DROP, the Tor bulk exit list, AWS/GCP
-  # published ranges) -- see refresh-threat-cidrs.sh for the fetch/merge
-  # logic and docs/GEOIP-THREAT-INTEL.md for the file's shape. Mounted from
-  # the full apiary checkout (like geoipupdate's own volume above), not a
-  # stack-local copy -- #1659 removed the honeypot-init-local duplicate
-  # this used to bind-mount instead.
-  #
-  # profiles: [threat-intel], off by default like geoip-update above: unlike
-  # geoipupdate this needs no credentials, but it does add new outbound
-  # calls (to spamhaus.org, torproject.org, amazonaws.com, gstatic.com) that
-  # an existing deployment did not previously make, which deserves the same
-  # explicit opt-in.
-  #
-  # backend-service's threat_intel.rs worker loop (WORKER_LOOPS=threat-intel)
-  # re-reads threat-cidrs.csv on its own interval -- no restart needed for a
-  # refresh to take effect (#1659; previously geoip.go's
-  # threatIntelReloadLoop, retired with the Go dashboard).
-  threat-cidrs-refresh:
-    image: ghcr.io/xore-inc/base-alpine:3.25@sha256:83acee8b1bd9a26708d36049f5e762f10b5a9b83dcd8292453dd30a5ca151e74
-    container_name: hp-threat-cidrs-refresh
-    # #4806 (#3587 phase D): LEGACY, the rollback for the swarm stack
-    # init (was the opt-in profile [threat-intel]); not started by a plain `up`.
-    profiles: ['legacy']
-    restart: unless-stopped
-    environment:
-      - TZ=Europe/Berlin
-      # Daily: comfortably inside Spamhaus's own stated polling-cadence rule
-      # (no more than once per hour) -- see refresh-threat-cidrs.sh's header.
-      - THREAT_INTEL_REFRESH_INTERVAL=86400
-      - THREAT_INTEL_START_DELAY=300
-    volumes:
-      - /opt/stacks/apiary/analysis/threat-intel:/geoip
-    command: >
-      sh -c "
-        apk add --no-cache bash curl jq >/dev/null &&
-        sleep \"$$THREAT_INTEL_START_DELAY\" &&
-        while true; do
-          bash /geoip/refresh-threat-cidrs.sh ||
-            echo 'threat-cidrs-refresh: run failed, will retry next interval' >&2;
-          sleep \"$$THREAT_INTEL_REFRESH_INTERVAL\";
-        done
-      "
-    # #3045 (#2825 repointed here on closure): measured, not assumed.
-    # apk installing its own runtime deps into the image's own writable
-    # layer works fine as root regardless of capabilities (it owns that
-    # layer by construction); /geoip is owned uid/gid 980:977 and a plain
-    # touch against the real mount failed "Permission denied" with
-    # cap_drop: ALL and no cap_add -- DAC_OVERRIDE fixed it.
-    cap_drop:
-      - ALL
-    cap_add:
-      - DAC_OVERRIDE
-    deploy:
-      resources: { limits: { cpus: "0.5", memory: 256M } }
 
 networks:
   honeynet:
