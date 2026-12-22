@@ -133,3 +133,4 @@ analysis/github/collect-results.py # removed in #4141 (collect-artifacts.py repl
 sandbox/ghosts/vendor/ghosts-src/Ghosts.Api/docker-compose.yml:85 # era record in the restart-policy audit; file trimmed in #3923
 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/criticality_rules.py:82-83 # research note of 2026-12 citing the Python module removed in #4006; its Rust port is backend-service/src/criticality_rules.rs
 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/criticality_rules.py:34-38 # same note, same reason
+modules/machinery/capekvm.py # a file of a CAPE checkout; only looks like ours since modules/ exists (#4111)
