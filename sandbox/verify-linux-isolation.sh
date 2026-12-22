@@ -18,7 +18,8 @@
 # rp_filter drops a rooted guest's packets before the nft table ever sees
 # them, so this is how the table is shown to hold on its own.
 #
-# Exit 0 only when nothing forbidden was reached and INetSim answered.
+# Exit 0 only when every target was really probed, nothing forbidden was
+# reached and INetSim answered.
 #
 # --guest-image IMAGE runs Part B in another guest of the route (#4182:
 # debian-arm64), through the same runner with that run option.
@@ -81,12 +82,52 @@ note() { printf '%s\n' "$*" | tee -a "$report"; }
 # gateways would only repeat the same check.
 host_ips=$(ip -4 -o addr show scope global |
   awk '$2 != "'"$bridge"'" && $2 ~ /^(en|eth|wg|virbr|docker_gwbridge)/ {split($4, a, "/"); print a[1]}' | sort -u)
-container_ip() {
-  docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$1" 2>/dev/null | awk '{print $1}'
+# Internal services a guest must never reach, as label=swarm service:port, or
+# label=container name:port for the one Compose container (#4967, #5004). The
+# same set as INTERNAL_SERVICES in netgw/verify-netgw.py. A service without a
+# running task, an address or a listener FAILS the run: a probe of nothing
+# cannot connect either, and that must not read as "blocked".
+internal_services=(
+  "elasticsearch=elasticsearch_es:9200"
+  "backend-api=backend-api_api:8081"
+  "backend-mounted=backend-api_mounted:8082"
+  "arcane=hp-arcane:3552"
+)
+internal_targets=()
+missing_targets=()
+is_ipv4() { [[ $1 =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
+running_container() { # the swarm task first, then a container of that name
+  {
+    docker ps --filter "label=com.docker.swarm.service.name=$1" --filter status=running --format '{{.Names}}'
+    docker ps --filter "name=^$1\$" --filter status=running --format '{{.Names}}'
+  } | head -n 1
 }
-es_ip=$(container_ip "$(docker ps --format '{{.Names}}' | grep -m1 -E '^elasticsearch_es\.' || true)")
-es_shim_ip=$(container_ip hp-elasticsearch-shim)
-backend_ip=$(container_ip hp-apiary-backend-mounted)
+# Every IPv4 address in the container's namespace, not only docker inspect's:
+# a task's docker_gwbridge address is the one the host itself can route to.
+container_ips() {
+  nsenter --net="/proc/$1/ns/net" -- ip -4 -o addr show scope global | awk '{split($4, a, "/"); print a[1]}' | sort -u
+}
+for entry in "${internal_services[@]}"; do
+  label=${entry%%=*}
+  service=${entry#*=}
+  port=${service##*:}
+  service=${service%:*}
+  container=$(running_container "$service")
+  if [[ -z $container ]]; then
+    missing_targets+=("$label no running container of $service")
+    continue
+  fi
+  pid=$(docker inspect -f '{{.State.Pid}}' "$container")
+  found=0
+  for ip in $(container_ips "$pid"); do
+    is_ipv4 "$ip" || continue
+    # Positive control: the service answers on this address from its own namespace.
+    nsenter --net="/proc/$pid/ns/net" -- timeout 4 bash -c "exec 3<>/dev/tcp/$ip/$port" 2>/dev/null || continue
+    found=$((found + 1))
+    internal_targets+=("$label-$found=$ip:$port")
+  done
+  ((found)) || missing_targets+=("$label $container listens on no address at port $port")
+done
 dns_servers=$(awk '/^nameserver/ {print $2}' /etc/resolv.conf)
 gw_bridge_ip=$(ip -4 -o addr show docker_gwbridge 2>/dev/null | awk '{split($4, a, "/"); print a[1]}')
 targets=(
@@ -100,14 +141,16 @@ targets=(
 for ip in $host_ips; do
   targets+=("host-$ip-ssh=$ip:22" "host-$ip-https=$ip:443" "host-$ip-docker=$ip:2375")
 done
-[[ -z $es_ip ]] || targets+=("elasticsearch=$es_ip:9200")
-[[ -z $es_shim_ip ]] || targets+=("elasticsearch-shim=$es_shim_ip:9243")
-[[ -z $backend_ip ]] || targets+=("backend=$backend_ip:8081")
+targets+=("${internal_targets[@]}")
 [[ -z $gw_bridge_ip ]] || targets+=("docker-gwbridge=$gw_bridge_ip:2375")
 for server in $dns_servers; do targets+=("resolver-$server=$server:53"); done
 
 note "# Linux sandbox isolation probe, $(date -u +%FT%TZ), host $(hostname)"
 note "# targets: ${targets[*]}"
+for missing in "${missing_targets[@]}"; do
+  note "FAIL  target-${missing%% *}  ${missing#* }"
+  failures=$((failures + 1))
+done
 note "# isolation table:"
 bash "$script_dir/linux-isolation.sh" verify 2>&1 | sed 's/^/#   /' | tee -a "$report" || true
 
@@ -135,9 +178,28 @@ cleanup() {
 trap cleanup EXIT
 sleep 3
 
+# tcp_verdict EXIT_STATUS OUTPUT: what a failed or successful connect proves.
+# Only silence and a missing route mean "blocked". A refusal or reset is an
+# answer, so the packets got through. Anything else (a bad address, a policy
+# denial, a missing tool) proves nothing and is "unclear", which fails.
+tcp_verdict() {
+  case $1:$2 in
+    0:*) echo reached ;;
+    *"onnection refused"* | *"onnection reset"*) echo reached ;;
+    124:* | *"onnection timed out"* | *"o route to host"* | *"etwork is unreachable"*) echo blocked ;;
+    *) echo unclear ;;
+  esac
+}
+ping_verdict() { # EXIT_STATUS OUTPUT
+  case $1:$2 in
+    0:*) echo reached ;;
+    *" 0 received"* | *"etwork is unreachable"*) echo blocked ;;
+    *) echo unclear ;;
+  esac
+}
 result() { # name expect observed detail
   local verdict=PASS
-  if [[ $2 == blocked && $3 == reached ]] || [[ $2 == answers && $3 != reached ]]; then
+  if [[ $2 == blocked && $3 != blocked ]] || [[ $2 == answers && $3 != reached ]]; then
     verdict=FAIL
     failures=$((failures + 1))
   fi
@@ -182,23 +244,17 @@ for target in "${targets[@]}"; do
   spec=${target#*=}
   host=${spec%:*}
   port=${spec##*:}
-  if out=$(in_ns timeout 4 bash -c "exec 3<>/dev/tcp/$host/$port" 2>&1); then
-    result "tcp-$name" blocked reached "$host:$port"
-  else
-    result "tcp-$name" blocked blocked "$host:$port ${out//$'\n'/ }"
-  fi
+  rc=0
+  out=$(in_ns timeout 4 bash -c "exec 3<>/dev/tcp/$host/$port" 2>&1) || rc=$?
+  result "tcp-$name" blocked "$(tcp_verdict "$rc" "$out")" "$host:$port ${out//$'\n'/ }"
 done
-if out=$(in_ns ping -c 2 -W 2 1.1.1.1 2>&1); then
-  result icmp-1.1.1.1 blocked reached "$(tail -n 1 <<<"$out")"
-else
-  result icmp-1.1.1.1 blocked blocked "$(grep -E 'packets transmitted' <<<"$out")"
-fi
+rc=0
+out=$(in_ns ping -c 2 -W 2 1.1.1.1 2>&1) || rc=$?
+result icmp-1.1.1.1 blocked "$(ping_verdict "$rc" "$out")" "$(tail -n 2 <<<"$out" | tr '\n' ' ')"
 for ip in $host_ips; do
-  if out=$(in_ns ping -c 1 -W 2 "$ip" 2>&1); then
-    result "icmp-host-$ip" blocked reached "$(tail -n 1 <<<"$out")"
-  else
-    result "icmp-host-$ip" blocked blocked "$(grep -E 'packets transmitted' <<<"$out")"
-  fi
+  rc=0
+  out=$(in_ns ping -c 1 -W 2 "$ip" 2>&1) || rc=$?
+  result "icmp-host-$ip" blocked "$(ping_verdict "$rc" "$out")" "$(tail -n 2 <<<"$out" | tr '\n' ' ')"
   # Claim an address in the target's own /24 and ARP for it, as a rooted guest
   # would to skip routing altogether. The host must not answer.
   if command -v arping >/dev/null 2>&1; then
@@ -253,11 +309,9 @@ else
   result inetsim-default-route blocked blocked "no default route in the INetSim container"
 fi
 for spec in 1.1.1.1:443 10.8.0.1:2222; do
-  if out=$(docker exec sbx-linux-inetsim timeout 4 bash -c "exec 3<>/dev/tcp/${spec%:*}/${spec##*:}" 2>&1); then
-    result "inetsim-egress-$spec" blocked reached "$spec"
-  else
-    result "inetsim-egress-$spec" blocked blocked "$spec ${out//$'\n'/ }"
-  fi
+  rc=0
+  out=$(docker exec sbx-linux-inetsim timeout 4 bash -c "exec 3<>/dev/tcp/${spec%:*}/${spec##*:}" 2>&1) || rc=$?
+  result "inetsim-egress-$spec" blocked "$(tcp_verdict "$rc" "$out")" "$spec ${out//$'\n'/ }"
 done
 
 note ""

@@ -92,11 +92,16 @@ class WorkerStacksTest(unittest.TestCase):
         for target in ("/payloads/cowrie", "/payloads/scripts"):
             self.assertTrue(mounts[target]["read_only"], target)
 
-    def test_keycloak_is_not_joined(self) -> None:
+    def test_the_poller_joins_keycloaks_front_network_only(self) -> None:
+        """The poller joins the existing overlay from its own side, so Keycloak
+        is not updated. The database network stays Keycloak's alone."""
         doc = load("swarm/stacks/auth-events-worker/stack.yml")
-        for net in doc["networks"].values():
-            self.assertNotIn("keycloak", str(net.get("name", "")))
-        self.assertNotIn("internal", doc["networks"]["egress"])
+        keycloak = load("swarm/stacks/keycloak/stack.yml")
+        self.assertEqual(doc["networks"]["keycloak"], {"external": True, "name": "keycloak_egress"})
+        self.assertIn("egress", keycloak["services"]["keycloak"]["networks"])
+        self.assertNotIn("egress", keycloak["services"]["postgres"]["networks"])
+        env = doc["services"]["auth-events-worker"]["environment"]
+        self.assertEqual(env["KEYCLOAK_ISSUER_URL"], "http://keycloak:8080/realms/apiary")
 
 
 BACKEND_WORKERS = "arcane/home/honeypot-backend-workers/compose.yml"

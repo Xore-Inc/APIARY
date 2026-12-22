@@ -8,6 +8,8 @@
 #   scripts/open-base-image-repin-pr.sh              # newest ci/base-image-repin-* branch
 #   scripts/open-base-image-repin-pr.sh 47346258123  # a specific loop run id
 #   scripts/open-base-image-repin-pr.sh --dry-run    # print the body, open nothing
+#   scripts/open-base-image-repin-pr.sh --auto       # for a timer: do nothing when the newest
+#                                                    # branch already had a PR or is on main
 #
 # Needs `gh` (logged in with PR rights) and python3. REPO overrides the repository.
 # When run inside a clone that has the local Aikido hook installed, the PR body gets the
@@ -17,12 +19,14 @@ set -euo pipefail
 repo="${REPO:-Xore-Inc/APIARY}"
 prefix="ci/base-image-repin-"
 dry=0
+auto=0
 arg=""
 for a in "$@"; do
   case "$a" in
     --dry-run) dry=1 ;;
+    --auto) auto=1 ;;
     -h | --help)
-      sed -n '2,15p' "$0"; exit 0
+      sed -n '2,17p' "$0"; exit 0
       ;;
     *) arg="$a" ;;
   esac
@@ -38,12 +42,20 @@ else
   branch="$(gh api "repos/$repo/git/matching-refs/heads/$prefix" --jq '.[].ref' |
     sed 's#^refs/heads/##' | sort -t- -k4 -n | tail -n1)"
 fi
+if [ -z "$branch" ] && [ "$auto" = 1 ]; then
+  echo "open-base-image-repin-pr: no re-pin branch, nothing to do"
+  exit 0
+fi
 [ -n "$branch" ] || {
   echo "open-base-image-repin-pr: no $prefix* branch on $repo" >&2; exit 1
 }
 run_id="${branch#"$prefix"}"
 
-existing="$(gh pr list -R "$repo" --head "$branch" --state open --json url -q '.[0].url')"
+# `--head` matches a fork's branch of the same name too; only our own branch counts.
+state=open
+[ "$auto" = 0 ] || state=all
+existing="$(gh pr list -R "$repo" --head "$branch" --state "$state" --json url,isCrossRepository \
+  -q '[.[] | select(.isCrossRepository | not)][0].url // empty')"
 if [ -n "$existing" ] && [ "$dry" = 0 ]; then
   echo "open-base-image-repin-pr: $branch already has $existing"
   exit 0
@@ -53,6 +65,26 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 gh api "repos/$repo/compare/main...$branch" >"$tmp/compare.json"
+
+# A re-pin that reached main in another PR leaves its branch behind.
+if [ "$auto" = 1 ]; then
+  jq -r '.files[] | .filename as $f | (.patch // "") | split("\n")[]
+    | select(startswith("+") and (startswith("+++") | not)) | "\($f)\t\(.[1:])"' \
+    "$tmp/compare.json" >"$tmp/added.tsv"
+  missing=0
+  while IFS=$'\t' read -r file line; do
+    [ -f "$tmp/main/$file" ] || {
+      mkdir -p "$tmp/main/$(dirname "$file")"
+      gh api -H "Accept: application/vnd.github.raw" "repos/$repo/contents/$file?ref=main" \
+        >"$tmp/main/$file" 2>/dev/null || true
+    }
+    grep -qxF -- "$line" "$tmp/main/$file" || missing=1
+  done <"$tmp/added.tsv"
+  if [ "$missing" = 0 ]; then
+    echo "open-base-image-repin-pr: main already has everything in $branch"
+    exit 0
+  fi
+fi
 python3 - "$tmp/compare.json" "$repo" "$run_id" >"$tmp/body.md" <<'PY'
 import json, re, sys
 data = json.load(open(sys.argv[1]))

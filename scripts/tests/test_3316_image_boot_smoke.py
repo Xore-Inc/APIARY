@@ -35,6 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SMOKE = ROOT / "scripts" / "boot-smoke-image.sh"
 CONTAINERS = ROOT / ".github" / "workflows" / "containers.yml"
+IMAGES = ROOT / ".github" / "container-images.yml"
 BACKEND_DOCKERFILE = (
     ROOT / "arcane" / "home" / "honeypot-dashboard" / "backend-service" / "Dockerfile"
 )
@@ -733,6 +734,7 @@ class ParityWithTheDockerfiles(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.containers = CONTAINERS.read_text(encoding="utf-8")
+        cls.images = IMAGES.read_text(encoding="utf-8")
         cls.backend = BACKEND_DOCKERFILE.read_text(encoding="utf-8")
 
     def step(self, title: str) -> str:
@@ -755,7 +757,7 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         (stdllib, indentation-based, no YAML dependency).
         """
         rows: dict[str, list[str]] = {}
-        for name, body in re.findall(r"- image: (\S+)\n((?: {12}.*\n)*)", self.containers):
+        for name, body in re.findall(r"- image: (\S+)\n((?: {4}.*\n)*)", self.images):
             rows[name] = [
                 line.strip()
                 for line in body.splitlines()
@@ -772,17 +774,17 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         rows = self.matrix_rows()
         # 19 as of #3131, which added the citrix and sonicwall rows after
         # #3321's comments last named a number; 53 as of #3597, which added
-        # one `scoped: true` row per remaining compose build context (none of
+        # one row per remaining compose build context (none of
         # them long-lived dashboard services, so the smoked set below is
         # unchanged); 52 since #3749 removed dashboard-next; 53 since #4284
-        # added the `scoped: true` socat row (our own image, not long-lived
+        # added the socat row (our own image, not long-lived
         # either -- every relay process it spawns is one-shot per
-        # connection); 55 since #3923 added the `scoped: true` geoipupdate and
+        # connection); 55 since #3923 added the geoipupdate and
         # technitium rows (own source builds, neither long-lived dashboard
-        # services); 56 since #3923 added the `scoped: true` sandbox-tcpdump
+        # services); 56 since #3923 added the sandbox-tcpdump
         # row (a per-detonation sniffer, not a dashboard service); 55 since #4006
         # removed the agent-intrusion-worker row (the importer had no row); 56
-        # since #3587 added the `scoped: true` revdeck row (the ghidra stack's
+        # since #3587 added the revdeck row (the ghidra stack's
         # analyst UI, loopback-only, not a dashboard service; its stack
         # healthcheck covers boot). If this fails, the matrix moved: check the
         # new row before bumping it.

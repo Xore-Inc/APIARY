@@ -249,7 +249,7 @@ services:
   # container as arcane/home/honeypot-dionaea/compose.yml's tftp-relay, which
   # stays defined behind `profiles: [legacy]` as the rollback.
   tftp-relay:
-    image: ghcr.io/xore-inc/honeypot-tftp-relay@sha256:6e01b314b9466f6cdc6dd12da284ea964a209d4ae5be7a4703e8161d00906fd1
+    image: ghcr.io/xore-inc/honeypot-tftp-relay@sha256:d2275ab54a17a0e290cab0861fe502c02a602be426341607e0989ef8b2f7e79b
     environment:
       # dnsrr: the name is the dionaea task address, so dionaea's reply from a
       # new TFTP port is accepted. Re-resolved per new session, so it follows

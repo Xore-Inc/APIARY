@@ -4,13 +4,21 @@ import importlib.util
 import pathlib
 
 import pytest
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location(
-    "canary_benchmark", ROOT / "scripts" / "canary-benchmark.py"
-)
-bench = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(bench)
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(
+        name.replace("-", "_"), ROOT / "scripts" / f"{name}.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+bench = load("canary-benchmark")
 
 
 def test_a_delivering_mode_must_fire_and_any_other_must_not():
@@ -181,7 +189,29 @@ def test_a_stopped_unit_lets_the_benchmark_retire_its_token():
     assert "KillMode=mixed" in unit
     timer = (ROOT / "scripts" / "canary-benchmark-timer.sh").read_text()
     assert "trap 'kill -TERM $bench 2>/dev/null; wait $bench' TERM" in timer
-    assert "trap 'kill $tunnel 2>/dev/null' EXIT" in timer
+    assert "trap stop_forwards EXIT" in timer
+
+
+def test_the_scheduled_run_reaches_the_backend_stack():
+    """#5003: the timer looked up the stopped Compose backend."""
+    timer = (ROOT / "scripts" / "canary-benchmark-timer.sh").read_text()
+    stack = yaml.safe_load((ROOT / "swarm" / "stacks" / "backend-api" / "stack.yml").read_text())
+    for service in ("api", "mounted"):
+        port = stack["services"][service]["environment"]["LISTEN_ADDR"].rsplit(":", 1)[1]
+        assert f"forward {service} backend-api_{service} {port}" in timer
+    assert "hp-apiary-backend" not in timer
+    installer = (ROOT / "scripts" / "install-canary-benchmark.sh").read_text()
+    assert "task-forward.py" in installer
+
+
+def test_a_forward_refuses_a_container_name_the_remote_shell_would_expand():
+    forward = load("task-forward")
+    assert "docker exec -i backend-api_api.1.abc bash -c" in forward.bridge_command(
+        "backend-api_api.1.abc", 8081
+    )
+    for bad in ("a;b", "$(x)", "a b", ""):
+        with pytest.raises(SystemExit):
+            forward.bridge_command(bad, 8081)
 
 
 def test_a_carrier_is_written_only_inside_its_output_dir(tmp_path):

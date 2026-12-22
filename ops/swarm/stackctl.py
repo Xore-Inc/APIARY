@@ -15,7 +15,8 @@ stays the single deploy path; nothing here runs `docker stack deploy`.
                              update is `completed` (exit 0), was rolled back by
                              swarm (exit 3), or failed or timed out (exit 1).
                              deploy and ensure also put back the generic
-                             resource reservations Arcane drops (#4988)
+                             resource reservations Arcane drops (#4988);
+                             ensure does so even when the sync already matches
   status STACK               services, replicas, update state; exit 1 when a
                              generic resource reservation is missing
   rollback STACK [-s SVC]    swarm rollback to each service's previous spec.
@@ -606,6 +607,25 @@ def repair_reservations(
     return rc
 
 
+def ensure_reservations(api: Arcane, sync: dict, args) -> int:
+    """The check for a stack whose sync already matches the repo.
+
+    A sync run from the Arcane UI drops the reservation again without touching
+    the sync row, so a matching row proves nothing about it. Stacks without
+    generic resources cost one `git show` and no API call per service.
+    `sync` is the stack's row; its branch must have been fetched.
+    """
+    if not sync.get("lastSyncCommit"):
+        return EXIT_OK
+    stack = sync["projectName"]
+    wanted = stack_reservations(stack, sync["composePath"], sync["lastSyncCommit"])
+    if not any(wanted.values()):
+        return EXIT_OK
+    if args.dry_run:
+        return report_reservations(api, stack)
+    return repair_reservations(api, stack, wanted, args.timeout)
+
+
 def run_sync(api: Arcane, sync_id: str) -> None:
     res = api.call("POST", f"/agents/{{env}}/gitops/syncs/{sync_id}?action=sync").get("data") or {}
     if not res.get("success"):
@@ -649,9 +669,14 @@ def cmd_ensure(api: Arcane, args) -> int:
         return 0
     repo_id = resolve_repository(api, args.repository)
     rc = EXIT_OK
-    for plan in plan_syncs(stacks, api.syncs(), repo_id, args.branch):
+    syncs = api.syncs()
+    plans = plan_syncs(stacks, syncs, repo_id, args.branch)
+    if any(plan.action == "ok" for plan in plans):
+        fetch_ref(args.branch)  # the deployed commits may be newer than this checkout
+    for plan in plans:
         if plan.action == "ok":
             log(f"{plan.stack}: sync {plan.sync_id} already matches")
+            rc = max(rc, ensure_reservations(api, find_sync(api, plan.stack, syncs) or {}, args))
             continue
         if args.dry_run:
             log(f"{plan.stack}: would {plan.action} {json.dumps(plan.body, sort_keys=True)}")

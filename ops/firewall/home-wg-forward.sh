@@ -3,6 +3,16 @@
 set -eu
 chain=APIARY-WG-IN
 
+remove_chain() {
+  while iptables -w -C DOCKER-USER -i wg0 -j "$chain" 2>/dev/null; do
+    iptables -w -D DOCKER-USER -i wg0 -j "$chain"
+  done
+  if iptables -w -n -L "$chain" >/dev/null 2>&1; then
+    iptables -w -F "$chain"
+    iptables -w -X "$chain"
+  fi
+}
+
 [ "$#" -ge 1 ] || {
   echo 'usage: home-wg-forward.sh apply PORTS_FILE|rollback|status' >&2; exit 2
 }
@@ -27,14 +37,12 @@ case "$1" in
       fi
     done <"$2"
     checksum=$(sha256sum "$2" | cut -c1-12)
-    if iptables -w -n -L "$chain" >/dev/null 2>&1; then
-      if iptables -w -C DOCKER-USER -i wg0 -j "$chain" 2>/dev/null &&
-        iptables -w -S "$chain" | grep -q -- "--comment $checksum"; then
-        exit 0
-      fi
-      echo "$chain already exists; rollback before changing the port list" >&2
-      exit 1
+    if iptables -w -C DOCKER-USER -i wg0 -j "$chain" 2>/dev/null &&
+      iptables -w -S "$chain" 2>/dev/null | grep -q -- "--comment $checksum"; then
+      exit 0
     fi
+    # A half-built chain, a lost hook or an older list: build it again.
+    remove_chain
     iptables -w -N "$chain"
     iptables -w -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
     while read -r proto port extra; do
@@ -48,13 +56,7 @@ case "$1" in
     iptables -w -I DOCKER-USER 1 -i wg0 -j "$chain"
     ;;
   rollback)
-    while iptables -w -C DOCKER-USER -i wg0 -j "$chain" 2>/dev/null; do
-      iptables -w -D DOCKER-USER -i wg0 -j "$chain"
-    done
-    if iptables -w -n -L "$chain" >/dev/null 2>&1; then
-      iptables -w -F "$chain"
-      iptables -w -X "$chain"
-    fi
+    remove_chain
     ;;
   status)
     iptables -w -S DOCKER-USER

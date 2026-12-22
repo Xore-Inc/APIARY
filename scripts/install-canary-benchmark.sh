@@ -18,7 +18,7 @@ for secret in dev-service-token dev-actor-signing-key.pem; do
   }
 done
 install -d -m 0755 "$dest" "$units"
-install -m 0755 "$here/canary-benchmark.py" "$here/canary-benchmark-timer.sh" "$dest/"
+install -m 0755 "$here/canary-benchmark.py" "$here/canary-benchmark-timer.sh" "$here/task-forward.py" "$dest/"
 install -m 0644 "$here/canary-benchmark.cells" "$dest/"
 install -m 0644 "$here/apiary-canary-benchmark.service" "$here/apiary-canary-benchmark.timer" "$units/"
 systemctl --user daemon-reload

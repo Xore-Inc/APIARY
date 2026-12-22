@@ -222,9 +222,9 @@ class ComposeWiring(unittest.TestCase):
         # makes the compiled-in /healthz value and the image label come from
         # one source instead of two that can drift.
         text = CONTAINERS_YML.read_text(encoding="utf-8")
-        self.assertIn("stamp: true", text)
+        images = (ROOT / ".github" / "container-images.yml").read_text(encoding="utf-8")
         self.assertEqual(
-            text.count("stamp: true"),
+            images.count("stamp: true"),
             1,
             "exactly the backend Dockerfile declares ARG GIT_SHA (#3749: dashboard-next is gone)",
         )
@@ -322,6 +322,44 @@ exit 1
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn(f"deployed {self.first}", res.stdout)
         self.assertIn(f"expected {self.head}", res.stdout)
+
+    def test_an_older_revision_of_the_same_sources_passes_with_same_path(self) -> None:
+        """#4995: CI keeps an image whose build context did not change."""
+        (self.repo / "ctx").mkdir()
+        self.write_file("ctx/f", "same")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "ctx")
+        built = self.rev()
+        self.write_file("a", "three")
+        self.git("commit", "-qam", "outside the context")
+        head = self.rev()
+        args = ("--healthz-exec", self.healthz(f'{{"revision":"{built}"}}'), "--behind-days", "0")
+        res = self.check(*args, "--same-path", "ctx", head)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("PASS", res.stdout)
+        self.assertEqual(self.check(*args, head).returncode, 1)
+        # A path that changed, and one that exists in neither commit, still fail.
+        for path in ("a", "nowhere"):
+            res = self.check(*args, "--same-path", path, head)
+            self.assertEqual(res.returncode, 1, res.stdout)
+            self.assertIn(f"deployed {built}", res.stdout)
+
+    def test_same_path_fetches_the_deployed_commit_into_a_shallow_checkout(self) -> None:
+        """diagnostics.yml runs in a one-commit checkout."""
+        self.git("config", "uploadpack.allowAnySHA1InWant", "true")
+        self.git("mv", "a", "b")
+        self.git("commit", "-qm", "moved")
+        shallow = self.tmp / "shallow"
+        run("git", "clone", "-q", "--depth=1", f"file://{self.repo}", shallow)
+        self.repo, origin = shallow, self.repo
+        for path, code in (("b", 1), ("a", 1)):
+            res = self.check(
+                *("--healthz-exec", self.healthz(f'{{"revision":"{self.head}"}}')),
+                *("--behind-days", "0", "--same-path", path, self.rev()),
+            )
+            self.assertEqual(res.returncode, code, res.stdout + res.stderr)
+            self.assertIn(f"({path} differs)", res.stdout)
+        self.repo = origin
 
     def test_a_short_revision_is_not_a_mismatch(self) -> None:
         # `git rev-parse --short HEAD` is what an operator reaches for first.

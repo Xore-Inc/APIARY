@@ -101,7 +101,7 @@ class WorkflowLayout(unittest.TestCase):
         self.assertNotIn("concurrency", load("main-green.yml"))
 
     def test_only_a_pull_request_run_can_be_cancelled(self) -> None:
-        for name in ("containers.yml", "security.yml"):
+        for name in ("containers.yml", "security.yml", "image-security-scan.yml"):
             with self.subTest(workflow=name):
                 group = load(name)["concurrency"]
                 self.assertEqual(
@@ -117,7 +117,7 @@ class WorkflowLayout(unittest.TestCase):
     def test_groups_are_not_shared_between_workflows(self) -> None:
         groups = [
             load(n)["concurrency"]["group"]
-            for n in ("quality.yml", "containers.yml", "security.yml")
+            for n in ("quality.yml", "containers.yml", "security.yml", "image-security-scan.yml")
         ]
         self.assertEqual(len(set(groups)), len(groups))
 

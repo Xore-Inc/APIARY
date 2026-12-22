@@ -63,8 +63,9 @@ fi
 if ! docker info >/dev/null 2>&1; then
   echo "SKIP: docker daemon is not reachable"; exit 0
 fi
+ci_retry="$(dirname "${BASH_SOURCE[0]}")/../../scripts/ci-retry.sh"
 for img in "$ES_IMAGE" "$FB_IMAGE"; do
-  if ! docker pull -q "$img" >/dev/null 2>&1; then
+  if ! "$ci_retry" --attempts 3 -- docker pull -q "$img" >/dev/null 2>&1; then
     echo "SKIP: could not pull $img"; exit 0
   fi
 done

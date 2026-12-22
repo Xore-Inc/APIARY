@@ -497,7 +497,7 @@ re-registration) are in that runbook, not here.
 Verify with `sudo python3 analysis/verify-stack.py`. It signs with the `diagnostics`
 service identity (#4424; the key is root 0600 under
 `/etc/apiary/service-identities`, restored with the essentials), asks the
-backend's source-health directly (`docker exec` into `hp-apiary-backend`, or
+backend's source-health directly (`docker exec` into the `backend-api_api` task, or
 `--backend-url`) and exits nonzero when anything is wrong. It needs no token.
 
 ## The on-host copy

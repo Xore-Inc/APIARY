@@ -160,7 +160,7 @@ proves nothing.
 | Workload | Proposal | Why |
 |---|---|---|
 | `ollama` | stack `llm`, one replica, `NVIDIA-GPU: 1`, pinned to `gpu == true`; its own volume `llm_ollama_models`, seeded from `ghidra_ollama_models` (Ollama 0.40 migrates the store, and that volume is the 0.34.4 benchmark's) | the only always-on GPU holder and the dependency of Galah, the backend and the workers |
-| `ml-worker` GPU overlay | stays Compose; device reservation dropped (step 4, 2026-11-17) until ml-worker really uses the GPU | it reserved the card for nothing |
+| `ml-worker` GPU overlay | dropped: ml-worker is a stack without a GPU; device reservation removed (step 4, 2026-11-17) until ml-worker really uses the GPU | it reserved the card for nothing |
 | `train`, `rex86-eval` | stay Compose, documented exceptions | `security_opt` / `ipc: host` / operator-run jobs |
 | `arcane` GPU panel | stays Compose | the control plane is never a stack |
 
