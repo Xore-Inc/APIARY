@@ -45,6 +45,8 @@ services:
     networks:
       ollama:
         aliases: [ollama]
+    # Measured on 2026-12-22: loads a model onto the card and answers without any.
+    cap_drop: [ALL]
     healthcheck:
       test: [CMD, ollama, ps]
       interval: 15s

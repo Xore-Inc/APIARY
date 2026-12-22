@@ -149,8 +149,21 @@ reapply it. Keep current and previous config versions with
 spec through the manager and refuses to prune if that check fails. Remove an
 old secret only after it is no longer a rollback target.
 `ops/swarm/stackctl.py remove <name> --yes`
-deletes the sync, services and stack-owned configs after a quiet window;
+deletes the sync, scales the services to 0 and waits until their tasks have
+exited (Arcane's delete answers 500 on a task still in its stop grace period,
+#3884), then deletes the stack, overlays it left behind and stack-owned configs;
 secrets require separate `secret rm NAME` after checking other users.
+
+**Arcane behaviour these commands work around** (#3626; read in the source of
+v3.4.2 on 2026-12-22, live version v3.4.1; check again with a new major version):
+
+- The clone directory is relative by default, which breaks `file:` configs of a
+  single-file sync. Every stack sync therefore uses `syncDirectory: true`.
+- A deploy removes the stack's managed configs and secrets that the new version
+  no longer names, so a rollback would miss them. Ours are `external: true`,
+  created by `stackctl` and removed only by `prune` and `remove`.
+- A sync that is already running finishes even when its record is deleted or
+  `autoSync` is switched off. `pause` and `remove` watch for that.
 
 Pause uses `ops/swarm/stackctl.py pause <name>` / `resume`: the GitOps gate
 closes first, tasks scale to 0, and a quiet window catches in-flight syncs
