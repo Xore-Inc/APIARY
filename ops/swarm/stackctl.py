@@ -550,7 +550,7 @@ def spec_reservations(spec: dict) -> dict[str, int]:
     out = {}
     for item in (resources.get("Reservations") or {}).get("GenericResources") or []:
         discrete = item.get("DiscreteResourceSpec") or {}
-        out[discrete.get("Kind")] = discrete.get("Value")
+        out[str(discrete.get("Kind"))] = int(discrete.get("Value") or 0)
     return out
 
 
