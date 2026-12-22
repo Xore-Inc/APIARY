@@ -32,10 +32,13 @@ class DashboardStackTest(unittest.TestCase):
         self.svc = self.doc["services"]["dashboard"]
         self.env = self.svc["environment"]
 
-    def test_image_is_the_ghcr_release_pinned_by_digest(self) -> None:
+    def test_image_is_the_ghcr_build_pinned_by_digest(self) -> None:
+        """A release, or the build of one main commit between two releases
+        (docs/BACKEND-DEPLOY.md). Always with its digest."""
         self.assertRegex(
             self.svc["image"],
-            r"^ghcr\.io/xore-inc/apiary-dashboard:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$",
+            r"^ghcr\.io/xore-inc/apiary-dashboard:(v\d+\.\d+\.\d+|sha-[0-9a-f]{7,40})"
+            r"@sha256:[0-9a-f]{64}$",
         )
 
     def test_backend_urls_are_backend_api_aliases_on_bff(self) -> None:
