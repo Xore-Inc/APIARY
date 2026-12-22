@@ -31,14 +31,16 @@ pub fn promote_attck_technique_fields(persona: &str, e: &mut Value) -> bool {
 
     let user = str(e, "canonical_user");
     let pass = str(e, "canonical_pass");
-    let has_creds = !user.is_empty() || !pass.is_empty();
+    // An RDP cookie only names a user, before any password or authentication
+    // (#5051): a claimed name, no credential and no login attempt.
+    let has_creds = persona != "rdp-honeypot" && (!user.is_empty() || !pass.is_empty());
     // #1611 workstream D: the legacy dashboard heuristic tags T1110 on
     // IsLogin || HasCredential, not credential-presence alone — an empty-
     // password login *attempt* (the overwhelming majority of cowrie's own
     // login.failed traffic) is exactly the brute-force signal this
     // technique names, and was previously invisible here whenever the
     // password happened to be blank.
-    if has_creds || is_login_attempt(persona, e) {
+    if has_creds || is_login_attempt(e) {
         ids.push("T1110".to_string());
     }
 
@@ -99,18 +101,12 @@ pub fn promote_attck_technique_fields(persona: &str, e: &mut Value) -> bool {
 /// gate for T1110, which credential-presence alone under-counts (cowrie
 /// logs login.failed with an empty password far more often than a
 /// populated one).
-fn is_login_attempt(persona: &str, e: &Value) -> bool {
+fn is_login_attempt(e: &Value) -> bool {
     let eventid = str(e, "eventid");
     if eventid.starts_with("cowrie.login.") || eventid == "cowrie.telnet.exploit_success" {
         return true;
     }
-    if str(e, "event") == "login" || str(e, "event") == "auth_attempt" {
-        return true;
-    }
-    // rdp-honeypot's auth rides on a plain "connect" with a non-empty
-    // username (mstshash) — no dedicated login/auth_attempt kind of its
-    // own, matching workstream C's own logins_filter() precedent.
-    persona == "rdp-honeypot" && str(e, "event") == "connect" && e.get("username").and_then(Value::as_str).is_some_and(|u| !u.is_empty())
+    str(e, "event") == "login" || str(e, "event") == "auth_attempt"
 }
 
 /// True for any event this worker already knows is an ICS protocol
@@ -241,10 +237,10 @@ mod tests {
     }
 
     #[test]
-    fn rdp_connect_with_username_promotes_t1110() {
-        let mut e = json!({"event": "connect", "username": "mstshash-abc"});
-        assert!(promote_attck_technique_fields("rdp-honeypot", &mut e));
-        assert_eq!(e["canonical_attck_techniques"], json!(["T1110"]));
+    fn an_rdp_connection_that_only_names_a_user_is_no_brute_force() {
+        let mut e = json!({"event": "connect", "username": "abc", "canonical_user": "abc"});
+        assert!(!promote_attck_technique_fields("rdp-honeypot", &mut e));
+        assert!(e.get("canonical_attck_techniques").is_none());
     }
 
     #[test]

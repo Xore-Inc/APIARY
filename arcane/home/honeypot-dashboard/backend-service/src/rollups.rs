@@ -72,7 +72,13 @@ const SENSOR_LIST_CAP: usize = 60;
 /// fleet doc without it as absent, so the hours written before the change
 /// are recomputed by the ordinary backfill instead of mixing both scopes in
 /// one 48 h KPI window for a day.
-const FLEET_SCOPE_FIELD: &str = "modbus_detail_excluded";
+///
+/// #5051 did the same again: this field marks the hours whose `logins` leave
+/// out the names RDP connections claim, with those in `claimed_names`.
+const FLEET_SCOPE_FIELD: &str = "claimed_names_apart";
+/// The marker of the scope before it, still written, so that the release
+/// before this one can read the hours too.
+const PREVIOUS_SCOPE_FIELD: &str = "modbus_detail_excluded";
 
 /// The `bucket` format of the coverage scan's terms keys: `bucket` is
 /// mapped as a date, so without an explicit format the keys come back as
@@ -301,6 +307,7 @@ async fn compute_fleet_slice(
         "query": {"range": {"@timestamp": {"gte": range_gte, "lt": range_lt}}},
         "aggs": {
             "logins": {"filter": crate::es::logins_filter()},
+            "claimed_names": {"filter": crate::es::claimed_names_filter()},
             "clean": {
                 "filter": {"bool": {"must_not": clean_exclusions()}},
                 "aggs": {"sensors": {"terms": {"field": "event.sensor", "size": SENSOR_LIST_CAP}}}
@@ -311,6 +318,7 @@ async fn compute_fleet_slice(
     Ok(json!({
         "events": result["hits"]["total"]["value"].as_u64().unwrap_or(0),
         "logins": result["aggregations"]["logins"]["doc_count"].as_u64().unwrap_or(0),
+        "claimed_names": result["aggregations"]["claimed_names"]["doc_count"].as_u64().unwrap_or(0),
         "clean_events": result["aggregations"]["clean"]["doc_count"].as_u64().unwrap_or(0),
         "sensors": kv_list_to_json(kv_list_from_buckets(&result["aggregations"]["clean"]["sensors"])),
     }))
@@ -426,7 +434,7 @@ async fn write_overview_bucket(state: &AppState, hour: DateTime<Utc>) -> anyhow:
     .await?;
 
     let operations = [
-        overview_doc(FAMILY_ALL, hour, fleet.with_fields(json!({FLEET_SCOPE_FIELD: true}))),
+        overview_doc(FAMILY_ALL, hour, fleet.with_fields(json!({FLEET_SCOPE_FIELD: true, PREVIOUS_SCOPE_FIELD: true}))),
         overview_doc(
             FAMILY_ZEEK,
             hour,
