@@ -220,7 +220,7 @@ def free_port():
         port = random.randrange(20000, 32768)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             try:
-                s.bind(("0.0.0.0", port))  # noqa: S104 - the address server.py binds
+                s.bind(("127.0.0.1", port))
             except OSError:
                 continue
             return port
