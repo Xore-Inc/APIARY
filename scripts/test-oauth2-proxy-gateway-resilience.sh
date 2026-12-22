@@ -159,6 +159,12 @@ wait_for_proxy_ready() {
   exit 1
 }
 
+# #4995: fetch every image first, with retries. A registry hiccup in the middle
+# of the test otherwise fails it with exit 125.
+for image in $(grep -oE '[a-z0-9./-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' "${BASH_SOURCE[0]}" | sort -u) python:3.12-alpine; do
+  "$(dirname "${BASH_SOURCE[0]}")/ci-retry.sh" -- docker pull -q "${image}" >/dev/null
+done
+
 docker network create "${network}" >/dev/null
 
 docker run -d --name "${pg}" --network "${network}" \

@@ -24,7 +24,8 @@ if ! docker info >/dev/null 2>&1; then
   echo "SKIP: docker daemon is not reachable"
   exit 0
 fi
-if ! docker pull -q "$ES_IMAGE" >/dev/null 2>&1; then
+ci_retry="$(dirname "${BASH_SOURCE[0]}")/../../scripts/ci-retry.sh"
+if ! "$ci_retry" --attempts 3 -- docker pull -q "$ES_IMAGE" >/dev/null 2>&1; then
   echo "SKIP: could not pull $ES_IMAGE (no network egress?)"
   exit 0
 fi

@@ -434,6 +434,14 @@ to its `pair` loop, or the new job is not gated. A skipped job counts as
 passing for GitHub, which is why each gate checks results itself instead of
 relying on skip semantics.
 
+**Where a new check goes (#4995).** A job costs about 15 seconds of checkout and
+setup and a place in the runner queue, so a check that finishes within seconds
+is a *step* of one of the three `short-checks-*` jobs in `quality.yml`
+(`-config` for docs, workflows, shell and Compose; `-sensors`; `-analysis` for
+sandbox, analysis and workers), with `if: ${{ !cancelled() }}` so that no
+failure hides another. A slow check, or one that may run in a throwaway VM
+(`fc: true`), is a row of the `scripts-and-compose` matrix.
+
 Required checks are strict=false (a PR does not have to be rebased onto the
 latest `main` before merging). In an emergency, a repository admin can set the
 ruleset's enforcement to *Disabled* (Settings → Rules) and must re-enable it
