@@ -633,10 +633,11 @@ the session derived from it, as it moves through
   there is no markdown-to-HTML path, as before. The only raw-HTML sink in `src/` is
   `dangerouslySetInnerHTML` in `src/routes/__root.tsx`, and what it injects is
   `EARLY_NAVIGATION_SCRIPT`, a constant from `src/lib/earlyNavigation.ts` with no
-  request data in it, emitted with the CSP nonce. The CSP is
-  `script-src 'self' 'nonce-<per request>'; object-src 'none'; base-uri 'self';
-  frame-ancestors 'self'` (`src/lib/cspNonce.server.ts`); there is deliberately no
-  `default-src` (the attack map loads off-origin tiles). **What is gone:** the old
+  request data in it, emitted with the CSP nonce. The CSP is `default-src 'self'`
+  plus the attack map's tile host, inline styles allowed, `script-src 'self'
+  'nonce-<per request>'`, `object-src 'none'`, `base-uri 'self'` and
+  `frame-ancestors 'self'` (`src/lib/cspNonce.server.ts`); the edge does not
+  replace the header. **What is gone:** the old
   `csp.test.ts` allowlist check. Nothing in the new repository pins the sink: no test
   scans for `dangerouslySetInnerHTML`, and `.oxlintrc.json` does not enable a no-danger
   rule, so the first sink added in any component would pass CI. The nonce stays the
