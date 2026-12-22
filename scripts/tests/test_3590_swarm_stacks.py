@@ -874,7 +874,7 @@ class ListTest(unittest.TestCase):
         out = io.StringIO()
         with (
             mock.patch.object(stackctl, "repo_stacks", return_value={"probe": {}}),
-            mock.patch.object(stackctl.modules, "stacks", return_value={}),
+            mock.patch.object(stackctl.module_pins, "stacks", return_value={}),
             redirect_stdout(out),
         ):
             self.assertEqual(stackctl.cmd_list(fake, argparse.Namespace()), 0)

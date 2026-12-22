@@ -67,7 +67,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import modules  # noqa: E402  # beside this file
+import module_pins  # noqa: E402  # beside this file
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STACKS_DIR = "swarm/stacks"
@@ -221,7 +221,7 @@ def repo_stacks(root: Path = REPO_ROOT) -> dict[str, str]:
 
 def checkout(repository: str) -> Path:
     """The git directory that holds a repository's commits."""
-    return REPO_ROOT if repository == HOME else modules.clone(repository)
+    return REPO_ROOT if repository == HOME else module_pins.clone(repository)
 
 
 def sync_checkout(api: Arcane, sync: dict) -> Path:
@@ -242,7 +242,7 @@ def stack_homes(
     """
     ids = {r.get("id"): r.get("name") for r in repositories}
     offers: dict[str, dict[str, str]] = {n: {HOME: p} for n, p in repo_stacks().items()}
-    for stack, (repo, path) in modules.stacks(REPO_ROOT).items():
+    for stack, (repo, path) in module_pins.stacks(REPO_ROOT).items():
         offers.setdefault(stack, {})[repo] = path
     if missing := [n for n in names if n not in offers]:
         raise Abort(f"no stack file here or in modules/ for: {', '.join(missing)}")
@@ -700,7 +700,7 @@ def run_sync(api: Arcane, sync_id: str) -> None:
 
 
 def cmd_list(api: Arcane, args) -> int:
-    stacks = set(repo_stacks()) | set(modules.stacks(REPO_ROOT))
+    stacks = set(repo_stacks()) | set(module_pins.stacks(REPO_ROOT))
     syncs = [s for s in api.syncs() if s.get("targetType") == "swarm_stack"]
     live = {s.get("name"): s.get("services") for s in api.stacks()}
     # A sync row without projectName or a live stack without a name has no

@@ -119,7 +119,7 @@ class StackHomes(unittest.TestCase):
         there = {"a": ("apiary-x", "addons/a/stack.yml"), "b": ("apiary-x", "addons/b/stack.yml")}
         with (
             mock.patch.object(stackctl, "repo_stacks", return_value=here),
-            mock.patch.object(stackctl.modules, "stacks", return_value=there),
+            mock.patch.object(stackctl.module_pins, "stacks", return_value=there),
         ):
             return stackctl.stack_homes(names, syncs, self.REPOS, wanted)
 
