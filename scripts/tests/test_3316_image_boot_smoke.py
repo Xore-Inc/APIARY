@@ -789,7 +789,8 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # healthcheck covers boot); 53 since #3956 removed the
         # last three retired Go workers. If this fails, the matrix moved: check the
         # new row before bumping it.
-        self.assertEqual(len(rows), 53, "the build matrix changed size")
+        # One fewer since #4111: apiary-sensors publishes endlessh.
+        self.assertEqual(len(rows), 52, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
         self.assertEqual(smoked, {"backend-service"})
 
