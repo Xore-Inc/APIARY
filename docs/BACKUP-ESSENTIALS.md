@@ -23,7 +23,8 @@ example is #3708).
 | `homeserver/env/*.env` | one file per Arcane/Dockge stack (40 under `/var/dockge/stacks/` as of 2026-09-27) |
 | `homeserver/secrets/` | secret files kept beside a stack rather than in its `.env` |
 | `homeserver/wireguard/` | `wg0.conf` including the private key |
-| `homeserver/etc-apiary/` | everything in `/etc/apiary` except old `.bak` copies: service identities, Elasticsearch users and CA, feed keys, sandbox keys, firewall lists (since 2026-12-22, #5105). Goes back with owner and mode kept: `tar -C homeserver/etc-apiary -cf - . \| sudo tar -C /etc/apiary -xpf -` |
+| `homeserver/etc-apiary/` | everything in `/etc/apiary` except old `.bak` copies: service identities, Elasticsearch users and CA, feed keys, sandbox keys, firewall lists (since 2026-12-22, #5105). To put it back, set the owners from `owners.txt` first (next row), then `tar -C homeserver/etc-apiary -cf - . \| tar -C /etc/apiary -xpf -`, as root |
+| `homeserver/owners.txt`, `vps/owners.txt` | mode, owner and path of every file, because the archive itself doesn't keep owners. As root: `. repo/scripts/lib/backup-collect.sh; restore_owners homeserver` |
 | `homeserver/backend-tls/` | the backend's certificate authority and certificates, for `/etc/apiary/backend-tls` and `backend-tls-ca` |
 | `homeserver/swarm-secrets/`, `vps/swarm-secrets/` | the values of the Swarm secrets, one file each, named like the secret. `MANIFEST.txt` lists those no running service used, which aren't in it |
 | `homeserver/installer/` | the installer's answers file(s), which exist only on the root filesystem a reinstall wipes. Collected from every place it lives (`/etc/apiary/install-home.conf`, `/root/apiary-install/`, `/home/*/install/`, and the older `/root/`, `/home/*/`), named after the full source path with `_` for `/`, mtimes kept — restore the newest |

@@ -336,7 +336,7 @@ stacks=/var/dockge/stacks
 mkdir -p "$stage/env"
 for dir in "$stacks"/*/; do
   [ -f "$dir/.env" ] || continue
-  cp -- "$dir/.env" "$stage/env/$(basename "$dir").env"
+  cp -p -- "$dir/.env" "$stage/env/$(basename "$dir").env"
 done
 echo "  env: $(find "$stage/env" -type f | wc -l) stack .env files"
 
@@ -345,7 +345,7 @@ mkdir -p "$stage/secrets"
 while IFS= read -r -d '' f; do
   rel=${f#"$stacks"/}
   mkdir -p "$stage/secrets/$(dirname "$rel")"
-  cp -- "$f" "$stage/secrets/$rel"
+  cp -p -- "$f" "$stage/secrets/$rel"
 done < <(find "$stacks" -mindepth 3 -maxdepth 3 -path '*/secrets/*' -type f -print0 2>/dev/null)
 echo "  secrets: $(find "$stage/secrets" -type f | wc -l) files"
 
@@ -540,6 +540,7 @@ mkdir -p "$stage/manifest"
   echo; echo "## wireguard"; wg show 2>/dev/null || echo "(wg not available)"
 } > "$stage/manifest/homeserver.txt" 2>&1 || true
 
+list_owners "$stage"
 tar -C "$stage" -cf - . >&3
 REMOTE
   ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" 'sudo bash -s' | tar -C "$staging/homeserver" -xf -
@@ -596,6 +597,7 @@ mkdir -p "$stage/manifest"
   nft list ruleset 2>/dev/null | head -400 || true
 } > "$stage/manifest/vps.txt" 2>&1 || true
 
+list_owners "$stage"
 tar -C "$stage" -cf - . >&3
 REMOTE
   tar -C "$staging/vps" -xf -
@@ -724,6 +726,10 @@ Layout:
   homeserver/env/*.env        one file per Arcane/Dockge stack
   homeserver/secrets/         out-of-band secret files kept beside a stack
   homeserver/wireguard/       wg0.conf including the private key
+  homeserver/owners.txt, vps/owners.txt
+                              mode, owner and path of every file: the archive
+                              itself doesn't keep owners. Run restore_owners
+                              from repo/scripts/lib/backup-collect.sh first
   homeserver/etc-apiary/      /etc/apiary: identities, Elasticsearch users and CA, feed keys
   homeserver/backend-tls/     the backend's certificate authority and certificates
   homeserver/swarm-secrets/   one file per Swarm secret, named like the secret

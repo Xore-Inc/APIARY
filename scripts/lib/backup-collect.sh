@@ -7,6 +7,11 @@
 #                        unencrypted, and /tmp is on the disk on every host.
 #   drop_memory_dir DIR  remove it again
 #
+#   list_owners DIR      write DIR/owners.txt: mode, owner and path of each file.
+#                        The backup host unpacks as a normal user, which would
+#                        lose the owners
+#   restore_owners DIR   as root, set them again on an unpacked copy
+#
 #   collect_swarm_secrets DEST    needs root on a Swarm manager
 #
 # Docker never gives a secret's value back, so `docker secret` can't be backed
@@ -31,6 +36,17 @@ memory_dir() {
 
 drop_memory_dir() {
   as_root umount -l "$1" && as_root rmdir "$1"
+}
+
+list_owners() {
+  (cd "$1" && find . -mindepth 1 ! -name owners.txt -printf '%m %U:%G %P\n' >owners.txt)
+}
+
+restore_owners() {
+  local mode owner path
+  while read -r mode owner path; do
+    [ -e "$1/$path" ] && chown -h "$owner" "$1/$path" && chmod "$mode" "$1/$path"
+  done <"$1/owners.txt"
 }
 
 collect_swarm_secrets() {

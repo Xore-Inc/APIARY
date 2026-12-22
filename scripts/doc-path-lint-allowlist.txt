@@ -16,6 +16,7 @@
 vps/env/vps.env # host-side VPS deploy state, untracked by design
 vps/secrets/ # host-side VPS deploy state, untracked by design
 vps/secrets/oidc/ # host-side VPS deploy state, untracked by design
+vps/owners.txt # a file in the essentials archive, not in the repository
 vps/swarm-secrets/ # a folder in the essentials archive, not in the repository
 vps/wireguard/ # host-side VPS deploy state, untracked by design
 vps/wireguard/wg0.conf # host-side VPS deploy state, untracked by design

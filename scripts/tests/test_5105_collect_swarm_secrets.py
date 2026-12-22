@@ -44,3 +44,17 @@ def test_values_go_to_files_and_nowhere_else(tmp_path):
     assert not (dest / "old_key_v1").exists()
     assert "1 of 2 copied" in done.stdout
     assert value.read_text() not in done.stdout + done.stderr + calls.read_text()
+
+
+def test_owners_and_modes_come_back(tmp_path):
+    tree = tmp_path / "tree"
+    (tree / "a folder").mkdir(parents=True)
+    file = tree / "a folder" / "key"
+    file.write_text("x")
+    file.chmod(0o440)
+    lib = f". {LIB}; "
+    subprocess.run(["bash", "-euc", lib + f"list_owners {tree}"], check=True)
+    assert f"440 {os.getuid()}:{os.getgid()} a folder/key" in (tree / "owners.txt").read_text()
+    file.chmod(0o644)
+    subprocess.run(["bash", "-euc", lib + f"restore_owners {tree}"], check=True)
+    assert file.stat().st_mode & 0o777 == 0o440
