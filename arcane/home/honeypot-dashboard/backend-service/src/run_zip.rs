@@ -5,6 +5,10 @@
 //! (`trust::ADMIN_READ_ROUTES`), `kind` and `id` as for the run report's LLM
 //! outputs: `sandbox` and a sandbox job id, or `cape` and the sample's SHA-256.
 //!
+//! `GET /api/v1/run-reports/{kind}/{id}/export/{name}` is one file of the
+//! archive's `report/` on its own, for any signed-in reader of the run, so the
+//! page and the archive cannot disagree (apiary-dashboard#727).
+//!
 //! The archive holds:
 //! - `report/run.json`: the run's record as stored (the sandbox export, or
 //!   CAPE's whole report);
@@ -41,7 +45,7 @@ use std::io::{Read, Seek, Write};
 use axum::{
     body::Body,
     extract::{Path, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde_json::{json, Value};
@@ -354,6 +358,77 @@ fn url_run(record: &Value) -> bool {
 
 #[utoipa::path(
     get,
+    path = "/api/v1/run-reports/{kind}/{id}/export/{name}",
+    summary = "One export of a run, the same bytes the run archive carries under report/ (apiary-dashboard#727). Any signed-in reader who may read the run.",
+    params(
+        ("kind" = inline(String), Path, description = "sandbox (a sandbox job id) or cape (a CAPE SHA-256)."),
+        ("id" = inline(String), Path, description = "The run's key."),
+        ("name" = inline(String), Path, description = "report.txt, summary.json, iocs.json, iocs.csv, stix-2.1.json or misp-event.json."),
+    ),
+    responses(
+        (status = 200, description = "The export.", body = Vec<u8>, content_type = "application/octet-stream"),
+        (status = 404, description = "No such run or export.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch refused or failed a read.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn export(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<axum::Extension<crate::trust::VerifiedActor>>,
+    Path((kind, id, name)): Path<(String, String, String)>,
+) -> Response {
+    if !crate::run_report_llm::valid_key(&kind, &id) {
+        return problem(StatusCode::NOT_FOUND, "no such run");
+    }
+    let record = if kind == "cape" {
+        match cape_record(&state, &id).await {
+            Ok(doc) => doc,
+            Err((status, message)) => return problem(status, message),
+        }
+    } else {
+        // The report's own read, so a run of another owner stays unreadable.
+        match crate::detail::sandbox_run(State(state), headers, verified, Path(id.clone())).await {
+            Ok(axum::Json(doc)) => doc,
+            Err((status, message)) => return problem(status, message),
+        }
+    };
+    export_response(&kind, &id, &name, &record)
+}
+
+/// The named export of a record, as an attachment.
+fn export_response(kind: &str, id: &str, name: &str, record: &Value) -> Response {
+    let Some(file) = crate::run_exports::build(kind, id, record)
+        .into_iter()
+        .find(|file| file.path.strip_prefix("report/") == Some(name))
+    else {
+        return problem(StatusCode::NOT_FOUND, "no such export");
+    };
+    let content_type = match name.rsplit_once('.').map(|(_, ext)| ext) {
+        Some("json") => "application/json",
+        Some("csv") => "text/csv; charset=utf-8",
+        _ => "text/plain; charset=utf-8",
+    };
+    (
+        [
+            (header::CONTENT_TYPE, content_type.to_owned()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}-{name}\"", safe_name(id))),
+        ],
+        file.bytes,
+    )
+        .into_response()
+}
+
+async fn cape_record(state: &AppState, id: &str) -> Result<Value, (StatusCode, String)> {
+    match state.es.get_doc("cape-analysis-v1", &format!("cape:{id}")).await {
+        Ok(Some(doc)) => Ok(doc),
+        Ok(None) => Err((StatusCode::NOT_FOUND, "no such run".into())),
+        Err(e) => Err((StatusCode::BAD_GATEWAY, e.to_string())),
+    }
+}
+
+#[utoipa::path(
+    get,
     path = "/api/v1/run-reports/{kind}/{id}/zip",
     summary = "All of a run's data as one zip, built here (APIARY#4560): its record, its text report, JSON summary, IOC list (JSON and CSV), STIX 2.1 bundle and MISP event, the local-LLM output, every exported capture and the sample, with a manifest of sizes and SHA-256s. Malicious content is AES-256 encrypted with the password `infected`. Administrators only.",
     params(
@@ -384,10 +459,9 @@ pub async fn zip(State(state): State<AppState>, Path((kind, id)): Path<(String, 
 
     // The record.
     let record = if kind == "cape" {
-        match state.es.get_doc("cape-analysis-v1", &format!("cape:{id}")).await {
-            Ok(Some(doc)) => doc,
-            Ok(None) => return problem(StatusCode::NOT_FOUND, "no such run"),
-            Err(e) => return bad_gateway(e),
+        match cape_record(&state, &id).await {
+            Ok(doc) => doc,
+            Err((status, message)) => return problem(status, message),
         }
     } else {
         match crate::detail::sandbox_job(&state, &id).await {
@@ -575,6 +649,22 @@ pub async fn zip(State(state): State<AppState>, Path((kind, id)): Path<(String, 
 mod tests {
     use super::*;
     use std::io::{Cursor, Read};
+
+    #[tokio::test]
+    async fn an_export_is_the_archives_own_file() {
+        let record = json!({"sandbox": {"risk_score": 0, "iocs": {"dns_domains": ["example.org"]}}});
+        for file in crate::run_exports::build("sandbox", "linux-1", &record) {
+            let name = file.path.trim_start_matches("report/");
+            let response = export_response("sandbox", "linux-1", name, &record);
+            assert_eq!(response.status(), StatusCode::OK, "{name}");
+            assert_eq!(response.headers()[header::CONTENT_DISPOSITION], format!("attachment; filename=\"linux-1-{name}\""));
+            let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.expect("body");
+            assert_eq!(body.as_ref(), file.bytes.as_slice(), "{name}");
+        }
+        for name in ["run.json", "report/misp-event.json", "../misp-event.json"] {
+            assert_eq!(export_response("sandbox", "linux-1", name, &record).status(), StatusCode::NOT_FOUND, "{name}");
+        }
+    }
 
     fn read(zip: &mut zip::ZipArchive<Cursor<Vec<u8>>>, name: &str, password: Option<&str>) -> Vec<u8> {
         let mut out = Vec::new();
