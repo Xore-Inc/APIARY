@@ -19,7 +19,6 @@ Usage: python3 -m unittest scripts/tests/test_3597_swarm_images.py
 """
 
 import importlib.util
-import json
 import shutil
 import sys
 import tempfile
