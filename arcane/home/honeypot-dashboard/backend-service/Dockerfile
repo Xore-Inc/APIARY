@@ -3,6 +3,21 @@
 # (no OpenSSL); ca-certificates + curl for TLS trust and the container
 # healthcheck.
 FROM ghcr.io/xore-inc/base-rust:1-slim-trixie@sha256:87f8c43b59bcc0c2ac4eebdfe45592f39efd2ee1e4d0e739b58d3f06aa2c6da5 AS build
+WORKDIR /src
+# #4995: compile the dependencies in a layer of their own. It is reused until
+# Cargo.toml, Cargo.lock or the base image changes; before, every source change
+# (and every commit, through GIT_SHA) compiled all of them again. The crate is
+# replaced by an empty library and binary, whose build output is removed so that
+# cargo cannot mistake it for the real one.
+COPY Cargo.toml Cargo.lock* ./
+RUN mkdir -p src/bin && touch src/lib.rs \
+    && echo 'fn main() {}' | tee src/main.rs >src/bin/openapi.rs \
+    && cargo build --release \
+    && rm -rf src target/release/build/apiary-backend-* \
+        target/release/.fingerprint/apiary-backend-* \
+        target/release/deps/*apiary_backend* target/release/apiary-backend* \
+        target/release/deps/openapi-* target/release/openapi*
+
 # #3315: which revision of the repository this binary is built from. Declared
 # in the build stage as well as the runtime one because build.rs reads it from
 # the environment to compile it in (/healthz's `revision` field) and the
@@ -12,8 +27,6 @@ FROM ghcr.io/xore-inc/base-rust:1-slim-trixie@sha256:87f8c43b59bcc0c2ac4eebdfe45
 # missing. Arcane passes it from the synced checkout via the stack's own
 # `build.args`; CI passes ${{ github.sha }}.
 ARG GIT_SHA
-WORKDIR /src
-COPY Cargo.toml Cargo.lock* ./
 # build.rs stamps the binary with its compile time (see the file). It has to
 # be copied explicitly: cargo only runs a build script that is actually in
 # the crate root, and without it env!("APIARY_BUILD_EPOCH") is a compile
