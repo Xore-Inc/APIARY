@@ -1,0 +1,9 @@
+# Builder-only host ports of swarm services on the homeserver (#3587). Installed
+# as /etc/apiary/homeserver-swarm-builder-ports.txt; home-swarm-host-guard.sh
+# lets only a container on docker0 (the BuildKit builders) open these, at
+# 172.16.0.1, plus host processes. Rows: `tcp PORT` / `udp PORT`. A port here
+# must not be in the other two lists.
+#
+# The CI registry mirror (swarm/stacks/ci-mirror-homeserver). It answers with
+# our Docker Hub account, so no LAN, tunnel or honeypot container may use it.
+tcp 15555
