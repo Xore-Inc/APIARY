@@ -220,3 +220,19 @@ close, and 0.1.0 cannot cut, until it passes.
   component, same as the existing examples.
 - Tier 3's checklist (this file, `## Procedure` above) grows when a clean
   reinstall surfaces something the checklist didn't check for yet.
+
+## Pipeline latency and loss (#3500)
+
+`scripts/pipeline-latency.py` appends synthetic HTTP sensor events to the sensor
+log and reports how many became searchable, duplicates, and p50/p95/p99 from
+log write to searchable (resolution `--poll`, one clock: the sensor host's). Its
+docstring has the invocation and the cleanup query.
+
+| Date | Load | Offered / indexed / duplicates | p50 | p95 | p99 |
+|---|---|---|---|---|---|
+| 2026-12-22 | 200 events at 10/s, warm, one run, live homeserver (single-node Elasticsearch 9.6.0) | 200 / 200 / 0 | 4.8 s | 7.3 s | 8.1 s |
+
+Not yet measured: throughput at multiples of the observed peak (needs the peak
+window recorded first), dashboard-visible latency (needs a signed-in poll),
+recovery after killing each component (needs a maintenance window), false
+positive rates (needs a labelled sample) and resource use under load.
