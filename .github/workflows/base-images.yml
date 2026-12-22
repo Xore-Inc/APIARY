@@ -59,20 +59,24 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       any: ${{ steps.plan.outputs.any }}
     steps:
+      # A pull request is checked out as its merge commit; HEAD^1 is main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Install trivy
         run: scripts/install-trivy.sh
+      # A pull request builds only the definitions it changes (#4995): all of
+      # them take two hours, because Zeek is compiled from source.
       - name: Decide what to rebuild
         id: plan
         env:
-          FORCE: ${{ (github.event_name == 'pull_request' || inputs.force) && '--force' || '' }}
+          FLAGS: ${{ github.event_name == 'pull_request' && '--changed-since HEAD^1' || inputs.force && '--force' || '' }}
         run: |
           set -euo pipefail
           python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
-          # shellcheck disable=SC2086 # FORCE is empty or one flag
-          plan=$(python3 scripts/base-images.py plan $FORCE)
+          # shellcheck disable=SC2086 # FLAGS is empty or one flag with its value
+          plan=$(python3 scripts/base-images.py plan $FLAGS)
           echo "build=$plan" >>"$GITHUB_OUTPUT"
           if [ "$plan" = "[]" ]; then echo "any=false" >>"$GITHUB_OUTPUT"; else echo "any=true" >>"$GITHUB_OUTPUT"; fi
 

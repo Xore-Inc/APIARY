@@ -23,7 +23,7 @@ services:
   es:
     # Same digest as the Compose rollback: the same data path is opened by the
     # same version either way, no on-disk upgrade in either direction.
-    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:c0cab173f756cfbb131ac7bf9b75804e38bf4b092120403f0b3473346ced185a
+    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:8a154f8b4818f17af8fcac1e81419c07af4a56b70d1fdd55bc8b11662f96fdf7
     labels:
       apiary.swarm.migration: elasticsearch
     # Identical to the Compose service (arcane/home/honeypot-elk/compose.yml)

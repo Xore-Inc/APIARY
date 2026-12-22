@@ -57,6 +57,7 @@ import urllib.request
 DEFAULT_REQUIRE = "cowrie,dionaea,multipot,http-honeypot,conpot,suricata"
 
 SOURCE_HEALTH_PATH = "/api/v1/source-health"
+BACKEND_SERVICE = "backend-api_api"
 GENERIC_AUDIENCE = "apiary-backend"
 DEFAULT_MINTER = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -94,6 +95,20 @@ def mint(minter, audience):
             + result.stderr.strip()[-300:]
         )
     return result.stdout.strip()
+
+
+def running_task(service):
+    """Name of the one running task of a swarm service on this node (#5007)."""
+    label = f"label=com.docker.swarm.service.name={service}"
+    names = subprocess.run(
+        ["docker", "ps", "--filter", label, "--filter", "status=running", "--format", "{{.Names}}"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    ).stdout.split()
+    if len(names) != 1:
+        raise OSError(f"expected one running {service} task here, found {names or 'none'}")
+    return names[0]
 
 
 def container_audience(container):
@@ -163,8 +178,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--backend-container",
-        default="hp-apiary-backend",
-        help="backend container to query through docker exec (default: hp-apiary-backend)",
+        default="",
+        help=f"backend container to query through docker exec (default: the running {BACKEND_SERVICE} task)",
     )
     parser.add_argument(
         "--backend-url",
@@ -205,6 +220,8 @@ def main():
         return 2
     failures = []
     try:
+        if not args.backend_url and not args.backend_container:
+            args.backend_container = running_task(BACKEND_SERVICE)
         audience = args.audience or (
             GENERIC_AUDIENCE if args.backend_url else container_audience(args.backend_container)
         )

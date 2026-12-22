@@ -12,8 +12,8 @@ host paths as the Compose services they replace.
 Both run the GHCR build of `arcane/home/honeypot-dashboard/backend-service`
 pinned by digest, the same digest as the `backend-workers` stack. How a new
 backend build reaches them: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md).
-The Compose services stay behind the `legacy` profile, stopped with
-`restart=no`, as the rollback (#3956).
+The Compose services stay defined behind the `legacy` profile; their
+containers are removed (#5006).
 
 ## Where each dependency comes from
 
@@ -83,22 +83,11 @@ in `stack.yml` and deploy.
 
 ## Rollback
 
-```bash
-docker service scale backend-api_api=0 backend-api_mounted=0
-# on the homeserver:
-for c in hp-apiary-backend hp-apiary-backend-mounted; do
-  docker update --restart=unless-stopped $c && docker start $c
-done
-```
-
-Since the dashboard is a stack (group 6) it reaches the backend only on
-`backend-api_bff`, so also attach the Compose services there under their
-names:
-
-```bash
-docker network connect --alias backend-service backend-api_bff hp-apiary-backend
-docker network connect --alias backend-service-mounted backend-api_bff hp-apiary-backend-mounted
-```
+Back to the previous image digest, together with `backend-workers`:
+[`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md), "Rollback". There
+is no way back to Compose: the containers `hp-apiary-backend` and
+`hp-apiary-backend-mounted` are removed (#5006). Their volumes and the Compose
+files stay.
 
 ## Later: precision
 

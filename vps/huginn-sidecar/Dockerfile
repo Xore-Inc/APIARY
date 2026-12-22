@@ -15,7 +15,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 RUN cargo build --release --locked
 
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:04559031762db41d0db094f917c797d4f7b30c613f4d7ce668ec8055f59735b9
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:8ba306b76bfefd1e0e07206e0bddc97c517813078e9b1420585687d07d5d85bf
 
 # libpcap0.8 for capture; ca-certificates is not needed -- this talks to
 # nothing, it only reads packets and writes stdout.

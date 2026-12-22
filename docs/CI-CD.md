@@ -316,15 +316,15 @@ reference the repository pulls is scanned with the same flags.
 | step | what happens |
 |---|---|
 | plan (daily 02:20 UTC, push to `main` under `base-images/`, manual) | a definition is rebuilt when no consumer pins it yet, its pinned output was built from another Dockerfile (label `apiary.base-image.definition`), its upstream tag moved to a new digest, or its pinned output has fixable CRITICAL/HIGH findings now (or cannot be measured). A manual run with `force` rebuilds all. An unchanged, clean image is not rebuilt, so nothing is re-pinned without a reason. |
-| build | `--pull --no-cache`, pushed as `<tag>` and `<tag>-<run id>`, scanned with the gate's flags (a dirty image fails its row and is not re-pinned), digest-bound SBOM uploaded with the digest. On a pull request the rows build and scan without pushing. |
+| build | `--pull --no-cache`, pushed as `<tag>` and `<tag>-<run id>`, scanned with the gate's flags (a dirty image fails its row and is not re-pinned), digest-bound SBOM uploaded with the digest. On a pull request only the definitions it changes are built and scanned, without pushing (one small one when it changes the loop itself); all of them take two hours. |
 | re-pin | the clean digests replace every digest-pinned consumer ref of the upstream `repo:tag` (any spelling) and of the derived image, in Dockerfiles, compose/stack files, shell, units and Python outside `base-images/`, docs, tests and vendored trees. A moved upstream digest is written into the definition. The PR (label `base-image-repin`) supersedes any older open one and names rows that were rebuilt but not clean. |
 
 The Xore-Inc organization does not allow GitHub Actions to create pull
 requests (an organization setting; it is not changed for this), so the job
 pushes `ci/base-image-repin-<run id>` and comments on #3923 with the branch,
-the operator step and the finished PR body. **Operator step**: the
-orchestrator (or whoever reads the comment) opens the PR from a machine with
-`gh` logged in:
+the operator step and the finished PR body. A machine with `gh` logged in opens
+the PR. With `--auto` the script is meant for a timer: it does nothing when the
+newest branch already had a PR or its pins are on `main`. By hand:
 
 ```bash
 scripts/open-base-image-repin-pr.sh [<run id>]   # default: the newest ci/base-image-repin-* branch
@@ -422,7 +422,7 @@ enabled for this workflow.
 | `Quality gate` | `quality.yml` | every Quality job pair, homeserver or GitHub-hosted twin |
 | `Containers gate` | `containers.yml` | the router and every image build row |
 | `Go formatting and tests` | `quality.yml` | Go fmt + tests, either executor |
-| `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix |
+| `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix and the three `short-checks-*` jobs |
 | `Base-image scan gate` | `image-security-scan.yml` | the router and the base-image scan (PR-scoped, see the base-image gate section) |
 | `Main is green` | `main-green.yml` | the newest main run of Quality, Containers and CodeQL (see the merge rule below) |
 
@@ -433,6 +433,14 @@ never reports leaves every PR pending forever. When adding a job pair to
 to its `pair` loop, or the new job is not gated. A skipped job counts as
 passing for GitHub, which is why each gate checks results itself instead of
 relying on skip semantics.
+
+**Where a new check goes (#4995).** A job costs about 15 seconds of checkout and
+setup and a place in the runner queue, so a check that finishes within seconds
+is a *step* of one of the three `short-checks-*` jobs in `quality.yml`
+(`-config` for docs, workflows, shell and Compose; `-sensors`; `-analysis` for
+sandbox, analysis and workers), with `if: ${{ !cancelled() }}` so that no
+failure hides another. A slow check, or one that may run in a throwaway VM
+(`fc: true`), is a row of the `scripts-and-compose` matrix.
 
 Required checks are strict=false (a PR does not have to be rebased onto the
 latest `main` before merging). In an emergency, a repository admin can set the
@@ -554,7 +562,7 @@ accumulate them indefinitely.
 | Lane | Artifact | Uploaded |
 | --- | --- | --- |
 | Dashboard backend-service (Rust) | `cargo-test.log` | `failure()` |
-| `scripts-and-compose` pytest rows | `ml-worker-junit.xml`, `auth-events-worker-junit.xml` | `always()` |
+| `scripts-and-compose` ml-worker row, `short-checks-analysis` | `ml-worker-junit.xml`, `auth-events-worker-junit.xml` | `always()` |
 
 JUnit XML is uploaded on `always()`, not only on failure, because it is the
 record of *what ran* rather than of what the exit code happened to be. The

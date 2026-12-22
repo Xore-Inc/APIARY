@@ -359,6 +359,15 @@ fn parse_time(value: &str) -> Option<i64> {
 /// left all 3,046 of cowrie's hourly events unattributed while resolving
 /// nothing extra. Causality below is what actually separates two connections
 /// that shared an ephemeral port.
+///
+/// Returns the whole entry, not just the address: the TFTP relay's client port
+/// is the key for the second hop of that join (#4180).
+pub fn lookup_entry(m: &ViaMap, via_port: i64, line_at: i64) -> Option<&ViaEntry> {
+    find_entry(m, via_port, line_at, 0)
+}
+
+/// The address of `lookup_entry`'s answer.
+#[cfg(test)]
 pub fn lookup(m: &ViaMap, via_port: i64, line_at: i64) -> Option<&str> {
     lookup_to_port(m, via_port, line_at, 0)
 }
@@ -382,12 +391,13 @@ pub fn lookup(m: &ViaMap, via_port: i64, line_at: i64) -> Option<&str> {
 /// skipped -- as it is for entries whose own `target_port` is 0, so a
 /// portbridge line without a usable `target` still joins as before rather
 /// than dropping out.
+#[cfg(test)]
 pub fn lookup_to_port(m: &ViaMap, via_port: i64, line_at: i64, want_port: i64) -> Option<&str> {
-    let slot = m.get(&via_port)?;
-    slot.iter()
-        .rev()
-        .find(|entry| plausible(entry, line_at) && port_matches(entry, want_port))
-        .map(|entry| entry.ip.as_str())
+    find_entry(m, via_port, line_at, want_port).map(|entry| entry.ip.as_str())
+}
+
+fn find_entry(m: &ViaMap, via_port: i64, line_at: i64, want_port: i64) -> Option<&ViaEntry> {
+    m.get(&via_port)?.iter().rev().find(|entry| plausible(entry, line_at) && port_matches(entry, want_port))
 }
 
 fn port_matches(entry: &ViaEntry, want_port: i64) -> bool {
@@ -442,13 +452,17 @@ pub struct JoinQuery {
     /// listen port is known to equal it; 0 when it is not.
     pub want_port: i64,
     pub transport: Transport,
+    /// How long before `at` the dial may be stamped, for a sensor that writes
+    /// its line well after the connection opened (galah, #4994). 0 means
+    /// DIAL_LEAD_SECONDS. Not used for UDP, which has its own window.
+    pub lead: i64,
 }
 
 /// #3573: the portbridge join, answering only when the answer is certain.
 ///
 /// The window is `[at - lead, at + CLOCK_SKEW_SECONDS]`, where `at` is the
-/// connection's start and `lead` is DIAL_LEAD_SECONDS -- except for a known
-/// UDP line, whose lead is UDP_SESSION_MAX_AGE_SECONDS (see that constant
+/// connection's start and `lead` is DIAL_LEAD_SECONDS, or the query's own
+/// `lead` where a sensor needs one -- except for a known UDP line, whose lead is UDP_SESSION_MAX_AGE_SECONDS (see that constant
 /// for why a UDP session can be joined long after it opened and a TCP one
 /// cannot).
 ///
@@ -480,7 +494,11 @@ pub fn resolve_with_entry(m: &ViaMap, q: JoinQuery) -> (Join<'_>, Option<&ViaEnt
     let candidates: Vec<&ViaEntry> = if q.at == 0 {
         slot.iter().filter(|e| e.at == 0).filter(fits).collect()
     } else {
-        let lead = if q.transport == Transport::Udp { UDP_SESSION_MAX_AGE_SECONDS } else { DIAL_LEAD_SECONDS };
+        let lead = match (q.transport, q.lead) {
+            (Transport::Udp, _) => UDP_SESSION_MAX_AGE_SECONDS,
+            (_, 0) => DIAL_LEAD_SECONDS,
+            (_, lead) => lead,
+        };
         // A refreshed UDP session is live until its newest refresh, not only
         // until its opening dial (`end()` is `at` for everything else).
         slot.iter()
@@ -897,7 +915,7 @@ mod tests {
     }
 
     fn tcp(port: i64, at: i64) -> JoinQuery {
-        JoinQuery { via_port: port, at, want_port: 0, transport: Transport::Tcp }
+        JoinQuery { via_port: port, at, want_port: 0, transport: Transport::Tcp, ..Default::default() }
     }
 
     #[test]
@@ -969,7 +987,7 @@ mod tests {
     }
 
     fn udp(port: i64, at: i64) -> JoinQuery {
-        JoinQuery { via_port: port, at, want_port: 0, transport: Transport::Udp }
+        JoinQuery { via_port: port, at, want_port: 0, transport: Transport::Udp, ..Default::default() }
     }
 
     #[test]
@@ -1101,7 +1119,7 @@ mod tests {
             parse_portbridge_line(pb_line("refresh", "203.0.113.20", T + 30 * step, 40000).as_bytes(), &mut m);
         }
         let late = T + 4 * 3600 - 10; // four hours in, 10 s before the last refresh
-        let q = JoinQuery { via_port: 40000, at: late, want_port: 5060, transport: Transport::Udp };
+        let q = JoinQuery { via_port: 40000, at: late, want_port: 5060, transport: Transport::Udp, ..Default::default() };
         assert_eq!(resolve(&m, q), Join::Attributed("203.0.113.20"));
         // Without refreshes the same event is out of reach, as before.
         let mut bare = ViaMap::new();
@@ -1115,7 +1133,7 @@ mod tests {
         parse_portbridge_line(pb_line("connect", "203.0.113.20", T, 40000).as_bytes(), &mut m);
         parse_portbridge_line(pb_line("refresh", "198.51.100.7", T + 30, 40000).as_bytes(), &mut m);
         assert_eq!(m[&40000].len(), 2);
-        let q = JoinQuery { via_port: 40000, at: T + 40, want_port: 5060, transport: Transport::Udp };
+        let q = JoinQuery { via_port: 40000, at: T + 40, want_port: 5060, transport: Transport::Udp, ..Default::default() };
         assert_eq!(resolve(&m, q), Join::Attributed("198.51.100.7"), "the newest session owns the port");
     }
 
@@ -1124,7 +1142,7 @@ mod tests {
         let mut m = ViaMap::new();
         parse_portbridge_line(pb_line("refresh", "203.0.113.20", T, 40000).as_bytes(), &mut m);
         assert_eq!(m[&40000].len(), 1);
-        let q = JoinQuery { via_port: 40000, at: T + 5, want_port: 5060, transport: Transport::Udp };
+        let q = JoinQuery { via_port: 40000, at: T + 5, want_port: 5060, transport: Transport::Udp, ..Default::default() };
         assert_eq!(resolve(&m, q), Join::Attributed("203.0.113.20"));
     }
 

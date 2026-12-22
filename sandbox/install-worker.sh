@@ -23,6 +23,8 @@ install -d -m 0755 -o root -g root "$target/linux-arm" "$target/linux-android"
 install -m 0755 -o root -g root "$script_dir/linux-arm/render-arm-domain.py" "$target/linux-arm/render-arm-domain.py"
 install -m 0755 -o root -g root "$script_dir/linux-android/android-guest.sh" "$target/linux-android/android-guest.sh"
 install -m 0644 -o root -g root "$script_dir/isolation-lib.sh" "$target/isolation-lib.sh"
+# #5002: worker.sh sources it to find the running Arkime capture task.
+install -m 0644 -o root -g root "$script_dir/../scripts/lib/task-container.sh" "$target/task-container.sh"
 install -m 0644 -o root -g root "$script_dir/honeypot-sandbox-base.mount" "$target/honeypot-sandbox-base.mount"
 # #4048: the Windows bridges' tables sit next to bridge-isolation.sh.
 install -m 0644 -o root -g root "$script_dir/cape/cape-isolation.nft" "$target/cape-isolation.nft"

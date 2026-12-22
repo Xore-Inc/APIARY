@@ -52,7 +52,9 @@ MAXTRY=${MAXTRY:-3}
 # remembering" is the defect. Enforce it here, and put the workers back on exit
 # however the run ends.
 STOP_WORKERS=${STOP_WORKERS:-1}
-LIVE_WORKERS=${LIVE_WORKERS:-"hp-llm-worker ghidra-revdeck-1"}
+# Swarm services (#5007): paused by scaling to 0, restored to their old count.
+LIVE_WORKERS=${LIVE_WORKERS:-"llm-worker_llm-worker ghidra_revdeck"}
+replicas_of() { docker service inspect "$1" --format '{{.Spec.Mode.Replicated.Replicas}}'; }
 
 # #2245/#3031: `ollama rm` after every model was correct when /var sat at 92%,
 # and is actively harmful now that it has terabytes free -- it destroyed all ten
@@ -82,17 +84,16 @@ cd "$REPO" || exit 1
 WORKER_STATE_FILE=""
 restore_workers() {
   [ -n "$WORKER_STATE_FILE" ] || return 0
-  local c was_running running failed=0
-  while IFS=$'\t' read -r c was_running; do
-    [ "$was_running" = true ] || continue
-    running=$(docker inspect -f '{{.State.Running}}' "$c") || {
+  local c before now failed=0
+  while IFS=$'\t' read -r c before; do
+    now=$(replicas_of "$c") || {
       failed=1; continue
     }
-    [ "$running" = true ] && continue
-    if docker start "$c" >/dev/null 2>&1; then
+    [ "$now" = "$before" ] && continue
+    if docker service scale "$c=$before" >/dev/null 2>&1; then
       echo "$(date -u +%H:%M:%S) restored $c"
     else
-      echo "$(date -u +%H:%M:%S) WARN could not restart $c -- do it by hand"
+      echo "$(date -u +%H:%M:%S) WARN could not scale $c back to $before -- do it by hand"
       failed=1
     fi
   done <"$WORKER_STATE_FILE"
@@ -104,11 +105,11 @@ restore_workers() {
 }
 stop_running_workers() {
   [ "$STOP_WORKERS" = "1" ] || return 0
-  local c running
+  local c now
   while IFS=$'\t' read -r c _; do
-    running=$(docker inspect -f '{{.State.Running}}' "$c") || return 1
-    if [ "$running" = true ]; then
-      docker stop "$c" >/dev/null || return 1
+    now=$(replicas_of "$c") || return 1
+    if [ "$now" != 0 ]; then
+      docker service scale "$c=0" >/dev/null || return 1
       echo "$(date -u +%FT%TZ) cold protocol: stopped $c"
     fi
   done <"$WORKER_STATE_FILE"
@@ -119,8 +120,8 @@ if [ "$STOP_WORKERS" = "1" ]; then
   trap 'exit 130' INT
   trap 'exit 143' TERM
   for c in $LIVE_WORKERS; do
-    running=$(docker inspect -f '{{.State.Running}}' "$c") || exit 1
-    printf '%s\t%s\n' "$c" "$running" >>"$WORKER_STATE_FILE"
+    before=$(replicas_of "$c") || exit 1
+    printf '%s\t%s\n' "$c" "$before" >>"$WORKER_STATE_FILE"
   done
   stop_running_workers || exit 1
 fi

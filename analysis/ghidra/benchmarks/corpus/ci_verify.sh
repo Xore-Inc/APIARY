@@ -17,6 +17,12 @@
 #
 # Usage: from a debian:trixie-slim container with the repo checked out,
 #   analysis/ghidra/benchmarks/corpus/ci_verify.sh
+#
+# CI splits this in two (#4995), because the toolchain is a 313 MB download:
+#   --install-only         install the toolchain and stop; run as an image build
+#                          step, so Docker reuses it until the week or this
+#                          file changes
+#   --toolchain-installed  verify in a fresh container of that image
 set -euo pipefail
 
 # This script runs as root (it apt-installs a toolchain) against a bind-mounted
@@ -34,15 +40,29 @@ export PYTHONDONTWRITEBYTECODE=1
 
 corpus_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-echo "::group::install toolchains"
-apt-get -o APT::Sandbox::User=root update -qq
-apt-get -o APT::Sandbox::User=root install -y -qq --no-install-recommends \
-  gcc clang binutils python3 qemu-user \
-  gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
-  gcc-multilib-i686-linux-gnu \
-  gcc-mipsel-linux-gnu libc6-dev-mipsel-cross \
-  gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
-echo "::endgroup::"
+mode="${1:-}"
+case "$mode" in
+  "" | --install-only | --toolchain-installed) ;;
+  *)
+    echo "usage: ci_verify.sh [--install-only | --toolchain-installed]" >&2
+    exit 2
+    ;;
+esac
+
+if [ "$mode" != --toolchain-installed ]; then
+  echo "::group::install toolchains"
+  apt-get -o APT::Sandbox::User=root update -qq
+  apt-get -o APT::Sandbox::User=root install -y -qq --no-install-recommends \
+    gcc clang binutils python3 qemu-user \
+    gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
+    gcc-multilib-i686-linux-gnu \
+    gcc-mipsel-linux-gnu libc6-dev-mipsel-cross \
+    gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+  echo "::endgroup::"
+fi
+if [ "$mode" = --install-only ]; then
+  exit 0
+fi
 
 echo "::group::structural and safety validation"
 python3 "$corpus_dir/validate_manifest.py"

@@ -201,8 +201,8 @@ valid side by side and no overlap window is needed.
 - **Server:**
   1. `backend-tls-ca server <name> <same SANs>`. The files are replaced
      atomically.
-  2. `docker restart hp-apiary-backend` (or `-mounted`). Only that container
-     restarts.
+  2. `docker service update --force backend-api_api` (or `backend-api_mounted`).
+     Only that service restarts.
   3. Check that the boot line shows the new fingerprint and expiry.
 - **Client:**
   1. `backend-tls-ca client <deploy>`, then move the files as above,
@@ -228,7 +228,7 @@ Both trust files take a bundle.
 
 - **A client certificate** (a dashboard host lost, a key leaked):
   `backend-tls-ca revoke <serial>`. This rewrites `client-ca.crl`. Then
-  restart both backend containers; the next handshake with that certificate
+  force both `backend-api` services as under Renew; the next handshake with that certificate
   is refused (`reason=... Revoked`).
 - **A server key leak:** rotate the CA. The dashboard has no CRL check, and
   the server keys never leave the homeserver.
@@ -265,5 +265,5 @@ curl -s --resolve wrong.example:18481:<link address> $C --cert client.crt --key 
 
 - **Unlisted hosts:** from a host that is not in the peers file, the port
   must time out, and the guard logs `apiary-backend-tls:`.
-- **Logs:** check that `docker logs hp-apiary-backend` holds only
+- **Logs:** check that `docker service logs backend-api_api` holds only
   fingerprints and reasons, and no PEM blocks or tokens.

@@ -1,6 +1,7 @@
 [Unit]
 Description=Heal the CI registry mirror stack when it serves an empty blob (#4497, #3587)
 After=docker.service
+OnFailure=apiary-unit-alarm@%n.service
 
 [Service]
 Type=oneshot

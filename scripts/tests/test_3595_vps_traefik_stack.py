@@ -109,6 +109,12 @@ class VpsTraefikStackTest(unittest.TestCase):
         for name in nets.values():
             st, _, net = name.partition("_")
             reachable |= aliases_on(stack(st), net)
+            # Swarm answers tasks.<service> on every network of the service.
+            reachable |= {
+                f"tasks.{svc}"
+                for svc, spec in stack(st)["services"].items()
+                if net in spec.get("networks", [])
+            }
         # The Compose socats answer on vps-edge_proxy under their container names.
         self.assertEqual(external_names(APPS), {"proxy": "vps-edge_proxy"})
         self.assertIn("vps-edge_proxy", nets.values())

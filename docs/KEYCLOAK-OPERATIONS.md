@@ -14,9 +14,10 @@ addresses, passwords, client secrets, cookies, and realm users out of Git.
   bootstrap, and its directory stays the source of the secrets, realm and
   theme the stack binds read-only. Cutover and rollback:
   `swarm/stacks/keycloak/README.md`.
-- No local image is built. Both upstream images are pinned by version tag
-  *and* digest: `postgres:18.7-bookworm@sha256:…` (18.7 since the 2026-11-17 maintenance window) and
-  `quay.io/keycloak/keycloak:26.8.4@sha256:…` (#3824; 26.8.4 since 2026-12-21, #4840). Keycloak used to name
+- Both images are derived base images (docs/CI-CD.md, "Derived base images"):
+  the upstream release plus its distribution's package updates, pinned by version tag
+  *and* digest. `base-postgres:18.7-bookworm` (18.7 since the 2026-11-17 maintenance window) and
+  `base-keycloak:26.8.4` (#3824; 26.8.4 since 2026-12-21, #4840). Keycloak used to name
   `:latest` (with a digest underneath it since #3501), on the theory that the
   identity provider should always be current -- it was on 26.7.1 when
   CVE-2026-18963 (unauthenticated account takeover via reset-credentials,

@@ -30,9 +30,9 @@ trigger a false positive):
    on the next dispatched run.
 
 "Self-hosted-eligible" means: a plain job whose `runs-on:` is the literal
-`[self-hosted, linux, x64, honeypot-ci]` list, or a scripts-and-compose
-matrix row carrying `home: true` (its `runs-on:` is a ternary that only
-resolves to the same list).
+`[self-hosted, linux, x64, honeypot-ci]` list, a `short-checks-*` job (its
+`runs-on:` is a ternary that resolves to the same list), or a
+scripts-and-compose matrix row carrying `home: true` (same ternary).
 
 Honest limitation, same shallow-parsing tradeoff as check-zeek-pin-parity.py:
 this is regex-based text scanning, not a YAML+shell parser. It is accurate
@@ -107,7 +107,7 @@ def eligible_blocks(quality_text: str) -> list[tuple[str, str]]:
                     row_name_m = ROW_NAME_RE.search(row)
                     row_name = row_name_m.group(1).strip() if row_name_m else "?"
                     blocks.append((f"scripts-and-compose[{row_name}]", row))
-        elif SELF_HOSTED_RUNS_ON_RE.search(body):
+        elif name.startswith("short-checks-") or SELF_HOSTED_RUNS_ON_RE.search(body):
             blocks.append((name, body))
     return blocks
 

@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::canonical::promote_canonical_fields;
 use super::tftp::is_tftp_relay_record;
-use super::viamap::{resolve, resolve_with_entry, settled, Join, JoinQuery, Transport, ViaEntry, ViaMap};
+use super::viamap::{lookup_entry, resolve, resolve_with_entry, settled, Join, JoinQuery, Transport, ViaEntry, ViaMap};
 
 #[cfg(test)]
 pub const TUNNEL_PEER_IP: &str = crate::fleet::DEFAULT_TUNNEL_PEER_IP;
@@ -123,6 +123,14 @@ fn extract_line_time(e: &Value) -> i64 {
 fn parse_sensor_time(raw: &str) -> Option<i64> {
     let normalized = raw.replacen(' ', "T", 1);
     if let Ok(t) = chrono::DateTime::parse_from_rfc3339(&normalized) {
+        return Some(t.timestamp());
+    }
+    // #4996: elasticpot stamps "2026-12-19T09:14:19.075281+00:00Z", an offset
+    // and a `Z` behind it (its base image's Python started writing the offset,
+    // and the sensor still appends the `Z`). The offset is the zone; the `Z` is
+    // noise. A stamp with only a `Z` was already read above, and without its
+    // `Z` it has no zone left, so it can't match here.
+    if let Some(t) = normalized.strip_suffix('Z').and_then(|head| chrono::DateTime::parse_from_rfc3339(head).ok()) {
         return Some(t.timestamp());
     }
     // #3573: galah now logs Go's time.Time String() form,
@@ -437,13 +445,33 @@ pub fn enrich_line(line: &[u8], vm: &ViaMap, tftp_vm: &ViaMap, persona: &str) ->
         if port == 0 {
             return (marshal_if_changed(line, &e, fields_changed), true);
         }
-        // The TFTP relay's own session log carries no timestamps, so this
-        // keeps the plain port lookup (#1771's checks opt out at time 0).
-        let Some(real) = super::viamap::lookup(tftp_vm, port, line_at) else {
+        // The TFTP session map keeps no timestamps, so this keeps the plain
+        // port lookup (#1771's checks opt out at time 0).
+        let Some(session) = lookup_entry(tftp_vm, port, line_at) else {
             return (marshal_if_changed(line, &e, fields_changed), false);
         };
-        e["src_ip"] = Value::from(real.to_string());
-        return (marshal_if_changed(line, &e, true), true);
+        let client = session.ip.clone();
+        e["src_ip"] = Value::from(client.clone());
+        if client != crate::fleet::tunnel_peer_ip() {
+            return (marshal_if_changed(line, &e, true), true);
+        }
+        // #4180: portbridge relays TFTP to the relay, so the relay's client is
+        // the tunnel peer and its client_port is portbridge's via_port. That
+        // second hop is an ordinary portbridge join. A session line without a
+        // client_port (a relay older than #4180) stays unmatched.
+        let query = JoinQuery { via_port: session.src_port, at: line_at, transport: Transport::Udp, ..Default::default() };
+        let (join, wire) = resolve_with_entry(vm, query);
+        mark_join(&mut e, &join);
+        stamp_wire(&mut e, wire);
+        let resolved = match join {
+            Join::Attributed(real) => {
+                e["src_ip"] = Value::from(real.to_string());
+                settled(vm, line_at)
+            }
+            Join::Ambiguous => true,
+            Join::Unmatched => session.src_port == 0,
+        };
+        return (marshal_if_changed(line, &e, true), resolved);
     }
 
     if port == 0 {
@@ -458,6 +486,7 @@ pub fn enrich_line(line: &[u8], vm: &ViaMap, tftp_vm: &ViaMap, persona: &str) ->
         at: connection_start(persona, session_key(persona, &e).as_deref(), line_at),
         want_port: want_port(persona, &e),
         transport: line_transport(persona, &e),
+        ..Default::default()
     };
     let (join, wire) = resolve_with_entry(vm, query);
     let marked = mark_join(&mut e, &join);
@@ -531,6 +560,7 @@ fn rewrite_dionaea_connections(v: &mut Value, vm: &ViaMap, line_at: i64) -> Dion
                             at: connection_start("dionaea-incident", id.as_deref(), line_at),
                             want_port,
                             transport,
+                            ..Default::default()
                         };
                         match resolve(vm, query) {
                             Join::Attributed(real) => {
@@ -685,7 +715,7 @@ pub fn enrich_beelzebub_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _perso
     // top-level line has none, which used to leave this join with no time
     // check at all.
     let at = ev.get("DateTime").and_then(Value::as_str).and_then(parse_sensor_time).unwrap_or(0);
-    let query = JoinQuery { via_port: port, at, want_port: 0, transport: Transport::Tcp };
+    let query = JoinQuery { via_port: port, at, transport: Transport::Tcp, ..Default::default() };
     let (join, wire) = resolve_with_entry(vm, query);
     changed |= mark_join(&mut e, &join);
     changed |= stamp_wire(&mut e, wire);
@@ -777,7 +807,8 @@ pub fn adjudicate_source(observed: &str, relayed: Option<String>, claimed: Optio
 ///
 /// This is only ever a claim. Whether it may be believed depends on the
 /// request having genuinely arrived through that chain, which is the
-/// caller's business and not this function's -- see enrich_galah_line.
+/// caller's business and not this function's. A door only the proxy chain can
+/// reach asks `proxied_client` instead.
 pub fn forwarded_claim(e: &Value) -> Option<String> {
     if let Some(cf) = recorded(e, &["cf_connecting_ip", "CF_CONNECTING_IP"])
         .or_else(|| header_value(e, "cf-connecting-ip"))
@@ -791,6 +822,27 @@ pub fn forwarded_claim(e: &Value) -> Option<String> {
     // that identifies the client; a single hop means nothing was appended.
     let idx = if hops.len() >= 2 { hops.len() - 2 } else { 0 };
     valid_ip(hops.get(idx)?)
+}
+
+/// The client of a request that can only have arrived through Traefik (the
+/// proxied doors of galah and hellpot, and snare in front of tanner).
+///
+/// What the chain guarantees (#4997): Traefik appends the peer it saw to
+/// X-Forwarded-For, and drops the header first unless that peer is Cloudflare
+/// (`forwardedHeaders.trustedIPs` in vps/traefik/traefik.yml). So:
+///
+///   * one hop: the caller connected to Traefik itself, and the hop is its
+///     address. Anything else it sent, Cf-Connecting-Ip included, is content;
+///   * two or more: Cloudflare was the peer. It sets Cf-Connecting-Ip itself
+///     and appends the client as the second-to-last hop;
+///   * none: the request did not come through Traefik, so nothing is known.
+pub fn proxied_client(e: &Value) -> Option<String> {
+    let raw = forwarded_header(e)?;
+    match raw.split(',').map(str::trim).filter(|h| !h.is_empty()).collect::<Vec<_>>().as_slice() {
+        [] => None,
+        [direct] => valid_ip(direct),
+        _ => forwarded_claim(e),
+    }
 }
 
 fn valid_ip(candidate: &str) -> Option<String> {
@@ -832,7 +884,8 @@ fn recorded(e: &Value, names: &[&str]) -> Option<String> {
 /// case-insensitive: an attacker writing `x-forwarded-for` must not get
 /// different handling from one writing `X-Forwarded-For`.
 fn header_value(e: &Value, name: &str) -> Option<String> {
-    let headers = e.get("httpRequest")?.get("headers")?.as_object()?;
+    // galah nests the request; tanner logs its headers at the top level.
+    let headers = e.get("httpRequest").unwrap_or(e).get("headers")?.as_object()?;
     headers
         .iter()
         .find(|(key, _)| key.eq_ignore_ascii_case(name))
@@ -982,7 +1035,7 @@ pub fn enrich_hellpot_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _persona
     if e.get("DST_PORT").and_then(Value::as_str) == Some(HELLPOT_PROXIED_PORT) {
         // Cloudflare -> Traefik is the only route to this port, so the
         // chain is the evidence, and no join is attempted at all.
-        let Some(client) = forwarded_claim(&e) else {
+        let Some(client) = proxied_client(&e) else {
             changed |= set_if_changed(&mut e, "src_ip", ip);
             return (marshal_if_changed(line, &e, changed), false);
         };
@@ -1019,6 +1072,7 @@ pub fn enrich_hellpot_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _persona
         at,
         want_port: e.get("DST_PORT").and_then(Value::as_str).and_then(|p| p.parse().ok()).unwrap_or(0),
         transport: Transport::Tcp,
+        ..Default::default()
     };
     let (join, wire) = resolve_with_entry(vm, query);
     changed |= stamp_wire(&mut e, wire);
@@ -1068,6 +1122,20 @@ pub fn enrich_hellpot_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _persona
 /// it merely wrong makes proxied requests fall back to the raw-port branch,
 /// where they resolve to the tunnel address rather than to anything untrue.
 const GALAH_PROXIED_PORT: &str = "8890";
+
+/// #4994: how long before a galah line on the raw port portbridge's dial may
+/// be stamped.
+///
+/// galah writes its one line per request when the answer is finished, not when
+/// the connection opened, so a generated answer is stamped as much later as
+/// the LLM took. The longest answer galah can write is its server's
+/// WriteTimeout, 100 s (galah/timeout_patch.py); the usual lead comes on top.
+///
+/// The wide window is safe here because `want_port` is always galah's own
+/// listen port: while a connection is open, nothing else can dial that port
+/// from the same source port. Two clients inside the window still come out
+/// ambiguous.
+const GALAH_DIAL_LEAD_SECONDS: i64 = 100 + super::viamap::DIAL_LEAD_SECONDS;
 
 pub fn enrich_galah_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _persona: &str) -> (Vec<u8>, bool) {
     let Ok(mut e) = serde_json::from_slice::<Value>(line) else {
@@ -1138,7 +1206,7 @@ pub fn enrich_galah_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _persona: 
         // deliberately *not* attempted: portbridge never carried this
         // connection, so any entry matching socat's ephemeral source port
         // would be a coincidence, and the map keeps six hours of them.
-        let Some(client) = forwarded_claim(&e) else {
+        let Some(client) = proxied_client(&e) else {
             changed |= set_if_changed(&mut e, "src_ip", ip);
             return (marshal_if_changed(line, &e, changed), false);
         };
@@ -1170,11 +1238,14 @@ pub fn enrich_galah_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _persona: 
     // contradiction is someone trying the above, which is worth seeing.
     let at = extract_line_time(&e);
     // #3573: galah's `port` is the listen port portbridge dials (8888).
+    let want_port = e.get("port").and_then(Value::as_str).and_then(|p| p.parse().ok()).unwrap_or(0);
     let query = JoinQuery {
         via_port: port,
         at,
-        want_port: e.get("port").and_then(Value::as_str).and_then(|p| p.parse().ok()).unwrap_or(0),
+        want_port,
         transport: Transport::Tcp,
+        // Only with the port check that makes the wide window safe.
+        lead: if want_port == 0 { 0 } else { GALAH_DIAL_LEAD_SECONDS },
     };
     let (join, wire) = resolve_with_entry(vm, query);
     changed |= stamp_wire(&mut e, wire);
@@ -1198,6 +1269,32 @@ pub fn enrich_galah_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _persona: 
     e["src_port"] = Value::from(port);
     apply_verdict(&mut e, &verdict);
     (marshal_if_changed(line, &e, true), !from_join || settled(vm, at))
+}
+
+/// tanner_report.json (#4997): one line per request snare forwarded. The only
+/// address tanner writes is `peer.ip`, who connected to snare, which for every
+/// outside request is the tunnel peer.
+///
+/// No portbridge rule targets snare, and the host guard admits only the VPS to
+/// its port, so Traefik is the only way in from outside and `proxied_client`
+/// is the evidence. A tunnel-peer line without the header is the VPS probing
+/// the port itself and stays unattributed. `peer` is left as tanner wrote it.
+/// Every line is final: there is nothing to wait for.
+pub fn enrich_tanner_line(line: &[u8], _vm: &ViaMap, _tftp_vm: &ViaMap, _persona: &str) -> (Vec<u8>, bool) {
+    let Ok(mut e) = serde_json::from_slice::<Value>(line) else {
+        return (line.to_vec(), true);
+    };
+    let mut changed = promote_canonical_fields("tanner", &mut e);
+    changed |= super::attck::promote_attck_technique_fields("tanner", &mut e);
+
+    let peer = e.get("peer").and_then(|p| p.get("ip")).and_then(Value::as_str).unwrap_or("").to_string();
+    changed |= mark_probe_from(&mut e, &peer);
+    if peer == crate::fleet::tunnel_peer_ip() {
+        if let Some(client) = proxied_client(&e) {
+            changed |= set_if_changed(&mut e, "src_ip", client);
+        }
+    }
+    (marshal_if_changed(line, &e, changed), true)
 }
 
 /// sentrypeer.json: "source_ip" is a single "ip:port" string, same shape
@@ -1239,7 +1336,7 @@ pub fn enrich_sentrypeer_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _pers
     // which window applies.
     let at = extract_line_time(&e);
     let transport = e.get("transport_type").and_then(Value::as_str).map(Transport::parse).unwrap_or_default();
-    let (join, wire) = resolve_with_entry(vm, JoinQuery { via_port: port, at, want_port: 0, transport });
+    let (join, wire) = resolve_with_entry(vm, JoinQuery { via_port: port, at, transport, ..Default::default() });
     changed |= stamp_wire(&mut e, wire);
     changed |= mark_join(&mut e, &join);
     let Join::Attributed(real) = join else {
@@ -2504,6 +2601,160 @@ mod tests {
             parse_sensor_time("2026-09-29 08:51:15.402586836 +0200 CEST m=+485577.992530828"),
             parse_sensor_time("2026-09-29T06:51:15Z"),
         );
+    }
+
+    // ---- #4996: a stamp with an offset and a `Z` ----
+
+    #[test]
+    fn a_stamp_with_an_offset_and_a_z_is_a_usable_time() {
+        let plain = parse_sensor_time("2026-12-19T09:14:19.075281Z");
+        assert!(plain.is_some());
+        assert_eq!(parse_sensor_time("2026-12-19T09:14:19.075281+00:00Z"), plain);
+        assert_eq!(parse_sensor_time("2026-12-19T10:14:19.075281+01:00Z"), plain, "the offset is the zone");
+    }
+
+    #[test]
+    fn elasticpot_is_attributed_with_the_stamp_it_writes_since_december() {
+        let mut vm = ViaMap::new();
+        pb(&mut vm, "203.0.113.44", 50144, "2026-12-19T09:14:18Z", "10.8.0.2:9201", "tcp");
+        read_past(&mut vm, "2026-12-19T09:14:30Z");
+        let line = elasticpot(50144, "2026-12-19T09:14:19.075281+00:00Z");
+        let (out, resolved) = enrich_line(&line, &vm, &ViaMap::new(), "elasticpot");
+        assert!(resolved);
+        assert_eq!(field(&out, "src_ip").as_deref(), Some("203.0.113.44"));
+        assert_eq!(field(&out, "tunnel_attribution").as_deref(), Some("portbridge"));
+    }
+
+    // ---- #4994: galah stamps its line when the answer is finished ----
+
+    fn galah_raw(event_time: &str) -> String {
+        let mut v: Value = serde_json::from_str(&galah_line("8888", "39636", json!({"User-Agent": "curl/8"}))).unwrap();
+        v["eventTime"] = json!(event_time);
+        v.to_string()
+    }
+
+    #[test]
+    fn a_slow_galah_answer_still_finds_its_dial() {
+        let mut vm = ViaMap::new();
+        pb(&mut vm, "203.0.113.9", 39636, "2026-12-22T01:14:09Z", "10.8.0.2:8888", "tcp");
+        read_past(&mut vm, "2026-12-22T01:20:00Z");
+        for (stamp, client) in [
+            ("2026-12-22 02:14:14.120000000 +0100 CET m=+10.1", "203.0.113.9"),
+            ("2026-12-22 02:15:49.120000000 +0100 CET m=+105.1", "203.0.113.9"),
+            ("2026-12-22 02:16:30.120000000 +0100 CET m=+146.1", TUNNEL_PEER_IP),
+        ] {
+            let (out, _) = enrich_galah_line(galah_raw(stamp).as_bytes(), &vm, &ViaMap::new(), "galah");
+            assert_eq!(field(&out, "src_ip").as_deref(), Some(client), "{stamp}");
+        }
+    }
+
+    #[test]
+    fn galahs_wide_window_keeps_the_port_check_and_the_ambiguity_rule() {
+        let stamp = "2026-12-22 02:15:09.000000000 +0100 CET m=+65.0";
+        let mut vm = ViaMap::new();
+        pb(&mut vm, "203.0.113.9", 39636, "2026-12-22T01:14:09Z", "10.8.0.2:8888", "tcp");
+        pb(&mut vm, "198.51.100.7", 39636, "2026-12-22T01:14:40Z", "10.8.0.2:19023", "tcp");
+        read_past(&mut vm, "2026-12-22T01:20:00Z");
+        let (out, _) = enrich_galah_line(galah_raw(stamp).as_bytes(), &vm, &ViaMap::new(), "galah");
+        assert_eq!(field(&out, "src_ip").as_deref(), Some("203.0.113.9"), "a dial to another sensor is no rival");
+
+        pb(&mut vm, "198.51.100.8", 39636, "2026-12-22T01:15:00Z", "10.8.0.2:8888", "tcp");
+        let (out, resolved) = enrich_galah_line(galah_raw(stamp).as_bytes(), &vm, &ViaMap::new(), "galah");
+        assert!(resolved);
+        assert_eq!(field(&out, "tunnel_attribution").as_deref(), Some("ambiguous"));
+        assert_eq!(field(&out, "src_ip").as_deref(), Some(TUNNEL_PEER_IP));
+    }
+
+    // ---- #4997: tanner's client is in the headers the proxy chain added ----
+
+    fn tanner(peer: &str, headers: Value) -> Value {
+        // The shape of a live tanner_report.json line.
+        let line = json!({
+            "method": "GET", "path": "/", "headers": headers, "uuid": "f13d69c0-7252-4ece-9079-33dfba343180",
+            "peer": {"ip": peer, "port": 38512}, "status": 200, "cookies": {"sess_uuid": null},
+            "timestamp": "2026-12-22T01:27:27.435948",
+        })
+        .to_string();
+        let (out, resolved) = enrich_tanner_line(line.as_bytes(), &ViaMap::new(), &ViaMap::new(), "tanner");
+        assert!(resolved, "nothing to wait for");
+        serde_json::from_slice(&out).unwrap()
+    }
+
+    #[test]
+    fn tanner_takes_the_client_cloudflare_named() {
+        let e = tanner(
+            TUNNEL_PEER_IP,
+            json!({"cf-connecting-ip": "203.0.113.9", "x-forwarded-for": "203.0.113.9, 172.71.164.32", "x-real-ip": "172.71.164.32"}),
+        );
+        assert_eq!(e["src_ip"], json!("203.0.113.9"));
+        assert_eq!(e["peer"]["ip"], json!(TUNNEL_PEER_IP), "what tanner saw stays");
+    }
+
+    #[test]
+    fn a_direct_caller_cannot_name_its_own_address() {
+        // Traefik drops X-Forwarded-For from a peer that is not Cloudflare and
+        // writes the peer's address, so a lone hop is the caller itself.
+        let headers = json!({"cf-connecting-ip": "198.51.100.77", "x-forwarded-for": "203.0.113.9"});
+        assert_eq!(tanner(TUNNEL_PEER_IP, headers.clone())["src_ip"], json!("203.0.113.9"));
+
+        let line = galah_line(GALAH_PROXIED_PORT, "34240", headers);
+        let (out, _) = enrich_galah_line(line.as_bytes(), &ViaMap::new(), &ViaMap::new(), "galah");
+        assert_eq!(field(&out, "src_ip").as_deref(), Some("203.0.113.9"));
+    }
+
+    #[test]
+    fn a_tanner_line_the_proxy_chain_did_not_carry_stays_unattributed() {
+        let spoofed = json!({"cf-connecting-ip": "198.51.100.77"});
+        assert!(tanner(TUNNEL_PEER_IP, spoofed).get("src_ip").is_none(), "no hop from Traefik");
+        let headers = json!({"x-forwarded-for": "198.51.100.77"});
+        assert!(tanner("172.16.41.1", headers).get("src_ip").is_none(), "not the tunnel peer");
+        assert_eq!(tanner("127.0.0.1", json!({}))["internal_probe"], json!(true));
+    }
+
+    // ---- #4180: TFTP reaches the relay through portbridge ----
+
+    fn tftp_line() -> Vec<u8> {
+        serde_json::to_vec(&json!({
+            "connection": {"protocol": "TftpServerHandler", "transport": "udp", "type": "connect"},
+            "src_ip": "10.200.28.4", "src_port": 43319, "dst_port": 45682,
+            "timestamp": "2026-12-22T01:02:01.508606",
+        }))
+        .unwrap()
+    }
+
+    fn tftp_session(client: &str, client_port: i64) -> ViaMap {
+        let mut m = ViaMap::new();
+        m.entry(43319).or_default().push(ViaEntry { ip: client.into(), src_port: client_port, ..Default::default() });
+        m
+    }
+
+    #[test]
+    fn a_tftp_session_through_portbridge_is_joined_to_its_client() {
+        let mut vm = ViaMap::new();
+        pb(&mut vm, "203.0.113.9", 59802, "2026-12-22T01:02:01Z", "10.8.0.2:1069", "udp");
+        read_past(&mut vm, "2026-12-22T01:03:00Z");
+        let (out, resolved) = enrich_line(&tftp_line(), &vm, &tftp_session(TUNNEL_PEER_IP, 59802), "dionaea");
+        assert!(resolved);
+        assert_eq!(field(&out, "src_ip").as_deref(), Some("203.0.113.9"));
+        assert_eq!(field(&out, "tunnel_attribution").as_deref(), Some("portbridge"));
+    }
+
+    #[test]
+    fn a_tftp_session_without_a_client_port_says_it_is_unmatched() {
+        let mut vm = ViaMap::new();
+        pb(&mut vm, "203.0.113.9", 59802, "2026-12-22T01:02:01Z", "10.8.0.2:1069", "udp");
+        let (out, resolved) = enrich_line(&tftp_line(), &vm, &tftp_session(TUNNEL_PEER_IP, 0), "dionaea");
+        assert!(resolved, "a retry can't add the port");
+        assert_eq!(field(&out, "tunnel_attribution").as_deref(), Some("unmatched"));
+        assert_eq!(field(&out, "src_ip").as_deref(), Some(TUNNEL_PEER_IP));
+    }
+
+    #[test]
+    fn a_tftp_client_the_relay_saw_itself_needs_no_second_hop() {
+        let (out, resolved) = enrich_line(&tftp_line(), &ViaMap::new(), &tftp_session("203.0.113.9", 50000), "dionaea");
+        assert!(resolved);
+        assert_eq!(field(&out, "src_ip").as_deref(), Some("203.0.113.9"));
+        assert!(field(&out, "tunnel_attribution").is_none());
     }
 
     #[test]

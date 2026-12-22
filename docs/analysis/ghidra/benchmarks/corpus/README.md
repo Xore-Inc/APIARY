@@ -355,7 +355,9 @@ hashes, and reproducible generation":
   section below lists, rebuilds the entire corpus from source, and fails if
   the rebuild does not reproduce the committed `manifest.json`
   byte-for-byte. Then runs `verify_semantics.py`'s executable checks
-  against the freshly rebuilt corpus.
+  against the freshly rebuilt corpus. CI installs the packages with
+  `--install-only` in a cached image layer and verifies in a fresh container of
+  that image with `--toolchain-installed` (#4995).
 
 Wired into `.github/workflows/quality.yml`'s `scripts-and-compose` job,
 next to the existing YARA-corpus verification step it mirrors the shape of.

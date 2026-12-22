@@ -79,11 +79,20 @@ second reader re-ships from its own offsets.
 
 ## Rollback
 
-```bash
-docker service scale elk_filebeat=0 elk_evebox=0 elk_arkime-viewer=0 \
-  elk_arkime-capture=0 elk_pcap-sync=0 elk_extracted-file-importer=0 elk_zeek-proxy=0
-# on the homeserver, once the tasks are gone:
-docker stop hp-filebeat-relay
-docker start hp-zeek-proxy hp-extracted-file-importer hp-pcap-sync \
-  hp-arkime-capture hp-arkime-viewer hp-evebox hp-filebeat
-```
+- **Filebeat** (and, as the first choice, every other service here): the
+  previous image digest, see
+  [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md), "Rollback", with
+  `stackctl.py rollback elk -s elk_filebeat`. The registry is a bind mount and
+  stays, so the previous build goes on where the current one stopped. The
+  container `hp-filebeat` is removed (#5006).
+- **The other services back to Compose**, only until their stopped copies are
+  removed (#3956). They need the retired Elasticsearch shim first:
+
+  ```bash
+  docker service scale elk_evebox=0 elk_arkime-viewer=0 elk_arkime-capture=0 \
+    elk_pcap-sync=0 elk_extracted-file-importer=0 elk_zeek-proxy=0
+  # on the homeserver, once the tasks are gone:
+  docker start hp-elasticsearch-shim
+  docker start hp-zeek-proxy hp-extracted-file-importer hp-pcap-sync \
+    hp-arkime-capture hp-arkime-viewer hp-evebox
+  ```
