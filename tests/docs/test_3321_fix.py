@@ -275,7 +275,9 @@ def test_the_sbom_opt_in_is_spelled_out_by_grep():
         assert block, f"{image} not found in container-images.yml"
         assert "sbom: true" in block.group(0), f"{image} must opt into the SBOM steps (#3321)"
     workflow = CONTAINERS.read_text(encoding="utf-8")
-    assert "steps.build.outputs.digest" in workflow, "the digest must reach the workflow env (#3321)"
+    assert "steps.build.outputs.digest" in workflow, (
+        "the digest must reach the workflow env (#3321)"
+    )
 
 
 if __name__ == "__main__":
