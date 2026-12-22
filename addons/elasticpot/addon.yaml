@@ -1,15 +1,15 @@
-# elasticpot as an add-on (#4112). Pilot: the hand-written files own every deployed item and
-# CI proves this manifest renders the same. image.ref names the repository only; the digest
-# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+# elasticpot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
 apiVersion: apiary.addon/v1
 name: elasticpot
 kind: sensor
-status: pilot
+status: enabled
 description: >-
   Elasticsearch decoy (vendored elasticpot) on public 9201.
 issues: [1423, 3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-elasticpot
+  ref: ghcr.io/xore-inc/honeypot-elasticpot@sha256:fe378abe1c0c4f949118211852b16f6705d50978beff8b175aaa577df6910d8d
   source: arcane/home/honeypot-elasticpot/elasticpot
 stack:
   name: sensor-elasticpot

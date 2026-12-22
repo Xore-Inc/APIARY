@@ -6,24 +6,10 @@
 # scripts/check-swarm-stacks.py enforces it. Rows: `tcp PORT` / `udp PORT`.
 # Since phase 9 (#3596) the same holds for every homeserver-pinned stack
 # that publishes a port, not only sensors.
-# phase 6 (#3593): elasticpot (swarm/stacks/sensor-elasticpot)
-tcp 9201
 # phase 9 (#3596): Kibana (swarm/stacks/kibana), reached by the VPS edge-kibana socat
 tcp 19601
 # phase 9 (#3596): Keycloak (swarm/stacks/keycloak), reached by the VPS socat-hp-keycloak
 tcp 18080
-# phase 6 (#3593): multipot (swarm/stacks/sensor-multipot), remapped; the public
-# ports are unchanged on the VPS (9200, 5432, 6379, 5900, 2375, 110, 143, 1080, 2575, 5555)
-tcp 19200
-tcp 19432
-tcp 19379
-tcp 19590
-tcp 19375
-tcp 19110
-tcp 19143
-tcp 19180
-tcp 19257
-tcp 19555
 # #3593 (#3587 phase B): honeyfs-implant (swarm/stacks/honeyfs-implant), called by the
 # backend from a local Docker bridge only (the guard lets local bridges through)
 tcp 19428
@@ -96,6 +82,8 @@ udp 1069
 tcp 20000
 # addon dns-honeypot (swarm/stacks/sensor-dns-honeypot/stack.yml)
 udp 19053
+# addon elasticpot (swarm/stacks/sensor-elasticpot/stack.yml)
+tcp 9201
 # addon endlessh (swarm/stacks/sensor-endlessh/stack.yml)
 tcp 19024
 # addon galah (swarm/stacks/sensor-galah/stack.yml)
@@ -108,6 +96,17 @@ tcp 8090
 tcp 19081
 # addon mailoney (swarm/stacks/sensor-mailoney/stack.yml)
 tcp 25
+# addon multipot (swarm/stacks/sensor-multipot/stack.yml)
+tcp 19200
+tcp 19432
+tcp 19379
+tcp 19590
+tcp 19375
+tcp 19110
+tcp 19143
+tcp 19180
+tcp 19257
+tcp 19555
 # addon rdp-honeypot (swarm/stacks/sensor-rdp/stack.yml)
 tcp 3389
 # addon sentrypeer (swarm/stacks/sensor-sentrypeer/stack.yml)
