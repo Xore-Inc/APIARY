@@ -17,7 +17,7 @@
 #   whose loop exited (the same as payload-analysis).
 services:
   ml-worker:
-    image: ghcr.io/xore-inc/honeypot-ml-worker@sha256:cafacaf3379b821707948c96d9b2f8ea073411c18963a51daacd7e85e40064c8
+    image: ghcr.io/xore-inc/honeypot-ml-worker@sha256:d6675a5152278f131bb1fdae566a3822bde49d41e06167bc504958410bfe9e3c
     entrypoint:
       - /bin/sh
       - -c
