@@ -1872,7 +1872,7 @@ qualification cell is **UNMEASURED**, and the table below is a *disposition* —
 from "does it score well". A disposition is not a qualification, and this
 section does not turn any of it into one.
 
-Niklas's call on #3199 (2026-09-28) was to dispatch this against the current
+The maintainer's call on #3199 (2026-09-28) was to dispatch this against the current
 state rather than wait for the colibri seed/GGUF reader path (#3172). The
 accepted trade-off was that this round re-states the gap rather than closing
 it, so the reader's arrival has a measured baseline. That is what follows.
