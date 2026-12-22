@@ -2,7 +2,7 @@
 
 Scope: items 1-4 of #3163 (pull and serve, Tier A zero-token smoke, cold
 scoring on the #3087 driver, record in the comparison matrix). The licence
-blocker is gone — Niklas accepted the Glyph Proprietary License and supplied an
+blocker is gone — the maintainer accepted the Glyph Proprietary License and supplied an
 authorized read token — so the honest question is no longer "is this model
 reachable" but "what was actually measured".
 
