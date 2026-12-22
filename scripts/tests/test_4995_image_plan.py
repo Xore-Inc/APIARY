@@ -348,7 +348,12 @@ class WorkflowContract(unittest.TestCase):
 
     def test_only_the_last_job_moves_the_shared_tags(self) -> None:
         metadata = next(s for s in self.steps if s.get("id") == "metadata")
-        self.assertEqual(metadata["with"]["tags"], "type=sha")
+        self.assertEqual(
+            metadata["with"]["tags"],
+            "${{ inputs.full && 'type=raw,value=nightly' || 'type=sha' }}",
+        )
+        # A full build only checks: it publishes nothing under the commit's name.
+        self.assertIn("!inputs.full", self.workflow["jobs"]["digest-manifest"]["if"])
         self.assertEqual(self.workflow["jobs"]["digest-manifest"]["needs"], ["scope", "build"])
 
 

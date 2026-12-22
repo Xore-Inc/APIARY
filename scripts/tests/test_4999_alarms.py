@@ -172,6 +172,18 @@ class WatchTest(unittest.TestCase):
             units = (ALARMS / "hosts" / f"{role}.txt").read_text().splitlines()
             self.assertIn(f"apiary-watch@{name}.service", units)
 
+    def test_installer_copies_every_script_the_runner_starts(self) -> None:
+        runner = (ALARMS / "apiary-watch").read_text()
+        installer = (ALARMS / "install-watches.sh").read_text()
+        copied = {
+            f"{name}{suffix}"
+            for names, suffix in re.findall(r"scripts/\{([^}]+)\}(\S*?)\"? ", installer)
+            for name in names.split(",")
+        }
+        started = set(re.findall(r"scripts/([\w.-]+\.(?:py|sh))", runner))
+        self.assertTrue(started)
+        self.assertLessEqual(started, copied)
+
     def test_memory_watch_covers_the_stacks_of_the_workflow(self) -> None:
         stacks = [
             set(re.findall(r"--stack ([\w-]+)", path.read_text()))

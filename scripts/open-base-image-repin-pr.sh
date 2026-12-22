@@ -121,10 +121,10 @@ if [ -f "$hook" ] && git rev-parse --git-dir >/dev/null 2>&1; then
       python3 "$hook" pre-push origin 2>/dev/null | tail -n1 | sed 's#^.*-> ##')" || aik=""
   fi
 fi
-{
-  echo
-  if [ -n "$aik" ]; then echo "$aik"; else echo "Aikido: <run scripts/aikido pre-push and paste the line>"; fi
-} >>"$tmp/body.md"
+# From a timer nobody is there to fill the line in.
+if [ -n "$aik" ] || [ "$auto" = 0 ]; then
+  printf '\n%s\n' "${aik:-Aikido: <run scripts/aikido pre-push and paste the line>}" >>"$tmp/body.md"
+fi
 
 title="chore(images): re-pin derived base images (loop run $run_id)"
 if [ "$dry" = 1 ]; then

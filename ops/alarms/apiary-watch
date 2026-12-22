@@ -53,6 +53,10 @@ case ${1:-} in
     ;;
   ci-queue) exec python3 scripts/ci-queue-watch.py ;;
   main-health) exec python3 scripts/main-health-watch.py ;;
+  # Starts the nightly full image build and the full scan, alarms when they fail.
+  nightly-images) exec python3 scripts/nightly-image-build.py ;;
+  # GitHub Actions may not open pull requests here, so this host does it.
+  base-image-repin) exec bash scripts/open-base-image-repin-pr.sh --auto ;;
   *)
     echo "usage: apiary-watch NAME (a row of watches.txt)" >&2
     exit 2
