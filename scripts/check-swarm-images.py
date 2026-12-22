@@ -76,6 +76,10 @@ EXEMPT_CONTEXTS = {
     ),
 }
 
+# Images of ours that another repository publishes (#4111). A row here as well would
+# make two repositories push the same image.
+PUBLISHED_ELSEWHERE = {"endlessh-honeypot": "Xore-Inc/apiary-sensors"}
+
 COMPOSE_NAME = re.compile(r"^(docker-)?compose([.-].+)?\.ya?ml$")
 SKIP_DIRS = {"node_modules", "vendor", "__pycache__"}
 IMAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
@@ -297,6 +301,9 @@ def check_completeness(
             report.append(f"exempt {where}: {b.context} ({exempt[b.context]})")
             continue
         row = by_context.get((b.context, b.dockerfile))
+        if row is None and Path(b.context).name in PUBLISHED_ELSEWHERE:
+            report.append(f"skip   {where}: another repository publishes it")
+            continue
         if row is None:
             errors.append(
                 f"{where}: build context {b.context} ({b.dockerfile}) has no row in {images_file}. "
@@ -330,6 +337,11 @@ def check_completeness(
                     "CI would publish a different image than compose builds"
                 )
 
+    errors += [
+        f"{image} has a row in {images_file}, but {repo} publishes it; remove the row"
+        for image, repo in PUBLISHED_ELSEWHERE.items()
+        if image in seen_images
+    ]
     for ctx in exempt:
         if ctx not in referenced:
             errors.append(
