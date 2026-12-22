@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""task-forward.py HOST CONTAINER PORT: a loopback port here for a swarm task there.
+"""task-forward.py HOST SERVICE PORT: a loopback port here for a swarm service there.
 
 A task's overlay address cannot be reached from its host, so `ssh -L` has
 nothing to dial (#5003). This listens on a free 127.0.0.1 port, prints that
-port, and serves every connection with one `docker exec` in CONTAINER on HOST
-that connects to 127.0.0.1:PORT inside the container. The connections share one
+port, and serves every connection with one `docker exec` on HOST that connects
+to 127.0.0.1:PORT inside the container of SERVICE's running task. The task is
+looked up for each connection, so a deploy in between ends the open connections
+only; a new one waits up to 90 s for the next task. The connections share one
 ssh master. The container needs bash and cat, nothing else. Runs until killed.
 """
 
 from __future__ import annotations
 
+import contextlib
 import re
 import signal
 import socket
@@ -23,11 +26,21 @@ import threading
 BRIDGE = "exec 3<>/dev/tcp/127.0.0.1/{port} || exit 1; cat <&0 >&3 & copy=$!; cat <&3; kill $copy"
 
 
-def bridge_command(container: str, port: int) -> str:
+# Waits for the service's running task; the stack's update order is stop-first.
+TASK = (
+    "for _ in $(seq 45); do "
+    "task=$(docker ps -q --filter label=com.docker.swarm.service.name={service} "
+    "--filter status=running | head -n 1); "
+    '[ -n "$task" ] && break; sleep 2; done; '
+)
+
+
+def bridge_command(service: str, port: int) -> str:
     """The remote command line for one connection."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", container):
-        raise SystemExit(f"bad container name {container!r}")
-    return f"docker exec -i {container} bash -c '{BRIDGE.format(port=port)}'"
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", service):
+        raise SystemExit(f"bad service name {service!r}")
+    bridge = BRIDGE.format(port=port)
+    return TASK.format(service=service) + f"exec docker exec -i \"$task\" bash -c '{bridge}'"
 
 
 def pump(client: socket.socket, command: list[str]) -> None:
@@ -51,6 +64,9 @@ def pump(client: socket.socket, command: list[str]) -> None:
     except OSError:
         pass
     finally:
+        # close() alone leaves the connection open while upload() reads from it.
+        with contextlib.suppress(OSError):
+            client.shutdown(socket.SHUT_RDWR)
         client.close()
         process.terminate()
         process.wait()
@@ -60,8 +76,8 @@ def main(argv: list[str]) -> int:
     if len(argv) != 4 or not argv[3].isdigit():
         print(__doc__, file=sys.stderr)
         return 2
-    host, container, port = argv[1], argv[2], int(argv[3])
-    remote = bridge_command(container, port)
+    host, service, port = argv[1], argv[2], int(argv[3])
+    remote = bridge_command(service, port)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with tempfile.TemporaryDirectory() as control:
         ssh = ["ssh", "-o", "BatchMode=yes", "-o", f"ControlPath={control}/s"]

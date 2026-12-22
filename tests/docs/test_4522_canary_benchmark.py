@@ -1,7 +1,9 @@
 """#4522: the scripted benchmark's verdict, cells file and carriers."""
 
+import http.client
 import importlib.util
 import pathlib
+import socket
 
 import pytest
 import yaml
@@ -204,11 +206,38 @@ def test_the_scheduled_run_reaches_the_backend_stack():
     assert "task-forward.py" in installer
 
 
-def test_a_forward_refuses_a_container_name_the_remote_shell_would_expand():
+def test_a_deploy_during_the_run_is_waited_out(monkeypatch):
+    answers = [
+        ConnectionResetError(),
+        http.client.RemoteDisconnected(),
+        (200, b'{"run":{"children":[{"analyzer_id":"r","state":"completed"}]}}', ""),
+    ]
+
+    def call(*_args, **_kwargs):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(bench, "call", call)
+    monkeypatch.setattr(bench.time, "sleep", lambda _s: None)
+    run = bench.wait_run("run_" + "a" * 64, "r", 60)
+    assert run["children"][0]["state"] == "completed"
+
+
+def test_a_forward_ends_the_client_connection_when_the_task_goes():
     forward = load("task-forward")
-    assert "docker exec -i backend-api_api.1.abc bash -c" in forward.bridge_command(
-        "backend-api_api.1.abc", 8081
-    )
+    ours, theirs = socket.socketpair()
+    theirs.settimeout(10)
+    forward.pump(ours, ["false"])
+    assert theirs.recv(1) == b""
+
+
+def test_a_forward_looks_the_task_up_per_connection():
+    forward = load("task-forward")
+    command = forward.bridge_command("backend-api_api", 8081)
+    assert "com.docker.swarm.service.name=backend-api_api " in command
+    assert 'docker exec -i "$task" bash -c' in command
     for bad in ("a;b", "$(x)", "a b", ""):
         with pytest.raises(SystemExit):
             forward.bridge_command(bad, 8081)

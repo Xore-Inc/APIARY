@@ -23,6 +23,7 @@ SERVICE = ROOT / "ops/firewall/home-swarm-host-guard.service"
 BUILDER = ROOT / "ops/firewall/hosts/homeserver-swarm-builder-ports.txt"
 WG_FORWARD = ROOT / "ops/firewall/home-wg-forward.sh"
 WG_SERVICE = ROOT / "ops/firewall/home-wg-forward.service"
+TASK_HOSTS = ROOT / "ops/firewall/hosts/homeserver-swarm-task-hosts.txt"
 PRECISION_SERVICE = ROOT / "ops/firewall/precision-swarm-host-guard.service"
 PRECISION_PORTS = ROOT / "ops/firewall/hosts/precision-swarm-host-ports.txt"
 PRECISION_BUILDER = ROOT / "ops/firewall/hosts/precision-swarm-builder-ports.txt"
@@ -177,6 +178,74 @@ class SelfHealTest(unittest.TestCase):
         rules = json.dumps(self.chains())
         self.assertIn("--ctorigdstport 9091", rules)
         self.assertNotIn("--ctorigdstport 9090", rules)
+
+    def test_swarm_tasks_reach_only_the_listed_host_endpoints(self) -> None:
+        tasks = self.dir / "tasks"
+        tasks.write_text("# comment\ntcp 10.8.0.2 18083\nudp dns 53\n")
+        resolv = self.dir / "resolv.conf"
+        resolv.write_text("search lan\nnameserver ::1\n")
+        (self.dir / "builder").write_text("")
+        command = (*self.guard, str(self.dir / "builder"), str(tasks))
+        # No name server yet (early boot): nothing changes, the unit retries.
+        self.assertEqual(self.run_script(command, RESOLV_CONF=str(resolv)), 2)
+        self.assertNotIn("APIARY", str(self.state()))
+        resolv.write_text("search lan\nnameserver ::1\nnameserver 192.0.2.53\n")
+        self.assertEqual(self.run_script(command, RESOLV_CONF=str(resolv)), 0)
+        chains = self.chains()
+        rules = chains["iptables"]["APIARY-SWARM-INPUT"]
+        gateway = [r for r in rules if r.startswith("-i docker_gwbridge")]
+        self.assertEqual(
+            gateway[:2],
+            [
+                "-i docker_gwbridge -p tcp -d 10.8.0.2 --dport 18083 -j RETURN",
+                "-i docker_gwbridge -p udp -d 192.0.2.53 --dport 53 -j RETURN",
+            ],
+        )
+        drop = "-i docker_gwbridge -m conntrack --ctstate NEW -j DROP"
+        self.assertEqual(gateway[-1], drop)
+        # Replies pass first, and a loopback-only port stays shut for tasks.
+        self.assertLess(
+            rules.index("-m conntrack --ctstate ESTABLISHED,RELATED -j RETURN"),
+            rules.index(gateway[0]),
+        )
+        self.assertLess(
+            next(i for i, r in enumerate(rules) if "9090 -j DROP" in r), rules.index(gateway[0])
+        )
+        self.assertIn(drop, chains["ip6tables"]["APIARY-SWARM-HOST6"])
+        # Ports of Compose containers (the DNS resolver) are DNATed and
+        # forwarded: allowed rows first, then the drops, then the hub exemption
+        # that would let every local bridge reach 10.8.0.2.
+        forward = chains["iptables"]["APIARY-SWARM-HOST"]
+        allowed = forward.index(
+            "-i docker_gwbridge -m conntrack --ctstate NEW --ctproto udp "
+            "--ctorigdst 192.0.2.53 --ctorigdstport 53 -j RETURN"
+        )
+        exempt = forward.index("-i docker_gwbridge -m conntrack --ctorigdst 10.8.0.2 -j RETURN")
+        for bridge in ("br-+", "docker0"):
+            dropped = forward.index(
+                f"-i docker_gwbridge -o {bridge} -m conntrack --ctstate NEW -j DROP"
+            )
+            self.assertTrue(allowed < dropped < exempt)
+        # A changed task list is a new state; dropping the list drops the rules.
+        tasks.write_text("tcp 10.8.0.2 18083\n")
+        self.assertEqual(self.run_script(command), 0)
+        self.assertNotIn("--dport 53", str(self.chains()))
+        self.assertEqual(self.run_script(self.guard), 0)
+        self.assertNotIn("apiary-swarm-task", str(self.chains()))
+        for row in ("tcp 18083", "tcp host 1", "tcp 10.8.0.2 0", "tcp 10.8.0.2 1 2"):
+            tasks.write_text(row + "\n")
+            self.assertEqual(self.run_script(command), 2, row)
+
+    def test_the_repo_task_list_names_no_management_port(self) -> None:
+        rows = [
+            line.split()
+            for line in TASK_HOSTS.read_text().splitlines()
+            if line and not line.startswith("#")
+        ]
+        self.assertTrue(rows)
+        management = {"22", "2377", "3020", "3552", "5380", "5666", "7946", "18080", "19092"}
+        self.assertEqual({port for _, _, port in rows} & management, set())
+        self.assertIn(f"/etc/apiary/{TASK_HOSTS.name}", SERVICE.read_text())
 
     def test_the_units_retry_and_then_raise_the_alarm(self) -> None:
         for unit in (SERVICE, PRECISION_SERVICE, WG_SERVICE):

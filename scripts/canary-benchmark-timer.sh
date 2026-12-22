@@ -19,7 +19,8 @@ stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 # The backend runs as the swarm tasks backend-api_api and backend-api_mounted
 # (#5003). Their overlay addresses are not routable from the host, so each
 # local port is served by task-forward.py: one `docker exec` per connection,
-# over one shared ssh connection, into the running task's own loopback.
+# over one shared ssh connection, into the loopback of the task running then.
+# A run takes about an hour, so a backend deploy may replace the task meanwhile.
 ports="$(mktemp -d)"
 forwards=()
 stop_forwards() {
@@ -34,13 +35,13 @@ forward() { # forward NAME SWARM_SERVICE PORT: writes the local port to $ports/N
     echo "expected exactly one running task of $2 on $host, found: ${task:-none}" >&2
     exit 1
   }
-  python3 -I "$here/task-forward.py" "$host" "$task" "$3" >"$ports/$1" &
+  python3 -I "$here/task-forward.py" "$host" "$2" "$3" >"$ports/$1" &
   forwards+=("$!")
   for _ in $(seq 1 50); do
     [[ -s $ports/$1 ]] && return 0
     sleep 0.2
   done
-  echo "no forward to $task:$3" >&2
+  echo "no forward to $2:$3" >&2
   exit 1
 }
 forward api backend-api_api 8081

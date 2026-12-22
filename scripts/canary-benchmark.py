@@ -393,9 +393,16 @@ def wait_run(run_id: str, route: str, timeout: int) -> dict:
         sys.exit(f"not a run id: {run_id!r}")
     end = time.monotonic() + timeout
     while True:
-        run = json.loads(
-            ok(*call("GET", f"/api/v1/workbench/runs/{run_id}", base_env=MOUNTED), "run")
-        )
+        try:
+            answer = call("GET", f"/api/v1/workbench/runs/{run_id}", base_env=MOUNTED)
+        except (OSError, http.client.HTTPException) as error:
+            # A deploy of the backend ends open connections; the run goes on.
+            if time.monotonic() > end:
+                raise
+            print(f"{run_id}: {error!r}, asking again", file=sys.stderr)
+            time.sleep(30)
+            continue
+        run = json.loads(ok(*answer, "run"))
         run = run.get("run", run)
         if child_of(run, route).get("state") in TERMINAL or time.monotonic() > end:
             return run

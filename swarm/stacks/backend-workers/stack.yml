@@ -466,7 +466,7 @@ services:
   # hp-services-adapter: the services page's only path to this host's Docker
   # daemon, through a unix socket in the shared volume the backend mounts.
   services-adapter:
-    image: ghcr.io/xore-inc/honeypot-services-adapter@sha256:97229088456ba553458093ea4b410719d059963d08766fb1c069d0f9872601ea
+    image: ghcr.io/xore-inc/honeypot-services-adapter@sha256:4c83cdf89c6db0671a7cb5a128f21ade5389a4809372e2af392ab9165c2db3bb
     volumes:
       - type: bind
         source: /var/run/docker.sock
