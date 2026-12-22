@@ -7,7 +7,6 @@
 # that publishes a port, not only sensors.
 tcp 11112
 tcp 20000
-tcp 19024
 tcp 19081
 tcp 8543
 tcp 10001
@@ -24,7 +23,6 @@ tcp 18083
 tcp 3389
 tcp 19022
 tcp 19023
-tcp 25
 tcp 9201
 tcp 8888
 tcp 8890
@@ -74,7 +72,6 @@ tcp 19389
 tcp 19800
 tcp 19880
 # phase 6 (#3593): dns-honeypot (swarm/stacks/sensor-dns-honeypot), remapped; the public port is udp 53 on the VPS
-udp 19053
 # phase 6 (#3593, #3587 phase A): base conpot S7-200 (swarm/stacks/sensor-conpot);
 # same host ports as Compose, so portbridge is unchanged
 tcp 102
@@ -106,3 +103,11 @@ tcp 19080
 # #3592 (#3587 phase E group 6): the dashboard (swarm/stacks/dashboard), reached by
 # the VPS vps-edge dashboard-next socat over the hub; the same host port as Compose
 tcp 19092
+# BEGIN GENERATED apiary-addon:guard-rows (scripts/apiary addon; edit addons/*/addon.yaml)
+# addon dns-honeypot (swarm/stacks/sensor-dns-honeypot/stack.yml)
+udp 19053
+# addon endlessh (swarm/stacks/sensor-endlessh/stack.yml)
+tcp 19024
+# addon mailoney (swarm/stacks/sensor-mailoney/stack.yml)
+tcp 25
+# END GENERATED apiary-addon:guard-rows

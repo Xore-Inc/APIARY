@@ -13,8 +13,8 @@ wired today.
   render --out DIR     write the cutover preview: every pilot rendered as if enabled, into DIR
   parity [NAME...]     compare each pilot's rendering with the hand-written files on this tree
   check                validate + render --check + parity (what CI runs)
-  enable NAME          install NAME into the repo files (nothing live); a pilot needs --adopt
-  disable NAME         uninstall NAME from the repo files; logs and indexed history are untouched
+  enable NAME...       install into the repo files (nothing live); a pilot needs --adopt
+  disable NAME...      uninstall from the repo files; logs and indexed history are untouched
   repin [NAME...] --digests FILE | NAME --ref REF
                        move add-ons to new image digests (manifest image.ref, then render)
   inventory            print the per-sensor wiring tables of docs/addons/INVENTORY.md
@@ -56,6 +56,11 @@ TEMPLATE = "addons/_template/addon.yaml"
 CATALOG = "addons/catalog.json"
 GUARD = "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
 FILEBEAT = "arcane/home/honeypot-elk/analysis/filebeat.yml"
+# #4806: the elk stack mounts filebeat.yml as the versioned config elk_filebeat_config_vN,
+# from this copy. Both files are edited together and N moves with the content (swarm
+# configs are immutable).
+ELK_FILEBEAT = "swarm/stacks/elk/configs/filebeat.yml"
+ELK_STACK = "swarm/stacks/elk/stack.yml"
 VPS_COMPOSE = "vps/docker-compose.yml"
 # #3595: the vps-portbridge stack carries a copy of the RULES line; the compose
 # file stays the source of truth and both are edited together.
@@ -67,6 +72,8 @@ TOPOLOGY = f"{BACKEND}/topology.rs"
 HUB_ADDR = "10.8.0.2"
 LOG_ROOT = "/opt/stacks/apiary/logs"
 MARKERS = "/opt/stacks/apiary/state/init-markers"
+# Sensors whose stack predates the sensor- prefix.
+SENSOR_STACKS = {"canarytokens", "tanner"}
 NOT_ADDONS = {"schema", "tests"}
 STATUSES = ("example", "pilot", "enabled", "disabled")
 # Shared honeypot-v2 route: the index family, its default pipeline and ILM policy
@@ -550,6 +557,7 @@ def example_files(tree: Tree, a: dict) -> dict[str, str]:
 
 # ----------------------------------------------------------------------------- shared-file parsers
 
+ELK_CONFIG_NAME = re.compile(r"^(\s*name: elk_filebeat_config_v)(\d+)\s*?$", re.M)
 RULES_LINE = re.compile(r'^(\s*-\s*"RULES=)([^"]*)(")\s*$', re.M)
 FW_LIST = re.compile(r'^(TCP_PORTS|UDP_PORTS)="([^"]*)"', re.M)
 ROSTER_ADD = re.compile(
@@ -835,7 +843,28 @@ def render_regions(tree: Tree, addons: list[dict]) -> None:
         [x for a in on for x in filebeat_personas(a)],
         _anchor_after_processors,
     )
-    tree.write(FILEBEAT, fb)
+    write_filebeat(tree, fb)
+
+
+def write_filebeat(tree: Tree, text: str) -> None:
+    """Write filebeat.yml and the elk stack's copy, moving the config to a new version.
+
+    The version is counted from the committed stack file, so one run bumps it once
+    however many add-ons it touches, and a run that changes nothing leaves it alone.
+    """
+    tree.write(FILEBEAT, text)
+    on_disk = Tree(tree.root)
+    live, stack = on_disk.read(ELK_FILEBEAT), on_disk.read(ELK_STACK)
+    if live is None or stack is None:
+        return
+    tree.write(ELK_FILEBEAT, text)
+    if live == text:
+        tree.write(ELK_STACK, stack)
+        return
+    new, n = ELK_CONFIG_NAME.subn(lambda m: f"{m.group(1)}{int(m.group(2)) + 1}", stack)
+    if n != 1:
+        raise Problem(f"{ELK_STACK}: expected exactly one elk_filebeat_config_vN name, found {n}")
+    tree.write(ELK_STACK, new)
 
 
 def render_all(tree: Tree, addons: list[dict]) -> None:
@@ -957,7 +986,7 @@ def enable(tree: Tree, name: str, adopt: bool = False, allow_example: bool = Fal
             want = "\n".join(x.strip() for x in filebeat_personas(a))
             if want in persona_blocks(fb):
                 fb = _remove_persona(fb, a)
-        tree.write(FILEBEAT, fb)
+        write_filebeat(tree, fb)
     render_regions(tree, addons)
     tree.write(CATALOG, render_catalog(addons))
     return a
@@ -992,11 +1021,10 @@ def disable(tree: Tree, name: str) -> dict:
     return a
 
 
-def cmd_enable_disable(tree: Tree, cmd: str, name: str, adopt: bool, dry_run: bool) -> int:
-    if cmd == "enable":
-        a = enable(tree, name, adopt=adopt)
-    else:
-        a = disable(tree, name)
+def cmd_enable_disable(tree: Tree, cmd: str, names: list[str], adopt: bool, dry_run: bool) -> int:
+    load(tree, names)  # refuse an unknown name before any edit
+    for name in names:
+        a = enable(tree, name, adopt=adopt) if cmd == "enable" else disable(tree, name)
     changes = tree.changes()
     for path, (old, new) in sorted(changes.items()):
         sys.stdout.write(diff_text(path, old, new))
@@ -1006,7 +1034,7 @@ def cmd_enable_disable(tree: Tree, cmd: str, name: str, adopt: bool, dry_run: bo
     for path in tree.flush():
         print(f"wrote {path}")
     print(
-        f"\n{name} is {a['status']} in the repo. Nothing changed live. Deploying it is a "
+        f"\n{', '.join(names)}: {a['status']} in the repo. Nothing changed live. Deploying it is a "
         "separate, coordinated step (docs/addons/EXAMPLE.md, 'Going live')."
     )
     return 0
@@ -1437,7 +1465,9 @@ def inventory(tree: Tree, dashboard: Path | None = None) -> str:
     roster = {r[0]: r for r in roster_entries(tree.need(ROSTER))}
     addons = {a["name"]: a for a in load(tree)}
     stacks: dict[str, list[str]] = {}
-    for f in sorted((tree.root / "swarm" / "stacks").glob("sensor-*/stack.yml")):
+    for f in sorted((tree.root / "swarm" / "stacks").glob("*/stack.yml")):
+        if not f.parent.name.startswith("sensor-") and f.parent.name not in SENSOR_STACKS:
+            continue
         doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
         for svc in (doc.get("services") or {}).values():
             for v in (svc or {}).get("volumes") or []:
@@ -1508,8 +1538,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("names", nargs="*")
     sub.add_parser("check", help="validate + render --check + parity (CI)")
     for name in ("enable", "disable"):
-        p = sub.add_parser(name, help=f"{name} NAME in the repo files (nothing live)")
-        p.add_argument("name")
+        p = sub.add_parser(name, help=f"{name} add-ons in the repo files (nothing live)")
+        p.add_argument("names", nargs="+", metavar="NAME")
         p.add_argument("--dry-run", action="store_true", help="print the diff, write nothing")
         if name == "enable":
             p.add_argument("--adopt", action="store_true", help="cut a pilot over to the manifest")
@@ -1541,7 +1571,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(inventory(tree, args.dashboard))
             return 0
         return cmd_enable_disable(
-            tree, args.cmd, args.name, getattr(args, "adopt", False), args.dry_run
+            tree, args.cmd, args.names, getattr(args, "adopt", False), args.dry_run
         )
     except Problem as e:
         print(f"error: {e}", file=sys.stderr)

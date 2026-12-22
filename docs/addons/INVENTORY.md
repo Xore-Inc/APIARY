@@ -1,6 +1,7 @@
 # Sensor inventory: where every sensor is wired today (#4112)
 
-Snapshot of `main` at e832ef4b (2026-12-18). The two tables are the output of
+Snapshot of `main` at ce26f80d (2026-12-22), with the three pilots adopted. The two
+tables are the output of
 `scripts/apiary addon inventory --dashboard <apiary-dashboard>/src/lib/sensorSpecs.ts`,
 which reads the files listed below; re-run it to refresh them. The add-on manifests
 (`addons/*/addon.yaml`, [EXAMPLE.md](EXAMPLE.md)) are meant to replace this hand-kept
@@ -14,10 +15,10 @@ A sensor is not one file. Today it is spread over these places, each kept by han
 |---|---|---|---|---|
 | 1 | Swarm stack | `swarm/stacks/sensor-<x>/stack.yml` | service, image pin, host-mode ports, log bind, overlay subnet, hardening, healthcheck, pause label; one Arcane `swarm_stack` sync each | generated (whole file) |
 | 2 | Compose rollback | `arcane/home/honeypot-<x>/compose.yml` | the pre-Swarm definition kept as rollback (#3956 decides its removal) | out of scope |
-| 3 | portbridge rule | `vps/docker-compose.yml`, one shared `RULES=` string | `proto:public:10.8.0.2:host[:pp]`, `:pp` = PROXY header | token added/removed by `enable`/`disable` |
+| 3 | portbridge rule | `vps/docker-compose.yml`, one shared `RULES=` string, and its live copy in `swarm/stacks/vps-portbridge/stack.yml` | `proto:public:10.8.0.2:host[:pp]`, `:pp` = PROXY header | token added/removed by `enable`/`disable` |
 | 4 | VPS firewall | `vps/honeypot-firewall.sh` `TCP_PORTS` / `UDP_PORTS` | the public port | port added/removed by `enable`/`disable` |
 | 5 | homeserver guard | `ops/firewall/hosts/homeserver-swarm-host-ports.txt` | host port, dropped unless from the VPS hub on wg0 | GENERATED region |
-| 6 | Filebeat input | `arcane/home/honeypot-elk/analysis/filebeat.yml`, input `honeypot-json` | a raw `/logs/<x>/*.json` path, or nothing when the sensor is read from `/logs/enriched/*.json` | GENERATED region |
+| 6 | Filebeat input | `arcane/home/honeypot-elk/analysis/filebeat.yml`, input `honeypot-json`, and its live copy `swarm/stacks/elk/configs/filebeat.yml` (config `elk_filebeat_config_vN`) | a raw `/logs/<x>/*.json` path, or nothing when the sensor is read from `/logs/enriched/*.json` | GENERATED region |
 | 7 | enrichment roster | `arcane/home/honeypot-dashboard/backend-service/src/ip_enrichment/mod.rs` `discover_sources` | tunnel-join sensors: raw log → `enriched/<x>.json` with the attacker address | checked (code) |
 | 8 | persona fields | `filebeat.yml` processors, `add_fields` on `log.file.path` | persona/site/asset/organization under `honeypot.*` | GENERATED region |
 | 9 | index, pipeline, ILM | `arcane/home/honeypot-init/analysis/elasticsearch-setup.sh` | the shared `honeypot-v2-*` template, `geoip-honeypot` default pipeline, `honeypot-30d` ILM; per-sensor branches inside the pipeline for a few sensors | shared route; custom template + pipeline generated (installed from phase 2) |
@@ -29,7 +30,7 @@ A sensor is not one file. Today it is spread over these places, each kept by han
 
 ## Ports, Filebeat and personas
 
-Columns: the stack that runs the sensor (Compose = not moved to Swarm yet); the
+Columns: the stack that runs the sensor; the
 `EXPOSURE` ports with the matching `RULES` token (`:pp` = PROXY protocol); whether the
 public port is in the VPS firewall list and the host port in the homeserver guard list
 (✓, or the missing ports); how Filebeat reads it; whether a persona processor exists;
@@ -39,10 +40,10 @@ the sensor's add-on status.
 |---|---|---|---|---|---|---|---|
 | api-honeypot | sensor-api-honeypot | tcp/8888→18083:pp | ✓ | ✓ | raw `/logs/api-honeypot/*.json` |  |  |
 | beelzebub | sensor-beelzebub | tcp/389→19389<br>tcp/2200→19220<br>tcp/8000→19800<br>tcp/8880→19880 | ✓ | ✓ | enriched ← `beelzebub/beelzebub.json` (enrich_beelzebub_line) | ✓ |  |
-| canarytokens | Compose | – | ✓ | ✓ | raw `/logs/canarytokens/*.json` |  |  |
+| canarytokens | canarytokens | – | ✓ | ✓ | raw `/logs/canarytokens/*.json` |  |  |
 | cisco-asa-honeypot | sensor-cisco-asa | tcp/8443→8443:pp<br>udp/500→500 | ✓ | ✓ | enriched ← `cisco-asa-honeypot/cisco-asa-honeypot.json` (enrich_line) |  |  |
 | citrix-honeypot | sensor-citrix | tcp/4443→443:pp | ✓ | ✓ | enriched ← `citrix-honeypot/citrix-honeypot.json` (enrich_line) |  |  |
-| conpot | Compose | tcp/102→102:pp<br>tcp/502→502:pp<br>tcp/44818→44818:pp<br>udp/161→19161<br>udp/623→623<br>udp/47808→47808 | ✓ | –tcp/102 –tcp/502 –tcp/44818 –udp/19161 –udp/623 –udp/47808 | see notes | ✓ |  |
+| conpot | sensor-conpot | tcp/102→102:pp<br>tcp/502→502:pp<br>tcp/44818→44818:pp<br>udp/161→19161<br>udp/623→623<br>udp/47808→47808 | ✓ | ✓ | see notes | ✓ |  |
 | conpot-guardian | sensor-conpot-guardian | tcp/10001→10001:pp | ✓ | ✓ | see notes | ✓ |  |
 | conpot-iec104 | sensor-conpot-iec104 | tcp/2404→2404:pp | ✓ | ✓ | see notes | ✓ |  |
 | conpot-kamstrup | sensor-conpot-kamstrup | tcp/1025→1025:pp<br>tcp/50100→50100:pp | ✓ | ✓ | see notes | ✓ |  |
@@ -50,15 +51,15 @@ the sensor's add-on status.
 | conpot-s7-1500 | sensor-conpot-s7-1500 | tcp/2102→2102:pp<br>tcp/2502→2502:pp | ✓ | ✓ | see notes | ✓ |  |
 | cowrie | sensor-cowrie | tcp/22→19022<br>tcp/23→19023 | ✓ | ✓ | enriched ← `cowrie/cowrie.json` (enrich_line) | ✓ |  |
 | dicompot | sensor-dicompot | tcp/11112→11112:pp | ✓ | ✓ | raw `/logs/dicompot/*.json` |  |  |
-| dionaea | sensor-dionaea | tcp/21→21<br>tcp/135→135<br>tcp/445→445<br>tcp/1433→1433<br>tcp/1723→1723<br>tcp/1883→1883<br>tcp/3306→3306<br>tcp/5060→5060<br>tcp/9100→9100<br>tcp/11211→11211<br>tcp/27017→27017<br>udp/69→1069<br>udp/1900→1900<br>udp/5060→5060 | ✓ | –udp/1069 | enriched ← `dionaea/dionaea.json` (enrich_line) |  |  |
+| dionaea | sensor-dionaea | tcp/21→21<br>tcp/135→135<br>tcp/445→445<br>tcp/1433→1433<br>tcp/1723→1723<br>tcp/1883→1883<br>tcp/3306→3306<br>tcp/5060→5060<br>tcp/9100→9100<br>tcp/11211→11211<br>tcp/27017→27017<br>udp/69→1069<br>udp/1900→1900<br>udp/5060→5060 | ✓ | ✓ | enriched ← `dionaea/dionaea.json` (enrich_line) |  |  |
 | dnp3 | sensor-dnp3 | tcp/20000→20000:pp | ✓ | ✓ | raw `/logs/dnp3/*.json` |  |  |
-| dns-honeypot | sensor-dns-honeypot | udp/53→19053 | ✓ | ✓ | enriched ← `dns-honeypot/dns-honeypot.json` (enrich_line) |  | pilot |
+| dns-honeypot | sensor-dns-honeypot | udp/53→19053 | ✓ | ✓ | enriched ← `dns-honeypot/dns-honeypot.json` (enrich_line) |  | enabled |
 | elasticpot | sensor-elasticpot | tcp/9201→9201 | ✓ | ✓ | enriched ← `elasticpot/elasticpot.json` (enrich_line) | ✓ |  |
-| endlessh | sensor-endlessh | tcp/2022→19024:pp | ✓ | ✓ | raw `/logs/endlessh/*.json` |  | pilot |
+| endlessh | sensor-endlessh | tcp/2022→19024:pp | ✓ | ✓ | raw `/logs/endlessh/*.json` |  | enabled |
 | galah | sensor-galah | tcp/8889→8888 | ✓ | ✓ | enriched ← `galah/event_log.json` (enrich_galah_line) | ✓ |  |
 | hellpot | sensor-hellpot | tcp/8080→8080 | ✓ | ✓ | enriched ← `hellpot/HellPot.log` (enrich_hellpot_line) | ✓ |  |
 | http-honeypot | sensor-http | tcp/8081→19081:pp | ✓ | ✓ | enriched ← `http-honeypot/http.json` (enrich_line) |  |  |
-| mailoney | sensor-mailoney | tcp/25→25 | ✓ | ✓ | enriched ← `mailoney/mailoney.json` (enrich_line) |  | pilot |
+| mailoney | sensor-mailoney | tcp/25→25 | ✓ | ✓ | enriched ← `mailoney/mailoney.json` (enrich_line) |  | enabled |
 | multipot | sensor-multipot | tcp/110→19110:pp<br>tcp/143→19143:pp<br>tcp/1080→19180:pp<br>tcp/2375→19375:pp<br>tcp/2575→19257:pp<br>tcp/5432→19432:pp<br>tcp/5555→19555:pp<br>tcp/5900→19590:pp<br>tcp/6379→19379:pp<br>tcp/9200→19200:pp | ✓ | ✓ | enriched ← `multipot/multipot.json` (enrich_line) |  |  |
 | rdp-honeypot | sensor-rdp | tcp/3389→3389:pp | ✓ | ✓ | enriched ← `rdp-honeypot/rdp-honeypot.json` (enrich_line) |  |  |
 | sentrypeer | sensor-sentrypeer | tcp/5070→5070<br>udp/5070→5070 | ✓ | ✓ | enriched ← `sentrypeer/sentrypeer.json` (enrich_sentrypeer_line) | ✓ |  |
@@ -117,11 +118,10 @@ Enrichment roster sources without an EXPOSURE row (no own public port):
   raw. The conpot personas reach the roster through the persona loop in `discover_sources`
   (one `enriched/conpot-<persona>.json` per persona directory found on disk), hence "see
   notes" in the table.
-- **Compose sensors.** The conpot S7-200 base persona, the canarytokens stack and the
-  tanner group still run under Compose (swarm-1's #3587 phase plan, phases A, F, G). Their
-  host ports bind the WireGuard address only, so they are not in the Swarm guard list.
-  dionaea's TFTP (public udp 69 → host 1069) is served by `hp-tftp-relay`, which stays
-  Compose by decision (2026-11-08).
+- **No sensor runs under Compose any more.** The Compose files stay as rollback copies
+  (#3956). dionaea's TFTP (public udp 69 → host 1069) is served by the `tftp-relay` service
+  of the `sensor-dionaea` stack. tanner and canarytokens are stacks of several services and
+  keep their names (`tanner`, `canarytokens`).
 - **Traefik sensors.** snare and canarytokens are reached through Traefik hostnames, not
   portbridge, so they have no RULES token.
 - **Own index.** `dionaea-incident` is the one stream with its own template
@@ -144,6 +144,7 @@ Enrichment roster sources without an EXPOSURE row (no own public port):
 | mailoney | credentials and commands (AUTH PLAIN, envelopes, message bodies) | tunnel join | enriched (`enrich_line`) |
 | dns-honeypot | UDP | tunnel join | enriched (`enrich_line`) |
 
-Their manifests have `status: pilot`: the hand-written files above stay the owner of every
-item until the live cutover, and CI proves the manifests render the same
-([EXAMPLE.md](EXAMPLE.md), "Parity").
+They are the first adopted add-ons (`status: enabled`): the manifest owns the stack file,
+the image digest, the guard row and the raw Filebeat path. Going live is the coordinated
+deploy in [EXAMPLE.md](EXAMPLE.md), "Going live". Every other sensor is ported in batches
+(the batch plan is on #4112), first as `status: pilot`, then adopted.

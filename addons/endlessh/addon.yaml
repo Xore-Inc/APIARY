@@ -1,20 +1,18 @@
 # endlessh: the SSH pre-auth tarpit as an add-on (#4112, ported in #4457).
-# status: pilot. The hand-written files on main (swarm/stacks/sensor-endlessh/stack.yml, the
-# RULES token, the firewall and guard lists, filebeat.yml) still own every deployed item;
-# CI proves this manifest renders the same (scripts/apiary addon parity, addons/tests/
-# test_golden.sh). Change both until the cutover (`enable --adopt`, docs/addons/EXAMPLE.md).
-# image.ref names the repository only: the digest stays in the stack file until then.
+# Enabled: this manifest owns the stack file, the guard row
+# and the Filebeat path; edit it and run `scripts/apiary addon render`. Re-pin with
+# `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
 apiVersion: apiary.addon/v1
 name: endlessh
 kind: sensor
-status: pilot
+status: enabled
 description: >-
   SSH pre-auth tarpit, a Go port of skeeto/endlessh's core trick: it sends random
   non-"SSH-" banner lines forever, so the real handshake never begins, and logs how
   long each client was held (held_ms, the endlessh chart). Own port, not cowrie's.
 issues: [246, 1509, 3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-endlessh-honeypot
+  ref: ghcr.io/xore-inc/honeypot-endlessh-honeypot@sha256:31eee466d163280bf139335a43c8a33a2409ba705e5810fe6659a2db9364d476
   source: arcane/home/honeypot-endlessh/endlessh-honeypot
 stack:
   name: sensor-endlessh

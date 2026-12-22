@@ -66,7 +66,6 @@ filebeat.inputs:
       - /logs/api-honeypot/*.json
       - /logs/dnp3/*.json
       - /logs/dicompot/*.json
-      - /logs/endlessh/*.json
       # #1426: canarytokens-adapter already writes fully-correct fields
       # (sensor/src_ip/timestamp/etc, canarytokens-adapter/main.go's
       # buildEvent) straight to /logs/canarytokens/canarytokens.json --
@@ -74,6 +73,9 @@ filebeat.inputs:
       # its scope, tail the raw path directly" bucket as api-honeypot/
       # dnp3/dicompot/endlessh above.
       - /logs/canarytokens/*.json
+      # BEGIN GENERATED apiary-addon:filebeat-paths (scripts/apiary addon; edit addons/*/addon.yaml)
+      - /logs/endlessh/*.json
+      # END GENERATED apiary-addon:filebeat-paths
       - /logs/enriched/*.json
     # Keep an extra guard for a top-level Suricata mount. Explicit per-sensor
     # paths above ensure incidents and portbridge metadata cannot be decoded

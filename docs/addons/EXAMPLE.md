@@ -103,12 +103,14 @@ scripts/apiary addon enable example-banner
 `enable` flips the status to `enabled` and edits, in place:
 
 - the stack file, `swarm/stacks/<stack>/stack.yml`: written whole, with the GENERATED header;
-- `vps/docker-compose.yml`: appends the token to `RULES` (refuses when the public port is
-  already mapped differently);
+- `vps/docker-compose.yml` and its live copy, `swarm/stacks/vps-portbridge/stack.yml`:
+  appends the token to `RULES` (refuses when the public port is already mapped differently);
 - `vps/honeypot-firewall.sh`: inserts the port in numeric position;
 - the guard list: the `apiary-addon:guard-rows` region at the end of the file;
 - `filebeat.yml`: the `apiary-addon:filebeat-paths` region before `/logs/enriched/*.json`
-  and the `apiary-addon:filebeat-personas` region at the top of `processors:`;
+  and the `apiary-addon:filebeat-personas` region at the top of `processors:`. The elk
+  stack mounts the file as an immutable Swarm config, so the same edit goes into
+  `swarm/stacks/elk/configs/filebeat.yml` and `elk_filebeat_config_vN` moves to the next N;
 - `addons/catalog.json`.
 
 Regions are created when the first add-on needs them and removed when the last one goes,
@@ -191,7 +193,7 @@ add-ons, golden ingest parity (#4112)" runs `test_golden.sh`.
 ## Cutover of a pilot (repo side)
 
 ```sh
-scripts/apiary addon enable endlessh --adopt
+scripts/apiary addon enable endlessh mailoney dns-honeypot --adopt
 ```
 
 Ownership moves from the hand-written files to the manifest: the digest moves into
@@ -199,26 +201,30 @@ Ownership moves from the hand-written files to the manifest: the digest moves in
 change), the hand-kept guard row and Filebeat path are removed and the same lines appear
 in the GENERATED regions, and the RULES token and firewall port stay where they are.
 `render --out` shows the result for all pilots without touching the tree; the tests prove
-it is a no-op on every deployed value.
+it is a no-op on every deployed value. Adopt a batch in one command: `filebeat.yml` then
+gets one new config version instead of one per sensor.
 
-## Going live (not part of phase 1)
+## Going live
 
 Merging a cutover changes deployed files, so it is a coordinated deploy with a LOG line,
 owned together with whoever owns the Swarm stacks at the time:
 
-1. Guard list: on the homeserver `home-swarm-host-guard.sh rollback`, install the new
-   file, `apply` (the checksum covers comments, so a moved row still needs it). The row
-   set is unchanged; the counters prove it still drops LAN probes.
-2. Stack: `ops/swarm/stackctl.py ensure <stack>` (or the Arcane sync). Expect no task
-   restart: the spec is unchanged.
-3. Filebeat: copy the new `filebeat.yml` into place and restart `hp-filebeat`. The path
-   set is unchanged, the registry keeps its offsets, so no line is re-read.
+1. Guard list: on the homeserver run the installed guard's `rollback`, install the new
+   list as `/etc/apiary/homeserver-swarm-host-ports.txt`, then `apply` with both lists
+   (the checksum covers comments, so a moved row still needs it). The row set is
+   unchanged; a LAN probe of a moved port must still be dropped.
+2. Stacks: `ops/swarm/stackctl.py deploy <stack>` for each adopted stack. Expect no task
+   restart: the spec is unchanged, so the task id stays the same.
+3. Filebeat, only when `filebeat.yml` changed: `ops/swarm/stackctl.py deploy elk` creates
+   the new `elk_filebeat_config_vN` and replaces the `elk_filebeat` task (stop-first, one
+   registry reader). The other elk services keep their tasks. The path set is unchanged
+   and the registry keeps its offsets, so no line is re-read.
 4. Verify on documents indexed after the deploy: a probe through the VPS lands in
    `honeypot-v2-*` with the prober's address in `honeypot.src_ip` and the fields of the
    golden documents.
 
-A new (non-pilot) add-on also needs the portbridge recreate on the VPS for its RULES token
-and the firewall reload for its port.
+A new (non-pilot) add-on also needs `stackctl deploy vps-portbridge` for its RULES token
+and the VPS firewall script for its port.
 
 ## Custom index
 
