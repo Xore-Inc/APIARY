@@ -309,7 +309,9 @@ the full scan lists and scans that derived ref instead of the definition's
 input (`list-docker-base-images.py`, `collect_images()`). A definition no
 consumer pins keeps its upstream ref in the list, and any other file that
 still pulls the upstream ref keeps it there too. Nothing is exempted: every
-reference the repository pulls is scanned with the same flags.
+reference in the list is scanned with the same flags. A Swarm stack counts as a
+consumer too. Of the upstream images that stacks pull directly, two are not in
+the list yet (#5121).
 
 **The loop** (`.github/workflows/base-images.yml`, `scripts/base-images.py`):
 
