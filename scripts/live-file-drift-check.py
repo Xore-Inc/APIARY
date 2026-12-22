@@ -83,6 +83,9 @@ ARCANE_KEY_FILE = os.environ.get(
 )
 MARKER = "live-file-drift-set:"
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
+# The repository is public: anyone can open an issue or comment on one. Only
+# these authors are ever read. Same set as scripts/main-health-watch.py.
+TRUSTED_LOGINS = frozenset({"xore", "xore-agent", "github-actions"})
 
 
 @dataclass
@@ -113,6 +116,13 @@ class Result:
     repo_bytes: int = 0
     changed_lines: int = 0
     repo_changed: str = ""
+
+
+def is_ours(item: dict) -> bool:
+    """True for an issue or comment written by one of TRUSTED_LOGINS. gh spells
+    the bot `github-actions`, `app/github-actions` or `github-actions[bot]`."""
+    login = (item.get("author") or {}).get("login") or ""
+    return login.lower().removeprefix("app/").removesuffix("[bot]") in TRUSTED_LOGINS
 
 
 def fail(message: str) -> None:
@@ -542,9 +552,9 @@ def publish(repo: str, results: list[Result], body: str, host: str) -> None:
         "--label",
         LABEL,
         "--json",
-        "number,body,comments",
+        "number,author,body,comments",
     ).strip()
-    issues = json.loads(existing or "[]")
+    issues = [issue for issue in json.loads(existing or "[]") if is_ours(issue)]
     marker_now = f"{MARKER}{drift_set(results)}"
     problems = [r for r in results if r.state in ("drift", "unreadable")]
     if not problems:
@@ -563,7 +573,9 @@ def publish(repo: str, results: list[Result], body: str, host: str) -> None:
         return
     if issues:
         issue = issues[0]
-        texts = [issue.get("body", "")] + [c.get("body", "") for c in issue.get("comments", [])]
+        texts = [issue.get("body", "")] + [
+            c.get("body", "") for c in issue.get("comments", []) if is_ours(c)
+        ]
         if marker_now in "\n".join(texts):
             print(f"issue #{issue['number']} already reports exactly this drift")
             return
