@@ -6,4 +6,6 @@ apiary-backup-essentials.service
 # and keeps its own issue for that (live-file-drift-alarm).
 apiary-watch@ci-queue.service
 apiary-watch@main-health.service
+apiary-watch@nightly-images.service
+apiary-watch@base-image-repin.service
 apiary-alarm-collect.service

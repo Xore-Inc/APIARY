@@ -288,8 +288,10 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/honeypot-${{ matrix.image }}
           # Only the commit's own tag. `main`, `latest` and release tags are
-          # moved by the digest-manifest job once every image is there.
-          tags: type=sha
+          # moved by the digest-manifest job once every image is there. A full
+          # build is a check of a commit that was published before: it must not
+          # move that commit's tag to another digest.
+          tags: ${{ inputs.full && 'type=raw,value=nightly' || 'type=sha' }}
       # #2822: the type=gha layer cache measured 10.59 GB against GitHub's
       # 10 GB per-repository ceiling -- over quota means GitHub is
       # continuously LRU-evicting while the cache is in use, so it was not
@@ -740,7 +742,7 @@ jobs:
     name: Image digest manifest
     needs: [scope, build]
     if: >-
-      !cancelled() && github.event_name != 'pull_request' && needs.scope.result == 'success' &&
+      !cancelled() && github.event_name != 'pull_request' && !inputs.full && needs.scope.result == 'success' &&
       (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.scope.outputs.count == '0'))
     runs-on: ubuntu-latest
     permissions:

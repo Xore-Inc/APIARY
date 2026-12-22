@@ -273,9 +273,9 @@ jobs:
             {
               echo "Derived base-image re-pin ready: branch \`$branch\` ($compare), from $RUN_URL."
               echo
-              echo "Operator step (the organization forbids Actions-created PRs): from a clone with \`gh\` logged in, run"
-              echo "\`scripts/open-base-image-repin-pr.sh ${GITHUB_RUN_ID}\`. It opens the PR with label \`base-image-repin\`,"
-              echo "the body below and the Aikido line, and closes superseded re-pin PRs. Then merge under the normal rule"
+              echo "The backup host opens the PR within the hour (timer \`apiary-watch@base-image-repin\`), with the label"
+              echo "\`base-image-repin\` and the body below. By hand, from a clone with \`gh\` logged in:"
+              echo "\`scripts/open-base-image-repin-pr.sh ${GITHUB_RUN_ID}\`. Then merge under the normal rule"
               echo "and deploy every re-pinned consumer (docs/CI-CD.md, \"Derived base images\")."
               echo
               echo "<details><summary>PR body</summary>"
