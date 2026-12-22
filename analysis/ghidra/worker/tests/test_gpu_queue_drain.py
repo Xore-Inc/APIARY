@@ -19,6 +19,8 @@ import sys
 import time
 from pathlib import Path
 
+import hermetic  # noqa: F401 - closes every live default (#4172)
+
 HERE = Path(__file__).resolve().parent
 
 spec = importlib.util.spec_from_file_location("gpu_queue_drain", HERE.parent / "gpu-queue-drain.py")

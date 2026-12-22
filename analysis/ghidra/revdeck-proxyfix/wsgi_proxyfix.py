@@ -28,11 +28,32 @@
 # x_host=1: Host is already passed through byte-for-byte end to end
 # (passHostHeader: true on the same Traefik router), so this is a no-op in
 # practice today -- kept for correctness if that ever stops being true.
+import os
+
 import ghidra_assistant
+from ghidra_client import GhidraClient
 from werkzeug.middleware.proxy_fix import ProxyFix
 from wsgi import app
 
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+
+
+# The Ghidra service needs a client token on every route (#3974), and the
+# vendored client has no setting for one. Every call it makes goes through
+# GhidraClient._request, so the header is added there. A configured but
+# unreadable file stops the container: without it every analysis would fail
+# with a 401 much later.
+_token_file = os.environ.get("GHIDRA_SERVICE_TOKEN_FILE")
+if _token_file:
+    with open(_token_file, encoding="utf-8") as _handle:
+        _ghidra_authorization = f"Bearer {_handle.read().strip()}"
+    _unauthenticated_request = GhidraClient._request
+
+    def _authenticated_request(self, method, path, **kwargs):
+        headers = {**(kwargs.pop("headers", None) or {}), "Authorization": _ghidra_authorization}
+        return _unauthenticated_request(self, method, path, headers=headers, **kwargs)
+
+    GhidraClient._request = _authenticated_request
 
 
 # Machine-readable next steps (#4173): APIARY's worker runs the steps Rev·Deck

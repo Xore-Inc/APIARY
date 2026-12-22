@@ -21,6 +21,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+import hermetic  # noqa: F401 - closes every live default (#4172)
+
 WORKER = str(Path(__file__).resolve().parent.parent / "ghidra-worker.py")
 
 # Every sample is placed in an inventory-indexed store before analysis (#4078);
@@ -105,10 +107,24 @@ class Stub(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    token = "t" * 64  # hermetic.py writes the same one for the worker
+    busy = 0  # answer this many uploads with 429 first
+
+    def _authorized(self):
+        # #3974: the service answers 401 on every route but health.
+        if self.headers.get("Authorization") == f"Bearer {self.token}":
+            return True
+        self._j({"error": "authentication required"}, 401)
+        return False
+
     def do_GET(self):
         p = self.path.split("?")[0]
         if p == "/v1/health":
             return self._j({"status": "ok"})
+        if not self._authorized():
+            return None
+        if p == "/v1/capabilities":
+            return self._j({"capabilities": {}})
         if p.startswith("/status/"):
             return self._j(
                 {
@@ -163,8 +179,13 @@ class Stub(BaseHTTPRequestHandler):
         self._j({"detail": "Not Found"}, 404)
 
     def do_POST(self):
-        if self.path == "/analyze":
-            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if not self._authorized():
+            return None
+        if self.path == "/analyze" and body:
+            if Stub.busy > 0:
+                Stub.busy -= 1
+                return self._j({"error": "queue is full"}, 429)
             return self._j({"job_id": "job-123", "status": "queued"})
         self._j({"detail": "Not Found"}, 404)
 
@@ -1002,6 +1023,40 @@ def test_triage(ghidra, model, truncating):
     check(r.returncode == 0, "exit 0 with the model down")
     check(d is not None and d["exit_status"] == "ok", "the analysis completes without the model")
     check(d is not None and d["ai_triage"] is None, "ai_triage left null")
+
+
+def test_service_token_and_full_queue(ghidra):
+    """#3974: the worker authenticates, and a refusal never costs a sample."""
+    print("--- the Ghidra service token ---")
+    tmp = Path(tempfile.mkdtemp())
+    wrong = tmp / "wrong-token"
+    wrong.write_text("x" * 64)
+    for name, token_file in (("wrong", wrong), ("missing", tmp / "no-such-file")):
+        req, res, smp, sha = spool(tmp, name)
+        r = run(
+            {
+                "GHIDRA_REQUEST_DIR": str(req),
+                "GHIDRA_RESULTS_DIR": str(res),
+                "GHIDRA_SAMPLES_DIR": str(smp),
+                "GHIDRA_API_BASE": ghidra,
+                "GHIDRA_LOCK": str(tmp / f"lock-{name}"),
+                "GHIDRA_SERVICE_TOKEN_FILE": str(token_file),
+                "GHIDRA_RETRY_PAUSE_SECS": "0",
+            }
+        )
+        check(r.returncode == 1, f"{name} token: the drain reports a failure")
+        check((req / f"{sha}.request").is_file(), f"{name} token: the request stays queued")
+        check(str(token_file) in r.stderr, f"{name} token: the log names the file")
+        check("x" * 64 not in r.stderr + r.stdout, f"{name} token: the token is not logged")
+
+    print("--- a full Ghidra queue ---")
+    w = load_worker()
+    w.POLL_INTERVAL = 0
+    sample = tmp / "sample"
+    sample.write_bytes(b"MZ")
+    Stub.busy = 2
+    check(w.GhidraClient(ghidra).analyze(sample) == "job-123", "429 is waited out, not a failure")
+    check(Stub.busy == 0, "after both refusals")
 
 
 def statictools_run(tmp, name, ghidra, extra, data=b"MZ\x90\x00fake pe"):
@@ -2306,6 +2361,7 @@ def main():
     test_resolve_sample()
     test_resolve_key()
     test_spool(ghidra)
+    test_service_token_and_full_queue(ghidra)
     test_triage(ghidra, model, truncating)
     test_triage_gpu_queue_falls_back_when_enqueue_fails(ghidra, model)
     test_triage_gpu_queue_defers_when_headroom_exhausted(model)
