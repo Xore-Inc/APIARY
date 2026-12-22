@@ -27,9 +27,11 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: main-green-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+# No concurrency group on purpose (#4995). Opening a PR with labels fires one
+# event per label in the same second. In a shared cancel-in-progress group all
+# but one of those runs were cancelled, the survivor was random, and GitHub
+# shows the PR as BLOCKED when the newest check suite is a cancelled one, with
+# every check green. The job takes about 10 s, so extra runs cost nothing.
 
 jobs:
   gate:
