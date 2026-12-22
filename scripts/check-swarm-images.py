@@ -78,7 +78,11 @@ EXEMPT_CONTEXTS = {
 
 # Images of ours that another repository publishes (#4111). A row here as well would
 # make two repositories push the same image.
-PUBLISHED_ELSEWHERE = {"endlessh-honeypot": "Xore-Inc/apiary-sensors"}
+PUBLISHED_ELSEWHERE = {
+    "endlessh-honeypot": "Xore-Inc/apiary-sensors",
+    "backend-service": "Xore-Inc/apiary-backend",
+    "services-adapter": "Xore-Inc/apiary-backend",
+}
 
 COMPOSE_NAME = re.compile(r"^(docker-)?compose([.-].+)?\.ya?ml$")
 SKIP_DIRS = {"node_modules", "vendor", "__pycache__"}

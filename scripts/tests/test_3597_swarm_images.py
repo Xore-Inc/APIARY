@@ -259,7 +259,7 @@ class RealTree(unittest.TestCase):
         self.assertTrue(report)
 
     def test_an_image_has_one_publisher(self):
-        with unittest.mock.patch.dict(mod.PUBLISHED_ELSEWHERE, {"backend-service": "Xore-Inc/x"}):
+        with unittest.mock.patch.dict(mod.PUBLISHED_ELSEWHERE, {"socat": "Xore-Inc/x"}):
             errors, _ = mod.check_completeness(REPO)
         self.assertEqual(len([e for e in errors if "Xore-Inc/x publishes it" in e]), 1, errors)
 

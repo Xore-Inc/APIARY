@@ -225,8 +225,8 @@ class ComposeWiring(unittest.TestCase):
         images = (ROOT / ".github" / "container-images.yml").read_text(encoding="utf-8")
         self.assertEqual(
             images.count("stamp: true"),
-            1,
-            "exactly the backend Dockerfile declares ARG GIT_SHA (#3749: dashboard-next is gone)",
+            0,
+            "only the backend Dockerfile declares ARG GIT_SHA, and apiary-backend builds it (#4111)",
         )
         self.assertIn("format('GIT_SHA={0}', github.sha)", text)
 

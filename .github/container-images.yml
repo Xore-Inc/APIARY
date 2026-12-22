@@ -17,35 +17,13 @@
 #   dockerfile     relative to the context, as in Compose (default: Dockerfile)
 #   also_contexts  byte-identical copies that Compose builds from another path;
 #                  check-swarm-images.py proves they have not drifted
-#   sbom, stamp, boot_smoke   extra steps, explained at their only user
+#   sbom           package list and scan by digest, kept on the homeserver (#3321)
+#   stamp          passes the commit as GIT_SHA, for a Dockerfile that declares it (#3315)
+#   boot_smoke     starts the image and waits for it; needs its own step in containers.yml (#3316)
+#                  No row uses these three since the backend moved to its own repository.
 images:
-  - image: backend-service
-    context: arcane/home/honeypot-dashboard/backend-service
-    # #3321: the image whose contents had no inventory, so
-    # "are we affected?" for a backend CVE meant rebuilding or
-    # exec-ing into the running container. `sbom: true` opts the row
-    # into the digest-keyed CycloneDX + Trivy steps of the build job.
-    sbom: true
-    # #3315: this image reports which commit it was built from --
-    # compiled into the binary (where /livez and its /healthz alias
-    # answer it as `revision`) and on the image's
-    # org.opencontainers.image.revision label. Only this Dockerfile
-    # declares `ARG GIT_SHA`, so only this row passes it; the other
-    # rows would take an unused-build-arg warning per build for an
-    # arg they do not read.
-    stamp: true
-    # #3316: ...and, as the image actually deployed as a
-    # long-lived HTTP service, it is also started and waited on
-    # in the build job. `boot_smoke: true` is the reason a build row needs a
-    # local image to run, which is a different requirement on each
-    # event -- see the `load:` input's comment. The remaining rows
-    # are one-shot capture daemons whose whole job is to stay up;
-    # there is no entrypoint contract to break and no endpoint to
-    # answer, so they keep building exactly as before. (No count
-    # here on purpose: #3131 grew this matrix after #3321's
-    # comments named a number, and a stale number reads as a
-    # fresh fact. The smoke tests assert the row names instead.)
-    boot_smoke: true
+  # backend-service and services-adapter are published by Xore-Inc/apiary-backend (#4111),
+  # never by both.
   - image: cisco-asa-honeypot
     context: arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot
   - image: citrix-honeypot
@@ -134,8 +112,6 @@ images:
     context: analysis/ghidra/revdeck-proxyfix
   - image: sentrypeer
     context: arcane/home/honeypot-sentrypeer/sentrypeer
-  - image: services-adapter
-    context: arcane/home/honeypot-dashboard/services-adapter
   - image: socat
     context: vps/socat
   - image: snare

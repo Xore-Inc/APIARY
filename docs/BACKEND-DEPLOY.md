@@ -9,17 +9,15 @@ more.
 
 ## The chain
 
-1. **Merge to `main`.** `.github/workflows/containers.yml` publishes
-   `ghcr.io/xore-inc/honeypot-backend-service:sha-<short>` (and
-   `honeypot-services-adapter:sha-<short>`) for every main commit. It builds an
-   image only when its sources changed; otherwise the new tag points at the
-   digest that was there before, and there is nothing to deploy.
-2. **Read the digest.** Take it from the table in the summary of that Containers
-   run (job `Image digest manifest`), or from its artifact:
-   `gh run download <run-id> -n image-digests`, then
-   `jq -r '.images["backend-service"].digest' image-digests.json`.
-   With GHCR credentials, `docker buildx imagetools inspect
-   ghcr.io/xore-inc/honeypot-backend-service:sha-<short> --format
+1. **Merge to `main` of [apiary-backend](https://github.com/Xore-Inc/apiary-backend).**
+   That repository builds, tests and publishes both images, as
+   `ghcr.io/xore-inc/honeypot-backend-service:sha-<commit>` and
+   `honeypot-services-adapter:sha-<commit>`. It builds an image only when its
+   sources changed. A backend change merged in APIARY is no longer built.
+2. **Read the digest.** After a build, CI there pushes a branch that pins the new
+   digests in its own stack files; take them from that branch. With GHCR
+   credentials, `docker buildx imagetools inspect
+   ghcr.io/xore-inc/honeypot-backend-service:sha-<commit> --format
    '{{.Manifest.Digest}}'` gives the same value.
 3. **Re-pin in a PR.** Replace the digest in **both**
    `swarm/stacks/backend-api/stack.yml` and
@@ -43,9 +41,8 @@ more.
    - `docker service inspect backend-api_api --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}'`
      shows the new digest, and the task was created after the merge.
    - `/livez` reports the commit the image was built from as `revision`
-     (#3315), and the boot log line carries it too. That is `source_commit` in
-     the digest manifest: the merged commit, or an earlier one when the merge
-     did not touch the backend.
+     (#3315), and the boot log line carries it too: the apiary-backend commit
+     that was merged, or an earlier one when the merge did not touch the backend.
    - `/readyz` and `/healthz` answer 200 on `backend-service:8081` from
      `backend-api_bff`. The dashboard's `/readyz` and `/healthz` answer 200
      and `/` answers 307 on `10.8.0.2:19092`.

@@ -765,7 +765,7 @@ class ParityWithTheDockerfiles(unittest.TestCase):
             ]
         return rows
 
-    def test_the_backend_row_is_the_one_that_gets_smoked(self) -> None:
+    def test_no_row_is_smoked_since_the_backend_moved(self) -> None:
         """Named rows, not a count of them, so this cannot rot into a
         vacuous pass the way a substring check would -- and the count stays
         as a tripwire, because a *new* long-lived service image is exactly
@@ -788,10 +788,11 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # analyst UI, loopback-only, not a dashboard service; its stack
         # healthcheck covers boot). If this fails, the matrix moved: check the
         # new row before bumping it.
-        # One fewer since #4111: apiary-sensors publishes endlessh.
-        self.assertEqual(len(rows), 55, "the build matrix changed size")
+        # Three fewer since #4111: apiary-sensors publishes endlessh, apiary-backend the
+        # backend and the services adapter.
+        self.assertEqual(len(rows), 53, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
-        self.assertEqual(smoked, {"backend-service"})
+        self.assertEqual(smoked, set(), "a smoked row needs its own step in containers.yml")
 
     def test_every_other_row_still_builds_exactly_as_before(self) -> None:
         """`push` unchanged, and `load` inert without the flag -- so the
