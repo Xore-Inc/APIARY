@@ -476,8 +476,10 @@ Division of labor:
   network at all; the loop container runs the seven aggregation workers
   (cadences and outputs in [PIPELINES.md](PIPELINES.md#2-derived-intelligence-the-worker-loops)).
 - **services-adapter** remains the Services pane's only path to Docker:
-  frozenset allowlist checked before any Engine call, three actions plus
-  logs, demuxed frames, socket `0600`.
+  fixed allowlist checked before any Engine call, three actions plus logs,
+  demuxed frames. Every name but `hp-tanner-docker` maps to one Swarm service:
+  state and logs come from its tasks, start and stop scale it, restart is a
+  forced update. It never falls back to a stopped Compose container (#3886).
 
 Single replica per component; a redeploy accepts the brief recreate
 window and Traefik's active `/healthz` check turns it into clean 502s.

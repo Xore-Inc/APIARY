@@ -64,6 +64,11 @@
 # sensor list stays IPv4-only: the hub path is IPv4 and firewalld `public`
 # rejects those ports on IPv6.
 #
+# `apply` is a no-op when exactly this state is in place. Anything else it
+# finds (a half-built chain after a failed apply, a lost hook, an older list
+# or script) it removes and builds again. The units retry a failed apply and
+# then raise the fleet's unit alarm (ops/alarms).
+#
 # Usage (root): home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE]] | rollback | status
 # Rows in every file: `tcp 25` / `udp 69`; '#' comments. PORTS_FILE must name
 # the published (host) port of every swarm sensor service; scripts/check-swarm-stacks.py
@@ -126,6 +131,49 @@ local_only_ipv6() {
   done <"$1"
 }
 
+# is_applied CHECKSUM LOCAL: every chain is complete (the checksum rule is the
+# last one) and hooked. LOCAL is empty when there is no loopback or builder
+# list, and then only the DOCKER-USER chain counts.
+is_applied() {
+  iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null || return 1
+  iptables -w -S "$chain" 2>/dev/null | grep -q -- "--comment $1" || return 1
+  [ -n "$2" ] || return 0
+  iptables -w -C INPUT -j "$chain_in" 2>/dev/null || return 1
+  iptables -w -S "$chain_in" 2>/dev/null | grep -q -- "--comment $1" || return 1
+  ip6tables -w -C INPUT -j "$chain6" 2>/dev/null || return 1
+  ip6tables -w -S "$chain6" 2>/dev/null | grep -q -- "--comment $1" || return 1
+  ! ip6tables -w -n -L DOCKER-USER >/dev/null 2>&1 ||
+    ip6tables -w -C DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6" 2>/dev/null
+}
+
+# Unhook and delete whatever exists of the three chains, complete or not.
+remove_chains() {
+  while iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; do
+    iptables -w -D DOCKER-USER -j "$chain"
+  done
+  if iptables -w -n -L "$chain" >/dev/null 2>&1; then
+    iptables -w -F "$chain"
+    iptables -w -X "$chain"
+  fi
+  while iptables -w -C INPUT -j "$chain_in" 2>/dev/null; do
+    iptables -w -D INPUT -j "$chain_in"
+  done
+  if iptables -w -n -L "$chain_in" >/dev/null 2>&1; then
+    iptables -w -F "$chain_in"
+    iptables -w -X "$chain_in"
+  fi
+  while ip6tables -w -C INPUT -j "$chain6" 2>/dev/null; do
+    ip6tables -w -D INPUT -j "$chain6"
+  done
+  while ip6tables -w -C DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6" 2>/dev/null; do
+    ip6tables -w -D DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6"
+  done
+  if ip6tables -w -n -L "$chain6" >/dev/null 2>&1; then
+    ip6tables -w -F "$chain6"
+    ip6tables -w -X "$chain6"
+  fi
+}
+
 [ "$#" -ge 1 ] || usage
 case "$1" in
   apply)
@@ -155,28 +203,10 @@ case "$1" in
         cat "$builder"
       fi
     } | sha256sum | cut -c1-12)
-    if iptables -w -n -L "$chain" >/dev/null 2>&1; then
-      if iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null &&
-        iptables -w -S "$chain" | grep -q -- "--comment $checksum" &&
-        { [ -z "$loopback$builder" ] || {
-          iptables -w -C INPUT -j "$chain_in" 2>/dev/null &&
-            iptables -w -S "$chain_in" | grep -q -- "--comment $checksum" &&
-            ip6tables -w -C INPUT -j "$chain6" 2>/dev/null &&
-            ip6tables -w -S "$chain6" | grep -q -- "--comment $checksum"
-        }; }; then
-        exit 0
-      fi
-      echo "$chain already exists; rollback before changing the port list" >&2
-      exit 1
-    fi
-    if ip6tables -w -n -L "$chain6" >/dev/null 2>&1; then
-      echo "$chain6 already exists; rollback before applying" >&2
-      exit 1
-    fi
-    if iptables -w -n -L "$chain_in" >/dev/null 2>&1; then
-      echo "$chain_in already exists; rollback before applying" >&2
-      exit 1
-    fi
+    ! is_applied "$checksum" "$loopback$builder" || exit 0
+    # A failed apply, an older script or a changed list left something else
+    # behind: remove it and build the state again, so a restart always heals.
+    remove_chains
     iptables -w -N "$chain"
     iptables -w -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
     # Loopback-only ports first: no exemption below may open them.
@@ -241,30 +271,7 @@ case "$1" in
     iptables -w -I DOCKER-USER 1 -j "$chain"
     ;;
   rollback)
-    while iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; do
-      iptables -w -D DOCKER-USER -j "$chain"
-    done
-    if iptables -w -n -L "$chain" >/dev/null 2>&1; then
-      iptables -w -F "$chain"
-      iptables -w -X "$chain"
-    fi
-    while iptables -w -C INPUT -j "$chain_in" 2>/dev/null; do
-      iptables -w -D INPUT -j "$chain_in"
-    done
-    if iptables -w -n -L "$chain_in" >/dev/null 2>&1; then
-      iptables -w -F "$chain_in"
-      iptables -w -X "$chain_in"
-    fi
-    while ip6tables -w -C INPUT -j "$chain6" 2>/dev/null; do
-      ip6tables -w -D INPUT -j "$chain6"
-    done
-    while ip6tables -w -C DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6" 2>/dev/null; do
-      ip6tables -w -D DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6"
-    done
-    if ip6tables -w -n -L "$chain6" >/dev/null 2>&1; then
-      ip6tables -w -F "$chain6"
-      ip6tables -w -X "$chain6"
-    fi
+    remove_chains
     ;;
   status)
     iptables -w -S DOCKER-USER

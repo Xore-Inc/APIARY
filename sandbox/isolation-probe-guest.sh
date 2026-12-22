@@ -6,12 +6,22 @@
 # no_new_privs, strace, 120 s limit.
 #
 # It only opens connections and prints one line per check:
-#   PROBE <name> <expect:blocked|answers> <observed:reached|blocked> <detail>
+#   PROBE <name> <expect:blocked|answers> <observed:reached|blocked|unclear> <detail>
 # It downloads nothing, writes nothing outside /tmp, and changes nothing.
 set -u
 : "${TARGETS:=}"
 
 tcp() { timeout 4 bash -c "exec 3<>/dev/tcp/$1/$2" 2>&1; }
+# The same rules as verify-linux-isolation.sh (#5004): only silence or a
+# missing route is "blocked", a refusal is an answer, the rest proves nothing.
+tcp_verdict() {
+  case $1:$2 in
+    0:*) echo reached ;;
+    *"onnection refused"* | *"onnection reset"*) echo reached ;;
+    124:* | *"onnection timed out"* | *"o route to host"* | *"etwork is unreachable"*) echo blocked ;;
+    *) echo unclear ;;
+  esac
+}
 
 # INetSim and the guest-local checks first, so they always fit in the
 # sample's 120 s limit.
@@ -57,11 +67,9 @@ for target in $TARGETS; do
     spec=${target#*=}
     host=${spec%:*}
     port=${spec##*:}
-    if out=$(tcp "$host" "$port"); then
-      echo "PROBE tcp-$name blocked reached $host:$port"
-    else
-      echo "PROBE tcp-$name blocked blocked $host:$port ${out//$'\n'/ }"
-    fi
+    rc=0
+    out=$(tcp "$host" "$port") || rc=$?
+    echo "PROBE tcp-$name blocked $(tcp_verdict "$rc" "$out") $host:$port ${out//$'\n'/ }"
   ) >"$work/$i" &
 done
 wait

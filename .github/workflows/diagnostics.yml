@@ -360,7 +360,12 @@ jobs:
 
           section "Filebeat"
           report '```'
-          docker logs --tail 20 hp-filebeat 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || report "no Filebeat container"
+          filebeat=$(docker ps -q --filter label=com.docker.swarm.service.name=elk_filebeat --filter status=running | head -1) || true
+          if [ -n "$filebeat" ]; then
+            docker logs --tail 20 "$filebeat" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || report "cannot read the Filebeat log"
+          else
+            report "no running elk_filebeat task"
+          fi
           report '```'
 
           # #2222: every degraded state above ran through alert() rather

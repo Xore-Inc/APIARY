@@ -8,11 +8,10 @@
 #   pinned by digest, instead of Arcane's local build of auth-events-worker/.
 # - Elasticsearch is reached as elasticsearch:9200 on the D2 overlay
 #   apiary-es instead of through apiary-es-clients and the shim (:9243).
-# - Keycloak is still read at its published port 10.8.0.2:18080, as before.
-#   Joining the keycloak stack's networks would update (recreate) Keycloak,
-#   which this move must not do. The task reaches the host port from the
-#   stack's own `egress` overlay (not internal, so it has a gateway). honeynet
-#   is dropped.
+# - Keycloak is read as keycloak:8080 on the keycloak stack's own `egress`
+#   overlay, like every other service-to-service call, instead of at its port
+#   on the host. This service joins that network from its own side, so
+#   Keycloak itself is not updated.
 # - The ES password and the Keycloak client secret are swarm secrets
 #   (ES_PASSWORD_FILE, KEYCLOAK_CLIENT_SECRET_FILE) instead of the .env and
 #   the bind of /var/dockge/stacks/auth-events-worker-secrets.
@@ -25,7 +24,7 @@ services:
       ES_PASSWORD_FILE: /run/secrets/es_password
       ES_CA_CERT: /etc/apiary/es-ca/ca.crt
       POLL_INTERVAL: "60"
-      KEYCLOAK_ISSUER_URL: http://10.8.0.2:18080/realms/apiary
+      KEYCLOAK_ISSUER_URL: http://keycloak:8080/realms/apiary
       KEYCLOAK_REALM: apiary
       KEYCLOAK_CLIENT_ID: auth-events-poller
       KEYCLOAK_CLIENT_SECRET_FILE: /run/secrets/client-secret
@@ -50,7 +49,7 @@ services:
         target: /tmp
     read_only: true
     cap_drop: [ALL]
-    networks: [es, egress]
+    networks: [es, keycloak]
     healthcheck:
       # Heartbeat file written by the poll loop (#787).
       test: ["CMD", "python", "worker.py", "--healthcheck"]
@@ -104,11 +103,7 @@ networks:
     # The D2 overlay (#3582), created by hand once, not by any stack.
     external: true
     name: apiary-es
-  egress:
-    driver: overlay
-    ipam:
-      config:
-        - subnet: 10.200.67.0/24
-    driver_opts:
-      encrypted: "true"
-      com.docker.network.driver.mtu: "1310"
+  keycloak:
+    # Owned by the keycloak stack.
+    external: true
+    name: keycloak_egress

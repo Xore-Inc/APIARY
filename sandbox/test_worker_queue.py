@@ -9,6 +9,7 @@ the shared sample stays until no queued or running job needs it.
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -171,6 +172,51 @@ class WorkerQueueTests(unittest.TestCase):
         res = self.run_worker()
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(self.run_log.read_text().splitlines(), ["run_g present"])
+
+    def import_pcap(self, docker_ps):
+        """worker.sh's import_pcap with a docker stand-in; returns (result, exec argv)."""
+        shutil.copy(HERE.parent / "scripts" / "lib" / "task-container.sh", self.libexec)
+        log = Path(self.tmp.name) / "docker.log"
+        docker = Path(self.tmp.name) / "docker"
+        # nosemgrep: AIK_py_LFI -- test fixture: tmpdir path, hardcoded name
+        docker.write_text(
+            "#!/bin/sh\n"
+            f'if [ "$1" = ps ]; then case "$*" in {docker_ps} esac; exit 0; fi\n'
+            f"printf '%s\\n' \"$@\" >>'{log}'\n"
+        )
+        docker.chmod(0o755)
+        source = WORKER.read_text()
+        function = source[source.index("import_pcap() {") :]
+        function = function[: function.index("\n}\n") + 3]
+        result = subprocess.run(
+            ["bash", "-c", f"libexec=$1\n{function}\nimport_pcap job1 {SHA}", "-", self.libexec],
+            env=dict(self.env, PATH=f"{self.tmp.name}:{os.environ['PATH']}"),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return result, log.read_text().splitlines() if log.exists() else []
+
+    def test_the_pcap_goes_to_the_running_arkime_task(self):
+        """#5002: the import exec'd into the stopped Compose container."""
+        result, argv = self.import_pcap(
+            "*service.name=elk_arkime-capture*) echo elk_arkime-capture.1.abc;;"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(argv[:2], ["exec", "elk_arkime-capture.1.abc"])
+        self.assertEqual(argv[-2:], ["job1", SHA])
+        self.assertIn("arkime_es_basic_auth", "\n".join(argv), "exec has no start-command env")
+
+    def test_no_running_arkime_is_a_reported_failure(self):
+        result, argv = self.import_pcap("*) ;;")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(argv, [])
+        self.assertIn("elk_arkime-capture", result.stderr)
+
+    def test_the_helper_is_installed_with_the_worker(self):
+        for name in ("install-worker.sh", "install-run-targets.sh"):
+            self.assertIn("scripts/lib/task-container.sh", (HERE / name).read_text())
+        self.assertNotIn("docker exec hp-", WORKER.read_text())
 
 
 if __name__ == "__main__":
