@@ -108,7 +108,7 @@ LEDGER: tuple[tuple[str, str], ...] = (
     ("dashboard-users-v1", "user projections and per-user preferences; only written by a user"),
     (
         "dashboard-alert-state-v1",
-        "operator acknowledgements and cooldowns; no ILM, so nothing prunes it",
+        "alerts an operator acknowledged; the pipeline writes the others",
     ),
     (
         "dashboard-canarytokens-v1",
@@ -130,6 +130,13 @@ LEDGER: tuple[tuple[str, str], ...] = (
     ("dashboard-ml-anomaly-ack-v1", "operator acknowledgements and notes on ML anomalies"),
     ("dashboard-problem-reports-v1", "operator-submitted problem reports; append-only, no ILM"),
 )
+
+# Indices that mix operator state with what the pipeline writes: only the
+# documents matching the query are exported. On 2026-12-22 200 of 92,054 alerts
+# were acknowledged, and the size cap cut the export off before all of them (#5105).
+ONLY: dict[str, dict] = {
+    "dashboard-alert-state-v1": {"term": {"Acknowledged": True}},
+}
 
 # The other dashboard-owned indices, and why they stay out.
 DERIVED: tuple[tuple[str, str], ...] = (
@@ -353,7 +360,7 @@ def export_index(es: Es, index: str, dest: Path, page_size: int, max_bytes: int)
                 page = es.json_request(
                     "POST",
                     f"/{index}/_search?scroll={SCROLL_KEEPALIVE}&size={page_size}",
-                    {"query": {"match_all": {}}},
+                    {"query": ONLY.get(index, {"match_all": {}})},
                 )
             else:
                 page = es.json_request(

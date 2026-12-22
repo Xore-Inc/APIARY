@@ -43,6 +43,8 @@ REQUIRED = {
     "Keycloak dump": "keycloak/keycloak.sql.gz",
     "stack .env files": "env/honeypot-dashboard.env",
     "WireGuard keys": "wireguard/wg0.conf",
+    "host keys and identities": "etc-apiary/service-identities/example",
+    "Swarm secrets": "swarm-secrets/app_token_v1",
 }
 
 FAKE_SSH = r"""#!/usr/bin/env bash
@@ -85,6 +87,7 @@ class BackupEssentialsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="bkess-test."))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.hs_extra: dict[str, str] = {}
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         write_exec(self.bin / "ssh", FAKE_SSH)
@@ -103,7 +106,7 @@ class BackupEssentialsTest(unittest.TestCase):
         return root
 
     def _hs_tar(self, omit: str | None = None) -> pathlib.Path:
-        files = dict.fromkeys(REQUIRED.values(), "placeholder\n")
+        files = dict.fromkeys(REQUIRED.values(), "placeholder\n") | self.hs_extra
         if omit:
             files.pop(REQUIRED[omit])
         out = self.tmp / "hs.tar"
@@ -170,6 +173,31 @@ class BackupEssentialsTest(unittest.TestCase):
                 self.assertIn("INCOMPLETE", manifest)
                 shutil.rmtree(self.dest["srv"])
 
+    def test_cut_off_operator_state_fails(self) -> None:
+        # #5105: the alert export was cut at its size limit and the run stayed green.
+        for status in ("truncated", "failed"):
+            self.hs_extra = {
+                "es-operator-state/MANIFEST.txt": f"{status}  dashboard-users-v1  1 doc\n"
+            }
+            r = self._run()
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn("part of the dashboard operator state", r.stderr)
+
+    def test_manifest_names_the_secrets_it_does_not_hold(self) -> None:
+        self.hs_extra = {"swarm-secrets.names": "app_token_v1\nedge_key_v1\ninit_password_v1\n"}
+        make_tar(
+            self.vps_tar,
+            self._tree("vps", {"env/vps.env": "A=1\n", "swarm-secrets/edge_key_v1": "x\n"}),
+        )
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with tarfile.open(self._archives(self.dest["srv"])[0]) as tf:
+            manifest = tf.extractfile("./MANIFEST.txt").read().decode()
+        held_back = manifest.split("does NOT hold")[1].split("Restore procedure")[0]
+        self.assertIn("  init_password_v1", held_back)
+        self.assertNotIn("app_token_v1", held_back)
+        self.assertNotIn("edge_key_v1", held_back)
+
     def test_dry_run_also_fails_on_missing_item(self) -> None:
         r = self._run("--dry-run", omit="operator-state export")
         self.assertEqual(r.returncode, 1, r.stderr)
@@ -215,11 +243,9 @@ class BackupEssentialsTest(unittest.TestCase):
         inst = self.tmp / "libexec" / "apiary-backup-essentials.sh"
         inst.parent.mkdir(exist_ok=True)
         shutil.copy(SCRIPT, inst)
-        # install-backup-essentials.sh puts the #3596 resolver beside it.
-        shutil.copy(
-            REPO_ROOT / "scripts" / "lib" / "task-container.sh",
-            inst.parent / "apiary-task-container.sh",
-        )
+        # install-backup-essentials.sh puts these two beside it.
+        for lib in ("task-container.sh", "swarm-secrets.sh"):
+            shutil.copy(REPO_ROOT / "scripts" / "lib" / lib, inst.parent / f"apiary-{lib}")
         stamp_file = pathlib.Path(str(inst) + ".src-sha256")
         stamp_file.unlink(missing_ok=True)
         if stamp is not None:

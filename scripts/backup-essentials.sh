@@ -50,7 +50,7 @@
 # Exit status (#3709): 0 only when every REQUIRED item was collected and the
 # archive reached the homeserver USB disk. The required items are the
 # installer answers file, the es-operator-state export, the Keycloak dump,
-# the stack .env files and the WireGuard keys; a missing one, or a
+# the stack .env files, the WireGuard keys, /etc/apiary and the Swarm secrets; a missing one, or a
 # USB write that failed, makes the run exit 1 with an
 # ERROR line naming it -- the archive is still written to whatever is
 # reachable, because a partial backup beats none, but the unit goes red.
@@ -98,6 +98,15 @@ if [ -z "$TASK_CONTAINER_LIB" ]; then
   for candidate in "$(dirname -- "$SELF")/lib/task-container.sh" "$(dirname -- "$SELF")/apiary-task-container.sh"; do
     [ -f "$candidate" ] && {
       TASK_CONTAINER_LIB=$candidate; break
+    }
+  done
+fi
+# Copies the values of the Swarm secrets (#5105), prepended to both collectors.
+SWARM_SECRETS_LIB=${SWARM_SECRETS_LIB:-}
+if [ -z "$SWARM_SECRETS_LIB" ]; then
+  for candidate in "$(dirname -- "$SELF")/lib/swarm-secrets.sh" "$(dirname -- "$SELF")/apiary-swarm-secrets.sh"; do
+    [ -f "$candidate" ] && {
+      SWARM_SECRETS_LIB=$candidate; break
     }
   done
 fi
@@ -260,6 +269,9 @@ check_installed_copy
 [ -n "$TASK_CONTAINER_LIB" ] && [ -r "$TASK_CONTAINER_LIB" ] ||
   fail "task-container helper not found next to $SELF (scripts/lib/task-container.sh or apiary-task-container.sh); re-run: sudo $REPO_DIR/scripts/install-backup-essentials.sh"
 
+[ -n "$SWARM_SECRETS_LIB" ] && [ -r "$SWARM_SECRETS_LIB" ] ||
+  fail "swarm-secrets helper not found next to $SELF (scripts/lib/swarm-secrets.sh or apiary-swarm-secrets.sh); re-run: sudo $REPO_DIR/scripts/install-backup-essentials.sh"
+
 for host in "$HOMESERVER_SSH" "$VPS_SSH"; do
   ssh "${SSH_OPTS[@]}" "$host" true 2>/dev/null ||
     fail "cannot reach '$host' over SSH — check the alias and that ~/.ssh/id_ed25519_honeypot is in place"
@@ -292,7 +304,7 @@ mkdir -p "$staging/homeserver"
 # task_container (scripts/lib/task-container.sh, #3596) is prepended to the
 # remote script: the far side has no checkout to source it from.
 {
-  cat -- "$TASK_CONTAINER_LIB"
+  cat -- "$TASK_CONTAINER_LIB" "$SWARM_SECRETS_LIB"
   printf 'ES_STATE_PY_B64=%s\n' "$([ -n "$ES_STATE_PY" ] && base64 -w0 -- "$ES_STATE_PY")"
   cat
 } <<'REMOTE' |
@@ -344,13 +356,21 @@ for tls_dir in /etc/apiary/backend-tls-ca /etc/apiary/backend-tls; do
 done
 [ ! -d "$stage/backend-tls" ] || echo "  backend-tls: $(find "$stage/backend-tls" -type f | wc -l) files"
 
-# HTTPS for the private admin UIs (ops/lan-access): its domain and the DNS token
-# that renews the certificate. The certificate itself is issued again.
-for conf in /etc/apiary/admin-tls.env /etc/apiary/cloudflare-acme-token; do
-  [ -f "$conf" ] || continue
-  mkdir -p "$stage/admin-tls"
-  cp -p -- "$conf" "$stage/admin-tls/"
-done
+# Everything else in /etc/apiary (#5105): service identities, Elasticsearch users
+# and CA, feed keys, sandbox keys, firewall lists. Most of it was made on this
+# host and exists nowhere else. Dated .bak copies stay out.
+if [ -d /etc/apiary ]; then
+  mkdir -p "$stage/etc-apiary"
+  tar -C /etc/apiary --exclude='*.bak*' --exclude=./backend-tls --exclude=./backend-tls-ca -cf - . |
+    tar -C "$stage/etc-apiary" -xpf -
+  echo "  etc-apiary: $(find "$stage/etc-apiary" -type f | wc -l) files"
+fi
+
+# The Swarm secrets of the services on this node (#5105).
+if [ "$(docker info --format '{{.Swarm.ControlAvailable}}' 2>/dev/null)" = true ]; then
+  collect_swarm_secrets "$stage/swarm-secrets"
+  docker secret ls --format '{{.Name}}' | sort > "$stage/swarm-secrets.names"
+fi
 
 # The installer's answers file. install-homeserver.sh refuses to run without
 # one, and it holds the real hostnames, key paths and git remote that
@@ -516,7 +536,10 @@ REMOTE
 
 log "collecting VPS state"
 mkdir -p "$staging/vps"
-ssh "${SSH_OPTS[@]}" "$VPS_SSH" 'bash -s' <<'REMOTE' |
+{
+  cat -- "$SWARM_SECRETS_LIB"
+  cat
+} <<'REMOTE' | ssh "${SSH_OPTS[@]}" "$VPS_SSH" 'bash -s' |
 set -euo pipefail
 exec 3>&1 1>&2
 
@@ -537,6 +560,13 @@ for dir in secrets traefik; do
 done
 if [ -d /etc/wireguard ]; then
   mkdir -p "$stage/wireguard"; cp -a /etc/wireguard/. "$stage/wireguard/"
+fi
+if [ -d /etc/apiary ]; then
+  mkdir -p "$stage/etc-apiary"
+  tar -C /etc/apiary --exclude='*.bak*' -cf - . | tar -C "$stage/etc-apiary" -xpf -
+fi
+if [ "$(docker info --format '{{.Swarm.ControlAvailable}}' 2>/dev/null)" = true ]; then
+  collect_swarm_secrets "$stage/swarm-secrets"
 fi
 echo "  vps: $(find "$stage" -type f | wc -l) files"
 
@@ -579,6 +609,20 @@ nonempty_dir "$hs/installer" || missing+=("installer answers file (homeserver/in
 [ -n "$(find "$hs/env" -name '*.env' -size +0 -print -quit 2>/dev/null)" ] ||
   missing+=("stack .env files (homeserver/env/)")
 nonempty_dir "$hs/wireguard" || missing+=("WireGuard keys (homeserver/wireguard/)")
+nonempty_dir "$hs/etc-apiary" || missing+=("host keys and identities (homeserver/etc-apiary/)")
+nonempty_dir "$hs/swarm-secrets" || missing+=("Swarm secrets (homeserver/swarm-secrets/)")
+if grep -qE '^(truncated|failed) ' "$hs/es-operator-state/MANIFEST.txt" 2>/dev/null; then
+  missing+=("part of the dashboard operator state, see homeserver/es-operator-state/MANIFEST.txt")
+fi
+# Secrets no running service on the homeserver or the VPS uses. Not an error:
+# those of one-off jobs are always here. The restore page says how to make them.
+secrets_not_copied=()
+if [ -s "$hs/swarm-secrets.names" ]; then
+  mapfile -t secrets_not_copied < <(
+    find "$hs/swarm-secrets" "$staging/vps/swarm-secrets" -type f -printf '%f\n' 2>/dev/null |
+      sort -u | comm -13 - "$hs/swarm-secrets.names"
+  )
+fi
 for item in "${missing[@]+"${missing[@]}"}"; do
   [ -n "$item" ] && log "ERROR: REQUIRED item missing: $item"
 done
@@ -668,6 +712,9 @@ Layout:
   homeserver/env/*.env        one file per Arcane/Dockge stack
   homeserver/secrets/         out-of-band secret files kept beside a stack
   homeserver/wireguard/       wg0.conf including the private key
+  homeserver/etc-apiary/      /etc/apiary: identities, Elasticsearch users and CA, feed keys
+  homeserver/backend-tls/     the backend's certificate authority and certificates
+  homeserver/swarm-secrets/   one file per Swarm secret, named like the secret
   homeserver/installer/       install-homeserver.conf, the installer's answers file
   homeserver/technitium/      hand-maintained Technitium DNS config only (no blocklist downloads, no DNS cache)
   homeserver/keycloak/        keycloak.sql.gz — pg_dump of the identity DB
@@ -684,10 +731,15 @@ Layout:
   vps/secrets/                OIDC client secrets
   vps/traefik/                dynamic.yml plus the origin certificates
   vps/wireguard/              wg0.conf including the private key
+  vps/etc-apiary/, vps/swarm-secrets/
+                              the same as on the homeserver
   vps/manifest/               host reference notes
   repo/docs/                  the runbooks -- start with BACKUP-ESSENTIALS.md
   repo/scripts/, repo/analysis/
                               the operational scripts those runbooks invoke
+
+Swarm secrets this archive does NOT hold (no running service used them):
+$(printf '  %s\n' "${secrets_not_copied[@]:-none}")
 
 Restore procedure: repo/docs/BACKUP-ESSENTIALS.md, included in this archive so
 it does not depend on reaching GitHub from a half-rebuilt machine.

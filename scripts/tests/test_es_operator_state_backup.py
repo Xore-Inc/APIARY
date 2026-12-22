@@ -96,6 +96,7 @@ class FakeEs:
         self.indices: dict[str, dict] = {}
         self.cursors: dict[str, list] = {}
         self.calls: list[str] = []
+        self.queries: dict[str, dict] = {}
         self.failing: set[str] = set()
         self._next = 0
 
@@ -259,6 +260,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if segments[-1] == "_search" and len(segments) == 2:
             index = segments[0]
+            self.cluster.queries[index] = json.loads(body)["query"]
             if self._unknown(index):
                 return
             size = int(query.get("size", ["500"])[0])
@@ -414,6 +416,13 @@ class ExportTests(Harness):
                 ],
                 ["doc-0", "doc-1", "doc-2"],
             )
+
+    def test_only_acknowledged_alerts_are_exported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.export(pathlib.Path(tmp) / "out")
+        queries = self.cluster.queries
+        self.assertEqual(queries["dashboard-alert-state-v1"], {"term": {"Acknowledged": True}})
+        self.assertEqual(queries["dashboard-users-v1"], {"match_all": {}})
 
     def test_the_action_lines_carry_no_index_so_the_documented_post_is_unambiguous(self):
         with tempfile.TemporaryDirectory() as tmp:
