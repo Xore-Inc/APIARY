@@ -200,7 +200,7 @@ async fn count_span(state: &AppState, span: Span, histogram: bool) -> anyhow::Re
         "query": range_clause(span.start, span.end),
         "aggs": aggs,
     });
-    state.es.search_agg(body).await
+    state.es.search(body).await
 }
 
 fn agg_count(result: &Value, agg: &str) -> u64 {

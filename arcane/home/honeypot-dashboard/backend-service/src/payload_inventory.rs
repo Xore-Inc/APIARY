@@ -355,7 +355,39 @@ fn read_unnamed_verdict(path: &Path, roots: &[PathBuf]) -> std::io::Result<Optio
     Ok(Some(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()))
 }
 
-fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u64)>) {
+/// The source labels whose directories all have files in this scan. A directory
+/// that is missing, unreadable or empty proves nothing about its captures.
+fn seen_sources(listed: &[(String, Vec<PathBuf>)]) -> HashSet<String> {
+    let blank: HashSet<&String> = listed.iter().filter(|(_, files)| files.is_empty()).map(|(name, _)| name).collect();
+    listed.iter().map(|(name, _)| name).filter(|name| !blank.contains(name)).cloned().collect()
+}
+
+/// Entries that still claim a copy although the scan did not find one (#4952).
+fn gone_query(files: &[CapturedFile]) -> Value {
+    let found: Vec<&str> = files.iter().map(|file| file.hash.as_str()).collect();
+    json!({"bool": {
+        "filter": [{"range": {"Copies": {"gt": 0}}}],
+        "must_not": [{"ids": {"values": found}}]
+    }})
+}
+
+/// Sets `Copies` to 0 on the entries whose file is gone. The record of the
+/// capture stays. An entry is left alone unless every one of its sources is in
+/// `seen`; a file that comes back gets its count from the next scan.
+async fn mark_gone(state: &AppState, files: &[CapturedFile], seen: &HashSet<String>) {
+    const SCRIPT: &str = "if (ctx._source.Sources != null && !ctx._source.Sources.isEmpty() \
+        && params.seen.containsAll(ctx._source.Sources)) { ctx._source.Copies = 0 } else { ctx.op = 'noop' }";
+    match state.es.update_by_query(&[INVENTORY_INDEX], gone_query(files), SCRIPT, json!({"seen": seen}), None).await {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "payload-inventory: entries whose file is gone"),
+        Err(error) => tracing::warn!(%error, "payload-inventory: marking gone files failed"),
+    }
+}
+
+/// The files by hash, the path and size behind each, and [`seen_sources`].
+type Scan = (Vec<CapturedFile>, HashMap<String, (PathBuf, u64)>, HashSet<String>);
+
+fn scan_dirs(dirs: &[String]) -> Scan {
     let mut files: HashMap<String, CapturedFile> = HashMap::new();
     let mut paths: HashMap<String, (PathBuf, u64)> = HashMap::new();
     let mut source_sets: HashMap<String, HashSet<String>> = HashMap::new();
@@ -502,7 +534,7 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
         out.push(file);
     }
     out.sort_by(|a, b| b.mtime.cmp(&a.mtime));
-    (out, paths)
+    (out, paths, seen_sources(&listed))
 }
 
 /// Coarse MIME approximation from classify_payload's own category — not a
@@ -631,7 +663,7 @@ async fn run_scan(state: &AppState) {
     if dirs.is_empty() {
         return;
     }
-    let (files, paths) = match tokio::task::spawn_blocking(move || scan_dirs(&dirs)).await {
+    let (files, paths, seen) = match tokio::task::spawn_blocking(move || scan_dirs(&dirs)).await {
         Ok(result) => result,
         Err(error) => {
             tracing::warn!(%error, "payload-inventory: scan panicked");
@@ -642,6 +674,7 @@ async fn run_scan(state: &AppState) {
         return;
     }
     let failures = index_inventory(state, &files).await;
+    mark_gone(state, &files, &seen).await;
     let seen_failures = crate::payload_seen::refresh_seen(state).await;
     if seen_failures > 0 {
         tracing::warn!(failures = seen_failures, "payload-seen: seen-not-captured refresh incomplete");
@@ -715,6 +748,16 @@ mod tests {
         assert_eq!(human_bytes(500), "500 B");
         assert_eq!(human_bytes(1536), "1.5 KB");
         assert_eq!(human_bytes(1024 * 1024 * 3), "3.0 MB");
+    }
+
+    #[test]
+    fn a_source_with_an_empty_directory_proves_nothing() {
+        let listed = vec![
+            ("cowrie".to_string(), vec![PathBuf::from("/a/1")]),
+            ("dionaea".to_string(), vec![PathBuf::from("/b/1")]),
+            ("dionaea".to_string(), vec![]),
+        ];
+        assert_eq!(seen_sources(&listed), HashSet::from(["cowrie".to_string()]));
     }
 
     #[test]

@@ -230,7 +230,7 @@ async fn kpis_are_served_from_the_stored_hours() {
 }
 
 #[tokio::test]
-async fn fleet_hours_from_before_the_modbus_exclusion_are_not_served() {
+async fn fleet_hours_counted_another_way_are_not_served() {
     // Unmarked fleet docs counted another set of events: the window reads as
     // not covered and the handler answers from its own search.
     let (state, stub) = state_with(fleet_docs(50, 1000, false), Vec::new(), live_answer()).await;

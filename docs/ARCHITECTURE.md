@@ -166,10 +166,10 @@ malware, and is reached by the scoring loops — never by a browser.
 | Store | Written by | Read by |
 |---|---|---|
 | `honeypot-v2-*` (data stream), ILM `honeypot-30d` | Filebeat + `geoip-honeypot` | all workers, dashboard, Kibana |
-| `suricata-*`, ILM `suricata-7d` | Filebeat | dashboard, workers, EveBox |
+| `suricata-*`: `alert`, `dns` and `tls` daily with ILM `suricata-7d`, every other type monthly with `suricata-60d` | Filebeat | dashboard, workers, EveBox |
 | `portbridge-v2-*`, ILM `portbridge-30d` | Filebeat | dashboard, zeek-proxy-attribution |
 | `zeek-v1-*` / `zeek-proxy-v1-*`, ILM `zeek-60d` / `zeek-proxy-60d` (`zeek` is `flattened`; the charted sub-fields are also copied to keyword `zeek_kw.*` in indices created since #3911) | Filebeat + `geoip-honeypot` | dashboard, attribution loop |
-| `traefik-v1-*`, ILM `traefik-30d` | Filebeat | dashboard |
+| `traefik-v1-*` (monthly), ILM `traefik-30d` | Filebeat | dashboard |
 | `dead-letter-honeypot*`, ILM `dead-letter-60d` | Elasticsearch itself (rejected docs) | dead-letters page, source-health |
 | `*-analysis-v1` (ghidra/sandbox/cape/revdeck/github), ILM `analysis-results-180d` | `backend-worker-importer` (read-only mirror) | identity worker, workbench |
 | `attackers-v1`, `campaigns-v1`, `attacker-clusters-v1`, `agent-intrusion-campaigns` | the corresponding loops | dashboard pages |
@@ -190,6 +190,13 @@ The three ILM names are policy *names*, not durations: `suricata-7d`,
 window, dead letters twice it; `suricata-7d` is named for its old 7-day default,
 #4321), so shrinking the knob shrinks retention for all of them
 ([STORAGE.md](STORAGE.md#retention-and-lifecycle) has the full set).
+
+Small families get one index per month (#3283, #4336): the low-volume Suricata
+types, `traefik-v1-*`, `dashboard-backend-v1-*` and `dashboard-bff-v1-*`. Their
+policies delete at twice the window, because a month's index is created on its
+first day, so their records stay between one and two windows. That keeps the
+projection in `tests/docs/test_3283_shard_budget.py` under its 750-shard budget
+at 30 days too (680; it was 926).
 
 Zeek indexes one index per log type per month (#3283), except
 `zeek-v1-conn-*`, which is daily (#3912) so the part of it that a 5 s
