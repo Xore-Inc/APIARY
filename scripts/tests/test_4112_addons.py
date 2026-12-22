@@ -64,6 +64,7 @@ WRITABLE = {
     addon.VPS_PORTBRIDGE_STACK,
     addon.FIREWALL,
     addon.CATALOG,
+    addon.BACKEND_CATALOG,
 }
 
 
@@ -89,7 +90,7 @@ def as_pilots(root: Path, names: tuple[str, ...]) -> None:
     paths = "".join(f"      {p}\n" for a in mine for p in addon.filebeat_paths(a))
     fb = fb.replace("      - /logs/*.json\n", "      - /logs/*.json\n" + paths, 1)
     addon.write_filebeat(tree, fb)
-    tree.write(addon.CATALOG, addon.render_catalog(addons))
+    addon.write_catalog(tree, addons)
     tree.flush()
 
 

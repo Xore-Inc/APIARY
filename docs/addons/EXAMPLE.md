@@ -67,7 +67,7 @@ The sections, in `addons/example-banner/addon.yaml` order:
   The conpot personas have no roster line of their own: the roster adds every `conpot-*`
   log directory it finds, and the check knows that.
 - `dashboard`: the sensor page entry, the same fields as the dashboard's
-  `sensorSpecs.ts`, with measures as data (`eq`, `has`, `type_in`, `equals`).
+  `sensorSpecs.ts` had, served by the backend (`GET /api/v1/sensors/catalog`), with measures as data (`eq`, `has`, `type_in`, `equals`).
 
 Fields only some sensors need, all under `stack`: `entrypoint` / `command`, `configs` with
 `config_files` (versioned external configs, cowrie), `named_volumes` (sentrypeer),

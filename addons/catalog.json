@@ -1900,7 +1900,7 @@
         },
         {
           "header": "AUTH login",
-          "field": "auth_user",
+          "field": "username",
           "mono": true
         },
         {
@@ -1936,7 +1936,7 @@
         },
         {
           "label": "AUTH logins",
-          "field": "auth_user"
+          "field": "username"
         }
       ],
       "measures": [

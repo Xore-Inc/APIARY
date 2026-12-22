@@ -376,6 +376,9 @@ pub struct SensorSummary {
     pub sensor: String,
     pub events: u64,
     pub last_seen: String,
+    /// What the sensor is, from its add-on manifest (`sensor_catalog::about`).
+    #[serde(flatten)]
+    pub about: Value,
 }
 
 #[derive(Serialize)]
@@ -419,7 +422,7 @@ const EVENT_LIMIT_MAX: u64 = 1000;
     path = "/api/v1/sensors/catalog",
     summary = "The sensor catalog the setup pages read.",
     responses(
-        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "{window, sensors: [{sensor, events, last_seen, kind, what, protocols, ports: [{proto, port}], ingress}]}: every sensor with events in the window, busiest first, described by its add-on manifest (empty values when no manifest describes it).", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
@@ -452,6 +455,7 @@ pub async fn catalog(State(state): State<AppState>) -> Result<Json<SensorCatalog
                 return None;
             }
             Some(SensorSummary {
+                about: crate::sensor_catalog::about(&sensor),
                 sensor,
                 events: n(&bucket["doc_count"]),
                 // `value_as_string` is the ISO form; the bare `value` is
@@ -466,9 +470,10 @@ pub async fn catalog(State(state): State<AppState>) -> Result<Json<SensorCatalog
 const TABLE_SIZE: u64 = 50;
 const TABLE_WINDOW: u64 = 10_000;
 
-/// Keep the original timestamp and the sensors' own field names. Full
-/// evidence stays on event detail and on the unprojected public read.
-fn table_fields(sensor: &str) -> Vec<&'static str> {
+/// Keep the original timestamp and the sensors' own field names, plus what the
+/// sensor's manifest shows in the table (#4112). Full evidence stays on event
+/// detail and on the unprojected public read.
+fn table_fields(sensor: &str) -> Vec<String> {
     let mut fields = vec![
         "@timestamp", "session.id", "honeypot.session", "honeypot.session_id",
         "honeypot.src_ip", "honeypot.src_port", "honeypot.dst_port", "honeypot.port",
@@ -479,6 +484,10 @@ fn table_fields(sensor: &str) -> Vec<&'static str> {
         "cowrie" => fields.push("honeypot.input"),
         _ => {}
     }
+    let mut fields: Vec<String> = fields.into_iter().map(String::from).collect();
+    fields.extend(crate::sensor_catalog::table_fields(sensor));
+    fields.sort();
+    fields.dedup();
     fields
 }
 
@@ -530,7 +539,8 @@ pub async fn events(
         .iter()
         .map(|hit| {
             let source = &hit["_source"];
-            let event = &source["honeypot"];
+            let scrubbed = secrets_boundary::scrub_event(&sensor, &source["honeypot"]);
+            let event = scrubbed.as_ref().unwrap_or(&source["honeypot"]);
             SensorEvent {
                 id: s(&hit["_id"]),
                 when: s(&source["@timestamp"]),
@@ -940,7 +950,7 @@ mod tests {
         for name in ["honeypot.session_id", "session.id", "honeypot.mail_from", "honeypot.rcpt_to"] {
             assert!(table["_source"].as_array().unwrap().contains(&json!(name)));
         }
-        assert!(!table_fields("cowrie").contains(&"honeypot.mail_from"));
+        assert!(!table_fields("cowrie").iter().any(|f| f == "honeypot.mail_from"));
         for page in ["0", "201", "invalid", "18446744073709551615"] {
             params.insert("page".into(), page.into());
             assert_eq!(event_request("mailoney", &params, true).unwrap_err().0, StatusCode::BAD_REQUEST);

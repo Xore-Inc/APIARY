@@ -5028,7 +5028,7 @@
                 "schema": {}
               }
             },
-            "description": "Success."
+            "description": "The event: {id, index, time, sensor, reading: {what, columns: [{header, field, mono?, badge?}], artefacts: [{label, field}]} from the sensor's add-on manifest (empty when none describes it), src_ip, session, community_id, hashes, record, row, session_events, flow_events, source_events, flow_link}."
           },
           "400": {
             "content": {
@@ -14261,7 +14261,7 @@
                 "schema": {}
               }
             },
-            "description": "Success."
+            "description": "{window, sensors: [{sensor, events, last_seen, kind, what, protocols, ports: [{proto, port}], ingress}]}: every sensor with events in the window, busiest first, described by its add-on manifest (empty values when no manifest describes it)."
           },
           "401": {
             "content": {
@@ -14498,7 +14498,7 @@
                 "schema": {}
               }
             },
-            "description": "{overview: GET /api/v1/sensors/{sensor}/overview, events: GET /api/v1/sensors/{sensor}/events?limit=200, feed_state: this sensor's state in GET /api/v1/source-health (null when it has none), exposure: this sensor's row in GET /api/v1/topology (null when it has none), feed: that source-health row as the page shows it ({sensor, state: fresh|delayed|stale|silent, documents, lastSeen, modbusPdus?}, null when none), exposure_view: this sensor's row of the topology page's `view` (null when none), sensors: every sensor name of GET /api/v1/sensors/catalog, busiest first}."
+            "description": "{overview: GET /api/v1/sensors/{sensor}/overview, events: GET /api/v1/sensors/{sensor}/events?limit=200, feed_state: this sensor's state in GET /api/v1/source-health (null when it has none), exposure: this sensor's row in GET /api/v1/topology (null when it has none), feed: that source-health row as the page shows it ({sensor, state: fresh|delayed|stale|silent, documents, lastSeen, modbusPdus?}, null when none), exposure_view: this sensor's row of the topology page's `view` (null when none), about: {kind, what, protocols, ports, ingress} and reading: {what, columns: [{header, field, mono?, badge?}], artefacts: [{label, field}]} from the sensor's add-on manifest, sensors: every sensor name of GET /api/v1/sensors/catalog, busiest first}."
           },
           "400": {
             "content": {

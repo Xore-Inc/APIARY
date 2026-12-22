@@ -25,7 +25,7 @@ add-on tool does with each:
 | 9 | index, pipeline, ILM | `arcane/home/honeypot-init/analysis/elasticsearch-setup.sh` | the shared `honeypot-v2-*` template, `geoip-honeypot` default pipeline, `honeypot-30d` ILM; per-sensor branches inside the pipeline for a few sensors | shared route; custom template + pipeline generated (installed from phase 2) |
 | 10 | topology | `backend-service/src/topology.rs` `EXPOSURE` | public/host ports and PROXY flag per sensor, for the backend's portbridge join | checked (code) |
 | 11 | backend match arms | `event_detail.rs`, `sensors.rs`, `ip_enrichment/*` and others | per-sensor field decoding and classification | out of scope (code) |
-| 12 | dashboard catalog | apiary-dashboard `src/lib/sensorSpecs.ts` | sensor page: kind, columns, artefacts, tops, measures | `addons/catalog.json` (payload of the planned catalog endpoint) |
+| 12 | dashboard catalog | `addons/catalog.json` and its copy in the backend, `backend-service/src/generated/sensor-catalog.json` | sensor and event pages: kind, what, columns, artefacts (`GET /api/v1/sensors/catalog`, `/api/v1/sensors/{sensor}/page`, `/api/v1/event/{id}`) | rendered from the manifests |
 | 13 | pause roster | `scripts/honeypot-pause.sh` `CLASSIFICATION` (Compose) and the `apiary.pause` stack labels (Swarm) | pause verdict | label generated in the stack |
 | 14 | log pruning | `arcane/home/honeypot-utilities/analysis/log-maintenance.sh` | retention of the sensor's log directory | out of scope |
 

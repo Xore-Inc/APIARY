@@ -56,6 +56,9 @@ ADDONS = "addons"
 SCHEMA = "addons/schema/addon.schema.json"
 TEMPLATE = "addons/_template/addon.yaml"
 CATALOG = "addons/catalog.json"
+# The same file inside the backend's build context: it serves the catalog
+# (backend-service/src/sensor_catalog.rs).
+BACKEND_CATALOG = "arcane/home/honeypot-dashboard/backend-service/src/generated/sensor-catalog.json"
 GUARD = "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
 FILEBEAT = "arcane/home/honeypot-elk/analysis/filebeat.yml"
 # #4806: the elk stack mounts filebeat.yml as the versioned config elk_filebeat_config_vN,
@@ -593,6 +596,11 @@ def catalog_entry(a: dict) -> dict:
     }
 
 
+def write_catalog(tree: Tree, addons: list[dict]) -> None:
+    for path in (CATALOG, BACKEND_CATALOG):
+        tree.write(path, render_catalog(addons))
+
+
 def render_catalog(addons: list[dict]) -> str:
     doc = {
         "_generated": GENERATED_NOTE.format(src="addons/*/addon.yaml"),
@@ -985,7 +993,7 @@ def render_all(tree: Tree, addons: list[dict]) -> None:
             if a["status"] == "enabled":
                 tree.write(stack_path(a), render_stack(a, images(tree, a)))
     render_regions(tree, addons)
-    tree.write(CATALOG, render_catalog(addons))
+    write_catalog(tree, addons)
 
 
 def cmd_render(tree: Tree, check: bool, out: Path | None) -> int:
@@ -1110,7 +1118,7 @@ def enable(tree: Tree, name: str, adopt: bool = False, allow_example: bool = Fal
                 fb = _remove_persona(fb, a)
         write_filebeat(tree, fb)
     render_regions(tree, addons)
-    tree.write(CATALOG, render_catalog(addons))
+    write_catalog(tree, addons)
     return a
 
 
@@ -1136,7 +1144,7 @@ def disable(tree: Tree, name: str) -> dict:
     rules = write_rules(tree, remove_rules, a)
     tree.write(FIREWALL, remove_firewall(tree.need(FIREWALL), a, compose_rules(rules)))
     render_regions(tree, addons)
-    tree.write(CATALOG, render_catalog(addons))
+    write_catalog(tree, addons)
     return a
 
 
