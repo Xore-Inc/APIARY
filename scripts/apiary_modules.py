@@ -190,7 +190,8 @@ def platform_tool(root: Path) -> types.ModuleType:
         file = Path(folder) / "platform_file.py"
         file.write_bytes(modules.show("apiary-build", commit, "tools/platform_file.py"))
         spec = importlib.util.spec_from_file_location("platform_file", file)
-        assert spec and spec.loader
+        if not spec or not spec.loader:
+            raise Problem("apiary-build's platform_file.py cannot be loaded")
         tool = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(tool)
     return tool
