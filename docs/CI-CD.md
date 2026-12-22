@@ -49,8 +49,7 @@ a red job is the evidence for pinning the matching `quality.yml` job to
 retired in-repo frontend's pure logic) left with it in #3749,
 together with the four `frontend-next*` Quality jobs and the design-lab
 read-only job. The production dashboard, Xore-Inc/apiary-dashboard, runs its
-own suites in that repository's CI. The record of the pilot stays in
-[frontend-mutation-pilot.md](frontend-mutation-pilot.md).
+own suites in that repository's CI. The pilot's results are in #3326.
 
 Container images are built for pull requests. A push to `main` or a version tag
 publishes the custom images to the repository's GitHub Container Registry.
@@ -1591,8 +1590,7 @@ measurement noise: identical work on the same model spread **62%** (78.2 vs
 **15-27** with seven instances live. #1947's whole premise is that scores
 separated by less than the error bar are not results, so a benchmark run
 taken against an unknown, CI-driven load is not a measurement -- see
-`docs/benchmarks/plans/2026-09-05-1947-resume-plan.md` step P5, which cannot
-be answered at all without this.
+#1947, whose last step cannot be answered at all without this.
 
 Seven was never a measured optimum; it was the ceiling #2572 allowed once
 one instance stopped serialising the matrix. The CPU swap (Xeon Silver 4110
