@@ -87,6 +87,9 @@ tests/test_claims.py::ReviewQueueFreshnessTest # era class reference; same sourc
 analysis/ghidra/training # training tree of the dropped round 7; only corpus/ and export_to_ollama.sh remain
 analysis/ghidra/training/TOOLCHAIN.md # Unsloth trainer record, removed in #3923 with the dropped round 7
 
+# --- CAPEv2's own source tree, on the host only ---
+modules/machinery/capekvm.py # path inside CAPEv2, not this repository's modules/
+
 # --- upstream JustVugg/colibri clone, pinned at ce370e8 in
 #     docs/local-llm-model-evaluation.md (#3199) ---
 # These name files in the colibri clone this repo reads as an oracle, not

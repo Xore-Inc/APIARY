@@ -56,6 +56,7 @@ ADDONS = "addons"
 SCHEMA = "addons/schema/addon.schema.json"
 TEMPLATE = "addons/_template/addon.yaml"
 CATALOG = "addons/catalog.json"
+MODULES = "modules/apiary-sensors.json"
 # The same file inside the backend's build context: it serves the catalog
 # (backend-service/src/sensor_catalog.rs).
 BACKEND_CATALOG = "arcane/home/honeypot-dashboard/backend-service/src/generated/sensor-catalog.json"
@@ -764,7 +765,9 @@ def _markers(region: str) -> tuple[str, str]:
 
 def _region_span(lines: list[str], region: str) -> tuple[int, int] | None:
     begin, end = _markers(region)
-    starts = [i for i, s in enumerate(lines) if s.strip() == begin]
+    # scripts/apiary_modules.py writes the same regions and names itself in the parentheses.
+    prefix = begin.split("(")[0]
+    starts = [i for i, s in enumerate(lines) if s.strip().startswith(prefix)]
     ends = [i for i, s in enumerate(lines) if s.strip() == end]
     if not starts and not ends:
         return None
@@ -793,6 +796,7 @@ def set_region(text: str, region: str, body: list[str], anchor) -> str:
     else:
         start, stop = span[0], span[1] + 1
         indent = lines[span[0]][: len(lines[span[0]]) - len(lines[span[0]].lstrip())]
+        begin = lines[span[0]].strip()
     block = []
     if body:
         block = [indent + begin + "\n"] + [indent + b + "\n" for b in body] + [indent + end + "\n"]
@@ -993,8 +997,10 @@ def render_all(tree: Tree, addons: list[dict]) -> None:
                 tree.write(f.relative_to(tree.root).as_posix(), None)
             if a["status"] == "enabled":
                 tree.write(stack_path(a), render_stack(a, images(tree, a)))
-    render_regions(tree, addons)
-    write_catalog(tree, addons)
+    if not (tree.root / MODULES).is_file():
+        # Else scripts/apiary_modules.py writes the shared files, from the pinned modules.
+        render_regions(tree, addons)
+        write_catalog(tree, addons)
 
 
 def cmd_render(tree: Tree, check: bool, out: Path | None) -> int:
