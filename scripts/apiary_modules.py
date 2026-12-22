@@ -30,7 +30,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ops/swarm"))
-import modules  # noqa: E402
+import module_pins  # noqa: E402
 
 HUB = "10.8.0.2"
 GUARD = "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
@@ -174,7 +174,7 @@ def catalog(docs: dict[str, dict]) -> str:
 
 def render(root: Path, old: dict[str, dict] | None = None) -> dict[str, str]:
     """{path: new text} of every shared file that is out of date."""
-    docs = modules.documents(root)
+    docs = module_pins.documents(root)
     old = old or docs
     nodes = json.loads((root / "modules/nodes.json").read_text(encoding="utf-8"))
     out: dict[str, str] = {}
@@ -206,10 +206,10 @@ def render(root: Path, old: dict[str, dict] | None = None) -> dict[str, str]:
 
 def platform_tool(root: Path) -> types.ModuleType:
     """apiary-build's platform_file.py at the locked commit."""
-    commit = modules.lock(root)["apiary-build"]["commit"]
+    commit = module_pins.lock(root)["apiary-build"]["commit"]
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / "platform_file.py"
-        file.write_bytes(modules.show("apiary-build", commit, "tools/platform_file.py"))
+        file.write_bytes(module_pins.show("apiary-build", commit, "tools/platform_file.py"))
         spec = importlib.util.spec_from_file_location("platform_file", file)
         assert spec and spec.loader
         tool = importlib.util.module_from_spec(spec)
@@ -247,7 +247,7 @@ def moved_differently(own: dict, docs: dict[str, dict]) -> list[str]:
 
 def pin_problems(root: Path) -> list[str]:
     out = []
-    for repo, pin in modules.lock(root).items():
+    for repo, pin in module_pins.lock(root).items():
         if not re.fullmatch(r"[0-9a-f]{40}", pin["commit"]):
             out.append(f"{repo}: the lock needs a full commit id")
         if "sha256" in pin:
@@ -260,11 +260,11 @@ def pin_problems(root: Path) -> list[str]:
 def source_problems(root: Path) -> list[str]:
     """The locked commit must be on the module's main and really hold the pinned file."""
     out = []
-    for repo, pin in modules.lock(root).items():
-        if not modules.on_main(repo, pin["commit"]):
+    for repo, pin in module_pins.lock(root).items():
+        if not module_pins.on_main(repo, pin["commit"]):
             out.append(f"{repo}: {pin['commit'][:12]} is not on its main branch")
         elif "sha256" in pin:
-            body = modules.show(repo, pin["commit"], "platform.json")
+            body = module_pins.show(repo, pin["commit"], "platform.json")
             if hashlib.sha256(body).hexdigest() != pin["sha256"]:
                 out.append(
                     f"{repo}: platform.json at {pin['commit'][:12]} is not modules/{repo}.json"
@@ -285,7 +285,7 @@ def loopback_problems(docs: dict[str, dict]) -> list[str]:
 def check(root: Path) -> list[str]:
     if found := pin_problems(root):
         return found
-    docs = modules.documents(root)
+    docs = module_pins.documents(root)
     if out := source_problems(root):
         return out
     out = loopback_problems(docs)
@@ -306,8 +306,8 @@ def write(root: Path, files: dict[str, str]) -> None:
 
 
 def update(root: Path, repo: str, ref: str) -> None:
-    old = modules.documents(root)
-    clone = modules.clone(repo)
+    old = module_pins.documents(root)
+    clone = module_pins.clone(repo)
     subprocess.run(["git", "-C", str(clone), "fetch", "-q", "origin", ref], check=True)
     commit = subprocess.run(
         ["git", "-C", str(clone), "rev-parse", "FETCH_HEAD^{commit}"],
@@ -315,13 +315,13 @@ def update(root: Path, repo: str, ref: str) -> None:
         capture_output=True,
         text=True,
     ).stdout.strip()
-    lock = modules.lock(root)
+    lock = module_pins.lock(root)
     lock[repo] = {"commit": commit}
     if repo != "apiary-build":
-        body = modules.show(repo, commit, "platform.json")
+        body = module_pins.show(repo, commit, "platform.json")
         (root / "modules" / f"{repo}.json").write_bytes(body)
         lock[repo]["sha256"] = hashlib.sha256(body).hexdigest()
-    (root / modules.LOCK).write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n")
+    (root / module_pins.LOCK).write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n")
     print(f"{repo} pinned at {commit}")
     write(root, render(root, old))
 
