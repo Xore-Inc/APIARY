@@ -1648,6 +1648,15 @@ is stopped, or the rows wait for a runner that never comes.
   tool cache, Go, cargo, bun, npm) sit on a cache image every VM gets a
   throwaway copy of; only a trusted seed run writes it back.
 
+- **Boot.** The namespace does not survive a reboot on its own (#4881). On
+  precision, install the script and its unit once:
+
+  ```bash
+  sudo install -m 0755 scripts/github-ci-runner/fc-netns.sh /usr/local/libexec/apiary-fc-netns.sh
+  sudo install -m 0644 scripts/github-ci-runner/apiary-fc-netns.service /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now apiary-fc-netns.service
+  ```
+
 Setup, the controller's run mode and the removal procedure are on #4460.
 
 ### Docker-group membership is an accepted trade-off, not an isolation gap (#2780)
