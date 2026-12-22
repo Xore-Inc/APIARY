@@ -131,7 +131,8 @@ dionaea sees the tftp-relay's address, and the relay sees the tunnel peer
 (#4180). The relay's `sessions.json` maps its port to `client_ip` and
 `client_port`; when the client is the tunnel peer, `client_port` is
 portbridge's `via_port` and the ordinary UDP join answers. Lines from a relay
-that didn't log `client_port` yet come out `unmatched`.
+that didn't log `client_port` yet come out `unmatched`. dionaea's connection
+events and its incident records are both joined this way.
 
 ## UDP: refresh lines
 
