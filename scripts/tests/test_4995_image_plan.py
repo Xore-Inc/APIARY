@@ -359,7 +359,7 @@ def run(hours: float, conclusion: str | None = "success", title: str | None = No
     created = NOW - timedelta(hours=hours)
     return {
         "id": int(hours * 10),
-        "created_at": created.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "created_at": created.strftime("%Y-%m-%dT%H:%M:%SZ"),  # utc-verified: NOW is UTC
         "conclusion": conclusion,
         "status": "completed" if conclusion else "in_progress",
         "display_title": nightly.FULL_TITLE if title is None else title,
