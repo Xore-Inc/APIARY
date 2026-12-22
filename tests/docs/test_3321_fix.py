@@ -115,14 +115,17 @@ def test_only_pushing_events_generate_one():
 
 def test_the_key_is_the_pushed_digest_not_a_tag():
     workflow = _load(CONTAINERS)
-    build = [
+    # #4995: two tries, and the `build` step passes on the digest of the one
+    # that succeeded.
+    tries = [
         s for s in _steps(workflow) if s.get("uses", "").startswith("docker/build-push-action@")
     ]
-    assert len(build) == 1
-    assert build[0].get("id") == "build", (
-        "docker/build-push-action needs `id: build` for steps.build.outputs.digest "
-        "to be addressable (#3321)"
-    )
+    assert [s.get("id") for s in tries] == ["build_try", "build_retry"]
+    recorded = next(s for s in _steps(workflow) if s.get("id") == "build")
+    for step in tries:
+        assert f"steps.{step['id']}.outputs.digest" in recorded["env"]["DIGEST"], (
+            "steps.build.outputs.digest must be the digest docker/build-push-action pushed (#3321)"
+        )
     generate = _step_running(workflow, "generate-image-sbom.sh")
     digest = generate.get("env", {}).get("IMAGE_DIGEST", "")
     assert "steps.build.outputs.digest" in digest, (
