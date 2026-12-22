@@ -4,7 +4,7 @@
 # a 9.x client against an 8.x server is unsupported. Dependabot ignores majors
 # of this package for this directory (.github/dependabot.yml); 9.x minors and
 # patches flow.
-elasticsearch==9.6.1
+elasticsearch==9.6.2
 
 # ML core
 scikit-learn==1.10.0
@@ -34,7 +34,7 @@ torch==2.16.0+cpu
 
 # Outlier detection (HBOS). Pulls in numba+llvmlite -- see the numpy pin
 # above; this is the version set verified to install together on 3.15.
-pyod==3.6.9
+pyod==3.6.10
 numba==0.68.1
 llvmlite==0.50.0
 

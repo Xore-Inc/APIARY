@@ -241,6 +241,23 @@ updates:
 
   # #4245: the LLM benchmark harness venv (pydantic shares llm-worker's pin).
   - package-ecosystem: pip
+    directory: /vault-worker
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Berlin
+    groups:
+      python-compatible:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: elasticsearch
+        update-types: ["version-update:semver-major"]
+    labels: [dependencies, python]
+
+  # #4245: the LLM benchmark harness venv (pydantic shares llm-worker's pin).
+  - package-ecosystem: pip
     directory: /analysis/llm-bench
     schedule:
       interval: weekly
