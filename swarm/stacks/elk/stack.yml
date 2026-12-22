@@ -376,7 +376,28 @@ services:
     networks: [es]
     cap_drop: [ALL]
     healthcheck:
-      test: ["CMD-SHELL", "pgrep -x capture >/dev/null 2>&1"]
+      # Alive is not enough: a capture whose reader is stuck keeps running and
+      # indexes nothing (#1497). It is stuck when newer raw files wait and the
+      # newest indexed one has not changed for an hour; a quiet network stages
+      # no files and stays healthy (#3170, #4908). A literal block on purpose:
+      # folded into one line, a comment would switch off everything after it.
+      test:
+        - CMD-SHELL
+        - |
+          pgrep -x capture >/dev/null 2>&1 || exit 1
+          raw=$$(ls /opt/arkime/raw 2>/dev/null | sed -n 's/^log\.pcap\.\([0-9]*\)$$/\1/p' | sort -n | tail -1)
+          # Elasticsearch trouble must not restart capture (#3170): no answer, no verdict.
+          answer=$$(printf 'user = "%s"\n' "$$(cat /run/secrets/arkime_es_basic_auth)" |
+            curl -s --max-time 5 -K - -H 'Content-Type: application/json' -d '{"size":1,"sort":[{"num":"desc"}],"query":{"prefix":{"name":"/opt/arkime/raw/log.pcap."}},"_source":["name"]}' "$$ARKIME__elasticsearch/arkime_files_v30/_search") || exit 0
+          indexed=$$(printf '%s' "$$answer" | grep -o 'log\.pcap\.[0-9]*' | head -1 | grep -o '[0-9]*$$')
+          [ -n "$$indexed" ] || exit 0
+          state=/tmp/.arkime-indexed
+          if [ $$(($${raw:-0} - indexed)) -lt 60 ] || [ "$$(cat $$state 2>/dev/null)" != "$$indexed" ]; then
+            echo "$$indexed" >$$state
+            exit 0
+          fi
+          # Behind, and the same newest file as before: stuck once that lasts an hour.
+          [ $$(($$(date +%s) - $$(stat -c %Y $$state))) -lt 3600 ]
       interval: 60s
       timeout: 10s
       retries: 3

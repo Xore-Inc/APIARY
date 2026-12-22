@@ -337,30 +337,38 @@ for entry in "${GUARDED_BRIDGES[@]}"; do
 done
 
 # ---------------------------------------------------------------------------
-section "Stack containers (hp-*/sbx-* only -- this host also runs unrelated stacks: dockge, pihole, ghidra/ollama, ghosts-*, etc.)"
+section "Stack containers (swarm tasks and hp-*/sbx-*; anything else on this host is not ours)"
 # #3312: `if containers=$(docker ps -a | grep -E '^(hp-|sbx-)')` fused two
 # different answers into one FAIL. grep exits 1 when nothing matches, so a host
 # with no stack containers at all was reported as "could not enumerate
 # containers (docker ps failed)" -- a claim about the tool, printed when the
 # truth is a claim about the deployment, and the reader had no way to tell
 # which. Enumeration and emptiness are now decided separately.
-all_containers=$(docker ps -a --format '{{.Names}}\t{{.Image}}' 2>&1)
+#
+# #4906: a swarm task is named <stack>_<service>.<slot>.<task id>, so the name
+# filter alone skipped every service that moved to a stack. The inventory is
+# "<name>\t<container>": a task goes by its service name, which is what the
+# exception lists below use, and only running tasks count (swarm keeps a few
+# finished ones around).
+all_containers=$(docker ps -a --format '{{.Names}}\t{{.State}}\t{{.Label "com.docker.swarm.service.name"}}' 2>&1)
 if [ $? -ne 0 ]; then
   bad "could not enumerate containers (docker ps failed: ${all_containers//$'\n'/ })"
   containers=''
-elif ! containers=$(grep -E '^(hp-|sbx-)' <<<"$all_containers"); then
-  bad "no hp-* or sbx-* container exists on this host at all -- the honeypot stack is not deployed here (or every one of its containers was removed). This is not a docker failure"
+elif ! containers=$(awk -F'\t' '
+    $3 != "" { if ($2 == "running") print $3 "\t" $1; next }
+    /^(hp-|sbx-)/ { print $1 "\t" $1 }' <<<"$all_containers" | sort -u | grep .); then
+  bad "no swarm task and no hp-* or sbx-* container exists on this host at all -- the honeypot stack is not deployed here (or every one of its containers was removed). This is not a docker failure"
   containers=''
 fi
 if [ -n "$containers" ]; then
   privileged_others=""
-  while IFS=$'\t' read -r name _; do
+  while IFS=$'\t' read -r name container; do
     [ -z "$name" ] && continue
-    is_priv=$(docker inspect "$name" --format '{{.HostConfig.Privileged}}' 2>/dev/null || echo false)
+    is_priv=$(docker inspect "$container" --format '{{.HostConfig.Privileged}}' 2>/dev/null || echo false)
     if [ "$is_priv" = "true" ] && [ "$name" != "hp-tanner-docker" ]; then
       privileged_others="$privileged_others $name"
     fi
-    sock=$(docker inspect "$name" --format '{{range .Mounts}}{{.Source}} {{end}}' 2>/dev/null | grep -o '/var/run/docker.sock' || true)
+    sock=$(docker inspect "$container" --format '{{range .Mounts}}{{.Source}} {{end}}' 2>/dev/null | grep -o '/var/run/docker.sock' || true)
     # #2877: hp-arcane's socket mount is deliberate and already documented --
     # it is the deploy control plane, and a manager that creates containers on
     # this host cannot do its job without the socket. So FAIL was the wrong
@@ -374,8 +382,12 @@ if [ -n "$containers" ]; then
     # named on every run, not failing the run.
     if [ -n "$sock" ] && [ "$name" = "hp-arcane" ]; then
       info "$name mounts /var/run/docker.sock (root-equivalent) -- deliberate and permanent: the deploy control plane cannot create containers on this host without it. Reported, not failed; see CAP_EXCEPTIONS below, which depends on this line existing"
-    elif [ -n "$sock" ] && [ "$name" != "hp-tanner-docker" ] && [ "$name" != "hp-services-adapter" ] && [ "$name" != "hp-autoheal" ] && [ "$name" != "hp-docker-socket-proxy" ]; then
-      bad "$name mounts /var/run/docker.sock (root-equivalent) -- not one of the known, deliberate exceptions"
+    elif [ -n "$sock" ]; then
+      case "$name" in
+        hp-tanner-docker | hp-services-adapter | hp-autoheal | hp-docker-socket-proxy) : ;;
+        backend-workers_services-adapter | utilities_docker-socket-proxy) : ;;
+        *) bad "$name mounts /var/run/docker.sock (root-equivalent) -- not one of the known, deliberate exceptions" ;;
+      esac
     fi
   done <<<"$containers"
   if [ -n "$privileged_others" ]; then
@@ -385,9 +397,9 @@ if [ -n "$containers" ]; then
   fi
 
   cap_offenders=""
-  for name in $(printf '%s\n' "$containers" | cut -f1); do
+  while IFS=$'\t' read -r name container; do
     [ -z "$name" ] && continue
-    caps=$(docker inspect "$name" --format '{{range .HostConfig.CapAdd}}{{.}} {{end}}' 2>/dev/null || true)
+    caps=$(docker inspect "$container" --format '{{range .HostConfig.CapAdd}}{{.}} {{end}}' 2>/dev/null || true)
     if grep -qE 'NET_ADMIN|NET_RAW' <<<"$caps"; then
       case "$name" in
         # #2877: hp-zeek-proxy triaged -- a genuine, deliberate NET_RAW/
@@ -397,11 +409,11 @@ if [ -n "$containers" ]; then
         # same real-traffic-capture role sbx-zeek/sbx-suricata/sbx-tcpdump
         # play for sandbox-detonation traffic -- not a regression, a
         # fourth member of the same class this list already exists for.
-        sbx-zeek | sbx-suricata | sbx-tcpdump | hp-zeek-proxy) : ;;
+        sbx-zeek | sbx-suricata | sbx-tcpdump | hp-zeek-proxy | elk_zeek-proxy) : ;;
         *) cap_offenders="$cap_offenders $name" ;;
       esac
     fi
-  done
+  done <<<"$containers"
   if [ -n "$cap_offenders" ]; then
     bad "NET_ADMIN/NET_RAW granted outside sbx-zeek/sbx-suricata/sbx-tcpdump:$cap_offenders"
   else
@@ -410,7 +422,7 @@ if [ -n "$containers" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-section "Container capability posture (hp-* containers)"
+section "Container capability posture (swarm tasks and hp-* containers)"
 # #2366: the fourth time capability hardening lapsed for a whole generation
 # of stacks (#89 -> #118 -> #133 -> #2366), because nothing here ever
 # checked capabilities -- a stack could drop every other mitigation and
@@ -445,8 +457,12 @@ CAP_EXCEPTIONS=(
   "hp-tanner-docker|deliberate privileged exception -- runs its own disposable nested Docker daemon on an isolated tanner_local network with a tmpfs /var/lib/docker, and never touches the host socket. Its containment is the network and the throwaway daemon, not its capability set"
   "hp-arcane|the deploy control plane itself -- a third-party manager image that runs as root against the real /var/run/docker.sock, which is root-equivalent by construction. Dropping capabilities inside a container that can create privileged containers on the host buys nothing; the exposure that matters for it is the socket mount, which the 'Stack containers' section above already reports separately, deliberately and by name"
 )
-# Empty since #3956 removed the last three rows with their containers.
-CAP_NOT_YET_HARDENED=()
+CAP_NOT_YET_HARDENED=(
+  # Every service this list used to name runs from a hardened stack today
+  # (#3587). These two are non-root already; only the formal drop is missing.
+  "ghidra_ghidra|#5069 -- runs as an unprivileged user, the stack does not set cap_drop yet"
+  "ghidra_statictools|#5069 -- runs as an unprivileged user, the stack does not set cap_drop yet"
+)
 
 # Returns the reason string for $1 if it appears in the remaining arguments.
 cap_listed_reason() {
@@ -463,10 +479,10 @@ cap_listed_reason() {
 
 cap_hardened_names=""
 if [ -n "${containers:-}" ]; then
-  while IFS=$'\t' read -r name _; do
+  while IFS=$'\t' read -r name container; do
     [ -z "$name" ] && continue
     case "$name" in sbx-*) continue ;; esac
-    capdrop=$(docker inspect "$name" --format '{{.HostConfig.CapDrop}}' 2>/dev/null || echo "")
+    capdrop=$(docker inspect "$container" --format '{{.HostConfig.CapDrop}}' 2>/dev/null || echo "")
     # Checked before either list, so a service that gets hardened starts
     # reporting OK immediately and its stale list entry is surfaced below --
     # being on a list can never mask real progress.
@@ -535,7 +551,7 @@ if [ -n "${containers:-}" ]; then
       # GITHUB_REPOSITORY is set for free under Actions; the default covers
       # the root systemd timer.
       owner_state=$(timeout 10 gh issue view "${owner_issue#\#}" \
-        --repo "${GITHUB_REPOSITORY:-Xore/APIARY}" --json state -q .state 2>/dev/null) || owner_state=""
+        --repo "${GITHUB_REPOSITORY:-Xore-Inc/APIARY}" --json state -q .state 2>/dev/null) || owner_state=""
       if [ "$owner_state" = "CLOSED" ]; then
         info "list hygiene: $listed_name names $owner_issue as its owner issue, and $owner_issue is closed -- repoint this entry at whatever now tracks the gap, or the list will silently rot the way #2825's closure did"
       fi
