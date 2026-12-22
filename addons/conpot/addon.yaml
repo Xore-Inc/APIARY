@@ -1,0 +1,138 @@
+# conpot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: conpot
+kind: sensor
+status: enabled
+description: >-
+  Conpot, Siemens S7-200 persona: S7comm, Modbus, EtherNet/IP, SNMP, BACnet and IPMI.
+issues: [3587, 3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-conpot@sha256:51aebb2632bb4abc43dc5b278eb41395175a4e6df82f65f7c6cddab495325d6d
+  source: arcane/home/honeypot-conpot/conpot
+stack:
+  name: sensor-conpot
+  service: conpot
+  subnet: 10.200.43.0/24
+  header: |
+    #3593 (phase 6, #3587 phase A): the base Conpot persona hp-conpot (template
+    s7_200, the flagship ICS surface) as a sensor stack, pinned to the
+    homeserver. Same container as the conpot service in
+    arcane/home/honeypot-conpot/compose.yml, which stays defined as the rollback
+    under the legacy profile (see README.md next to this file).
+
+    Differences a stack forces, and what covers them:
+    - The ports publish in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to them unless
+      they come from the VPS hub on wg0; the ports are listed in
+      ops/firewall/hosts/homeserver-swarm-host-ports.txt. The guard matches
+      only DNATed flows (#3769), so container traffic to 102/502/623 etc. on
+      the homeserver is unaffected, and no other service binds these ports.
+      The host ports are the Compose ones, so portbridge on the VPS is unchanged.
+    - `security_opt` is not supported. The homeserver runs daemon-wide
+      no-new-privileges (#3760); the image carries no setuid/setgid file
+      (#4797); non-root (conpot, 2000), cap_drop ALL, read_only.
+    - cap_add NET_BIND_SERVICE as on the five persona stacks (the template binds
+      internal 102/161/502/623 listeners).
+    - Compose's tmpfs `uid=2000,gid=2000` option has no swarm equivalent; the
+      tmpfs keeps Docker's default mode 1777 (as on the personas).
+    - autoheal does not act on swarm tasks; the restart policy and the
+      healthcheck replace it.
+
+    Reached from the VPS on public 102/502/44818 tcp and 161/623/47808 udp
+    (portbridge; the tcp rules carry a PROXY header, which the image's gevent
+    shim parses).
+
+    Docker's default tmpfs mode is 1777, writable for uid 2000.
+  command:
+    - sh
+    - -c
+    - |
+      until [ -f /markers/log-init.done ]; do sleep 3; done; exec /usr/bin/conpot --mibcache $$CONPOT_TMP --temp_dir $$CONPOT_TMP --template $$CONPOT_TEMPLATE --logfile $$CONPOT_LOG --config $$CONPOT_CONFIG
+  environment:
+    CONPOT_CONFIG: /etc/conpot/conpot.cfg
+    CONPOT_TEMPLATE: s7_200
+    CONPOT_LOG: /var/log/conpot/conpot.log
+    CONPOT_JSON_LOG: /var/log/conpot/conpot.json
+    CONPOT_TMP: /tmp/conpot
+    CONPOT_PROXY_PROTOCOL: '1'
+    TZ: Europe/Berlin
+  volumes:
+    - {type: tmpfs, target: /tmp/conpot}
+  read_only: true
+  cap_drop: [ALL]
+  cap_add: [NET_BIND_SERVICE]
+  healthcheck:
+    test: [CMD, python3, /usr/local/bin/conpot-healthcheck.py, modbus]
+    interval: 60s
+    timeout: 10s
+    retries: 3
+    start_period: 20s
+  resources:
+    cpus: "2.0"
+    memory: 1G
+  update_monitor: 120s
+  pause_reason: standalone ICS persona, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 102
+    host: 102
+    container: 102
+    attribution: proxy-protocol
+  - proto: tcp
+    public: 502
+    host: 502
+    container: 502
+    attribution: proxy-protocol
+  - proto: tcp
+    public: 44818
+    host: 44818
+    container: 44818
+    attribution: proxy-protocol
+  - proto: udp
+    public: 161
+    host: 19161
+    container: 161
+    attribution: tunnel-join
+  - proto: udp
+    public: 47808
+    host: 47808
+    container: 47808
+    attribution: tunnel-join
+  - proto: udp
+    public: 623
+    host: 623
+    container: 623
+    attribution: tunnel-join
+logs:
+  dir: conpot
+  file: conpot.json
+  mount: /var/log/conpot
+ingest:
+  read_from: enriched
+  index: honeypot-v2
+  persona:
+    persona_id: rheinwerk-water-s7-200
+    site_id: rheinwerk-intake
+    asset_id: plc-intake-01
+    organization: Rheinwerk Municipal Water
+enrichment:
+  roster: enrich_line
+dashboard:
+  kind: Conpot
+  what: "Industrial control protocol: the request an attacker sent and the response the emulated device served"
+  protocols: [snmp, modbus, s7comm, enip, bacnet, ipmi]
+  ingress: [portbridge]
+  columns:
+    - {header: protocol, field: data_type, badge: info}
+    - {header: event, field: event_type, mono: true}
+  artefacts:
+    - {label: Request, field: request}
+    - {label: Response served, field: response}
+  tops:
+    - {label: protocols, field: data_type}
+    - {label: requests, field: event_type}
+  measures:
+    - {label: connections, match: {eq: {field: event_type, values: [NEW_CONNECTION]}}}
+    - {label: requests answered, match: {has: request}}

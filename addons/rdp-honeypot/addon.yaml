@@ -1,0 +1,86 @@
+# rdp-honeypot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: rdp-honeypot
+kind: sensor
+status: enabled
+description: >-
+  RDP decoy: connection cookies, requested security protocols and offered credentials.
+issues: [3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-rdp-honeypot@sha256:a51ed0bb5ad2a2fd748071d72c3cade7216f7ab630bc38ef934fb9e4bfd62581
+  source: arcane/home/honeypot-rdp-honeypot/rdp-honeypot
+stack:
+  name: sensor-rdp
+  service: rdp
+  subnet: 10.200.23.0/24
+  header: |
+    #3593 (phase 6): the RDP decoy hp-rdp-honeypot as a sensor stack, pinned
+    to the homeserver. Same container as
+    arcane/home/honeypot-rdp-honeypot/compose.yml, which stays defined as the
+    rollback (see README.md next to this file).
+
+    Differences a stack forces, and what covers them:
+    - The port publishes in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW DNATed flows to 3389
+      unless they come from the VPS hub on wg0 (or a local container to
+      10.8.0.2). RDP to the libvirt guests (win11-cape, win11-ghosts) is never
+      DNATed and keeps working (#3769).
+    - `security_opt` is not supported. Gate (#3593): non-root (65534), cap_drop
+      ALL, read_only, FROM scratch with no setuid/setgid file or file
+      capability (checked on this digest 2026-11-07).
+    - The healthcheck is restated from the Compose service (30 s; the image's
+      own default is 300 s) because the lint requires it in the stack.
+
+    Reached from the VPS on public 3389 (portbridge, PROXY header).
+  environment:
+    LISTEN_ADDR: :3389
+    LOG_FILE: /var/log/honeypot/rdp-honeypot.json
+    PROXY_PROTOCOL: '1'
+    MAX_CLIENTS: '4096'
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: [CMD, /rdp-honeypot, -healthcheck]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 5s
+  resources:
+    cpus: "1.0"
+    memory: 256M
+  pause_reason: standalone RDP decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 3389
+    host: 3389
+    container: 3389
+    attribution: proxy-protocol
+logs:
+  dir: rdp-honeypot
+  file: rdp-honeypot.json
+ingest:
+  read_from: enriched
+  index: honeypot-v2
+enrichment:
+  roster: enrich_line
+dashboard:
+  kind: RDP honeypot
+  what: "RDP: the credentials offered and the security protocols requested"
+  protocols: [rdp]
+  ingress: [portbridge]
+  columns:
+    - {header: event, field: event, mono: true}
+    - {header: username, field: [canonical_user, username], mono: true}
+    - {header: password, field: canonical_pass, mono: true}
+    - {header: requested protocols, field: requested_protocols}
+  artefacts:
+    - {label: Captured exchange, field: data}
+  tops:
+    - {label: cookie usernames, field: username}
+    - {label: requested protocols, field: requested_protocols}
+  measures:
+    - {label: RDP connections, match: {eq: {field: event, values: [connect]}}}
+    - {label: usernames offered, match: {has: username}}

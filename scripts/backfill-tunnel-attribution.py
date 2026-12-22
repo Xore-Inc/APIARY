@@ -19,8 +19,8 @@ The rule is the worker's rule (backend-service ip_enrichment/viamap.rs
   `via_port`, and the time the *connection* started -- the earliest line of
   the session for sensors that name sessions (cowrie `session`, conpot `id`,
   mailoney `src_port` + `session_id`, dionaea's connection `id`), otherwise the line's own time.
-* A dial matches when it was stamped up to DIAL_LEAD_SECONDS before that
-  start or CLOCK_SKEW_SECONDS after it, on a compatible transport, and on the
+* A dial matches when it was stamped up to DIAL_LEAD_SECONDS (galah:
+  GALAH_DIAL_LEAD_SECONDS) before that start or CLOCK_SKEW_SECONDS after it, on a compatible transport, and on the
   same target port where the sensor's listen port is known to equal it.
 * TCP: every matching dial must name the same client, or the document is
   AMBIGUOUS. Where the sensor does not say which port portbridge dialled, a
@@ -89,6 +89,9 @@ TUNNEL_PEER_IP = "10.8.0.1"
 LOOPBACK_IPS = ("127.0.0.1", "::1")
 CLOCK_SKEW_SECONDS = 2
 DIAL_LEAD_SECONDS = 4
+# galah stamps its line when the LLM answer is finished, up to its 100 s
+# WriteTimeout after the connection opened (#4994).
+GALAH_DIAL_LEAD_SECONDS = 100 + DIAL_LEAD_SECONDS
 UDP_SESSION_MAX_AGE_SECONDS = 3600
 # mailoney names its connections by src_port + a session counter that restarts
 # with the container (#3815); a session start older than this is not trusted.
@@ -262,14 +265,19 @@ class Portbridge:
 
 
 def resolve(
-    pb: Portbridge, via_port: int, at: float, want_port: int = 0, transport: str = UNKNOWN
+    pb: Portbridge,
+    via_port: int,
+    at: float,
+    want_port: int = 0,
+    transport: str = UNKNOWN,
+    tcp_lead: int = DIAL_LEAD_SECONDS,
 ) -> tuple[str, str | None, int | None]:
     """The worker's join (viamap.rs `resolve`). Returns (outcome, client, dial time)."""
     if not via_port:
         return NO_PORT, None, None
     if not at:
         return NO_TIME, None, None
-    lead = UDP_SESSION_MAX_AGE_SECONDS if transport == UDP else DIAL_LEAD_SECONDS
+    lead = UDP_SESSION_MAX_AGE_SECONDS if transport == UDP else tcp_lead
     lo, hi = at - lead, at + CLOCK_SKEW_SECONDS
 
     def fits(d: Dial) -> bool:
@@ -322,6 +330,7 @@ class Need:
     transport: str
     # (honeypot-relative path, value it must still hold, new value with {ip})
     writes: tuple = ()
+    lead: int = DIAL_LEAD_SECONDS
 
 
 def sensor_of(source: dict) -> str:
@@ -400,14 +409,16 @@ def classify(source: dict) -> tuple[str | None, list]:
         if str(h.get("port")) == GALAH_PROXIED_PORT:
             return PROXIED, []
         writes = (("src_ip", TUNNEL_PEER_IP, "{ip}"), ("srcIP", TUNNEL_PEER_IP, "{ip}"))
+        want_port = as_port(h.get("port"))
         return None, [
             Need(
                 as_port(h.get("srcPort")),
                 parse_time(h.get("eventTime")),
                 None,
-                as_port(h.get("port")),
+                want_port,
                 TCP,
                 writes,
+                GALAH_DIAL_LEAD_SECONDS if want_port else DIAL_LEAD_SECONDS,
             )
         ]
 
@@ -526,7 +537,9 @@ def decide(source: dict, pb: Portbridge, starts: dict) -> Decision:
                 at = need.line_at  # a counter that restarted, not this connection's start
             else:
                 at = min(start, need.line_at)
-        outcome, ip, dial_at = resolve(pb, need.via_port, at, need.want_port, need.transport)
+        outcome, ip, dial_at = resolve(
+            pb, need.via_port, at, need.want_port, need.transport, need.lead
+        )
         outcomes.append(outcome)
         if outcome == ATTRIBUTED:
             lags.append(round(at - dial_at))

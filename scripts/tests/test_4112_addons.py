@@ -153,6 +153,24 @@ class RepoState(unittest.TestCase):
             if a["status"] in ("pilot", "enabled"):
                 self.assertIn(f"## {a['name']} ({a['status']})", out)
 
+    def test_parity_can_compare_with_a_commit(self):
+        root = scratch()
+        self.addCleanup(shutil.rmtree, root)
+        git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "base", "--no-verify"]):
+            subprocess.run([*git, *args], check=True)
+        rc, out, _ = run(root, "parity", "hellpot", "--against", "HEAD")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("stack.yml at HEAD: the manifest renders the same", out)
+
+        edit(root, "addons/hellpot/addon.yaml", lambda t: t.replace("memory: 512M", "memory: 600M"))
+        self.assertEqual(run(root, "render")[0], 0)
+        self.assertEqual(run(root, "parity", "hellpot")[0], 0, "its own output always matches")
+        rc, out, _ = run(root, "parity", "hellpot", "--against", "HEAD")
+        self.assertEqual(rc, 1)
+        self.assertIn("600M", out)
+        self.assertEqual(run(root, "parity", "hellpot", "--against", "nope")[0], 1)
+
     def test_the_digest_has_one_owner(self):
         tree = addon.Tree(ROOT)
         for a in addon.load(tree):
@@ -172,7 +190,12 @@ class RepoState(unittest.TestCase):
     def test_catalog_one_row_per_sensor(self):
         cat = json.loads((ROOT / addon.CATALOG).read_text(encoding="utf-8"))
         ids = [s["id"] for s in cat["sensors"]]
-        want = [a["name"] for a in addon.load(addon.Tree(ROOT)) if a["status"] != "example"]
+        want = [
+            a["name"]
+            for a in addon.load(addon.Tree(ROOT))
+            # snare ships no events itself (tanner records them), so it has no page.
+            if a["status"] != "example" and a["ingest"]["read_from"] != "none"
+        ]
         self.assertEqual(ids, want)
         self.assertEqual(len(ids), len(set(ids)))
         for s in cat["sensors"]:
@@ -240,8 +263,8 @@ class InvalidManifests(unittest.TestCase):
 
     def test_subnet_of_a_hand_written_stack(self):
         # 10.200.42.0 is dns-honeypot's; take one a non-add-on stack uses instead.
-        theirs = yaml.safe_load((ROOT / "swarm/stacks/sensor-cowrie/stack.yml").read_text())
-        subnet = next(iter(theirs["networks"].values()))["ipam"]["config"][0]["subnet"]
+        theirs = yaml.safe_load((ROOT / "swarm/stacks/kibana/stack.yml").read_text())
+        subnet = theirs["networks"]["front"]["ipam"]["config"][0]["subnet"]
         self.reject("endlessh", lambda t: t.replace("10.200.9.0/24", subnet), "also used by")
 
     def test_manifest_drifts_from_the_stack_file(self):
@@ -258,6 +281,37 @@ class InvalidManifests(unittest.TestCase):
             "endlessh",
             lambda t: t.replace("attribution: proxy-protocol", "attribution: tunnel-join"),
             "RULES",
+        )
+
+    def test_compose_form_replaces_the_single_service_fields(self):
+        self.reject(
+            "dionaea",
+            lambda t: t.replace("  service: dionaea\n", "  service: dionaea\n  pause: safe\n", 1),
+            "stack.compose carries the whole stack; drop pause",
+        )
+
+    def test_compose_ports_must_match_the_declared_ones(self):
+        self.reject(
+            "dionaea", lambda t: t.replace("    host: 1069\n", "    host: 1070\n"), "publishes"
+        )
+
+    def test_public_port_needs_an_attribution(self):
+        self.reject(
+            "hellpot",
+            lambda t: t.replace("    attribution: tunnel-join\n", ""),
+            "public and attribution go together",
+        )
+
+    def test_event_less_sensor_has_no_dashboard_entry(self):
+        self.reject(
+            "endlessh", lambda t: t.replace("read_from: raw", "read_from: none"), "ships no events"
+        )
+
+    def test_conpot_persona_needs_the_roster_loop(self):
+        self.reject(
+            "conpot-guardian",
+            lambda t: t.replace("roster: enrich_line", "roster: enrich_galah_line"),
+            "enrichment roster",
         )
 
     def test_scaffold_needs_filling_in(self):
@@ -350,6 +404,25 @@ class InstallCycle(unittest.TestCase):
     def guard_rows(self) -> list:
         return addon.guard_row_list((self.root / addon.GUARD).read_text())
 
+    def lint_stacks(self) -> None:
+        """The stack lint, after recording the config version the edit made (as the
+        docs say to). The record is put back, so byte comparisons stay about the add-on."""
+        lock = self.root / "swarm/stacks/config-versions.json"
+        before = lock.read_bytes()
+        lint = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts/check-swarm-stacks.py"),
+                "--root",
+                str(self.root),
+                "--record-configs",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        lock.write_bytes(before)
+        self.assertEqual(lint.returncode, 0, lint.stdout + lint.stderr)
+
     def tailed(self) -> list:
         return addon.honeypot_json_paths((self.root / addon.FILEBEAT).read_text())
 
@@ -387,12 +460,7 @@ class InstallCycle(unittest.TestCase):
         self.assertEqual(self.fw(), fw)
         rc, out, err = run(self.root, "check")
         self.assertEqual(rc, 0, out + err)
-        lint = subprocess.run(
-            [sys.executable, str(ROOT / "scripts/check-swarm-stacks.py"), "--root", str(self.root)],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(lint.returncode, 0, lint.stdout + lint.stderr)
+        self.lint_stacks()
         adopted = snapshot(self.root)
         cat = json.loads((self.root / addon.CATALOG).read_text())
         states = {s["id"]: s["status"] for s in cat["sensors"]}
@@ -441,6 +509,43 @@ class InstallCycle(unittest.TestCase):
             stack_rules, addon.compose_rules((self.root / addon.VPS_COMPOSE).read_text())
         )
 
+    def test_adopting_everything_changes_no_deployed_value(self):
+        """The rest of the migration, batch by batch or at once, is a no-op on the live specs."""
+        names = [a["name"] for a in addon.load(addon.Tree(self.root)) if a["status"] == "pilot"]
+        self.assertGreaterEqual(set(names), set(PILOTS))
+        paths = {
+            a["name"]: self.root / addon.stack_path(a)
+            for a in addon.load(addon.Tree(self.root), names)
+        }
+
+        def stacks() -> dict:
+            return {
+                n: addon.without_extensions(yaml.safe_load(p.read_text())) for n, p in paths.items()
+            }
+
+        def shared() -> tuple:
+            fb = yaml.safe_load((self.root / addon.FILEBEAT).read_text())
+            keyed = [json.dumps(x, sort_keys=True) for x in fb.pop("processors")]
+            paths_of = sorted(fb["filebeat.inputs"][0].pop("paths"))
+            # A persona rule matches one file, so its place among the processors is free.
+            rest = [x for x in keyed if '"target": "honeypot"' not in x]
+            return sorted(self.guard_rows()), paths_of, sorted(keyed), rest, fb, self.fw()
+
+        before, rules = (stacks(), shared()), self.rules()
+        version = elk_version(self.root)
+        rc, out, err = run(self.root, "enable", *names, "--adopt")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual((stacks(), shared()), before)
+        self.assertEqual(self.rules(), rules)
+        self.assertEqual(elk_version(self.root), version + 1)
+        rc, out, err = run(self.root, "check")
+        self.assertEqual(rc, 0, out + err)
+        for f in paths.values():
+            text = f.read_text()
+            self.assertTrue(text.startswith("# GENERATED by scripts/apiary addon"), f)
+            self.assertNotRegex(text, r"(?m)[&*]id\d+", "aliases")
+        self.lint_stacks()
+
     def test_fresh_addon_cycle_restores_every_byte(self):
         edit(
             self.root,
@@ -467,12 +572,7 @@ class InstallCycle(unittest.TestCase):
         self.assertTrue(doc["filebeat.inputs"], "filebeat.yml still parses")
         rc, out, err = run(self.root, "validate", EXAMPLE)
         self.assertEqual(rc, 0, err)
-        lint = subprocess.run(
-            [sys.executable, str(ROOT / "scripts/check-swarm-stacks.py"), "--root", str(self.root)],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(lint.returncode, 0, lint.stdout + lint.stderr)
+        self.lint_stacks()
         installed = snapshot(self.root)
         rc, out, err = run(self.root, "disable", EXAMPLE)
         self.assertEqual(rc, 0, err)
@@ -577,6 +677,20 @@ class Repin(unittest.TestCase):
         self.assertEqual(rc, 0, out + err)
         rc, out, err = run(self.root, "repin", "--digests", str(f))
         self.assertRegex(out, r"endlessh\s+unchanged\s+already pinned")
+
+    def test_every_image_of_a_multi_service_addon_moves(self):
+        if addon.load(addon.Tree(self.root), ["dionaea"])[0]["status"] == "pilot":
+            self.assertEqual(run(self.root, "enable", "dionaea", "--adopt")[0], 0)
+        repos = [f"ghcr.io/xore-inc/honeypot-{x}" for x in ("dionaea", "tftp-relay")]
+        refs = {repo: f"{repo}@sha256:{c * 64}" for repo, c in zip(repos, "ab", strict=True)}
+        rc, out, err = run(self.root, "repin", "dionaea", "--digests", str(self.digests(refs)))
+        self.assertEqual(rc, 0, err)
+        stack = yaml.safe_load((self.root / "swarm/stacks/sensor-dionaea/stack.yml").read_text())
+        self.assertEqual(
+            {n: s["image"] for n, s in stack["services"].items()},
+            {"dionaea": refs[repos[0]], "tftp-relay": refs[repos[1]]},
+        )
+        self.assertEqual(run(self.root, "check")[0], 0)
 
     def test_hand_edit_of_a_generated_stack_is_caught(self):
         self.assertEqual(run(self.root, "enable", "endlessh", "--adopt")[0], 0)
@@ -703,7 +817,9 @@ DOMAIN = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.I)
 ALLOWED_DOMAIN = re.compile(
     r"(golden\.example|\.example|\.local|\.invalid|^example\.(com|org|net))$|"
     # CHAOS-class probes every DNS scanner sends; not about anyone.
-    r"^(version\.bind|hostname\.bind|id\.server)$",
+    r"^(version\.bind|hostname\.bind|id\.server)$|"
+    # Event ids the sensors write, not host names.
+    r"^(cowrie|elasticpot)\.[a-z_.]+$",
     re.I,
 )
 
@@ -717,8 +833,11 @@ def golden_files() -> list[Path]:
 
 
 class GoldenFixtures(unittest.TestCase):
-    def test_fixtures_exist_for_every_pilot(self):
-        for n in PILOTS:
+    def test_fixtures_exist_for_every_sensor(self):
+        for a in addon.load(addon.Tree(ROOT)):
+            n = a["name"]
+            if a["status"] == "example" or a["ingest"]["read_from"] == "none":
+                continue
             g = ROOT / "addons" / n / "golden"
             self.assertTrue(list((g / "logs").rglob("*.json")), n)
             for stage in ("filebeat.ndjson", "expected.ndjson"):
@@ -745,7 +864,7 @@ class GoldenFixtures(unittest.TestCase):
             for host in DOMAIN.findall(text):
                 if IPV4.fullmatch(host) or re.fullmatch(r"[\d.]+", host):
                     continue
-                if re.search(r"\.(json|eml|log|mmdb)$", host, re.I):
+                if re.search(r"\.(json|eml|log|mmdb|php|ico|toml|bak|txt|env)$", host, re.I):
                     continue  # file names
                 self.assertRegex(
                     host, ALLOWED_DOMAIN, f"{f.relative_to(ROOT)}: unredacted name {host}"

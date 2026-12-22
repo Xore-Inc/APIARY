@@ -1,0 +1,88 @@
+# dnp3 as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: dnp3
+kind: sensor
+status: enabled
+description: >-
+  DNP3 outstation decoy: decodes link and application function codes and records
+  malformed frames.
+issues: [3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-dnp3-honeypot@sha256:7472f5194610171a1b67d46cfea0bd2f66b87669099ba44725e53fbcabe096c0
+  source: arcane/home/honeypot-dnp3/dnp3-honeypot
+stack:
+  name: sensor-dnp3
+  service: dnp3
+  subnet: 10.200.7.0/24
+  header: |
+    #3593 (phase 6): the DNP3 decoy as a sensor stack, pinned to the homeserver.
+    Same container as arcane/home/honeypot-dnp3/compose.yml, which stays
+    defined as the rollback (see README.md next to this file).
+
+    Differences a stack forces, and what covers them:
+    - The port publishes in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to 20000 unless
+      they come from the VPS hub on wg0; the port is listed in
+      ops/firewall/hosts/homeserver-swarm-host-ports.txt.
+    - `security_opt` is not supported. Gate for moving before the homeserver
+      gets daemon-wide no-new-privileges (#3593): non-root (65534), cap_drop
+      ALL, read_only, and no setuid/setgid file in the image (FROM scratch,
+      checked on this digest 2026-11-01).
+    - The image has no HEALTHCHECK; the stack states the Compose one.
+    - autoheal does not act on swarm tasks; the restart policy and the
+      healthcheck replace it (an unhealthy task is replaced by swarm).
+
+    portbridge prepends a PROXY header on 20000 (":pp"), so events carry
+    the attacker's address instead of the hub peer 10.8.0.1.
+  environment:
+    LISTEN_ADDR: :20000
+    LOG_PATH: /var/log/honeypot/dnp3.json
+    PROXY_PROTOCOL: '1'
+    MAX_CLIENTS: '4096'
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: [CMD, /dnp3-honeypot, -healthcheck]
+    interval: 30s
+    timeout: 3s
+    retries: 3
+    start_period: 5s
+  resources:
+    cpus: "1.0"
+    memory: 256M
+  pause_reason: standalone DNP3 decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 20000
+    host: 20000
+    container: 20000
+    attribution: proxy-protocol
+logs:
+  dir: dnp3
+  file: dnp3.json
+ingest:
+  read_from: raw
+  index: honeypot-v2
+enrichment:
+  roster: none
+dashboard:
+  kind: DNP3
+  what: "DNP3: the function codes requested against the emulated outstation"
+  protocols: [dnp3]
+  ingress: [portbridge]
+  columns:
+    - {header: event, field: event, mono: true}
+    - {header: function, field: function, mono: true}
+    - {header: application function, field: app_function, mono: true}
+  artefacts:
+    - {label: Raw frame, field: frame_hex}
+  tops:
+    - {label: link functions, field: function}
+    - {label: application functions, field: app_function}
+  measures:
+    - {label: frames, match: {eq: {field: event, values: [frame]}}}
+    - {label: malformed frames, match: {eq: {field: event, values: [malformed_frame]}}}
+    - {label: operate commands, match: {contains: {field: app_function, value: operate}}}

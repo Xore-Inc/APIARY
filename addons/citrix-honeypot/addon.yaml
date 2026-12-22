@@ -1,0 +1,90 @@
+# citrix-honeypot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: citrix-honeypot
+kind: sensor
+status: enabled
+description: >-
+  Citrix ADC / NetScaler Gateway decoy over TLS, including the CVE-2019-19781 path
+  traversal scans.
+issues: [3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-citrix-honeypot@sha256:64cedd830cfebb9045acd3a63089d8e422c9f82b72942869e24d5193f62a5d9e
+  source: arcane/home/honeypot-citrix-honeypot/citrix-honeypot
+stack:
+  name: sensor-citrix
+  service: citrix
+  subnet: 10.200.39.0/24
+  header: |
+    #3593 (phase 6): the Citrix ADC / NetScaler Gateway decoy hp-citrix-honeypot
+    as a sensor stack, pinned to the homeserver. Same image and environment as
+    the citrix-honeypot service in arcane/home/honeypot-citrix-honeypot/compose.yml,
+    which stays defined as the rollback (see README.md next to this file).
+
+    Differences a stack forces, and what covers them:
+    - The port publishes in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to 443/tcp unless
+      they come from the VPS hub on wg0; 443 is listed in
+      ops/firewall/hosts/homeserver-swarm-host-ports.txt. No other listener on
+      the homeserver uses 443 (ss on 2026-11-30: only the Compose citrix service
+      on 10.8.0.2), so the guard's port match cannot hit a listener it does not
+      own (#3769).
+    - `security_opt` is not supported. The image has no setuid or setgid
+      regular file (checked on this digest 2026-11-30) and runs as 65534 with
+      cap_drop ALL and read_only, the same posture as the Compose service.
+    - The healthcheck is restated (the image's HEALTHCHECK is the same) because
+      the lint requires it in the stack.
+    - autoheal does not act on swarm tasks; the restart policy and the
+      healthcheck replace it.
+
+    Reached from the VPS on public 4443 (portbridge, PROXY header, as in
+    Compose).
+  environment:
+    LISTEN_ADDR: :443
+    LOG_FILE: /var/log/honeypot/citrix-honeypot.json
+    PROXY_PROTOCOL: '1'
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: [CMD, /citrix-honeypot, -healthcheck]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 5s
+  resources:
+    cpus: "1.0"
+    memory: 256M
+  pause_reason: standalone Citrix decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 4443
+    host: 443
+    container: 443
+    attribution: proxy-protocol
+logs:
+  dir: citrix-honeypot
+  file: citrix-honeypot.json
+ingest:
+  read_from: enriched
+  index: honeypot-v2
+enrichment:
+  roster: enrich_line
+dashboard:
+  kind: Citrix ADC
+  what: "HTTP requests against an emulated Citrix ADC gateway, including CVE-2019-19781 path traversal scans"
+  protocols: [https]
+  ingress: [portbridge]
+  columns:
+    - {header: request, field: [path, url], mono: true}
+    - {header: event, field: event, mono: true}
+    - {header: user agent, field: user_agent}
+  artefacts:
+    - {label: Headers, field: headers}
+  tops:
+    - {label: paths, field: path}
+    - {label: JA4 fingerprints, field: canonical_fingerprint}
+  measures:
+    - {label: requests, match: {has: path}}
+    - {label: CVE-2019-19781 scans, match: {contains: {field: path, value: /vpns/}}}

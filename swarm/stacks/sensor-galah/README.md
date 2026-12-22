@@ -1,5 +1,9 @@
 # sensor-galah (#3593, phase 6)
 
+> `stack.yml` is generated from `addons/galah/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The decoy `hp-galah` as a swarm stack pinned to the homeserver
 (`node.labels.sensor == true`), publishing host ports 8888/tcp and 8890/tcp in `mode: host`.
 The image is the GHCR build of `arcane/home/honeypot-galah/galah`, pinned by digest from the

@@ -3,9 +3,9 @@
 `hp-auth-events-worker` from the Compose project `auth-events-worker` as a
 stack pinned to the homeserver (`node.labels.sensor == true`). It runs the GHCR
 build of `auth-events-worker/` by digest. It writes `auth-failure-events` through
-`elasticsearch:9200` on the `apiary-es` overlay, and it polls Keycloak at its
-published port `10.8.0.2:18080` from the stack's `egress` overlay. Joining the
-Keycloak stack's networks would recreate Keycloak, so it doesn't. The Compose
+`elasticsearch:9200` on the `apiary-es` overlay, and it polls Keycloak as
+`keycloak:8080` on the overlay `keycloak_egress`, which the Keycloak stack owns.
+Only this service joins it, so Keycloak is not updated. The Compose
 service stays in `auth-events-worker/docker-compose.yml` behind the `legacy`
 profile as the rollback.
 

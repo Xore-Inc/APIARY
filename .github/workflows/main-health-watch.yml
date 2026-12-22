@@ -4,7 +4,8 @@ name: Main health watch
 # base-image scan and CodeQL
 # runs are red, close it when they are green, and start CI on a main head that
 # never got any (merges made by github-actions start no push runs). See
-# scripts/main-health-watch.py for the lifecycle.
+# scripts/main-health-watch.py for the lifecycle. The sweep also starts the
+# nightly full image build (scripts/nightly-image-build.py).
 on:
   workflow_run:
     workflows: [Quality, Containers, Container base image security scan, CodeQL]
@@ -38,6 +39,7 @@ jobs:
           sparse-checkout: |
             scripts/main-health-watch.py
             scripts/main-green-gate.py
+            scripts/nightly-image-build.py
           sparse-checkout-cone-mode: false
       - name: Sweep main
         env:
@@ -50,3 +52,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/main-green-gate.py rerun
+      # #4995: the nightly full image build and scan. It has no schedule of its
+      # own because GitHub skips most of them; every sweep checks whether it is
+      # due.
+      - name: Start the nightly image build when it is due
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/nightly-image-build.py

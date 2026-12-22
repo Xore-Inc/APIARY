@@ -688,8 +688,9 @@ fn top_fields_for(sensor: &str) -> Vec<(&'static str, &'static str)> {
             ("honeypot.app_function", "application functions"),
         ],
         "rdp-honeypot" => vec![
-            ("honeypot.canonical_user", "usernames tried"),
-            ("honeypot.canonical_pass", "passwords tried"),
+            // The mstshash cookie: claimed before any authentication, and the
+            // sensor closes there, so no password exists (dashboard#573).
+            ("honeypot.canonical_user", "names claimed in the cookie"),
             ("honeypot.requested_protocols", "protocols requested"),
         ],
         "dicompot" => vec![

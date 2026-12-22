@@ -1,4 +1,4 @@
-"""#3587: Rev·Deck is built by CI (containers.yml row `revdeck`) for the ghidra stack.
+"""#3587: Rev·Deck is built by CI (container-images.yml entry `revdeck`) for the ghidra stack.
 
 The Dockerfile fetches the upstream source at a pinned commit; the installer
 pins the same commit for the legacy Compose build. The two must agree, and
@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DOCKERFILE = ROOT / "analysis/ghidra/revdeck-proxyfix/Dockerfile"
 INSTALLER = ROOT / "analysis/ghidra/install-analysis-host.sh"
-WORKFLOW = ROOT / ".github/workflows/containers.yml"
+IMAGES = ROOT / ".github/container-images.yml"
 
 
 class RevdeckImageTest(unittest.TestCase):
@@ -43,8 +43,8 @@ class RevdeckImageTest(unittest.TestCase):
 
     def test_ci_row_builds_it(self) -> None:
         self.assertRegex(
-            WORKFLOW.read_text(),
-            r"- image: revdeck\n\s+context: analysis/ghidra/revdeck-proxyfix\n\s+scoped: true",
+            IMAGES.read_text(),
+            r"- image: revdeck\n\s+context: analysis/ghidra/revdeck-proxyfix\n",
         )
 
 

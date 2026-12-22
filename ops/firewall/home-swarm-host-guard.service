@@ -3,11 +3,18 @@ Description=Keep swarm host-mode sensor ports off the homeserver LAN (#3593)
 Requires=docker.service
 PartOf=docker.service
 After=docker.service firewalld.service wg-quick@wg0.service home-wg-forward.service
+# A failed apply is retried five times, 10 s apart; then the unit fails and
+# the unit alarm (ops/alarms) records it.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+OnFailure=apiary-unit-alarm@%n.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/libexec/apiary-home-swarm-host-guard apply /etc/apiary/homeserver-swarm-host-ports.txt /etc/apiary/homeserver-swarm-loopback-ports.txt /etc/apiary/homeserver-swarm-builder-ports.txt
+Restart=on-failure
+RestartSec=10
+ExecStart=/usr/local/libexec/apiary-home-swarm-host-guard apply /etc/apiary/homeserver-swarm-host-ports.txt /etc/apiary/homeserver-swarm-loopback-ports.txt /etc/apiary/homeserver-swarm-builder-ports.txt /etc/apiary/homeserver-swarm-task-hosts.txt
 ExecStop=/usr/local/libexec/apiary-home-swarm-host-guard rollback
 
 [Install]

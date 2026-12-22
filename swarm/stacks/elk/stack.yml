@@ -106,7 +106,7 @@ x-arkime-env: &arkime-env
 
 services:
   filebeat:
-    image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:3671243afc8617c5dccc47c7e15ac9837927040b92937347f722cb912c69283b
+    image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:5813fa4612d124d52cb2a8ead2a976f9fc4a5c1fdea1059c6d19b2ecfe073e8b
     user: root
     command:
       - sh
@@ -593,7 +593,7 @@ services:
 configs:
   filebeat_config:
     external: true
-    name: elk_filebeat_config_v2
+    name: elk_filebeat_config_v3
     x-apiary-file: ./configs/filebeat.yml
   importer_script:
     external: true

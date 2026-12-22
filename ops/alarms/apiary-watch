@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Run one of the repository's watch scripts from a systemd timer (#4999).
+#
+#   apiary-watch NAME        NAME is a row of watches.txt
+#
+# The scripts keep their own alarm issue: they open it, append while the
+# condition holds and close it on recovery. GitHub's schedule starts them only
+# a few times a day. Installed by install-watches.sh together with the scripts.
+set -euo pipefail
+
+root=/usr/local/libexec/apiary-watch
+export GITHUB_REPOSITORY=${GITHUB_REPOSITORY:-Xore-Inc/APIARY}
+# bin/gh limits the "still failing" comments, see there.
+export PATH="$root/bin:$PATH"
+cd "$root"
+
+# Watches that repeat the same finding on every run.
+case ${1:-} in
+  container-memory | disk-usage | compose-drift | ci-queue) export APIARY_WATCH_COMMENT_HOURS=6 ;;
+esac
+
+# The feed and PCAP checks exit 1 when they found something and have reported it
+# themselves. A crash also exits 1, but prints no report.
+reported() {
+  local out rc=0
+  out=$("$@") || rc=$?
+  printf '%s\n' "$out"
+  [[ $rc -eq 0 || ($rc -eq 1 && $out == *'"action"'*) ]]
+}
+
+case ${1:-} in
+  container-memory)
+    # The same stacks as .github/workflows/container-memory-watch.yml.
+    exec python3 scripts/container-memory-watch.py --prefix hp-apiary- \
+      --stack backend-api --stack backend-workers --stack dashboard \
+      --stack dashboard-sessions --task-window-hours 6 --warn-percent 90
+    ;;
+  disk-usage) exec python3 scripts/disk-usage-watch.py --path /var --warn-percent 90 ;;
+  compose-drift) exec python3 scripts/compose-drift-watch.py ;;
+  es-doc-count)
+    report=$(mktemp)
+    trap 'rm -f "$report"' EXIT
+    # Exit 2 = Elasticsearch unreadable; `report` turns that JSON into a failure.
+    # shellcheck disable=SC2024 # the report file is this user's own
+    sudo -n /opt/github-ci-runner-helpers/es-doc-count-watch.sh >"$report" || true
+    python3 scripts/es-doc-count-watch.py report --input "$report"
+    ;;
+  feed-freshness)
+    rc=0
+    reported python3 -I scripts/feed-freshness-watch.py || rc=1
+    reported python3 -I scripts/pcap-flow-watch.py || rc=1
+    exit "$rc"
+    ;;
+  ci-queue) exec python3 scripts/ci-queue-watch.py ;;
+  main-health) exec python3 scripts/main-health-watch.py ;;
+  *)
+    echo "usage: apiary-watch NAME (a row of watches.txt)" >&2
+    exit 2
+    ;;
+esac

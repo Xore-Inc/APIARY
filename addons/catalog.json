@@ -3,6 +3,1362 @@
   "version": 1,
   "sensors": [
     {
+      "id": "api-honeypot",
+      "status": "enabled",
+      "active": true,
+      "kind": "API honeypot",
+      "what": "Fake API surface: the calls made against it and the status each got",
+      "protocols": [
+        "http"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 8888
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "request",
+          "field": "path",
+          "mono": true
+        },
+        {
+          "header": "method",
+          "field": "method",
+          "mono": true
+        },
+        {
+          "header": "status",
+          "field": "status"
+        },
+        {
+          "header": "user agent",
+          "field": "user_agent"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Headers",
+          "field": "headers"
+        }
+      ],
+      "tops": [
+        {
+          "label": "endpoints",
+          "field": "path"
+        },
+        {
+          "label": "user agents",
+          "field": "user_agent"
+        }
+      ],
+      "measures": [
+        {
+          "label": "API calls",
+          "match": {
+            "has": "path"
+          }
+        },
+        {
+          "label": "unauthorized (401/403)",
+          "match": {
+            "eq": {
+              "field": "status",
+              "values": [
+                "401",
+                "403"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "beelzebub",
+      "status": "enabled",
+      "active": true,
+      "kind": "Beelzebub",
+      "what": "Multi-protocol deception: what the emulated service was asked for",
+      "protocols": [
+        "ssh",
+        "ldap",
+        "http",
+        "mcp"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 2200
+        },
+        {
+          "proto": "tcp",
+          "port": 389
+        },
+        {
+          "proto": "tcp",
+          "port": 8000
+        },
+        {
+          "proto": "tcp",
+          "port": 8880
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "tunnel-join"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "protocol",
+          "field": "protocol",
+          "badge": "info"
+        },
+        {
+          "header": "request",
+          "field": "path",
+          "mono": true
+        },
+        {
+          "header": "status",
+          "field": "status"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "What the sensor recorded",
+          "field": "event"
+        }
+      ],
+      "tops": [
+        {
+          "label": "protocols",
+          "field": "protocol"
+        },
+        {
+          "label": "requests",
+          "field": "path"
+        }
+      ],
+      "measures": [
+        {
+          "label": "HTTP requests",
+          "match": {
+            "eq": {
+              "field": "protocol",
+              "values": [
+                "HTTP"
+              ]
+            }
+          }
+        },
+        {
+          "label": "SSH commands",
+          "match": {
+            "eq": {
+              "field": "protocol",
+              "values": [
+                "SSH"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "canarytokens",
+      "status": "enabled",
+      "active": true,
+      "kind": "Canarytokens",
+      "what": "Canarytokens: which planted token fired, and what the trigger carried",
+      "protocols": [
+        "http",
+        "dns"
+      ],
+      "ports": [],
+      "ingress": [
+        "traefik"
+      ],
+      "attribution": [],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "token type",
+          "field": "token_type",
+          "badge": "warning"
+        },
+        {
+          "header": "channel",
+          "field": "channel"
+        },
+        {
+          "header": "memo",
+          "field": "memo"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Trigger data",
+          "field": "src_data"
+        },
+        {
+          "label": "Additional data",
+          "field": "additional_data"
+        }
+      ],
+      "tops": [
+        {
+          "label": "token types",
+          "field": "token_type"
+        }
+      ],
+      "measures": [
+        {
+          "label": "tokens fired",
+          "match": {
+            "has": "token_type"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cisco-asa-honeypot",
+      "status": "enabled",
+      "active": true,
+      "kind": "Cisco ASA",
+      "what": "HTTP requests against an emulated Cisco ASA VPN portal, plus IKE on UDP 500",
+      "protocols": [
+        "https",
+        "ike"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 8443
+        },
+        {
+          "proto": "udp",
+          "port": 500
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol",
+        "tunnel-join"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "request",
+          "field": [
+            "path",
+            "url"
+          ],
+          "mono": true
+        },
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "user agent",
+          "field": "user_agent"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Request body",
+          "field": "data"
+        },
+        {
+          "label": "Headers",
+          "field": "headers"
+        }
+      ],
+      "tops": [
+        {
+          "label": "paths",
+          "field": "path"
+        },
+        {
+          "label": "user agents",
+          "field": "user_agent"
+        }
+      ],
+      "measures": [
+        {
+          "label": "portal requests",
+          "match": {
+            "eq": {
+              "field": "proto",
+              "values": [
+                "https"
+              ]
+            }
+          }
+        },
+        {
+          "label": "IKE exchanges",
+          "match": {
+            "eq": {
+              "field": "proto",
+              "values": [
+                "ike"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "citrix-honeypot",
+      "status": "enabled",
+      "active": true,
+      "kind": "Citrix ADC",
+      "what": "HTTP requests against an emulated Citrix ADC gateway, including CVE-2019-19781 path traversal scans",
+      "protocols": [
+        "https"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 4443
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "request",
+          "field": [
+            "path",
+            "url"
+          ],
+          "mono": true
+        },
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "user agent",
+          "field": "user_agent"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Headers",
+          "field": "headers"
+        }
+      ],
+      "tops": [
+        {
+          "label": "paths",
+          "field": "path"
+        },
+        {
+          "label": "JA4 fingerprints",
+          "field": "canonical_fingerprint"
+        }
+      ],
+      "measures": [
+        {
+          "label": "requests",
+          "match": {
+            "has": "path"
+          }
+        },
+        {
+          "label": "CVE-2019-19781 scans",
+          "match": {
+            "contains": {
+              "field": "path",
+              "value": "/vpns/"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "conpot",
+      "status": "enabled",
+      "active": true,
+      "kind": "Conpot",
+      "what": "Industrial control protocol: the request an attacker sent and the response the emulated device served",
+      "protocols": [
+        "snmp",
+        "modbus",
+        "s7comm",
+        "enip",
+        "bacnet",
+        "ipmi"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 102
+        },
+        {
+          "proto": "tcp",
+          "port": 502
+        },
+        {
+          "proto": "tcp",
+          "port": 44818
+        },
+        {
+          "proto": "udp",
+          "port": 161
+        },
+        {
+          "proto": "udp",
+          "port": 47808
+        },
+        {
+          "proto": "udp",
+          "port": 623
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol",
+        "tunnel-join"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "protocol",
+          "field": "data_type",
+          "badge": "info"
+        },
+        {
+          "header": "event",
+          "field": "event_type",
+          "mono": true
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Request",
+          "field": "request"
+        },
+        {
+          "label": "Response served",
+          "field": "response"
+        }
+      ],
+      "tops": [
+        {
+          "label": "protocols",
+          "field": "data_type"
+        },
+        {
+          "label": "requests",
+          "field": "event_type"
+        }
+      ],
+      "measures": [
+        {
+          "label": "connections",
+          "match": {
+            "eq": {
+              "field": "event_type",
+              "values": [
+                "NEW_CONNECTION"
+              ]
+            }
+          }
+        },
+        {
+          "label": "requests answered",
+          "match": {
+            "has": "request"
+          }
+        }
+      ]
+    },
+    {
+      "id": "conpot-guardian",
+      "status": "enabled",
+      "active": true,
+      "kind": "Conpot",
+      "what": "Guardian AST tank-gauge emulation: the fuel inventory commands a scanner sends",
+      "protocols": [
+        "guardian_ast"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 10001
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "protocol",
+          "field": "data_type",
+          "badge": "info"
+        },
+        {
+          "header": "event",
+          "field": "event_type",
+          "mono": true
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Request",
+          "field": "request"
+        },
+        {
+          "label": "Response served",
+          "field": "response"
+        }
+      ],
+      "tops": [
+        {
+          "label": "protocols",
+          "field": "data_type"
+        },
+        {
+          "label": "requests",
+          "field": "event_type"
+        }
+      ],
+      "measures": [
+        {
+          "label": "connections",
+          "match": {
+            "eq": {
+              "field": "event_type",
+              "values": [
+                "NEW_CONNECTION"
+              ]
+            }
+          }
+        },
+        {
+          "label": "requests answered",
+          "match": {
+            "has": "request"
+          }
+        }
+      ]
+    },
+    {
+      "id": "conpot-iec104",
+      "status": "enabled",
+      "active": true,
+      "kind": "Conpot",
+      "what": "IEC 60870-5-104 substation emulation: telecontrol start/stop and interrogation commands",
+      "protocols": [
+        "iec104"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 2404
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "protocol",
+          "field": "data_type",
+          "badge": "info"
+        },
+        {
+          "header": "event",
+          "field": "event_type",
+          "mono": true
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Request",
+          "field": "request"
+        },
+        {
+          "label": "Response served",
+          "field": "response"
+        }
+      ],
+      "tops": [
+        {
+          "label": "protocols",
+          "field": "data_type"
+        },
+        {
+          "label": "requests",
+          "field": "event_type"
+        }
+      ],
+      "measures": [
+        {
+          "label": "connections",
+          "match": {
+            "eq": {
+              "field": "event_type",
+              "values": [
+                "NEW_CONNECTION"
+              ]
+            }
+          }
+        },
+        {
+          "label": "requests answered",
+          "match": {
+            "has": "request"
+          }
+        }
+      ]
+    },
+    {
+      "id": "conpot-kamstrup",
+      "status": "enabled",
+      "active": true,
+      "kind": "Conpot",
+      "what": "Kamstrup smart-meter emulation: meter register reads and management-protocol commands",
+      "protocols": [
+        "kamstrup_protocol",
+        "kamstrup_management_protocol"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 1025
+        },
+        {
+          "proto": "tcp",
+          "port": 50100
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "protocol",
+          "field": "data_type",
+          "badge": "info"
+        },
+        {
+          "header": "event",
+          "field": "event_type",
+          "mono": true
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Request",
+          "field": "request"
+        },
+        {
+          "label": "Response served",
+          "field": "response"
+        }
+      ],
+      "tops": [
+        {
+          "label": "protocols",
+          "field": "data_type"
+        },
+        {
+          "label": "requests",
+          "field": "event_type"
+        }
+      ],
+      "measures": [
+        {
+          "label": "connections",
+          "match": {
+            "eq": {
+              "field": "event_type",
+              "values": [
+                "NEW_CONNECTION"
+              ]
+            }
+          }
+        },
+        {
+          "label": "requests answered",
+          "match": {
+            "has": "request"
+          }
+        }
+      ]
+    },
+    {
+      "id": "conpot-s7-1200",
+      "status": "enabled",
+      "active": true,
+      "kind": "Conpot",
+      "what": "Siemens S7-1200 PLC emulation: S7comm and Modbus against a small controller",
+      "protocols": [
+        "modbus",
+        "s7comm"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 1102
+        },
+        {
+          "proto": "tcp",
+          "port": 1502
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "protocol",
+          "field": "data_type",
+          "badge": "info"
+        },
+        {
+          "header": "event",
+          "field": "event_type",
+          "mono": true
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Request",
+          "field": "request"
+        },
+        {
+          "label": "Response served",
+          "field": "response"
+        }
+      ],
+      "tops": [
+        {
+          "label": "protocols",
+          "field": "data_type"
+        },
+        {
+          "label": "requests",
+          "field": "event_type"
+        }
+      ],
+      "measures": [
+        {
+          "label": "connections",
+          "match": {
+            "eq": {
+              "field": "event_type",
+              "values": [
+                "NEW_CONNECTION"
+              ]
+            }
+          }
+        },
+        {
+          "label": "requests answered",
+          "match": {
+            "has": "request"
+          }
+        }
+      ]
+    },
+    {
+      "id": "conpot-s7-1500",
+      "status": "enabled",
+      "active": true,
+      "kind": "Conpot",
+      "what": "Siemens S7-1500 PLC emulation: S7comm and Modbus against a large controller",
+      "protocols": [
+        "modbus",
+        "s7comm"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 2102
+        },
+        {
+          "proto": "tcp",
+          "port": 2502
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "protocol",
+          "field": "data_type",
+          "badge": "info"
+        },
+        {
+          "header": "event",
+          "field": "event_type",
+          "mono": true
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Request",
+          "field": "request"
+        },
+        {
+          "label": "Response served",
+          "field": "response"
+        }
+      ],
+      "tops": [
+        {
+          "label": "protocols",
+          "field": "data_type"
+        },
+        {
+          "label": "requests",
+          "field": "event_type"
+        }
+      ],
+      "measures": [
+        {
+          "label": "connections",
+          "match": {
+            "eq": {
+              "field": "event_type",
+              "values": [
+                "NEW_CONNECTION"
+              ]
+            }
+          }
+        },
+        {
+          "label": "requests answered",
+          "match": {
+            "has": "request"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cowrie",
+      "status": "enabled",
+      "active": true,
+      "kind": "Cowrie",
+      "what": "SSH and telnet sessions: the credentials tried and the commands run",
+      "protocols": [
+        "ssh",
+        "telnet"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 22
+        },
+        {
+          "proto": "tcp",
+          "port": 23
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "tunnel-join"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "event",
+          "field": "eventid",
+          "mono": true
+        },
+        {
+          "header": "protocol",
+          "field": "protocol"
+        },
+        {
+          "header": "what happened",
+          "field": "message"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Session line",
+          "field": "message"
+        }
+      ],
+      "tops": [
+        {
+          "label": "usernames",
+          "field": "username"
+        },
+        {
+          "label": "passwords",
+          "field": "password"
+        },
+        {
+          "label": "commands",
+          "field": "input"
+        },
+        {
+          "label": "client versions",
+          "field": "version"
+        }
+      ],
+      "measures": [
+        {
+          "label": "login attempts",
+          "match": {
+            "type_in": [
+              "login.failed",
+              "login.success"
+            ]
+          }
+        },
+        {
+          "label": "successful logins",
+          "match": {
+            "type_in": [
+              "login.success"
+            ]
+          }
+        },
+        {
+          "label": "commands run",
+          "match": {
+            "type_in": [
+              "command.input"
+            ]
+          }
+        },
+        {
+          "label": "files downloaded",
+          "match": {
+            "type_in": [
+              "file.download"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "dicompot",
+      "status": "enabled",
+      "active": true,
+      "kind": "DICOMpot",
+      "what": "DICOM: which application entities tried to talk to the emulated imaging node",
+      "protocols": [
+        "dicom"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 11112
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "calling AE",
+          "field": "calling_ae",
+          "mono": true
+        },
+        {
+          "header": "called AE",
+          "field": "called_ae",
+          "mono": true
+        }
+      ],
+      "artefacts": [],
+      "tops": [
+        {
+          "label": "operations",
+          "field": "event"
+        },
+        {
+          "label": "calling AEs",
+          "field": "calling_ae"
+        }
+      ],
+      "measures": [
+        {
+          "label": "associations",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "associate"
+              ]
+            }
+          }
+        },
+        {
+          "label": "queries (C-FIND)",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "c_find"
+              ]
+            }
+          }
+        },
+        {
+          "label": "stores (C-STORE)",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "c_store"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "dionaea",
+      "status": "enabled",
+      "active": true,
+      "kind": "Dionaea",
+      "what": "Service emulation: SMB, FTP, MSSQL, MySQL, SIP and PPTP exchanges, and the malware they drop",
+      "protocols": [
+        "smb",
+        "sip",
+        "ftp",
+        "mssql",
+        "pptp",
+        "msrpc",
+        "mysql",
+        "mongodb",
+        "mqtt",
+        "memcached",
+        "printer",
+        "tftp",
+        "upnp"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 21
+        },
+        {
+          "proto": "tcp",
+          "port": 445
+        },
+        {
+          "proto": "tcp",
+          "port": 1433
+        },
+        {
+          "proto": "tcp",
+          "port": 3306
+        },
+        {
+          "proto": "tcp",
+          "port": 27017
+        },
+        {
+          "proto": "tcp",
+          "port": 1723
+        },
+        {
+          "proto": "tcp",
+          "port": 5060
+        },
+        {
+          "proto": "udp",
+          "port": 5060
+        },
+        {
+          "proto": "tcp",
+          "port": 135
+        },
+        {
+          "proto": "tcp",
+          "port": 1883
+        },
+        {
+          "proto": "tcp",
+          "port": 9100
+        },
+        {
+          "proto": "tcp",
+          "port": 11211
+        },
+        {
+          "proto": "udp",
+          "port": 1900
+        },
+        {
+          "proto": "udp",
+          "port": 69
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "tunnel-join"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "what",
+          "field": "origin",
+          "mono": true
+        },
+        {
+          "header": "protocol",
+          "field": [
+            "connection.protocol"
+          ],
+          "badge": "info"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Captured exchange",
+          "field": [
+            "ftp",
+            "credentials",
+            "file",
+            "connection"
+          ]
+        }
+      ],
+      "tops": [
+        {
+          "label": "services",
+          "field": "connection.protocol"
+        },
+        {
+          "label": "usernames",
+          "field": "canonical_user"
+        },
+        {
+          "label": "events",
+          "field": "origin"
+        }
+      ],
+      "measures": [
+        {
+          "label": "SMB sessions",
+          "match": {
+            "eq": {
+              "field": "connection.protocol",
+              "values": [
+                "smbd"
+              ]
+            }
+          }
+        },
+        {
+          "label": "logins tried",
+          "match": {
+            "has": "credentials"
+          }
+        },
+        {
+          "label": "binaries captured",
+          "match": {
+            "type_in": [
+              "file.download"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "dnp3",
+      "status": "enabled",
+      "active": true,
+      "kind": "DNP3",
+      "what": "DNP3: the function codes requested against the emulated outstation",
+      "protocols": [
+        "dnp3"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 20000
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "function",
+          "field": "function",
+          "mono": true
+        },
+        {
+          "header": "application function",
+          "field": "app_function",
+          "mono": true
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Raw frame",
+          "field": "frame_hex"
+        }
+      ],
+      "tops": [
+        {
+          "label": "link functions",
+          "field": "function"
+        },
+        {
+          "label": "application functions",
+          "field": "app_function"
+        }
+      ],
+      "measures": [
+        {
+          "label": "frames",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "frame"
+              ]
+            }
+          }
+        },
+        {
+          "label": "malformed frames",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "malformed_frame"
+              ]
+            }
+          }
+        },
+        {
+          "label": "operate commands",
+          "match": {
+            "contains": {
+              "field": "app_function",
+              "value": "operate"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "dns-honeypot",
       "status": "enabled",
       "active": true,
@@ -82,6 +1438,84 @@
       ]
     },
     {
+      "id": "elasticpot",
+      "status": "pilot",
+      "active": true,
+      "kind": "Elasticpot",
+      "what": "Elasticsearch emulation: the queries and URLs attackers sent",
+      "protocols": [
+        "http"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 9201
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "tunnel-join"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "url",
+          "field": "url",
+          "mono": true
+        },
+        {
+          "header": "event",
+          "field": "eventid",
+          "mono": true
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Request",
+          "field": "request"
+        },
+        {
+          "label": "What the sensor recorded",
+          "field": "message"
+        }
+      ],
+      "tops": [
+        {
+          "label": "URLs",
+          "field": "url"
+        }
+      ],
+      "measures": [
+        {
+          "label": "recon requests",
+          "match": {
+            "eq": {
+              "field": "eventid",
+              "values": [
+                "elasticpot.recon"
+              ]
+            }
+          }
+        },
+        {
+          "label": "attacks",
+          "match": {
+            "eq": {
+              "field": "eventid",
+              "values": [
+                "elasticpot.attack"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "endlessh",
       "status": "enabled",
       "active": true,
@@ -148,6 +1582,286 @@
               "values": [
                 "disconnect"
               ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "galah",
+      "status": "enabled",
+      "active": true,
+      "kind": "Galah",
+      "what": "LLM-generated web responses: the full request received and the response served back",
+      "protocols": [
+        "http"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 8889
+        }
+      ],
+      "ingress": [
+        "traefik",
+        "portbridge"
+      ],
+      "attribution": [
+        "tunnel-join"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "request",
+          "field": "path",
+          "mono": true
+        },
+        {
+          "header": "source",
+          "field": "responseMetadata.generationSource",
+          "badge": "info"
+        },
+        {
+          "header": "user agent",
+          "field": "user_agent"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Request",
+          "field": "httpRequest"
+        },
+        {
+          "label": "Response served",
+          "field": "httpResponse"
+        }
+      ],
+      "tops": [
+        {
+          "label": "paths",
+          "field": "path"
+        },
+        {
+          "label": "response source",
+          "field": "responseMetadata.generationSource"
+        }
+      ],
+      "measures": [
+        {
+          "label": "responses generated",
+          "match": {
+            "eq": {
+              "field": "responseMetadata.generationSource",
+              "values": [
+                "llm"
+              ]
+            }
+          }
+        },
+        {
+          "label": "served from cache",
+          "match": {
+            "eq": {
+              "field": "responseMetadata.generationSource",
+              "values": [
+                "cache"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "hellpot",
+      "status": "enabled",
+      "active": true,
+      "kind": "HellPot",
+      "what": "Tarpit: how long a crawler stayed and how many bytes it swallowed",
+      "protocols": [
+        "http"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 8080
+        }
+      ],
+      "ingress": [
+        "traefik",
+        "portbridge"
+      ],
+      "attribution": [
+        "tunnel-join"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "request",
+          "field": [
+            "path",
+            "URL"
+          ],
+          "mono": true
+        },
+        {
+          "header": "bytes sent",
+          "field": "BYTES"
+        },
+        {
+          "header": "held for",
+          "field": "DURATION"
+        },
+        {
+          "header": "user agent",
+          "field": [
+            "user_agent",
+            "USERAGENT"
+          ]
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "What the sensor recorded",
+          "field": "message"
+        }
+      ],
+      "tops": [
+        {
+          "label": "paths",
+          "field": "path"
+        },
+        {
+          "label": "user agents",
+          "field": "user_agent"
+        }
+      ],
+      "measures": [
+        {
+          "label": "crawlers trapped",
+          "match": {
+            "eq": {
+              "field": "message",
+              "values": [
+                "NEW"
+              ]
+            }
+          }
+        },
+        {
+          "label": "sessions ended",
+          "match": {
+            "has": "BYTES"
+          }
+        }
+      ]
+    },
+    {
+      "id": "http-honeypot",
+      "status": "enabled",
+      "active": true,
+      "kind": "HTTP honeypot",
+      "what": "Web honeypot behind the reverse proxy: landing pages, logins and exploit paths, with tarpitting",
+      "protocols": [
+        "http"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 8081
+        }
+      ],
+      "ingress": [
+        "traefik",
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "request",
+          "field": "path",
+          "mono": true
+        },
+        {
+          "header": "category",
+          "field": "category",
+          "badge": "info"
+        },
+        {
+          "header": "status",
+          "field": "status"
+        },
+        {
+          "header": "user agent",
+          "field": "user_agent"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Headers",
+          "field": "headers"
+        }
+      ],
+      "tops": [
+        {
+          "label": "paths",
+          "field": "path"
+        },
+        {
+          "label": "categories",
+          "field": "category"
+        },
+        {
+          "label": "hosts",
+          "field": "host"
+        }
+      ],
+      "measures": [
+        {
+          "label": "requests",
+          "match": {
+            "has": "path"
+          }
+        },
+        {
+          "label": "login attempts",
+          "match": {
+            "eq": {
+              "field": "category",
+              "values": [
+                "login"
+              ]
+            }
+          }
+        },
+        {
+          "label": "exploit attempts",
+          "match": {
+            "eq": {
+              "field": "category",
+              "values": [
+                "exploit"
+              ]
+            }
+          }
+        },
+        {
+          "label": "tarpitted",
+          "match": {
+            "equals": {
+              "field": "tarpitted",
+              "value": true
             }
           }
         }
@@ -254,6 +1968,472 @@
             "equals": {
               "field": "logged_in",
               "value": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "multipot",
+      "status": "pilot",
+      "active": true,
+      "kind": "Multipot",
+      "what": "Low-interaction catch-all: the bytes a client sent before anything answered",
+      "protocols": [
+        "vnc",
+        "pop3",
+        "imap",
+        "docker",
+        "elasticsearch",
+        "socks5",
+        "postgresql",
+        "redis",
+        "hl7",
+        "adb"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 9200
+        },
+        {
+          "proto": "tcp",
+          "port": 5432
+        },
+        {
+          "proto": "tcp",
+          "port": 6379
+        },
+        {
+          "proto": "tcp",
+          "port": 5900
+        },
+        {
+          "proto": "tcp",
+          "port": 2375
+        },
+        {
+          "proto": "tcp",
+          "port": 110
+        },
+        {
+          "proto": "tcp",
+          "port": 143
+        },
+        {
+          "proto": "tcp",
+          "port": 1080
+        },
+        {
+          "proto": "tcp",
+          "port": 2575
+        },
+        {
+          "proto": "tcp",
+          "port": 5555
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "protocol",
+          "field": "proto",
+          "badge": "info"
+        },
+        {
+          "header": "client",
+          "field": "client"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Captured bytes",
+          "field": "data"
+        }
+      ],
+      "tops": [
+        {
+          "label": "protocols",
+          "field": "proto"
+        },
+        {
+          "label": "client banners",
+          "field": "client"
+        },
+        {
+          "label": "passwords",
+          "field": "password"
+        }
+      ],
+      "measures": [
+        {
+          "label": "handshakes",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "handshake"
+              ]
+            }
+          }
+        },
+        {
+          "label": "auth attempts",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "auth_attempt"
+              ]
+            }
+          }
+        },
+        {
+          "label": "commands",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "command",
+                "http_request"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rdp-honeypot",
+      "status": "enabled",
+      "active": true,
+      "kind": "RDP honeypot",
+      "what": "RDP: the credentials offered and the security protocols requested",
+      "protocols": [
+        "rdp"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 3389
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "username",
+          "field": [
+            "canonical_user",
+            "username"
+          ],
+          "mono": true
+        },
+        {
+          "header": "password",
+          "field": "canonical_pass",
+          "mono": true
+        },
+        {
+          "header": "requested protocols",
+          "field": "requested_protocols"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Captured exchange",
+          "field": "data"
+        }
+      ],
+      "tops": [
+        {
+          "label": "cookie usernames",
+          "field": "username"
+        },
+        {
+          "label": "requested protocols",
+          "field": "requested_protocols"
+        }
+      ],
+      "measures": [
+        {
+          "label": "RDP connections",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "connect"
+              ]
+            }
+          }
+        },
+        {
+          "label": "usernames offered",
+          "match": {
+            "has": "username"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sentrypeer",
+      "status": "enabled",
+      "active": true,
+      "kind": "SentryPeer",
+      "what": "SIP / VoIP fraud probing: the SIP request exactly as it arrived",
+      "protocols": [
+        "sip"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 5070
+        },
+        {
+          "proto": "udp",
+          "port": 5070
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "tunnel-join"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "method",
+          "field": "sip_method",
+          "mono": true
+        },
+        {
+          "header": "called number",
+          "field": "called_number",
+          "mono": true
+        },
+        {
+          "header": "user agent",
+          "field": [
+            "sip_user_agent",
+            "user_agent"
+          ]
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "SIP message",
+          "field": "sip_message"
+        }
+      ],
+      "tops": [
+        {
+          "label": "methods",
+          "field": "sip_method"
+        },
+        {
+          "label": "called numbers",
+          "field": "called_number"
+        },
+        {
+          "label": "user agents",
+          "field": "sip_user_agent"
+        }
+      ],
+      "measures": [
+        {
+          "label": "SIP requests",
+          "match": {
+            "has": "sip_method"
+          }
+        },
+        {
+          "label": "call attempts (INVITE)",
+          "match": {
+            "eq": {
+              "field": "sip_method",
+              "values": [
+                "INVITE"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sonicwall-sma-honeypot",
+      "status": "enabled",
+      "active": true,
+      "kind": "SonicWall SMA",
+      "what": "HTTP requests against an emulated SonicWall SMA1000 appliance and its management console relay",
+      "protocols": [
+        "https"
+      ],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 8543
+        }
+      ],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [
+        "proxy-protocol"
+      ],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "request",
+          "field": "path",
+          "mono": true
+        },
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "user agent",
+          "field": "user_agent"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Headers",
+          "field": "headers"
+        }
+      ],
+      "tops": [
+        {
+          "label": "paths",
+          "field": "path"
+        },
+        {
+          "label": "user agents",
+          "field": "user_agent"
+        }
+      ],
+      "measures": [
+        {
+          "label": "requests",
+          "match": {
+            "has": "path"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tanner",
+      "status": "enabled",
+      "active": true,
+      "kind": "Snare/Tanner",
+      "what": "Web application honeypot: requests classified by attack type (LFI, RFI, SQLi, XSS, command execution)",
+      "protocols": [
+        "http"
+      ],
+      "ports": [],
+      "ingress": [
+        "traefik"
+      ],
+      "attribution": [],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "request",
+          "field": "path",
+          "mono": true
+        },
+        {
+          "header": "detection",
+          "field": "detection.name",
+          "badge": "warning"
+        },
+        {
+          "header": "status",
+          "field": "status"
+        }
+      ],
+      "artefacts": [
+        {
+          "label": "Headers",
+          "field": "headers"
+        },
+        {
+          "label": "POST data",
+          "field": "post_data"
+        },
+        {
+          "label": "Cookies",
+          "field": "cookies"
+        },
+        {
+          "label": "Detection payload",
+          "field": "detection"
+        }
+      ],
+      "tops": [
+        {
+          "label": "paths",
+          "field": "path"
+        },
+        {
+          "label": "detections",
+          "field": "detection.name"
+        },
+        {
+          "label": "user agents",
+          "field": "headers.user-agent"
+        }
+      ],
+      "measures": [
+        {
+          "label": "requests",
+          "match": {
+            "has": "path"
+          }
+        },
+        {
+          "label": "attacks detected",
+          "match": {
+            "not_equals": {
+              "field": "detection.name",
+              "value": "index"
             }
           }
         }

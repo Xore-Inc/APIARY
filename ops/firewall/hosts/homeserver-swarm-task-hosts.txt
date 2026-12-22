@@ -1,0 +1,14 @@
+# What a swarm task may open on the homeserver itself (#3587), for
+# home-swarm-host-guard.sh: `proto address port`. Everything else a task sends
+# to a host address is dropped, so a decoy cannot reach SSH, the swarm manager,
+# Arcane, Keycloak, the dashboard or another decoy's published port.
+# A service that needs another stack joins one of its overlays instead.
+
+# The name servers in the host's /etc/resolv.conf; one of them is the host
+udp dns 53
+tcp dns 53
+# sonicwall-sma's AMC relay hop to api-honeypot
+tcp 10.8.0.2 18083
+# backend-api: canarytokens frontend and honeyfs-implant control
+tcp 10.8.0.2 19426
+tcp 10.8.0.2 19428

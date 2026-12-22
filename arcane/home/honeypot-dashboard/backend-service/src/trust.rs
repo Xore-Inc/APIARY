@@ -1766,8 +1766,9 @@ mod tests {
     /// Every mutation the dashboard used to let viewers make (#3857), reopen
     /// (the ack route with `ack: false`) included: a viewer is refused, an
     /// admin is not.
-    const FORMER_VIEWER_MUTATIONS: [(&str, &str); 7] = [
+    const FORMER_VIEWER_MUTATIONS: [(&str, &str); 8] = [
         ("POST", "/api/v1/alerts/k1/ack"),
+        ("POST", "/api/v1/alerts/ack-all"),
         ("POST", "/api/v1/canarytokens"),
         ("POST", "/api/v1/config/validate"),
         ("PUT", "/api/v1/preferences"),

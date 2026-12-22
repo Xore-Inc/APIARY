@@ -66,7 +66,7 @@ replaces the body with the status reason and the request id, as
 `bad gateway; correlation id: <id>` (JSON for a route that answered JSON), and
 logs the original text server-side under that id with the `x-request-id`
 already echoed on the response. To find a failure someone quoted:
-`docker logs hp-apiary-backend-mounted 2>&1 | grep <id>` (the `detail` field
+`docker service logs backend-api_mounted 2>&1 | grep <id>` (the `detail` field
 is the Elasticsearch error with its URL and index list). A `503` keeps its
 message unless it names a URL, address, index family, path or stack frame.
 `/readyz` and the other public probes keep their structured body, minus the

@@ -1,0 +1,9 @@
+# Services with an alarm on this host, one per line (ops/alarms/README.md).
+# Their failures, and a stopped timer, open an issue. The timer has the same name
+# unless a second column gives another one.
+apiary-backup-essentials.service
+# Not here: apiary-live-file-drift-check.service. It exits 1 when it finds drift
+# and keeps its own issue for that (live-file-drift-alarm).
+apiary-watch@ci-queue.service
+apiary-watch@main-health.service
+apiary-alarm-collect.service

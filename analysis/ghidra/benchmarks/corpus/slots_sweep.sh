@@ -21,7 +21,8 @@ OLLAMA=${OLLAMA:-ghidra-ollama-1}
 SLOTS=${SLOTS:-sessions,revdeck}
 CONTEXT=${CONTEXT:-8192}
 STOP_WORKERS=${STOP_WORKERS:-1}
-LIVE_WORKERS=${LIVE_WORKERS:-"hp-llm-worker ghidra-revdeck-1"}
+# Swarm services (#5007): paused by scaling to 0, restored to their old count.
+LIVE_WORKERS=${LIVE_WORKERS:-"llm-worker_llm-worker ghidra_revdeck"}
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
 die() {
@@ -39,21 +40,24 @@ fi
 STOPPED_WORKERS=""
 restore_workers() {
   [ -n "$STOPPED_WORKERS" ] || return 0
-  for c in $STOPPED_WORKERS; do
-    docker start "$c" >/dev/null 2>&1 &&
+  for c in $STOPPED_WORKERS; do # service=replicas
+    docker service scale "$c" >/dev/null 2>&1 &&
       echo "$(date -u +%H:%M:%S) restored $c" ||
-      echo "$(date -u +%H:%M:%S) WARN could not restart $c -- do it by hand"
+      echo "$(date -u +%H:%M:%S) WARN could not scale $c back -- do it by hand"
   done
   STOPPED_WORKERS=""
 }
 if [ "$STOP_WORKERS" = "1" ]; then
+  trap 'restore_workers' EXIT INT TERM
   for c in $LIVE_WORKERS; do
-    if docker ps --format '{{.Names}}' | grep -qx "$c"; then
-      docker stop "$c" >/dev/null 2>&1 && STOPPED_WORKERS="$STOPPED_WORKERS $c" &&
-        echo "$(date -u +%FT%TZ) cold protocol: stopped $c"
+    before=$(docker service inspect "$c" --format '{{.Spec.Mode.Replicated.Replicas}}') ||
+      die "no swarm service $c to pause"
+    if [ "$before" != 0 ]; then
+      STOPPED_WORKERS="$STOPPED_WORKERS $c=$before"
+      docker service scale "$c=0" >/dev/null 2>&1 || die "could not pause $c"
+      echo "$(date -u +%FT%TZ) cold protocol: stopped $c"
     fi
   done
-  trap 'restore_workers' EXIT INT TERM
 fi
 
 mkdir -p "$OUT/logs"
@@ -89,7 +93,7 @@ EOF
 
   # Re-stop the workers' Ollama competition and the tag under test before
   # each model: uptime recorded per run is only comparable from a cold slot.
-  for c in $LIVE_WORKERS; do docker stop "$c" >/dev/null 2>&1 || true; done
+  for c in $LIVE_WORKERS; do docker service scale "$c=0" >/dev/null 2>&1 || true; done
   docker exec "$OLLAMA" ollama stop "$TAG" >/dev/null 2>&1 || true
   sleep 5
 

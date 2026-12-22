@@ -1,0 +1,115 @@
+# sentrypeer as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: sentrypeer
+kind: sensor
+status: enabled
+description: >-
+  SIP honeypot (vendored SentryPeer): records VoIP fraud probes and the numbers they
+  call.
+issues: [1424, 3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-sentrypeer@sha256:641b5404f1d009d5b72945aad40401e08a53aaddb403b41945e0fb1f8afb5138
+  source: arcane/home/honeypot-sentrypeer/sentrypeer
+stack:
+  name: sensor-sentrypeer
+  service: sentrypeer
+  subnet: 10.200.38.0/24
+  header: |
+    #3593 (phase 6): the SIP honeypot hp-sentrypeer as a sensor stack, pinned to
+    the homeserver. Same image and environment as the sentrypeer service in
+    arcane/home/honeypot-sentrypeer/compose.yml, which stays defined as the
+    rollback (see README.md next to this file).
+
+    Differences a stack forces, and what covers them:
+    - Both ports publish in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to 5070 (tcp and
+      udp) unless they come from the VPS hub on wg0; both are listed in
+      ops/firewall/hosts/homeserver-swarm-host-ports.txt. 5070 is unique on the
+      homeserver (dionaea keeps 5060), so the guard's port match cannot hit
+      unrelated traffic (#3769).
+    - The database volume is the existing Compose volume
+      honeypot-sentrypeer_sentrypeer-db (external), so the SIP bad-actor history
+      carries over and the rollback copy still sees the same data.
+    - The tmpfs at /opt/sentrypeer is mode 1777, not 0700 uid 2000 as in
+      Compose: a swarm tmpfs cannot set an owner. The only process in the
+      container is the sentrypeer user (uid 2000), and the mount is read-only
+      everywhere else; the tmpfs only holds the self-signed cert it generates.
+    - `security_opt` is not supported. The image has no setuid or setgid regular
+      file (checked on this digest 2026-11-30) and runs as sentrypeer:sentrypeer
+      with cap_drop ALL, read_only.
+    - The healthcheck is restated from the Compose service (SIP OPTIONS probe),
+      because the lint requires it in the stack.
+    - autoheal does not act on swarm tasks; the restart policy and the
+      healthcheck replace it.
+
+    Reached from the VPS on public 5070 tcp and udp (portbridge, plain relay: SIP
+    has no PROXY header, same as in Compose).
+
+    Swarm reads this integer as decimal: 1023 is octal 1777 (sticky,
+    world-writable). `mode: 1777` mounted as octal 3361, so the
+    sentrypeer user could not create its config directory (#3593).
+  environment:
+    TZ: Europe/Berlin
+  volumes:
+    - {type: volume, source: sentrypeer-db, target: /var/lib/sentrypeer}
+    - {type: bind, source: /opt/stacks/apiary/state/init-markers, target: /markers, read_only: true}
+    - {type: tmpfs, target: /opt/sentrypeer, tmpfs: {mode: 1023}}
+  named_volumes:
+    sentrypeer-db: {external: true, name: honeypot-sentrypeer_sentrypeer-db}
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: [CMD, /usr/local/bin/healthcheck-probe]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 10s
+  resources:
+    cpus: "1.0"
+    memory: 512M
+  pause_reason: standalone SIP decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 5070
+    host: 5070
+    container: 5060
+    attribution: tunnel-join
+  - proto: udp
+    public: 5070
+    host: 5070
+    container: 5060
+    attribution: tunnel-join
+logs:
+  dir: sentrypeer
+  file: sentrypeer.json
+  mount: /var/log/sentrypeer
+ingest:
+  read_from: enriched
+  index: honeypot-v2
+  persona:
+    persona_id: harborline-pbx
+    site_id: harborline-dispatch-office
+    asset_id: pbx-trunk-02
+    organization: Harborline Logistics AG
+enrichment:
+  roster: enrich_sentrypeer_line
+dashboard:
+  kind: SentryPeer
+  what: "SIP / VoIP fraud probing: the SIP request exactly as it arrived"
+  protocols: [sip]
+  ingress: [portbridge]
+  columns:
+    - {header: method, field: sip_method, mono: true}
+    - {header: called number, field: called_number, mono: true}
+    - {header: user agent, field: [sip_user_agent, user_agent]}
+  artefacts:
+    - {label: SIP message, field: sip_message}
+  tops:
+    - {label: methods, field: sip_method}
+    - {label: called numbers, field: called_number}
+    - {label: user agents, field: sip_user_agent}
+  measures:
+    - {label: SIP requests, match: {has: sip_method}}
+    - {label: call attempts (INVITE), match: {eq: {field: sip_method, values: [INVITE]}}}

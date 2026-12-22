@@ -814,12 +814,12 @@ clone, or from an explicit argument:
 ```
 # On a host with a real clone of apiary, the full check:
 scripts/verify-deploy.sh --healthz-exec \
-  'docker exec hp-apiary-backend curl -sf http://172.16.6.200:8081/healthz' \
-  --image apiary-backend:latest
+  'docker exec $(docker ps -qf name=backend-api_api) curl -sf http://127.0.0.1:8081/healthz' \
+  --image "$(docker service inspect backend-api_api --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}')"
 
 # Without one, name the expected revision yourself:
 scripts/verify-deploy.sh --behind-days 0 "$(git rev-parse origin/main)" \
-  --healthz-exec 'docker exec hp-apiary-backend curl -sf http://172.16.6.200:8081/healthz'
+  --healthz-exec 'docker exec $(docker ps -qf name=backend-api_api) curl -sf http://127.0.0.1:8081/healthz'
 ```
 
 `--healthz-url URL` reads the same JSON over HTTP when the endpoint is
@@ -1086,6 +1086,16 @@ That is why the #1507 design is a tag *promoted onto a branch* rather than
 a tag tracked directly. The deployed commit would still always be a tagged
 one; the branch is only the pointer Arcane is able to follow.
 
+## Opening Arcane
+
+Arcane has no public address. In a browser on the LAN it is
+`http://<LAN address>:3552`, opened by
+[`ops/lan-access/install.sh`](../ops/lan-access/README.md); scripts and agents use
+`http://10.8.0.2:3552`. Sign in with Keycloak. `ARCANE_URL` in the stack's `.env`
+is the address Keycloak sends the browser back to, so it has to be the one people
+open. After changing it, run `keycloak/provision-arcane-oidc-secret.sh`: it gives
+the address to the `arcane` client and recreates Arcane.
+
 ## Security implications of Arcane's Docker-socket access
 
 Arcane's own container bind-mounts `/var/run/docker.sock` — Arcane
@@ -1093,8 +1103,8 @@ compromise is host compromise, the same trust level Dockge held before it
 (#1185's own migration rationale). Nothing about directory-aware Git sync
 changes that boundary; it just changes *how* a project's files get onto the
 host, not what Arcane itself is trusted with once running. The existing
-mitigations remain: Arcane is only reachable over the WireGuard tunnel (no
-public exposure), native OIDC/MFA gates its own login, and the registered
+mitigations remain: Arcane is only reachable over the WireGuard tunnel and from
+the LAN (no public route), native OIDC/MFA gates its own login, and the registered
 Git credential (currently none needed — public repo) should stay
 least-privilege and read-only if the repository is ever made private.
 

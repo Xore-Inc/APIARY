@@ -1,5 +1,9 @@
 # sensor-rdp (#3593, phase 6)
 
+> `stack.yml` is generated from `addons/rdp-honeypot/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The RDP decoy `hp-rdp-honeypot` as a swarm stack pinned to the homeserver
 (`node.labels.sensor == true`), publishing host port 3389/tcp in `mode: host`.
 From the VPS, portbridge forwards public 3389 there with a PROXY header. The

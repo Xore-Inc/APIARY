@@ -1,5 +1,9 @@
 # sensor-cowrie (#3593, phase 6)
 
+> `stack.yml` is generated from `addons/cowrie/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The decoy `hp-cowrie` as a swarm stack pinned to the homeserver
 (`node.labels.sensor == true`), publishing host ports 19022/tcp (SSH, container 2222) and 19023/tcp (Telnet, container 2223) in `mode: host`.
 The image is the GHCR build of `arcane/home/honeypot-cowrie/cowrie`, pinned by digest from the

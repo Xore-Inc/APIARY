@@ -41,6 +41,15 @@ docker service update --force vps-traefik_traefik
 `stop-first`: 80/443 are closed for the few seconds the new task takes to
 start.
 
+### Never restart a task's container
+
+Not with `docker restart`, and not with Arcane's container restart. Swarm does
+not know the container comes back, so it starts a replacement at the same time.
+With a host-mode port the replacements fail (`port is already allocated`) and
+half-join their overlays. On 2026-12-21 that left one overlay's load-balancer
+sandbox without a link, and the public dashboard answered 503 for 5.5 h (#4984,
+#4998). Use `docker service update --force`, which stops the old task first.
+
 ## Non-APIARY socats: the Compose project `vps-apps`
 
 The 12 socats for the sites and APIs on the homeserver that are not APIARY

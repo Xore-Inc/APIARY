@@ -19,7 +19,6 @@ Usage: python3 -m unittest scripts/tests/test_3597_swarm_images.py
 """
 
 import importlib.util
-import json
 import shutil
 import sys
 import tempfile
@@ -39,7 +38,7 @@ mod = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
 
-WORKFLOW = ".github/workflows/containers.yml"
+IMAGES_FILE = ".github/container-images.yml"
 
 
 def write(root: Path, rel: str, text: str = "") -> None:
@@ -119,8 +118,7 @@ class StackLint(unittest.TestCase):
 
 
 def minimal_repo(root: Path, rows: list, compose: str, dockerfile: str = "FROM scratch\n") -> None:
-    workflow = {"jobs": {"build": {"strategy": {"matrix": {"include": rows}}}}}
-    write(root, WORKFLOW, yaml.safe_dump(workflow))
+    write(root, IMAGES_FILE, yaml.safe_dump({"images": rows}))
     write(root, "stack/compose.yml", compose)
     write(root, "stack/app/Dockerfile", dockerfile)
     write(root, "stack/app/main.sh", "echo hi\n")
@@ -253,58 +251,6 @@ class Completeness(unittest.TestCase):
         self.assertEqual(self.run_check(), [])
 
 
-class ScopeAndManifest(unittest.TestCase):
-    ROWS = [
-        mod.Row("old", "a/old"),
-        mod.Row("one", "a/one", scoped=True),
-        mod.Row("two", "b/two", scoped=True, also_contexts=["c/two-copy"]),
-    ]
-
-    def test_non_pr_events_build_every_scoped_row(self):
-        for event in ("push", "workflow_dispatch"):
-            self.assertEqual(mod.scoped_images(self.ROWS, event, ["a/one/x"]), ["one", "two"])
-
-    def test_pr_builds_only_touched_contexts(self):
-        self.assertEqual(
-            mod.scoped_images(self.ROWS, "pull_request", ["a/one/Dockerfile"]), ["one"]
-        )
-        self.assertEqual(mod.scoped_images(self.ROWS, "pull_request", ["c/two-copy/x"]), ["two"])
-        self.assertEqual(mod.scoped_images(self.ROWS, "pull_request", ["docs/x.md"]), [])
-
-    def test_prefix_is_a_directory_not_a_string_prefix(self):
-        self.assertEqual(mod.scoped_images(self.ROWS, "pull_request", ["a/one-extra/x"]), [])
-
-    def test_workflow_change_or_unknown_diff_builds_everything(self):
-        self.assertEqual(mod.scoped_images(self.ROWS, "pull_request", [WORKFLOW]), ["one", "two"])
-        self.assertEqual(mod.scoped_images(self.ROWS, "pull_request", None), ["one", "two"])
-
-    def test_manifest_records_the_registry_digest_per_image(self):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, True)
-        minimal_repo(tmp, ROW, COMPOSE)
-        seen = []
-
-        def resolve(ref):
-            seen.append(ref)
-            return "sha256:" + "b" * 64
-
-        manifest = mod.build_manifest(tmp, "Example-Org", "0123456789abcdef", resolve)
-        self.assertEqual(seen, ["ghcr.io/example-org/honeypot-app:sha-0123456"])
-        info = manifest["images"]["app"]
-        self.assertEqual(info["ref"], "ghcr.io/example-org/honeypot-app@sha256:" + "b" * 64)
-        self.assertEqual(info["compose_services"], ["stack/compose.yml:app"])
-        self.assertEqual(manifest["schema"], 1)
-        json.dumps(manifest)  # machine-readable
-        self.assertIn(info["ref"], mod.manifest_markdown(manifest))
-
-    def test_manifest_refuses_a_non_digest(self):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, True)
-        minimal_repo(tmp, ROW, COMPOSE)
-        with self.assertRaises(RuntimeError):
-            mod.build_manifest(tmp, "o", "0123456", lambda ref: "latest")
-
-
 class RealTree(unittest.TestCase):
     def test_every_compose_build_context_has_a_ghcr_row(self):
         errors, report = mod.check_completeness(REPO)
@@ -315,11 +261,9 @@ class RealTree(unittest.TestCase):
         errors, _ = mod.check_stacks(REPO)
         self.assertEqual(errors, [], "\n".join(errors))
 
-    def test_scoped_rows_exist_and_image_names_are_unique(self):
-        rows = mod.matrix_rows(REPO)
-        names = [r.image for r in rows]
+    def test_image_names_are_unique(self):
+        names = [r.image for r in mod.matrix_rows(REPO)]
         self.assertEqual(len(names), len(set(names)))
-        self.assertGreater(sum(r.scoped for r in rows), 20)
 
 
 if __name__ == "__main__":

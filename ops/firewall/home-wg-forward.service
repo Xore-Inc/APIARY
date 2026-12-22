@@ -3,10 +3,17 @@ Description=Restrict homeserver Docker ports on the WireGuard hub
 Requires=docker.service
 PartOf=docker.service
 After=docker.service firewalld.service wg-quick@wg0.service
+# A failed apply is retried five times, 10 s apart; then the unit fails and
+# the unit alarm (ops/alarms) records it.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+OnFailure=apiary-unit-alarm@%n.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+Restart=on-failure
+RestartSec=10
 ExecStart=/usr/local/libexec/apiary-home-wg-forward apply /etc/apiary/homeserver-wg-ports.txt
 ExecStop=/usr/local/libexec/apiary-home-wg-forward rollback
 

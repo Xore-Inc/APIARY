@@ -1,0 +1,17 @@
+{
+  "repo": "Xore-Inc/APIARY",
+  "control": "https://www.cloudflare.com/cdn-cgi/trace",
+  "hosts": {
+    "backup-host": "local",
+    "homeserver": "homeserver",
+    "vps": "vps",
+    "precision": "precision"
+  },
+  "routes": [
+    {"label": "dashboard healthz", "url": "https://dashboard.honeypot.example/healthz", "expect": [200]},
+    {"label": "dashboard readyz", "url": "https://dashboard.honeypot.example/readyz", "expect": [200]},
+    {"label": "dashboard start page", "url": "https://dashboard.honeypot.example/", "expect": [307]},
+    {"label": "identity provider", "url": "https://auth.honeypot.example/realms/apiary/.well-known/openid-configuration", "expect": [200]},
+    {"label": "kibana login gateway", "url": "https://kibana.honeypot.example/", "expect": [302]}
+  ]
+}

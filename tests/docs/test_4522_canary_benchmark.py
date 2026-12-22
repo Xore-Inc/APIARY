@@ -1,16 +1,26 @@
 """#4522: the scripted benchmark's verdict, cells file and carriers."""
 
+import http.client
 import importlib.util
 import pathlib
+import socket
 
 import pytest
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location(
-    "canary_benchmark", ROOT / "scripts" / "canary-benchmark.py"
-)
-bench = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(bench)
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(
+        name.replace("-", "_"), ROOT / "scripts" / f"{name}.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+bench = load("canary-benchmark")
 
 
 def test_a_delivering_mode_must_fire_and_any_other_must_not():
@@ -181,7 +191,56 @@ def test_a_stopped_unit_lets_the_benchmark_retire_its_token():
     assert "KillMode=mixed" in unit
     timer = (ROOT / "scripts" / "canary-benchmark-timer.sh").read_text()
     assert "trap 'kill -TERM $bench 2>/dev/null; wait $bench' TERM" in timer
-    assert "trap 'kill $tunnel 2>/dev/null' EXIT" in timer
+    assert "trap stop_forwards EXIT" in timer
+
+
+def test_the_scheduled_run_reaches_the_backend_stack():
+    """#5003: the timer looked up the stopped Compose backend."""
+    timer = (ROOT / "scripts" / "canary-benchmark-timer.sh").read_text()
+    stack = yaml.safe_load((ROOT / "swarm" / "stacks" / "backend-api" / "stack.yml").read_text())
+    for service in ("api", "mounted"):
+        port = stack["services"][service]["environment"]["LISTEN_ADDR"].rsplit(":", 1)[1]
+        assert f"forward {service} backend-api_{service} {port}" in timer
+    assert "hp-apiary-backend" not in timer
+    installer = (ROOT / "scripts" / "install-canary-benchmark.sh").read_text()
+    assert "task-forward.py" in installer
+
+
+def test_a_deploy_during_the_run_is_waited_out(monkeypatch):
+    answers = [
+        ConnectionResetError(),
+        http.client.RemoteDisconnected(),
+        (200, b'{"run":{"children":[{"analyzer_id":"r","state":"completed"}]}}', ""),
+    ]
+
+    def call(*_args, **_kwargs):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(bench, "call", call)
+    monkeypatch.setattr(bench.time, "sleep", lambda _s: None)
+    run = bench.wait_run("run_" + "a" * 64, "r", 60)
+    assert run["children"][0]["state"] == "completed"
+
+
+def test_a_forward_ends_the_client_connection_when_the_task_goes():
+    forward = load("task-forward")
+    ours, theirs = socket.socketpair()
+    theirs.settimeout(10)
+    forward.pump(ours, ["false"])
+    assert theirs.recv(1) == b""
+
+
+def test_a_forward_looks_the_task_up_per_connection():
+    forward = load("task-forward")
+    command = forward.bridge_command("backend-api_api", 8081)
+    assert "com.docker.swarm.service.name=backend-api_api " in command
+    assert 'docker exec -i "$task" bash -c' in command
+    for bad in ("a;b", "$(x)", "a b", ""):
+        with pytest.raises(SystemExit):
+            forward.bridge_command(bad, 8081)
 
 
 def test_a_carrier_is_written_only_inside_its_output_dir(tmp_path):

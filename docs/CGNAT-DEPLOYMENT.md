@@ -306,8 +306,7 @@ honeypots on the `proxy` network for Traefik. The reusable Traefik router
 template is in [`vps/traefik/dynamic.yml`](../vps/traefik/dynamic.yml):
 `honeypot-http` (`decoy.<domain>`) + `honeypot-web` (catch-all) → fake nginx,
 `honeypot-snare` (`www-portal.<domain>` and `snare.<domain>`) → SNARE, one
-native-OIDC route for the dashboard (no gateway, since #1026), one native-OIDC
-route for Arcane (no gateway, #1185), and six gateway-fronted
+native-OIDC route for the dashboard (no gateway, since #1026), and six gateway-fronted
 investigation routes sitting behind their own Keycloak-backed `oauth2-proxy`
 gateway: Kibana, TANNER, EveBox, Arkime, Rev·Deck, and the Traefik dashboard
 itself. Five of the six have a matching

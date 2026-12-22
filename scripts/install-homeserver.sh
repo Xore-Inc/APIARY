@@ -126,11 +126,11 @@ for var in GIT_REPO_URL GIT_REF REPO_DIR HOME_WG_ADDRESS \
 done
 
 # KEYCLOAK_PUBLIC_DOMAIN is the BASE domain -- every public hostname is derived
-# from it by prefixing a service label (auth.<domain>, arcane.<domain>,
+# from it by prefixing a service label (auth.<domain>, kibana.<domain>,
 # dashboard.<domain>, ...). Handing it a hostname that already carries one of
 # those labels silently produces a second-level subdomain: the 2026-09-03
 # rebuild was configured with the auth HOSTNAME rather than the base domain,
-# and generated https://arcane.auth.<domain> plus issuer
+# and generated https://dashboard.auth.<domain> plus issuer
 # https://auth.auth.<domain> -- neither of which resolves or is covered by the
 # wildcard origin certificate (*.<domain> matches one label only). Nothing
 # downstream validated it, so it
@@ -139,7 +139,7 @@ for label in auth arcane dashboard kibana arkime evebox traefik tanner snare rev
   if [[ "$KEYCLOAK_PUBLIC_DOMAIN" == "$label."* ]]; then
     echo "KEYCLOAK_PUBLIC_DOMAIN is \"$KEYCLOAK_PUBLIC_DOMAIN\", which already starts with the" >&2
     echo "service label \"$label.\". This value must be the BASE domain only --" >&2
-    echo "the installer derives auth.<domain>, arcane.<domain> and friends from it," >&2
+    echo "the installer derives auth.<domain> and friends from it," >&2
     echo "so this would generate ${label}.${KEYCLOAK_PUBLIC_DOMAIN} (a second-level" >&2
     echo "subdomain that a *.<domain> wildcard certificate does not cover)." >&2
     echo "Use \"${KEYCLOAK_PUBLIC_DOMAIN#"$label".}\" instead." >&2
@@ -179,8 +179,8 @@ done
 # this installer can complete Arcane's own interactive login for you.
 #
 # KEYCLOAK_PUBLIC_DOMAIN (#1504): the base domain the honeypot's public
-# hostnames hang off (auth.<domain>, arcane.<domain>, ...) -- step_arcane_install
-# derives Arcane's own APP_URL and OIDC issuer URL from it for the .env it
+# hostnames hang off (auth.<domain>, dashboard.<domain>, ...) -- step_arcane_install
+# derives Arcane's OIDC issuer URL from it for the .env it
 # generates, matching the Keycloak realm's own example.invalid -> <domain>
 # substitution. Same value as honeypot-keycloak's KEYCLOAK_PUBLIC_DOMAIN.
 
@@ -897,6 +897,14 @@ step_clone_repo() {
   fi
 }
 
+step_host_guards() {
+  # The port guards must exist before the first stack publishes a port: a
+  # swarm `mode: host` port and docker-proxy's IPv6 listener bind every
+  # address of the host, and home-wg-forward scopes what the VPS hub may
+  # open (ops/swarm/README.md, #3587, #3593).
+  bash "$REPO_DIR/ops/firewall/install-host-guards.sh" homeserver
+}
+
 # ---------------------------------------------------------------------------
 # Phase 6 — Arcane (#1504: replaces the old step_dockge_install)
 # ---------------------------------------------------------------------------
@@ -944,12 +952,11 @@ step_arcane_install() {
   # (rotating ENCRYPTION_KEY would make every stored secret undecryptable).
   local env_file="$dir/.env"
   if [[ ! -f "$env_file" ]]; then
-    # Derive the two public URLs Arcane's OIDC needs from the same
-    # KEYCLOAK_PUBLIC_DOMAIN the Keycloak realm's own example.invalid ->
-    # <domain> substitution uses (arcane.<domain> for redirect URIs,
-    # auth.<domain> for the issuer) -- matches docker-compose.arcane.yml's
-    # and honeypot-keycloak/compose.yml's own default hostnames.
-    local app_url="https://arcane.${KEYCLOAK_PUBLIC_DOMAIN}"
+    # Arcane is private: its own address is the WireGuard one, and
+    # provision-arcane-oidc-secret.sh gives it to the Keycloak client
+    # (docs/ARCANE-GIT-SYNC.md, "Opening Arcane"). The issuer is the public Keycloak host, from the same
+    # KEYCLOAK_PUBLIC_DOMAIN the realm's example.invalid substitution uses.
+    local app_url="http://${HP_BIND:-10.8.0.2}:${ARCANE_PORT:-3552}"
     local issuer_url="https://auth.${KEYCLOAK_PUBLIC_DOMAIN}/realms/apiary"
     (
       umask 077
@@ -3455,6 +3462,7 @@ run_step wireguard-sync-vps "Sync home pubkey+PSK to VPS peer config" step_wireg
 run_step wireguard-verify "Verify tunnel is up" step_wireguard_verify
 
 run_step clone-repo "Clone/update APIARY to $REPO_DIR" step_clone_repo
+run_step host-guards "Install the Docker port guards (hub allowlist, swarm host ports)" step_host_guards
 run_step arcane-install "Install Arcane (stack-management UI + import target)" step_arcane_install
 
 run_step restore-env-files "Restore .env files from LAN backup" step_restore_env_files

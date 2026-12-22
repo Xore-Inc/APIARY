@@ -1,0 +1,112 @@
+# beelzebub as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: beelzebub
+kind: sensor
+status: enabled
+description: >-
+  Adaptive SSH, LDAP, HTTP and MCP decoy (vendored beelzebub).
+issues: [1418, 3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-beelzebub@sha256:6501357c4877ed89dafd8e6cace28222b2e67829b8b291d0c52d94e00df4891d
+  source: arcane/home/honeypot-beelzebub/beelzebub
+stack:
+  name: sensor-beelzebub
+  service: beelzebub
+  subnet: 10.200.41.0/24
+  header: |
+    #3593 (phase 6): the adaptive SSH/LDAP/HTTP decoy hp-beelzebub as a sensor
+    stack, pinned to the homeserver. Same image and environment as the beelzebub
+    service in arcane/home/honeypot-beelzebub/compose.yml, which stays defined as
+    the rollback (see README.md next to this file).
+
+    Port remap (decided 2026-11-30, Xore approved): each service port publishes on a
+    free high port of the homeserver, and the VPS portbridge maps the SAME public
+    port to the new target. The container keeps the ports its configuration binds
+    (2200, 389, 8000, 8880), so the events keep their emulated port. 8000 moves
+    because CAPE holds 127.0.0.1:8000 and a wildcard host-mode bind cannot share it.
+    The table is in README.md next to this file.
+
+    Differences a stack forces, and what covers them:
+    - Every port publishes in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to these ports unless
+      they come from the VPS hub on wg0; all of them are listed in
+      ops/firewall/hosts/homeserver-swarm-host-ports.txt.
+    - beelzebub cannot parse the PROXY header (no PROXY import in the vendored
+      source), so its portbridge rules have no :pp flag, as in Compose. Source
+      attribution stays on the via_port join.
+    - `security_opt` is not supported. cap_drop ALL with NET_BIND_SERVICE (for the
+      LDAP port 389) is the same posture as Compose.
+    - The healthcheck is restated from the Compose service because the lint requires
+      it in the stack.
+    - autoheal does not act on swarm tasks; the restart policy and the healthcheck
+      replace it.
+
+    Reached from the VPS on public 2200, 389, 8000 and 8880 (plain relay, no PROXY).
+  environment:
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  cap_add: [NET_BIND_SERVICE]
+  healthcheck:
+    test: [CMD, nc, -z, 127.0.0.1, '8880']
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 10s
+  resources:
+    cpus: "1.0"
+    memory: 512M
+  pause_reason: standalone adaptive decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 2200
+    host: 19220
+    container: 2200
+    attribution: tunnel-join
+  - proto: tcp
+    public: 389
+    host: 19389
+    container: 389
+    attribution: tunnel-join
+  - proto: tcp
+    public: 8000
+    host: 19800
+    container: 8000
+    attribution: tunnel-join
+  - proto: tcp
+    public: 8880
+    host: 19880
+    container: 8880
+    attribution: tunnel-join
+logs:
+  dir: beelzebub
+  file: beelzebub.json
+ingest:
+  read_from: enriched
+  index: honeypot-v2
+  persona:
+    persona_id: nexusai-directory
+    site_id: nexusai-berlin-core
+    asset_id: directory-estate
+    organization: NexusAI Research GmbH
+enrichment:
+  roster: enrich_beelzebub_line
+dashboard:
+  kind: Beelzebub
+  what: "Multi-protocol deception: what the emulated service was asked for"
+  protocols: [ssh, ldap, http, mcp]
+  ingress: [portbridge]
+  columns:
+    - {header: protocol, field: protocol, badge: info}
+    - {header: request, field: path, mono: true}
+    - {header: status, field: status}
+  artefacts:
+    - {label: What the sensor recorded, field: event}
+  tops:
+    - {label: protocols, field: protocol}
+    - {label: requests, field: path}
+  measures:
+    - {label: HTTP requests, match: {eq: {field: protocol, values: [HTTP]}}}
+    - {label: SSH commands, match: {eq: {field: protocol, values: [SSH]}}}

@@ -316,15 +316,15 @@ reference the repository pulls is scanned with the same flags.
 | step | what happens |
 |---|---|
 | plan (daily 02:20 UTC, push to `main` under `base-images/`, manual) | a definition is rebuilt when no consumer pins it yet, its pinned output was built from another Dockerfile (label `apiary.base-image.definition`), its upstream tag moved to a new digest, or its pinned output has fixable CRITICAL/HIGH findings now (or cannot be measured). A manual run with `force` rebuilds all. An unchanged, clean image is not rebuilt, so nothing is re-pinned without a reason. |
-| build | `--pull --no-cache`, pushed as `<tag>` and `<tag>-<run id>`, scanned with the gate's flags (a dirty image fails its row and is not re-pinned), digest-bound SBOM uploaded with the digest. On a pull request the rows build and scan without pushing. |
+| build | `--pull --no-cache`, pushed as `<tag>` and `<tag>-<run id>`, scanned with the gate's flags (a dirty image fails its row and is not re-pinned), digest-bound SBOM uploaded with the digest. On a pull request only the definitions it changes are built and scanned, without pushing (one small one when it changes the loop itself); all of them take two hours. |
 | re-pin | the clean digests replace every digest-pinned consumer ref of the upstream `repo:tag` (any spelling) and of the derived image, in Dockerfiles, compose/stack files, shell, units and Python outside `base-images/`, docs, tests and vendored trees. A moved upstream digest is written into the definition. The PR (label `base-image-repin`) supersedes any older open one and names rows that were rebuilt but not clean. |
 
 The Xore-Inc organization does not allow GitHub Actions to create pull
 requests (an organization setting; it is not changed for this), so the job
 pushes `ci/base-image-repin-<run id>` and comments on #3923 with the branch,
-the operator step and the finished PR body. **Operator step**: the
-orchestrator (or whoever reads the comment) opens the PR from a machine with
-`gh` logged in:
+the operator step and the finished PR body. A machine with `gh` logged in opens
+the PR. With `--auto` the script is meant for a timer: it does nothing when the
+newest branch already had a PR or its pins are on `main`. By hand:
 
 ```bash
 scripts/open-base-image-repin-pr.sh [<run id>]   # default: the newest ci/base-image-repin-* branch
@@ -420,9 +420,9 @@ enabled for this workflow.
 | context | workflow | what it aggregates |
 |---|---|---|
 | `Quality gate` | `quality.yml` | every Quality job pair, homeserver or GitHub-hosted twin |
-| `Containers gate` | `containers.yml` | the router and every image build row |
+| `Containers gate` | `containers.yml` | the router, the build plan and every image that had to be built |
 | `Go formatting and tests` | `quality.yml` | Go fmt + tests, either executor |
-| `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix |
+| `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix and the three `short-checks-*` jobs |
 | `Base-image scan gate` | `image-security-scan.yml` | the router and the base-image scan (PR-scoped, see the base-image gate section) |
 | `Main is green` | `main-green.yml` | the newest main run of Quality, Containers and CodeQL (see the merge rule below) |
 
@@ -433,6 +433,14 @@ never reports leaves every PR pending forever. When adding a job pair to
 to its `pair` loop, or the new job is not gated. A skipped job counts as
 passing for GitHub, which is why each gate checks results itself instead of
 relying on skip semantics.
+
+**Where a new check goes (#4995).** A job costs about 15 seconds of checkout and
+setup and a place in the runner queue, so a check that finishes within seconds
+is a *step* of one of the three `short-checks-*` jobs in `quality.yml`
+(`-config` for docs, workflows, shell and Compose; `-sensors`; `-analysis` for
+sandbox, analysis and workers), with `if: ${{ !cancelled() }}` so that no
+failure hides another. A slow check, or one that may run in a throwaway VM
+(`fc: true`), is a row of the `scripts-and-compose` matrix.
 
 Required checks are strict=false (a PR does not have to be rebased onto the
 latest `main` before merging). In an emergency, a repository admin can set the
@@ -470,6 +478,27 @@ the check of every open PR whenever one of those workflows completes on `main`
 (and hourly), so a green PR flips red when `main` breaks and goes green on its own when `main`
 recovers. A PR that repairs `main` carries the label `fixes-main`, which lets
 only that PR through; use it only when the diff touches the failing lane.
+
+`main-green.yml` has no concurrency group on purpose (#4995). Opening a PR with
+labels starts one run per label in the same second; when those runs cancelled
+each other and a cancelled one ended up newest, the PR stayed BLOCKED with every
+check green.
+
+### Superseded runs and registry retries (#4995)
+
+A new push to a PR cancels that PR's older Quality, Containers, CodeQL and
+base-image scan runs. Runs on `main`, tags and schedules are never cancelled:
+their concurrency group contains the commit or the run id.
+
+Registry steps are retried, because one timeout used to turn `main` red:
+
+- logins go through `scripts/registry-login.sh` (four tries; a last step logs
+  out again, since the self-hosted runners keep their home directory);
+- `scripts/ci-retry.sh -- <command>` retries any other network command, such as
+  the pull of the BuildKit image. Don't wrap tests in it;
+- an image build that fails is run once more in the same builder, which keeps
+  the finished layers. A real error fails both times. The run shows a warning
+  when a second try was needed.
 
 The base-image scan is watched (the alarm opens an issue) but not part of this
 check yet: its full scan has been red since 2026-11-09 on upstream drift of 48
@@ -533,7 +562,7 @@ accumulate them indefinitely.
 | Lane | Artifact | Uploaded |
 | --- | --- | --- |
 | Dashboard backend-service (Rust) | `cargo-test.log` | `failure()` |
-| `scripts-and-compose` pytest rows | `ml-worker-junit.xml`, `auth-events-worker-junit.xml` | `always()` |
+| `scripts-and-compose` ml-worker row, `short-checks-analysis` | `ml-worker-junit.xml`, `auth-events-worker-junit.xml` | `always()` |
 
 JUnit XML is uploaded on `always()`, not only on failure, because it is the
 record of *what ran* rather than of what the exit code happened to be. The
@@ -688,18 +717,66 @@ stack does that in its own migration issue (#3591-#3596).
 
 ### What publishes the images
 
-`containers.yml` has one matrix row per compose `build:` context. A row
-pushes `ghcr.io/<owner>/honeypot-<image>` with the tags `:sha-<short>`,
-`:<branch>`, `:<tag>` and, on `main`, `:latest`. Rows marked `scoped: true`
-are the contexts added by #3597. On a pull request a scoped row builds only
-when the `scope` job finds a changed path inside its context (or the
-workflow itself changed); on `main`, tags and `workflow_dispatch` every row
-builds and pushes. The older rows are not scoped and build every time.
+`.github/container-images.yml` lists one image per compose `build:` context,
+and `containers.yml` pushes each as `ghcr.io/<owner>/honeypot-<image>`. After a
+run on `main` every image has the tag `:sha-<short>` of that commit, and `:main`
+and `:latest` point at the same digests. A release tag builds everything and
+adds `:<tag>`.
+
+### Only changed images are built (#4995)
+
+The `scope` job (`scripts/container-image-plan.py plan`) decides which images a
+run builds, and its step summary gives the reason for each. An image is built
+when one of these changed:
+
+- a file in its build context, including a file moved out of it (#5001);
+- its entry in `container-images.yml`;
+- a script CI runs against it (`ROW_INPUTS`: the boot smoke and SBOM scripts);
+- `containers.yml` or the plan script itself: then every image is built.
+
+Every other image is copied: the `digest-manifest` job points the new commit's
+tag at the digest that was published last. Nothing is pulled or rebuilt, so the
+digest stays the same.
+
+**What it compares with.** A PR is compared with its base branch. A push to
+`main` is compared with the closest ancestor commit whose digest manifest was
+published, not with the previous commit. The previous commit's run can be red
+or still going, and then its images don't exist. If that manifest or the diff
+can't be read, everything is built.
+
+**When two pushes overlap,** the later one doesn't wait: it compares with the
+last published commit and builds the images of both pushes. The earlier run
+leaves `:main` and `:latest` alone if the later one has published first.
+
+**The backend's revision.** The commit SHA compiled into `backend-service` is
+not a reason to build it. An unchanged backend image reports the older commit it
+was built from (`source_commit` in the manifest). `verify-deploy.sh --same-path`
+accepts that when the sources are the same in both commits.
+
+### Nightly full build (#4995)
+
+A break from outside the repository (a package mirror, an upstream release, a
+new CVE in an unchanged image) doesn't show up on a push any more. It shows up
+at night: `containers.yml` with `full: true` builds every image without the
+layer cache, including the SBOM and its vulnerability scan, and
+`image-security-scan.yml` scans every base image.
+
+`scripts/nightly-image-build.py` starts both. There is no `schedule:` for it,
+because GitHub skips most scheduled runs of this repository (#4999). The Main
+health watch calls the script after every workflow run on `main` and on its own
+schedule, and the first call that finds the build due starts it: at night, or at
+any hour once the last one is 26 h old.
+
+When a full build fails, or when no full build or base-image scan has succeeded
+for 40 h, the script keeps one issue open with the label `nightly-build-alarm`.
+A later push can turn `main` green again without rebuilding the broken image, so
+go by the issue and not by the main gate. After a fix, or to try again:
+`gh workflow run containers.yml --ref main -f full=true`.
 
 `scripts/check-swarm-images.py` is the CI job "GHCR image coverage and
 swarm stack pinning" in `quality.yml`. It fails when:
 
-- a compose `build:` context has no `containers.yml` row, or a row builds
+- a compose `build:` context has no `container-images.yml` entry, or an entry builds
   something other than its compose block (Dockerfile, target, build args),
   or a second path claimed as an identical copy (`also_contexts:`) drifted;
 - a file matching `swarm/stacks/*/stack.yml` (or `.yaml`) contains `build:`,
@@ -712,8 +789,8 @@ PyYAML).
 
 ### The digest manifest
 
-After every non-pull-request run the `digest-manifest` job resolves each
-row's `:sha-<short>` tag in the registry and uploads one JSON file as the
+After every non-pull-request run the `digest-manifest` job tags the unchanged
+images, resolves every `:sha-<short>` tag in the registry and uploads one JSON file as the
 workflow artifact **`image-digests`** (file `image-digests.json`, kept 90
 days). It is also rendered as a table in the run's step summary. Phase 3
 reads it from the `Containers` run for the commit it pins, for example:
@@ -744,6 +821,7 @@ Shape (`schema` is bumped on any breaking change):
       "digest": "sha256:<64 hex>",
       "ref": "ghcr.io/<owner>/honeypot-<image>@sha256:<64 hex>",
       "context": "<build context path>",
+      "source_commit": "<the commit it was built from>",
       "compose_services": ["<compose file>:<service>", "..."]
     }
   }
@@ -1326,6 +1404,9 @@ checked-out code, and must never land elsewhere:
 | `backup-staleness-watch.yml` | `/mnt/usb-recovery` via the `backup-staleness-ro` sudo helper |
 | `disk-usage-watch.yml` | `df` on its own `/var` |
 | `container-memory-watch.yml` | `docker inspect`/`docker stats` of the task containers of the `backend-api`, `backend-workers`, `dashboard` and `dashboard-sessions` stacks plus any `hp-apiary-*` container: an OOM kill (for a Swarm task: a retained task OOM-killed in the last 6 h), an in-place restart or 90% of the memory limit opens one `container-memory-alarm` issue (#4196, #4961). A stack with no running task fails the run |
+
+GitHub starts a scheduled workflow only a few times a day, so the same scripts also run from systemd timers on our own
+hosts, together with probes of the public routes and an alarm for failed services: [`ops/alarms/README.md`](../ops/alarms/README.md) (#4999).
 
 The compose-drift sweep (`scripts/compose-drift-watch.py`) reads the manifest (`arcane/manifests/home-production.json`) for the
 live stack names, so every Arcane-synced project must have an entry there (`honeypot-backend-workers` was missing, #3744). A
@@ -2125,7 +2206,7 @@ Two halves, both required.
 
 **Authentication.** Repo secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
 (a "Public repo read-only" personal access token), consumed by a
-`docker/login-action` step that runs on `push` and `workflow_dispatch` only.
+`scripts/registry-login.sh` step that runs on `push` and `workflow_dispatch` only.
 It does not run on `pull_request` (decision 2026-11-27, #3991): a pull request
 build is untrusted code and must not hold a registry session. A cold
 `pull_request` run therefore pulls base images anonymously and can hit the

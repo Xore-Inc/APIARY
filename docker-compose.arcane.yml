@@ -1,12 +1,8 @@
 # honeypot-arcane — #1185: replaces Dockge as the stack-management UI on
-# the homeserver. Public HTTPS terminates at VPS Traefik and reaches
-# ARCANE_PORT only over WireGuard, same shape as every other homeserver app
-# the VPS fronts. Unlike Dockge, Arcane has real OIDC support (see
-# vps/docker-compose.yml's oidc-arcane router / keycloak/realm/apiary-
-# realm.json's arcane client), so this stack is reached directly by Traefik
-# with no oauth2-proxy gateway hop in front of it -- Arcane authenticates
-# its own users instead of the network-level "any authenticated role holder"
-# gate the gateway pattern gives Dockge today.
+# the homeserver. Private: it publishes on the WireGuard address only, and LAN
+# browsers reach it through the socket ops/lan-access/install.sh sets up. The
+# VPS has no route to it. Arcane signs its users in with Keycloak itself (the
+# arcane client in keycloak/realm/apiary-realm.json).
 #
 # ARCANE_PROJECTS_DIRECTORY is /var/dockge/stacks itself (self-referential mount,
 # same host path both sides of the bind mount) -- deliberately not moved or
@@ -58,7 +54,9 @@ services:
     # sessions with its own key in arcane-data, so ARCANE_JWT_SECRET in .env
     # is no longer read.
     environment:
-      ARCANE_APP_URL: ${ARCANE_URL:-https://arcane.honeypot.example}
+      # The address people open. It decides where Keycloak sends them back to, so
+      # run provision-arcane-oidc-secret.sh after changing it.
+      ARCANE_APP_URL: ${ARCANE_URL:-http://10.8.0.2:3552}
       ARCANE_PORT: "3552"
       PUID: "0"
       PGID: "0"

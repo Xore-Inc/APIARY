@@ -139,6 +139,94 @@
         ]
       }
     },
+    "/api/v1/alerts/ack-all": {
+      "post": {
+        "operationId": "post_api_v1_alerts_ack_all",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "description": "Deserialized by the handler into `AckAllBody`. The shape is left open here on purpose -- see the module doc.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the request was understood but its input is not acceptable."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "415": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The `Content-Type` is not `application/json`; the extractor refused the body before the handler ran."
+          },
+          "422": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Well-formed but unprocessable: the Json<T> extractor refused the body before the handler ran."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Acknowledge every open alert of a window, or count them first.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
     "/api/v1/alerts/{key}/ack": {
       "post": {
         "operationId": "post_api_v1_alerts__key__ack",
@@ -12908,6 +12996,84 @@
         ]
       }
     },
+    "/api/v1/reports/history": {
+      "get": {
+        "operationId": "get_api_v1_reports_history",
+        "parameters": [
+          {
+            "description": "Comma list of `manual` and `schedule`. Unset, both.",
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma list of template ids. Unset, every template.",
+            "in": "query",
+            "name": "template",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the request was understood but its input is not acceptable."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch refused or failed a query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The generated reports that match, newest first, with their labels, the totals and each filter's counts.",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/reports/page": {
       "get": {
         "operationId": "get_api_v1_reports_page",
@@ -15660,9 +15826,18 @@
             }
           },
           {
-            "description": "`sources` adds the payload-inventory source buckets; anything else is ignored.",
+            "description": "`counts` adds `counts`: the documents per value of the store's counted field (`agent-campaigns`: category, `problem-reports`: status), whatever `facet` is.",
             "in": "query",
             "name": "aggs",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One value of the counted field; the list and its total hold only those documents.",
+            "in": "query",
+            "name": "facet",
             "required": false,
             "schema": {
               "type": "string"

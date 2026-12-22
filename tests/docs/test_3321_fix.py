@@ -33,6 +33,7 @@ import pytest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CONTAINERS = REPO_ROOT / ".github/workflows/containers.yml"
+IMAGES = REPO_ROOT / ".github/container-images.yml"
 BASE_IMAGE_SCAN = REPO_ROOT / ".github/workflows/image-security-scan.yml"
 INSTALLER = REPO_ROOT / "scripts/install-homeserver.sh"
 INSTALL_TRIVY = REPO_ROOT / "scripts/install-trivy.sh"
@@ -59,8 +60,7 @@ def _step_running(workflow: dict, needle: str) -> dict:
 
 
 def test_only_the_backend_row_opts_into_the_sbom():
-    workflow = _load(CONTAINERS)
-    rows = workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
+    rows = _load(IMAGES)["images"]
     opted_in = {r["image"] for r in rows if r.get("sbom") is True}
     assert opted_in == SBOM_IMAGES, (
         "exactly backend-service carries `sbom: true` (#3321, #3749); "
@@ -115,14 +115,17 @@ def test_only_pushing_events_generate_one():
 
 def test_the_key_is_the_pushed_digest_not_a_tag():
     workflow = _load(CONTAINERS)
-    build = [
+    # #4995: two tries, and the `build` step passes on the digest of the one
+    # that succeeded.
+    tries = [
         s for s in _steps(workflow) if s.get("uses", "").startswith("docker/build-push-action@")
     ]
-    assert len(build) == 1
-    assert build[0].get("id") == "build", (
-        "docker/build-push-action needs `id: build` for steps.build.outputs.digest "
-        "to be addressable (#3321)"
-    )
+    assert [s.get("id") for s in tries] == ["build_try", "build_retry"]
+    recorded = next(s for s in _steps(workflow) if s.get("id") == "build")
+    for step in tries:
+        assert f"steps.{step['id']}.outputs.digest" in recorded["env"]["DIGEST"], (
+            "steps.build.outputs.digest must be the digest docker/build-push-action pushed (#3321)"
+        )
     generate = _step_running(workflow, "generate-image-sbom.sh")
     digest = generate.get("env", {}).get("IMAGE_DIGEST", "")
     assert "steps.build.outputs.digest" in digest, (
@@ -260,18 +263,21 @@ def test_pins_are_not_duplicated_anywhere_by_grep():
 
 
 def test_the_sbom_opt_in_is_spelled_out_by_grep():
-    text = CONTAINERS.read_text(encoding="utf-8")
-    # Line-anchored: the workflow's own comments quote `sbom: true` when
+    text = IMAGES.read_text(encoding="utf-8")
+    # Line-anchored: the file's own comments quote `sbom: true` when
     # explaining the flag, and those are prose, not opt-ins.
     opt_ins = [ln for ln in text.splitlines() if ln.strip() == "sbom: true"]
     assert len(opt_ins) == len(SBOM_IMAGES), (
-        f"expected `sbom: true` exactly {len(SBOM_IMAGES)} time(s) in containers.yml (#3321); found {len(opt_ins)}"
+        f"expected `sbom: true` exactly {len(SBOM_IMAGES)} time(s) in container-images.yml (#3321); found {len(opt_ins)}"
     )
     for image in SBOM_IMAGES:
         block = re.search(rf"- image: {re.escape(image)}\n(?:(?!- image:).)*", text, re.S)
-        assert block, f"matrix row {image} not found in containers.yml"
+        assert block, f"{image} not found in container-images.yml"
         assert "sbom: true" in block.group(0), f"{image} must opt into the SBOM steps (#3321)"
-    assert "steps.build.outputs.digest" in text, "the digest must reach the workflow env (#3321)"
+    workflow = CONTAINERS.read_text(encoding="utf-8")
+    assert "steps.build.outputs.digest" in workflow, (
+        "the digest must reach the workflow env (#3321)"
+    )
 
 
 if __name__ == "__main__":

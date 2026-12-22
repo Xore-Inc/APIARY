@@ -1,5 +1,9 @@
 # sensor-cisco-asa (#3593, phase 6)
 
+> `stack.yml` is generated from `addons/cisco-asa-honeypot/addon.yaml`, which also owns the image digest
+> (#4112). Edit the manifest and run `scripts/apiary addon render`
+> ([docs/addons/EXAMPLE.md](../../../docs/addons/EXAMPLE.md)).
+
 The Cisco ASA WebVPN and IKE decoy `hp-cisco-asa-honeypot` as a swarm stack
 pinned to the homeserver (`node.labels.sensor == true`). It publishes host
 ports 8443/tcp (WebVPN, container 8443) and 500/udp (IKE, container 500) in

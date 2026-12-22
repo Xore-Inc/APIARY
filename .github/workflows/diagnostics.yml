@@ -199,17 +199,19 @@ jobs:
           # org.opencontainers.image.revision), and scripts/verify-deploy.sh
           # compares what is running against what is newest.
           #
-          # The expected revision is $GITHUB_SHA rather than a clone's
-          # origin/main because this host has no usable one: deploy.yml's
+          # The expected revision is $GITHUB_SHA. The clone is this job's own
+          # checkout, because the host has no usable one: deploy.yml's
           # rsync into $stack carries --exclude .git/ (see its own step), and
           # Arcane's directory sync has no .git either. On a schedule trigger
           # GITHUB_SHA is the default branch's head, which is exactly the
           # "newest merge" this has to be measured against. For the same
-          # reason --behind-days is 0 here: the day-count needs a clone to
-          # measure commit age against, and without one it would exit 2
-          # ("could not tell") on every run. Degrade to "is this the tip of
-          # main" and say so, rather than shipping a check that can only
-          # report that it failed to run.
+          # reason --behind-days is 0 here: the day-count needs main's history,
+          # and this checkout is one commit deep.
+          #
+          # --same-path (#4995): CI keeps the backend image when its sources
+          # did not change, so the newest image can carry an older revision.
+          # That is a pass as long as the build context is the same in both
+          # commits.
           #
           # Report-only, like the Elasticsearch section: a stale deploy is a
           # scheduling fact, not one of the failures #2222 lists. --warn-only
@@ -218,9 +220,9 @@ jobs:
           # tell" into a pass is the one outcome that would make this section
           # worse than not having it.
           section "Deployed revision"
-          verify=$stack/scripts/verify-deploy.sh
+          verify=$GITHUB_WORKSPACE/scripts/verify-deploy.sh
           if [ ! -x "$verify" ]; then
-            report "not checked: $verify is not on this host yet (it arrives with the merge that adds it)"
+            report "not checked: $verify is missing from the checkout"
           else
             # The backend is the backend-api stack's api task since #3592
             # group 5; hp-apiary-backend is its stopped Compose rollback, used
@@ -235,7 +237,8 @@ jobs:
             backend_img=$(docker inspect -f '{{.Image}}' "$backend_c" 2>/dev/null) || true
             backend_img=${backend_img:-apiary-backend:latest}
             healthz_cmd="docker exec $backend_c sh -c 'h=\${LISTEN_ADDR%:*}; case \$h in \"\"|0.0.0.0|\"[::]\") h=127.0.0.1 ;; esac; curl -sf http://\$h:\${LISTEN_ADDR##*:}/healthz'"
-            if stamp=$("$verify" --warn-only --repo-root "$stack" \
+            if stamp=$("$verify" --warn-only --repo-root "$GITHUB_WORKSPACE" \
+              --same-path arcane/home/honeypot-dashboard/backend-service \
               --healthz-exec "$healthz_cmd" \
               --image "$backend_img" --behind-days 0 "$GITHUB_SHA" 2>&1); then
               printf '%s\n' "$stamp" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -248,7 +251,7 @@ jobs:
                 report "findings above: the running revision is not verifiably the expected one"
               fi
             fi
-            report 'PASS means the running binary was built from the current main tip.'
+            report 'PASS means the running binary was built from the backend sources on main.'
             report 'A finding means it was not; "not stamped" means the image was built'
             report 'without --build-arg GIT_SHA. Neither reddens this run.'
           fi
@@ -360,7 +363,12 @@ jobs:
 
           section "Filebeat"
           report '```'
-          docker logs --tail 20 hp-filebeat 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || report "no Filebeat container"
+          filebeat=$(docker ps -q --filter label=com.docker.swarm.service.name=elk_filebeat --filter status=running | head -1) || true
+          if [ -n "$filebeat" ]; then
+            docker logs --tail 20 "$filebeat" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || report "cannot read the Filebeat log"
+          else
+            report "no running elk_filebeat task"
+          fi
           report '```'
 
           # #2222: every degraded state above ran through alert() rather

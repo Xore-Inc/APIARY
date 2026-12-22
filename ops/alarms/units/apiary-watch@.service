@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch script %i (#4999)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The user with a logged-in gh; on the homeserver also in the docker group.
+User=xore
+Group=xore
+ExecStart=/usr/local/libexec/apiary-watch/apiary-watch %i
+TimeoutStartSec=600

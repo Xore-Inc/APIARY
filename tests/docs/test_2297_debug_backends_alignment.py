@@ -108,7 +108,7 @@ def test_dynamic_yml_socat_hp_table_still_parses():
     # Sanity check that the table format hasn't changed out from under the
     # regex above -- if this starts failing, re-check SOCAT_HP_ROW_RE first.
     assert "socat-hp-dashboard-next" in names  # the dashboard bridge since #3749
-    assert "socat-hp-arcane" in names
+    assert "socat-hp-arcane" not in names, "Arcane has no public route"
     assert "socat-hp-wordpot" not in names, "retired row should be skipped"
 
 

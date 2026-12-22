@@ -1190,6 +1190,7 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(reports_api::templates))
         // apiary-dashboard#578: the reports page, its three reads composed and shaped here.
         .routes(utoipa_axum::routes!(reports_api::page))
+        .routes(utoipa_axum::routes!(reports_api::history))
         // apiary-dashboard#578 PR 9: pages that made several reads, composed here.
         .routes(utoipa_axum::routes!(page_compose::settings_page))
         .routes(utoipa_axum::routes!(page_compose::campaigns_page))
@@ -1255,6 +1256,7 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(replay::replay_raw))
         .routes(utoipa_axum::routes!(stores::alerts))
         .routes(utoipa_axum::routes!(stores::acknowledge))
+        .routes(utoipa_axum::routes!(stores::acknowledge_all))
         .routes(utoipa_axum::routes!(canarytokens::types))
         // apiary-dashboard#578: the canarytokens page, its three reads composed and shaped here.
         .routes(utoipa_axum::routes!(canarytokens::page))

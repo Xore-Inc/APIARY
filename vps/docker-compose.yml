@@ -128,7 +128,7 @@ services:
 
   # ===== TRAEFIK =====
   traefik:
-    image: ghcr.io/xore-inc/base-traefik:v3.8.3@sha256:713c0f76800ecd5f2cc98ad1f0d6999e120cdb772ce3a1eb577129d3e0ec2a9f
+    image: ghcr.io/xore-inc/base-traefik:v3.8.3@sha256:532ea9fef15b34111929b7cdbb5815b6b40f699fc8524366745f78a4f262f9e3
     container_name: traefik
     # #3595 (#3587 phase H step 5): LEGACY, the rollback for the swarm stack
     # vps-traefik (swarm/stacks/vps-traefik/README.md); not started by a plain `up`.
@@ -884,25 +884,6 @@ services:
       - autoheal=true
 
 
-
-  # #1185: Arcane, the homeserver's stack-management UI (Dockge's
-  # replacement -- Dockge itself decommissioned, see the commit that
-  # removed its socat-hp-dockge/oidc-dockge pair here). Same root-equivalent
-  # risk Dockge carried (/var/run/docker.sock mounted read-write on the
-  # home server), but no OIDC gateway in front of it here -- Arcane
-  # authenticates natively against Keycloak (docker-compose.arcane.yml on
-  # the home server), so this joins the shared `proxy` network directly,
-  # same as every other non-gated app (svelte-blog etc.), instead of an
-  # isolated oidc-<app> network.
-  socat-hp-arcane:
-    # #3595 step 4: replaced by the swarm stack swarm/stacks/vps-edge
-    # (service arcane). Kept for rollback behind the legacy profile.
-    profiles: [legacy]
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: socat-hp-arcane
-    restart: unless-stopped
-    command: TCP4-LISTEN:3552,fork,reuseaddr TCP4:10.8.0.2:3552
-    networks: [proxy]
 
   oidc-traefik:
     # #3595 step 4: replaced by the swarm stack swarm/stacks/vps-edge

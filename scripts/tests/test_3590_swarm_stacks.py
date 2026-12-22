@@ -17,7 +17,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -135,6 +135,32 @@ class LintTest(unittest.TestCase):
             "versioned",
             files={"c": "x"},
         )
+
+    def test_a_changed_config_needs_a_new_version(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        stack = root / "swarm/stacks/web"
+        (stack / "configs").mkdir(parents=True)
+        body = stack / "configs/app.conf"
+
+        def problems(version: int, text: str, record: bool = False) -> list[str]:
+            (stack / "stack.yml").write_text(
+                "configs:\n  app:\n    external: true\n"
+                f"    name: web_app_v{version}\n    x-apiary-file: ./configs/app.conf\n"
+            )
+            body.write_text(text)
+            lock = root / lint.CONFIG_VERSIONS
+            if record:
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    lint.main(["--root", str(root), "--record-configs"])
+            recorded = json.loads(lock.read_text()) if lock.is_file() else {}
+            return lint.config_problems(lint.config_versions(root), recorded)
+
+        self.assertIn("--record-configs", problems(1, "a")[0])
+        self.assertEqual(problems(1, "a", record=True), [])
+        # Recording again never covers up a changed file.
+        self.assertIn("Rename it to web_app_v2", problems(1, "b", record=True)[0])
+        self.assertEqual(problems(2, "b", record=True), [])
+        self.assertIn("Rename it to web_app_v3", problems(1, "c")[0])
 
     def test_service_rules(self):
         body = good_stack()
@@ -795,6 +821,39 @@ class ReservationTest(unittest.TestCase):
             self.assertEqual(stackctl.cmd_status(api, args), 1)
             stackctl.repair_reservations(api, "probe", self.wanted)
             self.assertEqual(stackctl.cmd_status(api, args), 0)
+
+    def ensure(self, api, dry_run=False):
+        sync = {
+            "id": "s1",
+            "targetType": "swarm_stack",
+            "projectName": "probe",
+            "branch": "main",
+            "composePath": "swarm/stacks/probe/stack.yml",
+            "lastSyncCommit": "c",
+        }
+        api.syncs_rows = [sync]
+        plan = stackctl.SyncPlan("probe", "ok", {}, "s1")
+        with (
+            mock.patch.object(
+                stackctl, "repo_stacks", return_value={"probe": "swarm/stacks/probe/stack.yml"}
+            ),
+            mock.patch.object(stackctl, "resolve_repository", return_value="repo"),
+            mock.patch.object(stackctl, "plan_syncs", return_value=[plan]),
+            mock.patch.object(stackctl, "fetch_ref", return_value="c"),
+            mock.patch.object(stackctl, "show", return_value=GPU_STACK),
+        ):
+            args = argparse.Namespace(
+                stacks=["probe"], repository="apiary", branch="main", dry_run=dry_run, timeout=30
+            )
+            return stackctl.cmd_ensure(api, args)
+
+    def test_ensure_repairs_the_reservation_of_a_sync_that_already_matches(self):
+        api = DroppingArcane({"a": svc(), "b": svc(name="probe_relay")})
+        self.assertEqual(self.ensure(api, dry_run=True), 1, "a dry run only reports")
+        self.assertEqual(self.puts(api), [])
+        self.assertEqual(self.ensure(api), 0)
+        self.assertEqual(len(self.puts(api)), 1)
+        self.assertEqual(self.ensure(api, dry_run=True), 0)
 
 
 class ListTest(unittest.TestCase):

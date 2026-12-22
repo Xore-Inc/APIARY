@@ -52,6 +52,15 @@
 # hub, other bridges and swarm tasks. The same script guards precision, which
 # has no hub-reachable list (an empty PORTS_FILE is fine).
 #
+# Swarm tasks and the host (#3587): a task leaves through docker_gwbridge
+# (TASK_IF) and could open every service the host listens on, on any of its
+# addresses. The optional fourth list names the few host endpoints tasks really
+# use, as `proto address port`. The address `dns` stands for the IPv4 name
+# servers in the host's /etc/resolv.conf. Every other NEW flow from a task to the host is
+# logged ("apiary-swarm-task: ") and dropped, on IPv4 and IPv6, and so is every
+# NEW flow from a task straight into a Compose bridge. Tasks reach each other
+# over their overlays and the internet as before; replies are ESTABLISHED.
+#
 # IPv6 (#4977): docker-proxy also listens on [::] for every published port,
 # and IPv6 is never DNATed here (no IPv6 Docker networks), so an IPv6 client
 # (e.g. a LAN host on the uplink's link-local address) reaches the proxy as
@@ -64,8 +73,13 @@
 # sensor list stays IPv4-only: the hub path is IPv4 and firewalld `public`
 # rejects those ports on IPv6.
 #
-# Usage (root): home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE]] | rollback | status
-# Rows in every file: `tcp 25` / `udp 69`; '#' comments. PORTS_FILE must name
+# `apply` is a no-op when exactly this state is in place. Anything else it
+# finds (a half-built chain after a failed apply, a lost hook, an older list
+# or script) it removes and builds again. The units retry a failed apply and
+# then raise the fleet's unit alarm (ops/alarms).
+#
+# Usage (root): home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE [TASKS_FILE]]] | rollback | status
+# Rows: `tcp 25` / `udp 69`, in TASKS_FILE `tcp 10.8.0.2 18083` or `udp dns 53`; '#' comments. PORTS_FILE must name
 # the published (host) port of every swarm sensor service; scripts/check-swarm-stacks.py
 # fails a homeserver-pinned stack whose host-mode port is in neither
 # ops/firewall/hosts/homeserver-swarm-host-ports.txt nor
@@ -81,12 +95,14 @@ hub_addr=${HUB_ADDR:-10.8.0.2}
 local_ifs=${LOCAL_IFS:-docker0 docker_gwbridge br-+}
 bridge_if=${BRIDGE_IF:-docker0}
 bridge_addr=${BRIDGE_ADDR:-172.16.0.1}
+task_if=${TASK_IF:-docker_gwbridge}
+resolv_conf=${RESOLV_CONF:-/etc/resolv.conf}
 # Part of the applied-state checksum, so a changed rule shape with an
 # unchanged port list is not mistaken for the applied state.
 rules_version=scope-dnat-ipv6-input-3
 
 usage() {
-  echo 'usage: home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE]]|rollback|status' >&2; exit 2
+  echo 'usage: home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE [TASKS_FILE]]]|rollback|status' >&2; exit 2
 }
 
 validate() {
@@ -104,6 +120,54 @@ validate() {
       exit 2
     fi
   done <"$1"
+}
+
+validate_tasks() {
+  while read -r proto addr port extra; do
+    case "$proto" in '' | '#'*) continue ;; tcp | udp) ;; *)
+      echo "invalid protocol: $proto" >&2; exit 2
+      ;;
+    esac
+    case "$addr" in '' | *[!0-9.]*)
+      echo "invalid address: $addr" >&2; exit 2
+      ;;
+    esac
+    case "$port" in '' | *[!0-9]*)
+      echo "invalid port: $port" >&2; exit 2
+      ;;
+    esac
+    if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ] || [ -n "${extra:-}" ]; then
+      echo "invalid task row: $proto $addr $port" >&2
+      exit 2
+    fi
+  done <"$1"
+}
+
+# LIST: the rows without comments, `dns` replaced by the host's IPv4 name
+# servers. Fails when there is none yet, so the unit tries again.
+resolve_tasks() {
+  awk -v resolv="$resolv_conf" '
+    BEGIN {
+      while ((getline line <resolv) > 0)
+        if (split(line, f, /[ \t]+/) >= 2 && f[1] == "nameserver" && f[2] ~ /^[0-9.]+$/) ns[++n] = f[2]
+    }
+    $1 == "" || $1 ~ /^#/ { next }
+    $2 == "dns" {
+      if (!n) { print "no IPv4 name server in " resolv >"/dev/stderr"; exit 1 }
+      $2 = ""
+      for (i = 1; i <= n; i++) print $1, ns[i], $3 ($4 == "" ? "" : " " $4)
+      next
+    }
+    { print }' "$1"
+}
+
+# TOOL CHAIN [MATCH...]: log and drop every NEW flow from a swarm task.
+drop_task_flows() {
+  tool=$1 to_chain=$2
+  shift 2
+  "$tool" -w -A "$to_chain" -i "$task_if" "$@" -m conntrack --ctstate NEW \
+    -m limit --limit 6/min -j LOG --log-prefix "apiary-swarm-task: " --log-level 4
+  "$tool" -w -A "$to_chain" -i "$task_if" "$@" -m conntrack --ctstate NEW -j DROP
 }
 
 # LIST: log and drop every NEW flow to the list's ports that no RETURN above
@@ -126,10 +190,53 @@ local_only_ipv6() {
   done <"$1"
 }
 
+# is_applied CHECKSUM LOCAL: every chain is complete (the checksum rule is the
+# last one) and hooked. LOCAL is empty when there is no loopback or builder
+# list, and then only the DOCKER-USER chain counts.
+is_applied() {
+  iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null || return 1
+  iptables -w -S "$chain" 2>/dev/null | grep -q -- "--comment $1" || return 1
+  [ -n "$2" ] || return 0
+  iptables -w -C INPUT -j "$chain_in" 2>/dev/null || return 1
+  iptables -w -S "$chain_in" 2>/dev/null | grep -q -- "--comment $1" || return 1
+  ip6tables -w -C INPUT -j "$chain6" 2>/dev/null || return 1
+  ip6tables -w -S "$chain6" 2>/dev/null | grep -q -- "--comment $1" || return 1
+  ! ip6tables -w -n -L DOCKER-USER >/dev/null 2>&1 ||
+    ip6tables -w -C DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6" 2>/dev/null
+}
+
+# Unhook and delete whatever exists of the three chains, complete or not.
+remove_chains() {
+  while iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; do
+    iptables -w -D DOCKER-USER -j "$chain"
+  done
+  if iptables -w -n -L "$chain" >/dev/null 2>&1; then
+    iptables -w -F "$chain"
+    iptables -w -X "$chain"
+  fi
+  while iptables -w -C INPUT -j "$chain_in" 2>/dev/null; do
+    iptables -w -D INPUT -j "$chain_in"
+  done
+  if iptables -w -n -L "$chain_in" >/dev/null 2>&1; then
+    iptables -w -F "$chain_in"
+    iptables -w -X "$chain_in"
+  fi
+  while ip6tables -w -C INPUT -j "$chain6" 2>/dev/null; do
+    ip6tables -w -D INPUT -j "$chain6"
+  done
+  while ip6tables -w -C DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6" 2>/dev/null; do
+    ip6tables -w -D DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6"
+  done
+  if ip6tables -w -n -L "$chain6" >/dev/null 2>&1; then
+    ip6tables -w -F "$chain6"
+    ip6tables -w -X "$chain6"
+  fi
+}
+
 [ "$#" -ge 1 ] || usage
 case "$1" in
   apply)
-    { [ "$#" -ge 2 ] && [ "$#" -le 4 ] && [ -r "$2" ]; } || {
+    { [ "$#" -ge 2 ] && [ "$#" -le 5 ] && [ -r "$2" ]; } || {
       echo 'readable port list required' >&2; exit 2
     }
     loopback=${3:-}
@@ -140,9 +247,20 @@ case "$1" in
     if [ -n "$builder" ] && [ ! -r "$builder" ]; then
       echo "builder port list $builder is not readable" >&2; exit 2
     fi
+    tasks=${5:-}
+    if [ -n "$tasks" ] && [ ! -r "$tasks" ]; then
+      echo "task list $tasks is not readable" >&2; exit 2
+    fi
     validate "$2"
     [ -z "$loopback" ] || validate "$loopback"
     [ -z "$builder" ] || validate "$builder"
+    if [ -n "$tasks" ]; then
+      resolved=$(mktemp)
+      trap 'rm -f "$resolved"' EXIT
+      resolve_tasks "$tasks" >"$resolved" || exit 2
+      tasks=$resolved
+      validate_tasks "$tasks"
+    fi
     checksum=$({
       cat "$2"
       echo "$rules_version"
@@ -154,29 +272,15 @@ case "$1" in
         echo "builder $bridge_if $bridge_addr"
         cat "$builder"
       fi
-    } | sha256sum | cut -c1-12)
-    if iptables -w -n -L "$chain" >/dev/null 2>&1; then
-      if iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null &&
-        iptables -w -S "$chain" | grep -q -- "--comment $checksum" &&
-        { [ -z "$loopback$builder" ] || {
-          iptables -w -C INPUT -j "$chain_in" 2>/dev/null &&
-            iptables -w -S "$chain_in" | grep -q -- "--comment $checksum" &&
-            ip6tables -w -C INPUT -j "$chain6" 2>/dev/null &&
-            ip6tables -w -S "$chain6" | grep -q -- "--comment $checksum"
-        }; }; then
-        exit 0
+      if [ -n "$tasks" ]; then
+        echo "tasks $task_if"
+        cat "$tasks"
       fi
-      echo "$chain already exists; rollback before changing the port list" >&2
-      exit 1
-    fi
-    if ip6tables -w -n -L "$chain6" >/dev/null 2>&1; then
-      echo "$chain6 already exists; rollback before applying" >&2
-      exit 1
-    fi
-    if iptables -w -n -L "$chain_in" >/dev/null 2>&1; then
-      echo "$chain_in already exists; rollback before applying" >&2
-      exit 1
-    fi
+    } | sha256sum | cut -c1-12)
+    ! is_applied "$checksum" "$loopback$builder$tasks" || exit 0
+    # A failed apply, an older script or a changed list left something else
+    # behind: remove it and build the state again, so a restart always heals.
+    remove_chains
     iptables -w -N "$chain"
     iptables -w -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
     # Loopback-only ports first: no exemption below may open them.
@@ -203,6 +307,17 @@ case "$1" in
           -m conntrack --ctstate DNAT -j DROP
       done <"$builder"
     fi
+    # Swarm tasks: a port a Compose container publishes is DNATed and forwarded
+    # into its bridge, so the allow-list is needed here as well as in INPUT.
+    if [ -n "$tasks" ]; then
+      while read -r proto addr port extra; do
+        case "$proto" in '' | '#'*) continue ;; esac
+        iptables -w -A "$chain" -i "$task_if" -m conntrack --ctstate NEW --ctproto "$proto" \
+          --ctorigdst "$addr" --ctorigdstport "$port" -j RETURN
+      done <"$tasks"
+      drop_task_flows iptables "$chain" -o br-+
+      drop_task_flows iptables "$chain" -o docker0
+    fi
     iptables -w -A "$chain" -i "$hub_if" -s "$hub_peer" -m conntrack --ctorigdst "$hub_addr" -j RETURN
     for local_if in $local_ifs; do
       iptables -w -A "$chain" -i "$local_if" -m conntrack --ctorigdst "$hub_addr" -j RETURN
@@ -216,13 +331,20 @@ case "$1" in
         -m conntrack --ctstate DNAT -j DROP
     done <"$2"
     iptables -w -A "$chain" -m comment --comment "$checksum" -j RETURN
-    if [ -n "$loopback$builder" ]; then
+    if [ -n "$loopback$builder$tasks" ]; then
       # Swarm tasks arrive on docker_gwbridge, without DNAT, as host INPUT.
       iptables -w -N "$chain_in"
       iptables -w -A "$chain_in" -i lo -j RETURN
       iptables -w -A "$chain_in" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
       [ -z "$loopback" ] || local_only_input "$loopback"
       [ -z "$builder" ] || local_only_input "$builder"
+      if [ -n "$tasks" ]; then
+        while read -r proto addr port extra; do
+          case "$proto" in '' | '#'*) continue ;; esac
+          iptables -w -A "$chain_in" -i "$task_if" -p "$proto" -d "$addr" --dport "$port" -j RETURN
+        done <"$tasks"
+        drop_task_flows iptables "$chain_in"
+      fi
       iptables -w -A "$chain_in" -m comment --comment "$checksum" -j RETURN
       iptables -w -I INPUT 1 -j "$chain_in"
       ip6tables -w -N "$chain6"
@@ -230,6 +352,7 @@ case "$1" in
       ip6tables -w -A "$chain6" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
       [ -z "$loopback" ] || local_only_ipv6 "$loopback"
       [ -z "$builder" ] || local_only_ipv6 "$builder"
+      [ -z "$tasks" ] || drop_task_flows ip6tables "$chain6"
       ip6tables -w -A "$chain6" -m comment --comment "$checksum" -j RETURN
       ip6tables -w -I INPUT 1 -j "$chain6"
       # Only flows Docker's publish DNAT rewrote, as for IPv4 (#3769); Docker
@@ -241,30 +364,7 @@ case "$1" in
     iptables -w -I DOCKER-USER 1 -j "$chain"
     ;;
   rollback)
-    while iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; do
-      iptables -w -D DOCKER-USER -j "$chain"
-    done
-    if iptables -w -n -L "$chain" >/dev/null 2>&1; then
-      iptables -w -F "$chain"
-      iptables -w -X "$chain"
-    fi
-    while iptables -w -C INPUT -j "$chain_in" 2>/dev/null; do
-      iptables -w -D INPUT -j "$chain_in"
-    done
-    if iptables -w -n -L "$chain_in" >/dev/null 2>&1; then
-      iptables -w -F "$chain_in"
-      iptables -w -X "$chain_in"
-    fi
-    while ip6tables -w -C INPUT -j "$chain6" 2>/dev/null; do
-      ip6tables -w -D INPUT -j "$chain6"
-    done
-    while ip6tables -w -C DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6" 2>/dev/null; do
-      ip6tables -w -D DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6"
-    done
-    if ip6tables -w -n -L "$chain6" >/dev/null 2>&1; then
-      ip6tables -w -F "$chain6"
-      ip6tables -w -X "$chain6"
-    fi
+    remove_chains
     ;;
   status)
     iptables -w -S DOCKER-USER

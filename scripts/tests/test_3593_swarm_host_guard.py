@@ -7,6 +7,7 @@ address (#3769). Run against a fake iptables that logs
 its arguments.
 """
 
+import json
 import os
 import subprocess
 import tempfile
@@ -20,6 +21,9 @@ PORTS = ROOT / "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
 LOOPBACK = ROOT / "ops/firewall/hosts/homeserver-swarm-loopback-ports.txt"
 SERVICE = ROOT / "ops/firewall/home-swarm-host-guard.service"
 BUILDER = ROOT / "ops/firewall/hosts/homeserver-swarm-builder-ports.txt"
+WG_FORWARD = ROOT / "ops/firewall/home-wg-forward.sh"
+WG_SERVICE = ROOT / "ops/firewall/home-wg-forward.service"
+TASK_HOSTS = ROOT / "ops/firewall/hosts/homeserver-swarm-task-hosts.txt"
 PRECISION_SERVICE = ROOT / "ops/firewall/precision-swarm-host-guard.service"
 PRECISION_PORTS = ROOT / "ops/firewall/hosts/precision-swarm-host-ports.txt"
 PRECISION_BUILDER = ROOT / "ops/firewall/hosts/precision-swarm-builder-ports.txt"
@@ -45,6 +49,211 @@ FAKE6 = textwrap.dedent(
     printf '%s\\n' "$*" >> "$FAKE_LOG6"
     """
 )
+
+# A stateful iptables/ip6tables: chains and rules in one JSON file per tool,
+# FAIL_AFTER=N makes every change after the Nth fail.
+STATEFUL = textwrap.dedent(
+    """\
+    #!/usr/bin/env python3
+    import json, os, sys
+    tool = os.path.basename(sys.argv[0])
+    path = os.path.join(os.environ["FAKE_STATE"], tool + ".json")
+    state = {"chains": {"INPUT": [], "DOCKER-USER": []}, "changes": 0}
+    if os.path.exists(path):
+        state = json.load(open(path))
+    chains = state["chains"]
+    args = [a for a in sys.argv[1:] if a not in ("-w", "-n")]
+    op, chain, rest = args[0], args[1], args[2:]
+    def end(rc=0):
+        json.dump(state, open(path, "w"))
+        sys.exit(rc)
+    if op == "-L":
+        sys.exit(0 if chain in chains else 1)
+    if op == "-S":
+        if chain not in chains:
+            sys.exit(1)
+        print("\\n".join(f"-A {chain} {r}" for r in chains[chain]))
+        sys.exit(0)
+    if op == "-C":
+        sys.exit(0 if " ".join(rest) in chains.get(chain, []) else 1)
+    state["changes"] += 1
+    if state["changes"] > int(os.environ.get("FAIL_AFTER", "100000")):
+        sys.exit(4)
+    if op == "-N":
+        if chain in chains:
+            sys.exit(1)
+        chains[chain] = []
+    elif op == "-A":
+        chains[chain].append(" ".join(rest))
+    elif op == "-I":
+        chains[chain].insert(int(rest[0]) - 1, " ".join(rest[1:]))
+    elif op == "-D":
+        chains[chain].remove(" ".join(rest))
+    elif op == "-F":
+        chains[chain] = []
+    elif op == "-X":
+        if chains[chain] or any(r.endswith("-j " + chain) for c in chains.values() for r in c):
+            sys.exit(1)
+        del chains[chain]
+    end()
+    """
+)
+
+
+class SelfHealTest(unittest.TestCase):
+    """apply repairs whatever a failed run, an older list or a lost hook left."""
+
+    def setUp(self) -> None:
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for tool in ("iptables", "ip6tables"):
+            (self.dir / tool).write_text(STATEFUL)
+            (self.dir / tool).chmod(0o755)
+        for name, text in (("ports", "tcp 25\n"), ("loop", "tcp 9090\n"), ("wg", "tcp 25\n")):
+            (self.dir / name).write_text(text)
+        self.guard = ("sh", str(GUARD), "apply", str(self.dir / "ports"), str(self.dir / "loop"))
+        self.wg = ("sh", str(WG_FORWARD), "apply", str(self.dir / "wg"))
+
+    def run_script(self, command: tuple[str, ...], **env: str) -> int:
+        environ = dict(
+            os.environ, PATH=f"{self.dir}:{os.environ['PATH']}", FAKE_STATE=str(self.dir), **env
+        )
+        return subprocess.run(command, env=environ, capture_output=True, text=True).returncode
+
+    def state(self) -> dict:
+        return {
+            tool: json.loads((self.dir / f"{tool}.json").read_text())
+            for tool in ("iptables", "ip6tables")
+            if (self.dir / f"{tool}.json").exists()
+        }
+
+    def chains(self) -> dict:
+        return {tool: state["chains"] for tool, state in self.state().items()}
+
+    def reset(self) -> None:
+        for tool in ("iptables", "ip6tables"):
+            (self.dir / f"{tool}.json").unlink(missing_ok=True)
+
+    def test_an_apply_that_failed_anywhere_is_completed_by_the_next_one(self) -> None:
+        for command in (self.guard, self.wg):
+            self.reset()
+            self.assertEqual(self.run_script(command), 0)
+            good = self.chains()
+            steps = max(state["changes"] for state in self.state().values())
+            for step in range(steps):
+                with self.subTest(script=command[1], step=step):
+                    self.reset()
+                    self.assertNotEqual(self.run_script(command, FAIL_AFTER=str(step)), 0)
+                    self.assertEqual(self.run_script(command), 0)
+                    self.assertEqual(self.chains(), good)
+
+    def test_a_complete_state_is_left_alone(self) -> None:
+        for command in (self.guard, self.wg):
+            self.assertEqual(self.run_script(command), 0)
+        before = self.state()
+        for command in (self.guard, self.wg):
+            self.assertEqual(self.run_script(command), 0)
+        self.assertEqual(self.state(), before)
+
+    def test_a_lost_hook_is_put_back(self) -> None:
+        self.assertEqual(self.run_script(self.guard), 0)
+        good = self.chains()
+        for tool, chain in (
+            ("iptables", "INPUT"),
+            ("iptables", "DOCKER-USER"),
+            ("ip6tables", "INPUT"),
+            ("ip6tables", "DOCKER-USER"),
+        ):
+            with self.subTest(tool=tool, chain=chain):
+                state = self.state()[tool]
+                state["chains"][chain] = []
+                (self.dir / f"{tool}.json").write_text(json.dumps(state))
+                self.assertEqual(self.run_script(self.guard), 0)
+                self.assertEqual(self.chains(), good)
+
+    def test_a_changed_list_replaces_the_old_rules(self) -> None:
+        for command, name in ((self.guard, "loop"), (self.wg, "wg")):
+            self.assertEqual(self.run_script(command), 0)
+            (self.dir / name).write_text("tcp 9091\n")
+            self.assertEqual(self.run_script(command), 0)
+        rules = json.dumps(self.chains())
+        self.assertIn("--ctorigdstport 9091", rules)
+        self.assertNotIn("--ctorigdstport 9090", rules)
+
+    def test_swarm_tasks_reach_only_the_listed_host_endpoints(self) -> None:
+        tasks = self.dir / "tasks"
+        tasks.write_text("# comment\ntcp 10.8.0.2 18083\nudp dns 53\n")
+        resolv = self.dir / "resolv.conf"
+        resolv.write_text("search lan\nnameserver ::1\n")
+        (self.dir / "builder").write_text("")
+        command = (*self.guard, str(self.dir / "builder"), str(tasks))
+        # No name server yet (early boot): nothing changes, the unit retries.
+        self.assertEqual(self.run_script(command, RESOLV_CONF=str(resolv)), 2)
+        self.assertNotIn("APIARY", str(self.state()))
+        resolv.write_text("search lan\nnameserver ::1\nnameserver 192.0.2.53\n")
+        self.assertEqual(self.run_script(command, RESOLV_CONF=str(resolv)), 0)
+        chains = self.chains()
+        rules = chains["iptables"]["APIARY-SWARM-INPUT"]
+        gateway = [r for r in rules if r.startswith("-i docker_gwbridge")]
+        self.assertEqual(
+            gateway[:2],
+            [
+                "-i docker_gwbridge -p tcp -d 10.8.0.2 --dport 18083 -j RETURN",
+                "-i docker_gwbridge -p udp -d 192.0.2.53 --dport 53 -j RETURN",
+            ],
+        )
+        drop = "-i docker_gwbridge -m conntrack --ctstate NEW -j DROP"
+        self.assertEqual(gateway[-1], drop)
+        # Replies pass first, and a loopback-only port stays shut for tasks.
+        self.assertLess(
+            rules.index("-m conntrack --ctstate ESTABLISHED,RELATED -j RETURN"),
+            rules.index(gateway[0]),
+        )
+        self.assertLess(
+            next(i for i, r in enumerate(rules) if "9090 -j DROP" in r), rules.index(gateway[0])
+        )
+        self.assertIn(drop, chains["ip6tables"]["APIARY-SWARM-HOST6"])
+        # Ports of Compose containers (the DNS resolver) are DNATed and
+        # forwarded: allowed rows first, then the drops, then the hub exemption
+        # that would let every local bridge reach 10.8.0.2.
+        forward = chains["iptables"]["APIARY-SWARM-HOST"]
+        allowed = forward.index(
+            "-i docker_gwbridge -m conntrack --ctstate NEW --ctproto udp "
+            "--ctorigdst 192.0.2.53 --ctorigdstport 53 -j RETURN"
+        )
+        exempt = forward.index("-i docker_gwbridge -m conntrack --ctorigdst 10.8.0.2 -j RETURN")
+        for bridge in ("br-+", "docker0"):
+            dropped = forward.index(
+                f"-i docker_gwbridge -o {bridge} -m conntrack --ctstate NEW -j DROP"
+            )
+            self.assertTrue(allowed < dropped < exempt)
+        # A changed task list is a new state; dropping the list drops the rules.
+        tasks.write_text("tcp 10.8.0.2 18083\n")
+        self.assertEqual(self.run_script(command), 0)
+        self.assertNotIn("--dport 53", str(self.chains()))
+        self.assertEqual(self.run_script(self.guard), 0)
+        self.assertNotIn("apiary-swarm-task", str(self.chains()))
+        for row in ("tcp 18083", "tcp host 1", "tcp 10.8.0.2 0", "tcp 10.8.0.2 1 2"):
+            tasks.write_text(row + "\n")
+            self.assertEqual(self.run_script(command), 2, row)
+
+    def test_the_repo_task_list_names_no_management_port(self) -> None:
+        rows = [
+            line.split()
+            for line in TASK_HOSTS.read_text().splitlines()
+            if line and not line.startswith("#")
+        ]
+        self.assertTrue(rows)
+        management = {"22", "2377", "3020", "3552", "5380", "5666", "7946", "18080", "19092"}
+        self.assertEqual({port for _, _, port in rows} & management, set())
+        self.assertIn(f"/etc/apiary/{TASK_HOSTS.name}", SERVICE.read_text())
+
+    def test_the_units_retry_and_then_raise_the_alarm(self) -> None:
+        for unit in (SERVICE, PRECISION_SERVICE, WG_SERVICE):
+            with self.subTest(unit=unit.name):
+                text = unit.read_text()
+                self.assertIn("Restart=on-failure\n", text)
+                self.assertIn("StartLimitBurst=5\n", text)
+                self.assertIn("OnFailure=apiary-unit-alarm@%n.service\n", text)
 
 
 class GuardTest(unittest.TestCase):

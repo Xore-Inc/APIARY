@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Remember failed systemd units on this host until they succeed again (#4999).
+
+  apiary-unit-alarm record UNIT   from apiary-unit-alarm@.service (OnFailure=)
+  apiary-unit-alarm list          JSON for apiary-alarm-collect on the backup host
+
+A host only records. It holds no GitHub credential and sends nothing: the
+collector on the backup host reads `list` over ssh every two minutes and owns
+the issues, so it also notices a host that no longer answers. A record carries
+the unit name, a count and the exit status, never journal text, because the
+issues are public.
+
+Runs on every host's system Python (3.9 on the VPS), standard library only.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STATE = Path(os.environ.get("APIARY_ALARM_STATE", "/var/lib/apiary-alarm"))
+UNITS = Path(os.environ.get("APIARY_ALARM_UNITS", "/etc/apiary/alarm-units.txt"))
+UNIT_NAME = re.compile(r"[A-Za-z0-9@:_.\\-]+\.service")
+
+
+def show(unit: str, *props: str) -> dict[str, str]:
+    out = subprocess.run(
+        ["systemctl", "show", unit, "-p", ",".join(props)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+
+def record(unit: str, now: int) -> None:
+    if not UNIT_NAME.fullmatch(unit):
+        raise SystemExit(f"not a service name: {unit!r}")
+    path = STATE / f"{unit}.json"
+    old = json.loads(path.read_text()) if path.exists() else {}
+    state = show(unit, "Result", "ExecMainStatus")
+    entry = {
+        "unit": unit,
+        "failures": old.get("failures", 0) + 1,
+        "first": old.get("first", now),
+        "last": now,
+        "result": state.get("Result", ""),
+        "exit": state.get("ExecMainStatus", ""),
+    }
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(entry))
+    tmp.replace(path)
+
+
+def recovered(unit: str) -> bool:
+    """A finished successful run. `activating` is not one: systemd resets Result
+    to success when a unit starts."""
+    state = show(unit, "ActiveState", "Result", "LoadState")
+    if state.get("LoadState") == "not-found":
+        return True
+    return state.get("ActiveState") in ("inactive", "active") and state.get("Result") == "success"
+
+
+def watched_units() -> dict[str, str]:
+    """service -> timer"""
+    if not UNITS.exists():
+        return {}
+    rows = [line.split("#", 1)[0].split() for line in UNITS.read_text().splitlines()]
+    return {r[0]: (r[1:] or [r[0][: -len(".service")] + ".timer"])[0] for r in rows if r}
+
+
+def listing() -> dict:
+    records = []
+    for path in sorted(STATE.glob("*.json")):
+        entry = json.loads(path.read_text())
+        if recovered(entry["unit"]):
+            path.unlink()
+        else:
+            records.append(entry)
+    # A stopped timer never fails, it is only silent.
+    timers_down = []
+    watched = watched_units()
+    for timer in watched.values():
+        state = show(timer, "LoadState", "ActiveState")
+        if state.get("LoadState") == "loaded" and state.get("ActiveState") != "active":
+            timers_down.append(timer)
+    return {"units": len(watched), "records": records, "timers_down": timers_down}
+
+
+def main(argv: list[str]) -> int:
+    if not (argv == ["list"] or (len(argv) == 2 and argv[0] == "record")):
+        print(__doc__, file=sys.stderr)
+        return 2
+    STATE.mkdir(mode=0o755, parents=True, exist_ok=True)
+    with open(STATE / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if argv[0] == "record":
+            record(argv[1], int(time.time()))
+        else:
+            print(json.dumps(listing()))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

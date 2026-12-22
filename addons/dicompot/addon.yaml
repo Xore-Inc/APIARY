@@ -1,0 +1,87 @@
+# dicompot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: dicompot
+kind: sensor
+status: enabled
+description: >-
+  DICOM imaging-node decoy: associations, C-ECHO, C-FIND and C-STORE attempts with their
+  application entity titles.
+issues: [3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-dicompot@sha256:ab3c628bf265137c0ea637fd2e21de67edcc00ac9206d2f0721cb574253f6508
+  source: arcane/home/honeypot-dicompot/dicompot
+stack:
+  name: sensor-dicompot
+  service: dicompot
+  subnet: 10.200.5.0/24
+  header: |
+    #3593 (phase 6): the DICOM decoy as the first sensor stack, pinned to the
+    homeserver. Same container as arcane/home/honeypot-dicompot/compose.yml,
+    which stays defined as the rollback (see README.md next to this file).
+
+    Differences a stack forces, and what covers them:
+    - The port publishes in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to 11112 unless
+      they come from the VPS hub on wg0; the port is listed in
+      ops/firewall/hosts/homeserver-swarm-host-ports.txt.
+    - `security_opt` is not supported. Gate for moving before the homeserver
+      gets daemon-wide no-new-privileges (#3593): non-root, cap_drop ALL,
+      read_only, and no setuid/setgid file in the image (checked 2026-10-31).
+    - The healthcheck is restated (the image's HEALTHCHECK is the same) because
+      the lint requires it in the stack.
+
+    portbridge prepends a PROXY header on 11112 (":pp"), so events carry
+    the attacker's address instead of the hub peer 10.8.0.1.
+  environment:
+    BIND_IP: 0.0.0.0
+    PORT: '11112'
+    AE_TITLE: RADIANT
+    LOG_FILE: /var/log/honeypot/dicompot.json
+    PROXY_PROTOCOL: '1'
+    MAX_CLIENTS: '4096'
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: [CMD-SHELL, nc -z 127.0.0.1 11112 || exit 1]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 5s
+  resources:
+    cpus: "1.0"
+    memory: 256M
+  pause_reason: standalone DICOM decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 11112
+    host: 11112
+    container: 11112
+    attribution: proxy-protocol
+logs:
+  dir: dicompot
+  file: dicompot.json
+ingest:
+  read_from: raw
+  index: honeypot-v2
+enrichment:
+  roster: none
+dashboard:
+  kind: DICOMpot
+  what: "DICOM: which application entities tried to talk to the emulated imaging node"
+  protocols: [dicom]
+  ingress: [portbridge]
+  columns:
+    - {header: event, field: event, mono: true}
+    - {header: calling AE, field: calling_ae, mono: true}
+    - {header: called AE, field: called_ae, mono: true}
+  artefacts: []
+  tops:
+    - {label: operations, field: event}
+    - {label: calling AEs, field: calling_ae}
+  measures:
+    - {label: associations, match: {eq: {field: event, values: [associate]}}}
+    - {label: queries (C-FIND), match: {eq: {field: event, values: [c_find]}}}
+    - {label: stores (C-STORE), match: {eq: {field: event, values: [c_store]}}}

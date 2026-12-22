@@ -1,0 +1,96 @@
+# hellpot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
+apiVersion: apiary.addon/v1
+name: hellpot
+kind: sensor
+status: enabled
+description: >-
+  HTTP tarpit (vendored HellPot): an endless page for crawlers, reached on a raw port
+  and as the Traefik catch-all.
+issues: [1419, 1908, 3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-hellpot@sha256:248b0c9c5b1608d55d508945c0c75e5d955977a5dea02ef023a5b5f04ccee570
+  source: arcane/home/honeypot-hellpot/hellpot
+stack:
+  name: sensor-hellpot
+  service: hellpot
+  subnet: 10.200.21.0/24
+  header: |
+    #3593 (phase 6): the HTTP tarpit hp-hellpot as a sensor stack, pinned to
+    the homeserver. Same container as arcane/home/honeypot-hellpot/compose.yml,
+    which stays defined as the rollback (see README.md next to this file).
+
+    Differences a stack forces, and what covers them:
+    - Both ports publish in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW DNATed flows to 8080
+      and 8090 unless they come from the VPS hub on wg0 (or a local container to
+      10.8.0.2); both are listed in ops/firewall/hosts/homeserver-swarm-host-ports.txt.
+      The guard matches only flows whose original destination was a host
+      address (#3769), so keycloak/canarytokens-adapter traffic
+      on 8080/8090 inside their own networks is not affected.
+    - `security_opt` is not supported. Gate (#3593): non-root (65534), cap_drop
+      ALL, read_only, and no setuid/setgid file or file capability in the image
+      (checked on this digest 2026-11-07).
+    - The healthcheck is restated from the Compose service because the lint
+      requires it in the stack. autoheal does not act on swarm tasks; the
+      restart policy and the healthcheck replace it.
+
+    Source attribution is unchanged: host-mode DNAT keeps the tunnel peer
+    (10.8.0.1) and its source port as RemoteAddr, so ip-enrichment-worker's
+    portbridge via_port join keeps working on 8080, and 8090 stays the
+    Traefik-only listener behind socat-hp-hellpot (#1908).
+  environment:
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: [CMD, nc, -z, 127.0.0.1, '8080']
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 10s
+  resources:
+    cpus: "1.0"
+    memory: 512M
+  pause_reason: standalone HTTP tarpit, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 8080
+    host: 8080
+    container: 8080
+    attribution: tunnel-join
+  - proto: tcp
+    host: 8090
+    container: 8090
+logs:
+  dir: hellpot
+  file: HellPot.log
+ingest:
+  read_from: enriched
+  index: honeypot-v2
+  persona:
+    persona_id: meridian-legacy-web
+    site_id: meridian-legacy-infra
+    asset_id: web-legacy-04
+    organization: Meridian Retail Systems Ltd.
+enrichment:
+  roster: enrich_hellpot_line
+dashboard:
+  kind: HellPot
+  what: "Tarpit: how long a crawler stayed and how many bytes it swallowed"
+  protocols: [http]
+  ingress: [traefik, portbridge]
+  columns:
+    - {header: request, field: [path, URL], mono: true}
+    - {header: bytes sent, field: BYTES}
+    - {header: held for, field: DURATION}
+    - {header: user agent, field: [user_agent, USERAGENT]}
+  artefacts:
+    - {label: What the sensor recorded, field: message}
+  tops:
+    - {label: paths, field: path}
+    - {label: user agents, field: user_agent}
+  measures:
+    - {label: crawlers trapped, match: {eq: {field: message, values: [NEW]}}}
+    - {label: sessions ended, match: {has: BYTES}}

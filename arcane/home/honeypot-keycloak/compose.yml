@@ -61,7 +61,7 @@ services:
     #
     # 26.8.4 = 26.8 = latest on quay.io as of 2026-12-21 (security release,
     # #4840); the same pin as swarm/stacks/keycloak.
-    image: quay.io/keycloak/keycloak:26.8.4@sha256:787cf57bff6f1b363a17e15bb87e08b9807159c67c22dc643cf794b740157504
+    image: ghcr.io/xore-inc/base-keycloak:26.8.4@sha256:89b191f6dc6834fd8794dd21c5c7b4be6a8c138089d212bead3717809d442a89
     # With a digest pin there is nothing newer to fetch; `missing` keeps a
     # redeploy working while quay.io is unreachable.
     pull_policy: missing
