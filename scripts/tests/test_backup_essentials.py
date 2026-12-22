@@ -23,6 +23,7 @@ follow-up commands locally. The fixtures hold placeholder bytes only.
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import pathlib
 import shutil
@@ -43,6 +44,8 @@ REQUIRED = {
     "Keycloak dump": "keycloak/keycloak.sql.gz",
     "stack .env files": "env/honeypot-dashboard.env",
     "WireGuard keys": "wireguard/wg0.conf",
+    "host keys and identities": "etc-apiary/service-identities/example",
+    "Swarm secrets": "swarm-secrets/app_token_v1",
 }
 
 FAKE_SSH = r"""#!/usr/bin/env bash
@@ -85,6 +88,12 @@ class BackupEssentialsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="bkess-test."))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.hs_extra: dict[str, str] = {}
+        # The script refuses a folder that isn't in memory.
+        self.memory = pathlib.Path(tempfile.mkdtemp(prefix="bkess-test.", dir="/dev/shm"))
+        self.addCleanup(shutil.rmtree, self.memory, ignore_errors=True)
+        self.passphrase = self.tmp / "passphrase"
+        self.passphrase.write_text("placeholder\n")
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         write_exec(self.bin / "ssh", FAKE_SSH)
@@ -103,7 +112,7 @@ class BackupEssentialsTest(unittest.TestCase):
         return root
 
     def _hs_tar(self, omit: str | None = None) -> pathlib.Path:
-        files = dict.fromkeys(REQUIRED.values(), "placeholder\n")
+        files = dict.fromkeys(REQUIRED.values(), "placeholder\n") | self.hs_extra
         if omit:
             files.pop(REQUIRED[omit])
         out = self.tmp / "hs.tar"
@@ -126,7 +135,8 @@ class BackupEssentialsTest(unittest.TestCase):
             "VPS_SSH": "fake-vps",
             "DEST_SERVER_USB": str(self.dest["srv"]),
             "REPO_DIR": str(self.tmp / "no-checkout"),
-            "BACKUP_ENCRYPT": "0",
+            "PASSPHRASE_FILE": str(self.passphrase),
+            "MEMORY_DIR": str(self.memory),
             "FAKE_HS_TAR": str(self._hs_tar(omit)),
             "FAKE_VPS_TAR": str(self.vps_tar),
         }
@@ -136,7 +146,24 @@ class BackupEssentialsTest(unittest.TestCase):
         )
 
     def _archives(self, d: pathlib.Path) -> list[pathlib.Path]:
-        return sorted(d.glob("apiary-essentials-*.tar.gz")) if d.is_dir() else []
+        return sorted(d.glob("apiary-essentials-*.tar.gz.gpg")) if d.is_dir() else []
+
+    def _read(self, member: str) -> str:
+        """One file of the archive on the stand-in USB disk."""
+        plain = subprocess.run(
+            ["gpg", "--batch", "--quiet", "--homedir", str(self._gnupg()), "--pinentry-mode"]
+            + ["loopback", "--passphrase-file", str(self.passphrase), "-d"]
+            + [str(self._archives(self.dest["srv"])[0])],
+            check=True,
+            capture_output=True,
+        ).stdout
+        with tarfile.open(fileobj=io.BytesIO(plain)) as tf:
+            return tf.extractfile(member).read().decode()
+
+    def _gnupg(self) -> pathlib.Path:
+        home = self.tmp / "gnupg"
+        home.mkdir(mode=0o700, exist_ok=True)
+        return home
 
     # -- the happy path ------------------------------------------------------
 
@@ -148,10 +175,22 @@ class BackupEssentialsTest(unittest.TestCase):
         # no other destination exists any more (#4456)
         self.assertFalse((self.tmp / "apiary-backups").exists())
         # the archive self-describes as complete
-        arc = self._archives(self.dest["srv"])[0]
-        with tarfile.open(arc) as tf:
-            manifest = tf.extractfile("./MANIFEST.txt").read().decode()
+        manifest = self._read("./MANIFEST.txt")
         self.assertIn("status     complete", manifest)
+
+    def test_nothing_unencrypted_is_left_or_put_on_a_disk(self) -> None:
+        self.assertEqual(self._run().returncode, 0)
+        self.assertEqual(list(self.memory.iterdir()), [])
+        self.assertEqual(
+            [p.name for p in self.dest["srv"].iterdir() if ".gpg" not in p.name],
+            ["RESTORE-README.txt"],
+        )
+        r = self._run(env_extra={"MEMORY_DIR": str(REPO_ROOT)})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("is not in memory", r.stderr)
+        for collector in SCRIPT.read_text().split("<<'REMOTE'")[1:]:
+            self.assertIn("stage=$(memory_dir", collector)
+            self.assertNotIn("mktemp", collector.split("\nREMOTE\n")[0])
 
     # -- required items ------------------------------------------------------
 
@@ -164,11 +203,33 @@ class BackupEssentialsTest(unittest.TestCase):
                 self.assertIn("archive is INCOMPLETE", r.stderr)
                 # a partial archive is still written to the USB disk
                 self.assertEqual(len(self._archives(self.dest["srv"])), 1)
-                arc = self._archives(self.dest["srv"])[0]
-                with tarfile.open(arc) as tf:
-                    manifest = tf.extractfile("./MANIFEST.txt").read().decode()
+                manifest = self._read("./MANIFEST.txt")
                 self.assertIn("INCOMPLETE", manifest)
                 shutil.rmtree(self.dest["srv"])
+
+    def test_cut_off_operator_state_fails(self) -> None:
+        # #5105: the alert export was cut at its size limit and the run stayed green.
+        for status in ("truncated", "failed"):
+            self.hs_extra = {
+                "es-operator-state/MANIFEST.txt": f"{status}  dashboard-users-v1  1 doc\n"
+            }
+            r = self._run()
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn("part of the dashboard operator state", r.stderr)
+
+    def test_manifest_names_the_secrets_it_does_not_hold(self) -> None:
+        self.hs_extra = {"swarm-secrets.names": "app_token_v1\nedge_key_v1\ninit_password_v1\n"}
+        make_tar(
+            self.vps_tar,
+            self._tree("vps", {"env/vps.env": "A=1\n", "swarm-secrets/edge_key_v1": "x\n"}),
+        )
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        manifest = self._read("./MANIFEST.txt")
+        held_back = manifest.split("does NOT hold")[1].split("Restore procedure")[0]
+        self.assertIn("  init_password_v1", held_back)
+        self.assertNotIn("app_token_v1", held_back)
+        self.assertNotIn("edge_key_v1", held_back)
 
     def test_dry_run_also_fails_on_missing_item(self) -> None:
         r = self._run("--dry-run", omit="operator-state export")
@@ -195,9 +256,7 @@ class BackupEssentialsTest(unittest.TestCase):
         r = self._run()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("runbooks from origin/main", r.stderr)
-        arc = self._archives(self.dest["srv"])[0]
-        with tarfile.open(arc) as tf:
-            body = tf.extractfile("./repo/docs/BACKUP-ESSENTIALS.md").read().decode()
+        body = self._read("./repo/docs/BACKUP-ESSENTIALS.md")
         self.assertEqual(body, "from main\n")
 
     def test_unmounted_server_usb_is_failed(self) -> None:
@@ -215,11 +274,9 @@ class BackupEssentialsTest(unittest.TestCase):
         inst = self.tmp / "libexec" / "apiary-backup-essentials.sh"
         inst.parent.mkdir(exist_ok=True)
         shutil.copy(SCRIPT, inst)
-        # install-backup-essentials.sh puts the #3596 resolver beside it.
-        shutil.copy(
-            REPO_ROOT / "scripts" / "lib" / "task-container.sh",
-            inst.parent / "apiary-task-container.sh",
-        )
+        # install-backup-essentials.sh puts these two beside it.
+        for lib in ("task-container.sh", "backup-collect.sh"):
+            shutil.copy(REPO_ROOT / "scripts" / "lib" / lib, inst.parent / f"apiary-{lib}")
         stamp_file = pathlib.Path(str(inst) + ".src-sha256")
         stamp_file.unlink(missing_ok=True)
         if stamp is not None:
