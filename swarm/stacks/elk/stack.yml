@@ -593,7 +593,7 @@ services:
 configs:
   filebeat_config:
     external: true
-    name: elk_filebeat_config_v3
+    name: elk_filebeat_config_v4
     x-apiary-file: ./configs/filebeat.yml
   importer_script:
     external: true

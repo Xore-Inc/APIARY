@@ -1439,7 +1439,7 @@
     },
     {
       "id": "elasticpot",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Elasticpot",
       "what": "Elasticsearch emulation: the queries and URLs attackers sent",
@@ -1975,7 +1975,7 @@
     },
     {
       "id": "multipot",
-      "status": "pilot",
+      "status": "enabled",
       "active": true,
       "kind": "Multipot",
       "what": "Low-interaction catch-all: the bytes a client sent before anything answered",

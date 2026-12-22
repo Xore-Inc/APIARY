@@ -494,6 +494,10 @@ processors:
       when.contains: {log.file.path: "enriched/dionaea.json"}
   - add_fields:
       target: honeypot
+      fields: {persona_id: nexusai-analytics-legacy, site_id: nexusai-berlin-analytics, asset_id: analytics-es-04, organization: NexusAI Research GmbH}
+      when.contains: {log.file.path: "enriched/elasticpot.json"}
+  - add_fields:
+      target: honeypot
       fields: {persona_id: meridian-staff-console, site_id: meridian-internal-tools, asset_id: staff-console-07, organization: Meridian Retail Systems Ltd.}
       when.contains: {log.file.path: "enriched/galah.json"}
   - add_fields:
@@ -624,19 +628,9 @@ processors:
   # list, from `ingest.persona` in addons/<name>/addon.yaml. Each matches one file, so their
   # place in the list does not matter. beelzebub, hellpot, galah and sentrypeer (#1418-#1420,
   # #1424) need only the persona there: the enrichment worker already wrote sensor/src_ip.
+  # So does elasticpot (#1423), whose own log already names the sensor.
   # tanner's rule also sets `sensor` (#1099): tanner_report.json has none, and
   # geoip-honeypot promotes event.sensor from honeypot.sensor.
-  # #1423: elasticpot.json DOES already carry its own native "sensor"
-  # field (elasticpot/honeypot.cfg's sensor_name override sets it to the
-  # literal "elasticpot", unlike beelzebub/hellpot above which needed
-  # ip-enrichment-worker to inject one) -- this rule only attaches
-  # defender-side persona identity, same as every other rule in this block.
-  - add_fields:
-      target: honeypot
-      fields: {persona_id: nexusai-analytics-legacy, site_id: nexusai-berlin-analytics, asset_id: analytics-es-04, organization: NexusAI Research GmbH}
-      when.contains: {log.file.path: "enriched/elasticpot.json"}
-  # (the enriched/wordpot.json add_fields block went with wordpot's
-  # retirement, #2381; its meridian-legacy-web persona stays on hellpot.)
   # NOTE on stats events: they carry ~600 engine-internal counter fields and
   # once exhausted the shared daily index's field limit (2026-07-19 outage).
   # With per-event-type indices (see output below) they are contained in

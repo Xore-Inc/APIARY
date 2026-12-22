@@ -1,16 +1,16 @@
-# multipot as an add-on (#4112). Pilot: the hand-written files own every deployed item and
-# CI proves this manifest renders the same. image.ref names the repository only; the digest
-# stays in the stack file until the cutover (docs/addons/EXAMPLE.md).
+# multipot as an add-on (#4112). Enabled: this manifest owns the stack file, the image digests,
+# the guard rows and the Filebeat entries; edit it and run `scripts/apiary addon render`.
+# Re-pin with `scripts/apiary addon repin` (docs/addons/EXAMPLE.md, "Re-pins").
 apiVersion: apiary.addon/v1
 name: multipot
 kind: sensor
-status: pilot
+status: enabled
 description: >-
   Low-interaction decoy for ten protocols in one Go binary, including the Elasticsearch
   decoy on public 9200.
 issues: [403, 3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-multipot
+  ref: ghcr.io/xore-inc/honeypot-multipot@sha256:5ef350c139e34e50df3a882476f8222a31d33e78a1e9a8b0a309568ec500323e
   source: arcane/home/honeypot-multipot/multipot
 stack:
   name: sensor-multipot

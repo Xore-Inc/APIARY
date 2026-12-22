@@ -55,13 +55,13 @@ the sensor's add-on status.
 | dionaea | sensor-dionaea | tcp/21→21<br>tcp/135→135<br>tcp/445→445<br>tcp/1433→1433<br>tcp/1723→1723<br>tcp/1883→1883<br>tcp/3306→3306<br>tcp/5060→5060<br>tcp/9100→9100<br>tcp/11211→11211<br>tcp/27017→27017<br>udp/69→1069<br>udp/1900→1900<br>udp/5060→5060 | ✓ | ✓ | enriched ← `dionaea/dionaea.json` (enrich_line) | ✓ | enabled |
 | dnp3 | sensor-dnp3 | tcp/20000→20000:pp | ✓ | ✓ | raw `/logs/dnp3/*.json` |  | enabled |
 | dns-honeypot | sensor-dns-honeypot | udp/53→19053 | ✓ | ✓ | enriched ← `dns-honeypot/dns-honeypot.json` (enrich_line) |  | enabled |
-| elasticpot | sensor-elasticpot | tcp/9201→9201 | ✓ | ✓ | enriched ← `elasticpot/elasticpot.json` (enrich_line) | ✓ | pilot |
+| elasticpot | sensor-elasticpot | tcp/9201→9201 | ✓ | ✓ | enriched ← `elasticpot/elasticpot.json` (enrich_line) | ✓ | enabled |
 | endlessh | sensor-endlessh | tcp/2022→19024:pp | ✓ | ✓ | raw `/logs/endlessh/*.json` |  | enabled |
 | galah | sensor-galah | tcp/8889→8888 | ✓ | ✓ | enriched ← `galah/event_log.json` (enrich_galah_line) | ✓ | enabled |
 | hellpot | sensor-hellpot | tcp/8080→8080 | ✓ | ✓ | enriched ← `hellpot/HellPot.log` (enrich_hellpot_line) | ✓ | enabled |
 | http-honeypot | sensor-http | tcp/8081→19081:pp | ✓ | ✓ | enriched ← `http-honeypot/http.json` (enrich_line) |  | enabled |
 | mailoney | sensor-mailoney | tcp/25→25 | ✓ | ✓ | enriched ← `mailoney/mailoney.json` (enrich_line) |  | enabled |
-| multipot | sensor-multipot | tcp/110→19110:pp<br>tcp/143→19143:pp<br>tcp/1080→19180:pp<br>tcp/2375→19375:pp<br>tcp/2575→19257:pp<br>tcp/5432→19432:pp<br>tcp/5555→19555:pp<br>tcp/5900→19590:pp<br>tcp/6379→19379:pp<br>tcp/9200→19200:pp | ✓ | ✓ | enriched ← `multipot/multipot.json` (enrich_line) |  | pilot |
+| multipot | sensor-multipot | tcp/110→19110:pp<br>tcp/143→19143:pp<br>tcp/1080→19180:pp<br>tcp/2375→19375:pp<br>tcp/2575→19257:pp<br>tcp/5432→19432:pp<br>tcp/5555→19555:pp<br>tcp/5900→19590:pp<br>tcp/6379→19379:pp<br>tcp/9200→19200:pp | ✓ | ✓ | enriched ← `multipot/multipot.json` (enrich_line) |  | enabled |
 | rdp-honeypot | sensor-rdp | tcp/3389→3389:pp | ✓ | ✓ | enriched ← `rdp-honeypot/rdp-honeypot.json` (enrich_line) |  | enabled |
 | sentrypeer | sensor-sentrypeer | tcp/5070→5070<br>udp/5070→5070 | ✓ | ✓ | enriched ← `sentrypeer/sentrypeer.json` (enrich_sentrypeer_line) | ✓ | enabled |
 | snare | sensor-snare | – | ✓ | ✓ | see notes |  | enabled |
@@ -148,6 +148,4 @@ Enrichment roster sources without an EXPOSURE row (no own public port):
 They are the first adopted add-ons (`status: enabled`): the manifest owns the stack file,
 the image digest, the guard row and the raw Filebeat path. Going live is the coordinated
 deploy in [EXAMPLE.md](EXAMPLE.md), "Going live". Every other sensor followed in
-batches (the plan is on #4112) and is `enabled` too, except multipot and elasticpot: the
-Elasticsearch decoys stay `status: pilot`, with their hand-written files as owner, until
-their live adoption is decided.
+batches (the plan is on #4112) and is `enabled` too.
