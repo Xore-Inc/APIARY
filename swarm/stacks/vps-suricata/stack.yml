@@ -1,10 +1,8 @@
 # #3595 (#3587 phase H, step 2): Suricata on the VPS as a stack pinned to the
-# edge node: the sensor itself, its rules refresh and its log maintenance.
-# Same work as the `suricata`, `suricata-rules-refresh` and
-# `suricata-log-maintenance` services of vps/docker-compose.yml, which stay
-# defined behind `profiles: [legacy]` as the rollback (README.md next to this
-# file). `suricata-update`, the deploy-time one-shot that fills the rules
-# volume, stays a Compose service (swarm jobs loop on this cluster, #4910).
+# edge node: the sensor itself, its rules refresh and its log maintenance. Same
+# work as under Compose before. `suricata-update`, the deploy-time one-shot that
+# fills the rules volume, stays a Compose service (swarm jobs loop on this
+# cluster, #4910).
 #
 # Differences a stack forces, and what covers them:
 # - network_mode: host is the external `host` network (`name: host`), as in

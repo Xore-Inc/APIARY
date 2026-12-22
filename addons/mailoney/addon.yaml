@@ -21,8 +21,7 @@ stack:
   subnet: 10.200.25.0/24
   header: |
     #3593 (phase 6): the SMTP decoy hp-mailoney as a sensor stack, pinned to the
-    homeserver. arcane/home/honeypot-mailoney/compose.yml stays defined as the
-    Compose rollback (swarm/stacks/sensor-mailoney/README.md).
+    homeserver.
 
     Differences a stack forces, and what covers them:
     - The port publishes in `mode: host` on every node address (Compose bound

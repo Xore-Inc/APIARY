@@ -12,9 +12,8 @@
 # home-swarm-host-guard drops every flow that is not the VPS on wg0 (or a
 # local container to 10.8.0.2, e.g. honeypot-init's kibana-setup).
 #
-# The Compose `kibana` in arcane/home/honeypot-elk stays behind the `legacy`
-# profile as the rollback (README.md). The two never run together: they
-# would contend for the port, so this file first landed with replicas: 0.
+# The two never run together: they would contend for the port, so this file
+# first landed with replicas: 0.
 services:
   kibana:
     # Same digest as the Compose Kibana: a move is not a version change, so

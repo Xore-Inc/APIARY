@@ -1,8 +1,6 @@
 # #3592 (#3587 phase E, group 4): the Compose project honeypot-backend-workers
 # as a stack pinned to the homeserver. Same six services, settings, spools and
-# volumes as arcane/home/honeypot-backend-workers/compose.yml, whose services
-# stay there as the rollback under the legacy profile (README.md next to this
-# file).
+# volumes as under Compose before.
 #
 # Differences a stack forces, and what covers them:
 # - The image is the CI build from GHCR pinned by digest only (Compose took

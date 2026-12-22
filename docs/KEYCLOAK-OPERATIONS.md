@@ -47,8 +47,7 @@ addresses, passwords, client secrets, cookies, and realm users out of Git.
 
 | Item | Repository source | Runtime location |
 |---|---|---|
-| Arcane Compose file | `arcane/home/honeypot-keycloak/compose.yml` | `/var/dockge/stacks/honeypot-keycloak/compose.yml` |
-| Arcane environment | `arcane/home/honeypot-keycloak/.env.example` | `/var/dockge/stacks/honeypot-keycloak/.env` |
+| Settings of the host tools | `arcane/home/honeypot-keycloak/.env.example` | `/var/dockge/stacks/honeypot-keycloak/.env` |
 | Realm template | `arcane/home/honeypot-keycloak/keycloak/realm/apiary-realm.json` | `/var/dockge/stacks/honeypot-keycloak/keycloak/realm/` |
 | Theme | `Xore/auth-backend:themes/apiary` | `/var/dockge/stacks/honeypot-keycloak/theme/apiary` |
 | Keycloak secrets | none | `/var/dockge/stacks/honeypot-keycloak/secrets` (the stack also reads `public-domain` there) |
@@ -56,14 +55,13 @@ addresses, passwords, client secrets, cookies, and realm users out of Git.
 | VPS Compose | `vps/docker-compose.yml` | existing VPS stack directory |
 | VPS OIDC secrets | none | `vps/secrets/oidc/<client>/` on the VPS |
 
-Arcane must own the homeserver stack directory. Do not create a second
-standalone Compose project for Keycloak.
+Keycloak is the Swarm stack `keycloak` and nothing else. Do not start a second one
+on the same database volume.
 
 ## 1. Prepare the homeserver stack
 
-Synchronize the Compose file, `keycloak/` directory, and reviewed theme into
-the paths above. The production home deployment workflow performs this copy.
-For a manual installation, create the directories first:
+Copy the `keycloak/` directory and the reviewed theme into
+the paths above. Create the directories first:
 
 ```bash
 sudo install -d -m 755 /var/dockge/stacks/honeypot-keycloak
@@ -105,19 +103,17 @@ Validate before starting:
 
 ```bash
 ./arcane/home/honeypot-keycloak/keycloak/realm/validate.sh
-docker compose --env-file arcane/home/honeypot-keycloak/.env.example \
-  -f arcane/home/honeypot-keycloak/compose.yml config --quiet
+python3 scripts/check-swarm-stacks.py
 ```
 
-Start from Arcane, or from the stack directory:
+Create the `public-domain` file (`swarm/stacks/keycloak/README.md`), then start the
+stack from the workstation:
 
 ```bash
-cd /var/dockge/stacks/honeypot-keycloak
-sudo docker compose --env-file .env -f compose.yml up -d
-sudo docker compose --env-file .env -f compose.yml ps
+ops/swarm/stackctl.py ensure keycloak
 ```
 
-Wait for both containers to become healthy. A first start performs Keycloak's
+Wait for both services to become healthy. A first start performs Keycloak's
 Quarkus augmentation and database migration, so it is slower than later starts.
 The upstream image needs a writable disposable container layer for this step;
 do not set `read_only: true` unless a separately reviewed optimized image is
@@ -404,13 +400,13 @@ sudo KEYCLOAK_RESTORE_CONFIRM=restore-keycloak-database \
 
 1. Review Keycloak and PostgreSQL release notes.
 2. Update tag and digest together for each image in
-   `arcane/home/honeypot-keycloak/compose.yml` (resolve the digest from the
+   `swarm/stacks/keycloak/stack.yml` (resolve the digest from the
    registry, e.g. quay.io's tag API, not from a local pull). For Keycloak also
    move the same pin in the four `scripts/test-*` fixtures that boot it and
    re-measure the image with the base-image scan's trivy command. The new
    digest must not regress against the old one (docs/CI-CD.md).
 3. Re-test the theme against the pinned Keycloak parent theme.
-4. Validate Compose and the realm template.
+4. Validate the stack file and the realm template.
 5. Deploy to a disposable stack and exercise the acceptance tests.
 6. For a deliberate clean rebuild (#3824 is the worked example):
    - back up first: `pg_dump -Fc`, plus an offline full export with users

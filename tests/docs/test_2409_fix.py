@@ -3,7 +3,7 @@
 drifted from approved-models.json.
 
 #2062/#2623 already re-pinned approved-models.json's `runtime` block to the
-0.32.13 image docker-compose.ghidra.yml deploys (see test_2062_fix.py). This
+0.32.13 image swarm/stacks/llm/stack.yml deploys (see test_2062_fix.py). This
 file pins the two follow-on requirements #2409 raised on top of that fix:
 
 1. The manifest and the compose pin must still agree -- re-asserted here
@@ -41,7 +41,7 @@ GHIDRA_DIR = REPO_ROOT / "analysis" / "ghidra"
 MODELS_DIR = GHIDRA_DIR / "models"
 MANIFEST_PATH = MODELS_DIR / "approved-models.json"
 GOVERNANCE_SCRIPT = MODELS_DIR / "model-governance.py"
-COMPOSE_PATH = GHIDRA_DIR / "docker-compose.ghidra.yml"
+STACK_PATH = REPO_ROOT / "swarm" / "stacks" / "llm" / "stack.yml"
 INSTALL_SCRIPT = GHIDRA_DIR / "install-analysis-host.sh"
 README_PATH = REPO_ROOT / "docs" / "analysis" / "ghidra" / "models" / "README.md"
 
@@ -58,7 +58,7 @@ def _manifest() -> dict:
 def _ollama_service_block(text: str) -> str:
     lines = text.splitlines()
     start = next((i for i, line in enumerate(lines) if line == "  ollama:"), None)
-    assert start is not None, f"no top-level `  ollama:` service found in {COMPOSE_PATH}"
+    assert start is not None, f"no top-level `  ollama:` service found in {STACK_PATH}"
     block = [lines[start]]
     for line in lines[start + 1 :]:
         if line.strip() == "" or line.startswith(("    ", "\t")):
@@ -68,8 +68,8 @@ def _ollama_service_block(text: str) -> str:
     return "\n".join(block)
 
 
-def _compose_ollama_image_ref() -> str:
-    block = _ollama_service_block(COMPOSE_PATH.read_text(encoding="utf-8"))
+def _stack_ollama_image_ref() -> str:
+    block = _ollama_service_block(STACK_PATH.read_text(encoding="utf-8"))
     match = re.search(r"^\s*image:\s*(\S+)", block, re.MULTILINE)
     assert match, f"no `image:` line found in the ollama service block:\n{block}"
     return match.group(1)
@@ -83,7 +83,7 @@ def _split_image_ref(image_ref: str) -> tuple[str, str]:
 def _synthetic_deployed_snapshot(manifest: dict, image_ref: str) -> dict:
     """A live-shaped snapshot for a host actually running the compose pin --
     what `docker inspect` + Ollama's own API would report if the homeserver
-    were currently deployed to exactly the image docker-compose.ghidra.yml
+    were currently deployed to exactly the image swarm/stacks/llm/stack.yml
     specifies."""
     version, digest = _split_image_ref(image_ref)
     by_tag = {}
@@ -124,7 +124,7 @@ def test_approved_models_runtime_pin_matches_the_currently_served_model(tmp_path
     reports as drifted (ollama_image_reference_changed / ollama_image_id_changed
     / ollama_repo_digest_unknown / ollama_version_changed)."""
     manifest = _manifest()
-    image_ref = _compose_ollama_image_ref()
+    image_ref = _stack_ollama_image_ref()
     snapshot = _synthetic_deployed_snapshot(manifest, image_ref)
 
     manifest_path = tmp_path / "manifest.json"

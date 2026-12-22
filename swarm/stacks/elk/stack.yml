@@ -1,11 +1,9 @@
 # #4806 (#3587 phase D, step 4): the ingest and analysis services of
-# honeypot-elk as a stack pinned to the homeserver: filebeat, evebox,
-# pcap-sync, arkime-capture, arkime-viewer, extracted-file-importer and
-# zeek-proxy. Their Compose services stay defined
-# behind `profiles: [legacy]` as the rollback (see README.md next to this
-# file). Elasticsearch and Kibana are their own stacks already (#3596);
+# honeypot-elk as a stack pinned to the homeserver: filebeat, evebox, pcap-sync,
+# arkime-capture, arkime-viewer, extracted-file-importer and zeek-proxy.
+# Elasticsearch and Kibana are their own stacks already (#3596);
 # hp-elasticsearch-shim retired once its last clients joined apiary-es
-# themselves (#4892); it is a stopped legacy rollback copy.
+# themselves (#4892).
 #
 # Differences a stack forces, and what covers them:
 # - Elasticsearch is `https://elasticsearch:9200` on the apiary-es overlay
@@ -21,10 +19,9 @@
 #   `network_mode: host` did, and is the GHCR build of vps/zeek (the
 #   `vps-zeek` row) instead of the local `xore-zeek:local` tag built from the
 #   same context.
-# - filebeat's monitoring endpoint (:5066), which the Compose backend and
+# - filebeat's monitoring endpoint (:5066), which the backend and its
 #   worker poll as `http://filebeat:5066`, is on the attachable `metrics`
-#   overlay. hp-filebeat-relay (Compose, in honeypot-elk) answers as
-#   `filebeat` on honeynet and forwards to it, until those two move (#3592).
+#   overlay, which both join.
 # - evebox and arkime-viewer publish host-mode ports (19636, 19080), so
 #   both are in the homeserver guard list; the VPS edge stacks reach them
 #   over the hub as before. The viewer keeps the alias `honeypot-vps`, which
@@ -687,7 +684,7 @@ networks:
     driver_opts:
       com.docker.network.driver.mtu: "1310"
   metrics:
-    # filebeat's :5066 for hp-filebeat-relay (Compose) until #3592.
+    # filebeat's :5066 for the backend and its worker.
     driver: overlay
     internal: true
     attachable: true

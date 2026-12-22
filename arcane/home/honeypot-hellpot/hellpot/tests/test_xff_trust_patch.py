@@ -44,8 +44,9 @@ XFF_PATCH = HERE.parent / "xff_trust_patch.py"
 # actually binds -- and these are read as text because none of them can
 # import it: the publishing stack's compose, the VPS bridge table, and the
 # worker's Rust constant.
-HELLPOT_COMPOSE = HERE.parents[1] / "compose.yml"
-VPS_COMPOSE = HERE.parents[4] / "vps" / "docker-compose.yml"
+STACKS = HERE.parents[4] / "swarm" / "stacks"
+HELLPOT_STACK = STACKS / "sensor-hellpot" / "stack.yml"
+VPS_STACK = STACKS / "vps-edge" / "stack.yml"
 WORKER_SENSORS = (
     HERE.parents[4] / "arcane/home/honeypot-dashboard/backend-service/src/ip_enrichment/sensors.rs"
 )
@@ -53,9 +54,9 @@ WORKER_SENSORS = (
 # galah has the same second-door split (#1891) and the same cross-file
 # exposure (#2211, sibling of #2192): its listen port is native to
 # config.yaml's own `ports:` list rather than a build-time patch constant,
-# but nothing importable ties that list to compose.yml's publish line, the
+# but nothing importable ties that list to the stack's published port, the
 # VPS socat dial, or the worker's Rust const either.
-GALAH_COMPOSE = HERE.parents[4] / "arcane/home/honeypot-galah/compose.yml"
+GALAH_STACK = STACKS / "sensor-galah" / "stack.yml"
 GALAH_CONFIG = HERE.parents[4] / "arcane/home/honeypot-galah/galah/config.yaml"
 
 
@@ -72,9 +73,14 @@ def galah_proxied_port():
     return ports[-1]
 
 
+def published_ports(stack):
+    """(published, target) of every port of one stack file."""
+    return re.findall(r"- target: (\d+)\n\s+published: (\d+)\n", stack.read_text())
+
+
 def vps_service_block(service):
-    """One top-level service block out of vps/docker-compose.yml."""
-    lines = VPS_COMPOSE.read_text().splitlines()
+    """One top-level service block out of the vps-edge stack."""
+    lines = VPS_STACK.read_text().splitlines()
     starts = [i for i, ln in enumerate(lines) if ln.startswith("  %s:" % service)]
     if len(starts) != 1:
         raise AssertionError("expected one %s service, found %d" % (service, len(starts)))
@@ -290,30 +296,26 @@ class ProxiedPortAgreement(unittest.TestCase):
 
     def test_the_publish_line_matches_the_listener(self):
         port = self.module.HELLPOT_PROXIED_PORT
-        published = re.findall(
-            r"^\s*-\s*\$\{HP_BIND:[^}]*\}:(\d+):(\d+)\s*$",
-            HELLPOT_COMPOSE.read_text(),
-            re.M,
-        )
+        published = published_ports(HELLPOT_STACK)
         # Both halves: socat dials the host side while HellPot binds the
         # container side, so drift in either direction of the mapping resets
         # every proxied request.
         self.assertIn(
             (port, port),
             published,
-            f"compose.yml publishes {published} but the patched listener is on {port}",
+            f"the stack publishes {published} but the patched listener is on {port}",
         )
 
     def test_the_socat_dial_matches_the_listener(self):
         port = self.module.HELLPOT_PROXIED_PORT
-        dialed = re.findall(r"TCP4:[0-9.]+:(\d+)", vps_service_block("socat-hp-hellpot"))
+        dialed = re.findall(r"TCP4:[0-9.]+:(\d+)", vps_service_block("hellpot"))
         # The VPS half of the same door: a dial at any other port is
         # connection refused on the Traefik-only path, invisible to the raw
         # path and to the healthcheck, which both stay green.
         self.assertEqual(
             [port],
             dialed,
-            f"socat-hp-hellpot dials {dialed} but the patched listener is on {port}",
+            f"vps-edge_hellpot dials {dialed} but the patched listener is on {port}",
         )
 
     def test_the_worker_adjudicates_on_the_same_port(self):
@@ -333,8 +335,8 @@ class ProxiedPortAgreement(unittest.TestCase):
 class GalahProxiedPortAgreement(unittest.TestCase):
     """#2211, sibling of #2192/ProxiedPortAgreement above: galah's second
     door (#1891) has the same "spelled in several stacks, nothing can
-    import across them" exposure as hellpot's -- config.yaml, compose.yml's
-    publish line, the VPS socat dial, and the worker's Rust const all name
+    import across them" exposure as hellpot's -- config.yaml, the stack's
+    published port, the VPS socat dial, and the worker's Rust const all name
     the same port with no shared source of truth. Unlike wordpot (retired
     in #2381, out of scope here), galah's host and container halves are
     meant to be equal, same as hellpot's, so this reuses that shape
@@ -342,24 +344,20 @@ class GalahProxiedPortAgreement(unittest.TestCase):
 
     def test_the_publish_line_matches_the_listener(self):
         port = galah_proxied_port()
-        published = re.findall(
-            r"^\s*-\s*\$\{HP_BIND:[^}]*\}:(\d+):(\d+)\s*$",
-            GALAH_COMPOSE.read_text(),
-            re.M,
-        )
+        published = published_ports(GALAH_STACK)
         self.assertIn(
             (port, port),
             published,
-            f"compose.yml publishes {published} but config.yaml's second door is {port}",
+            f"the stack publishes {published} but config.yaml's second door is {port}",
         )
 
     def test_the_socat_dial_matches_the_listener(self):
         port = galah_proxied_port()
-        dialed = re.findall(r"TCP4:[0-9.]+:(\d+)", vps_service_block("socat-hp-galah"))
+        dialed = re.findall(r"TCP4:[0-9.]+:(\d+)", vps_service_block("galah"))
         self.assertEqual(
             [port],
             dialed,
-            f"socat-hp-galah dials {dialed} but config.yaml's second door is {port}",
+            f"vps-edge_galah dials {dialed} but config.yaml's second door is {port}",
         )
 
     def test_the_worker_adjudicates_on_the_same_port(self):

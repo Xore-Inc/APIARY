@@ -1,4 +1,4 @@
-"""The published sizing table must match what the compose files declare (#3328).
+"""The published sizing table must match what the stack files declare (#3328).
 
 A hand-written sizing table is wrong the first time somebody edits a `cpus:`
 line. Recompute it here instead, so CI fails on the commit that introduces the
@@ -24,7 +24,7 @@ def test_sizing_script_runs():
     assert "full:" in out.stdout
 
 
-def test_readme_table_matches_compose_files():
+def test_readme_table_matches_the_stack_files():
     """Every row the README publishes must equal the recomputed value."""
     import importlib.util
 
@@ -39,31 +39,16 @@ def test_readme_table_matches_compose_files():
     assert rows, "no sizing table rows found in the README -- the table moved or lost its format"
 
     for profile, stacks, cpus, gib in rows:
-        text = (sizing.PROFILES / f"{profile}.txt").read_text(encoding="utf-8")
-        entries = sizing.profile_entries(sizing.PROFILES / f"{profile}.txt")
-        total_cpus = total_mem = 0
-        for entry in entries:
-            compose = sizing.stack_for(entry)
-            if compose is None:
-                continue
-            c, m = sizing.declared_limits(compose.read_text(encoding="utf-8", errors="replace"))
-            total_cpus += c
-            total_mem += m
-        assert int(stacks) == len(entries), (
-            f"{profile}: README says {stacks} stacks, profile lists {len(entries)}"
+        entries, total_cpus, total_mem, _ = sizing.profile_totals(
+            sizing.PROFILES / f"{profile}.txt"
         )
-        assert float(cpus) == round(total_cpus, 1), (
-            f"{profile}: README says {cpus} cpus, compose files declare {total_cpus:g}"
-        )
-        assert abs(float(gib) - total_mem / 1024**3) < 0.05, (
-            f"{profile}: README says {gib} GiB, compose files declare {total_mem / 1024**3:.1f} GiB"
-        )
-        del text
+        got = (entries, round(total_cpus, 1), round(total_mem / 1024**3, 1))
+        assert (int(stacks), float(cpus), float(gib)) == got, f"{profile}: stack files give {got}"
 
 
 def test_es_heap_is_not_counted_as_a_mem_limit():
     """The 6g ES heap is a JVM setting, not a mem_limit; the doc says so."""
     readme = README.read_text(encoding="utf-8")
     assert "ES_JAVA_OPTS=-Xms6g -Xmx6g" in readme
-    compose = ROOT / "arcane" / "home" / "honeypot-elk" / "compose.yml"
-    assert "-Xmx6g" in compose.read_text(encoding="utf-8")
+    stack = ROOT / "swarm" / "stacks" / "elasticsearch" / "stack.yml"
+    assert "-Xmx6g" in stack.read_text(encoding="utf-8")

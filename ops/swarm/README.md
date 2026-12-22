@@ -167,7 +167,7 @@ v3.4.2 on 2026-12-22, live version v3.4.1; check again with a new major version)
 
 Pause uses `ops/swarm/stackctl.py pause <name>` / `resume`: the GitOps gate
 closes first, tasks scale to 0, and a quiet window catches in-flight syncs
-that try to restore replicas. See [the pause procedure](../../docs/OPERATIONS.md#swarm-stacks-scale-to-0-not-docker-pause-3590).
+that try to restore replicas. See [the pause procedure](../../docs/OPERATIONS.md#pausing-decoys-to-free-the-host-3135-3590).
 For node maintenance use [drain](#runbook-node-maintenance-drain--work--active),
 then restore the node's recorded availability.
 

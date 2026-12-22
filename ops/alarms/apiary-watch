@@ -31,7 +31,7 @@ reported() {
 case ${1:-} in
   container-memory)
     # The same stacks as .github/workflows/container-memory-watch.yml.
-    exec python3 scripts/container-memory-watch.py --prefix hp-apiary- \
+    exec python3 scripts/container-memory-watch.py \
       --stack backend-api --stack backend-workers --stack dashboard \
       --stack dashboard-sessions --task-window-hours 6 --warn-percent 90
     ;;

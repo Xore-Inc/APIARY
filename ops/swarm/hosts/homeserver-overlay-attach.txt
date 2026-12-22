@@ -11,59 +11,10 @@
 #   anchor-image IMAGE                   local image for the throwaway attachment
 anchor-image busybox:1.38.0
 
-# arcane/home/honeypot-tanner: rollback only since the tanner stack (#4838); stopped,
-# so it stays down unless dockerd itself was starting it
-start hp-tanner sensor-snare_decoy
 # arcane/home/honeypot-tanner: the privileged nested daemon the tanner stack
 # reaches as `tanner_docker` (#4838)
 start hp-tanner-docker tanner_sandbox
-# arcane/home/honeypot-dionaea: rollback only since sensor-dionaea's tftp-relay
-# service (#3587); stopped, so it stays down unless dockerd itself was starting it
+# arcane/home/honeypot-dionaea: the previous copy of sensor-dionaea's tftp-relay,
+# kept stopped until the fix for its hang is proven (#4800), so it stays down
+# unless dockerd itself was starting it
 start hp-tftp-relay sensor-dionaea_decoy
-# arcane/home/honeypot-galah: rollback only since sensor-galah (#3593); stopped,
-# so it stays down unless dockerd itself was starting it
-start hp-galah galah-broker_front
-# analysis/ghidra: the legacy Compose Ollama (rollback for the llm stack, #3594);
-# stopped, so it stays down unless dockerd itself was starting it
-start ghidra-ollama-1 galah-broker_back
-# analysis/ghidra: the Compose relay and Rev-Deck; rollback only since the
-# ghidra stack (#4974), stopped with restart=no, so they stay down unless
-# dockerd itself was starting them
-start ghidra-ollama-loopback-1 llm_ollama
-start ghidra-revdeck-1 llm_ollama
-
-# Xore-Inc/apiary-dashboard compose.honeynet.yml: the relay that answers as
-# `oidc-sessions` and forwards to the dashboard-sessions stack (#3596 leg C);
-# rollback only since the dashboard stack joins the store itself (#3592 group
-# 6), stopped, so it stays down unless dockerd itself was starting it
-start hp-apiary-dashboard-oidc-sessions-relay dashboard-sessions_store
-
-# arcane/home/honeypot-canarytokens: the relay that answers as
-# `canarytokens-redis` (#3596); rollback only since the canarytokens stack
-# (#4839), stopped, so it stays down unless dockerd itself was starting it
-start hp-canarytokens-redis-relay canarytokens-redis_store
-
-# arcane/home/honeypot-tanner: the relay that answers as `tanner_redis` and
-# forwards to the tanner-redis stack (#3596); rollback only since the tanner
-# stack joins the store itself (#4838)
-start hp-tanner-redis-relay tanner-redis_store
-
-# #3592 group 4/5: the backend API is the backend-api stack. The Compose
-# container hp-apiary-backend is removed (#5006); the line stays as long as its
-# legacy definition names the overlay, and does nothing without the container.
-start hp-apiary-backend llm_ollama
-# Since group 6 the dashboard is a stack on backend-api_bff itself, so the former `connect hp-apiary-dashboard
-# backend-api_bff` line is gone; a rollback to the Compose dashboard runs
-# `docker network connect backend-api_bff hp-apiary-dashboard` once
-# (swarm/stacks/dashboard/README.md).
-
-# arcane/home/honeypot-elk: hp-elasticsearch-shim answered as `elasticsearch`
-# on apiary-es-clients and honeypot-llm-data and forwarded to the
-# elasticsearch stack on the D2 overlay apiary-es (#3582, #3596 leg D). Retired
-# in #4892: its clients join apiary-es themselves. It is a stopped rollback
-# copy; a rollback to it re-adds `start hp-elasticsearch-shim apiary-es` here.
-
-# #4806: filebeat runs in the elk stack; this relay served http://filebeat:5066
-# to the Compose backend and worker. Rollback only since #3592 (they are stacks
-# on elk_metrics), stopped, so it stays down unless dockerd itself was starting it
-start hp-filebeat-relay elk_metrics

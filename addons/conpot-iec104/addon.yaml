@@ -17,9 +17,8 @@ stack:
   subnet: 10.200.17.0/24
   header: |
     #3593 (phase 6): the Conpot IEC 60870-5-104 persona hp-conpot-iec104 as a
-    sensor stack, pinned to the homeserver. Same container as the
-    conpot-iec104 service in arcane/home/honeypot-conpot/compose.yml, which
-    stays defined as the rollback (see README.md next to this file).
+    sensor stack, pinned to the homeserver. Same container as under Compose
+    before.
 
     Differences a stack forces, and what covers them:
     - The port publishes in `mode: host` on every node address (Compose bound

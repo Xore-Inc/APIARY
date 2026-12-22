@@ -34,17 +34,9 @@ The gateways for Kibana, EveBox, Arkime and TANNER moved into their own
 `edge-*` stacks, next to their socats, as the service `oidc` on that stack's
 `front` overlay. They keep the alias `oidc-<app>`.
 
-Traefik is still Compose (until step 5), and it joins all seven overlays, so
-`traefik/dynamic.yml` keeps every service URL. The overlays are attached by
-`apiary-overlay-attach` (`connect` lines in
-`ops/swarm/hosts/vps-overlay-attach.txt`) rather than listed in its compose
-file. That way, when dockerd restores Traefik at boot, it comes up on its
-bridges without waiting for swarm, and the overlays follow once the stacks
-exist. On a VPS rebuild, run `vps/oidc-gateway-config.sh` before the stacks
+Traefik (the `vps-traefik` stack) joins all seven overlays as external
+networks, so `traefik/dynamic.yml` keeps every service URL. On a VPS rebuild, run `vps/oidc-gateway-config.sh` before the stacks
 start.
-
-The Compose services stay defined behind `profiles: [legacy]` as the
-rollback.
 
 ## OIDC gateway settings
 
@@ -58,53 +50,12 @@ is mounted read-only at `/run/secrets/oidc`:
   public domain and so are not in git.
 
 After a Keycloak import, `sync-client-secrets.sh` rewrites `client-secret`
-and runs `docker service update --force` on the gateway's swarm service. It
-falls back to recreating the Compose copy only when the swarm service does
-not exist.
-
-## Cutover
-
-The stack and Compose copies forward to the same place, and Traefik sits on
-both networks. Running both for a short while is harmless: a name resolves
-to either copy, and either one answers.
-
-1. Baseline: probe every public route (APIARY and non-APIARY) for its status
-   code.
-2. On the VPS, run `vps/oidc-gateway-config.sh`.
-3. Run `stackctl ensure vps-edge`, then `stackctl ensure edge-kibana` (and
-   the same for evebox, arkime and tanner). Wait until every task is
-   healthy.
-4. Install the merged `vps/docker-compose.yml` and
-   `ops/swarm/hosts/vps-overlay-attach.txt` as `/etc/apiary/overlay-attach.txt`
-   (timestamped backups first). Do not run a plain `up`. Then run
-   `systemctl restart apiary-overlay-attach`, which connects the running
-   Traefik to the seven overlays without restarting it.
-5. Prove each new copy directly before the old one goes. From a throwaway
-   container on the overlay:
-   - each socat alias connects;
-   - each gateway answers `/__apiary_ping` with 200;
-   - `/oauth2/start` redirects to the issuer with the app's `redirect_uri`.
-6. Stop the Compose copies, then run `docker update --restart=no` on them
-   (#4918).
-7. Probe every public route again. The results must match the baseline.
+and runs `docker service update --force` on the gateway's swarm service.
 
 ## Rollback
 
-```bash
-# on the VPS
-docker update --restart=unless-stopped <the Compose copies>
-docker start <the Compose copies>
-# from the workstation
-ops/swarm/stackctl.py pause vps-edge
-ops/swarm/stackctl.py pause edge-kibana   # and the other edge-* stacks
-```
-
-With the stacks paused, the old names resolve only to the Compose copies
-again. `tasks.dashboard-next` exists only in the stack: point the
-`honeypot-dashboard` URL in the live `dynamic.yml` back at
-`http://socat-hp-dashboard-next:8092`. `stackctl pause` on an `edge-*` stack
-also pauses its socat. Bring that socat's Compose copy back too, with
-`docker compose --profile legacy up -d socat-hp-<app>`.
+The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".
 
 ## The Keycloak relay's own way out
 
