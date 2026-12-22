@@ -200,8 +200,11 @@ mod ollama_base_tests {
 }
 
 pub(crate) async fn embed(base: &str, model: &str, text: &str) -> anyhow::Result<Vec<f64>> {
+    // A cold load of the embedding model took about 21 s (#3881), and Ollama
+    // abandons the load when the client hangs up, so a shorter wait never
+    // succeeds. Stays under the dashboard's 30 s call limit.
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(28))
         .build()?;
     let response = client
         .post(format!("{base}/api/embed"))
