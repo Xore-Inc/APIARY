@@ -730,7 +730,9 @@ http:
         stsSeconds: 31536000
         stsIncludeSubdomains: true
         stsPreload: true
-        contentSecurityPolicy: "frame-ancestors 'self'; object-src 'none'"
+        # No contentSecurityPolicy here: the dashboard sends its own, with a
+        # nonce per request, and a header set here would replace it
+        # (apiary-dashboard#326).
         customResponseHeaders:
           X-Powered-By: ""
           Server: ""
