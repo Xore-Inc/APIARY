@@ -34,6 +34,13 @@ services:
       apiary.swarm.migration: ghidra
     environment:
       ANALYSIS_TIMEOUT: "3600"   # 1h for large binaries
+      # #3974: one `<client> <token>` line per client; only /v1/health is open.
+      GHIDRA_SERVICE_TOKENS_FILE: /run/secrets/ghidra_service_tokens
+    secrets:
+      - source: service_tokens
+        target: ghidra_service_tokens
+        uid: "65532"
+        mode: 0400
     volumes:
       - type: volume
         source: projects
@@ -124,6 +131,8 @@ services:
     read_only: true
     environment:
       GHIDRA_API_BASE: http://ghidra:9090
+      # Rev·Deck's own token for it (#3974), sent by the ProxyFix shim.
+      GHIDRA_SERVICE_TOKEN_FILE: /run/secrets/ghidra_service_token
       # The llm stack's Ollama (alias `ollama` on llm_ollama). No API_KEY:
       # Ollama ignores it and Rev·Deck sends "not-used" when it is unset.
       API_BASE: http://ollama:11434/v1
@@ -132,6 +141,11 @@ services:
       MODEL_NAME: apiary/orcasaq-2-27b:64k
       CHATS_DIR: /data/chats
       LOG_FILE: /var/log/revdeck/web.log
+    secrets:
+      - source: revdeck_token
+        target: ghidra_service_token
+        uid: "10001"
+        mode: 0400
     volumes:
       - type: volume
         source: revdeck_data
@@ -193,6 +207,15 @@ services:
       retries: 3
       start_period: 5s
     deploy: *deploy
+
+secrets:
+  # Created from stdin (README.md, "Service tokens").
+  service_tokens:
+    external: true
+    name: ghidra_service_tokens_v1
+  revdeck_token:
+    external: true
+    name: ghidra_revdeck_token_v1
 
 volumes:
   # The Compose project's volumes, kept by name (not created by the stack).

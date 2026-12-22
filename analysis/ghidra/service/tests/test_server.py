@@ -13,6 +13,7 @@ Usage: analysis/ghidra/service/tests/test_server.py
 """
 
 import base64
+import http.client
 import io
 import json
 import os
@@ -32,6 +33,14 @@ SERVICE_DIR = Path(__file__).resolve().parent.parent
 SERVER = str(SERVICE_DIR / "server.py")
 
 fails = []
+
+# Two clients, as deployed: the host worker and Rev·Deck (#3974). Every
+# urllib call in this file authenticates as the first one.
+WORKER_TOKEN = "w" * 64
+REVDECK_TOKEN = "r" * 64
+_opener = urllib.request.build_opener()
+_opener.addheaders = [("Authorization", f"Bearer {WORKER_TOKEN}")]
+urllib.request.install_opener(_opener)
 
 
 def check(cond, label):
@@ -229,13 +238,47 @@ def free_port():
 SERVERS = {}
 
 
+def request(base, method, path, body=None, token=None, headers=None):
+    """One request with full control over the token and headers.
+    -> (status, headers, parsed JSON body)"""
+    conn = http.client.HTTPConnection(base.removeprefix("http://"), timeout=10)
+    headers = dict(headers or {})
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        conn.request(method, path, body=body, headers=headers)
+        response = conn.getresponse()
+        return response.status, response.headers, json.loads(response.read())
+    finally:
+        conn.close()
+
+
+def upload(base, data, token=WORKER_TOKEN):
+    body = json.dumps({"file_b64": base64.b64encode(data).decode()}).encode()
+    return request(base, "POST", "/analyze_b64", body, token)
+
+
+def wait_for_status(base, job_id, wanted, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if get(f"{base}/status/{job_id}")["status"] == wanted:
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def run_server(fake_headless_script, port, data_dir, extra_env=None):
     script_path = Path(data_dir) / "fake_headless.sh"
     script_path.write_text(fake_headless_script)
     script_path.chmod(script_path.stat().st_mode | stat.S_IEXEC)
+    tokens_path = Path(data_dir) / "tokens"
+    tokens_path.write_text(f"worker {WORKER_TOKEN}\nrevdeck {REVDECK_TOKEN}\n")
     env = dict(os.environ)
     env.update(
         {
+            "GHIDRA_SERVICE_TOKENS_FILE": str(tokens_path),
+            # The runner's disk is not under test.
+            "GHIDRA_MIN_FREE_BYTES": "0",
             "GHIDRA_ANALYZE_HEADLESS": str(script_path),
             "GHIDRA_SCRIPT_DIR": str(SERVICE_DIR),
             "GHIDRA_DATA_DIR": str(Path(data_dir) / "jobs"),
@@ -1235,6 +1278,315 @@ def test_extract_file_filename():
     check(elapsed < 1.0, f"pathological input stays fast ({elapsed:.3f}s), no backtracking blowup")
 
 
+def test_every_route_needs_a_token():
+    print("--- #3974: every route but health needs a token ---")
+    with tempfile.TemporaryDirectory() as tmp:
+        port = free_port()
+        base = f"http://127.0.0.1:{port}"
+        proc = run_server(FAKE_HEADLESS, port, tmp)
+        try:
+            wait_health(base)
+            job_id = post_file(f"{base}/analyze", b"sample behind auth")["job_id"]
+            wait_status(base, job_id)
+
+            check(request(base, "GET", "/v1/health")[0] == 200, "health answers without a token")
+            routes = [
+                ("GET", "/v1/capabilities"),
+                ("GET", "/jobs"),
+                ("GET", "/v1/jobs"),
+                ("GET", f"/v1/jobs/{job_id}"),
+                ("GET", f"/v1/jobs/{job_id}/export"),
+                ("GET", f"/v1/jobs/{job_id}/annotations"),
+                ("GET", f"/status/{job_id}"),
+                ("GET", f"/results/{job_id}/functions"),
+                ("GET", f"/v1/results/{job_id}/summary"),
+                ("GET", "/no-such-route"),
+                ("POST", "/analyze"),
+                ("POST", "/analyze_b64"),
+                ("POST", "/v1/jobs"),
+                ("POST", "/v1/query"),
+                ("POST", "/tools/status"),
+                ("POST", "/v1/health"),
+                ("POST", f"/v1/jobs/{job_id}/cancel"),
+                ("PUT", f"/v1/jobs/{job_id}/annotations/0x401000"),
+                ("PATCH", f"/v1/jobs/{job_id}/annotations"),
+                ("DELETE", f"/jobs/{job_id}"),
+                ("DELETE", f"/v1/jobs/{job_id}"),
+            ]
+            for token, label in ((None, "no token"), ("x" * 64, "a wrong token")):
+                got = {
+                    f"{method} {path}": request(base, method, path, b"{}", token)[0]
+                    for method, path in routes
+                }
+                open_routes = [route for route, status in got.items() if status != 401]
+                check(not open_routes, f"{label}: 401 on every route (open: {open_routes})")
+            status, _, _ = request(
+                base, "GET", "/jobs", headers={"Authorization": f"Basic {WORKER_TOKEN}"}
+            )
+            check(status == 401, "a token under another scheme is refused")
+            check(
+                get(f"{base}/status/{job_id}")["status"] == "done",
+                "the job survived every refused request",
+            )
+
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            conn.request("POST", "/analyze", body=b"GET /jobs HTTP/1.1\r\n\r\n")
+            response = conn.getresponse()
+            response.read()
+            check(
+                response.status == 401 and response.headers.get("Connection") == "close",
+                "a refused upload closes the connection, its body is never parsed as a request",
+            )
+            conn.close()
+        finally:
+            proc.kill()
+
+
+def test_refuses_to_start_without_clients():
+    print("--- #3974: no usable client list, no service ---")
+    cases = {
+        "missing file": None,
+        "empty file": "",
+        "short token": "worker short\n",
+        "no client name": f"{WORKER_TOKEN}\n",
+        "token listed twice": f"worker {WORKER_TOKEN}\nrevdeck {WORKER_TOKEN}\n",
+    }
+    for label, content in cases.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            tokens = Path(tmp) / "bad-tokens"
+            if content is not None:
+                tokens.write_text(content)
+            proc = run_server(
+                FAKE_HEADLESS, free_port(), tmp, {"GHIDRA_SERVICE_TOKENS_FILE": str(tokens)}
+            )
+            try:
+                output = proc.communicate(timeout=20)[0].decode()
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                check(False, f"{label}: the service exits")
+                continue
+            check(
+                proc.returncode not in (0, None) and "refusing to start" in output,
+                f"{label}: the service exits and says why",
+            )
+            check(WORKER_TOKEN not in output, f"{label}: the token is not in the output")
+
+
+def test_jobs_belong_to_the_uploader():
+    print("--- #3974: one client cannot see or touch another client's job ---")
+    with tempfile.TemporaryDirectory() as tmp:
+        port = free_port()
+        base = f"http://127.0.0.1:{port}"
+        proc = run_server(FAKE_HEADLESS, port, tmp)
+        try:
+            wait_health(base)
+            job_id = upload(base, b"worker's own sample")[2]["job_id"]
+            wait_status(base, job_id)
+
+            check(request(base, "GET", "/jobs", token=REVDECK_TOKEN)[2] == [], "not listed")
+            check(
+                request(base, "GET", "/v1/jobs", token=REVDECK_TOKEN)[2] == {"items": []},
+                "not listed on v1 either",
+            )
+            payload = json.dumps({"job_id": job_id, "query": "main"}).encode()
+            foreign = {
+                f"{method} {path}": request(base, method, path, payload, REVDECK_TOKEN)[0]
+                for method, path in (
+                    ("GET", f"/status/{job_id}"),
+                    ("GET", f"/results/{job_id}/functions"),
+                    ("GET", f"/v1/jobs/{job_id}"),
+                    ("GET", f"/v1/jobs/{job_id}/export"),
+                    ("GET", f"/v1/results/{job_id}/functions"),
+                    ("POST", "/tools/status"),
+                    ("POST", "/tools/list_functions"),
+                    ("POST", "/v1/query"),
+                    ("POST", f"/v1/jobs/{job_id}/cancel"),
+                    ("PUT", f"/v1/jobs/{job_id}/annotations/0x401000"),
+                    ("PATCH", f"/v1/jobs/{job_id}/annotations"),
+                    ("DELETE", f"/jobs/{job_id}"),
+                )
+            }
+            leaks = {route: status for route, status in foreign.items() if status != 404}
+            check(not leaks, f"every route answers 404 for a foreign job ({leaks})")
+
+            _, _, shared = upload(base, b"worker's own sample", REVDECK_TOKEN)
+            check(
+                shared.get("reused_job_id") == job_id,
+                "uploading the same bytes shares the finished analysis",
+            )
+            check(
+                request(base, "GET", f"/status/{job_id}", token=REVDECK_TOKEN)[0] == 200,
+                "and the job is now readable for that client too",
+            )
+            check(
+                request(base, "DELETE", f"/jobs/{job_id}", token=REVDECK_TOKEN)[0] == 200,
+                "it can give the job up",
+            )
+            check(
+                request(base, "GET", f"/status/{job_id}", token=REVDECK_TOKEN)[0] == 404,
+                "after which it no longer sees it",
+            )
+            check(
+                len(get(f"{base}/results/{job_id}/functions")["functions"]) == 2,
+                "while the first client keeps job and results",
+            )
+
+            jdir = Path(tmp) / "jobs" / job_id
+            proc.kill()
+            proc.wait()
+            proc = run_server(FAKE_HEADLESS, port, tmp)
+            wait_health(base)
+            check(
+                request(base, "DELETE", f"/jobs/{job_id}", token=REVDECK_TOKEN)[0] == 404
+                and jdir.is_dir(),
+                "after a restart a foreign job's directory still cannot be deleted",
+            )
+            check(
+                delete(f"{base}/jobs/{job_id}")[0] == 200 and not jdir.exists(),
+                "and its owner still can",
+            )
+        finally:
+            proc.kill()
+
+
+def test_admission_limits():
+    print("--- #3974: uploads are bounded ---")
+    with tempfile.TemporaryDirectory() as tmp:
+        port = free_port()
+        base = f"http://127.0.0.1:{port}"
+        proc = run_server(
+            FAKE_HEADLESS_SLOW,
+            port,
+            tmp,
+            {
+                "GHIDRA_MAX_PENDING_JOBS": "2",
+                "GHIDRA_MAX_UPLOAD_BYTES": "4096",
+                "GHIDRA_MAX_JSON_BYTES": "1024",
+                "GHIDRA_MAX_CONCURRENT_UPLOADS": "1",
+            },
+        )
+        jobs_dir = Path(tmp) / "jobs"
+        try:
+            wait_health(base)
+            first = upload(base, b"one")[2]["job_id"]
+            second = upload(base, b"two")[2]["job_id"]
+            status, headers, _ = upload(base, b"three")
+            check(
+                status == 429 and headers.get("Retry-After", "").isdigit(),
+                "a third waiting job is refused with Retry-After",
+            )
+            check(len(list(jobs_dir.iterdir())) == 2, "and took no scratch space")
+            check(upload(base, b"one")[2].get("reused_job_id") == first, "a known sample is not")
+            check(
+                upload(base, b"three", REVDECK_TOKEN)[0] == 200,
+                "one client's queue does not lock the other one out",
+            )
+            post_json(f"{base}/v1/jobs/{second}/cancel", {})
+            check(upload(base, b"four")[0] == 200, "a cancelled job frees its place")
+
+            for path, size in (("/analyze", 4097), ("/tools/status", 1025)):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                conn.putrequest("POST", path)
+                conn.putheader("Authorization", f"Bearer {WORKER_TOKEN}")
+                conn.putheader("Content-Length", str(size))
+                conn.endheaders()
+                check(
+                    conn.getresponse().status == 413,
+                    f"{path}: {size} bytes are refused before the body is read",
+                )
+                conn.close()
+            auth = {"Authorization": f"Bearer {WORKER_TOKEN}"}
+            for value in ("-1", "abc", "1e3"):
+                status, _, _ = request(
+                    base, "POST", "/analyze", headers={**auth, "Content-Length": value}
+                )
+                check(status == 400, f"Content-Length {value!r} is refused")
+            status, _, _ = request(
+                base, "POST", "/analyze", headers={**auth, "Transfer-Encoding": "chunked"}
+            )
+            check(status == 411, "a chunked upload is refused")
+
+            # One upload that never finishes sending takes the only slot.
+            stalled = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            stalled.putrequest("POST", "/analyze")
+            stalled.putheader("Authorization", f"Bearer {WORKER_TOKEN}")
+            stalled.putheader("Content-Length", "4096")
+            stalled.endheaders()
+            stalled.send(b"x")
+            time.sleep(0.5)
+            check(upload(base, b"one")[0] == 503, "uploads beyond the slots are refused")
+            stalled.close()
+            time.sleep(0.5)
+            check(upload(base, b"one")[0] == 200, "a dropped upload gives its slot back")
+        finally:
+            proc.kill()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        port = free_port()
+        base = f"http://127.0.0.1:{port}"
+        proc = run_server(FAKE_HEADLESS, port, tmp, {"GHIDRA_MIN_FREE_BYTES": str(1 << 60)})
+        try:
+            wait_health(base)
+            check(upload(base, b"no room")[0] == 507, "a nearly full disk refuses new jobs")
+            check(not list((Path(tmp) / "jobs").iterdir()), "and leaves nothing behind")
+            check(get(f"{base}/jobs") == [], "nor a job that never starts")
+        finally:
+            proc.kill()
+
+
+# Starts a child that outlives the script, as analyzeHeadless does with java:
+# it keeps the output pipes open for 30 s.
+FAKE_HEADLESS_CHILD = """#!/bin/sh
+mkdir -p "$1/leftover"
+sleep 30 &
+wait
+"""
+
+
+def test_worker_survives_delete_and_timeout():
+    print("--- #3974: deleting or timing out a job never costs the worker ---")
+    with tempfile.TemporaryDirectory() as tmp:
+        port = free_port()
+        base = f"http://127.0.0.1:{port}"
+        proc = run_server(FAKE_HEADLESS_CHILD, port, tmp, {"ANALYSIS_TIMEOUT": "3"})
+        jobs_dir = Path(tmp) / "jobs"
+        try:
+            wait_health(base)
+            running = upload(base, b"running")[2]["job_id"]
+            queued = upload(base, b"queued")[2]["job_id"]
+            check(wait_for_status(base, running, "running"), "the first job runs")
+            for prefix in ("/jobs", "/v1/jobs"):
+                status, _, _ = request(base, "DELETE", f"{prefix}/{running}", token=WORKER_TOKEN)
+                check(status == 409, f"DELETE {prefix}/<running job> is refused")
+            check((jobs_dir / running / "sample.bin").is_file(), "its files are untouched")
+            check(delete(f"{base}/jobs/{queued}")[0] == 200, "a queued job can be deleted")
+
+            final = wait_status(base, running, timeout=10)
+            check(
+                final["status"] == "failed" and final["error_code"] == "timeout",
+                "the timeout ends the job although its child still holds the pipes",
+            )
+            time.sleep(0.5)
+            check(not (jobs_dir / running / "project").exists(), "scratch space is given back")
+            check(delete(f"{base}/jobs/{running}")[0] == 200, "the finished job can be deleted")
+
+            third = upload(base, b"after the deleted job")[2]["job_id"]
+            check(
+                wait_for_status(base, third, "running"),
+                "the worker went past the deleted job and takes the next one",
+            )
+            post_json(f"{base}/v1/jobs/{third}/cancel", {})
+            time.sleep(0.5)
+            check(
+                get(f"{base}/status/{third}")["status"] == "cancelled",
+                "a cancelled job stays cancelled",
+            )
+            check(delete(f"{base}/jobs/{third}")[0] == 200, "and can be deleted right after")
+            check(not (jobs_dir / queued).exists(), "the deleted job never came back")
+        finally:
+            proc.kill()
+
+
 if __name__ == "__main__":
     test_extract_file_filename()
     test_success_path()
@@ -1254,6 +1606,11 @@ if __name__ == "__main__":
     test_jobs_list_and_delete()
     test_failure_path()
     test_unknown_job_404s()
+    test_every_route_needs_a_token()
+    test_refuses_to_start_without_clients()
+    test_jobs_belong_to_the_uploader()
+    test_admission_limits()
+    test_worker_survives_delete_and_timeout()
     if fails:
         print(f"\n{len(fails)} check(s) failed: {fails}")
         sys.exit(1)

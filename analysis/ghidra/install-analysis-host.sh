@@ -198,6 +198,12 @@ else
   say "WARNING: no apt-get or dnf -- install graphviz by hand or call graphs will not render"
 fi
 
+# #3974: the Ghidra service answers nothing but its health check without a
+# token. The worker leaves its queue intact until the file is there.
+if [ ! -s /etc/apiary/ghidra-service-token ]; then
+  echo "warning: /etc/apiary/ghidra-service-token is missing; create it per swarm/stacks/ghidra/README.md, \"Service tokens\"" >&2
+fi
+
 say "installing the worker into $target"
 install -d -m 0755 -o root -g root "$target" "$target/worker" "$target/models" "$target/report"
 install -m 0755 -o root -g root "$here/worker/ghidra-worker.py" "$target/worker/ghidra-worker.py"

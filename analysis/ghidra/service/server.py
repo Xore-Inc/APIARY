@@ -27,6 +27,14 @@ that rewrite's webui/app.py and webui/ghidra_assistant.py, not guessed at):
     POST /tools/decompile_function  JSON {job_id, addr}
     POST /tools/get_xrefs           JSON {job_id, addr}
 
+Every route except GET /v1/health needs `Authorization: Bearer <token>`
+(#3974). GHIDRA_SERVICE_TOKENS_FILE names one client per line (`<client>
+<token>`); the service refuses to start without it. A job belongs to the
+client that uploaded it, and other clients get the same 404 as for a job that
+does not exist. Uploading the same bytes shares the existing job, since that
+client already holds the sample. Uploads are bounded by size, by queued jobs
+per client, by concurrent uploads and by free disk space.
+
 Deliberately stdlib-only, matching worker/ghidra-worker.py's own rule for
 the same reason: this replaces a single-maintainer third-party dependency,
 so it should not trade that risk for a pip dependency tree of its own.
@@ -39,7 +47,9 @@ scripting API, not here.
 import base64
 import binascii
 import concurrent.futures
+import contextlib
 import hashlib
+import hmac
 import http.server
 import io
 import json
@@ -47,7 +57,9 @@ import os
 import queue
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -71,6 +83,18 @@ GHIDRA_MAX_DECOMPILE_FUNCTIONS = int(os.environ.get("GHIDRA_MAX_DECOMPILE_FUNCTI
 # not a separately-tracked value -- if this ever drifted from the actual
 # install, GHIDRA_BIN would already be broken.
 GHIDRA_INSTALL_DIR = os.environ.get("GHIDRA_INSTALL_DIR", "/opt/ghidra")
+
+TOKENS_FILE = os.environ.get("GHIDRA_SERVICE_TOKENS_FILE", "/run/secrets/ghidra_service_tokens")
+MIN_TOKEN_LENGTH = 32
+
+# Admission limits (#3974). Analysis is serial, so a waiting job costs only its
+# sample on disk, but nothing else stops a client from filling that disk.
+MAX_UPLOAD_BYTES = int(os.environ.get("GHIDRA_MAX_UPLOAD_BYTES", str(256 * 1024 * 1024)))
+MAX_JSON_BYTES = int(os.environ.get("GHIDRA_MAX_JSON_BYTES", str(1024 * 1024)))
+MAX_PENDING_JOBS = int(os.environ.get("GHIDRA_MAX_PENDING_JOBS", "16"))  # per client
+MAX_CONCURRENT_UPLOADS = int(os.environ.get("GHIDRA_MAX_CONCURRENT_UPLOADS", "4"))
+MIN_FREE_BYTES = int(os.environ.get("GHIDRA_MIN_FREE_BYTES", str(5 * 1024 * 1024 * 1024)))
+RETRY_AFTER_SECONDS = 30
 
 REQUIRED_ARTIFACTS = ("functions.json", "strings.json", "imports.json")
 
@@ -100,6 +124,61 @@ _running_processes: dict[str, subprocess.Popen] = {}
 # persisted job state across restarts, dedup doesn't need to be the first
 # exception to that.
 _hash_to_job: dict[str, str] = {}
+# job_id -> the clients that uploaded its sample (#3974). Kept apart from _jobs
+# so a status document never says who else submitted the same bytes.
+_job_owners: dict[str, set[str]] = {}
+# The job the worker thread is on, from claim to the last write into its
+# directory. "cancelled" is set while the killed process is still unwinding, so
+# the status alone does not say the directory is free to delete.
+_active_job: str | None = None
+_upload_slots = threading.BoundedSemaphore(MAX_CONCURRENT_UPLOADS)
+# sha256(token) -> client name, filled by main().
+_clients: dict[bytes, str] = {}
+
+TERMINAL_STATUSES = ("done", "failed", "cancelled")
+PENDING_STATUSES = ("queued", "running")
+
+
+class RequestRejected(Exception):
+    """A request refused before its route ran; carries the HTTP answer."""
+
+    def __init__(self, status: int, error: str, headers: dict[str, str] | None = None) -> None:
+        super().__init__(error)
+        self.status = status
+        self.error = error
+        self.headers = headers or {}
+
+
+def load_clients(path: str) -> dict[bytes, str]:
+    clients: dict[bytes, str] = {}
+    for number, line in enumerate(Path(path).read_text().splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        fields = line.split()
+        if len(fields) != 2 or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", fields[0]):
+            raise ValueError(f"line {number}: expected `<client> <token>`")
+        name, token = fields
+        if len(token) < MIN_TOKEN_LENGTH:
+            raise ValueError(f"line {number}: token shorter than {MIN_TOKEN_LENGTH} characters")
+        digest = hashlib.sha256(token.encode()).digest()
+        if digest in clients or name in clients.values():
+            raise ValueError(f"line {number}: client or token listed twice")
+        clients[digest] = name
+    if not clients:
+        raise ValueError("no clients listed")
+    return clients
+
+
+def authenticate(header: str | None) -> str | None:
+    scheme, _, token = (header or "").partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        return None
+    presented = hashlib.sha256(token.strip().encode()).digest()
+    client = None
+    for digest, name in _clients.items():
+        if hmac.compare_digest(digest, presented):
+            client = name
+    return client
 
 
 def _assert_within_data_dir(path: Path) -> Path:
@@ -128,45 +207,103 @@ def job_dir(job_id: str) -> Path:
     return _assert_within_data_dir(DATA_DIR / job_id)
 
 
-def update_job(job_id: str, **changes) -> None:
+def _owners_path(job_id: str) -> Path:
+    return job_dir(job_id) / "owners.json"
+
+
+def _save_owners(job_id: str, owners: set[str]) -> None:
+    # On disk as well, so an owner can still delete its job's directory after a
+    # restart dropped the in-memory registry.
+    _assert_within_data_dir(_owners_path(job_id)).write_text(json.dumps(sorted(owners)))
+
+
+def _load_owners(job_id: str) -> set[str]:
+    try:
+        owners = json.loads(_assert_within_data_dir(_owners_path(job_id)).read_text())
+    except (OSError, ValueError):
+        return set()
+    return {o for o in owners if isinstance(o, str)} if isinstance(owners, list) else set()
+
+
+def owned_job(job_id: str, client: str) -> dict | None:
     with _lock:
-        _jobs[job_id].update(changes)
+        return _jobs.get(job_id) if client in _job_owners.get(job_id, ()) else None
 
 
-def start_job(content: bytes, dedupe: bool = True) -> dict:
+def owned_jobs(client: str) -> list[dict]:
+    with _lock:
+        return [dict(job) for job_id, job in _jobs.items() if client in _job_owners[job_id]]
+
+
+def start_job(content: bytes, client: str, dedupe: bool = True) -> dict:
     # Shared by /analyze (multipart), /analyze_b64 (JSON), and POST /v1/jobs
     # (multipart, #1164) -- all three just need the raw sample bytes on disk
     # and a job queued; they differ only in how "content" comes out of the
     # request body.
     sha256 = hashlib.sha256(content).hexdigest()
-    if dedupe:
-        with _lock:
-            existing_id = _hash_to_job.get(sha256)
-            existing = _jobs.get(existing_id) if existing_id else None
-            # A previously failed/cancelled run of this same sample is not
-            # reused -- an operator resubmitting after a failure means "try
-            # again", not "show me the same failure".
-            if existing is not None and existing.get("status") in ("queued", "running", "done"):
-                return {
-                    "job_id": existing_id,
-                    "reused_job_id": existing_id,
-                    "status": existing["status"],
-                }
-
     job_id = uuid.uuid4().hex
-    jdir = job_dir(job_id)
-    (jdir / "artifacts").mkdir(parents=True)
-    (jdir / "sample.bin").write_bytes(content)
     with _lock:
+        existing_id = _hash_to_job.get(sha256) if dedupe else None
+        existing = _jobs.get(existing_id) if existing_id else None
+        # A previously failed/cancelled run of this same sample is not
+        # reused -- an operator resubmitting after a failure means "try
+        # again", not "show me the same failure".
+        if existing is not None and existing.get("status") in ("queued", "running", "done"):
+            if client not in _job_owners[existing_id]:
+                _job_owners[existing_id].add(client)
+                if job_dir(existing_id).is_dir():
+                    _save_owners(existing_id, _job_owners[existing_id])
+            return {
+                "job_id": existing_id,
+                "reused_job_id": existing_id,
+                "status": existing["status"],
+            }
+
+        # Checked and reserved under one lock, before any scratch space is
+        # taken, so parallel uploads cannot pass the limit together.
+        pending = sum(
+            1
+            for known_id, job in _jobs.items()
+            if job["status"] in PENDING_STATUSES and client in _job_owners[known_id]
+        )
+        if pending >= MAX_PENDING_JOBS:
+            raise RequestRejected(
+                429,
+                f"{pending} jobs are already waiting (limit {MAX_PENDING_JOBS})",
+                {"Retry-After": str(RETRY_AFTER_SECONDS)},
+            )
+        if shutil.disk_usage(DATA_DIR).free - len(content) < MIN_FREE_BYTES:
+            raise RequestRejected(507, "not enough free disk space for a new analysis")
         _jobs[job_id] = {
             "job_id": job_id,
             "status": "queued",
             "created_at": time.time(),
             "sha256": sha256,
         }
+        _job_owners[job_id] = {client}
         _hash_to_job[sha256] = job_id
+
+    jdir = job_dir(job_id)
+    try:
+        (jdir / "artifacts").mkdir(parents=True)
+        (jdir / "sample.bin").write_bytes(content)
+        with _lock:
+            _save_owners(job_id, _job_owners.get(job_id, {client}))
+    except OSError:
+        with _lock:
+            _forget_job(job_id)
+        shutil.rmtree(jdir, ignore_errors=True)
+        raise
     _queue.put(job_id)
     return {"job_id": job_id, "status": "queued"}
+
+
+def _forget_job(job_id: str) -> None:
+    # Caller holds _lock.
+    job = _jobs.pop(job_id, None)
+    _job_owners.pop(job_id, None)
+    if job is not None and _hash_to_job.get(job["sha256"]) == job_id:
+        del _hash_to_job[job["sha256"]]
 
 
 # --- annotations (#1164) ---------------------------------------------------
@@ -200,24 +337,59 @@ def worker_loop() -> None:
         job_id = _queue.get()
         try:
             _run_job(job_id)
+        except Exception as exc:  # noqa: BLE001 - this is the only worker thread
+            print(f"job {job_id}: {exc!r}", file=sys.stderr, flush=True)
+            _finish_job(job_id, "failed", error_code="internal_error", message=str(exc)[:512])
         finally:
             _queue.task_done()
 
 
-def _run_job(job_id: str) -> None:
-    # A job cancelled (#1164/POST /v1/jobs/{id}/cancel) while still queued
-    # never had a process to kill -- this is the other half of that: skip
-    # actually starting Ghidra for it once the worker gets here.
+def _finish_job(job_id: str, status: str, **changes) -> bool:
+    """The only way into a terminal status. The first one wins, so a cancelled
+    job can never turn into "done" or "failed" afterwards."""
     with _lock:
-        if _jobs.get(job_id, {}).get("status") == "cancelled":
-            return
+        job = _jobs.get(job_id)
+        if job is None or job["status"] in TERMINAL_STATUSES:
+            return False
+        job.update(changes, status=status, completed_at=time.time())
+        return True
 
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    # analyzeHeadless is a shell script that starts java. Killing only the
+    # script leaves java running with the output pipes open, and communicate()
+    # then waits for the whole analysis after all.
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _run_job(job_id: str) -> None:
+    global _active_job
+    with _lock:
+        job = _jobs.get(job_id)
+        # Cancelled or deleted while it was still queued.
+        if job is None or job["status"] != "queued":
+            return
+        job.update(status="running", started_at=time.time())
+        _active_job = job_id
+    try:
+        _analyze(job_id)
+    finally:
+        # Ghidra's -deleteProject only runs on a normal exit; a killed run
+        # leaves a project behind that nothing reads again.
+        shutil.rmtree(job_dir(job_id) / "project", ignore_errors=True)
+        with _lock:
+            _active_job = None
+
+
+def _analyze(job_id: str) -> None:
     jdir = job_dir(job_id)
     artifacts_dir = jdir / "artifacts"
     sample_path = jdir / "sample.bin"
     project_dir = jdir / "project"
     project_dir.mkdir(parents=True, exist_ok=True)
-    update_job(job_id, status="running", started_at=time.time())
 
     command = [
         GHIDRA_BIN,
@@ -232,18 +404,13 @@ def _run_job(job_id: str) -> None:
         str(artifacts_dir),
         "-deleteProject",
     ]
-    try:
-        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    except Exception as exc:  # noqa: BLE001 - report, don't crash the worker thread
-        update_job(
-            job_id,
-            status="failed",
-            completed_at=time.time(),
-            error_code="internal_error",
-            message=str(exc)[:512],
-        )
-        return
     with _lock:
+        # Cancelled between the claim and here: there was no process to kill.
+        if _jobs[job_id]["status"] != "running":
+            return
+        proc = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True
+        )
         _running_processes[job_id] = proc
 
     timed_out = False
@@ -252,58 +419,26 @@ def _run_job(job_id: str) -> None:
             stdout, stderr = proc.communicate(timeout=ANALYSIS_TIMEOUT)
         except subprocess.TimeoutExpired:
             timed_out = True
-            proc.kill()
+            _kill_group(proc)
             stdout, stderr = proc.communicate()
-    except Exception as exc:  # noqa: BLE001
+    finally:
         with _lock:
             _running_processes.pop(job_id, None)
-        update_job(
-            job_id,
-            status="failed",
-            completed_at=time.time(),
-            error_code="internal_error",
-            message=str(exc)[:512],
-        )
-        return
-    with _lock:
-        _running_processes.pop(job_id, None)
 
     (jdir / "analysis.log").write_bytes(stdout + b"\n--- stderr ---\n" + stderr)
-    # _v1_cancel_job (#1164) may have killed this process and already set a
-    # terminal "cancelled" status while communicate() above was unwinding --
-    # that status is authoritative and must not be clobbered by whatever
-    # exit code SIGTERM/SIGKILL happened to leave behind.
-    with _lock:
-        if _jobs.get(job_id, {}).get("status") == "cancelled":
-            return
     if timed_out:
-        update_job(
+        _finish_job(job_id, "failed", error_code="timeout", message="Ghidra analysis timed out")
+    elif proc.returncode != 0:
+        _finish_job(job_id, "failed", error_code="process_error", message="Ghidra analysis failed")
+    elif not all((artifacts_dir / name).is_file() for name in REQUIRED_ARTIFACTS):
+        _finish_job(
             job_id,
-            status="failed",
-            completed_at=time.time(),
-            error_code="timeout",
-            message="Ghidra analysis timed out",
-        )
-        return
-    if proc.returncode != 0:
-        update_job(
-            job_id,
-            status="failed",
-            completed_at=time.time(),
-            error_code="process_error",
-            message="Ghidra analysis failed",
-        )
-        return
-    if not all((artifacts_dir / name).is_file() for name in REQUIRED_ARTIFACTS):
-        update_job(
-            job_id,
-            status="failed",
-            completed_at=time.time(),
+            "failed",
             error_code="export_error",
             message="export did not produce required artifacts",
         )
-        return
-    update_job(job_id, status="done", completed_at=time.time())
+    else:
+        _finish_job(job_id, "done")
 
 
 # --- minimal multipart/form-data parser (single "file" field only) --------
@@ -411,11 +546,10 @@ def _normalize_addr(value) -> str | None:
 
 
 def _tool_status(job_id: str, payload: dict):
+    # The route already refused a job this client does not own.
     with _lock:
         job = _jobs.get(job_id)
-    if job is None:
-        return 404, {"error": "job not found"}
-    return 200, job
+        return (200, dict(job)) if job else (404, {"error": "job not found"})
 
 
 def _tool_list_functions(job_id: str, payload: dict):
@@ -648,48 +782,46 @@ def _v1_patch_annotations(job_id: str, entries_payload, if_match: str | None):
         return 200, {"revision": data["revision"], "annotations": updated}
 
 
-def _delete_job(job_id: str):
+def _delete_job(job_id: str, client: str):
     # Shared by the legacy DELETE /jobs/{id} and the v1 DELETE /v1/jobs/{id}
     # -- same removal, two paths in. The capture itself is evidence, not
     # scratch state, so this removes the job's tracking entry and on-disk
     # directory (sample, artifacts, project files) rather than leaving
     # orphaned data with no way to reach it through /status or /results.
+    jdir = job_dir(job_id)
     with _lock:
-        job = _jobs.pop(job_id, None)
-        _running_processes.pop(job_id, None)
-        if job is not None:
-            _hash_to_job.pop(job.get("sha256"), None)
-        existed = job is not None
-    jdir = _assert_within_data_dir(job_dir(job_id))
-    if jdir.is_dir():
-        shutil.rmtree(jdir, ignore_errors=True)
-    elif not existed:
-        return 404, {"error": "job not found"}
+        owners = _job_owners.get(job_id)
+        if owners is None:
+            owners = _load_owners(job_id)
+        if client not in owners:
+            return 404, {"error": "job not found"}
+        # A running job is cancelled first, never pulled out from under the
+        # worker thread.
+        if job_id == _active_job:
+            return 409, {"error": "job is running; cancel it before deleting it"}
+        if len(owners) > 1:
+            # Another client uploaded the same sample and still uses this job.
+            owners.discard(client)
+            _save_owners(job_id, owners)
+            return 200, {"job_id": job_id, "deleted": True}
+        _forget_job(job_id)
+    shutil.rmtree(jdir, ignore_errors=True)
     return 200, {"job_id": job_id, "deleted": True}
 
 
-def _v1_cancel_job(job_id: str):
+def _v1_cancel_job(job_id: str, client: str):
     with _lock:
-        job = _jobs.get(job_id)
+        job = owned_job(job_id, client)
         if job is None:
             return 404, {"error": "job not found"}
-        if job.get("status") not in ("queued", "running"):
+        if job["status"] in PENDING_STATUSES and len(_job_owners[job_id]) > 1:
+            return 409, {"error": "another client is waiting for this analysis"}
+        if not _finish_job(job_id, "cancelled"):
             return 409, {"error": "job already reached a terminal state"}
         proc = _running_processes.get(job_id)
-        job["status"] = "cancelled"
-        job["completed_at"] = time.time()
-        result = dict(job)
-    # Terminate outside the lock: proc.terminate() doesn't block, but there
-    # is no reason to hold _jobs' lock across even a non-blocking syscall.
-    # _run_job's own post-communicate() cancelled-check (same lock) is what
-    # actually stops it from overwriting this status once the killed
-    # process's communicate() call unblocks.
-    if proc is not None:
-        try:
-            proc.terminate()
-        except OSError:
-            pass
-    return 200, result
+        if proc is not None:
+            _kill_group(proc)
+        return 200, dict(job)
 
 
 def _v1_export_job(job_id: str):
@@ -1119,10 +1251,15 @@ def _build_callgraph(job_id: str, addr: str, depth: int, max_nodes: int, max_edg
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Socket timeout: a client that stops sending must not hold its thread.
+    timeout = 120
+    client = ""
 
-    def _json(self, status: int, payload) -> None:
+    def _json(self, status: int, payload, headers: dict[str, str] | None = None) -> None:
         body = json.dumps(payload).encode()
         self.send_response(status)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -1140,45 +1277,80 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_body(self) -> bytes:
-        length = int(self.headers.get("Content-Length", 0))
-        return self.rfile.read(length) if length else b""
+    def _read_body(self, limit: int = MAX_JSON_BYTES) -> bytes:
+        if self.headers.get("Transfer-Encoding"):
+            raise RequestRejected(411, "Content-Length is required")
+        declared = self.headers.get("Content-Length", "0")
+        if not re.fullmatch(r"[0-9]{1,15}", declared):
+            raise RequestRejected(400, "invalid Content-Length")
+        length = int(declared)
+        if length > limit:
+            raise RequestRejected(413, f"request body is larger than {limit} bytes")
+        body = self.rfile.read(length) if length else b""
+        if len(body) != length:
+            raise RequestRejected(400, "request body ended early")
+        self._body_read = True
+        return body
 
-    # A bug in any one route handler must not turn into a dropped/reset
-    # connection for that request -- http.server's default behavior on an
-    # uncaught exception is to close the socket with no response at all,
-    # which every client here (the worker, revdeck's own webui) would see
-    # as a connection error indistinguishable from the service being down.
-    # A clean 500 is diagnosable; a reset connection is not.
-    def do_GET(self) -> None:  # noqa: N802 - stdlib method name
+    @contextlib.contextmanager
+    def _upload_slot(self):
+        # Held from reading the body until the sample is on disk: that is how
+        # long an upload sits in memory.
+        if not _upload_slots.acquire(blocking=False):
+            raise RequestRejected(
+                503, "too many uploads at once", {"Retry-After": str(RETRY_AFTER_SECONDS)}
+            )
         try:
-            self._do_GET()
+            yield
+        finally:
+            _upload_slots.release()
+
+    def _dispatch(self, route) -> None:
+        """Authenticate, run the route, and answer whatever goes wrong.
+
+        A bug in any one route handler must not turn into a dropped/reset
+        connection for that request -- http.server's default behavior on an
+        uncaught exception is to close the socket with no response at all,
+        which every client here (the worker, revdeck's own webui) would see
+        as a connection error indistinguishable from the service being down.
+        A clean 500 is diagnosable; a reset connection is not.
+        """
+        self._body_read = False
+        try:
+            # Health is the one open route: the container healthcheck has no
+            # token, and the answer says nothing about any job.
+            if not (self.command == "GET" and self.path == "/v1/health"):
+                client = authenticate(self.headers.get("Authorization"))
+                if client is None:
+                    raise RequestRejected(
+                        401, "authentication required", {"WWW-Authenticate": "Bearer"}
+                    )
+                self.client = client
+            route()
+        except RequestRejected as exc:
+            headers = dict(exc.headers)
+            if not self._body_read:
+                # The unread body would be parsed as the next request.
+                self.close_connection = True
+                headers["Connection"] = "close"
+            self._json(exc.status, {"error": exc.error}, headers)
         except Exception as exc:  # noqa: BLE001 - last-resort route safety net
             self._json(500, {"error": "internal error", "detail": str(exc)[:200]})
 
+    def do_GET(self) -> None:  # noqa: N802 - stdlib method name
+        self._dispatch(self._do_GET)
+
     def do_POST(self) -> None:  # noqa: N802
-        try:
-            self._do_POST()
-        except Exception as exc:  # noqa: BLE001
-            self._json(500, {"error": "internal error", "detail": str(exc)[:200]})
+        self._dispatch(self._do_POST)
 
     def do_DELETE(self) -> None:  # noqa: N802
-        try:
-            self._do_DELETE()
-        except Exception as exc:  # noqa: BLE001
-            self._json(500, {"error": "internal error", "detail": str(exc)[:200]})
+        self._dispatch(self._do_DELETE)
 
     def do_PUT(self) -> None:  # noqa: N802
-        try:
-            self._do_PUT()
-        except Exception as exc:  # noqa: BLE001
-            self._json(500, {"error": "internal error", "detail": str(exc)[:200]})
+        self._dispatch(self._do_PUT)
 
     def do_PATCH(self) -> None:  # noqa: N802
-        try:
-            self._do_PATCH()
-        except Exception as exc:  # noqa: BLE001
-            self._json(500, {"error": "internal error", "detail": str(exc)[:200]})
+        self._dispatch(self._do_PATCH)
 
     def _do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
@@ -1209,8 +1381,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/v1/results/([a-f0-9]{32})/(functions|imports|strings|summary)$", path)
         if match:
             job_id, kind = match.groups()
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1229,8 +1400,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/v1/jobs/([a-f0-9]{32})/summary$", path)
         if match:
             job_id = match.group(1)
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1240,8 +1410,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/v1/jobs/([a-f0-9]{32})/annotations$", path)
         if match:
             job_id = match.group(1)
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None:
                 self._json(404, {"error": "job not found"})
                 return
@@ -1252,8 +1421,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/v1/results/([a-f0-9]{32})/function/([0-9a-fA-Fx]+)/decompile$", path)
         if match:
             job_id, addr = match.groups()
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1264,8 +1432,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/v1/results/([a-f0-9]{32})/xrefs/([0-9a-fA-Fx]+)$", path)
         if match:
             job_id, addr = match.groups()
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1280,8 +1447,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if norm_addr is None:
                 self._json(400, {"error": "addr is not a valid hex address"})
                 return
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1300,8 +1466,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/v1/results/([a-f0-9]{32})/(types|globals)$", path)
         if match:
             job_id, kind = match.groups()
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1316,8 +1481,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/v1/results/([a-f0-9]{32})/memory$", path)
         if match:
             job_id = match.group(1)
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1334,8 +1498,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/v1/results/([a-f0-9]{32})/security/summary$", path)
         if match:
             job_id = match.group(1)
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1346,8 +1509,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/v1/results/([a-f0-9]{32})/security/functions/([0-9a-fA-Fx]+)$", path)
         if match:
             job_id, addr = match.groups()
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1358,8 +1520,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/v1/results/([a-f0-9]{32})/security/functions$", path)
         if match:
             job_id = match.group(1)
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1370,8 +1531,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/v1/results/([a-f0-9]{32})/hexdump/([0-9a-fA-Fx]+)$", path)
         if match:
             job_id, addr = match.groups()
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1388,22 +1548,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # GHIDRA_FAST_TIMEOUT_SECONDS) and falls back to its local job
             # cache on any failure -- an in-memory dict copy is well inside
             # that budget, no artifact-file reads needed here.
-            with _lock:
-                jobs = list(_jobs.values())
+            jobs = owned_jobs(self.client)
             self._json(200, jobs)
             return
 
         if path == "/v1/jobs":
-            with _lock:
-                jobs = list(_jobs.values())
+            jobs = owned_jobs(self.client)
             self._json(200, {"items": jobs})
             return
 
         match = re.match(r"^/v1/jobs/([a-f0-9]{32})/export$", path)
         if match:
             job_id = match.group(1)
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1417,8 +1574,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/v1/jobs/([a-f0-9]{32})$", path)
         if match:
             job_id = match.group(1)
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None:
                 self._json(404, {"error": "job not found"})
                 return
@@ -1428,8 +1584,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/status/([a-f0-9]{32})$", path)
         if match:
             job_id = match.group(1)
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None:
                 self._json(404, {"error": "job not found"})
                 return
@@ -1439,8 +1594,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.match(r"^/results/([a-f0-9]{32})/(functions|strings|imports)$", path)
         if match:
             job_id, kind = match.groups()
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1481,45 +1635,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         self._json(404, {"error": "not found"})
 
-    def _do_POST(self) -> None:
-        if self.path == "/analyze":
-            body = self._read_body()
+    def _upload_multipart(self) -> None:
+        with self._upload_slot():
+            body = self._read_body(MAX_UPLOAD_BYTES)
             parsed = parse_multipart_file(body, self.headers.get("Content-Type", ""))
             if parsed is None:
                 self._json(400, {"error": "no file field in multipart body"})
                 return
             _filename, content = parsed
-            self._json(200, start_job(content))
-            return
+            self._json(200, start_job(content, self.client))
 
-        if self.path == "/v1/jobs":
-            # #1164's own upload_binary() prefers this (multipart, same as
-            # legacy /analyze) over the analyze_b64 JSON/base64 fallback
-            # when the multipart_upload capability is advertised.
-            body = self._read_body()
-            parsed = parse_multipart_file(body, self.headers.get("Content-Type", ""))
-            if parsed is None:
-                self._json(400, {"error": "no file field in multipart body"})
-                return
-            _filename, content = parsed
-            self._json(200, start_job(content))
-            return
-
-        match = re.match(r"^/v1/jobs/([a-f0-9]{32})/cancel$", self.path)
-        if match:
-            status, result = _v1_cancel_job(match.group(1))
-            self._json(status, result)
-            return
-
-        if self.path == "/analyze_b64":
-            # #1164: a locally-evaluated Rev·Deck rewrite's own /upload
-            # proxies here instead of /analyze -- verified live against its
-            # webui/app.py, not guessed at. "persist" is accepted (its
-            # sender always sets it true) but not acted on: every sample
-            # this service ever receives is retained regardless, same as
-            # /analyze, since a captured payload is evidence, not scratch
-            # data.
-            body = self._read_body()
+    def _upload_base64(self) -> None:
+        with self._upload_slot():
+            # base64 is 4/3 of the sample; the rest is the JSON around it.
+            body = self._read_body(MAX_UPLOAD_BYTES * 4 // 3 + MAX_JSON_BYTES)
             try:
                 payload = json.loads(body)
             except json.JSONDecodeError:
@@ -1537,7 +1666,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (binascii.Error, ValueError):
                 self._json(400, {"error": "file_b64 is not valid base64"})
                 return
-            self._json(200, start_job(content))
+            self._json(200, start_job(content, self.client))
+
+    def _do_POST(self) -> None:
+        if self.path == "/analyze":
+            self._upload_multipart()
+            return
+
+        if self.path == "/v1/jobs":
+            # #1164's own upload_binary() prefers this (multipart, same as
+            # legacy /analyze) over the analyze_b64 JSON/base64 fallback
+            # when the multipart_upload capability is advertised.
+            self._upload_multipart()
+            return
+
+        match = re.match(r"^/v1/jobs/([a-f0-9]{32})/cancel$", self.path)
+        if match:
+            status, result = _v1_cancel_job(match.group(1), self.client)
+            self._json(status, result)
+            return
+
+        if self.path == "/analyze_b64":
+            # #1164: a locally-evaluated Rev·Deck rewrite's own /upload
+            # proxies here instead of /analyze -- verified live against its
+            # webui/app.py, not guessed at. "persist" is accepted (its
+            # sender always sets it true) but not acted on: every sample
+            # this service ever receives is retained regardless, same as
+            # /analyze, since a captured payload is evidence, not scratch
+            # data.
+            self._upload_base64()
             return
 
         match = re.match(r"^/tools/([a-z_]+)$", self.path)
@@ -1559,8 +1716,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not isinstance(job_id, str) or not _JOB_ID_RE.match(job_id):
                 self._json(400, {"error": "job_id is required"})
                 return
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
+            if job is None and match.group(1) == "status":
+                self._json(404, {"error": "job not found"})
+                return
             # status is the one tool meaningful before a job finishes;
             # every other tool reads artifacts that only exist once done.
             if match.group(1) != "status" and (job is None or job.get("status") != "done"):
@@ -1584,8 +1743,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not isinstance(job_id, str) or not _JOB_ID_RE.match(job_id):
                 self._json(400, {"error": "job_id is required"})
                 return
-            with _lock:
-                job = _jobs.get(job_id)
+            job = owned_job(job_id, self.client)
             if job is None or job.get("status") != "done":
                 self._json(404, {"error": "result not available"})
                 return
@@ -1605,7 +1763,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not match:
             self._json(404, {"error": "not found"})
             return
-        status, result = _delete_job(match.group(1))
+        status, result = _delete_job(match.group(1), self.client)
         self._json(status, result)
 
     def _do_PUT(self) -> None:
@@ -1614,8 +1772,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
             return
         job_id, addr = match.groups()
-        with _lock:
-            job = _jobs.get(job_id)
+        job = owned_job(job_id, self.client)
         if job is None:
             self._json(404, {"error": "job not found"})
             return
@@ -1641,8 +1798,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
             return
         job_id = match.group(1)
-        with _lock:
-            job = _jobs.get(job_id)
+        job = owned_job(job_id, self.client)
         if job is None:
             self._json(404, {"error": "job not found"})
             return
@@ -1665,6 +1821,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    try:
+        _clients.update(load_clients(TOKENS_FILE))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"{TOKENS_FILE}: {exc}; refusing to start without clients") from None
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     threading.Thread(target=worker_loop, daemon=True).start()
     server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)  # noqa: S104 - listens inside its container
