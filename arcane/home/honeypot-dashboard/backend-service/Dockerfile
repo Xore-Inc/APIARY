@@ -40,7 +40,8 @@ COPY src ./src
 # #1628's prep work added this image to containers.yml's build matrix
 # for the first time).
 COPY assets_pdf ./assets_pdf
-RUN cargo build --release
+# Only the service: linking the openapi helper too would cost a second LTO pass.
+RUN cargo build --release --bin apiary-backend
 
 FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:04559031762db41d0db094f917c797d4f7b30c613f4d7ce668ec8055f59735b9
 # Redeclared per stage: Docker scopes an ARG to the stage that declares it, so

@@ -422,7 +422,7 @@ enabled for this workflow.
 | `Quality gate` | `quality.yml` | every Quality job pair, homeserver or GitHub-hosted twin |
 | `Containers gate` | `containers.yml` | the router, the build plan and every image that had to be built |
 | `Go formatting and tests` | `quality.yml` | Go fmt + tests, either executor |
-| `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix |
+| `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix and the three `short-checks-*` jobs |
 | `Base-image scan gate` | `image-security-scan.yml` | the router and the base-image scan (PR-scoped, see the base-image gate section) |
 | `Main is green` | `main-green.yml` | the newest main run of Quality, Containers and CodeQL (see the merge rule below) |
 
@@ -554,7 +554,7 @@ accumulate them indefinitely.
 | Lane | Artifact | Uploaded |
 | --- | --- | --- |
 | Dashboard backend-service (Rust) | `cargo-test.log` | `failure()` |
-| `scripts-and-compose` pytest rows | `ml-worker-junit.xml`, `auth-events-worker-junit.xml` | `always()` |
+| `scripts-and-compose` ml-worker row, `short-checks-analysis` | `ml-worker-junit.xml`, `auth-events-worker-junit.xml` | `always()` |
 
 JUnit XML is uploaded on `always()`, not only on failure, because it is the
 record of *what ran* rather than of what the exit code happened to be. The
