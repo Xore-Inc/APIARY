@@ -478,8 +478,8 @@ check green.
 
 ### Superseded runs and registry retries (#4995)
 
-A new push to a PR cancels that PR's older Quality, Containers and CodeQL runs.
-Runs on `main`, tags and schedules are never cancelled:
+A new push to a PR cancels that PR's older Quality, Containers, CodeQL and
+base-image scan runs. Runs on `main`, tags and schedules are never cancelled:
 their concurrency group contains the commit or the run id.
 
 Registry steps are retried, because one timeout used to turn `main` red:
