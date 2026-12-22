@@ -112,6 +112,14 @@ sed -E "s|https://[a-zA-Z0-9.-]*\\.example\\.invalid|http://127.0.0.1:${kc_port}
 # domain substituted -- so world-readable is fine.
 chmod 644 "${rendered_realm}"
 
+# #4995: fetch missing images first, with retries. A registry hiccup in the
+# middle of the test otherwise fails it with exit 125. Images that are here are
+# not asked for again: Docker Hub limits how often one address may ask.
+for image in $(grep -oE '[a-z0-9./-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' "${BASH_SOURCE[0]}" | sort -u); do
+  docker image inspect "${image}" >/dev/null 2>&1 ||
+    "$(dirname "${BASH_SOURCE[0]}")/ci-retry.sh" -- docker pull -q "${image}" >/dev/null
+done
+
 docker network create "${network}" >/dev/null
 
 docker run -d --name "${pg}" --network "${network}" \

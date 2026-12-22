@@ -420,7 +420,7 @@ enabled for this workflow.
 | context | workflow | what it aggregates |
 |---|---|---|
 | `Quality gate` | `quality.yml` | every Quality job pair, homeserver or GitHub-hosted twin |
-| `Containers gate` | `containers.yml` | the router and every image build row |
+| `Containers gate` | `containers.yml` | the router, the build plan and every image that had to be built |
 | `Go formatting and tests` | `quality.yml` | Go fmt + tests, either executor |
 | `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix and the three `short-checks-*` jobs |
 | `Base-image scan gate` | `image-security-scan.yml` | the router and the base-image scan (PR-scoped, see the base-image gate section) |
@@ -486,8 +486,8 @@ check green.
 
 ### Superseded runs and registry retries (#4995)
 
-A new push to a PR cancels that PR's older Quality, Containers and CodeQL runs.
-Runs on `main`, tags and schedules are never cancelled:
+A new push to a PR cancels that PR's older Quality, Containers, CodeQL and
+base-image scan runs. Runs on `main`, tags and schedules are never cancelled:
 their concurrency group contains the commit or the run id.
 
 Registry steps are retried, because one timeout used to turn `main` red:
@@ -717,18 +717,66 @@ stack does that in its own migration issue (#3591-#3596).
 
 ### What publishes the images
 
-`containers.yml` has one matrix row per compose `build:` context. A row
-pushes `ghcr.io/<owner>/honeypot-<image>` with the tags `:sha-<short>`,
-`:<branch>`, `:<tag>` and, on `main`, `:latest`. Rows marked `scoped: true`
-are the contexts added by #3597. On a pull request a scoped row builds only
-when the `scope` job finds a changed path inside its context (or the
-workflow itself changed); on `main`, tags and `workflow_dispatch` every row
-builds and pushes. The older rows are not scoped and build every time.
+`.github/container-images.yml` lists one image per compose `build:` context,
+and `containers.yml` pushes each as `ghcr.io/<owner>/honeypot-<image>`. After a
+run on `main` every image has the tag `:sha-<short>` of that commit, and `:main`
+and `:latest` point at the same digests. A release tag builds everything and
+adds `:<tag>`.
+
+### Only changed images are built (#4995)
+
+The `scope` job (`scripts/container-image-plan.py plan`) decides which images a
+run builds, and its step summary gives the reason for each. An image is built
+when one of these changed:
+
+- a file in its build context, including a file moved out of it (#5001);
+- its entry in `container-images.yml`;
+- a script CI runs against it (`ROW_INPUTS`: the boot smoke and SBOM scripts);
+- `containers.yml` or the plan script itself: then every image is built.
+
+Every other image is copied: the `digest-manifest` job points the new commit's
+tag at the digest that was published last. Nothing is pulled or rebuilt, so the
+digest stays the same.
+
+**What it compares with.** A PR is compared with its base branch. A push to
+`main` is compared with the closest ancestor commit whose digest manifest was
+published, not with the previous commit. The previous commit's run can be red
+or still going, and then its images don't exist. If that manifest or the diff
+can't be read, everything is built.
+
+**When two pushes overlap,** the later one doesn't wait: it compares with the
+last published commit and builds the images of both pushes. The earlier run
+leaves `:main` and `:latest` alone if the later one has published first.
+
+**The backend's revision.** The commit SHA compiled into `backend-service` is
+not a reason to build it. An unchanged backend image reports the older commit it
+was built from (`source_commit` in the manifest). `verify-deploy.sh --same-path`
+accepts that when the sources are the same in both commits.
+
+### Nightly full build (#4995)
+
+A break from outside the repository (a package mirror, an upstream release, a
+new CVE in an unchanged image) doesn't show up on a push any more. It shows up
+at night: `containers.yml` with `full: true` builds every image without the
+layer cache, including the SBOM and its vulnerability scan, and
+`image-security-scan.yml` scans every base image.
+
+`scripts/nightly-image-build.py` starts both. There is no `schedule:` for it,
+because GitHub skips most scheduled runs of this repository (#4999). The Main
+health watch calls the script after every workflow run on `main` and on its own
+schedule, and the first call that finds the build due starts it: at night, or at
+any hour once the last one is 26 h old.
+
+When a full build fails, or when no full build or base-image scan has succeeded
+for 40 h, the script keeps one issue open with the label `nightly-build-alarm`.
+A later push can turn `main` green again without rebuilding the broken image, so
+go by the issue and not by the main gate. After a fix, or to try again:
+`gh workflow run containers.yml --ref main -f full=true`.
 
 `scripts/check-swarm-images.py` is the CI job "GHCR image coverage and
 swarm stack pinning" in `quality.yml`. It fails when:
 
-- a compose `build:` context has no `containers.yml` row, or a row builds
+- a compose `build:` context has no `container-images.yml` entry, or an entry builds
   something other than its compose block (Dockerfile, target, build args),
   or a second path claimed as an identical copy (`also_contexts:`) drifted;
 - a file matching `swarm/stacks/*/stack.yml` (or `.yaml`) contains `build:`,
@@ -741,8 +789,8 @@ PyYAML).
 
 ### The digest manifest
 
-After every non-pull-request run the `digest-manifest` job resolves each
-row's `:sha-<short>` tag in the registry and uploads one JSON file as the
+After every non-pull-request run the `digest-manifest` job tags the unchanged
+images, resolves every `:sha-<short>` tag in the registry and uploads one JSON file as the
 workflow artifact **`image-digests`** (file `image-digests.json`, kept 90
 days). It is also rendered as a table in the run's step summary. Phase 3
 reads it from the `Containers` run for the commit it pins, for example:
@@ -773,6 +821,7 @@ Shape (`schema` is bumped on any breaking change):
       "digest": "sha256:<64 hex>",
       "ref": "ghcr.io/<owner>/honeypot-<image>@sha256:<64 hex>",
       "context": "<build context path>",
+      "source_commit": "<the commit it was built from>",
       "compose_services": ["<compose file>:<service>", "..."]
     }
   }

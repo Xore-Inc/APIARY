@@ -1357,7 +1357,7 @@ def repin(tree: Tree, names: list[str] | None, refs: dict[str, str]) -> list[tup
 
 
 def digest_refs(path: Path) -> dict[str, str]:
-    """repository -> ref from a Containers run's image-digests.json (check-swarm-images.py manifest)."""
+    """repository -> ref from a Containers run's image-digests.json (container-image-plan.py publish)."""
     doc = json.loads(path.read_text(encoding="utf-8"))
     if doc.get("schema") != 1 or not isinstance(doc.get("images"), dict):
         raise Problem(f"{path}: not an image-digests.json (schema 1)")

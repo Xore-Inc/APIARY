@@ -325,7 +325,7 @@ echo "GIT_SHA=$(git rev-parse HEAD)" >> /var/dockge/stacks/honeypot-dashboard/.e
 
 followed by the `POST /projects/{id}/build` that a content-change sync does
 *not* do. CI (`.github/workflows/containers.yml`) passes `github.sha` for the
-two Dockerfiles that declare the arg.
+one Dockerfile that declares the arg.
 
 **Running the check.** `scripts/verify-deploy.sh` compares the live revision,
 the image label, and an expected revision — which it takes from `origin/main`
@@ -341,6 +341,11 @@ scripts/verify-deploy.sh --healthz-exec \
 scripts/verify-deploy.sh --behind-days 0 "$(git rev-parse origin/main)" \
   --healthz-exec 'docker exec $(docker ps -qf name=backend-api_api) curl -sf http://127.0.0.1:8081/healthz'
 ```
+
+CI keeps an image whose sources did not change (#4995), so the newest image can
+carry the revision of an earlier commit. Add
+`--same-path arcane/home/honeypot-dashboard/backend-service` to accept that when
+the sources are the same in both commits.
 
 The dashboard (Xore-Inc/apiary-dashboard) carries its revision in the image
 label `org.opencontainers.image.revision` (`docker image inspect` of the

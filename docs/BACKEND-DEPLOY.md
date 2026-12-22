@@ -9,12 +9,15 @@ more.
 
 ## The chain
 
-1. **Merge to `main`.** `.github/workflows/containers.yml` builds and pushes
+1. **Merge to `main`.** `.github/workflows/containers.yml` publishes
    `ghcr.io/xore-inc/honeypot-backend-service:sha-<short>` (and
-   `honeypot-services-adapter:sha-<short>`) for every main commit.
-2. **Read the digest.** Take it from that Containers run, job
-   `backend-service` (or `services-adapter`), from the line
-   `pushing manifest for ghcr.io/xore-inc/honeypot-backend-service:sha-<short>@sha256:…`.
+   `honeypot-services-adapter:sha-<short>`) for every main commit. It builds an
+   image only when its sources changed; otherwise the new tag points at the
+   digest that was there before, and there is nothing to deploy.
+2. **Read the digest.** Take it from the table in the summary of that Containers
+   run (job `Image digest manifest`), or from its artifact:
+   `gh run download <run-id> -n image-digests`, then
+   `jq -r '.images["backend-service"].digest' image-digests.json`.
    With GHCR credentials, `docker buildx imagetools inspect
    ghcr.io/xore-inc/honeypot-backend-service:sha-<short> --format
    '{{.Manifest.Digest}}'` gives the same value.
@@ -39,8 +42,10 @@ more.
 5. **Verify the running code, not the machinery.**
    - `docker service inspect backend-api_api --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}'`
      shows the new digest, and the task was created after the merge.
-   - `/livez` reports the merged commit as `revision` (#3315), and the boot
-     log line carries it too.
+   - `/livez` reports the commit the image was built from as `revision`
+     (#3315), and the boot log line carries it too. That is `source_commit` in
+     the digest manifest: the merged commit, or an earlier one when the merge
+     did not touch the backend.
    - `/readyz` and `/healthz` answer 200 on `backend-service:8081` from
      `backend-api_bff`. The dashboard's `/readyz` and `/healthz` answer 200
      and `/` answers 307 on `10.8.0.2:19092`.
