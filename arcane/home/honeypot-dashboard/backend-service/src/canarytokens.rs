@@ -735,7 +735,7 @@ pub fn page_trigger(row: &Value) -> Value {
     get,
     path = "/api/v1/canarytokens/page",
     summary = "The canarytokens page in one answer: the mintable types, the newest tokens and the last year's firings.",
-    description = "apiary-dashboard#578: the page made three reads and reshaped them itself. The tokens are the store's default page (25, newest first); the firings the newest 50 canarytokens events of the last 365 days, with the newest 50 benchmark (self-test) firings beside them, marked `selfTest` (APIARY#4522). Every firing names its token (`tokenId`).",
+    description = "apiary-dashboard#578: the page made three reads and reshaped them itself. The tokens are the store's default page (25, newest first); the firings the newest 50 canarytokens events of the last 365 days, with the newest 50 benchmark (self-test) firings beside them, marked `selfTest` (APIARY#4522). Every firing names its token (`tokenId`). A viewer reads the types and the firings: `tokens` is empty, `tokensRestricted` is true, and a firing has an empty `tokenId` and no `manageUrl`.",
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch refused or failed a query.", body = String, content_type = "text/plain"),
@@ -748,9 +748,17 @@ pub async fn page(State(state): State<AppState>) -> Result<Json<Value>, (StatusC
     let fired: crate::events::EventsQuery =
         serde_json::from_value(json!({"sensor": "canarytokens", "size": 50, "since": "365d"})).expect("an events query");
     let benchmark = SelfTestQuery { token: String::new(), size: Some(50) };
+    // The minted tokens are an administrator's read: for a viewer the store
+    // is not even asked.
+    let restricted = crate::credential_view::accounts_only();
     let (Json(types), Json(tokens), Json(fired), benchmark) = tokio::try_join!(
         async { Ok(types().await) },
-        crate::stores::generic(State(state.clone()), Path("canarytokens".to_string()), axum::extract::Query(store)),
+        async {
+            if restricted {
+                return Ok(Json(json!({"rows": []})));
+            }
+            crate::stores::generic(State(state.clone()), Path("canarytokens".to_string()), axum::extract::Query(store)).await
+        },
         crate::events::list(State(state.clone()), axum::extract::Query(fired)),
         async {
             state
@@ -767,11 +775,18 @@ pub async fn page(State(state): State<AppState>) -> Result<Json<Value>, (StatusC
     let mut triggers = rows(&fired, "rows", page_trigger);
     triggers.extend(benchmark["hits"]["hits"].as_array().into_iter().flatten().map(page_self_test));
     triggers.sort_by_key(|a| std::cmp::Reverse(text(a, "triggeredAt")));
-    Ok(Json(json!({
+    if restricted {
+        triggers = triggers.into_iter().map(crate::credential_view::without_canary_id).collect();
+    }
+    let mut page = json!({
         "types": types.as_array().into_iter().flatten().map(page_type).collect::<Vec<_>>(),
         "tokens": rows(&tokens, "rows", page_token),
         "triggers": triggers,
-    })))
+    });
+    if restricted {
+        page["tokensRestricted"] = json!(true);
+    }
+    Ok(Json(page))
 }
 
 /// APIARY#4522: a benchmark (self-test) firing as the page lists it, beside
