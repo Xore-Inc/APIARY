@@ -33,7 +33,7 @@
 services:
   dashboard:
     # Release tag for reading, digest so a moved tag cannot change what runs.
-    image: ghcr.io/xore-inc/apiary-dashboard:sha-784d74d@sha256:789312d0877b3f51c1c540334fa59335e89b2517d164ededa256720b06f60bb4
+    image: ghcr.io/xore-inc/apiary-dashboard:sha-2d216eb@sha256:f7277090d01c616fd7d98dac2d76ed76cabac57bb5b86d899ee588927b0b8988
     labels:
       apiary.swarm.migration: dashboard
     # Exports the host-local, non-git settings (public URLs, the service
