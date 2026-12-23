@@ -303,6 +303,33 @@ fixed x/net and go-jose, with upstream's build flags and version string, and
 replaces `/bin/oauth2-proxy` in the upstream image. Review trigger: a new
 oauth2-proxy release built with a fixed Go.
 
+**Changed module (#5156).** `kibana` replaces the node modules the gate flags
+with their fixed releases, in place (the list is in the Dockerfile header). One
+of them is not the released module byte for byte: `domutils` 4.1.2 gets two
+lines at the end of its `dist/index.js`,
+
+```js
+export { isTag, isText, isComment, isCDATA, isDocument, hasChildren } from "domhandler";
+export function findOneChild(test, nodes) { return nodes.find(test); }
+```
+
+domutils 3 has no fixed release, and version 4 stopped passing on these seven
+names. `css-select` 5 uses the whole domutils namespace as its adapter and calls
+`adapter.isTag`, and `cheerio-select` 2 takes `isTag` from it, so with the
+released module every cheerio select throws; Kibana's reporting request
+validator and the security solution's feed adapter use cheerio. No release of
+cheerio or cheerio-select takes domutils 4 yet. The six type checks come from
+the module's own domhandler and `findOneChild` is version 3's one line; the code
+that fixes the findings (`getFeed`, `removeSubsets`) is the released 4.1.2
+unchanged. The build fails if the released module already exports one of the
+names or if one is missing afterwards, and its last step calls the users of
+domutils and axios with Kibana's own node (cheerio, htmlparser2, css-select,
+Kibana's reporting validator), compares with the answers of the upstream image,
+and runs the two fixed cases (a feed of nested items, `find()` below deeply
+nested elements) against a time limit. Review trigger: a Kibana release that
+ships these modules fixed, or cheerio and cheerio-select on domutils 4; then the
+two lines go.
+
 **What the gate measures.** A definition's own upstream `FROM` is measured at
 its output: once a consumer pins `ghcr.io/xore-inc/base-<name>:<tag>@sha256:...`,
 the full scan lists and scans that derived ref instead of the definition's
