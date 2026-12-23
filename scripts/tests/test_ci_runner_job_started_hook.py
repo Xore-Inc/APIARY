@@ -153,6 +153,55 @@ def test_the_completed_hook_cleans_and_never_fails(home):
     assert _files(home) == KEPT
 
 
+def _git(*args: str, cwd: Path) -> str:
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+    done = subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.strip()
+
+
+def test_the_checkout_starts_from_the_hosts_copy_of_main(home, tmp_path):
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git("init", "-q", "-b", "main", cwd=origin)
+    (origin / "file").write_text("from main")
+    _git("add", "file", cwd=origin)
+    _git("commit", "-q", "-m", "x", cwd=origin)
+    copy = tmp_path / "git-objects"
+    copy.mkdir()
+    env = {**os.environ, "CI_GIT_OBJECTS_REPO": str(origin), "CI_GIT_OBJECTS_DIR": str(copy)}
+    for _ in range(2):  # the first copy, then an update
+        updater = HOOK.with_name("git-objects-update.sh")
+        assert subprocess.run(["bash", str(updater)], env=env).returncode == 0
+
+    workspace, _ = _fill(home)
+    given = {
+        "GITHUB_WORKSPACE": str(workspace),
+        "GITHUB_REPOSITORY": "Xore-Inc/APIARY",
+        "CI_GIT_OBJECTS_DIR": str(copy),
+    }
+    assert run_hook("push", MAIN, **given) == 0
+    assert _git("rev-parse", "HEAD", cwd=workspace) == _git("rev-parse", "HEAD", cwd=origin)
+    # What actions/checkout looks at before it reuses a folder.
+    assert _git("remote", "get-url", "origin", cwd=workspace) == (
+        "https://github.com/Xore-Inc/APIARY"
+    )
+    _git("reset", "--hard", "HEAD", cwd=workspace)
+    assert (workspace / "file").read_text() == "from main"
+    assert not (workspace / ".git" / "objects" / "info" / "alternates").exists()
+
+    # A damaged copy: the job starts all the same, on an empty folder.
+    (copy / "main.git" / "refs" / "heads" / "main").write_text("no commit")
+    assert run_hook("push", MAIN, **given) == 0
+    assert list(workspace.iterdir()) == []
+
+
 def test_temporary_files_of_earlier_jobs_are_removed(home, tmp_path):
     temp = tmp_path / "temp"
     (temp / "left-by-a-job").mkdir(parents=True)
