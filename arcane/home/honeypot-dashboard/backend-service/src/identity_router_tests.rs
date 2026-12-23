@@ -81,6 +81,7 @@ const ADMIN_READS: &[&str] = &[
     "/api/v1/overview/credential-pairs",
     "/api/v1/credentials",
     "/api/v1/cred-reuse",
+    "/api/v1/gpu-queue",
     "/api/v1/mail/session-1",
     "/api/v1/artifacts/sandbox/job-1",
     "/api/v1/artifacts/sandbox/job-1/job-1.host.pcap",

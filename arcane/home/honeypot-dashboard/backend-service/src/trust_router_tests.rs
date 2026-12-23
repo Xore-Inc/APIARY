@@ -837,6 +837,7 @@ async fn enforce_keeps_the_admin_only_reads_from_a_viewer() {
         "/api/v1/sandbox/vnc",
         "/api/v1/credentials",
         "/api/v1/cred-reuse",
+        "/api/v1/gpu-queue",
         "/api/v1/mail/session-1",
         "/api/v1/artifacts/malware/run-1",
         "/api/v1/artifacts/malware/run-1/report.html",
@@ -862,7 +863,7 @@ async fn enforce_keeps_the_admin_only_reads_from_a_viewer() {
         let (status, body) = call(app.clone(), "GET", uri, &[bff]).await;
         assert!(let_in(status), "machine read refused {uri}: {status} {body}");
     }
-    for uri in ["/api/v1/events", "/api/v1/store/ml-anomalies", "/api/v1/overview/kpis", "/api/v1/store/agent-campaigns/doc-1", "/api/v1/canarytokens/types", "/api/v1/canarytokens/page"] {
+    for uri in ["/api/v1/events", "/api/v1/gpu-queue/page", "/api/v1/store/ml-anomalies", "/api/v1/overview/kpis", "/api/v1/store/agent-campaigns/doc-1", "/api/v1/canarytokens/types", "/api/v1/canarytokens/page"] {
         let viewer = signer.mint("viewer", "GET", uri, now());
         let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &viewer)]).await;
         assert!(let_in(status), "viewer refused analytics read {uri}: {status} {body}");
@@ -1166,4 +1167,37 @@ async fn acknowledging_every_alert_counts_first_and_then_takes_only_those() {
 
     let (status, _) = b.send(Some("admin"), "POST", path, Some(json!({"as_of": "yesterday"}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// An assertion that names its query opens that query and no other; one that
+/// names none still passes, and `/metrics` counts it.
+#[tokio::test]
+async fn an_assertion_opens_the_query_it_names() {
+    let signer = Signer::generate();
+    let app = crate::router(state(trust(&signer, AssertionMode::Enforce), audit_path("query-binding")));
+    let path = "/api/v1/events";
+    let query = "q=honeypot.session%3A%22a%20b%22&size=5";
+    let target = format!("{path}?{query}");
+    let get = |uri: String, assertion: String| {
+        let app = app.clone();
+        async move { call(app, "GET", &uri, &[("x-service-token", BFF), ("x-actor-assertion", &assertion)]).await }
+    };
+    let (status, body) = get(target.clone(), signer.mint_for_query("viewer", "GET", path, query, now())).await;
+    assert!(status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN, "{status} {body}");
+    for other in [format!("{path}?size=5"), path.to_string()] {
+        let (status, body) = get(other.clone(), signer.mint_for_query("viewer", "GET", path, query, now())).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{other}");
+        assert!(body.contains("different query"), "{body}");
+    }
+    let count = || {
+        let app = app.clone();
+        async move {
+            let (_, text) = call(app, "GET", "/metrics", &[]).await;
+            text.lines().find_map(|line| line.strip_prefix("apiary_backend_assertions_without_query_total ").map(str::to_string)).expect("the counter")
+        }
+    };
+    assert_eq!(count().await, "0");
+    let (status, _) = get(target, signer.mint("viewer", "GET", path, now())).await;
+    assert_ne!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(count().await, "1");
 }

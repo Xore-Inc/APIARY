@@ -27,10 +27,14 @@
 //!    `viewer`), `aud` = `apiary-backend`, `iat`, `exp` (at most
 //!    [`MAX_LIFETIME_SECS`] after `iat`), and `htm`/`htu`, the request method
 //!    and path the assertion was minted for, so a captured assertion cannot
-//!    be replayed against a different route.
-//! 3. **Rollout mode.** `ACTOR_ASSERTION_MODE` is `off` (default: the
-//!    pre-#3577 behaviour, nothing verified), `log` (verify and log what
-//!    `enforce` would refuse, change nothing), or `enforce`.
+//!    be replayed against a different route. `htq` ([`query_digest`]) binds
+//!    the query string the same way. One release accepts an assertion without
+//!    it and counts it; an `htq` for another query is refused in every mode
+//!    that verifies.
+//! 3. **Mode.** `ACTOR_ASSERTION_MODE` is `enforce` (the default wherever
+//!    `SERVICE_TOKEN` is configured), `log` (verify and log what `enforce`
+//!    would refuse, change nothing), or `off` (nothing verified). `log` and
+//!    `off` have to be written out.
 //! 4. **Rotation.** Every credential has a `_PREVIOUS` predecessor accepted
 //!    only until its `_PREVIOUS_UNTIL` instant, so an overlap window closes
 //!    by itself even if nobody removes the old value.
@@ -71,8 +75,9 @@
 //!    `x-service-assertion` with their own Ed25519 key, bound by key id to a
 //!    [`Caller`] and its allow-list. A key id or key fingerprint on the
 //!    denylist file verifies nothing, without a redeploy. `IDENTITY_MODE`
-//!    (`observe`, the default, or `enforce`) decides whether what predates
-//!    this is logged or refused.
+//!    (`strict` by default beside `ACTOR_ASSERTION_MODE=enforce`, or
+//!    `enforce` or `observe`) decides whether what predates this is refused
+//!    or logged.
 //!
 //! Every secret can be given as `NAME` or as `NAME_FILE` (the swarm secret
 //! convention from #3590), never both.
@@ -336,6 +341,9 @@ pub struct Trust {
 pub struct Evaluation {
     pub verdict: Verdict,
     pub would_refuse: Vec<SoftReason>,
+    /// The assertion verified without naming the request's query (`htq`).
+    /// Accepted for one release, and counted (`assertions_without_query`).
+    pub query_unbound: bool,
 }
 
 /// A check a lower `IDENTITY_MODE` let through: the level that would refuse
@@ -423,15 +431,17 @@ impl Trust {
     ///   mutation or an actor claim is a 401), so a local dev instance
     ///   behaves like production. The verified actor it yields carries
     ///   [`DEV_ACTOR_PREFIX`].
+    ///
+    /// `target` is the request's path with its query, as received.
     pub fn evaluate(
         &self,
         principal: Principal,
         method: &Method,
-        path: &str,
+        target: &str,
         headers: &HeaderMap,
         now: DateTime<Utc>,
     ) -> Verdict {
-        self.evaluate_full(principal, method, path, headers, now).verdict
+        self.evaluate_full(principal, method, target, headers, now).verdict
     }
 
     /// [`Trust::evaluate`] plus what `IDENTITY_MODE=observe` let through
@@ -441,11 +451,14 @@ impl Trust {
         &self,
         principal: Principal,
         method: &Method,
-        path: &str,
+        target: &str,
         headers: &HeaderMap,
         now: DateTime<Utc>,
     ) -> Evaluation {
-        let deny = |status, reason: String| Evaluation { verdict: Verdict::Deny(status, reason), would_refuse: Vec::new() };
+        use crate::service_identity::UserSoftFailure;
+        let evaluation = |verdict| Evaluation { verdict, would_refuse: Vec::new(), query_unbound: false };
+        let deny = |status, reason: String| evaluation(Verdict::Deny(status, reason));
+        let (path, _) = split_target(target);
         let mutation = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
         let Some(raw) = headers.get(ASSERTION_HEADER) else {
             let claims_actor = headers.contains_key(ACTOR_USERNAME_HEADER)
@@ -455,7 +468,7 @@ impl Trust {
             // access itself (a signed-in viewer the BFF names, or the link's
             // access code). It passes on the service token alone, like a read.
             if !claims_actor && *method == Method::POST && is_share_open(path) {
-                return Evaluation { verdict: Verdict::Anonymous, would_refuse: Vec::new() };
+                return evaluation(Verdict::Anonymous);
             }
             if mutation || claims_actor {
                 return deny(
@@ -463,12 +476,12 @@ impl Trust {
                     "actor assertion required: send x-actor-assertion signed by the BFF".into(),
                 );
             }
-            return Evaluation { verdict: Verdict::Anonymous, would_refuse: Vec::new() };
+            return evaluation(Verdict::Anonymous);
         };
-        let (actor, soft) = match raw
+        let (actor, mut soft) = match raw
             .to_str()
             .map_err(|_| "not ASCII".to_string())
-            .and_then(|token| self.verify_full(principal, token, method, path, now))
+            .and_then(|token| self.verify_full(principal, token, method, target, now))
         {
             Ok(verified) => verified,
             Err(reason) => return deny(StatusCode::UNAUTHORIZED, format!("actor assertion rejected: {reason}")),
@@ -477,7 +490,7 @@ impl Trust {
         if let Some(first) = soft.iter().find(|failure| failure.refused_under(mode)) {
             // A full replay cache is this server's problem, not the caller's,
             // whatever else the assertion lacks.
-            let full = soft.iter().any(|failure| *failure == crate::service_identity::UserSoftFailure::ReplayFull && failure.refused_under(mode));
+            let full = soft.iter().any(|failure| *failure == UserSoftFailure::ReplayFull && failure.refused_under(mode));
             let status = if full {
                 StatusCode::SERVICE_UNAVAILABLE
             } else {
@@ -485,6 +498,10 @@ impl Trust {
             };
             return deny(status, format!("actor assertion rejected: {}", first.reason()));
         }
+        // Counted, not logged per request: until the dashboard sends the claim
+        // it is every read with a query.
+        let query_unbound = soft.contains(&UserSoftFailure::QueryUnbound);
+        soft.retain(|failure| *failure != UserSoftFailure::QueryUnbound);
         let would_refuse: Vec<SoftReason> = soft.iter().map(|failure| SoftReason { level: failure.level(), reason: failure.reason() }).collect();
         // #4424: opening a share link is the one POST a verified viewer may
         // make. It records the attempt and decides access itself; the
@@ -493,22 +510,23 @@ impl Trust {
         if mutation && actor.role != Role::Admin && !share_open {
             return deny(StatusCode::FORBIDDEN, "administrator role required".into());
         }
-        Evaluation { verdict: Verdict::Actor(actor), would_refuse }
+        Evaluation { verdict: Verdict::Actor(actor), would_refuse, query_unbound }
     }
 
     /// Verify one assertion for one request. The signature is checked
     /// before any claim is read, against the key set the credential is
     /// bound to: for the BFF the current key and, inside its window, the
-    /// previous one; for the dev pair its own key and nothing else.
+    /// previous one; for the dev pair its own key and nothing else. `target`
+    /// is the request's path with its query, as received.
     pub fn verify(
         &self,
         principal: Principal,
         token: &str,
         method: &Method,
-        path: &str,
+        target: &str,
         now: DateTime<Utc>,
     ) -> Result<VerifiedActor, String> {
-        let (actor, soft) = self.verify_full(principal, token, method, path, now)?;
+        let (actor, soft) = self.verify_full(principal, token, method, target, now)?;
         match soft.iter().find(|failure| failure.refused_under(self.identity.mode)) {
             Some(first) => Err(first.reason().to_string()),
             None => Ok(actor),
@@ -525,9 +543,10 @@ impl Trust {
         principal: Principal,
         token: &str,
         method: &Method,
-        path: &str,
+        target: &str,
         now: DateTime<Utc>,
     ) -> Result<(VerifiedActor, Vec<crate::service_identity::UserSoftFailure>), String> {
+        let (path, query) = split_target(target);
         let keys = match principal {
             Principal::Dev => self.dev.as_ref().map(|dev| &dev.key),
             Principal::Bff => self.keys.as_ref(),
@@ -580,6 +599,10 @@ impl Trust {
         if claims.htm != method.as_str() || claims.htu != path {
             return Err("minted for a different request".into());
         }
+        let binding = query_binding(claims.htq.as_deref(), query);
+        if binding == QueryBinding::Other {
+            return Err("minted for a different query".into());
+        }
         let role = match claims.role.as_str() {
             "admin" => Role::Admin,
             "viewer" => Role::Viewer,
@@ -607,6 +630,9 @@ impl Trust {
         );
         if audience == crate::service_identity::AudienceMatch::Generic {
             soft.push(crate::service_identity::UserSoftFailure::GenericAudience);
+        }
+        if binding == QueryBinding::Unbound {
+            soft.push(crate::service_identity::UserSoftFailure::QueryUnbound);
         }
         Ok((VerifiedActor { subject, username, role }, soft))
     }
@@ -836,6 +862,10 @@ const ADMIN_READ_ROUTES: &[&str] = &[
     "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/pages",
     "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/behaviours",
     "/api/v1/config/history",
+    // Every job of the shared GPU queue with its result (summaries of
+    // payloads, answers from the notes). The workbench table reads `/page`,
+    // which carries no result.
+    "/api/v1/gpu-queue",
     // The canarytokens (#3976): the list, whose ids are the trap addresses, a
     // token's artifact, and the benchmark's self-test fires (APIARY#4522).
     // The mintable types stay a plain read, and so does `/page`, which leaves
@@ -997,6 +1027,41 @@ fn identity(raw: &str) -> Option<String> {
     (!value.is_empty() && !value.chars().any(char::is_control)).then(|| value.to_string())
 }
 
+/// A request target as its path and its query, without the `?`; no query is
+/// the empty one.
+pub(crate) fn split_target(target: &str) -> (&str, &str) {
+    target.split_once('?').unwrap_or((target, ""))
+}
+
+/// The `htq` claim for a request's query: the SHA-256 of the query string as
+/// sent (no `?`, still percent-encoded, empty when there is none), base64url
+/// without padding. A digest, so a long query fits the assertion and a search
+/// text stays out of it.
+pub fn query_digest(query: &str) -> String {
+    use sha2::Digest;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(query))
+}
+
+/// How an assertion's `htq` relates to the query of its request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryBinding {
+    /// It names this query, or there is no query to name.
+    Bound,
+    /// The request has a query and the assertion says nothing about it.
+    Unbound,
+    /// It names another query: refused in every mode that verifies.
+    Other,
+}
+
+pub fn query_binding(htq: Option<&str>, query: &str) -> QueryBinding {
+    match htq {
+        Some(claim) if claim == query_digest(query) => QueryBinding::Bound,
+        Some(_) => QueryBinding::Other,
+        None if query.is_empty() => QueryBinding::Bound,
+        None => QueryBinding::Unbound,
+    }
+}
+
 #[derive(Deserialize)]
 struct JwsHeader {
     alg: String,
@@ -1012,6 +1077,9 @@ struct Claims {
     exp: i64,
     htm: String,
     htu: String,
+    /// [`query_digest`] of the request's query.
+    #[serde(default)]
+    htq: Option<String>,
     /// #4422: required under `IDENTITY_MODE=enforce`, logged when missing
     /// under `observe`.
     #[serde(default)]
@@ -1143,6 +1211,9 @@ pub fn from_env(
     let bff = rotating(env, read, "SERVICE_TOKEN", service_token)?;
     refuse_retired_export_token(env)?;
     let mode = match env("ACTOR_ASSERTION_MODE").as_deref().map(str::trim) {
+        // Not set: verified, unless this is the APIARY_ALLOW_UNAUTH_DEV
+        // instance, which has no credential to verify behind.
+        None | Some("") if bff.is_some() => AssertionMode::Enforce,
         None | Some("") | Some("off") => AssertionMode::Off,
         Some("log") => AssertionMode::Log,
         Some("enforce") => AssertionMode::Enforce,
@@ -1167,7 +1238,7 @@ pub fn from_env(
     };
     if mode != AssertionMode::Off && keys.is_none() {
         return Err(TrustRefusal(format!(
-            "ACTOR_ASSERTION_MODE={} needs ACTOR_ASSERTION_PUBLIC_KEY (or _FILE)",
+            "ACTOR_ASSERTION_MODE={} (enforce when it is not set) needs ACTOR_ASSERTION_PUBLIC_KEY (or _FILE)",
             mode.as_str()
         )));
     }
@@ -1199,7 +1270,8 @@ fn refuse_retired_export_token(env: &dyn Fn(&str) -> Option<String>) -> Result<(
 }
 
 /// #4422: `IDENTITY_MODE`, `SERVICE_IDENTITIES_FILE` and
-/// `IDENTITY_DENYLIST_FILE`. `enforce` needs `ACTOR_ASSERTION_MODE=enforce`
+/// `IDENTITY_DENYLIST_FILE`. Not set, the mode is `strict` where assertions
+/// are enforced and `observe` elsewhere. `enforce` needs `ACTOR_ASSERTION_MODE=enforce`
 /// (there is no verified operator to require otherwise); a registry needs
 /// `SERVICE_TOKEN` (without it every request is let in as the BFF); and no
 /// service identity may share a key with the user assertion or dev key.
@@ -1211,7 +1283,12 @@ fn identity_config(
     keys: Option<&Rotating<[u8; 32]>>,
     dev: Option<&DevCredential>,
 ) -> Result<crate::service_identity::Identity, TrustRefusal> {
-    let identity = crate::service_identity::Identity::from_env(env, read).map_err(TrustRefusal)?;
+    let unset = if mode == AssertionMode::Enforce {
+        crate::service_identity::IdentityMode::Strict
+    } else {
+        crate::service_identity::IdentityMode::Observe
+    };
+    let identity = crate::service_identity::Identity::from_env(env, read, unset).map_err(TrustRefusal)?;
     if identity.mode.enforces() && mode != AssertionMode::Enforce {
         return Err(TrustRefusal(format!(
             "IDENTITY_MODE={} needs ACTOR_ASSERTION_MODE=enforce (it is {}): without verified assertions there is no identity to require",
@@ -1417,6 +1494,14 @@ pub(crate) mod testkit {
             let input = format!("{}.{}", enc.encode(header), enc.encode(claims.to_string()));
             let signature = self.0.sign(input.as_bytes());
             format!("{input}.{}", enc.encode(signature.as_ref()))
+        }
+
+        /// [`Signer::mint_full`] with `htq`, the query it is for.
+        pub fn mint_for_query(&self, role: &str, method: &str, path: &str, query: &str, iat: i64) -> String {
+            let token = self.mint_full(role, method, path, iat);
+            let mut claims: serde_json::Value = decode_json(token.split('.').nth(1).expect("claims")).expect("own claims");
+            claims["htq"] = query_digest(query).into();
+            self.sign_claims(&claims)
         }
 
         /// What the dashboard mints since #4422: [`Signer::mint`] plus
@@ -1764,6 +1849,47 @@ mod tests {
     }
 
     #[test]
+    fn an_assertion_names_the_query_it_was_minted_for() {
+        let signer = Signer::generate();
+        let trust = trust_with(&signer, AssertionMode::Enforce);
+        let path = "/api/v1/events";
+        let query = "q=Key%3A%22a%22&size=50";
+        let target = format!("{path}?{query}");
+        let bound = signer.mint_for_query("viewer", "GET", path, query, NOW);
+        let evaluate = |token: &str, target: &str| {
+            trust.evaluate_full(Principal::Bff, &Method::GET, target, &headers(&[("x-actor-assertion", token)]), at(NOW))
+        };
+        let same = evaluate(&bound, &target);
+        assert!(matches!(same.verdict, Verdict::Actor(_)) && !same.query_unbound, "{same:?}");
+        // The same path with another query, the same words written
+        // differently, or no query at all: another request.
+        for other in ["/api/v1/events?size=50", "/api/v1/events?size=50&q=Key%3A%22a%22", "/api/v1/events?q=Key:%22a%22&size=50", path] {
+            assert!(rejected(&trust, &bound, Method::GET, other).contains("different query"), "{other}");
+        }
+        // Minted for no query, it is not one for any.
+        let none = signer.mint_for_query("viewer", "GET", path, "", NOW);
+        assert!(matches!(evaluate(&none, path).verdict, Verdict::Actor(_)));
+        assert!(matches!(evaluate(&none, "/api/v1/events?").verdict, Verdict::Actor(_)), "an empty query is none");
+        assert!(rejected(&trust, &none, Method::GET, &target).contains("different query"));
+    }
+
+    #[test]
+    fn an_assertion_without_the_query_claim_passes_and_is_counted() {
+        let signer = Signer::generate();
+        for trust in [trust_with(&signer, AssertionMode::Enforce), strict(&signer, &[])] {
+            let evaluate = |target: &str| {
+                let token = signer.mint_full("viewer", "GET", "/api/v1/events", NOW);
+                trust.evaluate_full(Principal::Bff, &Method::GET, target, &headers(&[("x-actor-assertion", &token)]), at(NOW))
+            };
+            let with_query = evaluate("/api/v1/events?size=50");
+            assert!(matches!(with_query.verdict, Verdict::Actor(_)));
+            assert!(with_query.query_unbound);
+            assert!(with_query.would_refuse.is_empty(), "no log line per request: {:?}", with_query.would_refuse);
+            assert!(!evaluate("/api/v1/events").query_unbound, "nothing to name");
+        }
+    }
+
+    #[test]
     fn a_viewer_cannot_escalate_with_the_role_header() {
         let signer = Signer::generate();
         let trust = trust_with(&signer, AssertionMode::Enforce);
@@ -1975,7 +2101,7 @@ mod tests {
             from_env(&|key| env.get(key).cloned(), &|path| std::fs::read_to_string(path), Some("bff-token".into()))
         };
         std::fs::write(&path, line(&pem)).unwrap();
-        let base = [("ACTOR_ASSERTION_MODE", "enforce"), ("ACTOR_ASSERTION_PUBLIC_KEY", pem.as_str()), ("SERVICE_IDENTITIES_FILE", registry.as_str())];
+        let base = [("ACTOR_ASSERTION_MODE", "enforce"), ("ACTOR_ASSERTION_PUBLIC_KEY", pem.as_str()), ("IDENTITY_MODE", "observe"), ("SERVICE_IDENTITIES_FILE", registry.as_str())];
         let shared = real(&base).unwrap_err().to_string();
         assert!(shared.contains("user assertion key"), "{shared}");
         let own = Signer::generate();
@@ -2085,7 +2211,20 @@ mod tests {
 
     // ---- configuration ------------------------------------------------------
 
+    /// [`from_settings`] for the tests that are not about the modes: one they
+    /// do not name is written out as `off`/`observe`, not left to its default.
     fn config(pairs: &[(&str, &str)]) -> Result<Trust, TrustRefusal> {
+        let mut pairs = pairs.to_vec();
+        for (name, value) in [("ACTOR_ASSERTION_MODE", "off"), ("IDENTITY_MODE", "observe")] {
+            if !pairs.iter().any(|(key, _)| *key == name) {
+                pairs.push((name, value));
+            }
+        }
+        from_settings(&pairs)
+    }
+
+    /// `from_env` over exactly these settings.
+    fn from_settings(pairs: &[(&str, &str)]) -> Result<Trust, TrustRefusal> {
         let env: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let files: HashMap<&str, &str> = [
             ("/run/secrets/export", "export-from-file\n"),
@@ -2106,11 +2245,35 @@ mod tests {
     }
 
     #[test]
-    fn the_default_configuration_is_the_old_behaviour() {
-        let trust = config(&[("SERVICE_TOKEN", "bff")]).unwrap();
-        assert_eq!(trust.mode, AssertionMode::Off);
+    fn without_modes_the_backend_verifies_or_says_what_is_missing() {
+        let pem = Signer::generate().public_pem();
+        let audience = ("IDENTITY_AUDIENCE", "apiary-backend:api");
+        // A blank value (a compose `${VAR:-}`) is not a choice either.
+        for modes in [vec![], vec![("ACTOR_ASSERTION_MODE", ""), ("IDENTITY_MODE", "  ")]] {
+            let with = |extra: &[(&'static str, &str)]| -> Result<Trust, TrustRefusal> {
+                let mut pairs: Vec<(&str, &str)> = vec![("SERVICE_TOKEN", "bff")];
+                pairs.extend(modes.iter().copied());
+                pairs.extend(extra.iter().copied());
+                from_settings(&pairs)
+            };
+            let trust = with(&[("ACTOR_ASSERTION_PUBLIC_KEY", &pem), audience]).unwrap();
+            assert_eq!((trust.mode, trust.identity.mode), (AssertionMode::Enforce, IdentityMode::Strict));
+            let no_key = with(&[]).unwrap_err().to_string();
+            assert!(no_key.contains("E-TRUST-CONFIG") && no_key.contains("ACTOR_ASSERTION_PUBLIC_KEY"), "{no_key}");
+            let no_audience = with(&[("ACTOR_ASSERTION_PUBLIC_KEY", &pem)]).unwrap_err().to_string();
+            assert!(no_audience.contains("E-TRUST-CONFIG") && no_audience.contains("IDENTITY_AUDIENCE"), "{no_audience}");
+        }
+        // Less than that is written out, and then it is what was written.
+        let trust = from_settings(&[("SERVICE_TOKEN", "bff"), ("ACTOR_ASSERTION_MODE", "off")]).unwrap();
+        assert_eq!((trust.mode, trust.identity.mode), (AssertionMode::Off, IdentityMode::Observe));
         assert!(trust.keys.is_none() && trust.dev.is_none());
         assert_eq!(trust.bff, Some(Rotating::new("bff".into())));
+        let trust = from_settings(&[("SERVICE_TOKEN", "bff"), ("ACTOR_ASSERTION_PUBLIC_KEY", &pem), ("IDENTITY_MODE", "observe")]).unwrap();
+        assert_eq!((trust.mode, trust.identity.mode), (AssertionMode::Enforce, IdentityMode::Observe));
+        // The unauthenticated local instance (no SERVICE_TOKEN; `main` asks
+        // for APIARY_ALLOW_UNAUTH_DEV=1 first) starts with nothing set.
+        let trust = from_settings(&[]).unwrap();
+        assert_eq!((trust.mode, trust.identity.mode), (AssertionMode::Off, IdentityMode::Observe));
     }
 
     #[test]
