@@ -25,6 +25,11 @@
 //!    and cowrie's `login attempt [user/pass]` message. A read added later
 //!    that forgets layer 1 still cannot hand a viewer a password field.
 //!
+//! A canarytoken's id is treated the same way: the minted tokens are an
+//! administrator's read, so a viewer's copy of a firing says what kind of
+//! token fired, its memo, when and from where, and neither the token's id nor
+//! its management link ([`strip_canary_ids`]).
+//!
 //! What stays: usernames (`username`, `canonical_user`, username indicators,
 //! the account half of a pair). What is not covered: a password typed as a
 //! shell command inside a session transcript or recording, which is the
@@ -87,6 +92,84 @@ pub fn is_secret_key(key: &str) -> bool {
         || key.ends_with("_passwd")
 }
 
+/// The fields of a canarytoken firing that name the token itself.
+const CANARY_ID_KEYS: &[&str] = &["token", "manage_url", "manageUrl", "tokenId", "token_url"];
+
+/// A token id shorter than this is not looked for in other text: upstream's
+/// are 25 characters, and a short word would blank unrelated text.
+const CANARY_ID_MIN_LEN: usize = 16;
+
+/// Whether an object is a canarytoken firing: the adapter's record
+/// (`honeypot.*`), which names its sensor and always carries `token_type`.
+fn is_canary_fire(map: &Map<String, Value>) -> bool {
+    map.get("sensor").and_then(Value::as_str) == Some("canarytokens")
+        || (map.contains_key("token_type") && (map.contains_key("manage_url") || map.contains_key("public_domain")))
+}
+
+/// Takes the token's id and management link off a firing, and the id out of
+/// every text the firing carries (the requested URL and host name contain it).
+fn strip_canary_ids(map: &mut Map<String, Value>) {
+    let ids: Vec<String> = ["token", "tokenId"]
+        .iter()
+        .filter_map(|key| map.get(*key).and_then(Value::as_str))
+        .filter(|id| id.len() >= CANARY_ID_MIN_LEN)
+        .map(str::to_ascii_lowercase)
+        .collect();
+    map.retain(|key, _| !CANARY_ID_KEYS.contains(&key.as_str()));
+    for id in &ids {
+        for value in map.values_mut() {
+            blank_text(value, id);
+        }
+    }
+}
+
+/// A row of the canarytokens page as a viewer reads it: the firing without
+/// its token's id and management link. `tokenId` stays as an empty string, so
+/// the row keeps its shape.
+pub fn without_canary_id(mut row: Value) -> Value {
+    if let Some(map) = row.as_object_mut() {
+        strip_canary_ids(map);
+        map.insert("tokenId".into(), Value::String(String::new()));
+    }
+    row
+}
+
+/// Replaces `id` (lower case) in every string and key below `value`, whatever
+/// case it is written in there (a resolver may ask in mixed case).
+fn blank_text(value: &mut Value, id: &str) {
+    match value {
+        Value::String(text) => {
+            if let Some(clean) = without_id(text, id) {
+                *text = clean;
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| blank_text(item, id)),
+        Value::Object(map) => {
+            let named: Vec<String> = map.keys().filter(|key| without_id(key, id).is_some()).cloned().collect();
+            for key in named {
+                if let (Some(value), Some(clean)) = (map.remove(&key), without_id(&key, id)) {
+                    map.insert(clean, value);
+                }
+            }
+            map.values_mut().for_each(|value| blank_text(value, id));
+        }
+        _ => {}
+    }
+}
+
+fn without_id(text: &str, id: &str) -> Option<String> {
+    // ASCII lower-casing keeps every byte offset.
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::new();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find(id) {
+        out.push_str(&text[from..from + at]);
+        out.push_str(REDACT_MARKER);
+        from += at + id.len();
+    }
+    (from > 0).then(|| out + &text[from..])
+}
+
 /// Strips every password from a JSON value, in place (layer 2 above).
 pub fn strip_secrets(value: &mut Value) {
     match value {
@@ -107,6 +190,9 @@ pub fn strip_secrets(value: &mut Value) {
 }
 
 fn strip_object(map: &mut Map<String, Value>) {
+    if is_canary_fire(map) {
+        strip_canary_ids(map);
+    }
     map.retain(|key, value| {
         if is_secret_key(key) {
             // A password field goes; a blank string would still read as "this
@@ -297,6 +383,41 @@ mod tests {
         assert_eq!(doc["user"]["name"], "admin");
         assert_eq!(doc["honeypot"]["session"], "a1b2c3", "a session id is not a secret");
         assert_eq!(doc["honeypot"]["message"], "login attempt [admin/[redacted]] failed");
+    }
+
+    #[test]
+    fn a_canarytoken_firing_keeps_its_story_and_loses_the_token_s_id() {
+        const ID: &str = "exampletoken0123456789abc";
+        let mut doc = json!({
+            "event": {"sensor": "canarytokens"},
+            "honeypot": {
+                "sensor": "canarytokens", "token": ID, "token_type": "ms_word", "channel": "HTTP",
+                "memo": "payroll share", "src_ip": "192.0.2.7", "timestamp": "2026-12-14T05:20:37Z",
+                "manage_url": format!("http://canary.example/manage?token={ID}&auth=0a1b2c"),
+                "public_domain": "canary.example",
+                "src_data": {"useragent": "ms-office", "host": format!("{}.canary.example", ID.to_uppercase())},
+                "additional_data": {"request_args": {ID: ["1"]}, "location": format!("http://canary.example/{ID}/x.gif")}
+            }
+        });
+        strip_secrets(&mut doc);
+        let text = doc.to_string();
+        assert!(!text.to_ascii_lowercase().contains(ID), "{text}");
+        assert!(!text.contains("0a1b2c"), "{text}");
+        let fire = &doc["honeypot"];
+        assert_eq!(fire["memo"], "payroll share");
+        assert_eq!(fire["token_type"], "ms_word");
+        assert_eq!(fire["src_ip"], "192.0.2.7");
+        assert_eq!(fire["src_data"]["useragent"], "ms-office");
+        assert_eq!(fire["src_data"]["host"], "[redacted].canary.example");
+        assert_eq!(fire["additional_data"]["location"], "http://canary.example/[redacted]/x.gif");
+    }
+
+    #[test]
+    fn a_token_field_of_another_sensor_is_not_a_canarytoken() {
+        let mut doc = json!({"honeypot": {"sensor": "api-honeypot", "token": "exampletoken0123456789abc", "path": "/v1"}});
+        let before = doc.clone();
+        strip_secrets(&mut doc);
+        assert_eq!(doc, before);
     }
 
     #[test]
