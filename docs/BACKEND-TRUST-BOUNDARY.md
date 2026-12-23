@@ -153,7 +153,8 @@ neither service identities nor user assertions may be forgeable. Code:
   - claims, exactly these: `iss` (the caller), `sub=service:<caller>`,
     `aud` (the instance's `IDENTITY_AUDIENCE` since #4424, else
     `apiary-backend`), `iat`, `nbf`, `exp` (lifetime at most 300 s; the
-    minter uses 60), `jti`, `htm`, `htu`.
+    minter uses 60), `jti`, `htm`, `htu`, and `htq` where the request has a
+    query (see "Actor assertions").
 
   The backend verifies in this order: `alg`, then that the `kid` is
   registered and not denylisted, then the signature against *that* key only,
@@ -196,9 +197,15 @@ scoped bearer.
 
 | Mode | What happens to them |
 |---|---|
-| `observe` (default) | let through and logged as `[E-IDENTITY] observe mode: enforce would refuse this request: <reason>` |
+| `observe` | let through and logged as `[E-IDENTITY] observe mode: enforce would refuse this request: <reason>` |
 | `enforce` | refused with 401 |
-| `strict` (#4424) | refused with 401, and so are a bearer-only request and an assertion for the generic audience (see "Strict identities") |
+| `strict` (default, #4424) | refused with 401, and so are a bearer-only request and an assertion for the generic audience (see "Strict identities") |
+
+Not set (or blank), the mode is `strict`, which needs `IDENTITY_AUDIENCE`: a
+backend without one says so and does not start. Beside an explicit
+`ACTOR_ASSERTION_MODE=log` or `off`, and on a local instance without
+`SERVICE_TOKEN`, it is `observe`, since there is no verified operator to
+require.
 
 `enforce` and `strict` need `ACTOR_ASSERTION_MODE=enforce`, or the backend
 refuses to boot. Service assertions and the denylist work the same in both modes, since
@@ -544,7 +551,7 @@ compact JWS (a JWT) signed with Ed25519.
 
 - Header: `{"alg":"EdDSA","typ":"JWT"}`. Any other `alg` (including `none`)
   is refused.
-- Claims, all required:
+- Claims, all required except `htq` for now:
 
   | Claim | Value |
   |---|---|
@@ -555,6 +562,7 @@ compact JWS (a JWT) signed with Ed25519.
   | `iat`, `exp` | Unix seconds; `exp - iat` between 1 and 300 |
   | `htm` | the request method, e.g. `POST` |
   | `htu` | the request path without the query, exactly as sent, e.g. `/api/v1/services/cowrie/restart` |
+  | `htq` | the request's query: base64url (no padding) of the SHA-256 of the query string, see below |
   | `iss` (#4422) | `apiary-dashboard` |
   | `nbf` (#4422) | Unix seconds; the BFF sets it to `iat` |
   | `jti` (#4422) | 16 to 128 printable characters, random per call; accepted once |
@@ -562,6 +570,22 @@ compact JWS (a JWT) signed with Ed25519.
   The three #4422 claims are required under `IDENTITY_MODE=enforce` and
   logged when missing under `observe`.
 
+- **`htq`** is taken over the query string exactly as sent: without the `?`,
+  still percent-encoded, in the order sent. No query (or an empty one) is the
+  digest of the empty string. In Node:
+  `createHash('sha256').update(url.search.slice(1)).digest('base64url')`, with
+  `url` the URL handed to `fetch`.
+  - An `htq` for another query is a 401 ("minted for a different query").
+  - An assertion without `htq` is accepted for one release. Where the request
+    has a query, `/metrics` counts it as
+    `apiary_backend_assertions_without_query_total`.
+  - Order: this backend first, then the dashboard that sends the claim. When
+    the counter stands still for a day, the next backend release refuses a
+    missing `htq` under `IDENTITY_MODE=strict`.
+  - `x-service-assertion` takes the same claim under the same rules. A
+    backend from before `htq` refuses a service assertion that carries it, so
+    a rollback of the backend past this release needs the dashboard rolled
+    back first.
 - The BFF mints one per call with `exp = iat + 60`. The backend allows 30
   seconds of clock skew. `htm`/`htu` bind the assertion to one request, so
   a captured one cannot be replayed against another route.
@@ -574,11 +598,12 @@ Signing in Node (no dependency; the dashboard's BFF seam is
 `src/data/api.ts` `request`/`raw`):
 
 ```ts
-import { createPrivateKey, sign } from 'node:crypto'
+import { createHash, createPrivateKey, sign } from 'node:crypto'
 const key = createPrivateKey(pem) // ACTOR_ASSERTION_PRIVATE_KEY(_FILE)
 const b64 = (v: string | Buffer) => Buffer.from(v).toString('base64url')
 const iat = Math.floor(Date.now() / 1000)
-const input = `${b64('{"alg":"EdDSA","typ":"JWT"}')}.${b64(JSON.stringify({ sub, username, role, aud: 'apiary-backend', iat, exp: iat + 60, htm: method, htu: path }))}`
+const htq = createHash('sha256').update(query).digest('base64url') // the query as sent, no '?'
+const input = `${b64('{"alg":"EdDSA","typ":"JWT"}')}.${b64(JSON.stringify({ sub, username, role, aud: 'apiary-backend', iat, exp: iat + 60, htm: method, htu: path, htq }))}`
 const assertion = `${input}.${b64(sign(null, Buffer.from(input), key))}`
 ```
 
@@ -586,14 +611,20 @@ const assertion = `${input}.${b64(sign(null, Buffer.from(input), key))}`
 
 | Mode | Behaviour |
 |---|---|
-| `off` (default) | The pre-#3577 behaviour. Nothing is verified; plain `x-actor-*` headers and `actor_*` fields are believed as before. |
+| `off` | The pre-#3577 behaviour. Nothing is verified; plain `x-actor-*` headers and `actor_*` fields are believed as before. |
 | `log` | Every BFF request is evaluated as `enforce` would, and each one `enforce` would refuse is logged as `[E-ACTOR-ASSERTION] log mode: enforce would refuse this request: <reason>`, with method, route and status. Nothing else changes. |
-| `enforce` | Refuses what `log` reports. See below. |
+| `enforce` (default) | Refuses what `log` reports. See below. |
+
+Not set (or blank), the mode is `enforce`, and a backend without
+`ACTOR_ASSERTION_PUBLIC_KEY` says so and does not start; `log` and `off` have
+to be written out. Only a local instance without `SERVICE_TOKEN`
+(`APIARY_ALLOW_UNAUTH_DEV=1`) starts as `off`: it has no credential to verify
+behind.
 
 Under `enforce`, for requests on the BFF credential:
 
 - An assertion that does not verify (signature, key, `alg`, `aud`, expiry,
-  lifetime, `htm`/`htu`, role) is a 401.
+  lifetime, `htm`/`htu`/`htq`, role) is a 401.
 - A mutation (anything but GET/HEAD/OPTIONS) without an assertion is a 401. One exception: `POST /api/v1/workbench/runs/{id}/shares/{share_id}/open` (opening a share link, #4102) passed on the service token alone until #4424. It is a POST only because it records the attempt on the link and decides access itself (a signed-in operator, or the link's access code; five wrong codes lock the link). Since #4424 a signed-in operator's open carries their own assertion (a verified viewer may make this one POST, and the viewer is taken from the assertion, not the body), a code holder's open carries the dashboard's service identity, and the bearer alone is refused under `IDENTITY_MODE=strict`.
   So is any request that claims an actor through plain `x-actor-username`
   or `x-actor-role` without one.
@@ -610,9 +641,14 @@ Under `enforce`, for requests on the BFF credential:
 - A verified `viewer` gets analytics only (#3976, decided 2026-11-27). These
   reads are admin-only and a 403 to a viewer: the sandbox VNC bridge, the
   overview credential pairs, `/api/v1/credentials` (implants and bait
-  passwords), `/api/v1/cred-reuse`, raw EML (`/api/v1/mail/{id}`), run
-  artifacts (`/api/v1/artifacts/...`), `/api/v1/config/history`, and the
-  `dead-letters` and `problem-reports` stores. The list is `ADMIN_READ_ROUTES`
+  passwords), `/api/v1/cred-reuse`, `/api/v1/gpu-queue` (every job with its
+  result; the table's `/page` carries none and stays open), raw EML
+  (`/api/v1/mail/{id}`), run artifacts (`/api/v1/artifacts/...`),
+  `/api/v1/config/history`, the canarytokens (`/api/v1/canarytokens`,
+  `/{id}/download`, `/self-tests`), and the `dead-letters`, `problem-reports`
+  and `canarytokens` stores. `/api/v1/canarytokens/types` stays a plain read,
+  and so does `/api/v1/canarytokens/page`: a viewer's answer has the types and
+  the firings, no tokens and `tokensRestricted: true`. The list is `ADMIN_READ_ROUTES`
   and `ADMIN_READ_STORES` in `trust.rs`. Since #4422 a read with no
   assertion is refused there too (401 under `IDENTITY_MODE=enforce`), and no
   service identity reaches them.
@@ -629,7 +665,9 @@ Under `enforce`, for requests on the BFF credential:
   (`password`, `canonical_pass`, ECS `user.password`, ...), credential and
   password indicator entries, the password half of `user / pass` pairs
   (`user / [redacted]`) and of cowrie's `login attempt [user/pass]`. A
-  viewer's 5xx text no longer quotes Elasticsearch. A share-link open gets
+  viewer's 5xx text no longer quotes Elasticsearch. A canarytoken's firing
+  stays readable (its kind, memo, time and source) without the token's id and
+  management link (`strip_canary_ids`). A share-link open gets
   the same treatment. Usernames stay: they are the analytics.
 - The client's `x-actor-username`/`x-actor-role` are dropped and rewritten
   from the verified assertion, and the verified actor is attached to the

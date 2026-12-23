@@ -1,0 +1,6 @@
+[Unit]
+Description=Compare accepted SSH sign-ins with the expected ones
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/apiary-ssh-guard signins

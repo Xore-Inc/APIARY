@@ -666,6 +666,11 @@ fn would_refuse(mode: service_identity::IdentityMode, level: &str, reason: &str,
     );
 }
 
+/// The path and query an assertion is checked against, as received.
+fn request_target(uri: &axum::http::Uri) -> &str {
+    uri.path_and_query().map_or(uri.path(), |target| target.as_str())
+}
+
 /// #4422: a machine caller's own signed assertion (`x-service-assertion`),
 /// in every assertion mode. It must come alone: with a bearer it is a 401
 /// (one credential per request), with any operator header or assertion a
@@ -699,10 +704,13 @@ async fn service_gate(
         return refuse(StatusCode::UNAUTHORIZED, "this instance verifies no service identities".into(), "service", &method, &route);
     }
     let token = headers.get(service_identity::SERVICE_ASSERTION_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let identity = match state.trust.identity.verify_service(token, &method, &path, now.timestamp()) {
+    let identity = match state.trust.identity.verify_service(token, &method, request_target(request.uri()), now.timestamp()) {
         Ok(identity) => identity,
         Err(refusal) => return refuse(refusal.status(), refusal.reason().into(), "service", &method, &route),
     };
+    if identity.query_unbound {
+        state.observability.metrics.assertions_without_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let credential = format!("service:{}", identity.caller.name());
     if identity.generic_audience {
         let mode = state.trust.identity.mode;
@@ -766,7 +774,11 @@ async fn gate(
     let log_route = matched.as_deref().unwrap_or(UNMATCHED_ROUTE).to_string();
     let credential = if principal == trust::Principal::Dev { "dev" } else { "bff" };
     let query = request.uri().query().unwrap_or("").to_string();
-    let trust::Evaluation { verdict, would_refuse: soft } = trust.evaluate_full(principal, &method, &path, request.headers(), now);
+    let trust::Evaluation { verdict, would_refuse: soft, query_unbound } =
+        trust.evaluate_full(principal, &method, request_target(request.uri()), request.headers(), now);
+    if query_unbound {
+        state.observability.metrics.assertions_without_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     // #4422/#4424: what the current IDENTITY_MODE let through (a higher one
     // already turned these into a Deny above).
     for soft in &soft {
