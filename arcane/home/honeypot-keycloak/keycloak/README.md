@@ -10,7 +10,7 @@ This directory is the source of the secrets, realm and theme files the stack
 binds read-only. The VPS's Traefik forwards `auth.example.invalid` over WireGuard.
 PostgreSQL and port 9000 are never published.
 
-`Xore/auth-backend` supplies only the custom-theme assets mounted from
+`Xore-Inc/auth-backend` supplies only the custom-theme assets mounted from
 `KEYCLOAK_THEME_DIR`. Realm policy, runtime deployment, and database durability
 belong here in APIARY.
 
@@ -27,7 +27,7 @@ Before the first Dockge start:
    mode `0440`. Keycloak runs as a non-root user in group 0, while PostgreSQL's
    entrypoint reads its password file before dropping privileges.
 4. Confirm `KEYCLOAK_THEME_DIR` points at the stack-local theme synchronized
-   from the reviewed `Xore/auth-backend` repository by the home deploy job.
+   from the reviewed `Xore-Inc/auth-backend` repository by the home deploy job.
 5. Start in Dockge. On an empty database Keycloak creates only a temporary
    admin service-account client (#3824), no user.
 6. Run `provision-admin-client.sh` (permanent `apiary-ops-admin` client,

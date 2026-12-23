@@ -177,10 +177,10 @@ service, the reliable/consistent way) and routed by
 (ForwardAuth middleware), all backed by the same Keycloak realm running at
 home (`swarm/stacks/keycloak`). There is no
 separate "auth portal" stack or container to deploy anymore — that was the
-retired `Xore/auth-backend` runtime (hard cutover, see
-[KEYCLOAK-CUTOVER.md](KEYCLOAK-CUTOVER.md)); `Xore/auth-backend` now only
+retired `Xore-Inc/auth-backend` runtime (hard cutover, see
+[KEYCLOAK-CUTOVER.md](KEYCLOAK-CUTOVER.md)); `Xore-Inc/auth-backend` now only
 supplies the Keycloak login/account/email theme
-(`Xore/auth-backend`'s `themes/apiary`), not a running service. To stand
+(`Xore-Inc/auth-backend`'s `themes/apiary`), not a running service. To stand
 this up: deploy the Keycloak stack (`swarm/stacks/keycloak`,
 see [KEYCLOAK-OPERATIONS.md](KEYCLOAK-OPERATIONS.md)), configure each
 investigation UI's `oauth2-proxy` client in `vps/docker-compose.yml`, then
