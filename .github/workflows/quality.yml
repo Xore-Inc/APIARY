@@ -1354,6 +1354,15 @@ jobs:
             home: true
             run: ./scripts/test-keycloak-realm-import.sh
 
+          # The realm's sign-in rules on a real Keycloak: the second factor,
+          # each client's roles in its tokens, the gateways with their stack
+          # settings, and provision-apiary-realm.sh there and back.
+          - name: Keycloak sign-in rules hold and can be undone
+            home: true
+            run: |
+              uv pip install -q pyyaml
+              python3 scripts/test-keycloak-realm-rules.py
+
           # #977: proves the isolated oauth2-proxy gateway pattern every
           # protected app (Kibana/EveBox/Arkime/TANNER/Dockge/Traefik)
           # uses against a real disposable Keycloak + real oauth2-proxy --
