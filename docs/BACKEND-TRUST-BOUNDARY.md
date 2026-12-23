@@ -643,8 +643,12 @@ Under `enforce`, for requests on the BFF credential:
   overview credential pairs, `/api/v1/credentials` (implants and bait
   passwords), `/api/v1/cred-reuse`, `/api/v1/gpu-queue` (every job with its
   result; the table's `/page` carries none and stays open), raw EML
-  (`/api/v1/mail/{id}`), run artifacts (`/api/v1/artifacts/...`), `/api/v1/config/history`, and the
-  `dead-letters` and `problem-reports` stores. The list is `ADMIN_READ_ROUTES`
+  (`/api/v1/mail/{id}`), run artifacts (`/api/v1/artifacts/...`),
+  `/api/v1/config/history`, the canarytokens (`/api/v1/canarytokens`,
+  `/{id}/download`, `/self-tests`), and the `dead-letters`, `problem-reports`
+  and `canarytokens` stores. `/api/v1/canarytokens/types` stays a plain read,
+  and so does `/api/v1/canarytokens/page`: a viewer's answer has the types and
+  the firings, no tokens and `tokensRestricted: true`. The list is `ADMIN_READ_ROUTES`
   and `ADMIN_READ_STORES` in `trust.rs`. Since #4422 a read with no
   assertion is refused there too (401 under `IDENTITY_MODE=enforce`), and no
   service identity reaches them.
@@ -661,7 +665,9 @@ Under `enforce`, for requests on the BFF credential:
   (`password`, `canonical_pass`, ECS `user.password`, ...), credential and
   password indicator entries, the password half of `user / pass` pairs
   (`user / [redacted]`) and of cowrie's `login attempt [user/pass]`. A
-  viewer's 5xx text no longer quotes Elasticsearch. A share-link open gets
+  viewer's 5xx text no longer quotes Elasticsearch. A canarytoken's firing
+  stays readable (its kind, memo, time and source) without the token's id and
+  management link (`strip_canary_ids`). A share-link open gets
   the same treatment. Usernames stay: they are the analytics.
 - The client's `x-actor-username`/`x-actor-role` are dropped and rewritten
   from the verified assertion, and the verified actor is attached to the
