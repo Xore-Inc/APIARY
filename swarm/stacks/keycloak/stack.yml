@@ -98,7 +98,7 @@ services:
     # CVE-2026-28367/8/9 and more). Its breaking changes concern the
     # secure-redirect-uris-enforcer and auth-flow-enforcer client policies; the
     # apiary realm has no client policies (checked live before the update).
-    image: ghcr.io/xore-inc/base-keycloak:26.8.4@sha256:89b191f6dc6834fd8794dd21c5c7b4be6a8c138089d212bead3717809d442a89
+    image: ghcr.io/xore-inc/base-keycloak:26.8.4@sha256:b5ddfeaf2972bde943461581d4a41fdec941397e4a180c4577ef6c5caa517056
     labels:
       apiary.swarm.migration: keycloak
     entrypoint: ["/bin/bash", "-ec"]
