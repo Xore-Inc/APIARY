@@ -1169,6 +1169,47 @@ async fn acknowledging_every_alert_counts_first_and_then_takes_only_those() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+/// apiary-dashboard#846: the alert list is narrowed by text and state before
+/// it is paged, and the counts are the store's, not the page's.
+#[tokio::test]
+async fn the_alert_list_is_filtered_and_counted_by_the_store() {
+    let b = bound(AssertionMode::Enforce, "alert-list").await;
+    let search = "/dashboard-alert-state-v1/_search";
+    let get = |query: &'static str| b.send(Some("viewer"), "GET", query, None);
+
+    let (status, text) = get("/api/v1/alerts?size=100&since=7d&text=ghidra%20flagged&state=new&aggs=counts").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for block in ["counts", "matching"] {
+        assert_eq!(answer[block], serde_json::json!({"all": 0, "new": 0, "acknowledged": 0}), "{block}");
+    }
+    let bodies = b.upstream.bodies("POST", search);
+    let list = bodies.iter().find(|body| body.get("aggs").is_none()).expect("the list");
+    let clauses = list["query"]["bool"]["filter"].as_array().unwrap();
+    assert!(clauses[0]["range"]["LastSeen"]["gte"].is_string(), "{list}");
+    assert_eq!(clauses[1]["bool"]["must_not"][0]["term"]["Acknowledged"], true);
+    assert_eq!(clauses[2]["bool"]["should"][0]["wildcard"]["Key"]["value"], "*ghidra flagged*");
+    assert!(list["runtime_mappings"].is_object());
+    let counts = bodies.iter().find(|body| body.get("aggs").is_some()).expect("the counts");
+    assert_eq!(counts["query"]["bool"]["filter"].as_array().map(Vec::len), Some(1), "the window alone");
+    assert!(counts["query"]["bool"]["filter"][0]["range"]["LastSeen"]["gte"].is_string());
+    assert!(counts["aggs"]["matching"]["filter"].is_object());
+
+    // The request today's dashboard sends is the search it always was.
+    let (status, text) = get("/api/v1/alerts?size=1&q=Key%3A%22cape%3Afailed%22").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(answer.get("counts").is_none() && answer.get("matching").is_none());
+    let list = b.upstream.last("POST", search);
+    assert_eq!(list["query"]["bool"]["filter"][0]["query_string"]["query"], "Key:\"cape:failed\"");
+    assert!(list.get("runtime_mappings").is_none() && list.get("aggs").is_none());
+
+    for refused in ["/api/v1/alerts?state=open", "/api/v1/alerts?since=soon", "/api/v1/alerts?paging=cursor&after=x"] {
+        let (status, text) = get(refused).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}: {text}");
+    }
+}
+
 /// An assertion that names its query opens that query and no other; one that
 /// names none still passes, and `/metrics` counts it.
 #[tokio::test]
