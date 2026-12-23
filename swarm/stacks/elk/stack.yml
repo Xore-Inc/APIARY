@@ -103,7 +103,7 @@ x-arkime-env: &arkime-env
 
 services:
   filebeat:
-    image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:5813fa4612d124d52cb2a8ead2a976f9fc4a5c1fdea1059c6d19b2ecfe073e8b
+    image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:30562df801c7fc00411458d44b75f342f44918f60d7c4054cb65bbfe5f6a1bd3
     user: root
     command:
       - sh
@@ -161,7 +161,7 @@ services:
       labels: *labels
 
   evebox:
-    image: ghcr.io/xore-inc/base-evebox:0.32.0@sha256:44269e34984cccc449c3db8479f51da397f0c0a593d10440f4a5c961501af111
+    image: ghcr.io/xore-inc/base-evebox:0.32.0@sha256:25b955f1ec416ec8845d1d0705655fabf3ab3d2d9243bb506c74d3fb6ad61e82
     command:
       - sh
       - -c
