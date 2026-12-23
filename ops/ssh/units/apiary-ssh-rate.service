@@ -1,0 +1,11 @@
+[Unit]
+Description=Connection limit of the SSH port, follows the own addresses
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/apiary-ssh-guard rate
+
+[Install]
+WantedBy=multi-user.target
