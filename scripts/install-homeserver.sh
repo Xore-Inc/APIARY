@@ -1726,6 +1726,11 @@ step_provision_keycloak_admin_client() {
     "$KEYCLOAK_PROVISION_DIR/provision-admin-client.sh"
   KEYCLOAK_STACK_DIR=/var/dockge/stacks/honeypot-keycloak \
     "$KEYCLOAK_PROVISION_DIR/provision-master-realm.sh"
+  # The import skips a realm that exists and cannot reach built-in clients.
+  # Rights of existing accounts are left to an operator (part `accounts`).
+  KEYCLOAK_STACK_DIR=/var/dockge/stacks/honeypot-keycloak \
+    "$KEYCLOAK_PROVISION_DIR/provision-apiary-realm.sh" --apply \
+    --only token-roles,admin-role,password-grant,second-factor,password-reset
 }
 
 step_provision_events_poller_secrets() {

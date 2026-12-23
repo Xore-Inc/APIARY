@@ -32,9 +32,10 @@ Before the first Dockge start:
    admin service-account client (#3824), no user.
 6. Run `provision-admin-client.sh` (permanent `apiary-ops-admin` client,
    secret in `secrets/admin-client-secret`; deletes the temporary client and
-   its secret file), then `provision-master-realm.sh` and the other
-   provisioners. All of them authenticate through `lib-admin.sh` with that
-   client, never with a password on a command line.
+   its secret file), then `provision-master-realm.sh`,
+   `provision-apiary-realm.sh --apply` and the other provisioners. All of them
+   authenticate through `lib-admin.sh` with that client, never with a password on
+   a command line.
 7. Create the named, MFA-enabled human administrator.
 
 The canonical, secret-free realm baseline is
