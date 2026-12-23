@@ -89,6 +89,12 @@ class VpsEdgeStackTest(unittest.TestCase):
         servers = dynamic["http"]["services"]["honeypot-dashboard"]["loadBalancer"]["servers"]
         self.assertEqual(servers, [{"url": "http://tasks.dashboard-next:8092"}])
 
+    def test_sign_in_url_bypasses_the_service_vip(self) -> None:
+        """A VIP the cluster no longer records can be given to another container."""
+        dynamic = yaml.safe_load((ROOT / "vps/traefik/dynamic.yml").read_text())
+        servers = dynamic["http"]["services"]["keycloak-candidate"]["loadBalancer"]["servers"]
+        self.assertEqual(servers, [{"url": "http://tasks.socat-hp-keycloak:8080"}])
+
     def test_gateways_keep_their_login_rules(self) -> None:
         for name, (stack_name, svc, net, client) in GATEWAYS.items():
             s = stack(stack_name)["services"][svc]

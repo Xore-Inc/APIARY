@@ -110,8 +110,10 @@ class VpsTraefikStackTest(unittest.TestCase):
         reachable: set[str] = set()
         for name in nets.values():
             st, _, net = name.partition("_")
-            reachable |= aliases_on(stack(st), net)
-            # Swarm answers tasks.<service> on every network of the service.
+            aliases = aliases_on(stack(st), net)
+            # Swarm answers tasks.<service> and tasks.<alias> on every network
+            # of the service.
+            reachable |= aliases | {f"tasks.{alias}" for alias in aliases}
             reachable |= {
                 f"tasks.{svc}"
                 for svc, spec in stack(st)["services"].items()

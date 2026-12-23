@@ -19,6 +19,20 @@ the alias kept returning that VIP next to the task IP even after the switch to
 dnsrr (#4998). The trigger was a direct restart of Traefik's task container, see
 "Never restart a task's container" in `../vps-traefik/README.md`.
 
+Traefik reaches the Keycloak relay as `tasks.socat-hp-keycloak` for a related
+reason. After a reboot and a change of a service's networks, the containers can
+keep the service's old VIP while the cluster records a new one and hands the old
+address to the next container that starts on the overlay. The `tasks.` name is
+always the running task. To compare the two for a service:
+
+```bash
+docker service inspect <service> --format '{{json .Endpoint.VirtualIPs}}'   # on a manager
+docker exec "$(docker ps -qf name=vps-traefik_traefik)" nslookup <alias>     # on the VPS
+```
+
+After every start of a new service on `vps-edge_proxy`, open a sign-in page, not
+only the root of the sign-in name.
+
 To check for the same fault on any overlay of a node:
 
 ```bash
