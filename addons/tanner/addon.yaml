@@ -10,7 +10,7 @@ description: >-
   its API, web UI and PHP sandbox.
 issues: [1099, 4838, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-tanner@sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643
+  ref: ghcr.io/xore-inc/honeypot-tanner@sha256:80a582a9279bca7fb7e6bb07394f6848aad25532d65ccf8b0594ea4fcb296a2b
   source: arcane/home/honeypot-tanner/tanner/tanner
 stack:
   name: tanner
@@ -54,7 +54,7 @@ stack:
       overlay only (#4629).
   compose:
     x-tanner-common: &tanner-common
-      image: ghcr.io/xore-inc/honeypot-tanner@sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643
+      image: ghcr.io/xore-inc/honeypot-tanner@sha256:80a582a9279bca7fb7e6bb07394f6848aad25532d65ccf8b0594ea4fcb296a2b
       read_only: true
       cap_drop: [ALL]
       security_opt: [no-new-privileges:true]
