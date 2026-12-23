@@ -39,6 +39,11 @@ Every event row (`GET /api/v1/events`, and the events of a session) may carry:
 (how a browser indexes a string), end exclusive. A clause without them is
 about the whole line. The field is absent when no rule matched.
 
+The items of a timeline (`GET /api/v1/entities/{id}/timeline`, `GET /api/v1/sources/{ip}/timeline`) that stand for
+an event whose title is its recorded line carry `recorded: true` and, when a rule matched, the same `reading`; the
+offsets then count into `title`. Items titled in our own words (an alert's signature, a captured payload, a fired
+canarytoken, an event that has only a kind) have neither.
+
 ## Adding a rule
 
 1. Measure first: which lines without a reading are most frequent
