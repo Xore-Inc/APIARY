@@ -1355,8 +1355,8 @@ Controls that hold on every runner host:
   (the SBOM stays an artifact of the run, 90 days).
 - **Every job starts on an empty work folder** (`job-clean.sh`, called by the job-started
   and the job-completed hook). Removed: the checkout with its `.git`, tool settings and
-  logins in the home directory, commands installed for the user, and the containers,
-  networks and volumes of the account's engine. A job whose folder cannot be emptied does
+  logins in the home directory, commands installed for the user, the account's files in
+  `/tmp`, and the containers, networks and volumes of the account's engine. A job whose folder cannot be emptied does
   not start.
 - **The caches stay**, and they are most of the speed advantage (#2565, #3405): toolchains
   (`_work/_tool`, `~/.rustup`, uv's Pythons), package caches (`~/.cargo/registry`, `~/go`,

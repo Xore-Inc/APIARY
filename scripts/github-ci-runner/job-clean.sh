@@ -6,8 +6,8 @@
 # last one. Runs as the runner account.
 #
 # Removed: the checkout (with its .git) and everything beside it, tool settings
-# and logins in the home directory, commands installed for the user, and the
-# containers, networks and volumes of the account's own engine.
+# and logins in the home directory, commands installed for the user, the
+# account's files in /tmp, and the containers, networks and volumes of the account's own engine.
 #
 # Kept, because they make the builds fast and are keyed by what they hold:
 # downloaded toolchains (_work/_tool, .rustup, .cargo/bin, uv's Pythons),
@@ -54,6 +54,21 @@ for entry in \
     remove "$HOME/$entry" || rc=1
   fi
 done
+
+# An account runs one job at a time, so its files here are from an earlier one.
+# .dotnet and the named pipes and sockets belong to the runner service itself.
+# Only the installed copy looks at the host's directories.
+temp_dirs=()
+case "$0" in
+  /opt/github-ci-runner-helpers/*) temp_dirs=(/tmp /var/tmp /dev/shm) ;;
+  *) [[ -z "${JOB_CLEAN_TEMP_DIR:-}" ]] || temp_dirs=("$JOB_CLEAN_TEMP_DIR") ;;
+esac
+if ((${#temp_dirs[@]})); then
+  while IFS= read -r -d '' entry; do
+    remove "$entry" || rc=1
+  done < <(find "${temp_dirs[@]}" -mindepth 1 -maxdepth 1 -user "$(id -u)" \
+    \( -type f -o -type d -o -type l \) ! -name .dotnet -print0 2>/dev/null)
+fi
 
 # Only ever the engine that belongs to this account, never the host's.
 socket="/run/user/$(id -u)/docker.sock"

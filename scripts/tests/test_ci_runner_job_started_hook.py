@@ -153,6 +153,17 @@ def test_the_completed_hook_cleans_and_never_fails(home):
     assert _files(home) == KEPT
 
 
+def test_temporary_files_of_earlier_jobs_are_removed(home, tmp_path):
+    temp = tmp_path / "temp"
+    (temp / "left-by-a-job").mkdir(parents=True)
+    (temp / "left-by-a-job" / "x").write_text("x")
+    (temp / "trace.log").write_text("x")
+    (temp / ".dotnet").mkdir()
+    os.mkfifo(temp / "clr-debug-pipe-1")
+    assert run_hook("push", MAIN, JOB_CLEAN_TEMP_DIR=str(temp)) == 0
+    assert {p.name for p in temp.iterdir()} == {".dotnet", "clr-debug-pipe-1"}
+
+
 def test_a_workspace_outside_a_runner_is_left_alone(home, tmp_path):
     other = tmp_path / "project"
     other.mkdir()
