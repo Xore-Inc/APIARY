@@ -56,4 +56,6 @@ is ([`docs/INCIDENT-PLAN.md`](../../docs/INCIDENT-PLAN.md)).
 Never scanned: captured samples, sandbox images and shares, container data,
 search data, backups. The scan does not cross into another file system, and the
 rest is `skip` in the private `malware-scan.conf`. Large build folders are
-`weekly`: only the Sunday scan reads them.
+`weekly`: only the Sunday scan reads them. On a host with many files it stops after
+`full-hours`, writes that into its journal and goes on from there a week later; it
+fails when no pass was completed for 35 days.
