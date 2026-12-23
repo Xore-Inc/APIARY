@@ -230,6 +230,21 @@ point of the guard. Confirm the old passphrase is saved in the password
 manager, then either write it back to `/etc/apiary-backup.pass` yourself or
 re-run with `CONFIRM_NEW_PASSPHRASE=1` to accept minting a fresh one.
 
+## Restore test
+
+`apiary-backup-restore-test.timer` on the backup host runs
+[`scripts/backup-restore-test.sh`](../scripts/backup-restore-test.sh) every
+quarter; a failure opens an alarm. On the homeserver it decrypts the newest
+archive into a private folder in memory, checks every part (checksum, required
+folders, keys, certificates, volume archives, operator documents), loads the
+identity database into a throwaway server without a network, and removes both.
+Nothing leaves the server; the output is counts and names of checks. Run it by
+hand after a change to the backup:
+
+```bash
+scripts/backup-restore-test.sh
+```
+
 ## Running it
 
 ### Required items and exit status
