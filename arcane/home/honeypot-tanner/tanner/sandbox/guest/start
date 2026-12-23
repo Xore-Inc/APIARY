@@ -8,7 +8,7 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 fail() {
   echo "emulator-vm: $*"
-  sleep 15
+  sleep 5
   echo b >/proc/sysrq-trigger
   sleep 60
 }
@@ -23,13 +23,21 @@ mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup || fail "no cgrou
 
 # The engine and everything it starts share 4 CPUs and 3 GiB.
 cg=/sys/fs/cgroup
-echo "+cpu +memory +pids" >$cg/cgroup.subtree_control
+echo "+cpu +memory +pids +hugetlb" >$cg/cgroup.subtree_control
 mkdir -p $cg/engine
 echo 3221225472 >$cg/engine/memory.max
 echo "400000 100000" >$cg/engine/cpu.max
 echo 16384 >$cg/engine/pids.max
+echo 0 >$cg/engine/hugetlb.2MB.max
+echo 0 >$cg/engine/hugetlb.1GB.max
 echo "+cpu +memory +pids" >$cg/engine/cgroup.subtree_control
 mkdir -p $cg/engine/daemon
+
+# Only 4.5 GiB stay usable, the rest is set aside in a pool that nothing in the
+# engine's group may take from. So the VM can't grow into the host's limit, where
+# it would hang. The pages are never touched and cost the host nothing.
+free_kib=$(awk '/^MemFree:/ {print $2}' /proc/meminfo)
+echo $(((free_kib - 4718592) / 2048)) >/proc/sys/vm/nr_hugepages
 
 # The container network. The VM itself has no card.
 ip link set lo up
@@ -46,6 +54,7 @@ ulimit -c unlimited
 ulimit -u unlimited
 
 sh -c 'echo $$ >/sys/fs/cgroup/engine/daemon/cgroup.procs
+echo -900 >/proc/self/oom_score_adj
 echo system_u:system_r:spc_t:s0 >/proc/self/attr/current 2>/dev/null
 exec dockerd --host=unix:///var/run/docker.sock --iptables=false --ip6tables=false \
   --ip-forward=false --cgroup-parent=/engine/containers' &

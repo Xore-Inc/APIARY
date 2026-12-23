@@ -32,7 +32,7 @@ ROOT = pathlib.Path("/var/lib/apiary-emulator-vm") / NAME
 VSOCK_PORT = 2375
 GIB = 1024**3
 # What the whole VM may take from the host.
-HOST_MEMORY = 6 * GIB
+HOST_MEMORY = 8 * GIB
 HOST_CPUS = 8
 FAILURES_BEFORE_RESTART = 3
 FIRST_MODULES = ("virtio_blk", "erofs")
@@ -149,7 +149,7 @@ def build() -> None:
         run("mkfs.erofs", "--quiet", str(work / "root.erofs"), str(tree))
         shutil.copyfile(f"/boot/vmlinuz-{kernel}", work / "vmlinuz")
         for name in ("root.erofs", "initramfs", "vmlinuz"):
-            os.chmod(work / name, 0o644)
+            os.chmod(work / name, 0o600)
             os.replace(work / name, ROOT / name)
     subprocess.run(["restorecon", "-R", str(ROOT)], check=False)
     stamp_file.write_text(json.dumps(stamp))

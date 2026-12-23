@@ -10,7 +10,7 @@ host itself.
 | Storage | none is kept; everything writable is in memory, a restart is a clean start |
 | Network | the VM has no network card |
 | Engine socket | leaves the VM over vsock; `apiary-emulator-relay` offers it as `/run/apiary-emulator/docker.sock`, which only the analysis service's user may open and only its container mounts |
-| Limits | engine and containers 4 CPUs and 3 GiB; the whole VM 8 CPUs and 6 GiB of the host |
+| Limits | engine and containers 4 CPUs and 3 GiB; the whole VM 8 CPUs and 8 GiB of the host, in practice at most about 6.5 GiB |
 
 `emulator-vm.py` builds, starts, stops and checks it; `units/` are its systemd units.
 

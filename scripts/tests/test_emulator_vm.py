@@ -37,7 +37,7 @@ class DomainTests(unittest.TestCase):
         self.assertIsNotNone(disks[0].find("readonly"))
 
     def test_the_host_limits_memory_and_cpu(self) -> None:
-        self.assertEqual(int(self.domain.find("memtune/hard_limit").text), 6 * 1024**3)
+        self.assertEqual(int(self.domain.find("memtune/hard_limit").text), 8 * 1024**3)
         self.assertEqual(
             self.domain.find("memtune/swap_hard_limit").text,
             self.domain.find("memtune/hard_limit").text,
