@@ -307,6 +307,12 @@ async fn store_page_excluding(
     if let Some(field) = counted {
         with_counts(&mut body, field, q);
     }
+    store_answer(state, indices, body, q).await
+}
+
+/// Runs a list search and answers its page: by cursor when the caller asks for
+/// one, else by offset.
+async fn store_answer(state: &AppState, indices: &[&str], body: Value, q: &StoreQuery) -> anyhow::Result<Value> {
     if q.paging.as_deref() == Some("cursor") {
         let size = q.size.clamp(1, 100);
         let page = state.es.search_cursor(indices, body, size, q.after.as_deref()).await?;
@@ -439,6 +445,7 @@ pub async fn attackers(
     get,
     path = "/api/v1/recordings",
     summary = "TTY recording store.",
+    description = "One row per recorded session, newest first. `size_display` and `duration_display` are the values written out (`4.0 KB`, `5 m 3 s`), beside the raw `size_bytes` and `duration_ms`.",
     params(
         ("offset" = inline(Option<contract::NonNegativeInt>), Query, description = "Result window start."),
         ("size" = inline(Option<contract::PositiveInt>), Query, description = "Page size."),
@@ -489,64 +496,217 @@ pub async fn recordings(
         .as_array()
         .into_iter()
         .flatten()
-        .map(|hit| {
-            let source = &hit["_source"];
-            let honeypot = &source["honeypot"];
-            // The tunnel endpoint appears here on 18% of close events, where
-            // enrichment did not rewrite the address (#1714). Rendering it as
-            // the attacker invites an operator to investigate our own
-            // infrastructure, so it is reported as no attribution at all.
-            // A relay address means enrichment did not recover the client;
-            // do not present the relay as the attacker (#1714).
-            let raw_ip = source["source"]["ip"].as_str().unwrap_or("");
-            let src_ip = if raw_ip.is_empty() || raw_ip == crate::fleet::tunnel_peer_ip() {
-                ""
-            } else {
-                raw_ip
-            };
-            json!({
-                "when": source["@timestamp"].as_str().unwrap_or(""),
-                "src_ip": src_ip,
-                // ISO alpha-2, matching every other country badge in the
-                // dashboard: the badge shows the code, lib/country.ts resolves
-                // the full name into its tooltip (#1718).
-                "country": source["source"]["geo"]["country_iso_code"].as_str().unwrap_or(""),
-                "session": honeypot["session"].as_str().unwrap_or(""),
-                "shasum": honeypot["shasum"].as_str().unwrap_or(""),
-                "size_bytes": honeypot["size"].as_u64().unwrap_or(0),
-                "duration_ms": honeypot["duration_ms"].as_u64().unwrap_or(0),
-            })
-        })
+        .map(|hit| recording_row(&hit["_source"]))
         .collect();
     Ok(Json(page_answer(total, &q, rows)))
+}
+
+/// One recorded session of the list, from its close event.
+fn recording_row(source: &Value) -> Value {
+    let honeypot = &source["honeypot"];
+    // The tunnel endpoint appears here on 18% of close events, where
+    // enrichment did not rewrite the address (#1714). Rendering it as
+    // the attacker invites an operator to investigate our own
+    // infrastructure, so it is reported as no attribution at all.
+    // A relay address means enrichment did not recover the client;
+    // do not present the relay as the attacker (#1714).
+    let raw_ip = source["source"]["ip"].as_str().unwrap_or("");
+    let src_ip = if raw_ip.is_empty() || raw_ip == crate::fleet::tunnel_peer_ip() {
+        ""
+    } else {
+        raw_ip
+    };
+    let size = honeypot["size"].as_u64().unwrap_or(0);
+    let duration = honeypot["duration_ms"].as_u64().unwrap_or(0);
+    json!({
+        "when": source["@timestamp"].as_str().unwrap_or(""),
+        "src_ip": src_ip,
+        // ISO alpha-2, matching every other country badge in the
+        // dashboard: the badge shows the code, lib/country.ts resolves
+        // the full name into its tooltip (#1718).
+        "country": source["source"]["geo"]["country_iso_code"].as_str().unwrap_or(""),
+        "session": honeypot["session"].as_str().unwrap_or(""),
+        "shasum": honeypot["shasum"].as_str().unwrap_or(""),
+        "size_bytes": size,
+        "size_display": crate::display::bytes(size),
+        "duration_ms": duration,
+        "duration_display": crate::display::duration_ms(i64::try_from(duration).unwrap_or(i64::MAX)),
+    })
+}
+
+const ALERT_INDEX: &str = "dashboard-alert-state-v1";
+
+/// What `/api/v1/alerts` takes beside the store parameters (dash#846).
+#[derive(Deserialize, Default)]
+pub struct AlertFilters {
+    /// Text to find in an alert's message or key, in any case.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// `new` (not acknowledged) or `acknowledged`; unset or `all` is both.
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+/// The most characters of `text` an alert search reads.
+const ALERT_TEXT_MAX: usize = 120;
+
+/// The open alerts, as every other read of this store counts them: an alert
+/// without the flag was never acknowledged.
+fn acknowledged_clause(acknowledged: bool) -> Value {
+    let flag = json!({"term": {"Acknowledged": true}});
+    if acknowledged { flag } else { json!({"bool": {"must_not": [flag]}}) }
+}
+
+fn alert_state_clause(state: Option<&str>) -> Result<Option<Value>, String> {
+    match state.map(str::trim) {
+        None | Some("") | Some("all") => Ok(None),
+        Some("new") => Ok(Some(acknowledged_clause(false))),
+        Some("acknowledged") => Ok(Some(acknowledged_clause(true))),
+        Some(_) => Err("state must be new, acknowledged or all".into()),
+    }
+}
+
+/// `*text*`, with the operator's own `*`, `?` and `\` taken literally.
+fn contains_pattern(text: &str) -> Value {
+    let mut pattern = String::from("*");
+    for c in text.chars() {
+        if matches!(c, '*' | '?' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern.push('*');
+    json!({"value": pattern, "case_insensitive": true})
+}
+
+/// Alerts whose message or key contains `text`, exactly as typed but in any
+/// case. None when there is nothing to look for.
+///
+/// `Message` is an analyzed field, so it can only be asked for its words. The
+/// whole text is therefore compared with the stored message
+/// ([`alert_runtime`]), and to keep that from reading every document of the
+/// store, the message must first hold each run of ASCII letters and digits of
+/// `text` inside one of its words, which the index answers. (A run cannot be
+/// split over two words: the analyzer never cuts between two letters or
+/// digits, except in a word of more than 255 characters.)
+pub(crate) fn alert_text_filter(text: Option<&str>) -> Option<Value> {
+    let needle: String = text?.trim().chars().take(ALERT_TEXT_MAX).collect();
+    let needle = needle.trim_end();
+    if needle.is_empty() {
+        return None;
+    }
+    let mut message: Vec<Value> = needle
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|run| !run.is_empty())
+        .map(|run| json!({"wildcard": {"Message": contains_pattern(run)}}))
+        .collect();
+    message.push(json!({"wildcard": {MESSAGE_WHOLE: contains_pattern(needle)}}));
+    Some(json!({"bool": {
+        "should": [
+            {"wildcard": {"Key": contains_pattern(needle)}},
+            {"bool": {"filter": message}}
+        ],
+        "minimum_should_match": 1
+    }}))
+}
+
+const MESSAGE_WHOLE: &str = "message_whole";
+
+/// The stored message as one value, for [`alert_text_filter`].
+fn alert_runtime() -> Value {
+    json!({MESSAGE_WHOLE: {
+        "type": "keyword",
+        "script": {"source": "def m = params._source.Message; if (m != null) { emit(m.toString()); }"}
+    }})
+}
+
+/// Every clause at once; the whole store when there is none.
+fn all_of(clauses: Vec<Value>) -> Value {
+    if clauses.is_empty() { json!({"match_all": {}}) } else { json!({"bool": {"filter": clauses}}) }
+}
+
+/// One search that counts the window's alerts by state: `counts` over the
+/// whole window, `matching` over those the text also finds.
+fn alert_counts_body(window: Option<Value>, text: Option<Value>) -> Value {
+    let by_state = json!({
+        "new": {"filter": acknowledged_clause(false)},
+        "acknowledged": {"filter": acknowledged_clause(true)}
+    });
+    let mut aggs = by_state.clone();
+    if let Some(text) = &text {
+        aggs["matching"] = json!({"filter": text, "aggs": by_state});
+    }
+    let mut body = json!({"size": 0, "track_total_hits": true, "query": all_of(window.into_iter().collect()), "aggs": aggs});
+    if text.is_some() {
+        body["runtime_mappings"] = alert_runtime();
+    }
+    body
+}
+
+fn alert_counts(aggs: &Value) -> Value {
+    let count = |name: &str| aggs[name]["doc_count"].as_u64().unwrap_or(0);
+    let (new, acknowledged) = (count("new"), count("acknowledged"));
+    json!({"all": new + acknowledged, "new": new, "acknowledged": acknowledged})
 }
 
 #[utoipa::path(
     get,
     path = "/api/v1/alerts",
     summary = "Alert-state store.",
+    description = "Newest first by `LastSeen`. `text` and `state` narrow the list before it is paged, so an alert older than the first page is found; `total` counts what they leave. `aggs=counts` adds `counts` ({all, new, acknowledged} over the whole window, whatever the filters) and `matching` (the same over the alerts `text` finds; equal to `counts` without a text).",
     params(
         ("offset" = inline(Option<contract::NonNegativeInt>), Query, description = "Result window start."),
         ("size" = inline(Option<contract::PositiveInt>), Query, description = "Page size."),
         ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string."),
+        ("text" = inline(Option<String>), Query, description = "Keeps the alerts whose message or key contains this text, in any case. Plain text, not a Lucene query; the first 120 characters count."),
+        ("state" = inline(Option<String>), Query, description = "`new` (not acknowledged), `acknowledged`, or `all` (the default)."),
         ("ip" = inline(Option<String>), Query, description = "Narrow to one source address."),
-        ("aggs" = inline(Option<String>), Query, description = "`sources` adds the payload-inventory source buckets; anything else is ignored."),
+        ("aggs" = inline(Option<String>), Query, description = "`counts` adds the counts by state over the whole window; anything else is ignored."),
+        ("since" = inline(Option<String>), Query, description = "Window of a store sorted by a date: `all`, or a duration such as `24h` or `7d`. from/to replace it. Unset, the store is unbounded."),
+        ("from" = inline(Option<String>), Query, description = "Window start, RFC 3339, inclusive. Replaces since."),
+        ("to" = inline(Option<String>), Query, description = "Window end, RFC 3339, inclusive. Replaces since."),
+        ("paging" = inline(Option<String>), Query, description = "`cursor` pages by search_after on one point-in-time snapshot, newest first, past the 10,000-row offset window; the answer carries `next`."),
+        ("after" = inline(Option<String>), Query, description = "The `next` cursor of the page before (with paging=cursor), sent with the same filters. A cursor older than two minutes is answered 410."),
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 410, description = "The cursor's snapshot has expired; start the list again.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
 pub async fn alerts(
     State(state): State<AppState>,
     Query(q): Query<StoreQuery>,
+    Query(filters): Query<AlertFilters>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    store_page(&state, &["dashboard-alert-state-v1"], "LastSeen", "date", &q, None)
-        .await
-        .map(Json)
-        .map_err(bad_gateway)
+    check_store_query(&q, "LastSeen")?;
+    let by_state = alert_state_clause(filters.state.as_deref()).map_err(bad_request)?;
+    let text = alert_text_filter(filters.text.as_deref());
+    let window = crate::store_window::window_clause("LastSeen", q.since.as_deref(), q.from.as_deref(), q.to.as_deref()).map_err(bad_request)?;
+    let lucene = q.q.as_deref().map(str::trim).filter(|text| !text.is_empty());
+    let clauses: Vec<Value> = lucene
+        .map(|text| json!({"query_string": {"query": text, "default_operator": "AND"}}))
+        .into_iter()
+        .chain(by_state)
+        .chain(text.clone())
+        .collect();
+    let mut body = store_search_body("LastSeen", "date", &q, Some(all_of(window.clone().into_iter().chain(clauses).collect())), &[]);
+    if text.is_some() {
+        body["runtime_mappings"] = alert_runtime();
+    }
+    let page = store_answer(&state, &[ALERT_INDEX], body, &q);
+    if q.aggs.as_deref() != Some("counts") {
+        return page.await.map(Json).map_err(store_error);
+    }
+    let counted = state.es.search_index(&[ALERT_INDEX], alert_counts_body(window, text));
+    let (page, counted) = tokio::join!(page, counted);
+    let (mut page, counted) = (page.map_err(store_error)?, counted.map_err(bad_gateway)?);
+    let aggs = &counted["aggregations"];
+    page["counts"] = alert_counts(aggs);
+    page["matching"] = if aggs["matching"].is_object() { alert_counts(&aggs["matching"]) } else { page["counts"].clone() };
+    Ok(Json(page))
 }
 
 /// The payload inventory's free-text search (`?q=` on /api/v1/payloads).
@@ -717,7 +877,7 @@ pub async fn acknowledge(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     state
         .es
-        .update_doc("dashboard-alert-state-v1", &key, json!({"Acknowledged": body.ack}))
+        .update_doc(ALERT_INDEX, &key, json!({"Acknowledged": body.ack}))
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
     Ok(Json(json!({"ok": true, "key": key, "ack": body.ack})))
@@ -768,13 +928,12 @@ pub async fn acknowledge_all(
     State(state): State<AppState>,
     Json(body): Json<AckAllBody>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    const INDEX: &str = "dashboard-alert-state-v1";
     let now = chrono::Utc::now().to_rfc3339();
     let as_of = body.as_of.as_deref().unwrap_or(&now);
     let query = open_alerts(&body, as_of).map_err(bad_request)?;
     let found = state
         .es
-        .search_index(&[INDEX], json!({"size": 0, "track_total_hits": true, "query": query}))
+        .search_index(&[ALERT_INDEX], json!({"size": 0, "track_total_hits": true, "query": query}))
         .await
         .map_err(bad_gateway)?;
     let matching = found["hits"]["total"]["value"].as_u64().unwrap_or(0);
@@ -786,7 +945,7 @@ pub async fn acknowledge_all(
     while started.elapsed() < ACK_ALL_BUDGET {
         let changed = state
             .es
-            .update_by_query(&[INDEX], query.clone(), "ctx._source.Acknowledged = true", json!({}), Some(ACK_ALL_BATCH))
+            .update_by_query(&[ALERT_INDEX], query.clone(), "ctx._source.Acknowledged = true", json!({}), Some(ACK_ALL_BATCH))
             .await
             .map_err(bad_gateway)?;
         if changed == 0 {
@@ -1166,6 +1325,78 @@ mod store_config_tests {
         ] {
             assert!(full_document.get(kept).is_some(), "excludes dropped {kept} along with the credential");
         }
+    }
+}
+
+#[cfg(test)]
+mod alert_list_tests {
+    use super::*;
+
+    #[test]
+    fn a_recording_writes_its_size_and_length_out_beside_the_numbers() {
+        let row = recording_row(&json!({
+            "@timestamp": "2026-12-14T05:20:37Z", "source": {"ip": "192.0.2.7"},
+            "honeypot": {"session": "a1b2c3", "shasum": "ab", "size": 1536, "duration_ms": 303_000}
+        }));
+        assert_eq!((row["size_bytes"].as_u64(), row["size_display"].as_str()), (Some(1536), Some("1.5 KB")));
+        assert_eq!((row["duration_ms"].as_u64(), row["duration_display"].as_str()), (Some(303_000), Some("5 m 3 s")));
+        assert_eq!(row["src_ip"], "192.0.2.7");
+        // A close event without them reads as the zero it always sent.
+        let bare = recording_row(&json!({}));
+        assert_eq!((bare["size_display"].as_str(), bare["duration_display"].as_str()), (Some("0 B"), Some("0 ms")));
+    }
+
+    #[test]
+    fn a_state_is_one_of_the_lists_two_or_both() {
+        for both in [None, Some(""), Some(" "), Some("all")] {
+            assert_eq!(alert_state_clause(both), Ok(None));
+        }
+        let flag = json!({"term": {"Acknowledged": true}});
+        assert_eq!(alert_state_clause(Some("acknowledged")), Ok(Some(flag.clone())));
+        // An alert without the flag is a new one.
+        assert_eq!(alert_state_clause(Some("new")), Ok(Some(json!({"bool": {"must_not": [flag]}}))));
+        assert!(alert_state_clause(Some("open; drop")).is_err());
+    }
+
+    #[test]
+    fn a_text_is_looked_for_whole_in_the_message_and_in_the_key() {
+        assert_eq!(alert_text_filter(None), None);
+        assert_eq!(alert_text_filter(Some("  ")), None);
+        let filter = alert_text_filter(Some(" risk=critical (UN ")).unwrap();
+        let should = &filter["bool"]["should"];
+        assert_eq!(should[0], json!({"wildcard": {"Key": {"value": "*risk=critical (UN*", "case_insensitive": true}}}));
+        let message = should[1]["bool"]["filter"].as_array().unwrap();
+        let words: Vec<&str> = message.iter().filter_map(|c| c["wildcard"]["Message"]["value"].as_str()).collect();
+        assert_eq!(words, ["*risk*", "*critical*", "*UN*"], "the words the index narrows by");
+        assert_eq!(message[3]["wildcard"][MESSAGE_WHOLE]["value"], "*risk=critical (UN*", "and the text as typed");
+        assert_eq!(filter["bool"]["minimum_should_match"], 1);
+    }
+
+    #[test]
+    fn the_operator_s_own_wildcards_are_plain_characters() {
+        assert_eq!(contains_pattern("a*b?c\\d")["value"], "*a\\*b\\?c\\\\d*");
+        // Nothing but signs: no word to narrow by, still a whole-text search.
+        let filter = alert_text_filter(Some("*")).unwrap();
+        assert_eq!(filter["bool"]["should"][1]["bool"]["filter"], json!([{"wildcard": {MESSAGE_WHOLE: {"value": "*\\**", "case_insensitive": true}}}]));
+        // A long text is cut at whole characters.
+        let long = "ä".repeat(500);
+        let value = alert_text_filter(Some(&long)).unwrap()["bool"]["should"][0]["wildcard"]["Key"]["value"].as_str().unwrap().chars().count();
+        assert_eq!(value, ALERT_TEXT_MAX + 2);
+    }
+
+    #[test]
+    fn the_counts_cover_the_window_and_the_matches_the_text() {
+        let window = json!({"range": {"LastSeen": {"gte": "now-7d"}}});
+        let plain = alert_counts_body(Some(window.clone()), None);
+        assert_eq!(plain["query"], json!({"bool": {"filter": [window]}}));
+        assert_eq!(plain["size"], 0);
+        assert!(plain.get("runtime_mappings").is_none() && plain["aggs"].get("matching").is_none());
+        let text = alert_text_filter(Some("ghidra"));
+        let both = alert_counts_body(None, text.clone());
+        assert_eq!(both["query"], json!({"match_all": {}}), "the text narrows the matches, never the counts");
+        assert_eq!(Some(both["aggs"]["matching"]["filter"].clone()), text);
+        assert!(both["runtime_mappings"][MESSAGE_WHOLE].is_object());
+        assert_eq!(alert_counts(&json!({"new": {"doc_count": 7}, "acknowledged": {"doc_count": 3}})), json!({"all": 10, "new": 7, "acknowledged": 3}));
     }
 }
 

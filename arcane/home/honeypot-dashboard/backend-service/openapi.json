@@ -66,6 +66,24 @@
             }
           },
           {
+            "description": "Keeps the alerts whose message or key contains this text, in any case. Plain text, not a Lucene query; the first 120 characters count.",
+            "in": "query",
+            "name": "text",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`new` (not acknowledged), `acknowledged`, or `all` (the default).",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Narrow to one source address.",
             "in": "query",
             "name": "ip",
@@ -75,9 +93,54 @@
             }
           },
           {
-            "description": "`sources` adds the payload-inventory source buckets; anything else is ignored.",
+            "description": "`counts` adds the counts by state over the whole window; anything else is ignored.",
             "in": "query",
             "name": "aggs",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window of a store sorted by a date: `all`, or a duration such as `24h` or `7d`. from/to replace it. Unset, the store is unbounded.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window start, RFC 3339, inclusive. Replaces since.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window end, RFC 3339, inclusive. Replaces since.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`cursor` pages by search_after on one point-in-time snapshot, newest first, past the 10,000-row offset window; the answer carries `next`.",
+            "in": "query",
+            "name": "paging",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next` cursor of the page before (with paging=cursor), sent with the same filters. A cursor older than two minutes is answered 410.",
+            "in": "query",
+            "name": "after",
             "required": false,
             "schema": {
               "type": "string"
@@ -112,6 +175,16 @@
               }
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "410": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The cursor's snapshot has expired; start the list again."
           },
           "502": {
             "content": {
