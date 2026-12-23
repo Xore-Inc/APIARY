@@ -5,7 +5,8 @@ gateway, as a stack pinned to the edge node (`node.labels.edge == true`):
 
 | service | was (Compose) | network, alias | forwards to |
 |---|---|---|---|
-| `http`, `snare`, `canarytokens`, `hellpot`, `galah`, `keycloak` | `socat-hp-<name>` | `vps-edge_proxy`, `socat-hp-<name>` | `10.8.0.2`, the same ports as before |
+| `http`, `snare`, `canarytokens`, `hellpot`, `galah` | `socat-hp-<name>` | `vps-edge_proxy`, `socat-hp-<name>` | `10.8.0.2`, the same ports as before |
+| `keycloak` | `socat-hp-keycloak` | `vps-edge_proxy`, `socat-hp-keycloak` | `10.8.0.2:18080`, as an HTTP relay (below) |
 | `dashboard-next` | `socat-hp-dashboard-next` | `vps-edge_dashboard`, `socat-hp-dashboard-next` | `10.8.0.2:19092` |
 | `canarytokens-dns` | `socat-hp-canarytokens-dns` | host network, UDP6 `:53` | `10.8.0.2:19354` |
 | `oidc-traefik` | `oidc-traefik` | `vps-edge_traefik-gw`, `oidc-traefik` | `traefik:8081` |
@@ -64,3 +65,11 @@ else uses. `vps/homeserver-admin-guard.sh` lets that bridge open Keycloak's port
 homeserver, lets Arcane's edge agent open Arcane's port, and drops every other flow
 from this host to the homeserver's admin ports. `vps/install-homeserver-admin-guard.sh`
 makes the network and has to run before this stack is deployed.
+
+It speaks HTTP, unlike the other bridges, because of one header. Keycloak
+records the first address of `X-Forwarded-For` as the client's, in the sign-in
+events and in the lockout record. The relay hands it exactly one address: the
+one the delivery network reports for its own connection, or the peer's on a
+direct connection. Host, path, cookies and `X-Forwarded-Proto` pass unchanged.
+The rules, and the reason for each, are in `vps/keycloak-relay/nginx.conf`; its
+image comes from CI like the other ones and is pinned by digest here.
