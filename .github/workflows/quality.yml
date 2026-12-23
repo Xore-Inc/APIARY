@@ -79,8 +79,8 @@ jobs:
   #     skipped.
   #
   # #2565: the no-docker CI-runner design is retired. The runner's
-  # dedicated user now carries a docker-group membership (the same grant
-  # github-deploy-runner always had) and the host ships node 22, the
+  # dedicated user has a rootless engine of its own (#5184) and the host
+  # ships node 22, the
   # redis-server binary, shellcheck and the playwright 1.62.1 chromium
   # library set for its user -- preinstalled, because the user still has
   # no sudo by design and every sudo-apt path in a check would otherwise
@@ -789,8 +789,8 @@ jobs:
     # Per-row executor routing (#2389, widened by #2565): `home: true`
     # marks matrix rows whose whole run needs nothing beyond checkout
     # files, this workflow's own setup interpreters, pip installs, and --
-    # since #2565 retired the runner's no-docker design -- the docker
-    # daemon the runner user now drives via its docker-group membership.
+    # since #2565 retired the runner's no-docker design -- the runner
+    # account's own container engine (#5184).
     # Eligibility under the ORIGINAL (docker-less) criterion was audited
     # by executing every candidate in a docker-less, sudo-less
     # environment with the pip-flavored rows re-run in clean venvs -- the
@@ -1227,8 +1227,8 @@ jobs:
           # the pin, not days later in a gate. Builds both images exactly as the host does and
           # runs them with the gateway's own limits (sandbox/netgw/image-smoke.sh). The guest
           # probes of the mode gates need KVM and run in sandbox/rebuild-netgw-images.sh.
+          # Not `home`: an image build with package installs, see containers.yml.
           - name: Sandbox gateway images behave under load (#4363)
-            home: true
             run: |
               tag="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
               trap 'docker rmi -f "apiary-ci/sandbox-inetsim:$tag" "apiary-ci/sandbox-netgw:$tag" >/dev/null 2>&1 || true' EXIT

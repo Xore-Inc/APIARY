@@ -61,6 +61,12 @@ jobs:
       actions: write
     with:
       ci_homeserver_prs: ${{ vars.CI_HOMESERVER_PRS || '' }}
+      # #5184: images are built on GitHub-hosted runners, on main as on pull
+      # requests. The CI accounts' own engines run the tests' containers;
+      # package installs inside an image build do not work there, because the
+      # hosts' endpoint protection answers them with a certificate the build
+      # does not know. Way back: remove this line.
+      force_github_hosted: "true"
 
   # #4995: which images this run builds. Only those whose build context, list
   # entry or CI scripts changed since the PR's base or, on main, since the last
