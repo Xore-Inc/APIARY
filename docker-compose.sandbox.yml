@@ -121,7 +121,7 @@ services:
   # identically to everything else in this repository.
   suricata:
     <<: *gateway-defaults
-    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:bace05214c642985ac645130840c0b010be45b17c83b344f06a94f257cc3fa72
+    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:8dadf56ec0be652a43abf2bf4ca04434d97b04167795727ea488443f04323e2e
     container_name: sbx-suricata
     network_mode: host
     cap_drop:

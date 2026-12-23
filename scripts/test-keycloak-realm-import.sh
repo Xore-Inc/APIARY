@@ -137,7 +137,7 @@ docker run -d --name "${kc}" --network "${network}" -p "127.0.0.1:${kc_port}:808
   -e "KC_HOSTNAME=http://127.0.0.1:${kc_port}" -e KC_HTTP_ENABLED=true -e KC_HEALTH_ENABLED=true \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=test-admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=test-only-not-real \
   -v "${rendered_realm}:/opt/keycloak/data/import/apiary-realm.json:ro" \
-  ghcr.io/xore-inc/base-keycloak:26.8.4@sha256:89b191f6dc6834fd8794dd21c5c7b4be6a8c138089d212bead3717809d442a89 \
+  ghcr.io/xore-inc/base-keycloak:26.8.4@sha256:c351a5d4141f8e45082ec5d8450a4ccc9f7aa4f4b093a1423d0b401e81203071 \
   start --http-port=8080 --import-realm >/dev/null
 
 printf 'Waiting for realm import against a real Postgres (up to 240s)...\n'
