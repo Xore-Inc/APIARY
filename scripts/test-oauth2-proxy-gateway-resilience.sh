@@ -182,7 +182,7 @@ docker run -d --name "${kc}" --network "${network}" \
   -e KC_DB_USERNAME=keycloak -e KC_DB_PASSWORD=test-only-not-real \
   -e "KC_HOSTNAME=http://${kc}:8080" -e KC_HTTP_ENABLED=true -e KC_HEALTH_ENABLED=true \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=test-admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=test-only-not-real \
-  ghcr.io/xore-inc/base-keycloak:26.8.4@sha256:b5ddfeaf2972bde943461581d4a41fdec941397e4a180c4577ef6c5caa517056 \
+  ghcr.io/xore-inc/base-keycloak:26.8.4@sha256:1442b81991da873545b0d5b527630f27fd4366c2ff918719c9dc53cf9149b9f7 \
   start --http-port=8080 >/dev/null
 
 printf 'Waiting for the disposable Keycloak...\n'
