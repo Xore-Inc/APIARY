@@ -8,4 +8,4 @@ FROM nginx:1.31.11-alpine-slim@sha256:16e1ee2677b0d3bd86f318c5d92e53e77fd84ee60a
 
 RUN apk --no-cache -U upgrade
 
-USER nginx
+USER 101:101
