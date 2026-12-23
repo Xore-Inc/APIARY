@@ -121,6 +121,10 @@ class VpsTraefikStackTest(unittest.TestCase):
         self.assertEqual(external_names(APPS), {"proxy": "vps-edge_proxy"})
         self.assertIn("vps-edge_proxy", nets.values())
         reachable |= {s["container_name"] for s in APPS["services"].values()}
+        # The front page's stack joins the same overlay from outside (#5167).
+        site = stack("website")
+        self.assertEqual(external_names(site), {"proxy": "vps-edge_proxy"})
+        reachable |= aliases_on(site, "proxy")
 
         http = DYNAMIC["http"]
         used = {r["service"] for r in http["routers"].values()}
