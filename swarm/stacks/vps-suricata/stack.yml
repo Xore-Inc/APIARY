@@ -54,7 +54,7 @@ x-deploy: &deploy
 
 services:
   suricata:
-    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:bace05214c642985ac645130840c0b010be45b17c83b344f06a94f257cc3fa72
+    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:770a6ae67dc0de1014c3d46adcd8a1f85ddcc766baa122f70dd3b21c4eb560ba
     entrypoint: ["/bin/bash", "-c"]
     command:
       - >-
@@ -112,7 +112,7 @@ services:
         apiary.pause.reason: "passive IDS: a pause only leaves a gap in eve.json and the pcaps"
 
   rules-refresh:
-    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:bace05214c642985ac645130840c0b010be45b17c83b344f06a94f257cc3fa72
+    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:770a6ae67dc0de1014c3d46adcd8a1f85ddcc766baa122f70dd3b21c4eb560ba
     entrypoint: ["/bin/sh", "/usr/local/bin/suricata-rules-refresh.sh"]
     # Fetches the rule sources over the VPS's own network path, as before.
     networks: [hostnet]
