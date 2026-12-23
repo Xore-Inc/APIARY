@@ -39,6 +39,23 @@ Every event row (`GET /api/v1/events`, and the events of a session) may carry:
 (how a browser indexes a string), end exclusive. A clause without them is
 about the whole line. The field is absent when no rule matched.
 
+The offsets quote the **decisive part** of a command, the part the sentence
+turns on: the address a file is fetched from, the file that is made
+executable, started, read or deleted, the directory that is entered, the tool
+that is asked for, the word that is decoded (without the quotes around it).
+The dashboard marks that part.
+
+Some sentences are about a command as a whole: `uname -a`, a console word such
+as `enable`, a search through several directories. Such a clause carries
+`"whole_command": true`. Its offsets then span the command, to say which one
+of a chain it is about, and the dashboard marks nothing in it: a mark on every
+command from end to end would say nothing.
+
+```json
+{"text": "Asks for the system name and kernel version.", "rule": "shell.system-info",
+ "fields": ["honeypot.input"], "start": 14, "end": 22, "whole_command": true}
+```
+
 The items of a timeline (`GET /api/v1/entities/{id}/timeline`, `GET /api/v1/sources/{ip}/timeline`) that stand for
 an event whose title is its recorded line carry `recorded: true` and, when a rule matched, the same `reading`; the
 offsets then count into `title`. Items titled in our own words (an alert's signature, a captured payload, a fired
@@ -51,6 +68,8 @@ canarytoken, an event that has only a kind) have neither.
    document per line; it prints counts only).
 2. Add the rule in `readings.rs` with a test for what it reads **and** a test
    for a near miss that must stay without a reading.
+   A shell rule also says which word is its decisive part, or `None` when the
+   sentence is about the command as a whole; test what it points at.
 3. Use invented values in tests (documentation addresses such as
    `198.51.100.7`), never captured ones.
 
