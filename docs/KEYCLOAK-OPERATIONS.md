@@ -41,7 +41,7 @@ addresses, passwords, client secrets, cookies, and realm users out of Git.
 - Two more confidential clients, `arcane` and `auth-events-poller`, live
   entirely on the homeserver side and never touch the VPS at all. Realm
   total: eight confidential clients across three surfaces (§3).
-- `Xore/auth-backend` supplies only the read-only `themes/apiary` directory.
+- `Xore-Inc/auth-backend` supplies only the read-only `themes/apiary` directory.
 
 ## Files and host paths
 
@@ -49,7 +49,7 @@ addresses, passwords, client secrets, cookies, and realm users out of Git.
 |---|---|---|
 | Settings of the host tools | `arcane/home/honeypot-keycloak/.env.example` | `/var/dockge/stacks/honeypot-keycloak/.env` |
 | Realm template | `arcane/home/honeypot-keycloak/keycloak/realm/apiary-realm.json` | `/var/dockge/stacks/honeypot-keycloak/keycloak/realm/` |
-| Theme | `Xore/auth-backend:themes/apiary` | `/var/dockge/stacks/honeypot-keycloak/theme/apiary` |
+| Theme | `Xore-Inc/auth-backend:themes/apiary` | `/var/dockge/stacks/honeypot-keycloak/theme/apiary` |
 | Keycloak secrets | none | `/var/dockge/stacks/honeypot-keycloak/secrets` (the stack also reads `public-domain` there) |
 | Swarm stack | `swarm/stacks/keycloak/stack.yml` | Arcane sync `swarm-keycloak` |
 | VPS Compose | `vps/docker-compose.yml` | existing VPS stack directory |
