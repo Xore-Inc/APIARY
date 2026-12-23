@@ -206,11 +206,30 @@ fn find_user<'a>(doc: &'a mut Value, subject: &str) -> Option<&'a mut Value> {
     users_array(doc).iter_mut().find(|u| u["subject"].as_str() == Some(subject))
 }
 
+/// The one look of the dashboard ("Verbatim", dashboard #820). There is no
+/// choice of palette any more: light or dark and high contrast are the
+/// `theme` and `high_contrast` preferences, as before.
+const LOOK: &str = "verbatim";
+
+/// Moves a stored palette to the look; true when something changed.
+///
+/// Every earlier choice is moved, whatever it was: one of APIARY's nine
+/// palettes, one of Astryx's own themes, the old dashboard's "default", or a
+/// name no build ever offered. The dashboard renders what it is handed, so
+/// the move happens here, where the choice is stored.
+fn move_to_look(preferences: &mut Value) -> bool {
+    if preferences["palette"].as_str() == Some(LOOK) {
+        return false;
+    }
+    preferences["palette"] = json!(LOOK);
+    true
+}
+
 fn default_preferences(timezone: &str) -> Value {
     let tz = if timezone.trim().is_empty() { "browser" } else { timezone.trim() };
     json!({
         "theme": "system",
-        "palette": "claude",
+        "palette": LOOK,
         "density": "comfortable",
         "reduced_motion": "system",
         "collapsed_sidebar": false,
@@ -297,6 +316,9 @@ pub async fn get(
     }
     let answer = mutate_users(&state, |doc| {
         if let Some(user) = find_user(doc, &query.subject) {
+            // A stored choice of an earlier theme is moved on the first read
+            // and written back, so it is moved once, not on every read.
+            let moved = move_to_look(&mut user["preferences"]);
             let answer = json!({
                 "preferences": user["preferences"].clone(),
                 "revision": user["preferences_revision"].as_i64().unwrap_or(0),
@@ -306,7 +328,7 @@ pub async fn get(
             if touch {
                 user["last_seen_at"] = json!(now.to_rfc3339());
             }
-            return Ok((answer, touch));
+            return Ok((answer, touch || moved));
         }
         let projection = new_projection(&query.subject, &query.username, &query.role, &query.timezone);
         let answer = json!({"preferences": projection["preferences"].clone(), "revision": 0});
@@ -403,12 +425,10 @@ fn one_of_int(field: &str, value: &Option<i64>, allowed: &[i64], problems: &mut 
 
 /// A theme name is checked by *shape*, not against a list.
 ///
-/// This is the one field that must stay open. #1753 ships themes as CSS in
-/// the vendored stylesheet, and a new one has to be selectable the moment it
-/// is vendored -- gating that on a matching backend deploy would mean the
-/// name is rejected by the API while the CSS to render it is already live.
-/// The frontend follows the same rule for the same reason (#1754), so an
-/// unrecognised-but-well-formed name is preserved and simply matches no CSS.
+/// The field stays open although there is one look now: a dashboard build
+/// from before the look still sends the palette it offered, and it must be
+/// able to save. A well-formed name is accepted and then moved to the look
+/// (`move_to_look`), so nothing but `verbatim` is ever stored.
 ///
 /// Shape-checking is still validation: it is what stops `<script>` and
 /// `'; DROP TABLE` from being stored and handed back to a browser. An
@@ -596,6 +616,8 @@ pub async fn put(
             return Err((StatusCode::NOT_FOUND, "no settings record yet; GET /api/v1/preferences first".into()));
         };
         let fields = body.patch.clone().apply(&mut user["preferences"]);
+        // A client that still sends an earlier palette gets the look.
+        move_to_look(&mut user["preferences"]);
         let revision = user["preferences_revision"].as_i64().unwrap_or(0) + 1;
         record_edit(user);
         user["preferences_revision"] = json!(revision);
@@ -694,6 +716,55 @@ mod tests {
         assert!(problems.iter().any(|m| m.starts_with("theme")));
         assert!(problems.iter().any(|m| m.starts_with("palette")));
         assert!(problems.iter().any(|m| m.starts_with("rows_per_page")));
+    }
+
+    #[test]
+    fn every_earlier_theme_choice_is_moved_to_the_look() {
+        // Every theme ID a dashboard build ever offered or stored: APIARY's
+        // nine palettes, Astryx's own themes, and the old dashboard's
+        // "default"; then names no build offered.
+        for stored in [
+            "claude", "slate", "sage", "amber", "lavender", "lime", "neon", "ocean", "rose",
+            "neutral", "butter", "chocolate", "gothic", "matcha", "stone", "y2k",
+            "default", "nightwatch", "high-contrast",
+        ] {
+            let mut prefs = default_preferences("Europe/Berlin");
+            prefs["palette"] = json!(stored);
+            prefs["theme"] = json!("dark");
+            prefs["high_contrast"] = json!(true);
+            assert!(move_to_look(&mut prefs), "{stored} should be moved");
+            assert_eq!(prefs["palette"], "verbatim", "{stored}");
+            // Light or dark and high contrast are the reader's own and stay.
+            assert_eq!(prefs["theme"], "dark", "{stored}");
+            assert_eq!(prefs["high_contrast"], true, "{stored}");
+            // Moved once: the second read changes nothing and writes nothing.
+            assert!(!move_to_look(&mut prefs), "{stored} is moved only once");
+        }
+        // A record without the field (written before palettes existed), or
+        // with something that is not a name, ends at the look too.
+        for odd in [json!({}), json!({"palette": null}), json!({"palette": 7})] {
+            let mut prefs = odd;
+            assert!(move_to_look(&mut prefs));
+            assert_eq!(prefs["palette"], "verbatim");
+        }
+    }
+
+    #[test]
+    fn a_new_reader_and_a_reset_start_with_the_look() {
+        assert_eq!(default_preferences("")["palette"], "verbatim");
+        assert_eq!(default_preferences("")["theme"], "system");
+    }
+
+    #[test]
+    fn a_patch_with_an_earlier_palette_stores_the_look() {
+        for sent in ["claude", "y2k", "verbatim"] {
+            let mut prefs = default_preferences("Europe/Berlin");
+            let fields = patch(&format!(r#"{{"palette": "{sent}", "theme": "light"}}"#)).apply(&mut prefs);
+            move_to_look(&mut prefs);
+            assert_eq!(prefs["palette"], "verbatim", "{sent}");
+            assert_eq!(prefs["theme"], "light");
+            assert!(fields.contains(&"palette".to_string()));
+        }
     }
 
     #[test]
