@@ -375,16 +375,33 @@ fn fleet_exclusion() -> Vec<Value> {
 /// `events::attacker_ip` reads the same fields.
 const FALLBACK_ADDRESS_FIELDS: &[&str] = &["honeypot.src_ip", "honeypot.data.connection.remote_ip"];
 
+/// `FLEET_CIDRS` as text prefixes, for the fallback fields: they are keywords,
+/// so a CIDR in a `terms` clause would only match itself. The single addresses
+/// (`0.0.0.0`, `::1`, `::`) are listed by `fallback_exclusion`.
+fn fleet_prefixes() -> Vec<String> {
+    let mut prefixes: Vec<String> = ["127.", "10.", "192.168.", "169.254.", "fc", "fd", "fe8", "fe9", "fea", "feb"].map(String::from).to_vec();
+    prefixes.extend((16..32).map(|second| format!("172.{second}.")));
+    prefixes
+}
+
+/// The filter that keeps the fleet's own addresses out of one fallback field.
+fn fallback_exclusion(field: &str) -> Value {
+    let mut own = crate::dashboard::self_addresses();
+    own.extend(["0.0.0.0", "::1", "::"].map(String::from));
+    let mut clauses = vec![json!({"terms": {field: own}})];
+    clauses.extend(fleet_prefixes().into_iter().map(|prefix| json!({"prefix": {field: prefix}})));
+    json!({"bool": {"must_not": clauses}})
+}
+
 /// Distinct-address sub-aggregations: `source.ip`, plus the fallback fields on
 /// rows without one, minus the fleet's own addresses. The total is the largest
 /// of them (a lower bound).
 fn source_card_aggs() -> Vec<(String, Value)> {
-    let own = crate::dashboard::self_addresses();
     let fallback: serde_json::Map<String, Value> = FALLBACK_ADDRESS_FIELDS
         .iter()
         .enumerate()
         .map(|(index, field)| {
-            (format!("f{index}"), json!({"filter": {"bool": {"must_not": [{"terms": {*field: own}}]}}, "aggs": {"v": {"cardinality": {"field": field}}}}))
+            (format!("f{index}"), json!({"filter": fallback_exclusion(field), "aggs": {"v": {"cardinality": {"field": field}}}}))
         })
         .collect();
     vec![
@@ -404,11 +421,10 @@ fn source_total(parent: &Value) -> u64 {
 /// Top-address aggregations named `name` and `name_fb`, merged by
 /// `merged_sources`. The fallback terms leave the fleet's own addresses out.
 fn source_terms_aggs(name: &str, size: u64) -> Vec<(String, Value)> {
-    let own = crate::dashboard::self_addresses();
     let fallback: serde_json::Map<String, Value> = FALLBACK_ADDRESS_FIELDS
         .iter()
         .enumerate()
-        .map(|(index, field)| (format!("f{index}"), json!({"terms": {"field": field, "size": size, "exclude": own}})))
+        .map(|(index, field)| (format!("f{index}"), json!({"filter": fallback_exclusion(field), "aggs": {"v": {"terms": {"field": field, "size": size}}}})))
         .collect();
     vec![
         (name.to_string(), json!({"terms": {"field": "source.ip", "size": size}})),
@@ -430,7 +446,7 @@ fn merged_sources(parent: &Value, name: &str, size: usize) -> Vec<(String, u64)>
     };
     add(&parent[name]);
     for index in 0..FALLBACK_ADDRESS_FIELDS.len() {
-        add(&parent[format!("{name}_fb")][format!("f{index}")]);
+        add(&parent[format!("{name}_fb")][format!("f{index}")]["v"]);
     }
     let mut rows: Vec<(String, u64)> = counts.into_iter().collect();
     rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -2624,7 +2640,7 @@ mod tests {
                 "first": {"value_as_string": "2026-10-01T00:00:00.000Z"}, "last": {"value_as_string": "2026-10-09T10:00:00.000Z"},
                 "sensors": {"buckets": [{"key": "cowrie", "doc_count": 3}]},
                 "sources": {"buckets": [{"key": "203.0.113.7", "doc_count": 2}]},
-                "sources_fb": {"f0": {"buckets": [{"key": "198.51.100.9", "doc_count": 1}]}, "f1": {"buckets": []}},
+                "sources_fb": {"f0": {"v": {"buckets": [{"key": "198.51.100.9", "doc_count": 1}]}}, "f1": {"v": {"buckets": []}}},
                 "count_sources": {"value": 1}, "count_sources_fb": {"f0": {"v": {"value": 2}}, "f1": {"v": {"value": 0}}},
                 "sessions": {"buckets": [{"key": "s1", "doc_count": 3, "first": {"value_as_string": "a"}, "last": {"value_as_string": "b"}}]},
                 "session_count": {"value": 1}
@@ -2936,9 +2952,9 @@ mod tests {
     fn scope_result() -> Value {
         json!({"aggregations": {
             "sources": {"buckets": [{"key": "203.0.113.7", "doc_count": 30}, {"key": "203.0.113.9", "doc_count": 3}]},
-            "sources_fb": {"f0": {"buckets": [{"key": "198.51.100.4", "doc_count": 2}]}, "f1": {"buckets": []}},
+            "sources_fb": {"f0": {"v": {"buckets": [{"key": "198.51.100.4", "doc_count": 2}]}}, "f1": {"v": {"buckets": []}}},
             "addresses": {"buckets": [{"key": "203.0.113.7", "doc_count": 30}, {"key": "203.0.113.9", "doc_count": 3}]},
-            "addresses_fb": {"f0": {"buckets": []}, "f1": {"buckets": []}},
+            "addresses_fb": {"f0": {"v": {"buckets": []}}, "f1": {"v": {"buckets": []}}},
             "sessions": {"buckets": [{"key": "s1", "doc_count": 5, "last": {"value_as_string": "2026-10-09T10:00:00Z"}}, {"key": "s2", "doc_count": 1}]},
             "payloads": {"buckets": [{"key": "aaaa", "doc_count": 4}, {"key": "bbbb", "doc_count": 2}]},
             "fingerprints": {"v": {"buckets": [
@@ -2960,7 +2976,7 @@ mod tests {
         assert_eq!(merged, vec![("203.0.113.7".to_string(), 30), ("203.0.113.9".to_string(), 3), ("198.51.100.4".to_string(), 2)]);
         assert_eq!(merged_sources(&scope_result()["aggregations"], "sources", 2).len(), 2);
         let fallback_terms = rendered(&source_terms_aggs("sources", 10)[1].1);
-        assert!(fallback_terms.contains("\"exclude\"") && fallback_terms.contains("10.8.0.1"), "the tunnel peer is never listed: {fallback_terms}");
+        assert!(fallback_terms.contains("\"must_not\"") && fallback_terms.contains("10.8.0.1"), "the tunnel peer is never listed: {fallback_terms}");
     }
 
     #[test]
@@ -2969,6 +2985,29 @@ mod tests {
         assert_eq!(source_total(&json!({})), 0);
         let fallback = rendered(&source_card_aggs()[1].1);
         assert!(fallback.contains("10.8.0.1"), "fleet peer is not a source: {fallback}");
+    }
+
+    /// The fallback fields are keywords, so the fleet's ranges are left out by
+    /// prefix: every range of `FLEET_CIDRS` has to be covered.
+    #[test]
+    fn fallback_addresses_leave_out_the_fleets_ranges() {
+        let prefixes = fleet_prefixes();
+        let listed = |ip: &str| !prefixes.iter().any(|prefix| ip.starts_with(prefix.as_str()));
+        for ip in ["127.0.0.1", "10.8.0.1", "172.16.0.9", "172.31.255.1", "192.168.42.15", "169.254.1.1", "fc00::1", "fd12::1", "fe80::1", "febf::1"] {
+            assert!(!listed(ip), "{ip} is ours");
+            assert!(crate::events::is_fleet_address(ip), "{ip}");
+        }
+        for ip in ["203.0.113.7", "172.15.0.1", "172.32.0.1", "100.64.0.1", "11.0.0.1", "192.169.0.1", "2001:db8::1", "fec0::1"] {
+            assert!(listed(ip), "{ip} is not ours");
+        }
+        for aggs in [source_card_aggs()[1].1.clone(), source_terms_aggs("sources", 10)[1].1.clone()] {
+            for index in 0..FALLBACK_ADDRESS_FIELDS.len() {
+                let field = FALLBACK_ADDRESS_FIELDS[index];
+                let clauses = rendered(&aggs["aggs"][format!("f{index}")]["filter"]);
+                assert!(clauses.contains(&format!("{{\"prefix\":{{\"{field}\":\"192.168.\"}}}}")), "{clauses}");
+                assert!(clauses.contains("\"::1\""), "{clauses}");
+            }
+        }
     }
 
     #[test]
@@ -3054,8 +3093,8 @@ mod tests {
     #[test]
     fn stage_two_groups_label_each_shared_pivot() {
         let shared = json!({"aggregations": {
-            "payload": {"v": {"buckets": [{"key": "198.51.100.1", "doc_count": 4}]}, "v_fb": {"f0": {"buckets": []}, "f1": {"buckets": []}}},
-            "subnet": {"v": {"buckets": []}, "v_fb": {"f0": {"buckets": [{"key": "203.0.113.8", "doc_count": 2}]}, "f1": {"buckets": []}}}
+            "payload": {"v": {"buckets": [{"key": "198.51.100.1", "doc_count": 4}]}, "v_fb": {"f0": {"v": {"buckets": []}}, "f1": {"v": {"buckets": []}}}},
+            "subnet": {"v": {"buckets": []}, "v_fb": {"f0": {"v": {"buckets": [{"key": "203.0.113.8", "doc_count": 2}]}}, "f1": {"v": {"buckets": []}}}}
         }});
         let groups = shared_groups(&Entity::Ip("203.0.113.7".into()), &shared);
         let by_label = |label: &str| groups.iter().find(|g| g["label"] == label).unwrap()["items"].as_array().unwrap().clone();

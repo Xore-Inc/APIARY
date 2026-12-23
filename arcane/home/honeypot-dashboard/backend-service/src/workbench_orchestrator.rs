@@ -38,7 +38,7 @@ use serde_json::{json, Value};
 
 use crate::host_fs::{host, ListFilter, Root};
 use crate::result_envelope;
-use crate::payload_kind::{classify_payload_sized, PayloadClassification};
+use crate::payload_kind::PayloadClassification;
 use crate::payload_paths::resolve_payload;
 use crate::sandbox_submit::{create_request_marker_with, sandbox_request_root};
 use crate::workbench_domain::{self, WorkbenchChild, WorkbenchRun, WorkbenchSelection};
@@ -653,9 +653,9 @@ pub async fn create_run(
                 return Err(CreateRunError::Validation("invalid payload hash".into()));
             }
             let payload = resolve_payload(&hash).map_err(|_| CreateRunError::NotFound)?;
-            let (head, total_size) = crate::payload_paths::read_payload_head_with_size(&payload)
+            let (classification, ..) = crate::payload_paths::classify_captured(&payload)
                 .map_err(|_| CreateRunError::Validation("captured payload is unreadable".into()))?;
-            (hash, classify_payload_sized(&head, total_size))
+            (hash, classification)
         }
     };
     let url_run = url_target.is_some();
@@ -1694,9 +1694,7 @@ pub async fn child_action(
                 } else {
                     let payload = resolve_payload(&run.payload_sha256)
                         .map_err(|_| "captured payload not found".to_string())?;
-                    let (head, total_size) =
-                        crate::payload_paths::read_payload_head_with_size(&payload).map_err(|e| e.to_string())?;
-                    classify_payload_sized(&head, total_size)
+                    crate::payload_paths::classify_captured(&payload).map_err(|e| e.to_string())?.0
                 };
                 let now = chrono::Utc::now();
                 {

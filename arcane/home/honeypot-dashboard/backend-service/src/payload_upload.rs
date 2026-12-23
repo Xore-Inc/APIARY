@@ -57,6 +57,14 @@ fn error(status: StatusCode, message: impl Into<String>) -> (StatusCode, Json<Va
     (status, Json(json!({"error": message.into()})))
 }
 
+/// What a just-stored file is.
+fn stored_classification(head: &[u8], size: u64, path: &std::path::Path) -> Result<crate::payload_kind::PayloadClassification, (StatusCode, Json<Value>)> {
+    crate::payload_kind::classify_file(head, size, path).map_err(|reason| {
+        tracing::error!(error = %reason, "stored upload not classified");
+        error(StatusCode::INTERNAL_SERVER_ERROR, "the stored file could not be read")
+    })
+}
+
 /// The verified administrator making the upload, or the refusal.
 fn require_admin(headers: &HeaderMap, verified: Option<&VerifiedActor>) -> Result<String, (StatusCode, Json<Value>)> {
     let actor = crate::workbench_api::require_actor(headers)?;
@@ -153,7 +161,7 @@ pub async fn upload_sample(
         .map_err(|e| error(upload_status(&e), e.to_string()))?;
     let now = chrono::Utc::now().to_rfc3339();
     let head = stored.head.clone();
-    let classification = crate::payload_kind::classify_payload_sized(&head, stored.size);
+    let classification = stored_classification(&head, stored.size, &stored.path)?;
 
     // An email is parsed from the stored copy, off the async runtime.
     let mail = if stored.size <= crate::mail_upload::MAX_EMAIL_BYTES && crate::mail_upload::detect(&head).is_some() {
@@ -177,7 +185,8 @@ pub async fn upload_sample(
             match upload_store::store_bytes(&attachment.data, &dir, max).await {
                 Ok(part) => {
                     let part_head = &attachment.data[..attachment.data.len().min(crate::payload_kind::HEAD_BYTES)];
-                    let kind = crate::payload_kind::classify_payload_sized(part_head, part.size);
+                    let kind = crate::payload_kind::classify_capture(part_head, part.size, || Ok(&attachment.data))
+                        .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "the attachment could not be classified"))?;
                     record(&state, UPLOADS_INDEX, json!({
                         "sha256": part.sha256, "size": part.size, "name": attachment.name, "origin": "uploaded",
                         "parent_sha256": stored.sha256, "kind": kind.code, "uploaded_by": actor, "uploaded_at": now,
@@ -247,7 +256,7 @@ pub async fn upload_tool(
     let stored = upload_store::store_stream(body.into_data_stream(), &dir, TOOL_MAX_BYTES)
         .await
         .map_err(|e| error(upload_status(&e), e.to_string()))?;
-    let kind = crate::payload_kind::classify_payload_sized(&stored.head, stored.size);
+    let kind = stored_classification(&stored.head, stored.size, &stored.path)?;
     let tool = crate::run_tools::ToolRef { sha256: stored.sha256.clone(), name: name.clone(), size: stored.size, kind: kind.code.clone() };
     record(&state, TOOLS_INDEX, json!({
         "sha256": stored.sha256, "size": stored.size, "name": name, "kind": kind.code, "label": kind.label,

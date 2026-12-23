@@ -11,7 +11,7 @@ use axum::{extract::State, http::StatusCode, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use crate::host_fs::{host, ListFilter, Root};
-use crate::payload_kind::classify_payload;
+use crate::payload_kind::PayloadClassification;
 use crate::payload_paths::resolve_payload;
 use crate::AppState;
 
@@ -22,8 +22,7 @@ fn env_dir(name: &str) -> String {
 /// windows | linux | ghosts. Ghosts is never auto-picked by classification
 /// (WAN-permitted route, opt-in only via the Workbench) — mirrors
 /// determineSandboxTarget exactly.
-fn determine_sandbox_target(data: &[u8]) -> Option<&'static str> {
-    let classification = classify_payload(data);
+fn determine_sandbox_target(classification: &PayloadClassification) -> Option<&'static str> {
     if !classification.dynamic {
         return None;
     }
@@ -94,13 +93,13 @@ pub async fn submit(State(_state): State<AppState>, Json(body): Json<SubmitBody>
         return Err(err(StatusCode::BAD_REQUEST, "invalid payload hash"));
     }
     let payload = resolve_payload(&hash).map_err(|_| err(StatusCode::NOT_FOUND, "captured payload not found"))?;
-    let (head, total_size) = crate::payload_paths::read_payload_head_with_size(&payload)
+    let (classification, head, total_size) = crate::payload_paths::classify_captured(&payload)
         .map_err(|_| err(StatusCode::NOT_FOUND, "captured payload is unreadable"))?;
     // #4043: a truncated ELF maps a segment past EOF and dies at once in the guest.
     if crate::payload_kind::elf_truncated(&head, total_size) {
         return Err(err(StatusCode::BAD_REQUEST, "captured payload is a truncated ELF: the Linux sandbox is not applicable"));
     }
-    let target = determine_sandbox_target(&head).ok_or_else(|| {
+    let target = determine_sandbox_target(&classification).ok_or_else(|| {
         err(
             StatusCode::BAD_REQUEST,
             "this payload has no dynamic detonation path — see its static analysis instead",
