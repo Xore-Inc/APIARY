@@ -33,10 +33,6 @@ images:
     name: golang
     tag: "1.27-trixie"
     upstream: golang:1.27-trixie
-  - dir: nginx-1.31.11
-    name: nginx
-    tag: "1.31.11-alpine-slim"
-    upstream: nginx:1.31.11-alpine-slim
   - dir: php-8.6-cli-alpine
     name: php
     tag: "8.6-cli-alpine"

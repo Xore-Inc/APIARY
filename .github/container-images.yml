@@ -63,6 +63,8 @@ images:
   # endlessh-honeypot is published by Xore-Inc/apiary-sensors (#4111), never by both.
   - image: http-honeypot
     context: arcane/home/honeypot-http/http-honeypot
+  - image: keycloak-relay
+    context: vps/keycloak-relay
   - image: llm-worker
     context: llm-worker
   - image: multipot
