@@ -360,6 +360,37 @@ impl Es {
         Ok(response.status() != StatusCode::NOT_FOUND)
     }
 
+    /// The address this client talks to, for a cache kept per cluster.
+    pub(crate) fn base_url(&self) -> &str {
+        self.base.as_str()
+    }
+
+    /// Name and type of every field a query over `indices` can search. A
+    /// field mapped differently between them has the type of the strictest
+    /// reading: `flattened` before any other.
+    pub(crate) async fn searchable_fields(&self, indices: &[&str]) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+        let options = [("fields", "*"), ("filters", "-metadata,-parent"), ("ignore_unavailable", "true"), ("allow_no_indices", "true")];
+        let response = self.send(Method::GET, &[&indices.join(","), "_field_caps"], &options, None).await?;
+        let status = response.status();
+        let json = response.json::<Value>().await?;
+        if !status.is_success() {
+            anyhow::bail!("elasticsearch field list {status}: {json}");
+        }
+        let fields = json["fields"].as_object().ok_or_else(|| anyhow::anyhow!("elasticsearch field list: no fields in the answer"))?;
+        Ok(fields
+            .iter()
+            .filter_map(|(name, types)| {
+                let types = types.as_object()?;
+                let kind = if types.contains_key("flattened") {
+                    "flattened"
+                } else {
+                    types.iter().find(|(_, caps)| caps["searchable"] == true).map(|(kind, _)| kind.as_str())?
+                };
+                Some((name.clone(), kind.to_string()))
+            })
+            .collect())
+    }
+
     /// Cluster color (green/yellow/red), "unreachable" on transport error.
     ///
     /// Deliberately lossy: this feeds the source-health card, which must
@@ -808,6 +839,7 @@ impl Es {
 
     async fn search_with_policy(&self, indices: &[&str], mut body: Value, strict: bool) -> anyhow::Result<Value> {
         absolute_time(&mut body, chrono::Utc::now());
+        crate::viewer_search::define(&mut body);
         let aggregation_only = body.get("size").and_then(Value::as_u64) == Some(0);
         let aggregations = aggregation_names(&body);
         let request_cache = if aggregation_only { "true" } else { "false" };
@@ -868,6 +900,7 @@ impl Es {
                 (id.to_string(), None)
             }
         };
+        crate::viewer_search::define(&mut body);
         body["size"] = Value::from(size);
         body["pit"] = json!({"id": pit, "keep_alive": crate::store_window::CURSOR_KEEP_ALIVE});
         if let Some(sort) = search_after {

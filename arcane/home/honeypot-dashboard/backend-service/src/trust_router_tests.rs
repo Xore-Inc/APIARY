@@ -362,6 +362,16 @@ fn upstream_answer(method: &str, path: &str) -> (StatusCode, serde_json::Value) 
         ),
         (_, "/ml-anomalies/_search") => (StatusCode::OK, json!({"hits": {"total": {"value": 1}, "hits": [{"_id": "anomaly-1"}]}})),
         (_, p) if p.ends_with("/_search") => (StatusCode::OK, json!({"hits": {"total": {"value": 0}, "hits": []}})),
+        ("GET", "/dashboard-alert-state-v1/_field_caps") => {
+            (StatusCode::OK, json!({"fields": {"Key": {"keyword": {"type": "keyword", "searchable": true}}}}))
+        }
+        (_, p) if p.ends_with("/_field_caps") => {
+            let field = |kind: &str| json!({kind: {"type": kind, "searchable": true}});
+            (StatusCode::OK, json!({"fields": {
+                "event.sensor": field("keyword"), "user.name": field("keyword"), "user.password": field("keyword"),
+                "honeypot": field("flattened"), "ip": field("keyword"), "credentials": field("text"),
+            }}))
+        }
         ("GET", _) => (StatusCode::NOT_FOUND, json!({"found": false})),
         _ => (StatusCode::OK, json!({"result": "created", "_seq_no": 2, "_primary_term": 1})),
     }
@@ -1241,4 +1251,45 @@ async fn an_assertion_opens_the_query_it_names() {
     let (status, _) = get(target, signer.mint("viewer", "GET", path, now())).await;
     assert_ne!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(count().await, "1");
+}
+
+/// An operator's search text on every route that takes one: a viewer's runs
+/// over the fields a viewer is shown, an administrator's is sent as typed.
+#[tokio::test]
+async fn a_search_text_runs_over_what_the_role_is_shown() {
+    let b = bound(AssertionMode::Enforce, "search-by-role").await;
+    let routes = [
+        ("/api/v1/events?since=7d", false), ("/api/v1/events?since=7d&paging=cursor", false), ("/api/v1/facets/events?since=7d", false),
+        ("/api/v1/export/events.csv?since=7d", false), ("/api/v1/export/commands.csv?since=7d", false), ("/api/v1/export/history.json?since=7d", false),
+        ("/api/v1/attackers?size=5", true), ("/api/v1/store/cape?size=5", true),
+    ];
+    for (route, all_words) in routes {
+        b.upstream.seen.lock().unwrap().clear();
+        let (status, text) = b.send(Some("viewer"), "GET", &format!("{route}&q=amber"), None).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {text}");
+        let asked = |upstream: &Upstream| upstream.bodies("POST", "/").iter().map(|body| body.to_string()).collect::<String>();
+        let viewer = asked(&b.upstream);
+        assert!(viewer.contains(r#""query":"amber""#), "{route}: the text is searched: {viewer}");
+        assert!(viewer.contains("shown_values."), "{route}: over what is shown: {viewer}");
+        assert!(viewer.contains(r#""runtime_mappings""#), "{route}");
+        assert!(!viewer.contains(r#""user.password""#) && !viewer.contains(r#""user.*""#), "{route}: {viewer}");
+
+        // Named, a withheld field is refused before anything is searched.
+        b.upstream.seen.lock().unwrap().clear();
+        let (status, text) = b.send(Some("viewer"), "GET", &format!("{route}&q=honeypot.password:amber"), None).await;
+        assert_eq!((status, text.as_str()), (StatusCode::FORBIDDEN, "administrator role required to search in honeypot.password"), "{route}");
+        assert!(!asked(&b.upstream).contains("amber"), "{route}");
+
+        b.upstream.seen.lock().unwrap().clear();
+        let (status, text) = b.send(Some("admin"), "GET", &format!("{route}&q=honeypot.password:amber"), None).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {text}");
+        let admin = asked(&b.upstream);
+        let typed = if all_words {
+            r#"{"query_string":{"default_operator":"AND","query":"honeypot.password:amber"}}"#
+        } else {
+            r#"{"query_string":{"lenient":true,"query":"honeypot.password:amber"}}"#
+        };
+        assert!(admin.contains(typed), "{route}: as typed: {admin}");
+        assert!(!admin.contains("shown_values."), "{route}");
+    }
 }
