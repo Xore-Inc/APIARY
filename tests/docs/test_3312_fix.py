@@ -227,17 +227,23 @@ def test_helpers_only_exits_before_every_other_side_effect():
     shutil.which("unshare") is None or shutil.which("visudo") is None,
     reason="needs unshare(1) and visudo(8) to run the installer as root in a throwaway namespace",
 )
-def test_helpers_only_actually_installs_the_helper_and_the_grant():
+def test_helpers_only_actually_installs_the_helper_and_the_grant(tmp_path):
     """Runs the real installer, in a user+mount namespace where /opt and
     /etc/sudoers.d are tmpfs, so the two artifacts it claims to write are
-    real files and the host is untouched."""
+    real files and the host is untouched. The runner's account is reported as
+    missing: a host that has it would get its state directory, and that account
+    does not exist inside the namespace."""
     if not (pathlib.Path("/opt").is_dir() and pathlib.Path("/etc/sudoers.d").is_dir()):
         pytest.skip("no /opt and /etc/sudoers.d to shadow")
     if subprocess.run(["unshare", "-rm", "true"], capture_output=True).returncode != 0:
         pytest.skip("user+mount namespaces unavailable here")
 
+    no_account = tmp_path / "id"
+    no_account.write_text("#!/bin/sh\nexit 1\n")
+    no_account.chmod(0o755)
     script = f"""
 set -e
+export PATH={tmp_path}:$PATH
 mount -t tmpfs tmpfs /opt
 mount -t tmpfs tmpfs /etc/sudoers.d
 {INSTALLER} --helpers-only
