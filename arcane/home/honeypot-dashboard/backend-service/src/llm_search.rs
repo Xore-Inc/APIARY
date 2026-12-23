@@ -253,7 +253,8 @@ pub async fn search(State(state): State<AppState>, Query(query): Query<SearchQue
     let vector = match embed(&base, &model, &text).await {
         Ok(vector) => vector,
         Err(error) => {
-            return Json(json!({"available": false, "reason": format!("embedding the query failed: {error}")}));
+            tracing::warn!(%error, "semantic search: embedding the query failed");
+            return Json(json!({"available": false, "reason": "embedding the query failed"}));
         }
     };
     let limit = if query.limit == 0 || query.limit > SEARCH_K { SEARCH_K } else { query.limit };
@@ -288,7 +289,10 @@ pub async fn search(State(state): State<AppState>, Query(query): Query<SearchQue
             }
             Json(json!({"available": true, "hits": hits}))
         }
-        Err(error) => Json(json!({"available": false, "reason": error.to_string()})),
+        Err(error) => {
+            tracing::error!(error = %error, "semantic search failed");
+            Json(json!({"available": false, "reason": "the search store is unavailable"}))
+        }
     }
 }
 

@@ -185,7 +185,17 @@ pub async fn upload_sample(
                     .await;
                     attachments.push(json!({"sha256": part.sha256, "name": attachment.name, "size": part.size, "classification": kind}));
                 }
-                Err(err) => attachments.push(json!({"name": attachment.name, "error": err.to_string()})),
+                Err(err) => {
+                    // A file system error's own words stay in the log.
+                    let reason = match err {
+                        UploadError::Io(error) => {
+                            tracing::error!(%error, "email attachment not stored");
+                            "storing the attachment failed".to_string()
+                        }
+                        other => other.to_string(),
+                    };
+                    attachments.push(json!({"name": attachment.name, "error": reason}));
+                }
             }
         }
         let subject: String = mail.subject.chars().take(300).collect();

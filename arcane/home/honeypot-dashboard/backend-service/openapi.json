@@ -926,7 +926,7 @@
                 }
               }
             },
-            "description": "A dependency this route needs is not configured or not reachable."
+            "description": "A dependency this route needs is not configured or not reachable, or other downloads are using the memory set aside for them; retry shortly."
           }
         },
         "security": [
@@ -12597,7 +12597,7 @@
                 }
               }
             },
-            "description": "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an unresolvable scope or an unexpected storage failure)."
+            "description": "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an invalid definition; a failing store is a 502)."
           },
           "502": {
             "content": {
@@ -12676,7 +12676,7 @@
                 }
               }
             },
-            "description": "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an unresolvable scope or an unexpected storage failure)."
+            "description": "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an invalid definition; a failing store is a 502)."
           },
           "502": {
             "content": {
@@ -12859,7 +12859,7 @@
                 }
               }
             },
-            "description": "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an unresolvable scope or an unexpected storage failure)."
+            "description": "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an invalid definition; a failing store is a 502)."
           },
           "502": {
             "content": {
