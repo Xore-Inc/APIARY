@@ -657,6 +657,11 @@ A public route that stops answering, a systemd service that keeps failing and a
 host that goes silent each open one `ops-alarm` issue, which closes itself. How it
 works and how to give a service an alarm: [`ops/alarms/README.md`](../ops/alarms/README.md).
 
+Host basics (security updates, file integrity, malware scan, password rules):
+[`ops/host-baseline/README.md`](../ops/host-baseline/README.md). SSH and bans:
+[`ops/ssh/README.md`](../ops/ssh/README.md). When something looks wrong:
+[`INCIDENT-PLAN.md`](INCIDENT-PLAN.md).
+
 ## Disk space monitoring
 
 `hp-disk-space-monitor` (`arcane/home/honeypot-utilities/analysis/disk-space-check.sh`)

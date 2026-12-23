@@ -1,0 +1,172 @@
+#!/usr/bin/python3
+"""Protects the public SSH port of a host without locking its owner out.
+
+  apiary-ssh-guard is-own ADDRESS   exit 0 when it is the other end of a tunnel
+  apiary-ssh-guard rate             install or refresh the connection limit
+  apiary-ssh-guard rate-off         remove the connection limit
+  apiary-ssh-guard signins          exit 1 while an unexpected sign-in is open
+  apiary-ssh-guard ack              the open sign-ins were looked at
+
+An own address is one in TRUSTED or the current endpoint of a WireGuard peer.
+The home connection changes its address; the tunnel follows it by itself, so the
+endpoint is always the current one, and the tunnel itself is the way back in.
+
+`signins` compares every accepted sign-in with SIGNIN_KEYS (fingerprints that may
+come from own addresses) and SIGNIN_KEYS_ANYWHERE (keys of hosted runners). The
+unit alarm names the unit only; address and key stay in the state file here.
+
+Settings: /etc/apiary/ssh-policy.env. System Python, standard library, root.
+"""
+
+import ipaddress
+import json
+import re
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CONF = Path("/etc/apiary/ssh-policy.env")
+STATE = Path("/var/lib/apiary-ssh-guard")
+TABLE = "apiary_ssh"
+ACCEPTED = re.compile(r"Accepted (\S+) for (\S+) from (\S+) port \d+ ssh2(?:: \S+ (SHA256:\S+))?")
+
+
+def run(args, stdin=None, check=True):
+    out = subprocess.run(args, input=stdin, capture_output=True, text=True)
+    if check and out.returncode:
+        raise SystemExit(f"{args[0]} failed: {out.stderr.strip()[:400]}")
+    return out.stdout
+
+
+def settings():
+    rows = shlex.split(CONF.read_text(), comments=True)
+    return dict(row.split("=", 1) for row in rows if "=" in row)
+
+
+def split(value):
+    return [v for v in re.split(r"[,\s]+", value) if v]
+
+
+def endpoints():
+    """Public addresses of the WireGuard peers right now."""
+    try:
+        text = run(["wg", "show", "all", "endpoints"], check=False)
+    except FileNotFoundError:
+        return []
+    found = [line.split()[-1].rsplit(":", 1)[0].strip("[]") for line in text.splitlines()]
+    return [ipaddress.ip_network(a) for a in found if a != "(none)"]
+
+
+def own(conf):
+    return [ipaddress.ip_network(t) for t in split(conf["TRUSTED"])] + endpoints()
+
+
+def is_own(address, networks):
+    ip = ipaddress.ip_address(address)
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return any(ip in network for network in networks)
+
+
+# --- connection limit -----------------------------------------------------------
+
+
+def rate(conf):
+    port = int(
+        next(r.split()[1] for r in run(["sshd", "-T"]).splitlines() if r.startswith("port "))
+    )
+    limit, burst = conf["SSH_RATE"].split(":")  # connections a minute : burst
+    limit, burst = int(limit), int(burst)
+    networks = own(conf)
+    sets = ""
+    for version, kind in ((4, "ipv4_addr"), (6, "ipv6_addr")):
+        parts = sorted({str(n) for n in networks if n.version == version})
+        elements = f"elements = {{ {', '.join(parts)} }};" if parts else ""
+        sets += f"set own{version} {{ type {kind}; flags interval; auto-merge; {elements} }}\n"
+        sets += f"set seen{version} {{ type {kind}; flags dynamic; size 65535; timeout 10m; }}\n"
+    over = f"limit rate over {limit}/minute burst {burst} packets"
+    new = f"tcp dport {port} ct state new"
+    # Replaced in one transaction: there is no moment without the limit.
+    run(
+        ["nft", "-f", "-"],
+        stdin=f"""
+table inet {TABLE} {{ }}
+delete table inet {TABLE}
+table inet {TABLE} {{
+{sets}
+chain input {{
+type filter hook input priority -2; policy accept;
+{new} ip saddr @own4 accept
+{new} ip6 saddr @own6 accept
+{new} add @seen4 {{ ip saddr {over} }} counter drop
+{new} add @seen6 {{ ip6 saddr & ffff:ffff:ffff:ffff:: {over} }} counter drop
+}}
+}}
+""",
+    )
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    (STATE / "own").write_text("\n".join(sorted(str(n) for n in networks)))
+
+
+def refresh(conf):
+    """Only a changed own address or a missing table is a reason to rebuild."""
+    same = STATE / "own"
+    current = "\n".join(sorted(str(n) for n in own(conf)))
+    table = subprocess.run(["nft", "list", "table", "inet", TABLE], capture_output=True)
+    if table.returncode or not same.exists() or same.read_text() != current:
+        rate(conf)
+
+
+# --- sign-ins -------------------------------------------------------------------
+
+
+def signins(conf):
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    cursor, open_file = STATE / "cursor", STATE / "signins.json"
+    args = ["journalctl", "-t", "sshd", "-t", "sshd-session", "-o", "json", "--no-pager"]
+    args += ["--after-cursor", cursor.read_text()] if cursor.exists() else ["--since", "-10min"]
+    unexpected = json.loads(open_file.read_text()) if open_file.exists() else []
+    networks = own(conf)
+    known, anywhere = split(conf["SIGNIN_KEYS"]), split(conf.get("SIGNIN_KEYS_ANYWHERE", ""))
+    last = None
+    for line in run(args).splitlines():
+        entry = json.loads(line)
+        last = entry["__CURSOR"]
+        match = ACCEPTED.match(str(entry.get("MESSAGE", "")))
+        if not match:
+            continue
+        method, user, address, key = match.groups()
+        if key in anywhere or (key in known and is_own(address, networks)):
+            continue
+        at = time.strftime("%FT%TZ", time.gmtime(int(entry["__REALTIME_TIMESTAMP"]) / 1e6))
+        unexpected.append({"at": at, "user": user, "from": address, "method": method, "key": key})
+    open_file.write_text(json.dumps(unexpected, indent=1))
+    if last:
+        cursor.write_text(last)
+    if unexpected:
+        print(f"{len(unexpected)} unexpected sign-in(s), see {open_file}")
+    return 1 if unexpected else 0
+
+
+def main(argv):
+    conf = settings()
+    if len(argv) == 2 and argv[0] == "is-own":
+        return 0 if is_own(argv[1], own(conf)) else 1
+    if argv == ["rate"]:
+        refresh(conf)
+    elif argv == ["rate-off"]:
+        run(["nft", "delete", "table", "inet", TABLE], check=False)
+    elif argv == ["signins"]:
+        return signins(conf)
+    elif argv == ["ack"]:
+        (STATE / "signins.json").write_text("[]")
+        run(["systemctl", "reset-failed", "apiary-ssh-signins.service"], check=False)
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
