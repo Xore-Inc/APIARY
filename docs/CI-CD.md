@@ -82,7 +82,7 @@ flowchart TB
     pages["Branding site build"]
   end
 
-  subgraph ciSelfHosted["honeypot-ci — self-hosted, docker-capable,<br/>not wired to pull_request by default"]
+  subgraph ciSelfHosted["honeypot-ci — self-hosted, docker-capable,<br/>not wired to pull_request"]
     qualityHome["quality.yml paired jobs + home-flagged<br/>scripts-and-compose rows"]
     containersHome["containers.yml — all image builds"]
     securityHome["security.yml — all CodeQL languages"]
@@ -98,10 +98,10 @@ flowchart TB
   mainPush --> containerBuild
   mainPush --> codeql
   mainPush --> pages
-  mainPush -.->|"those five workflows' ci-target jobs —<br/>only after passing the ci-router<br/>trust gate + heartbeat; pull_request needs<br/>repo variable CI_HOMESERVER_PRS,<br/>and forks can never qualify"| ciSelfHosted
+  mainPush -.->|"those five workflows' ci-target jobs —<br/>only after passing the ci-router<br/>trust gate (main and release tags)<br/>+ heartbeat; pull_request never"| ciSelfHosted
 ```
 
-**`honeypot-ci` does not see `pull_request` by default, by design.** A
+**`honeypot-ci` does not see `pull_request`, by design.** A
 GitHub-hosted runner is a disposable, sandboxed VM torn down after the
 job; a self-hosted runner's job runs as a real process on real
 home-network infrastructure. A malicious test file in an unreviewed PR
@@ -111,12 +111,10 @@ runner (below) already applies. Executor routing is a caller-side job named
 `ci-target`, which since #2571 calls the shared
 `.github/workflows/ci-router.yml`. Five of the repo's twenty workflows have
 one: `quality.yml`, `containers.yml`, `security.yml`, `pages.yml` and
-`image-security-scan.yml`. It trusts
-push-to-main (already reviewed and merged), the `schedule` and
-`workflow_dispatch` (an operator's own machinery); same-repo pull
-requests need the repository variable `CI_HOMESERVER_PRS=true`, and fork
-PRs are excluded regardless of that variable — defense-in-depth against a
-compromised contributor account, not just fork-origin PRs.
+`image-security-scan.yml`. It trusts runs
+on `main` and on a release tag (`v*`): the push, the `schedule` and a
+`workflow_dispatch` there. A run started by hand on another branch and
+every pull request go to GitHub-hosted runners.
 
 ## Compose misconfiguration (#3514)
 
@@ -1264,19 +1262,14 @@ twin/suffix and the workflow looks exactly like a conventional run:
 degraded speed is the worst failure mode routing can produce. The
 `force_github_hosted` workflow_dispatch input on Quality (passed through
 to the shared router) forces the fallback direction manually (e.g. while
-servicing the machine); repository variable `CI_HOMESERVER_PRS=true` is
-what opts
-same-repo pull requests into homeserver execution -- it IS set
-deliberately (the operator's stated intent is that the homeserver carry
-all CI), and undoing it is the auditable way to push PR runs back to the
-cloud.
+servicing the machine).
 
 The old supplement `quality-homeserver.yml` (its own duplicate Go +
 shellcheck pass over pushes to main) was removed once these pairs
 superseded it: running both meant paying for the priciest checks twice on
 every merge.
 
-### Why this stays off pull_request by default
+### Why this stays off pull_request
 
 A public repository's pull requests can come from forks -- attacker-
 controlled input a maintainer has not reviewed yet. A GitHub-hosted runner
@@ -1289,14 +1282,15 @@ scenario GitHub's own self-hosted-runner security guidance warns against,
 and the same reasoning the deployment runner above already applies
 ("never accept pull-request code" on `production-home`).
 
-The router's trust gate allows push-to-main (reviewed on its own PR
-before merging) and `workflow_dispatch` (an operator's own choice).
-Same-repo pull_request branches are excluded even though they can only be
-pushed with write access -- defense in depth against a compromised
-contributor account, which no amount of repo-variable bookkeeping
-detects. The `CI_HOMESERVER_PRS` escape hatch exists for a deliberate,
-auditable decision to trade that margin away; fork PRs are excluded even
-from that.
+The router's trust gate allows `main` and release tags (`v*`): the push, the
+schedule, and a run started by hand there. A run started by hand on any other
+branch works as before, on GitHub-hosted runners, and its summary says
+`trusted=false`. Pull requests always run on GitHub-hosted runners, from a
+branch of this repository or from a fork; `CI_HOMESERVER_PRS` is still passed
+in but has no effect. The runner hosts apply the same rule themselves (the
+job-started hook below), so the workflows that name a self-hosted runner
+directly (the host-state watches, `diagnostics.yml`, `deploy.yml`) can only be
+started on `main` too.
 
 ### Runner fleet (#4372, re-read 2026-12-05)
 
@@ -1337,9 +1331,8 @@ Controls that hold on every runner host:
   reviews. Neither repository uses `pull_request_target`.
 - **The job-started hook** (`job-started-hook.sh`, #3777) is installed root-owned and wired
   through a root-owned systemd drop-in on every runner unit, including
-  `supermicro-home`. It refuses a pull-request job whose head repository is not the base
-  repository before any step, so a pull request that rewrites the router or adds a direct
-  `runs-on: [self-hosted, ...]` job still never reaches the host. It was missing from every
+  `supermicro-home`. It ends a job before its first step unless the run and its workflow file
+  are both on `main` or a release tag (`v*`); pull requests never start. It was missing from every
   live unit until 2026-12-05; `install-ci-runner.sh` writes it, and the units are checked with
   `systemctl show <unit> -p Environment` (look for `ACTIONS_RUNNER_HOOK_JOB_STARTED`).
 - **Host secrets are out of reach of the runner users** (no sudo, no read on
