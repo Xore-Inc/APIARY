@@ -21,8 +21,7 @@ stack:
     Compose before.
 
     The containers of the Docker-backed emulators run in a small VM (#5201,
-    ops/emulator-vm); tanner reaches its engine over the mounted socket. The
-    `sandbox` overlay is still there for the Compose service it replaces.
+    ops/emulator-vm); tanner reaches its engine over the mounted socket.
 
     Names the services keep, so tanner/config.yaml is unchanged: in a stack, a
     service answers by its own short name on every network it joins
@@ -42,7 +41,7 @@ stack:
     - config.yaml is a versioned swarm config (configs/config.yaml, the same
       file as the Compose copy) instead of a bind from the project directory.
     - `depends_on` has no stack equivalent. tanner connects to redis, phpox and
-      tanner_docker per request and its redis pool reconnects by name, so the
+      the engine per request and its redis pool reconnects by name, so the
       start order does not matter.
     - autoheal does not act on swarm tasks; the restart policy and the
       healthchecks replace it.
@@ -121,7 +120,7 @@ stack:
               size: 67108864
         # snare (sensor-snare) posts every request to http://tanner:8090/event
         # over its attachable overlay; this service answers there as `tanner`.
-        networks: [local, snare_decoy, phpox, sandbox, redis_store]
+        networks: [local, snare_decoy, phpox, redis_store]
         healthcheck:
           test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8090), 3).close()"]
           interval: 30s
@@ -247,18 +246,6 @@ stack:
         ipam:
           config:
             - subnet: 10.200.46.0/24
-        driver_opts:
-          com.docker.network.driver.mtu: "1310"
-      # tanner -> the Compose tanner_docker (privileged nested daemon, honeypot-tanner),
-      # which joins this overlay as `tanner_docker`. Internal: the nested daemon
-      # imports its images from the image's seed, it never needs a route out.
-      sandbox:
-        driver: overlay
-        attachable: true
-        internal: true
-        ipam:
-          config:
-            - subnet: 10.200.47.0/24
         driver_opts:
           com.docker.network.driver.mtu: "1310"
       snare_decoy:
