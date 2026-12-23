@@ -12,9 +12,8 @@ on:
           when the honeypot-ci runner is online -- e.g. while servicing the
           homeserver, or when a suspect result needs ruling out as
           runner-specific. Homeserver-first routing itself is automatic for
-          trusted runs (push-to-main, workflow_dispatch); pull_request stays
-          GitHub-hosted unless the repository variable CI_HOMESERVER_PRS
-          opts same-repo PRs in.
+          trusted runs (main and release tags); any other branch stays
+          GitHub-hosted, and so does every pull request.
         type: boolean
         default: false
 
