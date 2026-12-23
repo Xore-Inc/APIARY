@@ -166,7 +166,7 @@ def host_memory_kib() -> int:
 
 
 def domain_xml() -> str:
-    cpus = os.cpu_count()
+    cpus = os.cpu_count() or 2
     cmdline = pathlib.Path("/proc/cmdline").read_text().strip()
     # Nominal size. HOST_MEMORY and HOST_CPUS are what it can really take; the
     # engine inside gets less still.
