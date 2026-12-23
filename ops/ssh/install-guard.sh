@@ -8,6 +8,7 @@
 # own on the input hook, for the port sshd listens on. firewalld and Docker keep
 # theirs, nothing is reloaded, and a published container port is not affected.
 set -euo pipefail
+trap 'echo "install-guard.sh stopped in line $LINENO: the guard is NOT complete" >&2' ERR
 
 [[ ${EUID} -eq 0 ]] || {
   echo "run as root" >&2
@@ -27,7 +28,8 @@ SSH_RATE='' SIGNIN_KEYS='' TRUSTED=''
   echo "BAN_RETRIES, BAN_WINDOW, BAN_TIME and BAN_MAX must be set in ssh-policy.env" >&2
   exit 1
 }
-port=$(sshd -T | awk '$1 == "port" {print $2; exit}')
+# awk reads to the end: closing the pipe early would end sshd with an error.
+port=$(sshd -T | awk '$1 == "port" && !p {p = $2} END {print p}')
 
 rpm -q fail2ban-server >/dev/null || dnf -y -q install fail2ban-server
 install -D -m 0755 "$here/apiary-ssh-guard" /usr/local/libexec/apiary-ssh-guard
@@ -44,8 +46,6 @@ banaction = nftables[type=multiport, blocktype=drop]
 banaction_allports = nftables[type=allports, blocktype=drop]
 ignoreself = true
 ignoreip = ${TRUSTED//,/ }
-# The other ends of our tunnels, wherever their provider moves them.
-ignorecommand = /usr/local/libexec/apiary-ssh-guard is-own <ip>
 
 [sshd]
 enabled = true
@@ -72,6 +72,9 @@ if [[ -n $SIGNIN_KEYS ]]; then
 fi
 systemctl daemon-reload
 systemctl enable "${units[@]}"
+# Before fail2ban starts: it reads the own addresses from a file, and it goes
+# through the journal of the whole BAN_WINDOW at once.
+[[ -z $SSH_RATE ]] || /usr/local/libexec/apiary-ssh-guard rate
 systemctl restart "${units[@]}"
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   fail2ban-client status sshd 2>/dev/null && exit 0

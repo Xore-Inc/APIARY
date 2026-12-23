@@ -2,7 +2,8 @@
 """Protects the public SSH port of a host without locking its owner out.
 
   apiary-ssh-guard is-own ADDRESS   exit 0 when it is the other end of a tunnel
-  apiary-ssh-guard rate             install or refresh the connection limit
+  apiary-ssh-guard rate             install or refresh the connection limit, and tell
+                                    fail2ban the own addresses
   apiary-ssh-guard rate-off         remove the connection limit
   apiary-ssh-guard signins          exit 1 while an unexpected sign-in is open
   apiary-ssh-guard ack              the open sign-ins were looked at
@@ -10,6 +11,8 @@
 An own address is one in TRUSTED or the current endpoint of a WireGuard peer.
 The home connection changes its address; the tunnel follows it by itself, so the
 endpoint is always the current one, and the tunnel itself is the way back in.
+fail2ban gets the addresses from here every minute. It can't look them up itself:
+SELinux confines it, and a lookup that fails there counts as "not own".
 
 `signins` compares every accepted sign-in with SIGNIN_KEYS (fingerprints that may
 come from own addresses) and SIGNIN_KEYS_ANYWHERE (keys of hosted runners). The
@@ -30,6 +33,7 @@ from pathlib import Path
 CONF = Path("/etc/apiary/ssh-policy.env")
 STATE = Path("/var/lib/apiary-ssh-guard")
 TABLE = "apiary_ssh"
+JAIL_OWN = Path("/etc/fail2ban/jail.d/apiary-own.local")
 ACCEPTED = re.compile(r"Accepted (\S+) for (\S+) from (\S+) port \d+ ssh2(?:: \S+ (SHA256:\S+))?")
 
 
@@ -109,8 +113,29 @@ type filter hook input priority -2; policy accept;
     (STATE / "own").write_text("\n".join(sorted(str(n) for n in networks)))
 
 
+def tell_fail2ban(networks):
+    """In the file for the next start, and in the running jail."""
+    wanted = [str(n.network_address if n.num_addresses == 1 else n) for n in networks]
+    text = (
+        f"# Written by apiary-ssh-guard every minute.\n[DEFAULT]\nignoreip = {' '.join(wanted)}\n"
+    )
+    if JAIL_OWN.parent.is_dir() and (not JAIL_OWN.exists() or JAIL_OWN.read_text() != text):
+        JAIL_OWN.write_text(text)
+    client = ["fail2ban-client"]
+    if subprocess.run([*client, "status", "sshd"], capture_output=True).returncode:
+        return  # not running: it reads the file when it starts
+    known = run([*client, "get", "sshd", "ignoreip"]).split()
+    for address in wanted:
+        if address not in known:
+            run([*client, "set", "sshd", "addignoreip", address])
+    for address in run([*client, "get", "sshd", "banip"]).split():
+        if is_own(address, networks):
+            run([*client, "set", "sshd", "unbanip", address])
+
+
 def refresh(conf):
     """Only a changed own address or a missing table is a reason to rebuild."""
+    tell_fail2ban(own(conf))
     same = STATE / "own"
     current = "\n".join(sorted(str(n) for n in own(conf)))
     table = subprocess.run(["nft", "list", "table", "inet", TABLE], capture_output=True)

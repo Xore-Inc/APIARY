@@ -26,7 +26,7 @@ die() {
 load() {
   [[ -r $conf ]] || die "missing $conf"
   PASSWORD_USER='' PASSWORD_FROM='' TRUSTED='' TCP_FORWARD_USERS=''
-  LOGIN_GRACE=30 MAX_AUTH_TRIES=4
+  LOGIN_GRACE=30 MAX_AUTH_TRIES=4 PENALTY_MAX=''
   # shellcheck source=/dev/null
   . "$conf"
   [[ -n $TRUSTED ]] || die "TRUSTED is empty: the own hosts would not be exempt from penalties"
@@ -51,6 +51,10 @@ LoginGraceTime $LOGIN_GRACE
 # lift it. sshd's own penalties would come on top and nobody can clear them.
 PerSourcePenaltyExemptList $TRUSTED${PASSWORD_FROM:+,$PASSWORD_FROM}
 EOF
+  if [[ -n $PENALTY_MAX ]]; then
+    printf '# Our own changing address cannot be exempt here, so keep it short.\n'
+    printf 'PerSourcePenalties max:%s\n' "$PENALTY_MAX"
+  fi
   # sshd uses the first matching value, so the narrow block comes first.
   if [[ -n $PASSWORD_USER ]]; then
     cat <<EOF

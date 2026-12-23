@@ -116,18 +116,18 @@ def rebase():
 # --- malware ------------------------------------------------------------------
 
 
-def scan_settings():
+def scan_settings(full):
+    """(paths to scan, paths to leave out). `weekly` is left out at night."""
     rows = [r.split("#", 1)[0].split(None, 1) for r in SCAN_CONF.read_text().splitlines()]
-    rows = [r for r in rows if len(r) == 2]
-    return [r[1].strip() for r in rows if r[0] == "scan"], [
-        r[1].strip() for r in rows if r[0] == "skip"
-    ]
+    rows = [(r[0], r[1].strip()) for r in rows if len(r) == 2]
+    left_out = {"skip"} if full else {"skip", "weekly"}
+    return [p for kind, p in rows if kind == "scan"], [p for kind, p in rows if kind in left_out]
 
 
 def file_list(full, target):
     """Regular files below the scan paths. Never crosses into another file
     system, never enters a skipped path."""
-    scan, skip = scan_settings()
+    scan, skip = scan_settings(full)
     command = ["find", *[p for p in scan if os.path.isdir(p)], "-xdev"]
     for path in skip:
         command += ["-path", path, "-prune", "-o"]
@@ -198,7 +198,8 @@ def main():
 
     os.umask(0o077)
     STATE.mkdir(parents=True, exist_ok=True)
-    for tool in ("aide", "clamscan", "freshclam"):
+    tools = {"init": ["aide"], "integrity": ["aide"], "malware": ["clamscan", "freshclam"]}
+    for tool in tools.get(args.command, []):
         if not shutil.which(tool):
             raise SystemExit(f"{tool} is not installed")
     if args.command == "init":

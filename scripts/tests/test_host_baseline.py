@@ -76,6 +76,28 @@ class SshGuard(unittest.TestCase):
             self.assertTrue(GUARD.is_own(address, networks), address)
         self.assertFalse(GUARD.is_own("198.51.100.8", networks))
 
+    def test_fail2ban_gets_the_own_addresses_and_loses_their_bans(self):
+        calls = []
+
+        def run(args, **_):
+            calls.append(args)
+            return {"ignoreip": "|- 127.0.0.0/8", "banip": "192.0.2.1 203.0.113.9"}.get(
+                args[-1], ""
+            )
+
+        networks = [ip_network("127.0.0.0/8"), ip_network("192.0.2.1/32")]
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(GUARD, "JAIL_OWN", Path(folder) / "own.local"),
+            mock.patch.object(GUARD, "run", side_effect=run),
+            mock.patch.object(GUARD.subprocess, "run", return_value=mock.Mock(returncode=0)),
+        ):
+            GUARD.tell_fail2ban(networks)
+            self.assertIn("ignoreip = 127.0.0.0/8 192.0.2.1\n", GUARD.JAIL_OWN.read_text())
+        self.assertIn(["fail2ban-client", "set", "sshd", "addignoreip", "192.0.2.1"], calls)
+        self.assertIn(["fail2ban-client", "set", "sshd", "unbanip", "192.0.2.1"], calls)
+        self.assertNotIn(["fail2ban-client", "set", "sshd", "unbanip", "203.0.113.9"], calls)
+
     def signins(self, lines):
         entries = [
             {"__CURSOR": str(i), "__REALTIME_TIMESTAMP": "1000000", "MESSAGE": m}
@@ -122,6 +144,15 @@ class HostGuard(unittest.TestCase):
         for name in ("docker-*", "containerd*", "kernel*", "libvirt*", "*nvidia*", "firewalld*"):
             self.assertIn(name, excluded)
         self.assertRegex(text, r"(?m)^reboot = never$")
+
+    def test_weekly_folders_are_left_out_at_night_only(self):
+        with tempfile.NamedTemporaryFile("w") as conf:
+            conf.write("scan /home  # all\nskip /home/samples\nweekly */node_modules\n")
+            conf.flush()
+            with mock.patch.object(FILES, "SCAN_CONF", Path(conf.name)):
+                night, full = FILES.scan_settings(False), FILES.scan_settings(True)
+        self.assertEqual(night, (["/home"], ["/home/samples", "*/node_modules"]))
+        self.assertEqual(full, (["/home"], ["/home/samples"]))
 
 
 class WeeklyReport(unittest.TestCase):

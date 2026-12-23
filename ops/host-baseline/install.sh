@@ -2,10 +2,11 @@
 # Host basics: security updates at night, file integrity check, malware scan,
 # password rules. Re-run after a change; README.md explains each part.
 #
-#   sudo ops/host-baseline/install.sh [updates] [guard] [passwords]   default: all
+#   sudo ops/host-baseline/install.sh [updates] [scanner] [integrity] [passwords]   default: all
 #
-# `guard` needs /etc/apiary/malware-scan.conf, `passwords` needs
+# `scanner` needs /etc/apiary/malware-scan.conf, `passwords` needs
 # /etc/apiary/faillock.conf (private; *.example.conf are the templates).
+# `scanner` holds about 1.5 GB while it runs: leave it out on a small host.
 # Files it replaces are kept once as *.before-apiary.
 set -euo pipefail
 
@@ -33,25 +34,34 @@ updates() {
   systemctl enable --now dnf-automatic.timer
 }
 
-guard() {
+# The units of one check, enabled before the baseline is taken: the links are
+# system files too.
+units() {
+  local unit
+  put 0755 "$here/apiary-host-guard" /usr/local/libexec/apiary-host-guard
+  for unit in "$@"; do
+    put 0644 "$here/units/$unit.service" "$systemd/$unit.service"
+    put 0644 "$here/units/$unit.timer" "$systemd/$unit.timer"
+  done
+  systemctl daemon-reload
+  systemctl enable --now "${@/%/.timer}"
+}
+
+scanner() {
   [[ -s /etc/apiary/malware-scan.conf ]] || {
     echo "write /etc/apiary/malware-scan.conf first (malware-scan.example.conf)" >&2
     exit 1
   }
-  rpm -q aide clamav clamav-freshclam >/dev/null || dnf -y -q install aide clamav clamav-freshclam
+  rpm -q clamav clamav-freshclam >/dev/null || dnf -y -q install clamav clamav-freshclam
+  units apiary-malware-scan apiary-malware-scan-full
+}
+
+integrity() {
+  rpm -q aide >/dev/null || dnf -y -q install aide
   put 0644 "$here/aide.conf" /etc/apiary/aide.conf
-  put 0755 "$here/apiary-host-guard" /usr/local/libexec/apiary-host-guard
-  local unit timers=()
-  for unit in "$here"/units/apiary-*; do
-    put 0644 "$unit" "$systemd/$(basename "$unit")"
-    [[ $unit != *.timer ]] || timers+=("$(basename "$unit")")
-  done
-  systemctl daemon-reload
-  # Enabled before the baseline is taken: the links are system files too.
-  systemctl enable "${timers[@]}"
+  units apiary-file-integrity
   [[ -e /var/lib/apiary-host-guard/aide.db.gz ]] ||
     nice -n 19 ionice -c 3 /usr/local/libexec/apiary-host-guard init
-  systemctl start "${timers[@]}"
 }
 
 passwords() {
@@ -68,12 +78,12 @@ passwords() {
   authselect enable-feature with-faillock
 }
 
-[[ $# -gt 0 ]] || set -- updates guard passwords
+[[ $# -gt 0 ]] || set -- updates scanner passwords integrity
 for part; do
   case $part in
-    updates | guard | passwords) "$part" ;;
+    updates | scanner | passwords | integrity) "$part" ;;
     *)
-      sed -n '2,10p' "$0" >&2
+      sed -n '2,11p' "$0" >&2
       exit 2
       ;;
   esac
