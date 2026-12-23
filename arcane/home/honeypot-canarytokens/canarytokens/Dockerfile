@@ -27,7 +27,7 @@
 ARG ARCH=amd64
 # the build pins its target platform on purpose (ARCH above)
 # hadolint ignore=DL3029
-FROM --platform=linux/${ARCH} ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7 AS builder
+FROM --platform=linux/${ARCH} ghcr.io/xore-inc/base-python:3.15-slim@sha256:107d2f8c1697ee3deb118cfffa6a5a1afb64ee93774d5c6aac1922939583c02b AS builder
 # #4460: uv by digest (was the floating 0.11.24 tag). It stays in the image:
 # compose starts frontend and switchboard with `uv run --no-sync`. The
 # dependencies come from upstream's own uv.lock (hashes included) through
