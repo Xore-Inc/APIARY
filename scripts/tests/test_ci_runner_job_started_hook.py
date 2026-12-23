@@ -23,8 +23,19 @@ MAIN = "refs/heads/main"
 TAG = "refs/tags/v1.2.3"
 
 
-def run_hook(event: str | None, ref: str | None, workflow_ref: str | None = None) -> int:
-    env = {"PATH": os.environ["PATH"]}
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    """A runner home for job-clean.sh; never the home of whoever runs this."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
+def run_hook(
+    event: str | None, ref: str | None, workflow_ref: str | None = None, **extra: str
+) -> int:
+    env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], **extra}
     if event is not None:
         env["GITHUB_EVENT_NAME"] = event
     if ref is not None:
@@ -73,7 +84,115 @@ def test_a_missing_event_is_refused():
     assert run_hook(None, MAIN) != 0
 
 
+def _fill(home: Path) -> tuple[Path, Path]:
+    workspace = home / "_work" / "APIARY" / "APIARY"
+    for path in (
+        workspace / ".git" / "hooks" / "post-checkout",
+        workspace / "scripts" / "x.py",
+        workspace.parent / "results" / "x.sarif",
+        home / ".docker" / "cli-plugins" / "docker-buildx",
+        home / ".config" / "go" / "env",
+        home / ".config" / "systemd" / "user" / "x.service",
+        home / ".gitconfig",
+        home / ".cargo" / "config.toml",
+        home / ".local" / "bin" / "python3",
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+    kept = (
+        home / "_work" / "_tool" / "go" / "x",
+        home / ".cargo" / "bin" / "cargo",
+        home / ".cargo" / "registry" / "x",
+        home / ".cache" / "cargo-target" / "main" / "x",
+        home / ".credentials",
+        home / "config.sh",
+    )
+    for path in kept:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+    return workspace, home
+
+
+KEPT = {
+    "_work/_tool/go/x",
+    ".cargo/bin/cargo",
+    ".cargo/registry/x",
+    ".cache/cargo-target/main/x",
+    ".credentials",
+    "config.sh",
+}
+
+
+def _files(home: Path) -> set[str]:
+    return {str(p.relative_to(home)) for p in home.rglob("*") if p.is_file()}
+
+
+def test_a_job_starts_on_an_empty_work_folder_and_keeps_the_caches(home):
+    workspace, _ = _fill(home)
+    assert run_hook("push", MAIN, GITHUB_WORKSPACE=str(workspace)) == 0
+    assert workspace.is_dir()
+    assert _files(home) == KEPT
+
+
+def test_a_refused_job_changes_nothing(home):
+    workspace, _ = _fill(home)
+    before = _files(home)
+    assert run_hook("push", "refs/heads/feature", GITHUB_WORKSPACE=str(workspace)) != 0
+    assert _files(home) == before
+
+
+def test_the_completed_hook_cleans_and_never_fails(home):
+    workspace, _ = _fill(home)
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(home),
+        "GITHUB_WORKSPACE": str(workspace),
+    }
+    hook = HOOK.with_name("job-completed-hook.sh")
+    assert subprocess.run(["bash", str(hook)], env=env).returncode == 0
+    assert _files(home) == KEPT
+
+
+def test_temporary_files_of_earlier_jobs_are_removed(home, tmp_path):
+    temp = tmp_path / "temp"
+    (temp / "left-by-a-job").mkdir(parents=True)
+    (temp / "left-by-a-job" / "x").write_text("x")
+    (temp / "trace.log").write_text("x")
+    (temp / ".dotnet").mkdir()
+    os.mkfifo(temp / "clr-debug-pipe-1")
+    assert run_hook("push", MAIN, JOB_CLEAN_TEMP_DIR=str(temp)) == 0
+    assert {p.name for p in temp.iterdir()} == {".dotnet", "clr-debug-pipe-1"}
+
+
+def test_a_workspace_outside_a_runner_is_left_alone(home, tmp_path):
+    other = tmp_path / "project"
+    other.mkdir()
+    (other / "x").write_text("x")
+    assert run_hook("push", MAIN, GITHUB_WORKSPACE=str(other)) == 0
+    assert (other / "x").exists()
+
+
+@pytest.mark.parametrize("address", ["", "unix:///var/run/docker.sock"])
+def test_only_the_accounts_own_engine_is_emptied(home, tmp_path, address):
+    log = tmp_path / "docker.log"
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "docker").write_text(f'#!/bin/sh\necho "$@" >>{log}\n')
+    (fake / "docker").chmod(0o755)
+    path = f"{fake}:{os.environ['PATH']}"
+    assert run_hook("push", MAIN, PATH=path, DOCKER_HOST=address) == 0
+    assert not log.exists()
+
+
 def test_installer_wires_the_hook_through_the_unit():
     text = INSTALLER.read_text(encoding="utf-8")
     assert "job-started-hook.sh" in text
     assert "ACTIONS_RUNNER_HOOK_JOB_STARTED=" in text
+    assert "ACTIONS_RUNNER_HOOK_JOB_COMPLETED=" in text
+
+
+def test_ci_accounts_get_their_own_engine_and_not_the_hosts():
+    text = INSTALLER.read_text(encoding="utf-8")
+    assert "usermod -aG docker" not in text
+    assert "for group in docker " in text
+    assert 'provision-rootless-docker.sh" "$RUNNER_USER" --unit' in text

@@ -38,3 +38,7 @@ case "$workflow_ref" in
   *@refs/heads/main | *@refs/tags/v*) ;;
   *) deny "the workflow file is not the one of main or a release tag" ;;
 esac
+
+# Start on an empty work folder and without the previous job's settings.
+"$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/job-clean.sh" ||
+  deny "the work folder could not be emptied"
