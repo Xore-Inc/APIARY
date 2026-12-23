@@ -2,7 +2,7 @@
 # Host basics: security updates at night, file integrity check, malware scan,
 # password rules. Re-run after a change; README.md explains each part.
 #
-#   sudo ops/host-baseline/install.sh [updates] [scanner] [integrity] [passwords]   default: all
+#   sudo ops/host-baseline/install.sh [updates] [scanner] [integrity] [passwords] [audit]   default: all but audit
 #
 # `scanner` needs /etc/apiary/malware-scan.conf, `passwords` needs
 # /etc/apiary/faillock.conf (private; *.example.conf are the templates).
@@ -64,6 +64,12 @@ integrity() {
     nice -n 19 ionice -c 3 /usr/local/libexec/apiary-host-guard init
 }
 
+# Not part of the default: hosts with the log agent have these rules from it.
+audit() {
+  put 0640 "$here/audit.rules" /etc/audit/rules.d/50-apiary.rules
+  augenrules --load >/dev/null
+}
+
 passwords() {
   [[ -s /etc/apiary/faillock.conf ]] || {
     echo "write /etc/apiary/faillock.conf first (faillock.example.conf)" >&2
@@ -81,7 +87,7 @@ passwords() {
 [[ $# -gt 0 ]] || set -- updates scanner passwords integrity
 for part; do
   case $part in
-    updates | scanner | passwords | integrity) "$part" ;;
+    updates | scanner | passwords | integrity | audit) "$part" ;;
     *)
       sed -n '2,11p' "$0" >&2
       exit 2

@@ -5,7 +5,7 @@ What every host gets, also after a reinstall:
 ```bash
 sudo install -m 0600 malware-scan.conf /etc/apiary/malware-scan.conf   # from malware-scan.example.conf
 sudo install -m 0600 faillock.conf /etc/apiary/faillock.conf           # from faillock.example.conf
-sudo ops/host-baseline/install.sh                                      # or: updates | scanner | integrity | passwords
+sudo ops/host-baseline/install.sh                                      # or: updates | scanner | integrity | passwords | audit
 sudo ops/alarms/install-unit-alarm.sh ops/alarms/hosts/<host>.txt
 ```
 
