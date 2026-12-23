@@ -72,11 +72,11 @@ const UPSTREAM_ERROR: &str = "the backend could not answer this read; the detail
 
 /// Keys whose value is a credential pair list: their `user / pass` strings
 /// keep the account and lose the secret.
-const PAIR_LIST_KEYS: &[&str] = &["credentials", "creds", "cred_pairs", "credential_pairs"];
+pub(crate) const PAIR_LIST_KEYS: &[&str] = &["credentials", "creds", "cred_pairs", "credential_pairs"];
 
 /// Indicator kinds that are a secret, the same two `entity_details` marks
 /// `secret: true`.
-const SECRET_KINDS: &[&str] = &["credential", "password"];
+pub(crate) const SECRET_KINDS: &[&str] = &["credential", "password"];
 
 /// Whether a field name holds a password: `password`, `passwd`, `pass`,
 /// `pwd`, and any name ending in `password(s)`, `_pass` or `_pwd`
@@ -93,11 +93,11 @@ pub fn is_secret_key(key: &str) -> bool {
 }
 
 /// The fields of a canarytoken firing that name the token itself.
-const CANARY_ID_KEYS: &[&str] = &["token", "manage_url", "manageUrl", "tokenId", "token_url"];
+pub(crate) const CANARY_ID_KEYS: &[&str] = &["token", "manage_url", "manageUrl", "tokenId", "token_url"];
 
 /// A token id shorter than this is not looked for in other text: upstream's
 /// are 25 characters, and a short word would blank unrelated text.
-const CANARY_ID_MIN_LEN: usize = 16;
+pub(crate) const CANARY_ID_MIN_LEN: usize = 16;
 
 /// Whether an object is a canarytoken firing: the adapter's record
 /// (`honeypot.*`), which names its sensor and always carries `token_type`.
@@ -109,14 +109,22 @@ fn is_canary_fire(map: &Map<String, Value>) -> bool {
 /// Takes the token's id and management link off a firing, and the id out of
 /// every text the firing carries (the requested URL and host name contain it).
 fn strip_canary_ids(map: &mut Map<String, Value>) {
-    let ids: Vec<String> = ["token", "tokenId"]
+    let ids = canary_ids(map);
+    map.retain(|key, _| !CANARY_ID_KEYS.contains(&key.as_str()));
+    blank_ids(map, &ids);
+}
+
+fn canary_ids(fire: &Map<String, Value>) -> Vec<String> {
+    ["token", "tokenId"]
         .iter()
-        .filter_map(|key| map.get(*key).and_then(Value::as_str))
+        .filter_map(|key| fire.get(*key).and_then(Value::as_str))
         .filter(|id| id.len() >= CANARY_ID_MIN_LEN)
         .map(str::to_ascii_lowercase)
-        .collect();
-    map.retain(|key, _| !CANARY_ID_KEYS.contains(&key.as_str()));
-    for id in &ids {
+        .collect()
+}
+
+fn blank_ids(map: &mut Map<String, Value>, ids: &[String]) {
+    for id in ids {
         for value in map.values_mut() {
             blank_text(value, id);
         }
@@ -170,6 +178,43 @@ fn without_id(text: &str, id: &str) -> Option<String> {
     (from > 0).then(|| out + &text[from..])
 }
 
+/// Whether an object is a stored event as a whole (`_source`), wherever in an
+/// answer it stands.
+fn is_stored_event(map: &Map<String, Value>) -> bool {
+    let has = |key: &str| map.get(key).is_some_and(Value::is_object);
+    has("honeypot") || (map.contains_key("@timestamp") && has("event"))
+}
+
+/// A stored event as a viewer reads it. The decoys' requests lose their
+/// credentials (`secrets_boundary::scrub_record`), and a password field says
+/// that it is hidden: a raw record with a field missing would read as if the
+/// sensor had recorded none.
+///
+/// This runs on the way out, on every answer, so a route that returns stored
+/// documents has nothing to remember.
+fn redact_stored_event(map: &mut Map<String, Value>) {
+    crate::secrets_boundary::scrub_record(map);
+    map.values_mut().for_each(mark_passwords);
+}
+
+fn mark_passwords(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map.iter_mut() {
+                if is_secret_key(key) {
+                    if !child.is_null() {
+                        *child = Value::String(REDACT_MARKER.to_string());
+                    }
+                } else {
+                    mark_passwords(child);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(mark_passwords),
+        _ => {}
+    }
+}
+
 /// Strips every password from a JSON value, in place (layer 2 above).
 pub fn strip_secrets(value: &mut Value) {
     match value {
@@ -190,6 +235,15 @@ pub fn strip_secrets(value: &mut Value) {
 }
 
 fn strip_object(map: &mut Map<String, Value>) {
+    if is_stored_event(map) {
+        redact_stored_event(map);
+    }
+    // A whole document: the ingest pipeline copies the requested address and
+    // host name next to the record, and they contain the id too.
+    if let Some(fire) = map.get("honeypot").and_then(Value::as_object).filter(|record| is_canary_fire(record)) {
+        let ids = canary_ids(fire);
+        blank_ids(map, &ids);
+    }
     if is_canary_fire(map) {
         strip_canary_ids(map);
     }
@@ -197,7 +251,8 @@ fn strip_object(map: &mut Map<String, Value>) {
         if is_secret_key(key) {
             // A password field goes; a blank string would still read as "this
             // event had an empty password", which is a claim about the data.
-            return false;
+            // The marker is none.
+            return value.as_str() == Some(REDACT_MARKER);
         }
         // `kinds: {credential: [...], password: [...]}` (the IOC catalog).
         if SECRET_KINDS.contains(&key.to_ascii_lowercase().as_str()) && (value.is_array() || value.is_object()) {
@@ -504,6 +559,27 @@ mod tests {
         let response = ([(header::CONTENT_TYPE, "text/csv")], "a,b\n1,2\n").into_response();
         let body = axum::body::to_bytes(redact_response(response).await.into_body(), usize::MAX).await.unwrap();
         assert_eq!(&body[..], b"a,b\n1,2\n");
+    }
+
+    #[test]
+    fn a_firing_s_id_goes_from_the_whole_document() {
+        let id = "abcdefghij0123456789klmno";
+        let mut doc = json!({
+            "event": {"sensor": "canarytokens"},
+            "url": {"path": format!("/images/{id}/index.html"), "domain": format!("{}.canary.test", id.to_uppercase())},
+            "source": {"ip": "192.0.2.7"},
+            "honeypot": {"sensor": "canarytokens", "token": id, "token_type": "web", "manage_url": format!("https://canary.test/manage?token={id}"),
+                "memo": "file server", "request": format!("GET /images/{id}/index.html")},
+        });
+        strip_secrets(&mut doc);
+        assert!(!doc.to_string().to_lowercase().contains(id), "{doc}");
+        assert_eq!(doc["url"]["path"], "/images/[redacted]/index.html");
+        assert_eq!((doc["honeypot"]["memo"].as_str(), doc["source"]["ip"].as_str()), (Some("file server"), Some("192.0.2.7")));
+        // Another sensor's document keeps every text.
+        let mut other = json!({"honeypot": {"sensor": "cowrie", "token": id}, "url": {"path": format!("/{id}")}});
+        let before = other.clone();
+        strip_secrets(&mut other);
+        assert_eq!(other, before);
     }
 
     #[tokio::test]

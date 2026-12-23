@@ -239,6 +239,7 @@ pub fn parse_facets(kind: &str, result: &Value, provider_result: &Value) -> Face
     responses(
         (status = 200, description = "Success: `{kind, total, sensors, sources, countries, protocols, ports, signatures, kinds, personas, providers, cities}`, each list `[{value, count}]`.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
         (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
     ),
@@ -253,7 +254,7 @@ pub async fn get(
         return Err((StatusCode::NOT_FOUND, format!("unknown facet kind {kind:?}; only \"events\" is served")));
     }
     crate::events::check_time_window(&q).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
-    let filters = build_filters(&q);
+    let filters = crate::events::filters_for(&state, &q).await?;
     let indices = crate::es::EVENT_INDICES;
     let body = facet_body(filters.clone());
     let providers_body = provider_body(filters);
