@@ -397,9 +397,9 @@ if [ -n "$containers" ]; then
   fi
 
   # ops/emulator-vm: the VM talks to this host over its engine socket only.
-  if ! command -v virsh >/dev/null 2>&1 || ! virsh --readonly domstate emulator-vm >/dev/null 2>&1; then
+  if ! command -v virsh >/dev/null 2>&1 || ! virsh --readonly -c qemu:///system domstate emulator-vm >/dev/null 2>&1; then
     info "the emulator VM does not run here, or this user may not ask libvirt"
-  elif virsh --readonly dumpxml emulator-vm | grep -qE '<(interface|hostdev|filesystem)[ >]'; then
+  elif virsh --readonly -c qemu:///system dumpxml emulator-vm | grep -qE '<(interface|hostdev|filesystem)[ >]'; then
     bad "the emulator VM has a network card, a host device or a shared directory"
   else
     ok "the emulator VM has no network card, host device or shared directory"
