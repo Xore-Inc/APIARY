@@ -20,11 +20,9 @@ stack:
     tanner_phpox) as a stack pinned to the homeserver. Same containers as under
     Compose before.
 
-    What stays Compose: tanner_docker, the disposable nested Docker daemon the
-    Docker-backed emulators use. It is `privileged`, which a swarm service can't
-    express, so it stays a service of the Arcane project honeypot-tanner and
-    joins this stack's attachable `sandbox` overlay as `tanner_docker`
-    (DOCKER_HOST below). Only tanner joins `sandbox`.
+    The containers of the Docker-backed emulators run in a small VM (#5201,
+    ops/emulator-vm); tanner reaches its engine over the mounted socket. The
+    `sandbox` overlay is still there for the Compose service it replaces.
 
     Names the services keep, so tanner/config.yaml is unchanged: in a stack, a
     service answers by its own short name on every network it joins
@@ -98,7 +96,7 @@ stack:
             until [ -f /markers/log-init.done ]; do sleep 3; done;
             exec tanner
         environment:
-          DOCKER_HOST: tcp://tanner_docker:2375
+          DOCKER_HOST: unix:///run/apiary-emulator/docker.sock
         volumes:
           - type: bind
             source: /opt/stacks/apiary/logs/tanner
@@ -106,6 +104,11 @@ stack:
           - type: bind
             source: /opt/stacks/apiary/state/init-markers
             target: /markers
+            read_only: true
+          # #5201: the engine socket of the emulator VM (ops/emulator-vm).
+          - type: bind
+            source: /run/apiary-emulator
+            target: /run/apiary-emulator
             read_only: true
           - type: tmpfs
             target: /tmp/tanner
