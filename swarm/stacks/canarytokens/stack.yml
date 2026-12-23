@@ -22,7 +22,7 @@
 # - autoheal is replaced by swarm's own unhealthy-task replacement.
 services:
   frontend:
-    image: ghcr.io/xore-inc/honeypot-canarytokens@sha256:629f23d356bcfab53c571bb3d0847af95af738c360c3c663691745671ecf9cd0
+    image: ghcr.io/xore-inc/honeypot-canarytokens@sha256:b5b510ee43b3510a3521785be4c0fef9e15c892f2892c24d922b9bab9fd8d320
     entrypoint:
     - /bin/bash
     - -ec
@@ -107,7 +107,7 @@ services:
         apiary.pause: unit
         apiary.pause.reason: 'UNIT honeypot-canarytokens in scripts/honeypot-pause.sh: router->adapter->switchboard->redis'
   switchboard:
-    image: ghcr.io/xore-inc/honeypot-canarytokens@sha256:629f23d356bcfab53c571bb3d0847af95af738c360c3c663691745671ecf9cd0
+    image: ghcr.io/xore-inc/honeypot-canarytokens@sha256:b5b510ee43b3510a3521785be4c0fef9e15c892f2892c24d922b9bab9fd8d320
     entrypoint:
     - /bin/bash
     - -ec

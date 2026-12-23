@@ -179,6 +179,16 @@ http:
         options: modern
       middlewares: [security-headers]
 
+    # #5167: the project's front page (stack `website`). An exact host, so it
+    # wins over the decoys' catch-all; every other name goes where it went.
+    website:
+      rule: "Host(`apiary.honeypot.example`)"
+      entryPoints: [websecure]
+      service: website
+      tls:
+        options: modern
+      middlewares: [website-headers]
+
     # #1511: Cloudflare's proxy only carries a fixed allowlist of
     # non-standard ports for orange-cloud records -- galah's own raw port
     # (8889) isn't on it, confirmed live (unreachable through this domain
@@ -505,6 +515,12 @@ http:
           - url: "http://socat-hp-hellpot:8084"
         passHostHeader: true
 
+    website:
+      loadBalancer:
+        servers:
+          - url: "http://apiary-website:8080"
+        passHostHeader: true
+
     honeypot-galah:
       loadBalancer:
         servers:
@@ -676,6 +692,16 @@ http:
         stsPreload: true
         customResponseHeaders:
           X-Powered-By: ""
+          Server: ""
+
+    # #5167: the front page's image sends its own, stricter headers; only what
+    # belongs to the host is added here.
+    website-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        customResponseHeaders:
           Server: ""
 
     # Identical to security-headers except X-Frame-Options: SAMEORIGIN in

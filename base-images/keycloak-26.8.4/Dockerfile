@@ -6,7 +6,7 @@
 # The image is started against a real Postgres with the apiary realm import
 # before a re-pin merges. Review trigger: a newer Keycloak image.
 # See docs/CI-CD.md, "Derived base images".
-FROM quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17 AS upstream
+FROM quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165 AS upstream
 
 FROM registry.access.redhat.com/ubi9/ubi:latest@sha256:35c93b76060e80aa3c44d2581b35e8d8bc1273e49af5fcb26de3ddf0c8d2c61c AS patched
 COPY --from=upstream / /rootfs/

@@ -30,10 +30,8 @@ concurrency:
 jobs:
   # Executor routing ("homeserver first, GitHub-hosted fallback") via the
   # shared ci-router.yml -- same trust gate and heartbeat liveness proof
-  # quality.yml's ci-target job documents: push-to-main and the weekly
-  # schedule are trusted; pull_request only when the repo
-  # variable CI_HOMESERVER_PRS opts same-repo PRs in; fork PRs never reach
-  # the box. CodeQL needs no docker/sudo (the action manages its own
+  # quality.yml's ci-target job documents: runs on main are trusted;
+  # other branches and pull requests are GitHub-hosted. CodeQL needs no docker/sudo (the action manages its own
   # toolchain under the runner's persistent _work/_tool cache), so the
   # single analyze job is executor-agnostic and just picks runs-on off the
   # router output -- the matrix rows serialize behind the single

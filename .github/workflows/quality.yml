@@ -12,9 +12,8 @@ on:
           when the honeypot-ci runner is online -- e.g. while servicing the
           homeserver, or when a suspect result needs ruling out as
           runner-specific. Homeserver-first routing itself is automatic for
-          trusted runs (push-to-main, workflow_dispatch); pull_request stays
-          GitHub-hosted unless the repository variable CI_HOMESERVER_PRS
-          opts same-repo PRs in.
+          trusted runs (main and release tags); any other branch stays
+          GitHub-hosted, and so does every pull request.
         type: boolean
         default: false
 
@@ -1353,6 +1352,15 @@ jobs:
           - name: Keycloak realm imports cleanly into a real Postgres
             home: true
             run: ./scripts/test-keycloak-realm-import.sh
+
+          # The realm's sign-in rules on a real Keycloak: the second factor,
+          # each client's roles in its tokens, the gateways with their stack
+          # settings, and provision-apiary-realm.sh there and back.
+          - name: Keycloak sign-in rules hold and can be undone
+            home: true
+            run: |
+              uv pip install -q pyyaml
+              python3 scripts/test-keycloak-realm-rules.py
 
           # #977: proves the isolated oauth2-proxy gateway pattern every
           # protected app (Kibana/EveBox/Arkime/TANNER/Dockge/Traefik)

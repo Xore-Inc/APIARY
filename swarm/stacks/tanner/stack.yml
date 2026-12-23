@@ -38,7 +38,7 @@
 #   overlay only (#4629).
 services:
   tanner:
-    image: ghcr.io/xore-inc/honeypot-tanner@sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643
+    image: ghcr.io/xore-inc/honeypot-tanner@sha256:80a582a9279bca7fb7e6bb07394f6848aad25532d65ccf8b0594ea4fcb296a2b
     read_only: true
     cap_drop:
     - ALL
@@ -119,7 +119,7 @@ services:
         apiary.pause: never
         apiary.pause.reason: event sink of snare, NEVER in scripts/honeypot-pause.sh
   tanner_api:
-    image: ghcr.io/xore-inc/honeypot-tanner@sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643
+    image: ghcr.io/xore-inc/honeypot-tanner@sha256:80a582a9279bca7fb7e6bb07394f6848aad25532d65ccf8b0594ea4fcb296a2b
     read_only: true
     cap_drop:
     - ALL
@@ -179,7 +179,7 @@ services:
         apiary.pause: never
         apiary.pause.reason: part of the tanner group, NEVER in scripts/honeypot-pause.sh
   tanner_web:
-    image: ghcr.io/xore-inc/honeypot-tanner@sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643
+    image: ghcr.io/xore-inc/honeypot-tanner@sha256:80a582a9279bca7fb7e6bb07394f6848aad25532d65ccf8b0594ea4fcb296a2b
     read_only: true
     cap_drop:
     - ALL

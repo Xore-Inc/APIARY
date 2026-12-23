@@ -35,7 +35,7 @@
 # Written by honeypot-init's snare-clone, read here (#124).
 services:
   snare:
-    image: ghcr.io/xore-inc/honeypot-snare@sha256:2e31a27cfaf30f411ecf2e51b962bb693033e827e27f33e4f9b3da5ae62bc109
+    image: ghcr.io/xore-inc/honeypot-snare@sha256:2ac7129524b3e65a6aae0be3f4e32bd336110469afbb795eba7c58028597d2f9
     ports:
     - target: 8080
       published: 19082

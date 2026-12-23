@@ -1,0 +1,25 @@
+# Who ran what, who changed accounts, sign-in or audit settings, kernel modules
+# and the clock. The same set as on our hosts with the log agent, for a host without it, but
+# without processes nobody signed in for: container health checks would fill the log.
+-a always,exit -F arch=b64 -S execve -F auid>=1000 -F auid!=4294967295 -k apiary_exec
+-a always,exit -F arch=b32 -S execve -F auid>=1000 -F auid!=4294967295 -k apiary_exec
+-a always,exit -F arch=b64 -S setuid,setgid,setreuid,setregid,setresuid,setresgid -F auid>=1000 -F auid!=4294967295 -k apiary_priv
+-a always,exit -F arch=b32 -S setuid,setgid,setreuid,setregid,setresuid,setresgid -F auid>=1000 -F auid!=4294967295 -k apiary_priv
+-w /etc/shadow -p wa -k apiary_sensitive
+-w /etc/passwd -p wa -k apiary_sensitive
+-w /etc/group -p wa -k apiary_sensitive    
+-w /etc/gshadow -p wa -k apiary_sensitive  
+-w /etc/sudoers -p wa -k apiary_sensitive
+-w /etc/sudoers.d -p wa -k apiary_sensitive
+-w /etc/ssh/sshd_config -p wa -k apiary_sensitive
+-w /root/.ssh -p rwa -k apiary_sensitive   
+-w /var/log/wtmp -p wa -k apiary_log_tampering
+-w /var/log/btmp -p wa -k apiary_log_tampering
+-w /var/log/lastlog -p wa -k apiary_log_tampering
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -k apiary_modules
+-a always,exit -F arch=b32 -S init_module,finit_module,delete_module -k apiary_modules
+-a always,exit -F arch=b64 -S adjtimex,settimeofday,clock_settime -k apiary_time
+-a always,exit -F arch=b32 -S adjtimex,settimeofday,clock_settime -k apiary_time
+-w /etc/localtime -p wa -k apiary_time     
+-w /etc/audit -p wa -k apiary_audit_config
+-w /etc/audisp -p wa -k apiary_audit_config

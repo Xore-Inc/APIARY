@@ -10,7 +10,7 @@
   "verifyEmail": false,
   "loginWithEmailAllowed": true,
   "duplicateEmailsAllowed": false,
-  "resetPasswordAllowed": true,
+  "resetPasswordAllowed": false,
   "editUsernameAllowed": false,
   "bruteForceProtected": true,
   "permanentLockout": false,
@@ -163,7 +163,7 @@
         {
           "authenticator": "conditional-user-configured",
           "authenticatorFlow": false,
-          "requirement": "REQUIRED",
+          "requirement": "DISABLED",
           "priority": 10,
           "autheticatorFlow": false,
           "userSetupAllowed": false
@@ -172,7 +172,7 @@
           "authenticatorConfig": "browser-conditional-credential",
           "authenticator": "conditional-credential",
           "authenticatorFlow": false,
-          "requirement": "REQUIRED",
+          "requirement": "DISABLED",
           "priority": 20,
           "autheticatorFlow": false,
           "userSetupAllowed": false
@@ -180,7 +180,7 @@
         {
           "authenticator": "auth-otp-form",
           "authenticatorFlow": false,
-          "requirement": "ALTERNATIVE",
+          "requirement": "REQUIRED",
           "priority": 30,
           "autheticatorFlow": false,
           "userSetupAllowed": false
@@ -188,7 +188,7 @@
         {
           "authenticator": "webauthn-authenticator",
           "authenticatorFlow": false,
-          "requirement": "ALTERNATIVE",
+          "requirement": "DISABLED",
           "priority": 40,
           "autheticatorFlow": false,
           "userSetupAllowed": false
@@ -659,7 +659,7 @@
         },
         {
           "authenticatorFlow": true,
-          "requirement": "CONDITIONAL",
+          "requirement": "REQUIRED",
           "priority": 20,
           "autheticatorFlow": true,
           "flowAlias": "Browser - Conditional 2FA",
@@ -842,7 +842,6 @@
         "composites": {
           "realm": ["apiary-user"],
           "client": {
-            "realm-management": ["manage-users", "view-users", "query-users"],
             "apiary-dashboard-rewrite": ["admin"],
             "traefik-dashboard": ["admin"]
           }
@@ -914,6 +913,7 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
       "frontchannelLogout": true,
       "rootUrl": "https://honeypot.example.invalid",
       "baseUrl": "https://honeypot.example.invalid/",
@@ -956,6 +956,7 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
       "frontchannelLogout": true,
       "rootUrl": "https://kibana.example.invalid",
       "baseUrl": "https://kibana.example.invalid/",
@@ -976,6 +977,7 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
       "frontchannelLogout": true,
       "rootUrl": "https://evebox.example.invalid",
       "baseUrl": "https://evebox.example.invalid/",
@@ -996,6 +998,7 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
       "frontchannelLogout": true,
       "rootUrl": "https://arkime.example.invalid",
       "baseUrl": "https://arkime.example.invalid/",
@@ -1016,6 +1019,7 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
       "frontchannelLogout": true,
       "rootUrl": "https://tanner.example.invalid",
       "baseUrl": "https://tanner.example.invalid/",
@@ -1036,6 +1040,7 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
       "frontchannelLogout": true,
       "rootUrl": "https://traefik.example.invalid",
       "baseUrl": "https://traefik.example.invalid/",
@@ -1057,6 +1062,7 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
       "frontchannelLogout": false,
       "rootUrl": "https://arcane.example.invalid",
       "baseUrl": "https://arcane.example.invalid/",
@@ -1079,9 +1085,13 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
       "attributes": {}
     }
   ],
+  "clientScopeMappings": {
+    "realm-management": [{"client": "auth-events-poller", "roles": ["view-events"]}]
+  },
   "clientScopes": [
     {
       "name": "roles",
