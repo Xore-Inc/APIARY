@@ -1555,10 +1555,22 @@ fn event_item(hit: &Value) -> Option<Value> {
     } else if row.kind == Some("download") && !pivots.shasum.is_empty() {
         timeline_item(id, at, "capture", format!("Payload captured: {}…", short(&pivots.shasum)), detail, severity, format!("/payloads/{}", pivots.shasum))
     } else {
-        let title = if row.detail.is_empty() { row.kind.unwrap_or("event").to_string() } else { row.detail.clone() };
+        // The title is the recorded line itself when the event has one: the
+        // item says so (`recorded`) and carries the line's reading (#5133),
+        // whose offsets then count into the title. A title that is only the
+        // kind of the event is ours, and has neither.
+        let recorded = !row.detail.is_empty();
+        let title = if recorded { row.detail.clone() } else { row.kind.unwrap_or("event").to_string() };
         let service = [row.proto.to_uppercase(), row.port.clone()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
         let detail = if service.is_empty() { detail } else { format!("{detail} · {service}") };
-        timeline_item(id, at, "event", title, detail, severity, format!("/events/{id}"))
+        let mut item = timeline_item(id, at, "event", title, detail, severity, format!("/events/{id}"));
+        if recorded {
+            item["recorded"] = json!(true);
+            if let Some(reading) = &row.reading {
+                item["reading"] = json!(reading);
+            }
+        }
+        item
     };
     Some(item)
 }
@@ -2802,6 +2814,31 @@ mod tests {
         let item = event_item(&login).unwrap();
         assert_eq!(item["kind"], "event");
         assert!(item["detail"].as_str().unwrap().starts_with("203.0.113.7 · cowrie"));
+        // The title is the recorded line: the item says so and carries the
+        // line's reading, with offsets that lie inside the title (#5133).
+        assert_eq!(item["recorded"], true);
+        let title = item["title"].as_str().unwrap();
+        let clauses = item["reading"]["clauses"].as_array().expect("a refused sign-in has a reading");
+        assert!(!clauses.is_empty());
+        for clause in clauses {
+            assert!(clause["rule"].as_str().is_some_and(|rule| !rule.is_empty()));
+            if let (Some(start), Some(end)) = (clause["start"].as_u64(), clause["end"].as_u64()) {
+                assert!(start < end && end as usize <= title.encode_utf16().count(), "the marked part lies inside the title");
+            }
+        }
+        // An alert's title is the signature, a capture's and a canary's are
+        // our words: none of them is a recorded line, none has a reading.
+        for other in [&alert, &capture, &canary] {
+            let item = event_item(other).unwrap();
+            assert!(item.get("recorded").is_none() && item.get("reading").is_none(), "{}", item["kind"]);
+        }
+        // An event without a line of its own is titled by its kind: ours.
+        let bare = json!({"_id": "b1", "_source": {"@timestamp": "2026-10-09T10:00:04Z", "event": {"sensor": "unknown-sensor"}, "source": {"ip": "203.0.113.7"}}});
+        if let Some(item) = event_item(&bare) {
+            if item["title"] == "event" {
+                assert!(item.get("recorded").is_none() && item.get("reading").is_none());
+            }
+        }
         assert!(event_item(&json!({"_id": "x", "_source": {}})).is_none(), "a hit without a timestamp is skipped");
     }
 
