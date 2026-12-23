@@ -581,6 +581,11 @@ jobs:
           # override's warning. Throwaway and loopback-only; generated so
           # the value is obviously not a credential in the tree.
           token=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          # The trust modes stay unset, so their defaults are what boots:
+          # they need the dashboard's public key and an audience. The private
+          # half is never written anywhere.
+          public_key=$(openssl genpkey -algorithm ed25519 -outform DER \
+            | openssl pkey -inform DER -pubout -outform DER | base64 -w0)
           # #3700: run-scoped names (both smokes), so concurrent runs on one
           # self-hosted runner never trip the script's refuse-to-reuse guard.
           scripts/boot-smoke-image.sh \
@@ -590,6 +595,8 @@ jobs:
             --health-timeout 120 \
             --stub-es-env ELASTICSEARCH_URL \
             --env "SERVICE_TOKEN=$token" \
+            --env "ACTOR_ASSERTION_PUBLIC_KEY=$public_key" \
+            --env "IDENTITY_AUDIENCE=apiary-backend:smoke" \
             --expect-status 'backend liveness (/healthz)' /healthz 200 \
             --expect-json 'backend readiness against the stub ES (/readyz)' /readyz \
               'd["ready"] is True and d["cluster"] == "green"'

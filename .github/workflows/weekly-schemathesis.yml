@@ -110,6 +110,9 @@ jobs:
     env:
       SCHEMATHESIS_VERSION: "4.28.0"
       SERVICE_TOKEN: schemathesis-fixture-token
+      # The fuzzer sends the token alone and signs nothing; not set, the
+      # backend verifies signed operators and refuses such a request.
+      ACTOR_ASSERTION_MODE: "off"
       LISTEN_ADDR: 127.0.0.1:8081
       ELASTICSEARCH_URL: http://127.0.0.1:9200
       BASE_URL: http://127.0.0.1:8081

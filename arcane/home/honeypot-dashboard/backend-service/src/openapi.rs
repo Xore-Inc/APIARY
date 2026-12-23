@@ -207,12 +207,15 @@ fn render(document: &mut Value) {
                          JWS, alg EdDSA, signed with an Ed25519 key that is \
                          not the service token. Claims sub, username, role \
                          (admin or viewer), aud=apiary-backend, iat and exp \
-                         (at most 300 s apart, 30 s clock skew), and htm/htu, \
-                         the method and path it was minted for. Never \
+                         (at most 300 s apart, 30 s clock skew), htm/htu, the \
+                         method and path it was minted for, and htq, the \
+                         base64url SHA-256 of the query string as sent \
+                         (accepted without it for now, refused when it names \
+                         another query). Never \
                          sufficient on its own: it rides alongside \
                          serviceToken. Whether it is required depends on \
-                         ACTOR_ASSERTION_MODE: off (the default) ignores it; \
-                         log verifies it and only logs; enforce requires a \
+                         ACTOR_ASSERTION_MODE: off ignores it; \
+                         log verifies it and only logs; enforce (the default) requires a \
                          valid one on every mutation and on any request that \
                          names an actor (X-Actor-Username, X-Actor-Role, or \
                          an actor field in the query or body), answers 401 \
@@ -227,7 +230,7 @@ fn render(document: &mut Value) {
                          a jti accepted once; an admin-only read needs a \
                          verified admin assertion (401 without one, 403 to a \
                          viewer). IDENTITY_MODE observe logs these checks, \
-                         enforce refuses them. See \
+                         enforce and strict (the default) refuse them. See \
                          docs/BACKEND-TRUST-BOUNDARY.md."
                 },
                 "serviceAssertion": {
@@ -242,7 +245,8 @@ fn render(document: &mut Value) {
                          (this instance's IDENTITY_AUDIENCE; the generic \
                          apiary-backend is refused under IDENTITY_MODE=strict), \
                          iat, nbf, exp (at most 300 s), a jti accepted once, \
-                         and htm/htu, the one request it was minted for; \
+                         and htm/htu/htq, the one request it was minted for \
+                         (htq may be missing for now); \
                          nothing else. Sent alone, never with a token or an \
                          actor header. It reaches only the method and route \
                          pairs its caller's allow-list names (here: the \
