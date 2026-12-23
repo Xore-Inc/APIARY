@@ -77,8 +77,17 @@ def check(ok: bool, what: str, detail: object = "") -> None:
     failures += not ok
 
 
-def docker(*args: str, quiet: bool = False) -> str:
-    done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=600)
+def docker(*args: str, quiet: bool = False, env: dict | None = None) -> str:
+    """`env`: settings for a new container, handed over in the environment, so
+    that no value is written to disk or shown in the process list."""
+    names = [f"-e={name}" for name in env or {}]
+    done = subprocess.run(
+        ["docker", args[0], *names, *args[1:]],
+        env=os.environ | (env or {}),
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
     if done.returncode and not quiet:
         raise RuntimeError(f"docker {args[0]}: {done.stderr[-600:]}")
     return done.stdout.strip()
@@ -239,18 +248,21 @@ class Keycloak:
         self.started: list[str] = []
         (self.work / "import").mkdir()
         (self.work / "import/realm.json").write_text(realm)
-        (self.work / "env").write_text(
-            f"KC_BOOTSTRAP_ADMIN_CLIENT_ID={OPS_CLIENT}\nKC_BOOTSTRAP_ADMIN_CLIENT_SECRET={self.secret}\n"
-        )
         (self.work / "secrets").mkdir(mode=0o700)
-        (self.work / "secrets/admin-client-secret").write_text(self.secret)
+        # The script reads the secret from a file; this one exists in memory only.
+        self.memory = os.memfd_create("admin-client-secret")
+        os.write(self.memory, self.secret.encode())
+        (self.work / "secrets/admin-client-secret").symlink_to(
+            f"/proc/{os.getpid()}/fd/{self.memory}"
+        )
         # The gateways share this container's network: one address for everybody.
         ports = [f"-p=127.0.0.1:{p}:{p}" for p in (self.port, *self.gateway_ports.values())]
         docker(
-            "create", f"--name={self.container}", *ports, f"--env-file={self.work}/env",
+            "create", f"--name={self.container}", *ports,
             f"-e=KC_HOSTNAME={self.base}", "-e=KC_HTTP_ENABLED=true",
             "--entrypoint=/opt/keycloak/bin/kc.sh", IMAGE,
             "start-dev", f"--http-port={self.port}", "--import-realm",
+            env={"KC_BOOTSTRAP_ADMIN_CLIENT_ID": OPS_CLIENT, "KC_BOOTSTRAP_ADMIN_CLIENT_SECRET": self.secret},
         )  # fmt: skip
         self.started.append(self.container)
         (self.work / "import").chmod(0o755)
@@ -278,6 +290,7 @@ class Keycloak:
     def stop(self) -> None:
         for container in reversed(self.started):
             docker("rm", "-fv", container, quiet=True)
+        os.close(self.memory)
         subprocess.run(["rm", "-rf", "--", str(self.work)], check=False)
 
     def ops_token(self) -> str:
@@ -411,11 +424,9 @@ class Keycloak:
                 )["value"],
                 "OAUTH2_PROXY_COOKIE_SECRET": secrets.token_hex(16),
             }
-            file = self.work / f"gateway-{name}.env"
-            file.write_text("".join(f"{k}={v}\n" for k, v in env.items()))
             container = f"{self.container}-{name}"
             docker("run", "-d", f"--name={container}", f"--network=container:{self.container}",
-                   f"--env-file={file}", told["image"])  # fmt: skip
+                   told["image"], env=env)  # fmt: skip
             self.started.append(container)
         for port in self.gateway_ports.values():
             for _ in range(30):
