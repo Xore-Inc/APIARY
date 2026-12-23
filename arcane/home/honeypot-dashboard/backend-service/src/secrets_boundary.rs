@@ -578,9 +578,11 @@ fn balanced_end(bytes: &[u8], from: usize) -> usize {
 /// of a percent escape (`%3D` is `=`).
 fn decoded_byte(bytes: &[u8], i: usize) -> u8 {
     if bytes[i] == b'%' {
-        decode_percent(bytes, i).unwrap_or(b'%')
-    } else {
-        bytes[i]
+        return decode_percent(bytes, i).unwrap_or(b'%');
+    }
+    match decode_unicode_escape(bytes, i) {
+        Some((ch, _)) if ch.is_ascii() => ch as u8,
+        _ => bytes[i],
     }
 }
 
@@ -591,11 +593,15 @@ fn separator_len(bytes: &[u8], i: usize) -> Option<usize> {
         return Some(qlen);
     }
     let b = *bytes.get(i)?;
+    let escaped = |decoded: u8| matches!(decoded, b'=' | b':' | b'>' | b'"' | b'\'');
+    if b == b'\\' {
+        let (ch, len) = decode_unicode_escape(bytes, i)?;
+        return (ch.is_ascii() && escaped(ch as u8)).then_some(len);
+    }
     if b != b'%' {
         return matches!(b, b'=' | b':' | b'>').then_some(1);
     }
-    let decoded = decode_percent(bytes, i)?;
-    matches!(decoded, b'=' | b':' | b'>' | b'"' | b'\'').then_some(3)
+    escaped(decode_percent(bytes, i)?).then_some(3)
 }
 
 /// The blank line that ends a multipart part's headers, as the index where
@@ -698,6 +704,33 @@ fn decode_percent(bytes: &[u8], i: usize) -> Option<u8> {
     Some(hi * 16 + lo)
 }
 
+/// The JSON escape at `i` (`\uXXXX`, with one backslash or the several of a
+/// text held inside another string): its character and the raw bytes it takes.
+fn decode_unicode_escape(bytes: &[u8], i: usize) -> Option<(char, usize)> {
+    let slashes = bytes.get(i..)?.iter().take_while(|&&b| b == b'\\').count();
+    let u = i + slashes;
+    if slashes == 0 || bytes.get(u) != Some(&b'u') {
+        return None;
+    }
+    let mut code = 0u32;
+    for at in u + 1..u + 5 {
+        code = code * 16 + u32::from(hex_value(*bytes.get(at)?)?);
+    }
+    Some((char::from_u32(code)?, slashes + 5))
+}
+
+/// Whether what ends just before `i` is an escape that stands for something
+/// between two words: `\n` and its like, or a `\uXXXX` that is no letter or
+/// digit.
+fn follows_escaped_break(bytes: &[u8], i: usize) -> bool {
+    if i >= 2 && bytes[i - 2] == b'\\' && matches!(bytes[i - 1], b'n' | b'r' | b't' | b'b' | b'f') {
+        return true;
+    }
+    i >= 6
+        && decode_unicode_escape(bytes, i - 6)
+            .is_some_and(|(ch, len)| len == 6 && ch.is_ascii() && !ch.is_ascii_alphanumeric())
+}
+
 fn hex_value(b: u8) -> Option<u8> {
     match b {
         b'0'..=b'9' => Some(b - b'0'),
@@ -731,7 +764,10 @@ fn starts_field_name(bytes: &[u8], i: usize) -> bool {
     if !bytes[i - 1].is_ascii_alphanumeric() {
         return true;
     }
-    if cur.is_ascii_uppercase() || cur == b'%' {
+    if cur.is_ascii_uppercase() || cur == b'%' || follows_escaped_break(bytes, i) {
+        return true;
+    }
+    if decode_unicode_escape(bytes, i).is_some_and(|(ch, _)| ch.is_ascii_uppercase()) {
         return true;
     }
     i >= 3
@@ -767,8 +803,8 @@ fn name_token_end(raw: &str, mut i: usize) -> usize {
 }
 
 /// One unit of a field name at `i`: its lowercase ASCII byte and the raw
-/// bytes it occupies. A unit is an ASCII name byte, a percent escape that
-/// decodes to one, or a non-ASCII character that folds to one. `None` ends
+/// bytes it occupies. A unit is an ASCII name byte, a percent or `\uXXXX`
+/// escape that decodes to one, or a non-ASCII character that folds to one. `None` ends
 /// the name. `i` must be a char boundary; `raw.get` makes a bad one a
 /// `None` rather than a panic.
 fn name_unit_at(raw: &str, i: usize) -> Option<(u8, usize)> {
@@ -778,16 +814,20 @@ fn name_unit_at(raw: &str, i: usize) -> Option<(u8, usize)> {
         let decoded = decode_percent(bytes, i)?;
         return is_name_byte(decoded).then(|| (decoded.to_ascii_lowercase(), 3));
     }
-    if b.is_ascii() {
+    let (ch, len) = if b == b'\\' {
+        decode_unicode_escape(bytes, i)?
+    } else if b.is_ascii() {
         return is_name_byte(b).then(|| (b.to_ascii_lowercase(), 1));
-    }
-    let ch = raw.get(i..)?.chars().next()?;
+    } else {
+        let ch = raw.get(i..)?.chars().next()?;
+        (ch, ch.len_utf8())
+    };
     let mut folded = ch.to_lowercase();
     let first = folded.next()?;
     if folded.next().is_some() || !first.is_ascii() || !is_name_byte(first as u8) {
         return None;
     }
-    Some((first as u8, ch.len_utf8()))
+    Some(((first as u8).to_ascii_lowercase(), len))
 }
 
 /// Whether a byte can continue a field name. Narrower than the set that may
@@ -807,6 +847,29 @@ mod tests {
 
     fn scrubbed(sensor: &str, doc: &Value) -> Value {
         scrub_event(sensor, doc).expect("a boundary sensor must always be scrubbed")
+    }
+
+    /// JSON's own escapes: a field name, its separator or the boundary before
+    /// it written as `\uXXXX`, also in a text held inside another string.
+    #[test]
+    fn names_written_with_json_escapes_are_read_as_names() {
+        for body in [
+            r#"{"p\u0061ssword":"hunter2"}"#,
+            r#"{"\u0070\u0061\u0073\u0073":"hunter2"}"#,
+            r#"{"user\u0050assword":"hunter2"}"#,
+            r#"{\"p\\u0061ssword\":\"hunter2\"}"#,
+            r#"user\u003dbob\u0026password\u003dhunter2"#,
+            r#"password\u003a hunter2"#,
+            r#"first line\npassword=hunter2"#,
+            r#"{"a":""password":"hunter2""}"#,
+        ] {
+            let redacted = redact_values(body);
+            assert!(!redacted.contains("hunter2"), "{body} -> {redacted}");
+        }
+        // What is not a credential name stays as it was sent.
+        for body in [r#"{"com\u0070ass":"north"}"#, r#"{"caf\u00e9":"north"}"#, r#"C:\users\new\u12"#] {
+            assert_eq!(redact_values(body), body);
+        }
     }
 
     #[test]
