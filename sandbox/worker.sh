@@ -2,6 +2,17 @@
 set -euo pipefail
 
 root=${SANDBOX_ROOT:-/var/lib/honeypot-sandbox}
+# #4172: a worker started by CI (CI=true) never works on a live path.
+if [[ ${CI:-} == true && ${APIARY_ALLOW_LIVE_PATHS:-} != 1 ]]; then
+  live='^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))'
+  for path in "$root" "${WORKER_LOCK:-/run/lock/honeypot-sandbox-worker.lock}"; do
+    if [[ $path =~ $live ]]; then
+      echo "refusing live path under CI=true (#4172): $path" >&2
+      exit 78
+    fi
+  done
+fi
+
 # #4443: other holders take this lock for minutes or hours (the netgw gate in
 # rebuild-netgw-images.sh, grow-desktop-disk.sh, an operator's maintenance
 # flock). A worker that gave up at once lost its wake-up: the job stayed in

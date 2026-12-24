@@ -30,11 +30,8 @@
 # #2381.)
 # socat-hp-http           :8081   →  10.8.0.2:19081 (http-honeypot :8080)
 # socat-hp-snare          :8082   →  10.8.0.2:19082 (snare :8080)
-# socat-hp-dashboard-next :8092   →  10.8.0.2:19092 (default; override with
-#                                     DASHBOARD_CANDIDATE_HOST/PORT; standalone
-#                                     Xore/apiary-dashboard :3000, the
-#                                     staging path; historical name, no
-#                                     longer dashboard-next)
+# dashboard               :8092   →  10.8.0.2:19092 (apiary-dashboard; the vps-edge
+#                                     stack's relay, reached as tasks.dashboard)
 # socat-hp-kibana         :5601   →  10.8.0.2:19601 (kibana :5601) [swarm stack edge-kibana, #3595]
 # socat-hp-tanner         :8091   →  10.8.0.2:19091 (tanner_web :8091) [swarm stack edge-tanner, #3595]
 # socat-hp-evebox         :5636   →  10.8.0.2:19636 (evebox :5636) [swarm stack edge-evebox, #3595]
@@ -383,8 +380,7 @@ http:
       # its session itself (docs/KEYCLOAK-CUTOVER.md's route matrix). The
       # oidc-dashboard compatibility gateway this used to route through was
       # retired outright (no router has referenced it since #1026); only the
-      # oidc-dashboard network remains, for socat-hp-dashboard-next (the
-      # apiary-dashboard bridge) and Traefik itself to reach the dashboard.
+      # oidc-dashboard network remains, for the dashboard's relay and Traefik itself to reach the dashboard.
       #
       # #1897: SAMEORIGIN rather than DENY. The dashboard frames its own
       # PDFs and reports, and the three path-specific exceptions added for
@@ -595,17 +591,17 @@ http:
         passHostHeader: true
 
     # #3749: the dashboard is Xore-Inc/apiary-dashboard, through the
-    # socat-hp-dashboard-next bridge (historical name; DASHBOARD_CANDIDATE_*).
+    # `dashboard` relay of the vps-edge stack.
     # The legacy dashboard-next and its socat-hp-dashboard bridge are gone.
     # The healthCheck stays: Traefik polls /healthz directly and serves a
     # clean 502 instead of hanging connections during a redeploy recreate.
-    # The URL names swarm's `tasks.` record, not the socat-hp-dashboard-next
-    # alias: after #4985 the alias still answered with the dead service VIP
-    # next to the task IP, and a new connection to the VIP hung for ~3 s (#4998).
+    # The URL names swarm's `tasks.` record: after #4985 the relay's alias still
+    # answered with the dead service VIP next to the task IP, and a new
+    # connection to the VIP hung for ~3 s (#4998).
     honeypot-dashboard:
       loadBalancer:
         servers:
-          - url: "http://tasks.dashboard-next:8092"
+          - url: "http://tasks.dashboard:8092"
         healthCheck:
           path: /healthz
           interval: "5s"

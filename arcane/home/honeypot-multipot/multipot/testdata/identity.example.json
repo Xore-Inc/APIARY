@@ -1,0 +1,510 @@
+{
+ "docker": {
+  "seed": "example-seed-example-seed-example-seed",
+  "version": {
+   "Platform": {
+    "Name": "Docker Engine - Community"
+   },
+   "Components": [
+    {
+     "Name": "Engine",
+     "Version": "28.5.2",
+     "Details": {
+      "ApiVersion": "1.51",
+      "Arch": "amd64",
+      "BuildTime": "2025-11-05T14:45:42.000000000+00:00",
+      "Experimental": "false",
+      "GitCommit": "89c5e8f",
+      "GoVersion": "go1.24.9",
+      "KernelVersion": "5.15.0-100-generic",
+      "MinAPIVersion": "1.24",
+      "Os": "linux"
+     }
+    },
+    {
+     "Name": "containerd",
+     "Version": "v1.7.28",
+     "Details": {
+      "GitCommit": "b98a3aace656320842a23f4a392a33f46af97866"
+     }
+    },
+    {
+     "Name": "runc",
+     "Version": "1.3.3",
+     "Details": {
+      "GitCommit": "v1.3.3-0-gd842d77"
+     }
+    },
+    {
+     "Name": "docker-init",
+     "Version": "0.19.0",
+     "Details": {
+      "GitCommit": "de40ad0"
+     }
+    }
+   ],
+   "Version": "28.5.2",
+   "ApiVersion": "1.51",
+   "MinAPIVersion": "1.24",
+   "GitCommit": "89c5e8f",
+   "GoVersion": "go1.24.9",
+   "Os": "linux",
+   "Arch": "amd64",
+   "KernelVersion": "5.15.0-100-generic",
+   "BuildTime": "2025-11-05T14:45:42.000000000+00:00"
+  },
+  "info": {
+   "ID": "00000000-0000-4000-8000-000000000001",
+   "Containers": 0,
+   "ContainersRunning": 0,
+   "ContainersPaused": 0,
+   "ContainersStopped": 0,
+   "Images": 0,
+   "Driver": "overlay2",
+   "DriverStatus": [
+    [
+     "Backing Filesystem",
+     "xfs"
+    ],
+    [
+     "Supports d_type",
+     "true"
+    ],
+    [
+     "Using metacopy",
+     "false"
+    ],
+    [
+     "Native Overlay Diff",
+     "true"
+    ],
+    [
+     "userxattr",
+     "false"
+    ]
+   ],
+   "Plugins": {
+    "Volume": [
+     "local"
+    ],
+    "Network": [
+     "bridge",
+     "host",
+     "ipvlan",
+     "macvlan",
+     "null",
+     "overlay"
+    ],
+    "Authorization": null,
+    "Log": [
+     "awslogs",
+     "fluentd",
+     "gcplogs",
+     "gelf",
+     "journald",
+     "json-file",
+     "local",
+     "splunk",
+     "syslog"
+    ]
+   },
+   "MemoryLimit": true,
+   "SwapLimit": true,
+   "CpuCfsPeriod": true,
+   "CpuCfsQuota": true,
+   "CPUShares": true,
+   "CPUSet": true,
+   "PidsLimit": true,
+   "IPv4Forwarding": true,
+   "Debug": false,
+   "NFd": 0,
+   "OomKillDisable": false,
+   "NGoroutines": 0,
+   "SystemTime": "",
+   "LoggingDriver": "json-file",
+   "CgroupDriver": "cgroupfs",
+   "CgroupVersion": "2",
+   "NEventsListener": 0,
+   "KernelVersion": "5.15.0-100-generic",
+   "OperatingSystem": "Example Linux",
+   "OSVersion": "1.0",
+   "OSType": "linux",
+   "Architecture": "x86_64",
+   "IndexServerAddress": "https://index.docker.io/v1/",
+   "RegistryConfig": {
+    "IndexConfigs": {
+     "docker.io": {
+      "Mirrors": [],
+      "Name": "docker.io",
+      "Official": true,
+      "Secure": true
+     }
+    },
+    "InsecureRegistryCIDRs": [
+     "::1/128",
+     "127.0.0.0/8"
+    ],
+    "Mirrors": null
+   },
+   "NCPU": 2,
+   "MemTotal": 4294967296,
+   "GenericResources": null,
+   "DockerRootDir": "/var/lib/docker",
+   "HttpProxy": "",
+   "HttpsProxy": "",
+   "NoProxy": "",
+   "Name": "example-host",
+   "Labels": [],
+   "ExperimentalBuild": false,
+   "ServerVersion": "28.5.2",
+   "Runtimes": {
+    "runc": {
+     "path": "runc"
+    }
+   },
+   "DefaultRuntime": "runc",
+   "Swarm": {
+    "NodeID": "",
+    "NodeAddr": "",
+    "LocalNodeState": "inactive",
+    "ControlAvailable": false,
+    "Error": "",
+    "RemoteManagers": null
+   },
+   "LiveRestoreEnabled": false,
+   "Isolation": "",
+   "InitBinary": "docker-init",
+   "ContainerdCommit": {
+    "ID": "b98a3aace656320842a23f4a392a33f46af97866"
+   },
+   "RuncCommit": {
+    "ID": "v1.3.3-0-gd842d77"
+   },
+   "InitCommit": {
+    "ID": "de40ad0"
+   },
+   "SecurityOptions": [
+    "name=seccomp,profile=builtin",
+    "name=cgroupns"
+   ],
+   "ProductLicense": "Community Engine",
+   "FirewallBackend": {
+    "Driver": "iptables"
+   },
+   "CDISpecDirs": [
+    "/etc/cdi",
+    "/var/run/cdi"
+   ],
+   "Containerd": {
+    "Address": "/var/run/docker/containerd/containerd.sock",
+    "Namespaces": {
+     "Containers": "moby",
+     "Plugins": "plugins.moby"
+    }
+   },
+   "Warnings": null
+  },
+  "builder_version": "2",
+  "host": {
+   "hostname": "example-host",
+   "kernel": "5.15.0-100-generic",
+   "kernel_version": "#1 SMP Example",
+   "arch": "x86_64",
+   "ncpu": 2,
+   "cpu_model": "Example CPU",
+   "mem_kb": 4194304,
+   "disk_kb": 41943040,
+   "booted_at": "2026-01-01T00:00:00Z"
+  },
+  "host_user": "example",
+  "resolver": "192.0.2.53:53",
+  "files": [
+   {
+    "path": "/etc/os-release",
+    "content": "NAME=\"Example Linux\"\nID=example\n"
+   },
+   {
+    "path": "/etc/hostname",
+    "content": "example-host\n"
+   },
+   {
+    "path": "/etc/passwd",
+    "content": "root:x:0:0:root:/root:/bin/bash\n"
+   },
+   {
+    "path": "/root",
+    "dir": true,
+    "mode": 448
+   },
+   {
+    "path": "/tmp",
+    "dir": true
+   }
+  ],
+  "images": [
+   {
+    "id": "sha256:9d7efba710f83778f94efa07e1f2692061a453d609b90df2e444b5dbda0a75bb",
+    "tags": [
+     "busybox:latest"
+    ],
+    "digest": "sha256:89dd868413c47dae1d08245f066f997f80b2ca828900fd966b52dff21e23f2fe",
+    "created": "2026-01-02T03:04:05Z",
+    "size": 8000000,
+    "layers": [
+     {
+      "digest": "sha256:f3ed2901b9d503478f64e8afbb6416f31c64e59821f1ca5f9d381fc960c3c17f",
+      "diff_id": "sha256:a0df04325e51eeb1a444ac18b0fbefa46f40b4ea9ad18d9308ac37bfd503ea9c",
+      "size": 3000000
+     }
+    ],
+    "cmd": [
+     "sh"
+    ],
+    "entrypoint": null,
+    "env": [
+     "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    ],
+    "comment": "buildkit.dockerfile.v0",
+    "family": "busybox",
+    "bins": [],
+    "files": [
+     {
+      "path": "/etc/os-release",
+      "content": "NAME=\"Example Linux\"\nID=example\n"
+     }
+    ],
+    "present": true
+   },
+   {
+    "id": "sha256:141a60d95b99dd2d5aea12f62cddcc8bc4915340fa63c49d74a08e24fe01fd0c",
+    "tags": [
+     "alpine:latest"
+    ],
+    "digest": "sha256:f28e407455f37df08521d1532d1241c82340fb55d125d0e8972e397bb941d483",
+    "created": "2026-01-02T03:04:05Z",
+    "size": 8000000,
+    "layers": [
+     {
+      "digest": "sha256:affb9f276476c53446826cffdd77e2035a24692a6bea74b3f15b9070d0340d06",
+      "diff_id": "sha256:048f85e1744ea86711a33b6876b431cc3e7d7b4b27dd2c089edfc9341aeeafdb",
+      "size": 3000000
+     }
+    ],
+    "cmd": [
+     "/bin/sh"
+    ],
+    "entrypoint": null,
+    "env": [
+     "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    ],
+    "comment": "buildkit.dockerfile.v0",
+    "family": "busybox",
+    "bins": [],
+    "files": [
+     {
+      "path": "/etc/os-release",
+      "content": "NAME=\"Example Linux\"\nID=example\n"
+     },
+     {
+      "path": "/etc/alpine-release",
+      "content": "0.0.0\n"
+     }
+    ],
+    "present": false
+   }
+  ],
+  "containers": [
+   {
+    "id": "a051cefd6484a66de3d87459c90b4117dfd632b43751dbb25c8c7ef3f4cabca5",
+    "name": "example-web",
+    "image": "busybox:latest",
+    "created": "2026-01-01T00:01:00Z",
+    "started": "2026-01-01T00:01:01Z",
+    "cmd": [
+     "httpd",
+     "-f"
+    ],
+    "hostname": "a051cefd6484",
+    "network": "bridge",
+    "ip": "172.17.0.2",
+    "restart": "always",
+    "procs": [
+     "httpd -f"
+    ],
+    "logs": [
+     {
+      "at": "2026-01-01T00:01:02Z",
+      "stream": "stdout",
+      "text": "started"
+     }
+    ]
+   }
+  ],
+  "networks": [
+   {
+    "name": "bridge",
+    "id": "1e04537598c64afcfa5da4a20f5557e04decb72fc6d2a437f5f578293f83922a",
+    "created": "2026-01-01T00:00:10Z",
+    "driver": "bridge",
+    "subnet": "172.17.0.0/16",
+    "gateway": "172.17.0.1"
+   },
+   {
+    "name": "host",
+    "id": "3a960ca74da8047c56b7556f75876d2ad0cea68d4b75a60cf09e1a6b7be4c20c",
+    "created": "2026-01-01T00:00:10Z",
+    "driver": "host"
+   },
+   {
+    "name": "none",
+    "id": "ed66135d5debb0daeda2c0add16988c3a4951a98303186f0516a9d1b0a2616fb",
+    "created": "2026-01-01T00:00:10Z",
+    "driver": "null"
+   }
+  ],
+  "volumes": [
+   {
+    "name": "example-data",
+    "created": "2026-01-01T00:00:20Z",
+    "size": 1000
+   }
+  ]
+ },
+ "redis": {
+  "version": "6.0.16",
+  "build_id": "8b89af2173be6ad8",
+  "os": "Linux 5.15.0-100-generic x86_64",
+  "gcc_version": "11.2.0",
+  "process_id": 700,
+  "run_id": "14980ca1c2e975b2a7063f0d4d52fbd02da7958c",
+  "replid": "1b311e00417075809fa552f3f09aa23653eecd4f",
+  "executable": "/usr/bin/redis-server",
+  "config_file": "/etc/redis/redis.conf",
+  "allocator": "jemalloc-5.2.1",
+  "started_at": "2026-01-01T00:00:30Z",
+  "system_mem_kb": 4194304,
+  "base_memory": 1200000,
+  "clients": 3,
+  "ops_per_sec": 5,
+  "config": [
+   [
+    "dbfilename",
+    "dump.rdb"
+   ],
+   [
+    "dir",
+    "/var/lib/redis"
+   ],
+   [
+    "maxmemory",
+    "0"
+   ],
+   [
+    "maxmemory-policy",
+    "noeviction"
+   ],
+   [
+    "requirepass",
+    ""
+   ],
+   [
+    "save",
+    "900 1 300 10 60 10000"
+   ]
+  ],
+  "dirs": [
+   "/",
+   "/etc",
+   "/root",
+   "/tmp",
+   "/var/lib/redis"
+  ],
+  "keys": [
+   {
+    "db": 0,
+    "key": "example:counter",
+    "value": [
+     "41"
+    ]
+   },
+   {
+    "db": 0,
+    "key": "example:session",
+    "value": [
+     "{}"
+    ],
+    "ttl": 600
+   },
+   {
+    "db": 0,
+    "key": "example:queue",
+    "type": "list",
+    "value": [
+     "a",
+     "b"
+    ]
+   }
+  ]
+ },
+ "postgres": {
+  "auth_failed_line": "1",
+  "empty_password_line": "2",
+  "wrong_message_line": "3",
+  "protocol_line": "4",
+  "no_user_line": "5",
+  "layout_line": "6"
+ },
+ "vnc": {
+  "failure_reason": "Example failure"
+ },
+ "mail": {
+  "pop3_greeting": "+OK Example ready.",
+  "pop3_capa": [
+   "CAPA",
+   "TOP",
+   "UIDL",
+   "USER",
+   "SASL PLAIN"
+  ],
+  "imap_greeting": "* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] Example ready.",
+  "imap_capability": "IMAP4rev1 AUTH=PLAIN"
+ },
+ "hl7": {
+  "application": "EXAMPLEAPP",
+  "facility": "EXAMPLEFAC"
+ },
+ "android": {
+  "banner": "device::ro.product.name=example;ro.product.model=Example;ro.product.device=example;",
+  "prompt": "shell@example:/ $ ",
+  "host": {
+   "hostname": "localhost",
+   "kernel": "3.10.0",
+   "kernel_version": "#1 SMP PREEMPT Example",
+   "arch": "armv7l",
+   "ncpu": 4,
+   "cpu_model": "Example SoC",
+   "mem_kb": 1048576,
+   "disk_kb": 4194304,
+   "booted_at": "2026-01-01T00:00:00Z"
+  },
+  "files": [
+   {
+    "path": "/system/build.prop",
+    "content": "ro.product.model=Example\nro.product.device=example\n"
+   },
+   {
+    "path": "/system/bin/sh",
+    "exec": true
+   },
+   {
+    "path": "/data/local/tmp",
+    "dir": true,
+    "mode": 505
+   },
+   {
+    "path": "/sdcard",
+    "dir": true
+   }
+  ]
+ }
+}

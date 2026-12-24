@@ -207,7 +207,7 @@ services:
 
   elasticsearch-setup:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:63fa27c9cbe9e5fcaa172f391c7159f07b8f92a29922b2344cc3410009fcae6f
+    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:8cb035fd32e45eb466743f7298fc5b51c5412510a7c8ca8ac01e0faec3b97b6c
     container_name: hp-elasticsearch-setup
     restart: no
     entrypoint:
@@ -306,7 +306,7 @@ services:
 
   arkime-init:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:e9be09a20b6940a80c76b8e944e5255c859aeac12766af5cee9750339b5f1f2c
     container_name: hp-arkime-init
     restart: no
     command:

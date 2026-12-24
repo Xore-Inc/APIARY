@@ -7,6 +7,17 @@ request_dir=${WINDOWS_SANDBOX_REQUEST_DIR:-/var/lib/honeypot-windows-sandbox/req
 rejected_dir="$(dirname "$request_dir")/rejected"
 samples_dir=${WINDOWS_SANDBOX_SAMPLES_DIR:-/var/lib/honeypot-sandbox/inbox/samples}
 
+# #4172: a worker started by CI (CI=true) never works on a live path.
+if [[ ${CI:-} == true && ${APIARY_ALLOW_LIVE_PATHS:-} != 1 ]]; then
+  live='^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))'
+  for path in "$request_dir" "$samples_dir"; do
+    if [[ $path =~ $live ]]; then
+      echo "refusing live path under CI=true (#4172): $path" >&2
+      exit 78
+    fi
+  done
+fi
+
 # The unit runs this mode in a separate timeout process group. Only the
 # parent publishes the staged file, so a late copy cannot revive a rejection.
 stage() {

@@ -30,6 +30,8 @@ def load(name):
 
 gt = load("guest_telemetry")
 live_feed = load("live_feed")
+# The host's country database is a live path: these tests run without one (#4172).
+live_feed._GEO[:] = [None]
 
 # A frame the collector itself produced (guest-telemetry.cs compiled as C# 5,
 # its EventJson, Crc and DeflateStream), so the two sides agree on the format.

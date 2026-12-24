@@ -147,6 +147,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--check", action="store_true", help="authenticate as every user, change nothing"
     )
+    ap.add_argument(
+        "--bootstrap-elastic",
+        action="store_true",
+        help="fresh install: authenticate as elastic with the password in USERS_DIR/elastic.pass",
+    )
     args = ap.parse_args(argv)
     if os.geteuid() != 0 and not os.environ.get("ES_SECURITY_USERS_DIR"):
         raise SystemExit("run as root (the password files are root 0600)")
@@ -156,10 +161,24 @@ def main(argv: list[str] | None = None) -> int:
         # Run where `elasticsearch` resolves.
         USERS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
         CLIENTS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-        flags = [f for f, on in (("--bootstrap", args.bootstrap), ("--check", args.check)) if on]
+        flags = [
+            f
+            for f, on in (
+                ("--bootstrap", args.bootstrap),
+                ("--check", args.check),
+                ("--bootstrap-elastic", args.bootstrap_elastic),
+            )
+            if on
+        ]
         return subprocess.run(overlay_command(Path(args.config), flags), check=False).returncode
     host, _, port = override.rpartition(":")
-    admin = None if args.bootstrap else basic("apiary-admin", password_for("apiary-admin"))
+    admin = (
+        None
+        if args.bootstrap or args.bootstrap_elastic
+        else basic("apiary-admin", password_for("apiary-admin"))
+    )
+    if args.bootstrap_elastic:
+        admin = basic("elastic", password_for("elastic"))
     es = Es((host, int(port)), admin)
     failures = 0
     if args.check:

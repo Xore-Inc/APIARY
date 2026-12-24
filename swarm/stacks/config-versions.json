@@ -24,6 +24,7 @@
   "utilities_disk_space_script_v1": "3998b3413a4d3d91e0c05ceff3666895b14c44962ac9a156bdc270733faa74f3",
   "utilities_docker_hygiene_script_v1": "72805558b8cee353c393f3554d7907a62a357d6fb7488733a27de4851a09df26",
   "utilities_log_maintenance_script_v1": "5c271dd6257cf177c9704d562bd3c35598596245cc485aa724dd1ab2bbea8870",
+  "utilities_log_maintenance_script_v2": "4c56936faf90443a7154787820938c25456e84846d44222806a1857d0d4e4206",
   "utilities_reporter_whitelist_v1": "e2983cd3e5be33f816ce9274d8bb74d9e779df963b4513446697776bda744499",
   "vps-portbridge_blackhole_refresh_script_v2": "91288d551c3cb473ed8c8cf5638db1420b87c6074ba61f7e8a681205f72b9b58",
   "vps-portbridge_log_maintenance_script_v1": "55044c22e9be73e7926de67675bb479aaace980f4a1458d7fb9ee85e40ef3f1a",

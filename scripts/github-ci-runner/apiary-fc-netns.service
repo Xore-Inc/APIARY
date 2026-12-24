@@ -1,0 +1,13 @@
+[Unit]
+Description=Network namespace of the runner pilot VMs (#4460, #4881)
+# `ip netns add` lives in /run, so a reboot loses the namespace and every
+# apiary-fc job queues until it is back.
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/apiary-fc-netns.sh up
+
+[Install]
+WantedBy=multi-user.target

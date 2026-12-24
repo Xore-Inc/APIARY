@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 
-use crate::credential_view::{accounts_only, is_secret_key, CANARY_ID_KEYS, CANARY_ID_MIN_LEN, PAIR_LIST_KEYS, SECRET_KINDS};
+use crate::credential_view::{accounts_only, is_secret_key, CANARY_ID_MIN_LEN, FIRING_KEYS, PAIR_LIST_KEYS, SECRET_KINDS};
 use crate::secrets_boundary::{BODY_FIELDS, CREDENTIAL_SENSORS, ENVELOPE_FIELDS, REDACT_KEYS, REDACT_MARKER, SECRET_HEADERS};
 use crate::AppState;
 
@@ -559,7 +559,6 @@ pub fn define(body: &mut Value) {
             let Some(mut params) = definition(&name) else { continue };
             params["hidden_kinds"] = json!(SECRET_KINDS);
             params["pair_lists"] = json!(PAIR_LIST_KEYS);
-            params["token_keys"] = json!(CANARY_ID_KEYS);
             params["token_length"] = json!(CANARY_ID_MIN_LEN);
             params["decoys"] = json!(CREDENTIAL_SENSORS);
             params["envelope"] = json!(ENVELOPE_FIELDS);
@@ -568,6 +567,7 @@ pub fn define(body: &mut Value) {
             params["bodies"] = json!(BODY_FIELDS);
             params["marker"] = json!(REDACT_MARKER);
             params["login"] = json!(LOGIN_OPEN);
+            params["firing_keys"] = json!(FIRING_KEYS);
             json!({"type": "keyword", "script": {"source": SHOWN_VALUES, "params": params}})
         };
         body["runtime_mappings"][name] = field;
@@ -710,7 +710,7 @@ void walk(def node, String path, String key, int depth, boolean pairs, boolean h
       String name = e.getKey(); String low = name.toLowerCase(); def child = e.getValue(); boolean plain = false;
       if (secretKey(low)) { continue; }
       if (p.hidden_kinds.contains(low) && (child instanceof Map || child instanceof List)) { continue; }
-      if (s.token && depth == 0 && p.token_keys.contains(name)) { continue; }
+      if (s.token && depth == 0 && !p.firing_keys.contains(name)) { continue; }
       if (s.ids.size() > 0) { boolean named = false; for (def id : s.ids) { if (low.contains(id)) { named = true; } } if (named && p.holds != 'firing') { continue; } }
       if (s.decoy) {
         plain = depth == 0 && p.envelope.contains(name);
@@ -1202,6 +1202,7 @@ impl Parser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::credential_view::CANARY_ID_KEYS;
 
     fn mapped() -> BTreeMap<String, String> {
         [
@@ -1535,8 +1536,9 @@ mod tests {
             }
         }
         // Changed values are found by what is left of them.
-        for (text, wanted) in [("honeypot.path:\\/maple*i.gif", 1), ("\"login attempt [amber/[redacted]] failed\"", 1), ("*abcdefghij0123*", 0), ("honeypot.command:*birch", 1), ("honeypot.command:*at*ch", 1), ("*irch*", 1), ("zeek.uri:*arrow", 1),
-            ("honeypot.username:*ettl?", 1), ("honeypot.username:amb*", 1), ("honeypot.many.k149:*e149", 1), ("honeypot.many.k148:*e149", 0), ("*value149", 1), ("/.*(redacted|abcdefghi).*i.gif/", 1)] {
+        // Of a canarytoken firing nothing but its time and source is read.
+        for (text, wanted) in [("honeypot.path:\\/maple*i.gif", 0), ("\"login attempt [amber/[redacted]] failed\"", 1), ("*abcdefghij0123*", 0), ("honeypot.command:*birch", 1), ("honeypot.command:*at*ch", 1), ("*irch*", 1), ("zeek.uri:*arrow", 1),
+            ("honeypot.username:*ettl?", 1), ("honeypot.username:amb*", 1), ("honeypot.many.k149:*e149", 1), ("honeypot.many.k148:*e149", 0), ("*value149", 1), ("/.*(redacted|abcdefghi).*i.gif/", 0)] {
             let mut body = json!({"query": viewer_clause(text, EVENTS, &fields).unwrap()});
             define(&mut body);
             let answer = send(reqwest::Method::POST, format!("/{INDEX}/_search"), body).await;

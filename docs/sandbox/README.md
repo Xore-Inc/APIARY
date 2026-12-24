@@ -428,6 +428,14 @@ matches the bridge or its subnet. `bridge-isolation.sh verify <cape|windows>`
 renders the repo table in a throwaway network namespace and compares it with
 the live one rule by rule, so any drift fails the gate.
 
+CAPE's INetSim (`sbx-cape-inetsim`) has a health check that asks its own
+resolver a name over UDP and TCP; while it fails, or the container is not
+running, the analyzer readiness report shows the CAPE route as not ready
+(#4057). The CAPE worker restarts the container before every analysis (#4060),
+and the container removes its own stale pidfile, so `docker restart` works too.
+The cause of the old failure was unreaped DNS query children filling the
+container's `pids_limit` (fixed in the image by #4363 and #4646).
+
 `virbr-ghosts` is deliberately not on this list: it is a NAT network by
 design (`sandbox/ghosts/network.xml`). See #4048 for the open decision.
 

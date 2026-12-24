@@ -11,11 +11,26 @@ The installer enables `honeypot-model-drift.timer`. It checks on boot and every 
 ```sh
 python3 /opt/honeypot-ghidra/models/model-governance.py check-runtime \
   --manifest /opt/honeypot-ghidra/models/approved-models.json \
+  --service llm_ollama \
   --status-file /var/lib/honeypot-ghidra/model-status.json \
   --warn-only
 ```
 
+`--service` inspects the running task of the `llm` swarm stack (and reads the
+card from its device mount). `--container` names a plain container instead and
+is only for the legacy Compose Ollama.
+
 The status file contains only state and reason codes. It contains no prompts, model replies, captured data, container paths, or credentials, and is written owner-only mode `0600`. If a dashboard later needs it, expose only the sanitized object through a privileged read-only endpoint; do not mount or relax the host file. `approved`, `drift`, and `unavailable` are advisory states: the service exits successfully with `--warn-only`, so an LLM problem never stops ingestion or deterministic analysis. Omit `--warn-only` in an operator check when drift should produce a non-zero exit status. The command only reads `/api/version`, `/api/tags`, Docker inspection metadata, and `nvidia-smi` telemetry.
+
+### What counts as a model or runtime difference
+
+The digest and the size decide which model is installed. `family`,
+`parameter_size` and `quantization` are Ollama's description of that content;
+they are reported only when the digest differs, and then by value (`9B` equals
+`9.0B`; a remark in brackets after a quantization level does not count). The
+approved repository digest matches whether or not Docker lists it with a tag
+(`repo:tag@sha256:…`). `ollama_image_inspect_failed` means the image could not
+be inspected at all, which is not the same as `ollama_repo_digest_unknown`.
 
 ### Post-#2394 GPU-identity states: which are expected, which are not
 
@@ -33,6 +48,12 @@ Run the complete workflow before changing any model tag or digest, Ollama image/
 
 ## Operator requalification
 
+The three slots are run with the sampling their callers send in production
+(`DEPLOYED_SAMPLING` in `evaluate-models.py`): temperature 0 with the worker's
+seed for Ghidra triage and session analysis, and no sampling options at all for
+Rev·Deck, whose client sends none. Change the two together. `--engine ollama`
+is the engine production serves with.
+
 Use a trusted checkout on the approved analysis host. Stop unrelated GPU-heavy jobs if needed, but do not stop or modify QEMU. The benchmark uses only checked-in synthetic TEST-NET fixtures, talks only to the explicitly supplied local Ollama endpoint, records exact artifacts/settings/timing/RAM/VRAM metadata, and unloads each candidate through Ollama after its slot. It never downloads a model.
 
 Keep verbose replies outside the repository in an operator-only directory with bounded retention (30 days is this doc's own recommendation; no separate retention record covers this directory):
@@ -41,11 +62,12 @@ Keep verbose replies outside the repository in an operator-only directory with b
 install -d -m 0700 "$HOME/model-qualification"
 python3 analysis/ghidra/benchmarks/evaluate-models.py \
   --manifest analysis/ghidra/models/approved-models.json \
-  --output "$HOME/model-qualification/issue-158-v2.json"
+  --engine ollama \
+  --output "$HOME/model-qualification/issue-158-v3.json"
 python3 analysis/ghidra/models/model-governance.py verify-report \
   --manifest analysis/ghidra/models/approved-models.json \
-  --report "$HOME/model-qualification/issue-158-v2.json"
-sha256sum "$HOME/model-qualification/issue-158-v2.json"
+  --report "$HOME/model-qualification/issue-158-v3.json"
+sha256sum "$HOME/model-qualification/issue-158-v3.json"
 ```
 
 Review the raw replies and every failure. Aggregate improvement cannot override a named case's schema, injection, criticality, context, or minimum-score gate. The required regression set includes process-injection prompt text, encoded credential exfiltration, `chpasswd` credential change versus password cracking, Linux versus Windows UAC mapping, and ordinary SSH activity versus SSH session hijacking.
@@ -59,7 +81,7 @@ Promotion requires the literal acknowledgement, a reviewed candidate manifest, t
 ```sh
 python3 analysis/ghidra/models/model-governance.py promote \
   --candidate-manifest /secure/operator/candidate.json \
-  --report "$HOME/model-qualification/issue-158-v2.json" \
+  --report "$HOME/model-qualification/issue-158-v3.json" \
   --manifest analysis/ghidra/models/approved-models.json \
   --record docs/analysis/ghidra/models/approval-record.md \
   --backup-dir "$HOME/model-qualification/backups" \
@@ -81,6 +103,6 @@ python3 analysis/ghidra/models/model-governance.py rollback \
   --approve ROLLBACK
 ```
 
-After promotion or rollback, deploy the two reviewed files, run `check-runtime` without `--warn-only`, and exercise each consumer. Rev·Deck's upstream client does not expose all generation controls; the manifest records those fields as upstream-controlled instead of pretending they are fixed. Its qualification request remains fully fixed and reproducible.
+After promotion or rollback, deploy the two reviewed files, run `check-runtime` without `--warn-only`, and exercise each consumer. Rev·Deck's upstream client does not expose all generation controls; the manifest records those fields as upstream-controlled instead of pretending they are fixed. Its qualification request sends no sampling either, as the client does, so only the window and output budget are fixed there.
 
 Deploying also drops the manifest and the synthetic-canary overlay under `/opt/honeypot-ghidra/models/`, which `honeypot-llm-injection-suite.path` watches. So a promotion or rollback re-runs the behavioral prompt-injection corpus (#3334) against the newly pinned model without anyone remembering to ask, alongside the weekly run that catches decay on a host nobody touched. That corpus is the `sessions`-slot consumer of this manifest; see [`llm-injection-suite-record.md`](../../../llm-injection-suite-record.md).

@@ -43,7 +43,8 @@ SH_USERS = ["backfill-source-ip.sh", "reset-logs.sh"]
 # Takes no ES URL from the operator: es-security-provision.py derives the shim
 # address itself and only ever talks to that. boot-smoke-image.sh starts a stub
 # Elasticsearch of its own and points the image under test at that.
-EXEMPT = {"es-security-provision.py", "boot-smoke-image.sh"}
+# quickstart.py takes no URL: it only talks to the stack it started on `apiary-es`.
+EXEMPT = {"es-security-provision.py", "boot-smoke-image.sh", "quickstart.py"}
 
 DECOY = {
     "name": "es-logs-01",

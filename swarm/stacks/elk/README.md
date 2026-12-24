@@ -17,6 +17,11 @@ volume (swarm jobs re-run forever on this cluster, #4910).
   in the guard list, and the VPS edge-evebox and edge-arkime stacks reach them
   over the hub as before.
 
+`arkime-viewer` runs as `nobody:daemon`, like `arkime-capture` (#5272). The
+files it reads are world readable and nothing changes its owner; the stack file
+gives it its two secrets as that user. The recording volume is mounted read
+only. Way back: the previous revision.
+
 ## Secrets (once, from stdin)
 
 ```bash
@@ -47,10 +52,21 @@ ssh homeserver 'sudo -n chown -R 65534:65534 /opt/stacks/apiary/state/extracted-
   "$(sudo -n docker volume inspect -f "{{.Mountpoint}}" honeypot-elk_evebox-config)"'
 ```
 
-`filebeat`, `pcap-sync` and `zeek-proxy` read files of several owners or the
-network interface and stay root with the one or two capabilities they need.
+`filebeat` and `zeek-proxy` read files of several owners or the network
+interface and stay root with the one or two capabilities they need.
 
 ## Rollback
 
 The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
 "Rollback".
+
+## The pcap-sync user
+
+`pcap-sync` runs as 998:998, the owner of its source and target folders
+(#5272). Files it wrote as root change their owner once:
+
+```bash
+sudo find /opt/stacks/apiary/logs/arkime-raw -user root -exec chown 998:998 {} +
+```
+
+Way back: the previous revision; the owner can stay 998.

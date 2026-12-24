@@ -21,7 +21,7 @@ def test_only_the_publish_job_pushes_and_it_skips_pull_requests():
     assert JOBS["publish"]["permissions"]["packages"] == "write"
     assert "github.event_name != 'pull_request'" in JOBS["publish"]["if"]
     assert JOBS["publish"]["steps"] == JOBS["build"]["steps"]
-    for name in ("digest-manifest", "repin"):
+    for name in ("digest-manifest", "repin", "attest"):
         assert "publish" in JOBS[name]["needs"]
         assert "needs.publish.result" in JOBS[name]["if"]
     assert {"build", "publish"} <= set(JOBS["containers-gate"]["needs"])

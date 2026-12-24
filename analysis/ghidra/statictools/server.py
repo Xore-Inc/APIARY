@@ -19,6 +19,9 @@ the third-party multipart contract GhidraClient has to for the real Ghidra
 REST service:
 
     GET  /v1/health       -> {"status": "ok"}
+    GET  /v1/stages       -> {stage: {"identity": digest, "tool": "name version"}}
+                               for lief, fuzzy_hashes, capa, floss, embedded:
+                               changes when the stage's result could (#4667)
     POST /v1/fuzzy-hash    body: raw bytes
                             -> {"ssdeep": str|null, "ssdeep_error": str|null,
                                 "tlsh": str|null, "tlsh_error": str|null}
@@ -47,6 +50,9 @@ REST service:
 
 from __future__ import annotations
 
+import functools
+import hashlib
+import importlib.metadata
 import json
 import logging
 import os
@@ -54,6 +60,7 @@ import subprocess
 import sys
 import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import lief
 
@@ -80,6 +87,7 @@ MAX_SECTIONS = 200  # capped so one adversarial section table cannot inflate
 # the result JSON the dashboard has to render -- same reasoning as
 # ghidra-worker.py's MAX_FUNCTIONS.
 MAX_LIBRARIES = 500
+MAX_SIGNATURES = 8
 
 
 def fuzzy_hash(data: bytes) -> dict:
@@ -158,6 +166,75 @@ def _elf_extra(b: lief.ELF.Binary) -> dict:
     return out
 
 
+def _certificate(cert) -> dict:
+    return {
+        # Names are chosen by whoever made the certificate. The fingerprint is
+        # what tells two signers with the same name apart.
+        "sha256": hashlib.sha256(bytes(cert.raw)).hexdigest(),
+        "subject": str(cert.subject)[:300],
+        "issuer": str(cert.issuer)[:300],
+        "serial": bytes(cert.serial_number).hex()[:80],
+        "valid_from": "%04d-%02d-%02dT%02d:%02d:%02dZ" % tuple(cert.valid_from),
+        "valid_to": "%04d-%02d-%02dT%02d:%02d:%02dZ" % tuple(cert.valid_to),
+    }
+
+
+def _pe_signature(b: lief.PE.Binary, signature) -> tuple[dict, list]:
+    """One embedded signature, and the signatures nested in it."""
+    checks = b.verify_signature(signature)
+    flags = [f.name for f in lief.PE.Signature.VERIFICATION_FLAGS if f.value and f in checks]
+    if not flags:
+        integrity = "intact"
+    elif "UNSUPPORTED_ALGORITHM" in flags:
+        integrity = "unsupported"
+    elif "BAD_DIGEST" in flags:
+        integrity = "digest_mismatch"
+    else:
+        integrity = "invalid"
+    signers, nested, claimed, countersigned = [], [], None, False
+    for signer in signature.signers:
+        signers.append(_certificate(signer.cert) if signer.cert else None)
+        for attribute in signer.authenticated_attributes:
+            if isinstance(attribute, lief.PE.PKCS9SigningTime):
+                claimed = "%04d-%02d-%02dT%02d:%02d:%02dZ" % tuple(attribute.time)
+        for attribute in signer.unauthenticated_attributes:
+            if isinstance(attribute, lief.PE.MsSpcNestedSignature):
+                nested.append(attribute.signature)
+            elif isinstance(attribute, (lief.PE.PKCS9CounterSignature, lief.PE.MsCounterSign)):
+                countersigned = True
+    return {
+        "digest_algorithm": signature.digest_algorithm.name,
+        "integrity": integrity,
+        "failed_checks": flags,
+        "signer": signers[0] if signers else None,
+        "signers_total": len(signers),
+        "certificates_total": len(list(signature.certificates)),
+        "claimed_signing_time": claimed,
+        "has_countersignature": countersigned,
+    }, nested
+
+
+def _authenticode(b: lief.PE.Binary) -> dict:
+    """The embedded signatures of a PE: who signed, and whether each one still
+    covers the file (#4668). Nothing here says that a signer is trusted."""
+    waiting = list(b.signatures)
+    # lief reports a certificate table it cannot read as "no signatures".
+    table = b.data_directory(lief.PE.DataDirectory.TYPES.CERTIFICATE_TABLE)
+    found: list = []
+    while waiting and len(found) < MAX_SIGNATURES:
+        record, nested = _pe_signature(b, waiting.pop(0))
+        found.append(record)
+        waiting = nested + waiting
+    return {
+        "state": "present" if found else "malformed" if table and table.size else "none",
+        "signatures": found,
+        "truncated": bool(waiting),
+        # A file without an embedded signature can still be signed through a
+        # Windows catalog, which is not in the file.
+        "not_checked": ["catalog signature", "chain trust", "revocation", "timestamp"],
+    }
+
+
 def _pe_extra(b: lief.PE.Binary) -> dict:
     out = {}
     try:
@@ -181,6 +258,11 @@ def _pe_extra(b: lief.PE.Binary) -> dict:
         out["stripped"] = len(list(b.debug)) == 0
     except Exception:  # noqa: BLE001
         pass
+    try:
+        out["authenticode"] = _authenticode(b)
+    except Exception as e:  # noqa: BLE001 -- the rest of the report stays
+        logging.exception("authenticode parsing failed")
+        out["authenticode"] = {"state": "failed", "error": f"{type(e).__name__}: {e}"[:300]}
     return out
 
 
@@ -465,8 +547,57 @@ def floss_scan(data: bytes) -> dict:
                 "only"
             }
         raise RuntimeError(f"floss exited {proc.returncode}: {(proc.stderr or '')[:2000]}")
+    if not proc.stdout.strip():
+        # floss exits 0 without any output when the file holds no printable
+        # string at all, before it looks at the format (floss/main.py). It
+        # decoded nothing, so this is not an empty result either (#4740).
+        return {"unsupported": "no printable strings in the file -- floss stops before decoding"}
 
     return _floss_summarise(json.loads(proc.stdout))
+
+
+def tree_digest(root: Path) -> str:
+    """One digest over every file below root, by path and content."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        digest.update(f"{path.relative_to(root)}\0".encode())
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+@functools.cache
+def stage_identities() -> dict:
+    """What each stage's result depends on besides the sample (#4667): a result
+    made under the same identity need not be made again. Every installed
+    package counts, because the engines' own dependencies are not pinned."""
+    packages = sorted(
+        f"{d.metadata['Name'].lower()}=={d.version}" for d in importlib.metadata.distributions()
+    )
+    common = [sys.version, *packages]
+    here = Path(__file__).resolve().parent
+    common += [hashlib.sha256((here / n).read_bytes()).hexdigest() for n in ("server.py",)]
+    inputs = {
+        "lief": [MAX_SECTIONS, MAX_LIBRARIES, MAX_SIGNATURES],
+        "fuzzy_hashes": [],
+        "capa": [tree_digest(Path(CAPA_RULES_DIR)), tree_digest(Path(CAPA_SIGS_DIR)), CAPA_TIMEOUT],
+        "floss": [FLOSS_TIMEOUT],
+        "embedded": [hashlib.sha256((here / "embedded.py").read_bytes()).hexdigest()],
+    }
+    tools = {
+        "lief": ["lief"],
+        "fuzzy_hashes": ["ssdeep", "py-tlsh"],
+        "capa": ["flare-capa"],
+        "floss": ["flare-floss"],
+        "embedded": [],
+    }
+    versions = dict(p.split("==", 1) for p in packages)
+    return {
+        stage: {
+            "identity": hashlib.sha256(json.dumps([common, extra]).encode()).hexdigest(),
+            "tool": " ".join(f"{t} {versions.get(t, '?')}" for t in tools[stage]) or "embedded.py",
+        }
+        for stage, extra in inputs.items()
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -500,6 +631,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == "/v1/health":
             return self._json({"status": "ok"})
+        if self.path == "/v1/stages":
+            return self._json(stage_identities())
         self._json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:

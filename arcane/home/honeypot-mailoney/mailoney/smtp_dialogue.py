@@ -33,6 +33,12 @@ FORBIDDEN = "221 2.7.0 Error: I can break rules, too. Goodbye.\n"  # and the ser
 QUEUE_ALPHABET = "0123456789ABCDEF"
 MAX_LINE = 4096
 END_OF_MESSAGE = re.compile(rb"\r?\n\.\r?\n")
+# Lines that are no SMTP command are logged (#3489): this many per session, this long.
+MAX_RECORDED_LINES = 20
+MAX_RECORDED_CHARS = 512
+BASE64_LINE = re.compile(r"[A-Za-z0-9+/]{4,}={0,2}")
+URL_LOGIN = re.compile(r"(?<=://)([^/@\s:]*):([^/@\s]*)@")
+PASSWORD_ASSIGNMENT = re.compile(r"(?i)\b(pass(?:word|wd)?|pwd)=([^&;\s]+)")
 
 
 def wire(text):
@@ -111,12 +117,63 @@ class Lines:
         return kept
 
 
+def separate_secret(line, auth_tried):
+    """(the line without a secret, the login fields it held).
+
+    A password typed into a line goes where the passwords of AUTH go, the `username` and
+    `password` fields of the event, and is taken out of the logged line.
+    """
+    if auth_tried and BASE64_LINE.fullmatch(line):  # sent on after a refused or odd AUTH
+        return "", {"password": line}
+    words = line.split()
+    for at in (0, 1):  # IMAP puts a tag in front of the verb
+        if len(words) <= at + 1:
+            break
+        verb, head = words[at].lower(), " ".join(words[: at + 1])
+        rest = line.split(None, at + 1)[at + 1]
+        if verb in ("pass", "passwd", "password", "authorization:", "proxy-authorization:"):
+            return head, {"password": rest}
+        if verb == "login":
+            username, _, password = rest.partition(" ")
+            return head, {"username": username, "password": password.strip()}
+        if verb == "authenticate":
+            mechanism, _, sent = rest.partition(" ")
+            return f"{head} {mechanism}", {"password": sent.strip()} if sent else {}
+        if verb == "user":
+            return line, {"username": rest}
+    found = URL_LOGIN.search(line)
+    if found:
+        return URL_LOGIN.sub("", line), {"username": found[1], "password": found[2]}
+    found = PASSWORD_ASSIGNMENT.search(line)
+    if found:
+        return PASSWORD_ASSIGNMENT.sub(r"\1=", line), {"password": found[2]}
+    return line, {}
+
+
 class Conversation:
-    """The order of commands Postfix insists on."""
+    """The order of commands Postfix insists on, and what the session has done so far."""
 
     def __init__(self):
         self.authenticated = False
+        self.auth_tried = self.delivered = False
+        self.recorded = 0
         self.reset()
+
+    def unknown(self, request):
+        """The event fields for a line that is no SMTP command, or None once the session
+        has had enough of them. Changes no reply."""
+        if self.recorded >= MAX_RECORDED_LINES:
+            return None
+        self.recorded += 1
+        command, login = separate_secret(request[:MAX_RECORDED_CHARS], self.auth_tried)
+        if "authenticate" in command.lower().split()[:2]:
+            self.auth_tried = True  # the secret can follow on the next line
+        return {
+            "command": command.lower(),
+            **login,
+            "after_message": self.delivered,
+            "truncated": len(request) > MAX_RECORDED_CHARS,
+        }
 
     def reset(self):
         self.sender = self.recipient = False
@@ -138,6 +195,7 @@ class Conversation:
         elif verb == "starttls":
             return "502 5.5.1 Error: command not implemented\n"
         elif verb == "auth":
+            self.auth_tried = True
             if self.authenticated:
                 return "503 5.5.1 Error: already authenticated\n"
             if self.sender:
@@ -164,6 +222,8 @@ class Conversation:
                     else "503 5.5.1 Error: need RCPT command\n"
                 )
             self.reset()
+        if verb.startswith("data"):  # the message follows; later lines come after it
+            self.delivered = True
         return None
 
 
