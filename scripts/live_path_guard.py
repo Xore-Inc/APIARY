@@ -97,7 +97,7 @@ def _report(event: str, what: str) -> None:
     _touched.append(line)
     try:
         # os.open raises no "open" event for this path: it is not a live one.
-        fd = os.open(_log(), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        fd = os.open(_log(), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             os.write(fd, f"{line}\n  argv: {sys.argv}\n{where}".encode(errors="replace"))
         finally:
