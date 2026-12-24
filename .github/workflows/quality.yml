@@ -1979,7 +1979,7 @@ jobs:
           # the packaged and the patched library.
           python arcane/home/honeypot-dionaea/dionaea/tests/test_libemu_patch.py
 
-      - name: Conpot JSON log rotation patch (#2892)
+      - name: Conpot JSON log rotation patch (#2892) and IPMI sessions
         if: ${{ !cancelled() }}
         run: |
           # Same shape as the dionaea row above, plus a behavioural
@@ -1988,6 +1988,7 @@ jobs:
           # and run past CONPOT_JSON_LOG_MAX_BYTES to confirm the
           # close/rename/reopen rotation actually fires.
           python arcane/home/honeypot-conpot/conpot/tests/test_json_log_rotation_patch.py
+          python arcane/home/honeypot-conpot/conpot/tests/test_ipmi_patch.py
 
       - name: Galah JSON log rotation patch (#2892)
         if: ${{ !cancelled() }}
