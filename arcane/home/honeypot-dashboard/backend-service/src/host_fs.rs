@@ -409,8 +409,15 @@ pub mod local {
         Ok(real)
     }
 
+    /// Opens the file `path` names itself: a link that stands there by now,
+    /// put there after the path was looked up, is not followed.
+    pub fn open_plain(path: &Path) -> io::Result<std::fs::File> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)
+    }
+
     pub fn read_path(path: &Path, cap: u64) -> io::Result<(Vec<u8>, u64)> {
-        let mut file = std::fs::File::open(path)?;
+        let mut file = open_plain(path)?;
         let size = file.metadata()?.len();
         let cap = cap.min(MAX_READ_BYTES);
         let mut body = Vec::with_capacity(size.min(cap) as usize);
@@ -419,7 +426,8 @@ pub mod local {
     }
 
     pub fn read(dirs: &Dirs, root: Root, name: &str, cap: u64) -> io::Result<(Vec<u8>, u64)> {
-        read_path(&safe_path(dirs, root, name)?, cap)
+        // A link inside its root may be read: what it points at is opened.
+        read_path(&std::fs::canonicalize(safe_path(dirs, root, name)?)?, cap)
     }
 
     /// O_CREAT|O_EXCL. `Ok(false)` when the file already existed.
@@ -860,7 +868,7 @@ impl HostFs {
     pub fn open(&self, root: Root, name: &str) -> Option<io::Result<(std::fs::File, u64)>> {
         match self {
             HostFs::Local => Some(local::contained_path(&Dirs::from_env(), root, name).and_then(|path| {
-                let file = std::fs::File::open(path)?;
+                let file = local::open_plain(&path)?;
                 let size = file.metadata()?.len();
                 Ok((file, size))
             })),
@@ -930,6 +938,21 @@ mod tests {
         for good in ["abc.request", "status.json", "linux-1.json", ".hidden"] {
             assert!(valid_name(good));
         }
+    }
+
+    /// A lookup answers with a path; a link that stands there when the file is
+    /// opened is not followed.
+    #[test]
+    fn a_link_put_there_after_the_lookup_is_not_opened() {
+        let dir = std::env::temp_dir().join(format!("host-fs-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (capture, other) = (dir.join("capture"), dir.join("other"));
+        std::fs::write(&other, b"not a capture").unwrap();
+        std::fs::remove_file(&capture).ok();
+        std::os::unix::fs::symlink(&other, &capture).unwrap();
+        assert!(local::read_path(&capture, 64).is_err());
+        assert_eq!(local::read_path(&other, 64).unwrap().0, b"not a capture");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

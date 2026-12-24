@@ -222,7 +222,7 @@ const SEALED_PREFIX: &str = "v1:";
 /// Binds a sealed value to its use, so a ciphertext cannot be moved into
 /// another field and still open.
 const SEAL_AAD: &[u8] = b"apiary-canary-auth-v1";
-const CANARY_INDEX: &str = "dashboard-canarytokens-v1";
+pub(crate) const CANARY_INDEX: &str = "dashboard-canarytokens-v1";
 
 /// The at-rest key for canary management credentials, from `CANARY_SECRET_KEY`
 /// (32 random bytes, base64). Unset or malformed is `None`, and then nothing
@@ -335,6 +335,27 @@ pub async fn create(
     Json(mut body): Json<CreateBody>,
 ) -> Result<Json<CreatedToken>, (StatusCode, String)> {
     body.created_by = binding.bind("created_by", crate::trust::ActorField::Username, &body.created_by)?;
+    let account = (binding.bind("actor_subject", crate::trust::ActorField::Subject, "")?, body.created_by.clone());
+    let minted = mint(&state, body).await;
+    let target = minted.as_ref().map(|created| created.id.clone()).unwrap_or_default();
+    record(&state, "canarytokens.create", account, target, minted.is_ok());
+    minted.map(Json)
+}
+
+/// One audit line for a change to the tokens: who, what, which, and how it went.
+fn record(state: &AppState, action: &str, account: (String, String), target: String, ok: bool) {
+    let (actor_subject, actor_username) = account;
+    state.audit.log(crate::audit::AuditEvent {
+        actor_subject,
+        actor_username,
+        action: action.to_string(),
+        fields: vec![target].into_iter().filter(|target| !target.is_empty()).collect(),
+        result: if ok { "success" } else { "error" }.into(),
+        ..Default::default()
+    });
+}
+
+async fn mint(state: &AppState, body: CreateBody) -> Result<CreatedToken, (StatusCode, String)> {
     let base = base_url().ok_or((
         StatusCode::SERVICE_UNAVAILABLE,
         "canarytoken creation is not configured on this host".to_string(),
@@ -443,11 +464,11 @@ pub async fn create(
     });
     state
         .es
-        .index_doc("dashboard-canarytokens-v1", token, record)
+        .index_doc_listed(CANARY_INDEX, token, record)
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
 
-    Ok(Json(CreatedToken {
+    Ok(CreatedToken {
         id: token.to_string(),
         token_type: body.token_type,
         memo,
@@ -456,7 +477,7 @@ pub async fn create(
         created_by: body.created_by,
         created_at,
         self_test: body.self_test,
-    }))
+    })
 }
 
 #[utoipa::path(
@@ -486,9 +507,16 @@ pub async fn retire(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let retired_by = binding.bind("retired_by", crate::trust::ActorField::Username, "")?;
+    let account = (binding.bind("actor_subject", crate::trust::ActorField::Subject, "")?, retired_by.clone());
+    let retired = withdraw(&state, &id, retired_by).await;
+    record(&state, "canarytokens.retire", account, id, retired.is_ok());
+    retired.map(Json)
+}
+
+async fn withdraw(state: &AppState, id: &str, retired_by: String) -> Result<Value, (StatusCode, String)> {
     let record = state
         .es
-        .get_doc(CANARY_INDEX, &id)
+        .get_doc(CANARY_INDEX, id)
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?
         .ok_or((StatusCode::NOT_FOUND, "no such token".to_string()))?;
@@ -496,7 +524,7 @@ pub async fn retire(
         return Err((StatusCode::CONFLICT, "only self-test tokens are retired here; retiring real tokens is #4475".into()));
     }
     if record["retired_at"].as_str().is_some_and(|at| !at.is_empty()) {
-        return Ok(Json(redact_record(record)));
+        return Ok(redact_record(record));
     }
     let base = base_url().ok_or((StatusCode::SERVICE_UNAVAILABLE, "not configured".to_string()))?;
     let auth = open_secret(record["auth_token"].as_str().unwrap_or("")).ok_or((
@@ -519,14 +547,14 @@ pub async fn retire(
     let retired = json!({"retired_at": chrono::Utc::now().to_rfc3339(), "retired_by": retired_by});
     state
         .es
-        .update_doc(CANARY_INDEX, &id, retired.clone())
+        .update_doc(CANARY_INDEX, id, retired.clone())
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
     let mut record = record;
     if let (Some(object), Some(update)) = (record.as_object_mut(), retired.as_object()) {
         object.extend(update.clone());
     }
-    Ok(Json(redact_record(record)))
+    Ok(redact_record(record))
 }
 
 #[derive(Deserialize)]
@@ -735,7 +763,7 @@ pub fn page_trigger(row: &Value) -> Value {
     get,
     path = "/api/v1/canarytokens/page",
     summary = "The canarytokens page in one answer: the mintable types, the newest tokens and the last year's firings.",
-    description = "apiary-dashboard#578: the page made three reads and reshaped them itself. The tokens are the store's default page (25, newest first); the firings the newest 50 canarytokens events of the last 365 days, with the newest 50 benchmark (self-test) firings beside them, marked `selfTest` (APIARY#4522). Every firing names its token (`tokenId`). A viewer reads the types and the firings: `tokens` is empty, `tokensRestricted` is true, and a firing has an empty `tokenId` and no `manageUrl`.",
+    description = "apiary-dashboard#578: the page made three reads and reshaped them itself. The tokens are the store's default page (25, newest first); the firings the newest 50 canarytokens events of the last 365 days, with the newest 50 benchmark (self-test) firings beside them, marked `selfTest` (APIARY#4522). Every firing names its token (`tokenId`). A viewer reads the types alone: `tokens` and `triggers` are empty, and `tokensRestricted` and `triggersRestricted` are true.",
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch refused or failed a query.", body = String, content_type = "text/plain"),
@@ -748,17 +776,15 @@ pub async fn page(State(state): State<AppState>) -> Result<Json<Value>, (StatusC
     let fired: crate::events::EventsQuery =
         serde_json::from_value(json!({"sensor": "canarytokens", "size": 50, "since": "365d"})).expect("an events query");
     let benchmark = SelfTestQuery { token: String::new(), size: Some(50) };
-    // The minted tokens are an administrator's read: for a viewer the store
-    // is not even asked.
-    let restricted = crate::credential_view::accounts_only();
-    let (Json(types), Json(tokens), Json(fired), benchmark) = tokio::try_join!(
-        async { Ok(types().await) },
-        async {
-            if restricted {
-                return Ok(Json(json!({"rows": []})));
-            }
-            crate::stores::generic(State(state.clone()), Path("canarytokens".to_string()), axum::extract::Query(store)).await
-        },
+    let types = types().await.0.as_array().into_iter().flatten().map(page_type).collect::<Vec<_>>();
+    // The minted tokens and what fired them are an administrator's read: a
+    // viewer gets the types and that the rest is for administrators, and the
+    // stores are not even asked.
+    if crate::credential_view::accounts_only() {
+        return Ok(Json(json!({"types": types, "tokens": [], "triggers": [], "tokensRestricted": true, "triggersRestricted": true})));
+    }
+    let (Json(tokens), Json(fired), benchmark) = tokio::try_join!(
+        crate::stores::generic(State(state.clone()), Path("canarytokens".to_string()), axum::extract::Query(store)),
         crate::events::list(State(state.clone()), axum::extract::Query(fired)),
         async {
             state
@@ -775,18 +801,11 @@ pub async fn page(State(state): State<AppState>) -> Result<Json<Value>, (StatusC
     let mut triggers = rows(&fired, "rows", page_trigger);
     triggers.extend(benchmark["hits"]["hits"].as_array().into_iter().flatten().map(page_self_test));
     triggers.sort_by_key(|a| std::cmp::Reverse(text(a, "triggeredAt")));
-    if restricted {
-        triggers = triggers.into_iter().map(crate::credential_view::without_canary_id).collect();
-    }
-    let mut page = json!({
-        "types": types.as_array().into_iter().flatten().map(page_type).collect::<Vec<_>>(),
+    Ok(Json(json!({
+        "types": types,
         "tokens": rows(&tokens, "rows", page_token),
         "triggers": triggers,
-    });
-    if restricted {
-        page["tokensRestricted"] = json!(true);
-    }
-    Ok(Json(page))
+    })))
 }
 
 /// APIARY#4522: a benchmark (self-test) firing as the page lists it, beside

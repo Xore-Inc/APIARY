@@ -139,7 +139,8 @@ pub fn resolve_in(dirs: &[String], hash: &str) -> Result<PathBuf, &'static str> 
     }
     for dir in dirs {
         let direct = Path::new(dir).join(hash);
-        if std::fs::metadata(&direct).map(|meta| meta.is_file()).unwrap_or(false) {
+        // Plain files only, as in the search below: a capture is never a link.
+        if std::fs::symlink_metadata(&direct).map(|meta| meta.is_file()).unwrap_or(false) {
             if hash.len() == 32 {
                 if let Some(sha256) = sha256_alias_of(Path::new(dir), &direct) {
                     return Ok(sha256);
@@ -276,6 +277,18 @@ mod tests {
         let dirs = vec![dir.to_string_lossy().into_owned()];
         assert_eq!(canonical_key_in(&dirs, MD5), MD5);
         assert_eq!(canonical_key_in(&dirs, "not-a-hash"), "not-a-hash");
+    }
+
+    #[test]
+    fn a_link_is_not_a_capture() {
+        let dir = scratch("link");
+        let outside = scratch("link-outside").join("other");
+        std::fs::write(&outside, b"not a capture").unwrap();
+        for name in [SHA, MD5] {
+            std::os::unix::fs::symlink(&outside, dir.join(name)).unwrap();
+            let dirs = vec![dir.to_string_lossy().into_owned()];
+            assert_eq!(resolve_in(&dirs, name), Err("captured payload not found"));
+        }
     }
 
     #[test]

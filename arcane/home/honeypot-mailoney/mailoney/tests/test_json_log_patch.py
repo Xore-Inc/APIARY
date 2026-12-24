@@ -193,6 +193,7 @@ class PatchApplication(unittest.TestCase):
                 m.AUTH_OLD,
                 m.ENVELOPE_OLD,
                 m.BODY_OLD,
+                m.UNKNOWN_OLD,
                 *[send] * 8,
             ]
         )
@@ -232,6 +233,13 @@ class PatchApplication(unittest.TestCase):
         # The envelope event has two places: accepted, and refused out of order.
         self.assertEqual(result.count('"envelope", addr'), 2)
         self.assertEqual(result.count('"mail-body", addr'), 1)
+        # #3489: a line refused with a hang-up, and a line that is no command; each
+        # is logged after its reply has gone out.
+        self.assertEqual(result.count('"unknown-command", addr'), 2)
+        unknown = result[result.index("command not recognized") :]
+        self.assertLess(
+            unknown.index("client_socket.send("), unknown.index('"unknown-command", addr')
+        )
         # No stray double-patch artifacts anywhere.
         self.assertEqual(result.count(m.MARKER), 1)
 
@@ -261,7 +269,7 @@ class PatchApplication(unittest.TestCase):
         result = self.patch()
         needle = '"timestamp": strftime("%Y-%m-%d %H:%M:%S")'
         # The login branch, the plain commands behind it and a refused command.
-        self.assertEqual(result.count(needle), 3, needle)
+        self.assertEqual(result.count(needle), 4, needle)
 
     def test_idempotent_second_run_changes_nothing(self):
         first = self.patch()
