@@ -668,18 +668,18 @@ def repair_reservations(
     return rc
 
 
-def ensure_reservations(api: Arcane, sync: dict, args) -> int:
+def ensure_reservations(api: Arcane, sync: dict, args, root: Path = REPO_ROOT) -> int:
     """The check for a stack whose sync already matches the repo.
 
     A sync run from the Arcane UI drops the reservation again without touching
     the sync row, so a matching row proves nothing about it. Stacks without
     generic resources cost one `git show` and no API call per service.
-    `sync` is the stack's row; its branch must have been fetched.
+    `sync` is the stack's row; its branch must have been fetched into `root`.
     """
     if not sync.get("lastSyncCommit"):
         return EXIT_OK
     stack = sync["projectName"]
-    wanted = stack_reservations(stack, sync["composePath"], sync["lastSyncCommit"])
+    wanted = stack_reservations(stack, sync["composePath"], sync["lastSyncCommit"], reader_of(root))
     if not any(wanted.values()):
         return EXIT_OK
     if args.dry_run:
@@ -741,7 +741,8 @@ def ensure_from(
     for plan in plans:
         if plan.action == "ok":
             log(f"{plan.stack}: sync {plan.sync_id} already matches")
-            rc = max(rc, ensure_reservations(api, find_sync(api, plan.stack, syncs) or {}, args))
+            sync = find_sync(api, plan.stack, syncs) or {}
+            rc = max(rc, ensure_reservations(api, sync, args, root))
             continue
         if args.dry_run:
             log(f"{plan.stack}: would {plan.action} {json.dumps(plan.body, sort_keys=True)}")

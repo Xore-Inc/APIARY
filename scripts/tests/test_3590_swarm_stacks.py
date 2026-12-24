@@ -844,7 +844,7 @@ class ReservationTest(unittest.TestCase):
             mock.patch.object(stackctl, "resolve_repository", return_value="repo"),
             mock.patch.object(stackctl, "plan_syncs", return_value=[plan]),
             mock.patch.object(stackctl, "fetch_ref", return_value="c"),
-            mock.patch.object(stackctl, "show", return_value=GPU_STACK),
+            mock.patch.object(stackctl, "show", return_value=GPU_STACK) as self.show,
         ):
             args = argparse.Namespace(
                 stacks=["probe"], repository="apiary", branch="main", dry_run=dry_run, timeout=30
@@ -858,6 +858,13 @@ class ReservationTest(unittest.TestCase):
         self.assertEqual(self.ensure(api), 0)
         self.assertEqual(len(self.puts(api)), 1)
         self.assertEqual(self.ensure(api, dry_run=True), 0)
+
+    def test_ensure_reads_the_stack_file_from_the_stacks_own_repository(self):
+        """#4111: a module's commit isn't in this repository's clone."""
+        api = DroppingArcane({"a": svc(), "b": svc(name="probe_relay")})
+        with mock.patch.object(stackctl, "checkout", return_value=Path("/module.git")):
+            self.ensure(api, dry_run=True)
+        self.assertEqual({call.args[2] for call in self.show.call_args_list}, {Path("/module.git")})
 
 
 class ListTest(unittest.TestCase):
