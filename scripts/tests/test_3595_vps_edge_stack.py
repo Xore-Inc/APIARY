@@ -23,7 +23,6 @@ BRIDGES = {
     "socat-hp-canarytokens": ("canarytokens", "proxy", 8083, 19427),
     "socat-hp-hellpot": ("hellpot", "proxy", 8084, 8090),
     "socat-hp-galah": ("galah", "proxy", 8085, 8890),
-    "socat-hp-keycloak": ("keycloak", "proxy", 8080, 18080),
     "socat-hp-dashboard-next": ("dashboard-next", "dashboard", 8092, 19092),
 }
 # Compose gateway -> (stack, service, network Traefik reaches it on, client dir)
@@ -71,12 +70,30 @@ class VpsEdgeStackTest(unittest.TestCase):
             self.assertIn("/proc/net/tcp", check)
             self.assertNotIn("TCP4:", check)
 
+    def test_keycloak_relay_keeps_name_way_out_and_limits(self) -> None:
+        svc = ES["keycloak"]
+        self.assertIn("/honeypot-keycloak-relay@sha256:", svc["image"])
+        self.assertEqual(svc["networks"]["proxy"]["aliases"], ["socat-hp-keycloak"])
+        self.assertIn("keycloak-egress", svc["networks"])
+        self.assertTrue(svc["read_only"])
+        self.assertEqual(svc["cap_drop"], ["ALL"])
+        self.assertEqual(svc["volumes"][0]["target"], "/tmp")
+        self.assertEqual(svc["deploy"]["update_config"]["order"], "start-first")
+        # Never Keycloak itself: its restart must not take the relay down.
+        self.assertIn("http://127.0.0.1:8081/", svc["healthcheck"]["test"])
+
     def test_dashboard_url_bypasses_the_service_vip(self) -> None:
         """The alias of a dnsrr service can still resolve to a dead VIP (#4998)."""
         self.assertEqual(ES["dashboard-next"]["deploy"]["endpoint_mode"], "dnsrr")
         dynamic = yaml.safe_load((ROOT / "vps/traefik/dynamic.yml").read_text())
         servers = dynamic["http"]["services"]["honeypot-dashboard"]["loadBalancer"]["servers"]
         self.assertEqual(servers, [{"url": "http://tasks.dashboard-next:8092"}])
+
+    def test_sign_in_url_bypasses_the_service_vip(self) -> None:
+        """A VIP the cluster no longer records can be given to another container."""
+        dynamic = yaml.safe_load((ROOT / "vps/traefik/dynamic.yml").read_text())
+        servers = dynamic["http"]["services"]["keycloak-candidate"]["loadBalancer"]["servers"]
+        self.assertEqual(servers, [{"url": "http://tasks.socat-hp-keycloak:8080"}])
 
     def test_gateways_keep_their_login_rules(self) -> None:
         for name, (stack_name, svc, net, client) in GATEWAYS.items():
