@@ -320,7 +320,16 @@ def container_runs() -> bool:
         api("DELETE", f"/containers/{container}?force=1")
 
 
+def starting() -> bool:
+    """A start or rebuild is under way; if it fails, the next check does too."""
+    state = output("systemctl", "show", "-P", "SubState", "apiary-emulator-vm.service")
+    return state in {"start", "stop"}
+
+
 def check() -> None:
+    if starting():
+        log("the VM is starting, no check")
+        return
     counter = pathlib.Path(os.environ.get("STATE_DIRECTORY", ROOT)) / "failures"
     try:
         if container_runs():

@@ -5,3 +5,8 @@
 # and mitmdump starts and proxies from it; the image smoke test covers the
 # rest. Drop the override once mitmproxy's own pin moves.
 aioquic==1.10.0
+#
+# mitmproxy 12.3.2, the newest release, also caps cryptography at 50.0.2;
+# 51.0.0 fixes the four advisories that version carries (#5268). pyOpenSSL
+# 26.5.1 allows it. Drop the override once mitmproxy's own cap moves.
+cryptography==51.0.1

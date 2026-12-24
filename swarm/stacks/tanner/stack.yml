@@ -5,8 +5,7 @@
 # Compose before.
 #
 # The containers of the Docker-backed emulators run in a small VM (#5201,
-# ops/emulator-vm); tanner reaches its engine over the mounted socket. The
-# `sandbox` overlay is still there for the Compose service it replaces.
+# ops/emulator-vm); tanner reaches its engine over the mounted socket.
 #
 # Names the services keep, so tanner/config.yaml is unchanged: in a stack, a
 # service answers by its own short name on every network it joins
@@ -21,12 +20,12 @@
 #   VPS edge-tanner socat keeps targeting 10.8.0.2:19091.
 # - `security_opt` is carried by Arcane into Privileges.NoNewPrivileges, as on
 #   the sensor stacks; the homeserver also runs daemon-wide no-new-privileges.
-# - Compose's tmpfs `uid=65534,gid=65534` option has no swarm equivalent; the
-#   tmpfs keeps Docker's default mode 1777, writable for nobody (65534).
+# - Compose's tmpfs `uid=65534,gid=65534` option has no swarm equivalent; each
+#   tmpfs sets mode 1777 (1023), so nobody (65534) can write.
 # - config.yaml is a versioned swarm config (configs/config.yaml, the same
 #   file as the Compose copy) instead of a bind from the project directory.
 # - `depends_on` has no stack equivalent. tanner connects to redis, phpox and
-#   tanner_docker per request and its redis pool reconnects by name, so the
+#   the engine per request and its redis pool reconnects by name, so the
 #   start order does not matter.
 # - autoheal does not act on swarm tasks; the restart policy and the
 #   healthchecks replace it.
@@ -68,17 +67,21 @@ services:
       read_only: true
     - type: tmpfs
       target: /tmp/tanner
+      tmpfs:
+        mode: 1023
     - type: tmpfs
       target: /opt/tanner/files
+      tmpfs:
+        mode: 1023
     - type: tmpfs
       target: /opt/tanner/db
       tmpfs:
+        mode: 1023
         size: 67108864
     networks:
     - local
     - snare_decoy
     - phpox
-    - sandbox
     - redis_store
     healthcheck:
       test:
@@ -135,8 +138,12 @@ services:
     volumes:
     - type: tmpfs
       target: /tmp/tanner
+      tmpfs:
+        mode: 1023
     - type: tmpfs
       target: /var/log/tanner
+      tmpfs:
+        mode: 1023
     networks:
     - local
     - redis_store
@@ -200,8 +207,12 @@ services:
     volumes:
     - type: tmpfs
       target: /tmp/tanner
+      tmpfs:
+        mode: 1023
     - type: tmpfs
       target: /var/log/tanner
+      tmpfs:
+        mode: 1023
     networks:
     - local
     - redis_store
@@ -318,15 +329,6 @@ networks:
     ipam:
       config:
       - subnet: 10.200.46.0/24
-    driver_opts:
-      com.docker.network.driver.mtu: '1310'
-  sandbox:
-    driver: overlay
-    attachable: true
-    internal: true
-    ipam:
-      config:
-      - subnet: 10.200.47.0/24
     driver_opts:
       com.docker.network.driver.mtu: '1310'
   snare_decoy:

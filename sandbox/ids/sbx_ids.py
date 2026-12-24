@@ -49,6 +49,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -125,6 +126,24 @@ def write_json(path: Path, data, mode: int = 0o600) -> None:
         json.dump(data, handle, indent=1, sort_keys=True)
     os.chmod(tmp, mode)
     os.replace(tmp, path)
+
+
+def create_file(path: Path):
+    """A new regular file in the container's folder, whatever stood there before.
+    That folder belongs to the container, so root never opens a name in it that
+    something else created: the old name goes and O_EXCL makes ours."""
+    path.unlink(missing_ok=True)
+    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    return os.fdopen(os.open(path, flags, 0o600), "w+b")
+
+
+def open_regular(path: Path):
+    """Reads a file the container wrote: a link, pipe or device is an OSError."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(f"not a regular file: {path.name}")
+    return os.fdopen(fd, "rb")
 
 
 # --- the ruleset --------------------------------------------------------------------
@@ -476,7 +495,7 @@ class Follower:
 
     def start(self) -> None:
         remove_container(self.name)
-        with open(self.out / "docker.log", "wb") as log:
+        with create_file(self.out / "docker.log") as log:
             self.proc = subprocess.Popen(
                 detect_argv(self.release, self.out, self.home_net, self.name),
                 stdin=subprocess.PIPE,
@@ -527,8 +546,9 @@ class Follower:
         if self.ready_at:
             return
         try:
-            if READY_MARK in (self.out / "suricata.log").read_text(errors="replace").lower():
-                self.ready_at = time.time()
+            with open_regular(self.out / "suricata.log") as log:
+                if READY_MARK in log.read().decode("utf-8", "replace").lower():
+                    self.ready_at = time.time()
         except OSError:
             pass
 
@@ -549,7 +569,7 @@ def offline(pcap: Path, out: Path, home_net: str, name: str, release: dict) -> t
     container = f"sbx-ids-offline-{name}"[:120]
     remove_container(container)
     try:
-        with open(pcap, "rb") as source, open(out / "docker-offline.log", "wb") as log:
+        with open(pcap, "rb") as source, create_file(out / "docker-offline.log") as log:
             done = subprocess.run(
                 detect_argv(release, out, home_net, container),
                 stdin=source,
@@ -557,12 +577,13 @@ def offline(pcap: Path, out: Path, home_net: str, name: str, release: dict) -> t
                 stderr=log,
                 timeout=1800,
             )
+            log.seek(0)
+            tail = log.read()[-400:].decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
         remove_container(container)
         return -9, "the offline pass timed out"
     except OSError as exc:
         return -1, str(exc)
-    tail = (out / "docker-offline.log").read_bytes()[-400:].decode("utf-8", "replace")
     return done.returncode, tail
 
 
@@ -667,15 +688,19 @@ def summary(out: Path) -> dict:
     Suricata wrote it (bounded; a record over MAX_RECORD_BYTES loses its packet
     and body fields, which are named in `_dropped`)."""
     try:
-        facts = json.loads((out / "facts.json").read_text())
+        with open_regular(out / "facts.json") as handle:
+            facts = json.loads(handle.read())
     except (OSError, ValueError):
         facts = {"status": "failed", "error": "no facts.json"}
     alerts, total, kept_bytes, truncated = [], 0, 0, False
     signatures: dict = {}
     severities: dict = {}
-    eve = out / "eve.json"
-    if eve.exists():
-        with open(eve, "rb") as handle:
+    try:
+        eve = open_regular(out / "eve.json")
+    except OSError:
+        eve = None
+    if eve:
+        with eve as handle:
             for raw in handle:
                 try:
                     ev = json.loads(raw)
@@ -724,7 +749,7 @@ def summary(out: Path) -> dict:
             :500
         ],
         by_severity=severities,
-        eve_file="eve.json" if eve.exists() else "",
+        eve_file="eve.json" if eve else "",
     )
     return record
 
