@@ -4876,6 +4876,16 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "1-based page of `size` detections (apiary-dashboard#450); past the last page answers the last. The pages reach the newest 10,000.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -4885,7 +4895,7 @@
                 "schema": {}
               }
             },
-            "description": "{range, total, levels: [{key, count}], rules: [{id, title, level, status, attack, author, license, source, package, release, description, references, count, sessions, sources, last}], detections: [{id, @timestamp, detected_at, rule: {...}, event: {index, id, sensor, category}, session: {id}, source: {ip}, destination: {port}, network: {community_id}, excerpt: {...}, threat: {technique: {id}}, detection: {engine, target, release}}]}"
+            "description": "{range, total, levels: [{key, count}], rules: [{id, title, level, status, attack, author, license, source, package, release, description, references, count, sessions, sources, last}], detections: [{id, @timestamp, detected_at, rule: {...}, event: {index, id, sensor, category}, session: {id}, source: {ip}, destination: {port}, network: {community_id}, excerpt: {...}, threat: {technique: {id}}, detection: {engine, target, release}}], paging: {page, pages, size, total, next, prev, range_text}}. `rules`, `levels` and the outer `total` count every match, whatever the page."
           },
           "400": {
             "content": {
@@ -5035,7 +5045,7 @@
             }
           },
           {
-            "description": "1h, 6h, 24h (default), 7d or 30d.",
+            "description": "1h, 6h, 24h (default), 7d, 30d, `all` for every event on record, or a span `<start>..<end>` of two UTC instants (RFC 3339 or 2026-11-01T00:00Z).",
             "in": "query",
             "name": "range",
             "required": false,
@@ -5044,7 +5054,7 @@
             }
           },
           {
-            "description": "Items to return, 1-500 (default 100).",
+            "description": "Items to return, 1-500 (default 100). Without `size` only.",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -5052,6 +5062,44 @@
               "format": "int64",
               "minimum": 0,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Items per page, 1-100 (apiary-dashboard#450). With it the answer is one page of the newest 500 items and carries `paging`, `kinds`, `kind` and `note`.",
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "With `size`: the 1-based page; past the last page answers the last.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "With `size`: the `next` or `prev` cursor of an earlier answer. Replaces `page`; items that arrived since do not shift the page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "With `size`: only event, alert, capture, canary, anomaly or llm; `all` is every kind.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -5062,7 +5110,7 @@
                 "schema": {}
               }
             },
-            "description": "{id, entity: {kind, value}, range, total, items: [{id, at, kind, title, detail, severity, href}]}, newest first. kind is event, alert, capture, canary, anomaly or llm; severity is critical/high/medium/low/info or null; href is the dashboard route of the record. total is the number of items found before the limit. Nothing in range is an empty `items` list. ML anomalies match the entity's address or the ids of its returned events; LLM analyses its address, sessions or payload hash. Fleet addresses are excluded."
+            "description": "{id, entity: {kind, value}, range, total, items: [{id, at, kind, title, detail, severity, href}]}, newest first. kind is event, alert, capture, canary, anomaly or llm; severity is critical/high/medium/low/info or null; href is the dashboard route of the record. total is the number of items found before the limit. Nothing in range is an empty `items` list. With `size` also paging: {page, pages, size, total, next, prev, range_text}, kinds: [{value, label}] counted over every listed item, kind, and note (null, or how many events the range has beyond the listed ones). ML anomalies match the entity's address or the ids of its returned events; LLM analyses its address, sessions or payload hash. Fleet addresses are excluded."
           },
           "400": {
             "content": {

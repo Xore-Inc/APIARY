@@ -125,6 +125,20 @@ pub fn window(
     }
 }
 
+/// What a pager needs, the same on every list that uses it: the page, the
+/// pages, the rows the pages reach (`total`), the cursors and the text.
+pub fn paging(page: usize, size: usize, start: usize, shown: usize, total: usize, cursors: (Option<String>, Option<String>)) -> Value {
+    serde_json::json!({
+        "page": page,
+        "pages": total.div_ceil(size.max(1)).max(1),
+        "size": size,
+        "total": total,
+        "next": cursors.0,
+        "prev": cursors.1,
+        "range_text": range_text(start, shown, total),
+    })
+}
+
 /// The "51–100 of 1,234" text of a window, or nothing for an empty list.
 pub fn range_text(start: usize, shown: usize, total: usize) -> String {
     if total == 0 || shown == 0 {
