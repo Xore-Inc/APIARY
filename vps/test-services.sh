@@ -135,19 +135,28 @@ info "[Traefik]"
 curl_check "HTTP→HTTPS redirect" "http://$HOST/" -L --max-redirs 1
 curl_check "HTTPS (self-signed)" "https://$HOST/" --insecure
 
-# ── socat proxied web services (HTTP) ─────────────────────────────────────────
-info "[Socat — web services]"
-curl_check "Static site" "http://$HOST:8080/"
-curl_check "Flask API" "http://$HOST:5000/"
-curl_check "Flask+Redis API" "http://$HOST:5001/"
-curl_check "Node.js Express API" "http://$HOST:3000/"
-curl_check "Uptime Kuma" "http://$HOST:3001/"
-curl_check "FileBrowser" "http://$HOST:8070/"
-curl_check "SvelteKit blog" "http://$HOST:4174/"
-curl_check "C# ASP.NET API" "http://$HOST:5002/"
-curl_check "Go key/value API" "http://$HOST:5003/"
-curl_check "Rust Axum API" "http://$HOST:5004/"
-curl_check "Upstream (HA/LAN)" "http://$HOST:8123/"
+# ── Public routes ─────────────────────────────────────────────────────────────
+# Every host name Traefik has a rule for, asked on this host's own Traefik.
+# A sign-in redirect or a decoy's 404 is an answer; a 5xx is a route whose
+# relay or homeserver service does not answer.
+info "[Public routes]"
+routes="$(dirname "${BASH_SOURCE[0]}")/traefik/dynamic.yml"
+# Relays and routes that outlived the demo apps behind them (#4877).
+demo="api blog-auth csharp files go ha node redis-api rust status svelte vui"
+if [[ "$HOST" == 127.* ]] && [ -r "$routes" ]; then
+  while read -r name; do
+    code=$(curl -sk --max-time 10 -o /dev/null -w '%{http_code}' --resolve "$name:443:$HOST" "https://$name/" 2>/dev/null)
+    if [[ "$code" =~ ^[1-4][0-9]{2}$ ]]; then
+      pass "$name — HTTP $code"
+    elif [[ " $demo " == *" ${name%%.*} "* ]]; then
+      skip "$name — demo app, its server is switched off"
+    else
+      fail "$name — HTTP $code"
+    fi
+  done < <(sed '/^ *#/d' "$routes" | grep -oE 'Host\(`[a-z0-9.-]+`\)' | cut -d'`' -f2 | sort -u)
+else
+  skip "public routes (only on the VPS itself, next to traefik/dynamic.yml)"
+fi
 
 # ── Game ports (retired #4219: no listener, expect closed) ─────────────────
 info "[Game ports — retired]"
@@ -183,14 +192,6 @@ udp_check "BACnet honeypot" 47808
 udp_check "IPMI honeypot" 623
 udp_check "SIP/VoIP UDP" 5060
 
-# ── Honeypot socat proxied services ───────────────────────────────────────────
-info "[Honeypot — socat proxied]"
-curl_check "Snare HTTP honeypot" "http://$HOST:8082/"
-curl_check "Honeypot dashboard" "http://$HOST:8090/"
-curl_check "Kibana" "http://$HOST:5601/"
-curl_check "Tanner" "http://$HOST:8091/"
-curl_check "EveBox" "http://$HOST:5636/"
-
 # ── Suricata (no port — just check the task is running) ───────────────────────
 info "[Suricata (local only)]"
 SURICATA=$(docker ps -q --filter label=com.docker.swarm.service.name=vps-suricata_suricata 2>/dev/null | head -1)
@@ -202,6 +203,19 @@ elif docker service inspect vps-suricata_suricata &>/dev/null; then
   fail "vps-suricata_suricata has no running task on this host"
 else
   skip "Suricata check (docker not available or not local)"
+fi
+
+# ── Swarm services on this node ───────────────────────────────────────────────
+# A task that is not running, or that its own healthcheck reports unhealthy.
+info "[Swarm tasks]"
+if [[ "$HOST" == 127.* ]] && tasks=$(docker ps -a --filter label=com.docker.swarm.service.name \
+  --format '{{.Label "com.docker.swarm.service.name"}}\t{{.State}}\t{{.Status}}' 2>/dev/null) && [ -n "$tasks" ]; then
+  while IFS=$'\t' read -r service; do
+    up=$(awk -F'\t' -v s="$service" '$1 == s && $2 == "running" && $3 !~ /unhealthy/' <<<"$tasks" | wc -l)
+    if [ "$up" -gt 0 ]; then pass "$service"; else fail "$service — no healthy task"; fi
+  done < <(cut -f1 <<<"$tasks" | sort -u)
+else
+  skip "swarm tasks (docker not available or not local)"
 fi
 
 # ── Summary ───────────────────────────────────────────────────────────────────
