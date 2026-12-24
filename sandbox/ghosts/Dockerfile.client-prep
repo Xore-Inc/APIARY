@@ -21,7 +21,9 @@ WORKDIR /app/Ghosts.Client.Universal
 # (the vendored tree stays untouched): SSH.NET 2025.0.0 -> 2026.0.0 (CVE-2026-48798,
 # CVE-2026-85756), BouncyCastle.Cryptography 2.6.2 -> 2.7.0, SignalR.Common 10.0.0 and
 # System.Security.Cryptography.Pkcs 10.0.0 -> 10.0.13 (CVE-2026-70159, CVE-2026-84008).
+# YamlDotNet: the vendored Ghosts.Domain asks for 16.3.0, which has CVE-2026-142212.
 RUN dotnet add package BouncyCastle.Cryptography --version 2.7.0 --no-restore \
+    && dotnet add package YamlDotNet --version 18.1.2 --no-restore \
     && dotnet add package SSH.NET --version 2026.0.0 --no-restore \
     && dotnet add package Microsoft.AspNetCore.SignalR.Common --version 10.0.13 --no-restore \
     && dotnet add package System.Security.Cryptography.Pkcs --version 10.0.13 --no-restore

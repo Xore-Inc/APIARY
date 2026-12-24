@@ -105,7 +105,9 @@ WORKDIR /app/Ghosts.Api
 # high findings; Microsoft.Playwright 1.59.0 bundles Node 24.14.1 (2 critical)
 # in .playwright/, and 1.66.0 bundles Node 26.15.0. Each stays on the major
 # upstream builds against. Re-decide this list on the next upstream bump.
+# YamlDotNet: the vendored Ghosts.Domain asks for 16.3.0, which has CVE-2026-142212.
 RUN dotnet add package AutoMapper --version 16.3.0 --no-restore \
+    && dotnet add package YamlDotNet --version 18.1.2 --no-restore \
  && dotnet add package Microsoft.AspNetCore.Mvc.NewtonsoftJson --version 10.0.16 --no-restore \
  && dotnet add package Microsoft.OpenApi --version 2.13.1 --no-restore \
  && dotnet add package Microsoft.Playwright --version 1.66.0 --no-restore
