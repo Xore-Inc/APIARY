@@ -1,0 +1,38 @@
+{
+ "configs": {},
+ "images": [
+  {
+   "digest": "sha256:799b9284bd665e0f8ef66bf42c35d2425f91965442857b63cf303c42a9f86382",
+   "name": "ghcr.io/xore-inc/base-mongo:9.0",
+   "stacks": [
+    "cape-mongo"
+   ]
+  }
+ ],
+ "loopback_only": [
+  "tcp 27018"
+ ],
+ "ports": [
+  {
+   "node": "supermicro",
+   "port": 27018,
+   "proto": "tcp",
+   "stack": "cape-mongo"
+  }
+ ],
+ "repo": "apiary-sandbox",
+ "schema": 1,
+ "stacks": [
+  {
+   "name": "cape-mongo",
+   "path": "swarm/stacks/cape-mongo/stack.yml"
+  }
+ ],
+ "subnets": [
+  {
+   "cidr": "10.200.72.0/24",
+   "network": "db",
+   "stack": "cape-mongo"
+  }
+ ]
+}

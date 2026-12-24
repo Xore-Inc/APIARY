@@ -10,6 +10,10 @@
   "apiary-build": {
     "commit": "5bac9aa74732953e7801da8c2abc3b3c819c7f91"
   },
+  "apiary-sandbox": {
+    "commit": "9e5759e43df40dca02b1e1fe9b8ff338a50343fa",
+    "sha256": "6235ebaa27e968bb16ac46094827c470d865efab2569e2394900e2f1ede648cc"
+  },
   "apiary-sensors": {
     "commit": "6aef2ff2cee191b54e764cc514615101d3e55ec2",
     "sha256": "2eda9bdaeb3b1c34d1dba37df7b2056d05a4d85b545577906a1280bc48a3975a"
