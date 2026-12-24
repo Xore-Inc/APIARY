@@ -1,7 +1,8 @@
 # Files installed on a host and the repo file each must equal, byte for byte
 # (read by scripts/live-file-drift-check.py, #4418).
 #
-# host <TAB> live path <TAB> repo path (on main); owner/name:path for another repository
+# host <TAB> live path <TAB> repo path (on main); owner/name:path for a module,
+# read at the commit modules/lock.json pins
 #
 # Add a row when an installer starts putting a new file on a host. A file that
 # is generated on the host, holds host-local settings (the WireGuard mount

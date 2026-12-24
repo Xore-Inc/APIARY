@@ -3053,6 +3053,8 @@ run_step verify-exited "Check for non-zero-exit containers" step_verify_exited
 run_step verify-es-events "Check Elasticsearch is reachable" step_verify_elasticsearch_events
 
 if [[ "$ENABLE_SANDBOX_RESTORE" == "true" ]]; then
+  # Never "already done": a rerun must take the commit that is pinned now, whichever step it repeats.
+  rm -f "$MARKER_DIR/sandbox-checkout.done"
   run_step sandbox-checkout "Check out apiary-sandbox beside $REPO_DIR" step_module_checkout apiary-sandbox
   run_step libvirt-install "Install libvirt/KVM/QEMU" step_libvirt_install
   run_step vfio-gpu-passthrough "Bind the sandbox GPU to vfio-pci (#1609 Phase 7)" step_vfio_gpu_passthrough
