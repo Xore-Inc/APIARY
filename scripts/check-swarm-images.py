@@ -81,6 +81,8 @@ EXEMPT_CONTEXTS: dict[str, str] = {
 # make two repositories push the same image.
 PUBLISHED_ELSEWHERE = {
     "endlessh-honeypot": "Xore-Inc/apiary-sensors",
+    "backend-service": "Xore-Inc/apiary-backend",
+    "services-adapter": "Xore-Inc/apiary-backend",
     "ghosts-api": "Xore-Inc/apiary-sandbox",
     "ghosts-client": "Xore-Inc/apiary-sandbox",
     "inetsim": "Xore-Inc/apiary-sandbox",
@@ -309,6 +311,9 @@ def check_completeness(
             report.append(f"exempt {where}: {b.context} ({exempt[b.context]})")
             continue
         row = by_context.get((b.context, b.dockerfile))
+        if row is None and Path(b.context).name in PUBLISHED_ELSEWHERE:
+            report.append(f"skip   {where}: another repository publishes it")
+            continue
         if row is None:
             errors.append(
                 f"{where}: build context {b.context} ({b.dockerfile}) has no row in {images_file}. "

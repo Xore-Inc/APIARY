@@ -765,7 +765,7 @@ class ParityWithTheDockerfiles(unittest.TestCase):
             ]
         return rows
 
-    def test_the_backend_row_is_the_one_that_gets_smoked(self) -> None:
+    def test_the_static_tools_row_is_the_one_that_gets_smoked(self) -> None:
         """Named rows, not a count of them, so this cannot rot into a
         vacuous pass the way a substring check would -- and the count stays
         as a tripwire, because a *new* long-lived service image is exactly
@@ -793,14 +793,15 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # #5167 added the keycloak-relay row: long-lived, but one nginx with one
         # configuration, which its own build loads (`nginx -t`); its stack
         # healthcheck covers boot, so it is not smoked.
-        # Four fewer since #4111: apiary-sandbox publishes its four images.
+        # Four fewer since #4111: apiary-sandbox publishes its four images. Two fewer again:
+        # apiary-backend publishes the backend and the services adapter.
         # #5272 added the threat-cidrs-refresh row: a script loop, whose stack
         # healthcheck covers boot as well.
-        self.assertEqual(len(rows), 50, "the build matrix changed size")
+        self.assertEqual(len(rows), 48, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
         # ghidra-statictools since #4740: no long-lived HTTP contract to probe,
         # but its evidence is compared with a baseline in the built image.
-        self.assertEqual(smoked, {"backend-service", "ghidra-statictools"})
+        self.assertEqual(smoked, {"ghidra-statictools"})
 
     def test_every_other_row_still_builds_exactly_as_before(self) -> None:
         """`push` unchanged, and `load` inert without the flag -- so the
@@ -841,8 +842,6 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         )
         smoked = [name for name, lines in self.matrix_rows().items() if "boot_smoke: true" in lines]
         self.assertEqual(sorted(steps), sorted(smoked))
-        for image in ("backend-service",):
-            self.assertIn(f"matrix.image == '{image}'", self.containers)
 
     def test_the_smokes_run_inside_the_build_job_the_required_gate_aggregates(self) -> None:
         """A step in a job containers-gate does not list would be a smoke
@@ -850,55 +849,13 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         covering it is the same failure with a nicer-looking trace."""
         head, _, gate = self.containers.partition("\n  containers-gate:")
         self.assertTrue(gate, "containers-gate job is gone")
-        self.assertIn('"Boot-smoke backend-service (#3316)"', head)
+        self.assertIn("matrix.image == 'ghidra-statictools'", head)
         # The gate has to depend on the job the smokes run in, or it can
         # never observe their failure. needs: is a flow sequence, so match
         # the build entry itself rather than the word.
         needs = re.search(r"^    needs: \[(.*)\]$", gate, re.M)
         self.assertIsNotNone(needs, "containers-gate no longer declares needs: [...]")
         self.assertIn("build", [n.strip() for n in needs.group(1).split(",")])
-
-    def test_the_container_ports_match_what_each_image_exposes(self) -> None:
-        for image, dockerfile, port in (("backend-service", self.backend, "8081"),):
-            with self.subTest(image=image):
-                self.assertIsNotNone(
-                    re.search(rf"^EXPOSE {port}$", dockerfile, re.M),
-                    f"{image}'s Dockerfile no longer EXPOSEs {port}",
-                )
-                step = self.step(f"Boot-smoke {image} (#3316)")
-                self.assertIn(f"--container-port {port}", step)
-
-    def test_backend_service_smokes_routes_the_binary_actually_registers(self) -> None:
-        """/healthz and /readyz are the two names #3317's liveness/readiness
-        split left behind; if a rename ever removes one, this fails rather
-        than letting a 404 read as a broken assertion."""
-        declared = declared_backend_routes()
-        step = self.step("Boot-smoke backend-service (#3316)")
-        # Anchored on the flag, past the quoted label, to the bare path --
-        # and required to find something, because a pattern that stops
-        # matching would otherwise turn this into a green that checks
-        # nothing (#2214's shape, third cousin).
-        paths = re.findall(r"--expect-\w+ '[^']*' (/[\w/-]+)", step)
-        self.assertGreaterEqual(
-            len(paths), 2, f"no assertion paths parsed out of the step:\n{step}"
-        )
-        # The scan is the input to every comparison below, so an empty one
-        # would report each route as missing for a reason that has nothing to
-        # do with the route. Caught here instead, where the cause is legible:
-        # see declared_backend_routes() for where the paths live and why.
-        self.assertGreaterEqual(
-            len(declared),
-            4,
-            "no route paths parsed out of backend-service/src -- the table moved "
-            "and this scan no longer knows where to look",
-        )
-        for path in paths:
-            with self.subTest(path=path):
-                self.assertIn(
-                    path,
-                    declared,
-                    f"backend-service no longer registers {path} (declared: {sorted(declared)})",
-                )
 
     def test_the_backend_healthcheck_path_is_a_registered_route_too(self) -> None:
         """The healthcheck is the gate the smoke waits on, and nothing else
@@ -924,27 +881,10 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         block through env: (same rule #3321's SBOM step follows)."""
         for title in (
             "Resolve the image ID to boot-smoke (#3316)",
-            "Boot-smoke backend-service (#3316)",
+            "Compare the static tools' evidence with the baseline (#4740)",
         ):
             with self.subTest(step=title):
                 self.assertNotIn("${{", self.step(title))
-
-    def test_the_health_timeout_covers_the_images_own_retry_budget(self) -> None:
-        """The image declares --start-period=20s --interval=15s
-        --retries=5, so a broken image exhausts its own budget at 95s. A
-        timeout under that would report a slow start as a failure, and one
-        far above it turns a boot refusal into a job timeout with no
-        explanation."""
-        for dockerfile in (self.backend,):
-            start = int(re.search(r"--start-period=(\d+)s", dockerfile).group(1))
-            interval = int(re.search(r"--interval=(\d+)s", dockerfile).group(1))
-            retries = int(re.search(r"--retries=(\d+)", dockerfile).group(1))
-            budget = start + interval * retries
-            for image in ("backend-service",):
-                step = self.step(f"Boot-smoke {image} (#3316)")
-                timeout = int(re.search(r"--health-timeout (\d+)", step).group(1))
-                self.assertGreater(timeout, budget, f"{image}: {timeout}s <= {budget}s budget")
-                self.assertLess(timeout, budget + 60, f"{image}: {timeout}s is slack for nothing")
 
 
 if __name__ == "__main__":

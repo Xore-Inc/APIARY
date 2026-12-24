@@ -27,7 +27,8 @@ below.
 - compose misconfiguration over every tracked compose file and swarm stack
   (`scripts/check-compose-misconfig.py`, #3514,
   [below](#compose-misconfiguration-3514));
-- a digest-bound CycloneDX SBOM for the `backend-service` image, uploaded as
+- a digest-bound CycloneDX SBOM for every image row with `sbom: true` (none since
+  the backend moved to apiary-backend, #4111), uploaded as
   an artifact and kept on the homeserver at `/var/image-sbom/`, plus a
   `trivy sbom` scan over that same file
   (#3321, [below](#digest-bound-sbom-for-the-backend-image-3321));
@@ -1820,7 +1821,9 @@ container.
 time, keyed by the pushed manifest digest.
 
 **Only that row, and only where there is a digest to key to.** The
-matrix has an `sbom: true` opt-in on `backend-service`; every step below is
+matrix has an `sbom: true` opt-in. `backend-service` was its only user until
+apiary-backend took over that image (#4111); there the build attaches the SBOM to
+the image itself, and `/var/image-sbom` keeps the records written before. Every step below is
 gated on it, so the other rows
 build exactly as before and pay no syft run and no advisory-DB download. The
 steps are also limited to events that push. A `pull_request` row builds with
