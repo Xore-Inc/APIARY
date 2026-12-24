@@ -1,0 +1,13 @@
+[Unit]
+Description=Container engine socket of the emulator VM (ops/emulator-vm)
+
+[Socket]
+ListenStream=/run/apiary-emulator/docker.sock
+# Only the analysis service's user (nobody in its image) may open it, and only
+# its container has the directory mounted.
+SocketUser=65534
+SocketGroup=65534
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

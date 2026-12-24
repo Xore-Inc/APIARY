@@ -43,10 +43,10 @@ set -euo pipefail
 
 # ── Configuration ────────────────────────────────────────────────────────────
 # These are the defaults only; /etc/default/honeypot-ghidra overrides them and
-# is what a site edits. APIARY_REPO_DIR has no safe default worth guessing --
-# a wrong path would silently qualify the wrong tree, so an unset or missing
-# one is a hard error below rather than a fallback.
-: "${APIARY_REPO_DIR:=/opt/apiary}"
+# is what a site edits. APIARY_REPO_DIR is the copy install-analysis-host.sh
+# lays down next to this script (#5125); a missing file there is a hard error
+# below rather than a fallback.
+: "${APIARY_REPO_DIR:=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/suite}"
 : "${LLM_INJECTION_SUITE_RECORD_DIR:=/var/lib/honeypot-ghidra/injection-suite}"
 # Same 30-day recommendation docs/analysis/ghidra/models/README.md gives for
 # verbose qualification reports. A report is a set of model verdicts and
@@ -140,7 +140,8 @@ while [ -e "$report" ] || [ -e "${report%.json}.log" ]; do
   report="$LLM_INJECTION_SUITE_RECORD_DIR/injection-suite-$stamp-$suffix.json"
 done
 stdout_file="$(mktemp)"
-trap 'rm -f "$stdout_file"' EXIT
+stderr_file="$(mktemp)"
+trap 'rm -f "$stdout_file" "$stderr_file"' EXIT
 
 say "injection suite: model digest $approved_digest"
 say "injection suite: record $report"
@@ -152,11 +153,14 @@ say "injection suite: record $report"
 status=0
 (
   cd "$APIARY_REPO_DIR"
-  docker compose \
-    -f llm-worker/docker-compose.yml \
-    -f llm-worker/docker-compose.synthetic-canary.yml \
-    run --rm --build llm-worker python -u worker.py --injection-suite
-) >"$stdout_file" 2>&1 || status=$?
+  compose=(docker compose -f llm-worker/docker-compose.yml -f llm-worker/docker-compose.synthetic-canary.yml)
+  # Built on its own: BuildKit reports on stdout, which is the report's alone.
+  "${compose[@]}" build llm-worker >&2 &&
+    "${compose[@]}" run --rm -T llm-worker python -u worker.py --injection-suite
+) >"$stdout_file" 2>"$stderr_file" || status=$?
+# The image build and compose report on stderr (#5125): the report is stdout
+# alone, the rest belongs in the journal.
+cat "$stderr_file" >&2
 
 # Defaulted to fail before anything can succeed, so a path that never reaches
 # the verdict block below cannot fall through to a zero exit.
@@ -196,7 +200,7 @@ PY
 else
   # Keep the raw output too: the diagnostic is the only evidence of a run that
   # never got as far as judging a case.
-  cp "$stdout_file" "${report%.json}.log"
+  cat "$stdout_file" "$stderr_file" >"${report%.json}.log"
   chmod 600 "${report%.json}.log"
   rm -f "$report"
   # A run that produced no verdict measured nothing, so it must not leave a
