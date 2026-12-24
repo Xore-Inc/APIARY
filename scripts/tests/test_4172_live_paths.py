@@ -1,0 +1,185 @@
+"""APIARY#4172: tests never touch live paths or the live job queue.
+
+Two safeguards: the CI guard (scripts/live_path_guard.py) fails a test that
+touches one, and the workers refuse to run on one when CI=true.
+"""
+
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import venv
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+GUARD = ROOT / "scripts" / "live_path_guard.py"
+spec = importlib.util.spec_from_file_location("live_path_guard", GUARD)
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+
+# Never a real file: if the guard were broken, the open would still find nothing.
+TARGET = "/var/lib/honeypot-sandbox/test-4172-no-such-dir/x.request"
+
+PYTHON_WORKERS = (
+    "analysis/ghidra/worker/ghidra-worker.py",
+    "sandbox/cape/worker/cape-worker.py",
+    "sandbox/honeypot-sandbox-purge.py",
+    "sandbox/live/recordings_purge.py",
+)
+# Script -> a live path it takes when nothing is overridden.
+SHELL_WORKERS = {
+    "sandbox/worker.sh": "/var/lib/honeypot-sandbox",
+    "sandbox/process-web-requests.sh": "/var/lib/honeypot-sandbox/requests",
+    "sandbox/windows/run_pending.sh": "/windows-sandbox-requests",
+    "sandbox/windows/process-windows-web-requests.sh": "/var/lib/honeypot-windows-sandbox",
+    "sandbox/ghosts/run_pending.sh": "/var/lib/honeypot-ghosts-sandbox",
+    "sandbox/ghosts/process-ghosts-web-requests.sh": "/var/lib/honeypot-ghosts-sandbox",
+    "analysis/github/process-github-requests.sh": "/var/lib/honeypot-github",
+}
+
+
+class GuardFailsABadTest(unittest.TestCase):
+    """The guard, installed into its own venv, against deliberately bad tests."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        venv.create(Path(cls.tmp.name) / "venv", symlinks=True)
+        cls.python = str(Path(cls.tmp.name) / "venv" / "bin" / "python")
+        cls.run_python(str(GUARD), "install").check_returncode()
+
+    @classmethod
+    def run_python(cls, *args):
+        return subprocess.run(
+            [cls.python, *args], capture_output=True, text=True, timeout=60, check=False
+        )
+
+    def setUp(self):
+        self.run_python(str(GUARD), "install").check_returncode()
+
+    def bad_test(self, body, *flags):
+        test = Path(self.tmp.name) / "test_bad.py"
+        test.write_text(
+            "import os, subprocess, sys, unittest\n\n"
+            "class Bad(unittest.TestCase):\n"
+            "    def test_bad(self):\n"
+            + "".join(f"        {line}\n" for line in body.splitlines())
+            + "\nunittest.main()\n"
+        )
+        return self.run_python(*flags, str(test))
+
+    def assert_caught(self, result, what=TARGET):
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        check = self.run_python(str(GUARD), "check")
+        self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+        self.assertIn(what, check.stderr)
+
+    def test_a_write_to_a_live_path_fails_the_test(self):
+        self.assert_caught(self.bad_test(f"open({TARGET!r}, 'w')"))
+
+    def test_also_under_isolated_mode(self):
+        folder = os.path.dirname(TARGET)
+        self.assert_caught(self.bad_test(f"os.listdir({folder!r})", "-I"), folder)
+
+    def test_code_that_swallows_the_error_still_fails(self):
+        self.assert_caught(
+            self.bad_test(f"try:\n    open({TARGET!r}, 'w')\nexcept BaseException:\n    pass")
+        )
+
+    def test_a_child_whose_status_nobody_reads_still_fails_the_job(self):
+        child = f"open({TARGET!r}, 'w')"
+        self.bad_test(f"subprocess.run([sys.executable, '-c', {child!r}], check=False)")
+        self.assertEqual(self.run_python(str(GUARD), "check").returncode, 1)
+
+    def test_joining_the_live_queue_network_is_a_touch(self):
+        self.assert_caught(
+            self.bad_test("subprocess.run(['docker', 'run', '--network', 'apiary-es', 'x'])"),
+            "--network apiary-es",
+        )
+
+    def test_a_hermetic_test_passes(self):
+        result = self.bad_test(
+            "import tempfile\nwith tempfile.TemporaryDirectory() as d:\n"
+            "    open(os.path.join(d, 'x'), 'w').close()"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.run_python(str(GUARD), "check").returncode, 0)
+
+
+class QualityJobs(unittest.TestCase):
+    def test_every_job_with_python_installs_the_guard_and_checks_at_its_end(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/quality.yml").read_text())["jobs"]
+        with_python = {
+            name: job["steps"]
+            for name, job in jobs.items()
+            if any(s.get("name", "").startswith("Install Python") for s in job.get("steps", []))
+        }
+        self.assertGreaterEqual(len(with_python), 7)
+        for name, steps in with_python.items():
+            with self.subTest(name):
+                setup = next(s for s in steps if s.get("name", "").startswith("Install Python"))
+                self.assertIn("live_path_guard.py install", setup["run"])
+                self.assertEqual(steps[-1]["run"], "python scripts/live_path_guard.py check")
+
+
+class WorkersRefuseUnderCI(unittest.TestCase):
+    def run_worker(self, argv):
+        env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/"), "CI": "true"}
+        return subprocess.run(
+            argv, env=env, capture_output=True, text=True, timeout=60, check=False
+        )
+
+    def test_every_copy_of_the_pattern_is_the_guards(self):
+        for name in (*PYTHON_WORKERS, *SHELL_WORKERS):
+            with self.subTest(name):
+                self.assertIn(guard.LIVE_PATH.pattern, (ROOT / name).read_text())
+
+    def test_the_pattern(self):
+        for path in SHELL_WORKERS.values():
+            self.assertTrue(guard.is_live(path), path)
+        for path in ("/tmp/x", "/var/lib/github-runner-data/_work/r", "/etc/apiary-ci/d.json"):
+            self.assertFalse(guard.is_live(path), path)
+
+    @unittest.skipIf(os.geteuid() == 0, "without the refusal this would run as root")
+    def test_shell_workers_refuse_their_default_paths(self):
+        for name, path in SHELL_WORKERS.items():
+            with self.subTest(name):
+                result = self.run_worker(["bash", str(ROOT / name)])
+                self.assertEqual(result.returncode, 78, result.stderr)
+                self.assertIn(f"(#4172): {path}", result.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "without the refusal this would run as root")
+    def test_python_workers_refuse_their_default_paths(self):
+        for name in PYTHON_WORKERS:
+            argv = [str(ROOT / name)]
+            if name.endswith("recordings_purge.py"):
+                argv.append(os.path.dirname(TARGET))
+            # Through -c, so that a live path is never an argument of this
+            # test's own child: the guard of the CI job would stop it.
+            code = (
+                f"import runpy, sys; sys.argv = {argv!r}; "
+                "runpy.run_path(sys.argv[0], run_name='__main__')"
+            )
+            with self.subTest(name):
+                result = self.run_worker([sys.executable, "-c", code])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("refusing live paths under CI=true (#4172)", result.stderr)
+
+    def test_the_queue_client_refuses_anything_but_a_local_stand_in(self):
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]); import gpu_queue\n"
+            "gpu_queue._raw_request('https://elasticsearch:9200', 'GET', '/x', None)"
+        )
+        for copy in ("analysis/gpu-queue", "analysis/ghidra/worker", "llm-worker"):
+            with self.subTest(copy):
+                result = self.run_worker([sys.executable, "-c", code, str(ROOT / copy)])
+                self.assertIn("refusing the live job queue under CI=true", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

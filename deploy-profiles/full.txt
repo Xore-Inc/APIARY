@@ -20,6 +20,7 @@ dns-honeypot
 citrix-honeypot
 cisco-asa-honeypot
 rdp-honeypot
+sonicwall-sma
 endlessh
 beelzebub
 hellpot

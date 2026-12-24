@@ -361,5 +361,39 @@ class GovernanceTests(unittest.TestCase):
             self.assertEqual(record_path.read_text(), "previous record\n")
 
 
+class SwarmServiceTests(unittest.TestCase):
+    def test_the_service_task_container_is_inspected(self):
+        done = subprocess.CompletedProcess([], 0, stdout="abc123\n", stderr="")
+        with mock.patch.object(governance.subprocess, "run", return_value=done) as run:
+            self.assertEqual(governance.service_container("llm_ollama"), "abc123")
+        self.assertIn("label=com.docker.swarm.service.name=llm_ollama", run.call_args.args[0])
+
+    def test_no_running_task_is_an_inspection_failure(self):
+        done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with mock.patch.object(governance.subprocess, "run", return_value=done):
+            with self.assertRaises(ValueError):
+                governance.service_container("llm_ollama")
+
+    def test_the_card_handed_over_as_a_mount_counts_as_reserved(self):
+        inspected = [
+            {
+                "Config": {"Image": "ollama/ollama", "Env": []},
+                "Image": "sha256:x",
+                "HostConfig": {},
+                "Mounts": [{"Destination": "/var/run/nvidia-container-devices/GPU-aaaa"}],
+            }
+        ]
+
+        def run_json(command, **_):
+            return inspected if command[:2] == ["docker", "inspect"] else []
+
+        with (
+            mock.patch.object(governance, "run_json", run_json),
+            mock.patch.object(governance, "request_json", return_value={}),
+        ):
+            snapshot = governance.collect_snapshot("http://127.0.0.1:11434", "abc123")
+        self.assertEqual(snapshot["runtime"]["container_gpu_device_ids"], ["GPU-aaaa"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

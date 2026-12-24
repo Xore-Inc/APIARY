@@ -16,7 +16,7 @@
 # port at all.
 services:
   es:
-    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:63fa27c9cbe9e5fcaa172f391c7159f07b8f92a29922b2344cc3410009fcae6f
+    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:8cb035fd32e45eb466743f7298fc5b51c5412510a7c8ca8ac01e0faec3b97b6c
     labels:
       apiary.swarm.migration: elasticsearch
     environment:

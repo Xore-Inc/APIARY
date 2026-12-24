@@ -785,7 +785,8 @@ fn top_fields_for(sensor: &str) -> Vec<(&'static str, &'static str)> {
 fn lists_for_role(sensor: &str) -> (Vec<(&'static str, &'static str)>, Vec<String>) {
     let restricted = crate::credential_view::accounts_only();
     let (held_back, shown): (Vec<_>, Vec<_>) = top_fields_for(sensor).into_iter().partition(|(field, _)| {
-        restricted && crate::credential_view::is_secret_key(field.rsplit('.').next().unwrap_or(field))
+        // The decoys' types and notes are an administrator's too.
+        restricted && (sensor == "canarytokens" || crate::credential_view::is_secret_key(field.rsplit('.').next().unwrap_or(field)))
     });
     (shown, held_back.into_iter().map(|(_, label)| label.to_string()).collect())
 }
