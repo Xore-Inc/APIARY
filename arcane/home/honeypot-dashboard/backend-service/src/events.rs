@@ -3,6 +3,8 @@
 //! exactly the next batch, nothing loads on scroll) and the filter fields
 //! the Go explorer exposes (ip, sensor, country, port, proto, since).
 
+use crate::credential_view::accounts_only;
+use crate::viewer_search;
 use crate::contract;
 use axum::{
     extract::{Query, State},
@@ -350,7 +352,7 @@ async fn fingerprint_ip_correlation(state: &AppState, q: &EventsQuery) -> Option
     }
     let mut base = q.clone();
     base.ips = None;
-    let filters = build_filters(&base);
+    let filters = filters_for(state, &base).await.ok()?;
     let body = json!({
         "size": 0,
         "query": {"bool": {"filter": filters, "must_not": suricata_noise_exclusion()}},
@@ -830,6 +832,9 @@ pub const SESSION_FIELDS: &[&str] = &["honeypot.session", "honeypot.session_id",
 /// export — same filter fields, same semantics, so an export always
 /// matches exactly what the equivalent list view is currently showing
 /// (#513's own "never a silently different scope than the page" rule).
+///
+/// Without a viewer's search text, which needs the field list and is
+/// therefore added by [`filters_for`], the one every handler calls.
 pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
     let mut filters = time_filters(q);
     if let Some(filter) = q.ip.as_deref().and_then(|v| one_of("source.ip", v)) {
@@ -873,7 +878,7 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
     if let Some(text) = q.q.as_deref().filter(|v| !v.is_empty()) {
         // lenient: a malformed user query returns no matches instead of a
         // shard failure, matching the legacy page's forgiving behavior.
-        filters.push(json!({"query_string": {"query": text, "lenient": true}}));
+        filters.push(if accounts_only() { json!({"match_none": {}}) } else { viewer_search::as_typed(text, viewer_search::EVENTS) });
     }
     // ── Pivot filters (#1653). A multi-field pivot is a should-of-terms:
     // the sensors record the same concept under different keys, and any
@@ -917,7 +922,9 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
         // is the half that survives.
         let (user, pass) = cred.split_once(" / ").unwrap_or((cred, ""));
         filters.push(any_of(&["honeypot.canonical_user", "honeypot.username"], user));
-        if !pass.is_empty() {
+        // A viewer reads the pair as "user / [redacted]" and filters by the
+        // account.
+        if !pass.is_empty() && !accounts_only() {
             filters.push(any_of(&["honeypot.canonical_pass", "honeypot.password"], pass));
         }
     }
@@ -947,6 +954,18 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
         filters.push(any_of(&["suricata.eve.alert.category", "honeypot.category"], cat));
     }
     filters
+}
+
+/// [`build_filters`] for the request being answered: a viewer's search text
+/// runs over what a viewer is shown (`viewer_search`).
+pub async fn filters_for(state: &AppState, q: &EventsQuery) -> Result<Vec<Value>, (StatusCode, String)> {
+    let text = q.q.as_deref().filter(|text| !text.is_empty());
+    let (true, Some(text)) = (accounts_only(), text) else {
+        return Ok(build_filters(q));
+    };
+    let mut filters = build_filters(&EventsQuery { q: None, ..q.clone() });
+    filters.push(viewer_search::text_clause(state, crate::es::EVENT_INDICES, text, viewer_search::EVENTS).await?);
+    Ok(filters)
 }
 
 #[utoipa::path(
@@ -988,6 +1007,7 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -998,7 +1018,7 @@ pub async fn list(
     check_time_window(&q).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     let size = q.size.min(100);
     let offset = q.offset.min(PAGE_WINDOW - size);
-    let filters = build_filters(&q);
+    let filters = filters_for(&state, &q).await?;
 
     let body = json!({
         "from": offset,
@@ -1688,6 +1708,20 @@ mod time_window_tests {
 
     fn query(value: Value) -> EventsQuery {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_viewer_filters_a_pair_by_its_account() {
+        let q = query(json!({"since": "all", "cred": "amber / birch"}));
+        let rendered = |filters: Vec<Value>| filters.iter().map(Value::to_string).collect::<String>();
+        let viewer = crate::credential_view::scope(true, async { rendered(build_filters(&q)) }).await;
+        assert!(viewer.contains("amber") && !viewer.contains("birch"), "{viewer}");
+        let admin = crate::credential_view::scope(false, async { rendered(build_filters(&q)) }).await;
+        assert!(admin.contains("amber") && admin.contains("birch"), "{admin}");
+        // Without the field list a viewer's text matches nothing.
+        let text = query(json!({"since": "all", "q": "amber"}));
+        let viewer = crate::credential_view::scope(true, async { rendered(build_filters(&text)) }).await;
+        assert!(viewer.contains("match_none") && !viewer.contains("amber"), "{viewer}");
     }
 
     #[test]

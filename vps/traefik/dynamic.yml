@@ -39,7 +39,7 @@
 # socat-hp-tanner         :8091   →  10.8.0.2:19091 (tanner_web :8091) [swarm stack edge-tanner, #3595]
 # socat-hp-evebox         :5636   →  10.8.0.2:19636 (evebox :5636) [swarm stack edge-evebox, #3595]
 # socat-hp-arkime         :8005   →  10.8.0.2:19080 (arkime viewer :8005) [swarm stack edge-arkime, #3595]
-# socat-hp-keycloak       :8080   →  10.8.0.2:18080 (Keycloak :8080)
+# socat-hp-keycloak       :8080   →  10.8.0.2:18080 (Keycloak :8080), reached as tasks.<name>
 #
 # Traefik dashboard — localhost only:
 #   curl http://localhost:8080/dashboard/
@@ -573,7 +573,7 @@ http:
     keycloak-candidate:
       loadBalancer:
         servers:
-          - url: "http://socat-hp-keycloak:8080"
+          - url: "http://tasks.socat-hp-keycloak:8080"
         passHostHeader: true
 
     honeypot-web:

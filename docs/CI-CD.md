@@ -82,9 +82,8 @@ flowchart TB
     pages["Branding site build"]
   end
 
-  subgraph ciSelfHosted["honeypot-ci — self-hosted, docker-capable,<br/>not wired to pull_request"]
+  subgraph ciSelfHosted["honeypot-ci — self-hosted, a container engine per account,<br/>not wired to pull_request"]
     qualityHome["quality.yml paired jobs + home-flagged<br/>scripts-and-compose rows"]
-    containersHome["containers.yml — all image builds"]
     securityHome["security.yml — all CodeQL languages"]
     pagesHome["pages.yml artifact build"]
     imageScanHome["image-security-scan.yml"]
@@ -1145,7 +1144,7 @@ A second, separate self-hosted runner from the deployment one above --
 different labels, different systemd service, different host access. It is
 the PRIMARY executor for every workflow's compute jobs (#2565): all of
 Quality (including the docker-bound rows, the frontend build and the
-browser matrix), all of containers.yml, all CodeQL, and the pages build,
+browser matrix; not the image builds, see below), all CodeQL, and the pages build,
 whenever it is online. Warm toolchain caches in its persistent HOME plus
 warm Rust/Go build directories make it cheaper per run than spinning an
 ephemeral GitHub-hosted VM -- and unlike raw CPU, that warmth is most of
@@ -1165,11 +1164,13 @@ idle. The router's trust gate is unchanged: the same code that may run on
 the homeserver may run there, and nothing else.
 
 Four scheduled watches measure **the homeserver itself** rather than the
-checked-out code, and must never land elsewhere:
+checked-out code, and must never land elsewhere. The two that ask its Docker
+daemon run on `honeypot-home`, the deployment runner; the others on
+`honeypot-ci, honeypot-homeserver`:
 
 | Workflow | What it reads on the executing host |
 |---|---|
-| `compose-drift-watch.yml` | `/var/dockge/stacks` via the `compose-drift-ro` sudo helper |
+| `compose-drift-watch.yml` | `/var/dockge/stacks` via a root-owned read helper (`install-deploy-runner.sh`) |
 | `backup-staleness-watch.yml` | `/mnt/usb-recovery` via the `backup-staleness-ro` sudo helper |
 | `disk-usage-watch.yml` | `df` on its own `/var` |
 | `container-memory-watch.yml` | `docker inspect`/`docker stats` of the task containers of the `backend-api`, `backend-workers`, `dashboard` and `dashboard-sessions` stacks plus any `hp-apiary-*` container: an OOM kill (for a Swarm task: a retained task OOM-killed in the last 6 h), an in-place restart or 90% of the memory limit opens one `container-memory-alarm` issue (#4196, #4961). A stack with no running task fails the run |
@@ -1183,8 +1184,9 @@ compose service that moved to a Swarm service is listed in `SWARM_MIGRATED` with
 (`apiary-dashboard/oidc-sessions` -> `dashboard-sessions_valkey`): the sweep does not report it as missing while that Swarm
 service is at full replicas (or when the host cannot ask Swarm), and still reports it when the replacement is short of replicas.
 
-They therefore require an extra label, `honeypot-homeserver`, which only
-the homeserver's own `honeypot-ci` instances carry:
+`disk-usage-watch.yml` and `backup-staleness-watch.yml` therefore require an
+extra label, `honeypot-homeserver`, which only the homeserver's own
+`honeypot-ci` instances carry:
 
 ```text
 self-hosted, linux, x64, honeypot-ci, honeypot-homeserver
@@ -1209,15 +1211,9 @@ id=$(gh api repos/Xore/APIARY/actions/runners --paginate \
 gh api -X POST "repos/Xore/APIARY/actions/runners/$id/labels" -f 'labels[]=honeypot-homeserver'
 ```
 
-Precision-specific layout: its root LV is 70 GB, the same size that filled
-up on the homeserver, and `/home` is a separate 373 GB XFS volume (XFS
-cannot be shrunk to grow root). `/var/lib/docker`, `/var/lib/github-runners`
-and `/var/lib/github-runner-data` are bind mounts from `/home/ci/` (fstab),
-with `semanage fcontext -e` equivalence rules so a relabel of `/home` gives
-the files the same SELinux types as the `/var/lib` paths the installer
-labels. `/etc/docker/daemon.json` carries the homeserver's address-pool,
-log and buildkit-GC policy (minus the NVIDIA runtime; precision's GPU is
-not usable).
+Precision-specific layout: `/var/lib/docker`, `/var/lib/github-runners` and
+`/var/lib/github-runner-data` are bind mounts from its data volume
+`/var/lib/precision-storage` (fstab), not on the 70 GB root LV.
 
 ### Executor routing (homeserver first, GitHub-hosted fallback)
 
@@ -1299,15 +1295,15 @@ organisation, so there is no runner group), runs a persistent service under its 
 non-root user with no sudo, and is on the runner release current at the time (2.338.2,
 the latest). All of them keep the runner's auto-update on.
 
-| runner(s) | host | repo | labels | docker group | what runs there |
+| runner(s) | host | repo | labels | container engine | what runs there |
 |---|---|---|---|---|---|
-| `precision-ci`, `-2`, `-3`, `-4` | precision | APIARY | `self-hosted, linux, x64, honeypot-ci` | yes | the same jobs as the homeserver pool: push to `main`, schedule, dispatch (never a pull request, see above) |
-| `supermicro`, `-ci-2`, `-ci-3`, `-ci-4` | homeserver | APIARY | `honeypot-ci, honeypot-homeserver, dependency-submission` | yes | as above, plus the host-state watches (disk, compose drift, backup staleness, container memory) |
-| `supermicro-home` | homeserver | APIARY | `honeypot-home` | yes | `deploy.yml` (`production-home`), `diagnostics.yml`, `es-doc-count-watch.yml`, `feed-freshness-watch.yml`: only dispatch and schedule |
+| `precision-ci`, `-2`, `-3`, `-4` | precision | APIARY | `self-hosted, linux, x64, honeypot-ci` | its own, rootless | the same jobs as the homeserver pool: push to `main`, schedule, dispatch (never a pull request, see above) |
+| `supermicro`, `-ci-2`, `-ci-3`, `-ci-4` | homeserver | APIARY | `honeypot-ci, honeypot-homeserver, dependency-submission` | its own, rootless | as above, plus the disk and backup watches |
+| `supermicro-home` | homeserver | APIARY | `honeypot-home` | the host's | `deploy.yml` (`production-home`), `diagnostics.yml`, `es-doc-count-watch.yml`, `feed-freshness-watch.yml`, `compose-drift-watch.yml`, `container-memory-watch.yml`: only dispatch and schedule |
 
-**supermicro-home is rarely busy on purpose.** Nothing but those four workflows
+**supermicro-home is rarely busy on purpose.** Nothing but those six workflows
 asks for `honeypot-home`, and GitHub throttles a schedule under load (the hourly crons
-fire about every 4 to 8 hours), so a handful of jobs a day is what the design produces.
+fire about every 4 to 8 hours), so a few dozen short jobs a day is what the design produces.
 It is not a mislabelled `honeypot-ci` runner and must not become one: it is the one
 runner attached to the protected deploy environment.
 
@@ -1340,18 +1336,40 @@ Controls that hold on every runner host:
   which are root 0600). The operator's home is 0700 on both hosts and `/etc/apiary` is
   0700. Check with `sudo -u github-ci-runner test -r <path>`. The two homeserver
   sudoers grants are narrow, root-owned read helpers.
-- **The docker socket is the exception.** Membership of the `docker` group is
-  host-root-equivalent (the next subsection). It is granted to all nine runners because
-  each needs it: the CI runners build and compose-up in `containers.yml` and `quality.yml`,
-  and `supermicro-home` runs compose for the deploy. A runner that stops needing docker
-  loses the group; the retired dashboard runners had it and had no use for it, one more
-  reason they went.
-- **Jobs are persistent, not ephemeral.** The warm checkouts, `~/.rustup` and the shared
-  buildx cache are most of the speed advantage (#2565, #3405). `ci-runner-maintenance.timer`
-  (weekly, `runner-maintenance.sh`) removes what a runner re-creates (old `_diag` logs,
-  the update staging directory, stale `_temp`) and prunes docker builder cache older than a
-  week beyond 60 GB and dangling images older than a week. It never runs `image prune -a` or
-  `system prune`: the homeserver's daemon is shared with production stacks.
+- **A container engine per account** (`provision-rootless-docker.sh`, #5184). Each CI
+  account has a rootless Docker daemon of its own, a unit of its user manager
+  (`ci-docker.service`), and is not in the `docker` group. The runner service gets its
+  address as `DOCKER_HOST` and waits for it at the start; the workflows use `docker` as
+  before. Images, containers, networks and builders of one runner are invisible to the
+  others and to the host's daemon. Published ports open on exactly the address the test
+  names. Pulls go through the Docker Hub cache of the host. Look at one with
+  `sudo -u github-ci-runner-2 env DOCKER_HOST=unix:///run/user/$(id -u github-ci-runner-2)/docker.sock docker ps`,
+  restart it with `sudo systemctl --user -M github-ci-runner-2@ restart ci-docker`.
+  `supermicro-home` is the only runner that works with the host's daemon.
+- **Images are built on GitHub-hosted runners** (#5184), on `main` as on pull requests:
+  `containers.yml` sets `force_github_hosted` and the sandbox gateway row of `quality.yml`
+  is not `home`. The hosts' endpoint protection checks what an account downloads, also
+  inside the account's own engine, and a package install in an image build does not know
+  its certificate. The tests that only start containers are not affected. The layer cache
+  is `type=gha` there; `/var/buildx-cache` and `/var/image-sbom` get nothing new from CI
+  (the SBOM stays an artifact of the run, 90 days).
+- **Every job starts on an empty work folder** (`job-clean.sh`, called by the job-started
+  and the job-completed hook). Removed: the checkout with its `.git`, tool settings and
+  logins in the home directory, commands installed for the user, the account's files in
+  `/tmp`, and the containers, networks and volumes of the account's engine. A job whose work folder cannot be emptied
+  does not start; a leftover elsewhere (another account's file in the shared `/tmp`) is only
+  reported in the job's log. The hook then puts `main`'s git objects into the folder, from a copy the host
+  keeps (`git-objects-update.sh`, hourly, an account of its own; the runner accounts can
+  only read it), so the checkout fetches what is newer instead of the whole tree.
+- **The caches stay**, and they are most of the speed advantage (#2565, #3405): toolchains
+  (`_work/_tool`, `~/.rustup`, uv's Pythons), package caches (`~/.cargo/registry`, `~/go`,
+  `~/.cache`), the Rust target directory (one per ref and toolchain) and the engine's
+  images. Only runs on `main` and release
+  tags write them, and the same runs read them: a pull request or another branch has no
+  part in either. `ci-runner-maintenance.timer` (weekly, `runner-maintenance.sh`) removes
+  old `_diag` logs, the update staging directory, stale `_temp`, and what the accounts'
+  engines have not used for a week. On the host's daemon it only prunes builder cache older
+  than a week beyond 60 GB and dangling images: that one is shared with production stacks.
 - **Hermetic jobs, not identical hosts (#4308).** Toolchains come from `setup-*` actions
   or are bootstrapped in the job (rustup into the runner's HOME, trivy and zizmor by
   pinned download), and the test lanes take no host group, port or tool for granted
@@ -1411,87 +1429,16 @@ is stopped, or the rows wait for a runner that never comes.
 
 Setup, the controller's run mode and the removal procedure are on #4460.
 
-### Docker-group membership is an accepted trade-off, not an isolation gap (#2780)
-
-Earlier prose in this section (and in `install-ci-runner.sh`'s own header)
-described `github-ci-runner` as having "no production-directory/sensor-state
-access" and "no access to `/var/lib/honeypot-*`, `/opt/stacks`, or any
-sensor state." **That overstated the isolation.** #2780 measured, live on
-the homeserver:
-
-```
-$ id github-ci-runner
-uid=995(github-ci-runner) gid=981(github-ci-runner) groups=981(github-ci-runner),983(docker)
-$ sudo -u github-ci-runner test -r /opt/stacks/apiary/scripts/isolation-audit.sh && echo READABLE
-READABLE
-$ sudo -u github-ci-runner test -r /opt/stacks/honeypot-dashboard/.env && echo READABLE
-READABLE
-```
-
-Two separate findings, both real:
-
-1. **Docker-group membership is host-root-equivalent.** A member can
-   `docker run -v /:/host ...` and read, write, or chroot into anything on
-   the host, including other stacks' volumes and host binaries -- this is
-   the same grant `github-deploy-runner` (the *production* runner) carries,
-   for the same reason (#2565 added it here so `containers.yml`, the
-   frontend lockfile check, and the Keycloak/OIDC suites could run on this
-   pool at all).
-2. **`/opt/stacks/apiary` is plain world-readable throughout**, so
-   `github-ci-runner` can already read e.g. `honeypot-dashboard`'s live
-   `.env` directly, with no Docker involved.
-
-**Decision: this is an accepted trade-off, not a gap to close.** Reasoning:
-
-- The alternative considered was a scoped Docker socket proxy for exactly
-  the checks that need it (`containers.yml`'s build/push, the lockfile
-  check's `npm ci` inside a container, the Keycloak/OIDC suites' compose-up)
-  plus tightened permissions on `/opt/stacks/apiary`. That is real,
-  bounded engineering work across three separate workflow surfaces, each
-  with a different Docker access shape (build-and-push vs. compose-up vs.
-  read-only inspection) -- not a one-line permission change, and a partial
-  version (proxying one job, leaving the group membership on the others) is
-  strictly worse than doing nothing: it leaves the same actual capability in
-  place while adding a second mechanism to reason about and maintain.
-- The property that actually bounds this runner's blast radius was never
-  "it can't reach much" -- it's **which code gets to run on it at all**.
-  The ci-target router's trust gate (previous subsection) keeps
-  attacker-controlled fork-PR code off this pool entirely; only
-  push-to-main (already reviewed), `workflow_dispatch` (an operator's own
-  choice), and `CI_HOMESERVER_PRS`-opted same-repo PRs (a deliberate,
-  auditable trade against a compromised-contributor scenario) ever execute
-  here. That gate is real containment. Docker-group membership was never
-  a second, independent containment layer behind it -- treating it as one
-  in the header comments was the actual bug.
-- Net effect: **`github-ci-runner`'s practical host capability is not
-  meaningfully smaller than `github-deploy-runner`'s** (the production
-  runner). The two pools differ in *what triggers execute on them* and in
-  `github-deploy-runner`'s additional `deploy-runner` group and its role in
-  `deploy.yml`'s actual production-write jobs -- not in what a compromised
-  process on either one could reach on the host. Anyone reasoning about
-  compromise of one pool should reason about the other the same way.
-
-This is a decision, not a patch: no code changed as a result of it beyond
-correcting the header comments in `install-ci-runner.sh` and this doc to
-stop asserting an isolation boundary that measurement shows doesn't exist.
-If the trade-off is revisited later (e.g. because the socket-proxy work
-above becomes worth doing), do all three routed surfaces in one pass, not
-one at a time, per the reasoning above.
-
 ### Install
 
 ```bash
 sudo scripts/github-ci-runner/install-ci-runner.sh --repo Xore/APIARY
 ```
 
-Registers a dedicated `github-ci-runner` system user (sudo-less, with a
-docker-group membership and a preinstalled host provision for the routed
-checks -- redis-server, node 22, shellcheck, and playwright's chromium
-library set). This user carries no group grant scoped specifically to
-`/var/lib/honeypot-*`, `/opt/stacks`, or sensor state -- but see
-"Docker-group membership is an accepted trade-off" below: that phrasing
-used to appear here as "no access to `/opt/stacks`", which #2780 found is
-not true (the checkout there is world-readable) and has been corrected.
+Registers a dedicated `github-ci-runner` system user (no sudo, no `docker`
+group) with a container engine of its own and a preinstalled host provision for
+the routed checks: redis-server, node 22, shellcheck, and playwright's chromium
+library set.
 Downloads and
 checksum-verifies the pinned `actions/runner` release, registers it with
 the given repository using a registration token (fetched automatically via
@@ -1564,11 +1511,10 @@ ssh homeserver 'sudo lsattr -R /var/lib/github-runners/<user>/_work 2>/dev/null 
 ssh homeserver 'sudo systemctl start actions.runner.Xore-APIARY.<name>.service'
 ```
 
-The drop-in only runs on a unit (re)start, not before every job, so a root
-process that touches a checkout between restarts still blocks the *next*
-checkout until the service restarts. `ACTIONS_RUNNER_HOOK_JOB_STARTED`
-would close that window but runs as the unprivileged runner user, so it
-could not fix root-owned files at all.
+The drop-in only runs on a unit (re)start, not before every job. The jobs
+themselves no longer leave such files: root in a container of the account's own
+engine is the account, and other container users map to its subordinate ids,
+which `job-clean.sh` can remove.
 
 ### Scaling past one instance (#2572)
 
@@ -1884,7 +1830,9 @@ The artifact name is digest-keyed so an operator can paste it straight into
 `trivy sbom`; it uses the hex form because a colon is not a legal
 artifact-name character.
 
-`/var/image-sbom` is published **only when the row ran on the homeserver**.
+`/var/image-sbom` is published **only when the row ran on the homeserver**, which since
+#5184 no image row does: CI adds no new records there, and a record for a given image is
+written by running the generator by hand.
 The GitHub-hosted fallback has an ephemeral `/var` that dies with the job, so
 publishing there would only write a file nobody reads. Like
 `/var/buildx-cache`, the directory has to be provisioned first —

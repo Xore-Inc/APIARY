@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import socket
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -51,9 +52,25 @@ class GuestTests(unittest.TestCase):
         self.assertNotIn("tcp://", start)
         self.assertIn("--host=unix:///var/run/docker.sock", start)
         self.assertIn("VSOCK-LISTEN:%d," % vm.VSOCK_PORT, start)
+        self.assertIn("EXEC:/usr/local/bin/tanner-sandbox-accept,nofork", start)
+
+    def test_the_guest_turns_an_ordinary_port_away(self) -> None:
+        script = (GUEST / "accept").read_text().replace("exec socat", "echo reached #")
+        for port, code in (("700", 0), ("1023", 0), ("1024", 1), ("60000", 1)):
+            result = subprocess.run(
+                ["sh", "-c", script], env={"SOCAT_PEERPORT": port}, capture_output=True
+            )
+            self.assertEqual(result.returncode, code, port)
+        self.assertEqual(
+            subprocess.run(["/bin/sh", "-c", script], env={}, capture_output=True).returncode, 1
+        )
 
 
 class PinTests(unittest.TestCase):
+    def test_the_pin_in_the_repo_is_a_digest(self) -> None:
+        with mock.patch.object(vm, "IMAGE_FILE", HERE / "image.txt"):
+            self.assertRegex(vm.image_reference(), r"tanner-sandbox@sha256:[0-9a-f]{64}$")
+
     def test_a_reference_without_a_digest_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pin = Path(tmp) / "image.txt"
@@ -77,6 +94,7 @@ class SocketTests(unittest.TestCase):
         )
         tmpfiles = (HERE / "apiary-emulator.tmpfiles.conf").read_text()
         self.assertIn(f"d {os.path.dirname(vm.SOCKET)} 0750 root 65534", tmpfiles)
+        self.assertIn("d /run/apiary-emulator 0700 root root", tmpfiles)
 
     def test_relay_passes_both_directions_and_the_end(self) -> None:
         client, inside = socket.socketpair()
@@ -105,12 +123,17 @@ class CheckTests(unittest.TestCase):
             with (
                 mock.patch.dict(os.environ, {"STATE_DIRECTORY": tmp}),
                 mock.patch.object(vm, "container_runs", side_effect=OSError("down")),
+                mock.patch.object(vm, "domain_running", return_value=True) as running,
                 mock.patch.object(vm, "run") as run,
             ):
                 for expected in (0, 0, 1, 1, 1, 2):
                     with self.assertRaises(SystemExit):
                         vm.check()
                     self.assertEqual(run.call_count, expected)
+                running.return_value = False
+                with self.assertRaises(SystemExit):
+                    vm.check()
+                self.assertEqual(run.call_count, 3)
 
     def test_old_boot_files_fail_the_check_without_a_restart(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

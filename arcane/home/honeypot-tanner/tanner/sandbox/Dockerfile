@@ -12,6 +12,7 @@ COPY --from=template_rootfs / /seed/template-rootfs/
 # This image is the root file system of the emulator VM (ops/emulator-vm).
 RUN apk add --no-cache socat
 COPY --chmod=755 guest/start /usr/local/bin/tanner-sandbox-guest
+COPY --chmod=755 guest/accept /usr/local/bin/tanner-sandbox-accept
 COPY --chmod=755 guest/initramfs-init /usr/local/share/tanner-sandbox/initramfs-init
 
 ENTRYPOINT ["/usr/local/bin/tanner-sandbox-guest"]

@@ -5,7 +5,8 @@ gateway, as a stack pinned to the edge node (`node.labels.edge == true`):
 
 | service | was (Compose) | network, alias | forwards to |
 |---|---|---|---|
-| `http`, `snare`, `canarytokens`, `hellpot`, `galah`, `keycloak` | `socat-hp-<name>` | `vps-edge_proxy`, `socat-hp-<name>` | `10.8.0.2`, the same ports as before |
+| `http`, `snare`, `canarytokens`, `hellpot`, `galah` | `socat-hp-<name>` | `vps-edge_proxy`, `socat-hp-<name>` | `10.8.0.2`, the same ports as before |
+| `keycloak` | `socat-hp-keycloak` | `vps-edge_proxy`, `socat-hp-keycloak` | `10.8.0.2:18080`, as an HTTP relay (below) |
 | `dashboard-next` | `socat-hp-dashboard-next` | `vps-edge_dashboard`, `socat-hp-dashboard-next` | `10.8.0.2:19092` |
 | `canarytokens-dns` | `socat-hp-canarytokens-dns` | host network, UDP6 `:53` | `10.8.0.2:19354` |
 | `oidc-traefik` | `oidc-traefik` | `vps-edge_traefik-gw`, `oidc-traefik` | `traefik:8081` |
@@ -17,6 +18,20 @@ load-balancer sandbox lost its link, the VIP 10.200.61.2 stopped answering, and
 the alias kept returning that VIP next to the task IP even after the switch to
 dnsrr (#4998). The trigger was a direct restart of Traefik's task container, see
 "Never restart a task's container" in `../vps-traefik/README.md`.
+
+Traefik reaches the Keycloak relay as `tasks.socat-hp-keycloak` for a related
+reason. After a reboot and a change of a service's networks, the containers can
+keep the service's old VIP while the cluster records a new one and hands the old
+address to the next container that starts on the overlay. The `tasks.` name is
+always the running task. To compare the two for a service:
+
+```bash
+docker service inspect <service> --format '{{json .Endpoint.VirtualIPs}}'   # on a manager
+docker exec "$(docker ps -qf name=vps-traefik_traefik)" nslookup <alias>     # on the VPS
+```
+
+After every start of a new service on `vps-edge_proxy`, open a sign-in page, not
+only the root of the sign-in name.
 
 To check for the same fault on any overlay of a node:
 
@@ -64,3 +79,11 @@ else uses. `vps/homeserver-admin-guard.sh` lets that bridge open Keycloak's port
 homeserver, lets Arcane's edge agent open Arcane's port, and drops every other flow
 from this host to the homeserver's admin ports. `vps/install-homeserver-admin-guard.sh`
 makes the network and has to run before this stack is deployed.
+
+It speaks HTTP, unlike the other bridges, because of one header. Keycloak
+records the first address of `X-Forwarded-For` as the client's, in the sign-in
+events and in the lockout record. The relay hands it exactly one address: the
+one the delivery network reports for its own connection, or the peer's on a
+direct connection. Host, path, cookies and `X-Forwarded-Proto` pass unchanged.
+The rules, and the reason for each, are in `vps/keycloak-relay/nginx.conf`; its
+image comes from CI like the other ones and is pinned by digest here.

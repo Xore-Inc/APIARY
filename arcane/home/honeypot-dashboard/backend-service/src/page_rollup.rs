@@ -307,6 +307,16 @@ pub(crate) async fn stored(state: &AppState, id: &str) -> anyhow::Result<Option<
     })
 }
 
+/// #5132: a page that is renamed or removed leaves its document behind, which
+/// nothing renews again and the freshness watch reports for ever. Every
+/// registered page is kept, whether or not its last refresh worked.
+async fn remove_retired(state: &AppState, pages: &[Page]) {
+    let keep: Vec<String> = pages.iter().map(|page| page.id.to_string()).collect();
+    if let Err(error) = state.es.delete_by_query_except(INDEX, &keep).await {
+        tracing::warn!(%error, "page rollup: retired pages not removed");
+    }
+}
+
 /// One refresh of every page, called from `rollups::run_cycle`. A failed or
 /// partial run keeps the previous snapshot, which ages out by itself. The
 /// pages run one after the other, so the refresh adds at most one search
@@ -314,7 +324,9 @@ pub(crate) async fn stored(state: &AppState, id: &str) -> anyhow::Result<Option<
 pub async fn write_cycle(state: &AppState) {
     let cycle = std::time::Instant::now();
     let mut took_total: u64 = 0;
-    for page in pages() {
+    let pages = pages();
+    remove_retired(state, &pages).await;
+    for page in pages {
         let queue_ms = cycle.elapsed().as_millis() as u64;
         let started = Utc::now();
         let clock = std::time::Instant::now();
