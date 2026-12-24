@@ -4,6 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "**/*.go"
+      - "**/go.mod"
+      - "**/*.py"
+      - "**/*.js"
+      - "**/*.jsx"
+      - "**/*.mjs"
+      - "**/*.cjs"
+      - "**/*.ts"
+      - "**/*.tsx"
+      - ".github/**"
   schedule:
     - cron: "23 3 * * 3"
   # #3964: lets scripts/dispatch-main-ci-after-merge.sh dispatch CodeQL on main after an
@@ -13,10 +25,6 @@ on:
 # #3313: workflow level defaults to none; each job declares what it spends.
 # security-events: write belongs to the analyze job alone -- it is what lets
 # CodeQL upload a SARIF result, and no other job here talks to code scanning.
-# The ci-target router dispatches the ci-heartbeat canary with GITHUB_TOKEN,
-# and a called reusable workflow can never exceed the caller's envelope --
-# under-granting it startup-fails the whole run as "Invalid workflow file",
-# so that grant stays on ci-target and reaches no other job.
 permissions: {}
 
 # #4995: a new push to a pull request cancels that PR's older run. Every other
@@ -28,29 +36,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Executor routing ("homeserver first, GitHub-hosted fallback") via the
-  # shared ci-router.yml -- same trust gate and heartbeat liveness proof
-  # quality.yml's ci-target job documents: runs on main are trusted;
-  # other branches and pull requests are GitHub-hosted. CodeQL needs no docker/sudo (the action manages its own
-  # toolchain under the runner's persistent _work/_tool cache), so the
-  # single analyze job is executor-agnostic and just picks runs-on off the
-  # router output -- the matrix rows serialize behind the single
-  # registered runner instance, which the 90-min per-job ceiling only
-  # bounds on a wedged pickup (GitHub-hosted keeps the platform default).
-  ci-target:
-    name: Pick CI executor
-    uses: ./.github/workflows/ci-router.yml
+  # A pull request analyses the languages it changes, everything else all three.
+  languages:
+    name: Pick the languages
+    # Where jobs run: see the plan job in quality.yml.
+    runs-on: ${{ vars.CI_OWN_RUNNERS != 'off' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
     permissions:
       contents: read
-      actions: write
-    with:
-      ci_homeserver_prs: ${{ vars.CI_HOMESERVER_PRS || '' }}
+    outputs:
+      own: ${{ runner.environment == 'self-hosted' }}
+      list: ${{ steps.pick.outputs.list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: pick
+        env:
+          DRAFT: ${{ github.event.pull_request.draft == true }}
+        run: echo "list=$(python3 scripts/ci-plan.py languages)" | tee -a "$GITHUB_OUTPUT"
 
   analyze:
-    name: Analyze ${{ matrix.language }}${{ needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
-    needs: [ci-target]
-    runs-on: ${{ needs.ci-target.outputs.homeserver == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
-    timeout-minutes: ${{ needs.ci-target.outputs.homeserver == 'true' && 90 || 360 }}
+    name: Analyze ${{ matrix.language }}
+    needs: [languages]
+    if: needs.languages.outputs.list != '[]'
+    runs-on: ${{ needs.languages.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: ${{ needs.languages.outputs.own == 'true' && 90 || 360 }}
     permissions:
       contents: read
       # What github/codeql-action/analyze spends: the SARIF upload.
@@ -58,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [go, javascript-typescript, python]
+        language: ${{ fromJSON(needs.languages.outputs.list) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,7 +91,7 @@ jobs:
           # already-present file: the whole archive downloads, fails to
           # unpack, and gets re-uploaded from the post step. Same
           # reasoning as the quality.yml Go jobs.
-          cache: ${{ needs.ci-target.outputs.homeserver != 'true' }}
+          cache: ${{ needs.languages.outputs.own != 'true' }}
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}

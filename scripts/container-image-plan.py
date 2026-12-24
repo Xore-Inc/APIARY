@@ -219,8 +219,11 @@ def pr_base(fallback: str, root: Path = ROOT) -> str:
 
     HEAD is GitHub's merge commit, whose first parent is the base branch as it
     was merged: the diff is exactly the pull request. The event's base SHA can
-    be older and would add main's own changes.
+    be older and would add main's own changes. A pull request on another base
+    can be pointed at main later: it is compared with main from the start.
     """
+    if os.environ.get("GITHUB_BASE_REF", "main") not in ("", "main"):
+        return (git("merge-base", "origin/main", "HEAD", root=root) or "").strip()
     parents = (git("rev-list", "--parents", "-n", "1", "HEAD", root=root) or "").split()[1:]
     return parents[0] if len(parents) == 2 else fallback
 
@@ -290,6 +293,9 @@ def run_plan(args: argparse.Namespace) -> int:
         pr_base_sha=args.pr_base,
     )
     rows = entries((root / IMAGES_FILE).read_text(encoding="utf-8"))
+    # Without a commit to compare with, the sandbox checks run as well.
+    changed = changed_files(base, root=root)
+    sandbox = changed is None or any(p.startswith(("sandbox/", WORKFLOW)) for p in changed)
     lines = [f"### {len(reasons)} of {len(rows)} images to build", "", f"Compared with {base}.", ""]
     if reasons:
         lines += ["| image | why |", "|---|---|"]
@@ -299,6 +305,7 @@ def run_plan(args: argparse.Namespace) -> int:
     # workflow treats as "no".
     write_output(
         count=str(len(reasons)),
+        sandbox=str(sandbox).lower(),
         matrix=json.dumps({"include": [rows[image] for image in reasons]}),
         copies=json.dumps(copies),
     )
