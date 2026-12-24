@@ -918,7 +918,7 @@ fn detected_events_body(value: &str) -> Value {
         "size": DETECTED_EVENTS_CAP,
         "_source": ["event.id"],
         "sort": [{"@timestamp": {"order": "desc"}}],
-        "query": {"term": {"threat.technique.id": value}}
+        "query": {"bool": {"filter": [{"term": {"threat.technique.id": value}}], "must_not": [crate::detections::withdrawn()]}}
     })
 }
 
@@ -2278,6 +2278,7 @@ mod tests {
         let body = rendered(&detected_events_body("T1071.001"));
         assert!(body.contains(r#""term":{"threat.technique.id":"T1071.001"}"#), "{body}");
         assert!(body.contains(r#""size":5000"#), "{body}");
+        assert!(body.contains("detection.withdrawn_at"), "{body}");
     }
 
     #[test]

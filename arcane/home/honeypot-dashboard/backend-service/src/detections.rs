@@ -48,6 +48,12 @@ fn id_param(name: &str, raw: &Option<String>) -> Result<Option<String>, (StatusC
     }
 }
 
+/// #5128: a detection whose event does not match the corrected rule query. It
+/// stays stored, with `detection.withdrawn_reason`, and is not a detection.
+pub fn withdrawn() -> Value {
+    json!({"exists": {"field": "detection.withdrawn_at"}})
+}
+
 pub fn body(query: &DetectionsQuery) -> Result<Value, (StatusCode, String)> {
     let mut filters = vec![json!({"range": {"@timestamp": {"gte": range(query.range.as_deref())?}}})];
     for (field, name, value) in [
@@ -72,7 +78,7 @@ pub fn body(query: &DetectionsQuery) -> Result<Value, (StatusCode, String)> {
         "track_total_hits": true,
         "sort": [{"@timestamp": "desc"}],
         "_source": {"excludes": ["detection.query"]},
-        "query": {"bool": {"filter": filters}},
+        "query": {"bool": {"filter": filters, "must_not": [withdrawn()]}},
         "aggs": {
             "rules": {"terms": {"field": "rule.id", "size": 200, "order": {"_count": "desc"}},
                 "aggs": {
@@ -161,6 +167,7 @@ mod tests {
         let filters = b["query"]["bool"]["filter"].as_array().unwrap();
         assert!(filters.iter().any(|f| f["term"]["session.id"] == "fabc0123"));
         assert!(filters.iter().any(|f| f["term"]["rule.level"] == "high"));
+        assert_eq!(b["query"]["bool"]["must_not"], json!([{"exists": {"field": "detection.withdrawn_at"}}]));
         assert!(body(&DetectionsQuery { session_id: Some("x\" OR *".into()), ..Default::default() }).is_err());
         assert!(body(&DetectionsQuery { range: Some("1y".into()), ..Default::default() }).is_err());
         assert!(body(&DetectionsQuery { level: Some("severe".into()), ..Default::default() }).is_err());

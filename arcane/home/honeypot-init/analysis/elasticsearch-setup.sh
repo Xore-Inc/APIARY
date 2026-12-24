@@ -279,8 +279,11 @@ if ! curl -fs -o /dev/null "$es_url/apiary-knowledge-reputation-v1"; then
 fi
 if ! curl -fs -o /dev/null "$es_url/apiary-detections-v1"; then
   curl -fsS -X PUT "$es_url/apiary-detections-v1" -H 'Content-Type: application/json' \
-    --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}, "mappings": {"dynamic": false, "properties": {"@timestamp": {"type": "date"}, "detected_at": {"type": "date"}, "detection": {"properties": {"engine": {"type": "keyword"}, "target": {"type": "keyword"}, "release": {"type": "keyword"}, "query": {"type": "keyword", "index": false}}}, "rule": {"properties": {"id": {"type": "keyword"}, "title": {"type": "keyword"}, "level": {"type": "keyword"}, "status": {"type": "keyword"}, "author": {"type": "keyword"}, "description": {"type": "text"}, "references": {"type": "keyword", "index": false}, "tags": {"type": "keyword"}, "attack": {"type": "keyword"}, "license": {"type": "keyword"}, "source": {"type": "keyword"}, "package": {"type": "keyword"}, "release": {"type": "keyword"}}}, "event": {"properties": {"index": {"type": "keyword"}, "id": {"type": "keyword"}, "sensor": {"type": "keyword"}, "category": {"type": "keyword"}}}, "session": {"properties": {"id": {"type": "keyword"}}}, "source": {"properties": {"ip": {"type": "ip", "ignore_malformed": true}}}, "destination": {"properties": {"port": {"type": "integer", "ignore_malformed": true}}}, "network": {"properties": {"community_id": {"type": "keyword"}}}, "threat": {"properties": {"technique": {"properties": {"id": {"type": "keyword"}}}}}, "excerpt": {"type": "flattened", "ignore_above": 4096}}}}' >/dev/null
+    --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}, "mappings": {"dynamic": false, "properties": {"@timestamp": {"type": "date"}, "detected_at": {"type": "date"}, "detection": {"properties": {"engine": {"type": "keyword"}, "target": {"type": "keyword"}, "release": {"type": "keyword"}, "query": {"type": "keyword", "index": false}, "withdrawn_at": {"type": "date"}, "withdrawn_reason": {"type": "keyword"}}}, "rule": {"properties": {"id": {"type": "keyword"}, "title": {"type": "keyword"}, "level": {"type": "keyword"}, "status": {"type": "keyword"}, "author": {"type": "keyword"}, "description": {"type": "text"}, "references": {"type": "keyword", "index": false}, "tags": {"type": "keyword"}, "attack": {"type": "keyword"}, "license": {"type": "keyword"}, "source": {"type": "keyword"}, "package": {"type": "keyword"}, "release": {"type": "keyword"}}}, "event": {"properties": {"index": {"type": "keyword"}, "id": {"type": "keyword"}, "sensor": {"type": "keyword"}, "category": {"type": "keyword"}}}, "session": {"properties": {"id": {"type": "keyword"}}}, "source": {"properties": {"ip": {"type": "ip", "ignore_malformed": true}}}, "destination": {"properties": {"port": {"type": "integer", "ignore_malformed": true}}}, "network": {"properties": {"community_id": {"type": "keyword"}}}, "threat": {"properties": {"technique": {"properties": {"id": {"type": "keyword"}}}}}, "excerpt": {"type": "flattened", "ignore_above": 4096}}}}' >/dev/null
 fi
+# #5128: sigma-recheck marks a detection whose event does not match its rule.
+curl -fsS -X PUT "$es_url/apiary-detections-v1/_mapping" -H 'Content-Type: application/json' \
+  --data-binary '{"properties": {"detection": {"properties": {"withdrawn_at": {"type": "date"}, "withdrawn_reason": {"type": "keyword"}}}}}' >/dev/null
 
 # 2. Enrich policies. A policy cannot be changed in place (and cannot be
 # deleted while a pipeline uses it), so the definitions are versioned in the
@@ -338,6 +341,68 @@ curl -fsS -X PUT "$es_url/_component_template/apiary-correlation-v1" -H 'Content
 # carries them (a backfill otherwise maps them dynamically as text).
 curl -fsS -X PUT "$es_url/honeypot-v2-*,suricata-v2-*,portbridge-v2-*,zeek-v1-*,zeek-proxy-v1-*,extracted-files-v1-*,huginn-v1-*,traefik-v1-*/_mapping?allow_no_indices=true&ignore_unavailable=true" \
   -H 'Content-Type: application/json' --data-binary "{\"properties\": $correlation_properties}" >/dev/null
+
+# #5128: `zeek` is one flattened field. A wildcard on one of its keys searches
+# every value of the document, a regular expression matches nothing and an
+# address range is compared as text, without an error. The fields that the
+# Sigma rules search are therefore copied into zeek_kw.*. Written fields need
+# their mapping first, in the existing indices too: a dynamic mapping would
+# make them text. Stored documents get the copies from
+#   _update_by_query?pipeline=apiary-zeek-fields
+# which runs this step only and leaves everything else in the document alone.
+zeek_copy_properties='{"zeek_kw": {"properties": {"schema": {"type": "byte"}, "src_ip": {"type": "ip", "ignore_malformed": true}, "method": {"type": "keyword", "ignore_above": 1024}, "uri": {"type": "wildcard", "ignore_above": 32000}, "host": {"type": "wildcard", "ignore_above": 32000}, "user_agent": {"type": "wildcard", "ignore_above": 32000}, "referrer": {"type": "wildcard", "ignore_above": 32000}, "status_code": {"type": "keyword", "ignore_above": 1024}, "username": {"type": "wildcard", "ignore_above": 32000}, "password": {"type": "wildcard", "ignore_above": 32000}, "resp_mime_types": {"type": "keyword", "ignore_above": 1024}, "orig_mime_types": {"type": "keyword", "ignore_above": 1024}, "query": {"type": "wildcard", "ignore_above": 32000}, "answers": {"type": "wildcard", "ignore_above": 32000}, "qtype_name": {"type": "keyword", "ignore_above": 1024}, "rcode_name": {"type": "keyword", "ignore_above": 1024}, "operation": {"type": "wildcard", "ignore_above": 32000}, "service": {"type": "wildcard", "ignore_above": 32000}, "name": {"type": "wildcard", "ignore_above": 32000}, "path": {"type": "wildcard", "ignore_above": 32000}}}}'
+curl -fsS -X PUT "$es_url/_component_template/apiary-zeek-fields-v1" -H 'Content-Type: application/json' \
+  --data-binary "{\"template\": {\"mappings\": {\"properties\": $zeek_copy_properties}}, \"_meta\": {\"issues\": \"#5128\"}}" >/dev/null
+curl -fsS -X PUT "$es_url/zeek-v1-*,zeek-proxy-v1-*/_mapping?allow_no_indices=true&ignore_unavailable=true" \
+  -H 'Content-Type: application/json' --data-binary "{\"properties\": $zeek_copy_properties}" >/dev/null
+curl -fsS -X PUT "$es_url/_ingest/pipeline/apiary-zeek-fields" \
+  -H 'Content-Type: application/json' \
+  --data-binary @- >/dev/null <<'JSON'
+{
+  "description": "#3911/#5128: copies single fields out of the flattened zeek object into zeek_kw.*",
+  "processors": [
+    {
+      "script": {
+        "lang": "painless",
+        "ignore_failure": true,
+        "description": "#3911/#5128: copy the zeek sub-fields the dashboard aggregates on and the Sigma rules search into zeek_kw.*, which the zeek templates map as real fields. A terms aggregation on a key of the flattened zeek field (zeek.ja4t) has to rebuild the global ordinals of the WHOLE zeek._keyed field after every refresh of a hot index: 8.1 of 9.6 s of tcp-stack-clusters on 2026-11-21. A dedicated keyword field has a handful of distinct values, so its ordinals build in milliseconds. Written only into zeek indices dated on or after params.from, i.e. indices created after the templates gained the zeek_kw mapping; an older index would map zeek_kw dynamically as text, and a terms aggregation on a text field fails that shard. zeek_kw.schema marks every zeek document of such an index, so a reader can send the documents without it (older indices) to the flattened path; from 2 on the document also has the fields the rules search. A list is copied as a list. zeek_kw.src_ip is source.ip, or the address Zeek saw where this pipeline's caller removed a private or own one from source.ip: a rule for sources that are not private must see it. Values are stored as strings, as the flattened field already returns them (iec104 type_id is a number in the log).",
+        "params": {
+          "from": "2026.11.21",
+          "schema": 2,
+          "fields": [
+            "ja4t",
+            "ja4l",
+            "ja4ls",
+            "func",
+            "function_name",
+            "fc_request",
+            "type_id",
+            "method",
+            "uri",
+            "host",
+            "user_agent",
+            "referrer",
+            "status_code",
+            "username",
+            "password",
+            "resp_mime_types",
+            "orig_mime_types",
+            "query",
+            "answers",
+            "qtype_name",
+            "rcode_name",
+            "operation",
+            "service",
+            "name",
+            "path"
+          ]
+        },
+        "source": "if (ctx.zeek instanceof Map && ctx._index != null) { String ix = ctx._index.toString(); if ((ix.startsWith('zeek-v1-') || ix.startsWith('zeek-proxy-v1-')) && ix.length() > 10) { String d = ix.substring(ix.length() - 10); if (d.length() == 10 && d.charAt(4) == (char) '.' && d.charAt(7) == (char) '.' && d.compareTo(params.from) >= 0) { Map kw = new HashMap(); kw.put('schema', params.schema); for (String f : params.fields) { def v = ctx.zeek.get(f); if (v instanceof List) { List out = new ArrayList(); for (def e : v) { if (e != null && !(e instanceof Map) && !(e instanceof List)) { out.add(e.toString()); } } if (!out.isEmpty()) { kw.put(f, out); } } else if (v != null && !(v instanceof Map)) { kw.put(f, v.toString()); } } def src = ctx.source instanceof Map ? ctx.source.ip : null; if (src == null) { src = ctx.zeek.get('id.orig_h'); } if (src != null) { kw.put('src_ip', src.toString()); } ctx.zeek_kw = kw; } } }"
+      }
+    }
+  ]
+}
+JSON
 
 # 4. apiary-threat-enrich: CVE and ATT&CK ids from every deterministic source
 # a document has, validated against the knowledge lists, written as ECS.
@@ -761,12 +826,10 @@ geoip_pipeline_body="$(cat <<'JSON'
       }
     },
     {
-      "script": {
-        "lang": "painless",
-        "ignore_failure": true,
-        "description": "#3911: copy the zeek sub-fields the dashboard aggregates on into zeek_kw.*, which the zeek templates map as real keyword fields. A terms aggregation on a key of the flattened zeek field (zeek.ja4t) has to rebuild the global ordinals of the WHOLE zeek._keyed field after every refresh of a hot index: 8.1 of 9.6 s of tcp-stack-clusters on 2026-11-21. A dedicated keyword field has a handful of distinct values, so its ordinals build in milliseconds. Written only into zeek indices dated on or after params.from, i.e. indices created after the templates gained the zeek_kw mapping; an older index would map zeek_kw dynamically as text, and a terms aggregation on a text field fails that shard. zeek_kw.schema marks every zeek document of such an index, so a reader can send the documents without it (older indices) to the flattened path. Values are stored as strings, as the flattened field already returns them (iec104 type_id is a number in the log).",
-        "params": {"from": "2026.11.21", "fields": ["ja4t", "ja4l", "ja4ls", "func", "function_name", "fc_request", "type_id"]},
-        "source": "if (ctx.zeek instanceof Map && ctx._index != null) { String ix = ctx._index.toString(); if ((ix.startsWith('zeek-v1-') || ix.startsWith('zeek-proxy-v1-')) && ix.length() > 10) { String d = ix.substring(ix.length() - 10); if (d.length() == 10 && d.charAt(4) == (char) '.' && d.charAt(7) == (char) '.' && d.compareTo(params.from) >= 0) { Map kw = new HashMap(); kw.put('schema', 1); for (String f : params.fields) { def v = ctx.zeek.get(f); if (v != null && !(v instanceof Map) && !(v instanceof List)) { kw.put(f, v.toString()); } } ctx.zeek_kw = kw; } } }"
+      "pipeline": {
+        "description": "#3911/#5128: real copies of single zeek.* fields, see apiary-zeek-fields above.",
+        "name": "apiary-zeek-fields",
+        "ignore_failure": true
       }
     },
     {
@@ -1041,10 +1104,11 @@ JSON
 # dashboard aggregates on (JA4T/JA4L/JA4LS on conn, the ICS function fields).
 # `zeek` itself stays flattened, and a terms aggregation on one of its keys
 # rebuilds the global ordinals of every key of every document after each
-# refresh of the hot index. The geoip-honeypot pipeline fills zeek_kw only in
+# refresh of the hot index. The apiary-zeek-fields pipeline fills zeek_kw only in
 # indices created after this mapping (see its params.from), so existing
 # indices are left exactly as they are; backend-service/src/charts.rs reads
-# documents without zeek_kw.schema through the flattened field instead.
+# documents without zeek_kw.schema through the flattened field instead. The
+# fields that the Sigma rules search come from apiary-zeek-fields-v1 (#5128).
 #
 # zeek-v1-* retention deliberately matches the pcap window rather than
 # Suricata's shorter one. Zeek is the highest-volume producer here, but an
@@ -1060,7 +1124,7 @@ curl -fsS -X PUT "$es_url/_index_template/zeek-events" \
     "zeek-v1-*",
     "zeek-proxy-v1-*"
   ],
-  "composed_of": ["apiary-correlation-v1"],
+  "composed_of": ["apiary-correlation-v1", "apiary-zeek-fields-v1"],
   "priority": 470,
   "template": {
     "settings": {
@@ -1206,7 +1270,7 @@ curl -fsS -X PUT "$es_url/_index_template/zeek-proxy-events" \
   --data-binary @- <<'JSON'
 {
   "index_patterns": ["zeek-proxy-v1-*"],
-  "composed_of": ["apiary-correlation-v1"],
+  "composed_of": ["apiary-correlation-v1", "apiary-zeek-fields-v1"],
   "priority": 480,
   "template": {
     "settings": {
