@@ -93,7 +93,7 @@ endpoint drops out of the set at the next refresh. Put an address that must alwa
 into `SBX_DENY_EXTRA`.
 
 The gateway container image is `honeypot-sandbox-netgw:local` (`sandbox/netgw/Dockerfile`: Debian
-trixie, Tor with its geoip database, dnsmasq, mitmproxy 12.3.1 from PyPI in its own venv with the
+trixie, Tor with its geoip database, dnsmasq, mitmproxy 12.3.2 from PyPI in its own venv with the
 vulnerable dependencies lifted). mitmproxy is not the upstream image: that one carried fixable
 HIGH findings the Base-image scan gate refuses.
 
