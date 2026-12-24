@@ -61,8 +61,9 @@ jobs:
         shell: bash
         run: |
           destination=/opt/stacks/apiary
-          # analysis/ghidra/revdeck/ is hand-vendored on the host, not tracked
-          # in this repo (see analysis/ghidra/revdeck-proxyfix/'s own doc
+          # analysis/ghidra/revdeck/ (an old build folder) is hand-vendored on the
+          # host, not tracked in this repo (see
+          # Xore-Inc/apiary-analysis:ghidra/revdeck-proxyfix/'s own doc
           # comment) -- without excluding it, --delete-delay either fails
           # outright (a populated directory rsync can't recursively delete
           # under this call) or, worse, silently deletes the webui checkout on

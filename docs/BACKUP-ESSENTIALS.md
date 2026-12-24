@@ -35,7 +35,7 @@ example is #3708).
 | `vps/env/vps.env`, `vps/secrets/`, `vps/traefik/`, `vps/wireguard/` | the VPS's entire config surface, including the Traefik origin certificates |
 | `*/manifest/` | host reference notes — disks, volumes, containers, WireGuard, nftables |
 | `repo/docs/`, `repo/scripts/`, `repo/analysis/` | this repository's runbooks and operational scripts |
-| `repo/modules/apiary-analysis/` | the Ghidra and model runbooks with their scripts, from [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis) |
+| `repo/modules/apiary-analysis/` | the analysis part (Ghidra, models, rule feeds, GitHub publisher): runbooks, installers and stacks, from [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis) |
 | `repo/modules/apiary-sandbox/` | the sandbox runbooks, from [apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox) |
 
 **Out**, on purpose. These are bulk capture data, and a rebuilt stack does not
@@ -201,10 +201,11 @@ the checkout named by `REPO_DIR` (fetched at the start of the run), via
 detached agent base. Without a usable `origin/main` the working tree is the
 fallback and the run logs a WARNING.
 
-The Ghidra and model runbooks come from apiary-analysis, at the commit
-`modules/lock.json` pins on `origin/main`. The run keeps a bare clone in
-`~/.cache/apiary/repos`, so it needs GitHub only when the pin has moved. If it
-can't get them, the archive is still written, but the run fails and names them.
+The analysis part and the sandbox runbooks come from apiary-analysis and
+apiary-sandbox, at the commits `modules/lock.json` pins on `origin/main`. The
+run keeps bare clones in `~/.cache/apiary/repos`, so it needs GitHub only when a
+pin has moved. If it can't get them, or has no `origin/main`, the archive is
+still written, but the run fails and names them.
 
 ## Encryption
 

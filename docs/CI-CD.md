@@ -278,7 +278,7 @@ The input `hold` in `base-pins.yml` names the pins a person moves. The bump name
 - **Keycloak:** its stack folder, the database's pin with it, and the two scripts that test the same
   image. A restart signs people out, so its owner decides when.
 - **Ollama** (`base-ollama`): its digest is part of the approved model runtime
-  (`analysis/ghidra/models/approved-models.json`, `bump_policy`) and moves with a model qualification.
+  (`Xore-Inc/apiary-analysis:ghidra/models/approved-models.json`, `bump_policy`) and moves with a model qualification.
 
 By hand, from a clone of apiary-build:
 
@@ -308,8 +308,8 @@ tracked on #3923.
 ## Testing conventions
 
 Python and shell tests live in a sibling `tests/` directory next to the code
-they test (e.g. `ml-worker/tests/`, `analysis/ghidra/worker/tests/`,
-`arcane/home/honeypot-payload-analysis/analysis/yara/tests/`), not flat alongside it. When adding a new Python or
+they test (e.g. `Xore-Inc/apiary-analysis:ml-worker/tests/`, `Xore-Inc/apiary-analysis:ghidra/worker/tests/`,
+`Xore-Inc/apiary-analysis:payload-analysis/yara/tests/`), not flat alongside it. When adding a new Python or
 shell test, put it under the nearest `tests/` directory for its component,
 creating one if none exists yet.
 
@@ -351,7 +351,7 @@ Some self-hosted runners share a machine with the stack. Two safeguards:
   is meant to work on a host.
 
 A test therefore sets every spool, queue, result and state path to a temporary
-root; `analysis/ghidra/worker/tests/hermetic.py` does that for the Ghidra worker.
+root; `Xore-Inc/apiary-analysis:ghidra/worker/tests/hermetic.py` does that for the Ghidra worker.
 To run the guard by hand, use a throwaway venv.
 
 ## Dependabot
@@ -1495,7 +1495,7 @@ on 2026-09-05:
    corpus job ran `docker run --rm -v "$PWD:/w" ... debian:trixie-slim` as
    root, so its `python3` calls wrote root-owned bytecode into the
    bind-mounted workspace. `PYTHONDONTWRITEBYTECODE=1` now goes into that
-   container and is exported by `analysis/ghidra/benchmarks/corpus/ci_verify.sh`
+   container and is exported by `Xore-Inc/apiary-analysis:ghidra/benchmarks/corpus/ci_verify.sh`
    itself. A root container needs no `sudo`, which is why grepping the repo
    for `sudo` finds nothing here.
 2. **A manual #1947 benchmark sweep run as root** directly against a runner
@@ -2593,7 +2593,7 @@ and a review trigger; when the trigger fires, move it or write down why not.
 | install | reason it stays | review trigger |
 |---|---|---|
 | conpot (`Xore-Inc/apiary-sensors:addons/conpot/images/conpot/Dockerfile`) | Already installs with `uv pip install --override`, but unhashed: two of conpot's own dependencies are git URLs, which a `--require-hashes` install rejects. pip only bootstraps the pinned uv. | Every `CONPOT_REF` bump: if the dependencies are PyPI releases at that ref, compile a lock and switch to `--require-hashes`. |
-| ghidra-statictools (`analysis/ghidra/statictools/Dockerfile`) | ssdeep is sdist-only and needs libfuzzy at metadata time, so a lock cannot be compiled on a plain runner. The tool pins (lief, capa, floss) are exact; the rest resolve at build time. Python is held below 3.15 by #4007. | ssdeep (or its replacement) publishes a wheel, or #4007 moves statictools to 3.15; compile the lock then, in a build stage that has libfuzzy. |
+| ghidra-statictools (`Xore-Inc/apiary-analysis:ghidra/statictools/Dockerfile`) | ssdeep is sdist-only and needs libfuzzy at metadata time, so a lock cannot be compiled on a plain runner. The tool pins (lief, capa, floss) are exact; the rest resolve at build time. Python is held below 3.15 by #4007. | ssdeep (or its replacement) publishes a wheel, or #4007 moves statictools to 3.15; compile the lock then, in a build stage that has libfuzzy. |
 
 ## Documentation checks (pages.yml)
 

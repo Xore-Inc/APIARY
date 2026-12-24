@@ -12,7 +12,7 @@
 #
 #   1. basename or path mentioned anywhere else in the tree
 #   2. GLOB invocation of the containing directory -- e.g. quality.yml runs
-#      `for t in analysis/github/tests/*.sh`, which names none of the seven
+#      `for t in Xore-Inc/apiary-analysis:github/tests/*.sh`, which names none of the seven
 #      scripts it executes. A basename-only sweep reports all seven as orphans.
 #   3. mention in any .md, which is how the operator-run diagnostics are
 #      "invoked" -- by a human following a runbook.

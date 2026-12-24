@@ -1,4 +1,4 @@
-# Phase 7 step 2 proof (#3594, docs/SWARM-GPU.md). Not a GitOps stack (it is
+# Phase 7 step 2 proof (#3594, Xore-Inc/apiary-analysis:docs/SWARM-GPU.md). Not a GitOps stack (it is
 # outside swarm/stacks/ on purpose). Run by hand on a manager, then remove it:
 #   docker stack deploy -c ops/swarm/gpu-canary.stack.yml gpu-canary
 #   docker stack rm gpu-canary

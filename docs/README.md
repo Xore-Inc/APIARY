@@ -25,7 +25,7 @@ kind of truth it holds.
 | [PIPELINES.md](PIPELINES.md) | data flow: ingestion → enrichment → indexing → worker loops → dashboard reads; payload lifecycle; full index catalog |
 | [NETWORK.md](NETWORK.md) | network design: CGNAT pattern, ingress paths, source attribution, per-sensor isolation, Docker control surface |
 | [SWARM-NETWORK.md](SWARM-NETWORK.md) | swarm network: WireGuard hub-and-spoke and fibre decisions, addressing and MTU, flow matrix, failure modes, swarm-plane firewall and rollback |
-| [SWARM-GPU.md](SWARM-GPU.md) | swarm phase 7: the homeserver GPU as a generic resource, runtime config, GPU stack lint, which GPU services become stacks, rollout after the benchmark |
+| [SWARM-GPU.md](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/SWARM-GPU.md) | swarm phase 7: the homeserver GPU as a generic resource, runtime config, GPU stack lint, which GPU services become stacks, rollout after the benchmark |
 | [STORAGE.md](STORAGE.md) | storage: host tree contract, who-writes/who-reads, Elasticsearch layout, retention and growth bounds |
 
 ## Runbooks — how to operate it
@@ -48,7 +48,7 @@ kind of truth it holds.
 | [TESTING.md](TESTING.md) | test surfaces per tier |
 | [HOST-TUNING.md](HOST-TUNING.md) | host kernel/sysctl performance tuning (Rocky 10) |
 | [deploy-profiles/README.md](deploy-profiles/README.md) | choosing which stacks a host runs |
-| [llm-worker/README.md](llm-worker/README.md) | running the guarded LLM worker and its canaries |
+| [llm-worker/README.md](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/llm-worker/README.md) | running the guarded LLM worker and its canaries |
 | [sandbox/windows/runner/README.md](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/windows/runner/README.md) | how Windows detonation is triggered (not by GitHub Actions) |
 
 ## Deployment records — how it got this way
@@ -76,31 +76,31 @@ homeserver — how it runs, its config shape, and a host-side inotify finding).
 [network isolation](honeypot-network-isolation.md) ·
 [security model](understand/security-model.md) · [agent-intrusion threat model](agent-intrusion-threat-model.md) ·
 [Ghidra/GPU analysis](gpu-docker-passthrough.md) ·
-[GPU LLM analysis worker](gpu-llm-analysis-worker.md) ·
+[GPU LLM analysis worker](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/gpu-llm-analysis-worker.md) ·
 [KVM traffic analysis](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/kvm-network-traffic-analysis.md) ·
 [Windows 11 malware lab](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/windows11-malware-lab-hardening.md) ·
 [ES consume patterns](ES-CONSUME-PATTERNS.md) ·
 [dionaea bistreams retention](dionaea-bistreams-retention.md) ·
 [payload export to the public repo](PAYLOAD-EXPORT.md) ·
-[knowledge store](knowledge-store-design.md)
+[knowledge store](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/knowledge-store-design.md)
 
 Analysis and sandbox components:
-[malware analysis pipeline](analysis/README.md) ·
-[shared GPU job queue](analysis/gpu-queue/README.md) ·
-[YARA sidecar](analysis/yara/README.md) (tree: `arcane/home/honeypot-payload-analysis/analysis/yara/`) ·
-[RE benchmark corpus](analysis/ghidra/benchmarks/corpus/README.md) ·
-[injection gate protocol](analysis/ghidra/benchmarks/injection-gate-protocol.md) ·
+[malware analysis pipeline](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/README.md) ·
+[shared GPU job queue](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/gpu-queue/README.md) ·
+[YARA sidecar](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/yara/README.md) (tree: `Xore-Inc/apiary-analysis:payload-analysis/yara/`) ·
+[RE benchmark corpus](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/ghidra/benchmarks/corpus/README.md) ·
+[injection gate protocol](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/ghidra/benchmarks/injection-gate-protocol.md) ·
 [GHOSTS host stack](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/ghosts/README.md) ·
 [Windows guest risk model](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/windows-guest-risk-config-model.md)
 
 ## Plans and evaluations — forward-looking or comparative
 
 [Decisions](understand/decisions.md) · [WORK-LEDGER.md](WORK-LEDGER.md) ·
-[ml-worker plan](ml-worker-plan.md) / [evaluation](ml-worker-evaluation.md) /
-[GPU acceleration](gpu-ml-worker-acceleration.md) /
-[coordination roadmap](ml-gpu-coordinated-roadmap.md) ·
-[model evaluation](local-llm-model-evaluation.md) /
-[use-case LLM benchmark](llm-benchmark.md) ·
+[ml-worker plan](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/ml-worker-plan.md) / [evaluation](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/ml-worker-evaluation.md) /
+[GPU acceleration](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/gpu-ml-worker-acceleration.md) /
+[coordination roadmap](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/ml-gpu-coordinated-roadmap.md) ·
+[model evaluation](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/local-llm-model-evaluation.md) /
+[use-case LLM benchmark](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/llm-benchmark.md) ·
 [ip reporting plan](ip-reporting-plan.md) ·
 [generated report storage](generated-report-storage.md) ·
 [settings operations](settings-operations.md) ·
@@ -118,9 +118,9 @@ from `graphify update .`
 ## Records — audit trails
 
 [security fixes](security-fixes.md) ·
-[prompt-injection suite record](llm-injection-suite-record.md) ·
+[prompt-injection suite record](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/llm-injection-suite-record.md) ·
 [Cisco SD-WAN Manager coverage (#3488)](research/3488-cisco-sdwan-manager-kev.md) ·
-[approved local-model qualification](analysis/ghidra/models/approval-record.md) ·
+[approved local-model qualification](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/ghidra/models/approval-record.md) ·
 [manual ip-block design (#1662: kept for its still-binding decisions;
 era references inside are historical)](dashboard-manual-ip-block-design.md)
 
