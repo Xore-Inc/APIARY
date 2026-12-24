@@ -15,6 +15,12 @@ concurrency:
 
 jobs:
   pins:
-    uses: Xore-Inc/apiary-build/.github/workflows/reuse-base-pins.yml@2a3d39174b9f532cbaa6957397d6312be8480edd
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-base-pins.yml@eb958cb57c6496702c03bd3f3a71c9434a151162
     permissions:
       contents: write
+    with:
+      # A restart signs people out (docs/CI-CD.md).
+      hold: >-
+        swarm/stacks/keycloak/
+        scripts/test-keycloak-realm-import.sh
+        scripts/test-oauth2-proxy-gateway-resilience.sh
