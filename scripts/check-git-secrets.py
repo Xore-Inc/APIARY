@@ -49,7 +49,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # an exemption for a file nobody is reading any more -- and the next real
 # secret committed under that name sails through.
 
-# Files that left for apiary-sensors (#5342) and stay in history: the exemption
+# Files that left for the module repositories (#5342) or were deleted, and stay in history: the exemption
 # covers the one commit whose finding was reviewed, not the path. A finding
 # under the same name in any other commit is reported.
 HISTORY_ONLY: dict[str, tuple[str, str]] = {
@@ -69,25 +69,27 @@ HISTORY_ONLY: dict[str, tuple[str, str]] = {
         "50972edcf35cf2842a98330d1531f242d59b689c",
         "structurally valid but unsigned JWT, request-body fixture for CVE-2026-88771",
     ),
+    # The canary literal of the sensors' fixtures above, in the redaction tests.
+    "arcane/home/honeypot-dashboard/backend-service/src/stores.rs": (
+        "c6faffd56fcfea955b575e22303936de678ae0e7",
+        "honeypot canary literal asserted on by the Rust credential-redaction tests",
+    ),
+    "arcane/home/honeypot-dashboard/frontend-next/src/lib/credentialState.test.ts": (
+        "3cc6509025732ec51f119d3d44f095e48b079004",
+        "credential-state unit-test constant; asserts redacted-vs-plain classification",
+    ),
+    "arcane/home/honeypot-dashboard/backend-service/src/entity_details.rs": (
+        "9e4f71d97b24e7445e971562260359587349fe09",
+        "public JA4 TLS fingerprints in the IOC catalog test fixture (#4075)",
+    ),
+    # Not a key: gitleaks reads `token=` plus the JWT-shaped run that follows it.
+    "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_criticality_rules.py": (
+        "04eef8bb87b662df9adbc30168a7ad5688c6ec96",
+        "captured attacker command line, a scoring fixture for the criticality rules",
+    ),
 }
 
 ALLOWED_FILES: dict[str, str] = {
-    # Same canary literal as the http/cisco fixtures in HISTORY_ONLY, asserted on by
-    # the dashboard backend's own credential-redaction tests.
-    # The file left with frontend-next (#3749) but stays in history, which the
-    # full-history scan still reads.
-    "arcane/home/honeypot-dashboard/frontend-next/src/lib/credentialState.test.ts": "credential-state unit-test constant; asserts redacted-vs-plain classification, not a live secret",
-    "arcane/home/honeypot-dashboard/backend-service/src/stores.rs": "honeypot canary literal asserted on by the Rust credential-redaction tests",
-    # JA4 TLS client fingerprints (public, derived from a ClientHello; the
-    # issue #4075 example t12i280900_0df5e5c63df4_f30da352415d) used as IOC
-    # catalog fixtures. gitleaks' generic-api-key reads the underscore-joined
-    # hex runs as a key.
-    "arcane/home/honeypot-dashboard/backend-service/src/entity_details.rs": "JA4 fingerprint values in the IOC catalog test fixture (#4075), not secrets",
-    # A truncated attacker-command log line, quoted as a fixture for the
-    # criticality rules. The file was removed in #4006 but stays in history,
-    # which this gate scans in full, so the entry stays. Not a key: gitleaks reads `token=` plus the
-    # high-entropy JWT-shaped run that follows it.
-    "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_criticality_rules.py": "captured attacker command line used as a scoring fixture for the criticality rules",
     # Dependency pins and prose. `uec_key_fpr` is a CloudFormation instance
     # fingerprint (a 40-hex public key id), not a secret; the others are
     # a requirements line and a docker image tag that gitleaks'
