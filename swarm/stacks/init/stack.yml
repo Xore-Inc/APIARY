@@ -79,7 +79,7 @@ services:
         apiary.pause.reason: "periodic updater: pausing mid-write can leave a truncated GeoIP database"
 
   threat-cidrs-refresh:
-    image: ghcr.io/xore-inc/base-alpine:3.25@sha256:83acee8b1bd9a26708d36049f5e762f10b5a9b83dcd8292453dd30a5ca151e74
+    image: ghcr.io/xore-inc/honeypot-threat-cidrs-refresh@sha256:SET_AFTER_THE_FIRST_BUILD
     environment:
       TZ: Europe/Berlin
       THREAT_INTEL_REFRESH_INTERVAL: "86400"
@@ -88,7 +88,6 @@ services:
       - sh
       - -c
       - >
-        apk add --no-cache bash curl jq >/dev/null &&
         sleep "$$THREAT_INTEL_START_DELAY" &&
         while true; do
           bash /geoip/refresh-threat-cidrs.sh ||
@@ -100,8 +99,9 @@ services:
         source: /opt/stacks/apiary/analysis/threat-intel
         target: /geoip
     networks: [egress]
+    # The owner of the mounted folder; bash, curl and jq are in the image (#5272).
+    user: "980:977"
     cap_drop: [ALL]
-    cap_add: [DAC_OVERRIDE]
     healthcheck:
       test: ["CMD", "sh", "-c", "kill -0 1"]
       interval: 60s
