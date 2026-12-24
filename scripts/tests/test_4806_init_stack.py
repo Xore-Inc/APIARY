@@ -55,6 +55,13 @@ class InitStackTest(unittest.TestCase):
         for name in ONE_SHOTS:
             self.assertNotIn("profiles", self.cs[name], name)
 
+    def test_geoipupdate_runs_as_the_folder_owner(self) -> None:
+        svc = self.stack["services"]["geoipupdate"]
+        self.assertEqual(svc["user"], "980:977")
+        self.assertNotIn("cap_add", svc)
+        for secret in svc["secrets"]:
+            self.assertEqual((secret["uid"], secret["gid"]), ("980", "977"))
+
     def test_credentials_only_as_secrets(self) -> None:
         env = self.stack["services"]["geoipupdate"]["environment"]
         self.assertNotIn("GEOIPUPDATE_ACCOUNT_ID", env)
