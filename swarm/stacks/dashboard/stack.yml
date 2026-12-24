@@ -87,6 +87,7 @@ services:
       OIDC_BINDING_SECRET_FILE: /run/secrets/dashboard/oidc-binding-secret
       # The dashboard-sessions stack's Valkey (dnsrr, no VIP), on its overlay.
       OIDC_SESSION_REDIS_URL: redis://dashboard-sessions_valkey:6379/0
+      OIDC_SESSION_REDIS_PASSWORD_FILE: /run/secrets/session_store_password
       DASHBOARD_BFF_LOG_FILE: /logs/dashboard-bff/rewrite.jsonl
       TZ: Europe/Berlin
     volumes:
@@ -105,6 +106,13 @@ services:
       - type: bind
         source: /opt/stacks/apiary/logs/dashboard-bff
         target: /logs/dashboard-bff
+    secrets:
+      # The store's password, the one the dashboard-sessions stack starts with.
+      - source: session_store_password
+        target: session_store_password
+        uid: "1000"
+        gid: "1000"
+        mode: 0400
     # The image user is bun (1000). 977 = deploy-runner (the secrets), 963 =
     # apiary-live (the live view socket): the homeserver's GIDs, as in the
     # Compose .env (DEPLOY_RUNNER_GID, APIARY_LIVE_GID). Arcane's swarm
@@ -170,6 +178,11 @@ services:
         apiary.pause: never
         apiary.pause.reason: "the operator surface (scripts/honeypot-pause.sh NEVER, apiary-dashboard): a paused dashboard hides the stand-down being performed"
         apiary.probe: "http:3000/healthz"
+
+secrets:
+  session_store_password:
+    external: true
+    name: dashboard-sessions_password_v1
 
 networks:
   front:

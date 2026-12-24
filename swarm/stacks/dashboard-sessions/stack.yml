@@ -11,26 +11,43 @@
 # README.md has the way back.
 services:
   valkey:
-    image: valkey/valkey:9.2.2-alpine3.25@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    image: valkey/valkey:9.2.2-alpine3.25@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     labels:
       apiary.swarm.migration: dashboard-sessions
-    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    # The image's `valkey` user from the start, so nothing runs as root here.
+    user: "999:1000"
+    # The password reaches the server as configuration on its standard input:
+    # not on a command line, not in the environment, not in a file. Without it
+    # the task refuses to start.
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        password=$$(cat /run/secrets/session_store_password)
+        [ -n "$$password" ] || { echo "dashboard-sessions: the password secret is empty" >&2; exit 1; }
+        exec valkey-server - --save "" --appendonly no --maxmemory 128mb --maxmemory-policy noeviction <<EOF
+        requirepass $$password
+        EOF
+    secrets:
+      - source: password
+        target: session_store_password
+        uid: "999"
+        gid: "1000"
+        mode: 0400
     networks: [store]
     read_only: true
     volumes:
       # Long syntax: Arcane's stack deploy drops a short `tmpfs:` (#3888).
-      # Nothing is written here (no RDB, no AOF); the entrypoint only chowns it.
+      # Nothing is written here (no RDB, no AOF); it stands in for the image's volume.
       - type: tmpfs
         target: /data
         tmpfs:
           size: 16777216
-          mode: 0700
+          mode: 01777
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
-    # The image entrypoint chowns /data and then drops privileges.
-    cap_add: [CHOWN, SETUID, SETGID]
     healthcheck:
-      test: [CMD, valkey-cli, ping]
+      # Signs in as the dashboard does; the variable stays inside the check.
+      test: [CMD-SHELL, "REDISCLI_AUTH=$$(cat /run/secrets/session_store_password) valkey-cli ping | grep -qx PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -72,6 +89,11 @@ services:
       labels:
         apiary.pause: never
         apiary.pause.reason: "the dashboard's session store; apiary-dashboard is NEVER in scripts/honeypot-pause.sh, and a paused store signs everyone out"
+secrets:
+  # Created from stdin (README.md). The `dashboard` stack reads the same one.
+  password:
+    external: true
+    name: dashboard-sessions_password_v1
 networks:
   # Replaces the former non-attachable `session` overlay (10.200.4.0/24): a
   # deploy never changes an existing network, and the relay needs attachable.

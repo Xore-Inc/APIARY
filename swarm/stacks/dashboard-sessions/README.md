@@ -2,8 +2,7 @@
 
 The dashboard's memory-only Valkey (sessions and pending sign-ins) as a Swarm
 stack, live since swarm phase 9 leg C (2026-11-20). One replica pinned to the
-homeserver (`node.hostname == supermicro`), where the dashboard runs. Same
-image digest and flags as the Compose Valkey it replaced: no RDB, no AOF,
+homeserver (`node.hostname == supermicro`), where the dashboard runs. No RDB, no AOF,
 `maxmemory 128mb noeviction`. No published port (6379 is a decoy port that
 portbridge forwards to 10.8.0.2) and no host mount.
 
@@ -19,10 +18,33 @@ A new task starts empty: every redeploy that replaces the task (an image
 bump, a spec change) signs every user out once. Updates are stop-first, so
 sessions never split across two stores.
 
+## The password
+
+The store answers only with a password, a random value in the Swarm secret
+`dashboard-sessions_password_v1`. This stack and the `dashboard` stack read the
+same secret (`OIDC_SESSION_REDIS_PASSWORD_FILE` there). It is made once, before the first
+deploy, and never shown:
+
+```bash
+head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | ops/swarm/stackctl.py secret create dashboard-sessions_password_v1
+```
+
+To rotate it, create `_v2`, name it in both stack files, merge, then deploy
+`dashboard` and `dashboard-sessions` one after the other. Everyone signs in
+again once. Letters and digits only: the value stands on one line of the
+server's configuration.
+
+The dashboard may start first: a store without a password accepts it all
+the same. The other way round nobody can sign in until the dashboard
+has the password.
+
 ## Rollback
 
 The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
 "Rollback".
+
+Back to the image without a password: roll back this stack; the dashboard
+goes on with its password set and needs no change.
 
 A restart of the store signs every user out once. Never `stackctl remove` this
 stack (#3884); scale it to 0.
