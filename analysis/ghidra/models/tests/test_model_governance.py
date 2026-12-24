@@ -105,6 +105,65 @@ class GovernanceTests(unittest.TestCase):
             (DOCS_DIR / "approval-record.md").read_text(encoding="utf-8"),
         )
 
+    # --- #4331: a difference in wording is not drift -----------------------
+
+    def test_repo_digest_listed_with_its_tag_is_the_approved_one(self):
+        repository, _, digest = self.manifest["runtime"]["ollama_repo_digest"].partition("@")
+        snapshot = self.snapshot()
+        snapshot["runtime"]["repo_digests"] = [f"{repository}:1.2.3@{digest}"]
+        status = governance.evaluate_drift(self.manifest, snapshot)
+        self.assertEqual(status["runtime"]["codes"], [])
+
+    def test_repo_digest_of_another_repository_or_content_is_unknown(self):
+        repository, _, digest = self.manifest["runtime"]["ollama_repo_digest"].partition("@")
+        for reference in (
+            f"ghcr.io/somebody-else/base-ollama:1.2.3@{digest}",
+            f"{repository}:1.2.3@sha256:{'0' * 64}",
+        ):
+            snapshot = self.snapshot()
+            snapshot["runtime"]["repo_digests"] = [reference]
+            status = governance.evaluate_drift(self.manifest, snapshot)
+            self.assertEqual(status["runtime"]["codes"], ["ollama_repo_digest_unknown"])
+
+    def test_registry_port_is_not_mistaken_for_a_tag(self):
+        self.assertEqual(
+            governance._repository_digest("host:5000/img:1@sha256:ab"), "host:5000/img@sha256:ab"
+        )
+
+    def test_failed_image_inspect_says_so(self):
+        snapshot = self.snapshot()
+        del snapshot["runtime"]["repo_digests"]
+        snapshot["runtime"]["image_inspect_failed"] = True
+        status = governance.evaluate_drift(self.manifest, snapshot)
+        self.assertEqual(status["runtime"]["codes"], ["ollama_image_inspect_failed"])
+
+    def test_same_digest_and_size_ignore_the_descriptive_texts(self):
+        snapshot = self.snapshot()
+        for entry in snapshot["models"]:
+            entry["details"].update(parameter_size="9.0B", quantization_level="IQ4_XS")
+        status = governance.evaluate_drift(self.manifest, snapshot)
+        self.assertEqual(status["overall"], "approved")
+
+    def test_changed_digest_reports_real_text_differences_only(self):
+        artifact = self.manifest["slots"]["ghidra"]["artifact"]
+        artifact.update(parameter_size="9B", quantization="Q4_K_M (embeddings Q8)")
+        snapshot = self.snapshot()
+        entry = next(m for m in snapshot["models"] if m["name"] == artifact["tag"])
+        entry["digest"] = "0" * 64
+        entry["details"].update(parameter_size="9.0B", quantization_level="q4_k_m")
+        codes = governance.evaluate_drift(self.manifest, snapshot)["slots"]["ghidra"]["codes"]
+        self.assertEqual(codes, ["model_digest_changed"])
+        entry["details"].update(parameter_size="14.8B", quantization_level="Q8_0")
+        codes = governance.evaluate_drift(self.manifest, snapshot)["slots"]["ghidra"]["codes"]
+        self.assertEqual(
+            codes,
+            [
+                "model_digest_changed",
+                "model_parameter_size_changed",
+                "model_quantization_changed",
+            ],
+        )
+
     def test_digest_and_host_drift_are_independently_visible(self):
         ghidra_tag = self.manifest["slots"]["ghidra"]["artifact"]["tag"]
         # Every slot sharing this tag is really the same installed artifact
