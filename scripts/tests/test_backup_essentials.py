@@ -305,6 +305,15 @@ class BackupEssentialsTest(unittest.TestCase):
         self.assertIn("REQUIRED item missing: runbooks of the analysis", r.stderr)
         self.assertIn("runbooks of the analysis", self._read("./MANIFEST.txt"))
 
+    def test_working_tree_fallback_names_the_missing_module(self) -> None:
+        checkout = self._checkout(self._module())
+        self._git(checkout, "update-ref", "-d", "refs/remotes/origin/main")
+        r = self._run(env_extra={"MODULE_ORG": str(self.tmp / "org")})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("runbooks taken from its working tree", r.stderr)
+        self.assertIn("REQUIRED item missing: runbooks of the analysis", r.stderr)
+        self.assertEqual(self._read("./repo/docs/BACKUP-ESSENTIALS.md"), "from main\n")
+
     def test_runbooks_come_from_origin_main_not_the_working_tree(self) -> None:
         checkout = self._checkout(self._module())
         (checkout / "docs" / "BACKUP-ESSENTIALS.md").write_text("dirty working tree\n")

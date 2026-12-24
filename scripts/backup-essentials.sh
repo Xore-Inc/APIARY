@@ -705,10 +705,11 @@ if [ -d "$REPO_DIR/docs" ]; then
       tar -C "$staging/repo" -xf - 2>/dev/null || true
   else
     log "runbooks from $runbook_src"
-    if ! module_runbooks apiary-analysis; then
-      missing+=("runbooks of the analysis (repo/modules/apiary-analysis/)")
-      log "ERROR: REQUIRED item missing: ${missing[-1]}"
-    fi
+  fi
+  # Also after the fallback: the working tree holds no copy of a module.
+  if ! module_runbooks apiary-analysis; then
+    missing+=("runbooks of the analysis (repo/modules/apiary-analysis/)")
+    log "ERROR: REQUIRED item missing: ${missing[-1]}"
   fi
   # Keep only what a human reads or runs during a rebuild.
   find "$staging/repo" -type f \
