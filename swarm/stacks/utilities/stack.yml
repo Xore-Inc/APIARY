@@ -1,7 +1,5 @@
 # #4806 (#3587 phase D, step 2): the host watchdogs of honeypot-utilities as a
-# stack pinned to the homeserver. Same six containers as
-# arcane/home/honeypot-utilities/compose.yml, which keeps them defined behind
-# `profiles: [legacy]` as the rollback (see README.md next to this file).
+# stack pinned to the homeserver. Same six containers as under Compose before.
 #
 # Differences a stack forces, and what covers them:
 # - The three scripts and the reporter whitelist are versioned swarm configs

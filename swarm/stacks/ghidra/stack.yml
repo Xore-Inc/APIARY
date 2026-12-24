@@ -1,8 +1,6 @@
-# #4974 (epic #3587): the Ghidra tooling as one stack pinned to the
-# homeserver, in place of the Compose project `ghidra`
-# (analysis/ghidra/docker-compose.ghidra.yml, containers ghidra-*-1). The same
-# volumes and host ports; the Compose services stay there as the rollback
-# under the legacy profile (README.md).
+# #4974 (epic #3587): the Ghidra tooling as one stack pinned to the homeserver,
+# in place of the Compose project `ghidra`
+# (analysis/ghidra/docker-compose.ghidra.yml, containers ghidra-*-1).
 #
 # - ghidra, statictools: the CI builds of analysis/ghidra/service and
 #   analysis/ghidra/statictools (GHCR, by digest). No tool is removed.
@@ -29,7 +27,7 @@
 services:
   ghidra:
     # Headless Ghidra behind the REST/queue wrapper (analysis/ghidra/service).
-    image: ghcr.io/xore-inc/honeypot-ghidra@sha256:d71294d6617a762958ba683a6cb95d4370fbfe258a56a82086d790b18376f4f7
+    image: ghcr.io/xore-inc/honeypot-ghidra@sha256:a00548a1ec83daf3888f36006b7db43019261114674ff1a151bb28d076d19da8
     labels:
       apiary.swarm.migration: ghidra
     environment:
@@ -89,7 +87,7 @@ services:
 
   statictools:
     # ssdeep/tlsh, lief, capa and floss for the worker (analysis/ghidra/statictools).
-    image: ghcr.io/xore-inc/honeypot-ghidra-statictools@sha256:5c92e0ff617dc3bb020675a96a9e3132ae0d2e5b12ea6a1014c4e3434a2df672
+    image: ghcr.io/xore-inc/honeypot-ghidra-statictools@sha256:0a4879c84cf5a24825fca0018851999547cf13995f40b4c8cf83189892542d02
     labels:
       apiary.swarm.migration: ghidra
     read_only: true
@@ -125,7 +123,7 @@ services:
     # Rev·Deck, the analyst chat and workflows the worker drives through
     # REVDECK_API_BASE (http://127.0.0.1:19500, #4078). Triage does not go
     # through it.
-    image: ghcr.io/xore-inc/honeypot-revdeck@sha256:706170c5253f49b7f02398e2e4f8570ce8d2db96ac703e60d9990c4ebef72ce2
+    image: ghcr.io/xore-inc/honeypot-revdeck@sha256:a4db9262d4d4db3cff6fad412d8f639c6c3109de9b67f174882b6a0e29e138bb
     labels:
       apiary.swarm.migration: ghidra
     read_only: true
@@ -183,7 +181,7 @@ services:
 
   ollama-loopback:
     # socat 127.0.0.1:11434 -> ollama:11434 (the llm stack).
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0d97d92f26b1fcb9e1edc831287595f6ef14e027eacee61485478c5a94174640
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:51b8998e3e14568c4d91fa1ed8194cc3e459d710e39dae4d9ecd299fa09b858f
     labels:
       apiary.swarm.migration: ghidra
     command: ["TCP4-LISTEN:11434,fork,reuseaddr", "TCP4:ollama:11434"]

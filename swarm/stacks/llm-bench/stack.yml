@@ -1,9 +1,8 @@
 # #3587: the LLM benchmark Ollama (#4245) as a stack pinned to the homeserver,
 # in place of the Compose project `llm-bench` (analysis/llm-bench/compose.yml,
-# container llm-bench-ollama). Xore 2026-12-21: scaled to 0; a benchmark
-# pauses the `llm` and `ghidra` stacks, scales this one to 1, runs, and
-# restores everything (README.md). The Compose service stays as the rollback
-# under the legacy profile.
+# container llm-bench-ollama). Xore 2026-12-21: scaled to 0; a benchmark pauses
+# the `llm` and `ghidra` stacks, scales this one to 1, runs, and restores
+# everything (README.md).
 #
 # - bench-ollama: its own Ollama and model store, on the internal overlay
 #   `isolated` only, so it has no route out (no pulls, no telemetry) while it
@@ -100,7 +99,7 @@ services:
 
   relay:
     # socat 127.0.0.1:11436 -> bench-ollama:11434.
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0d97d92f26b1fcb9e1edc831287595f6ef14e027eacee61485478c5a94174640
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:51b8998e3e14568c4d91fa1ed8194cc3e459d710e39dae4d9ecd299fa09b858f
     labels:
       apiary.swarm.migration: llm-bench
     command: ["TCP4-LISTEN:11436,fork,reuseaddr", "TCP4:bench-ollama:11434"]
@@ -140,7 +139,6 @@ services:
       labels: *labels
 
 networks:
-  # Not `bench`: the legacy Compose project keeps its bridge llm-bench_bench.
   isolated:
     # internal: no default route for the benchmark Ollama.
     driver: overlay

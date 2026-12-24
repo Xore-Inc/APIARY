@@ -243,7 +243,9 @@ fn tanner_requests(hits: &[Value]) -> Vec<TannerRequest> {
     hits.iter()
         .filter_map(|hit| {
             let source = &hit["_source"];
-            let event = &source["honeypot"];
+            let sensor = source["event"]["sensor"].as_str().unwrap_or("tanner");
+            let scrubbed = secrets_boundary::scrub_event(sensor, &source["honeypot"]);
+            let event = scrubbed.as_ref().unwrap_or(&source["honeypot"]);
             if !event.is_object() {
                 return None;
             }
@@ -702,6 +704,10 @@ pub struct SensorOverview {
     pub top_lists: Vec<TopList>,
     /// The sensor's own units, where it has any.
     pub measures: Vec<SensorMeasure>,
+    /// The labels of this sensor's lists that only an administrator gets,
+    /// left out of `top_lists`. Absent from an administrator's answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub admin_only_lists: Vec<String>,
 }
 
 /// Which `honeypot.*` fields make a leaderboard for this sensor, and what
@@ -771,6 +777,17 @@ fn top_fields_for(sensor: &str) -> Vec<(&'static str, &'static str)> {
             ("honeypot.path", "paths requested"),
         ],
     }
+}
+
+/// The lists the caller's role gets, and the labels of the others: viewers get
+/// usernames, never passwords (`credential_view`), so a list over a password
+/// field is asked for an administrator only.
+fn lists_for_role(sensor: &str) -> (Vec<(&'static str, &'static str)>, Vec<String>) {
+    let restricted = crate::credential_view::accounts_only();
+    let (held_back, shown): (Vec<_>, Vec<_>) = top_fields_for(sensor).into_iter().partition(|(field, _)| {
+        restricted && crate::credential_view::is_secret_key(field.rsplit('.').next().unwrap_or(field))
+    });
+    (shown, held_back.into_iter().map(|(_, label)| label.to_string()).collect())
 }
 
 /// Quantities worth summing for this sensor, with how to render them.
@@ -869,7 +886,8 @@ pub async fn overview(
         "top_countries": {"terms": {"field": "source.geo.country_iso_code", "size": 10}},
     });
 
-    for (index, (field, _)) in top_fields_for(&sensor).iter().enumerate() {
+    let (lists, admin_only_lists) = lists_for_role(&sensor);
+    for (index, (field, _)) in lists.iter().enumerate() {
         aggs[format!("top_{index}")] = json!({"terms": {"field": field, "size": 10}});
     }
     let (runtime, measure_aggs) = measure_aggregations(&sensor);
@@ -919,7 +937,7 @@ pub async fn overview(
             .collect()
     };
 
-    let top_lists = top_fields_for(&sensor)
+    let top_lists = lists
         .iter()
         .enumerate()
         .filter_map(|(index, (_, label))| {
@@ -969,6 +987,7 @@ pub async fn overview(
         top_countries: rows_of(&a["top_countries"]),
         top_lists,
         measures,
+        admin_only_lists,
     }))
 }
 
@@ -1030,6 +1049,19 @@ mod tests {
             params.insert("page".into(), page.into());
             assert_eq!(event_request("mailoney", &params, true).unwrap_err().0, StatusCode::BAD_REQUEST);
         }
+    }
+
+    #[tokio::test]
+    async fn a_password_list_is_asked_for_an_administrator_only() {
+        let labels = |lists: &[(&str, &str)]| lists.iter().map(|(_, label)| label.to_string()).collect::<Vec<_>>();
+        let (lists, held_back) = lists_for_role("cowrie");
+        assert_eq!((labels(&lists), held_back), (labels(&top_fields_for("cowrie")), Vec::new()));
+        let (lists, held_back) = crate::credential_view::scope(true, async { lists_for_role("cowrie") }).await;
+        assert_eq!(labels(&lists), ["commands run", "usernames tried"]);
+        assert_eq!(held_back, ["passwords tried"]);
+        // A sensor without such a list is read the same by everyone.
+        let (lists, held_back) = crate::credential_view::scope(true, async { lists_for_role("mailoney") }).await;
+        assert_eq!((labels(&lists), held_back), (labels(&top_fields_for("mailoney")), Vec::new()));
     }
 
     // #3827: no measure may aggregate `stats` straight on the flattened
@@ -1178,9 +1210,8 @@ mod tests {
     fn a_tanner_request_is_untouched_by_this_boundary() {
         // tanner is out of #3213's scope, and this is the test that keeps
         // the scope a decision rather than an accident. `tanner_requests`
-        // has no boundary call in it at all, so a future edit that widened
-        // `CREDENTIAL_SENSORS` would not change this -- and one that wrongly
-        // added a scrub to the shared helper would fail it.
+        // reads through `scrub_event` like its neighbours, which leaves a
+        // tanner event as it is; widening `CREDENTIAL_SENSORS` fails here.
         let hit = json!({"_id": "t-1", "_source": {
             "@timestamp": "2026-09-01T00:00:00Z",
             "honeypot": {"sensor": "tanner", "method": "POST", "path": "/index.php", "username": "root", "password": "toor"}

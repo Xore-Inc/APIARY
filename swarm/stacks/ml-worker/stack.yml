@@ -1,7 +1,5 @@
 # #3592 (#3587 phase E, group 1): the Compose project ml-worker as a stack
-# pinned to the homeserver. Same worker, settings and model volume as
-# ml-worker/docker-compose.yml, whose service stays there as the rollback under
-# the legacy profile (README.md next to this file).
+# pinned to the homeserver.
 #
 # Differences a stack forces, and what covers them:
 # - The image is the CI build ghcr.io/xore-inc/honeypot-ml-worker, pinned by
@@ -17,7 +15,7 @@
 #   whose loop exited (the same as payload-analysis).
 services:
   ml-worker:
-    image: ghcr.io/xore-inc/honeypot-ml-worker@sha256:cafacaf3379b821707948c96d9b2f8ea073411c18963a51daacd7e85e40064c8
+    image: ghcr.io/xore-inc/honeypot-ml-worker@sha256:58fadc5570ebc57a4e4095235c825dbf69e1254aec9e20c5ac4d01c20be3c2a6
     entrypoint:
       - /bin/sh
       - -c

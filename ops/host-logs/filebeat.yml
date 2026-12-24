@@ -1,0 +1,48 @@
+# Sign-in, sudo and audit records of one host. Not deployed yet: README.md.
+filebeat.inputs:
+  - type: journald
+    id: host-signins
+    paths: [/var/log/journal]
+    seek: tail
+    include_matches.match:
+      - SYSLOG_IDENTIFIER=sshd
+      - SYSLOG_IDENTIFIER=sshd-session
+      - SYSLOG_IDENTIFIER=sudo
+      - SYSLOG_IDENTIFIER=su
+      - SYSLOG_IDENTIFIER=fail2ban-server
+    tags: [auth]
+  - type: filestream
+    id: host-audit
+    paths: [/var/log/audit/audit.log]
+    tags: [audit]
+    # Commands of accounts, changed identities and accounts, sign-ins. The rest
+    # of the audit log (service starts, crypto sessions) is most of its volume.
+    include_lines: ['type=(EXECVE|USER_AUTH|USER_LOGIN|USER_CMD|ADD_USER|DEL_USER|USER_CHAUTHTOK|AVC|ANOM_\w+) ']
+
+processors:
+  - add_fields:
+      target: host
+      fields: {role: "${HOST_ROLE}"}
+  # A command line can carry a value that belongs in no log.
+  - script:
+      lang: javascript
+      source: >
+        function process(event) {
+          var text = event.Get("message");
+          if (text) event.Put("message", text.replace(
+            /((?:pass(?:word)?|token|secret|api[-_]?key)[=: ]+)\S+/ig, "$1[removed]"));
+        }
+  - drop_fields:
+      fields: [agent, ecs, input, journald.custom]
+      ignore_missing: true
+
+queue.disk.max_size: 200MB
+output.elasticsearch:
+  hosts: ["${ES_HOSTS}"]
+  username: "${ES_USERNAME}"
+  password: "${ES_PASSWORD}"
+  ssl.certificate_authorities: [/etc/apiary/es-ca/ca.crt]
+  index: host-logs-v1
+setup.ilm.enabled: false
+setup.template.enabled: false
+logging.level: warning

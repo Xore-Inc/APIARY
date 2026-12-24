@@ -171,16 +171,34 @@ install_root_helpers() {
     /opt/github-ci-runner-helpers/es-doc-count-watch.py
   echo "installed /opt/github-ci-runner-helpers/es-doc-count-watch.{sh,py}"
 
+  # #2764: compose-drift-watch.py resolves every stack through this helper. It
+  # runs as root and returns only {"services": {name: restart_policy},
+  # "containers": [{Service, State}]}, never a value, an image or a command
+  # line, and it checks its own argument (a clean path under /var/dockge/stacks
+  # or /opt/stacks). The state directory keeps the healthcheck streaks (#3030).
+  install -m 0755 -o root -g root \
+    "$(dirname "$(readlink -f "$0")")/../compose-project-state.py" \
+    /opt/github-ci-runner-helpers/compose-project-state.py
+  if id "$RUNNER_USER" >/dev/null 2>&1; then
+    install -d -m 0755 -o "$RUNNER_USER" -g "$RUNNER_USER" /var/lib/compose-drift-watch
+    chown -R "$RUNNER_USER:$RUNNER_USER" /var/lib/compose-drift-watch
+  fi
+  # Replaced by the line for this account below.
+  rm -f /etc/sudoers.d/compose-drift-ro
+  echo "installed /opt/github-ci-runner-helpers/compose-project-state.py"
+
   local sudoers_file=/etc/sudoers.d/isolation-audit-github-deploy-runner
   local sudoers_tmp
   sudoers_tmp=$(mktemp)
   cat >"$sudoers_tmp" <<EOF
 # Managed by scripts/github-ci-runner/install-deploy-runner.sh (#2778).
 # Read-only commands scripts/isolation-audit.sh needs and cannot reach via
-# docker-group membership or libvirt-group membership alone. Do not widen
-# past exactly these three invocations.
+# docker-group membership or libvirt-group membership alone, and the watches'
+# read helpers.
 $RUNNER_USER ALL=(root) NOPASSWD: /usr/sbin/iptables -S FORWARD
-$RUNNER_USER ALL=(root) NOPASSWD: /usr/bin/ss -tlnp
+$RUNNER_USER ALL=(root) NOPASSWD: /usr/sbin/iptables -S INPUT
+$RUNNER_USER ALL=(root) NOPASSWD: /usr/sbin/iptables -S APIARY-SWARM-INPUT
+$RUNNER_USER ALL=(root) NOPASSWD: /usr/bin/firewall-cmd --list-all-zones
 $RUNNER_USER ALL=(root) NOPASSWD: /usr/sbin/aa-status
 # #3312: Diagnostics' source-health read. Takes no arguments; the helper
 # signs with the diagnostics service identity as root (#4422) and returns
@@ -189,6 +207,8 @@ $RUNNER_USER ALL=(root) NOPASSWD: /opt/github-ci-runner-helpers/dashboard-source
 # #4321: the doc-count watch's collect step. Takes no arguments; the helper
 # reads the watch's ES credential as root and returns only the JSON report.
 $RUNNER_USER ALL=(root) NOPASSWD: /opt/github-ci-runner-helpers/es-doc-count-watch.sh
+# #2764: the compose-drift watch's read helper (see above).
+$RUNNER_USER ALL=(root) NOPASSWD: /usr/bin/python3 /opt/github-ci-runner-helpers/compose-project-state.py *
 EOF
   if visudo -cf "$sudoers_tmp" >/dev/null 2>&1; then
     install -m 0440 -o root -g root "$sudoers_tmp" "$sudoers_file"
@@ -249,8 +269,8 @@ fi
 # run by Diagnostics' "Isolation invariants (#88)" step against this
 # runner) needs read access to libvirt (virsh net-info/net-dumpxml,
 # nwfilter-dumpxml) and NOPASSWD root for exactly the read-only host
-# commands it cannot reach any other way (iptables -S FORWARD, ss -tlnp,
-# aa-status). Plain `docker ps`/`docker inspect`/`docker network inspect`
+# commands it cannot reach any other way (iptables -S for three chains,
+# firewall-cmd --list-all-zones, aa-status). Plain `docker ps`/`docker inspect`/`docker network inspect`
 # are already covered by docker-group membership above and the script no
 # longer routes those through sudo. Nothing here is broader than the
 # audit script's own use, and nothing here touches github-ci-runner --

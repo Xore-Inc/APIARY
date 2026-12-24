@@ -1,9 +1,12 @@
-# CAPEv2's systemd/cape.service (uv era, upstream 358794af), with two
+# CAPEv2's systemd/cape.service (uv era, upstream 358794af), with three
 # additions for this host (#4049):
 #   * Requires= and After= the detonation-bridge isolation unit, so the
 #     scheduler never starts without the virbr-cape host table loaded. The
 #     machinery (capekvm.py) also runs the isolation gate before every boot.
 #   * After= the CAPE INetSim, the guest's resolver and default router.
+#   * ExecStartPre= waits for the cape-mongo stack: the scheduler exits when
+#     its database does not answer, and after a boot Swarm starts that task
+#     later than systemd starts this unit.
 # User=cape is upstream's own least-privilege choice; cape's membership in
 # the libvirt and kvm groups is what lets it manage win11-cape.
 [Unit]
@@ -19,11 +22,13 @@ WorkingDirectory=/opt/CAPEv2/
 Environment=PYTHONUNBUFFERED=1
 Environment=UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python
 Environment=UV_PYTHON_DOWNLOADS=never
+ExecStartPre=/usr/local/bin/uv run --no-sync python -c 'import pymongo; pymongo.MongoClient("mongodb://127.0.0.1:27018", serverSelectionTimeoutMS=240000).admin.command("ping")'
 ExecStart=/usr/local/bin/uv run --no-sync python cuckoo.py
 User=cape
 Group=cape
 Restart=always
 RestartSec=5m
+TimeoutStartSec=5m
 KillMode=mixed
 TimeoutStopSec=4m
 LimitNOFILE=100000

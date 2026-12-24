@@ -29,7 +29,9 @@ const ML_ACK_INDEX: &str = "dashboard-ml-anomaly-ack-v1";
 const DISPOSITION_STATUSES: [&str; 3] = ["false_positive", "true_positive", "benign_known"];
 
 fn bad_gateway(error: anyhow::Error) -> (StatusCode, String) {
-    (StatusCode::BAD_GATEWAY, error.to_string())
+    // The store's own words (index names, shard detail) go to the log.
+    tracing::error!(error = %error, "detail read failed");
+    (StatusCode::BAD_GATEWAY, "analysis store unavailable".into())
 }
 
 async fn one_doc(

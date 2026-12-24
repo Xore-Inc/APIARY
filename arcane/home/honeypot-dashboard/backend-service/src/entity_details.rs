@@ -375,16 +375,33 @@ fn fleet_exclusion() -> Vec<Value> {
 /// `events::attacker_ip` reads the same fields.
 const FALLBACK_ADDRESS_FIELDS: &[&str] = &["honeypot.src_ip", "honeypot.data.connection.remote_ip"];
 
+/// `FLEET_CIDRS` as text prefixes, for the fallback fields: they are keywords,
+/// so a CIDR in a `terms` clause would only match itself. The single addresses
+/// (`0.0.0.0`, `::1`, `::`) are listed by `fallback_exclusion`.
+fn fleet_prefixes() -> Vec<String> {
+    let mut prefixes: Vec<String> = ["127.", "10.", "192.168.", "169.254.", "fc", "fd", "fe8", "fe9", "fea", "feb"].map(String::from).to_vec();
+    prefixes.extend((16..32).map(|second| format!("172.{second}.")));
+    prefixes
+}
+
+/// The filter that keeps the fleet's own addresses out of one fallback field.
+fn fallback_exclusion(field: &str) -> Value {
+    let mut own = crate::dashboard::self_addresses();
+    own.extend(["0.0.0.0", "::1", "::"].map(String::from));
+    let mut clauses = vec![json!({"terms": {field: own}})];
+    clauses.extend(fleet_prefixes().into_iter().map(|prefix| json!({"prefix": {field: prefix}})));
+    json!({"bool": {"must_not": clauses}})
+}
+
 /// Distinct-address sub-aggregations: `source.ip`, plus the fallback fields on
 /// rows without one, minus the fleet's own addresses. The total is the largest
 /// of them (a lower bound).
 fn source_card_aggs() -> Vec<(String, Value)> {
-    let own = crate::dashboard::self_addresses();
     let fallback: serde_json::Map<String, Value> = FALLBACK_ADDRESS_FIELDS
         .iter()
         .enumerate()
         .map(|(index, field)| {
-            (format!("f{index}"), json!({"filter": {"bool": {"must_not": [{"terms": {*field: own}}]}}, "aggs": {"v": {"cardinality": {"field": field}}}}))
+            (format!("f{index}"), json!({"filter": fallback_exclusion(field), "aggs": {"v": {"cardinality": {"field": field}}}}))
         })
         .collect();
     vec![
@@ -404,11 +421,10 @@ fn source_total(parent: &Value) -> u64 {
 /// Top-address aggregations named `name` and `name_fb`, merged by
 /// `merged_sources`. The fallback terms leave the fleet's own addresses out.
 fn source_terms_aggs(name: &str, size: u64) -> Vec<(String, Value)> {
-    let own = crate::dashboard::self_addresses();
     let fallback: serde_json::Map<String, Value> = FALLBACK_ADDRESS_FIELDS
         .iter()
         .enumerate()
-        .map(|(index, field)| (format!("f{index}"), json!({"terms": {"field": field, "size": size, "exclude": own}})))
+        .map(|(index, field)| (format!("f{index}"), json!({"filter": fallback_exclusion(field), "aggs": {"v": {"terms": {"field": field, "size": size}}}})))
         .collect();
     vec![
         (name.to_string(), json!({"terms": {"field": "source.ip", "size": size}})),
@@ -430,7 +446,7 @@ fn merged_sources(parent: &Value, name: &str, size: usize) -> Vec<(String, u64)>
     };
     add(&parent[name]);
     for index in 0..FALLBACK_ADDRESS_FIELDS.len() {
-        add(&parent[format!("{name}_fb")][format!("f{index}")]);
+        add(&parent[format!("{name}_fb")][format!("f{index}")]["v"]);
     }
     let mut rows: Vec<(String, u64)> = counts.into_iter().collect();
     rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -455,8 +471,30 @@ fn ioc_scope(filters: Vec<Value>, extra_must_not: Vec<Value>) -> Value {
     json!({"bool": {"filter": filters, "must_not": must_not}})
 }
 
+/// The window clause of a `range`: `now-<window>`, or one of the timeline's
+/// two further forms (`timeline_window`), a `<start>..<end>` span and `all`.
 fn time_range(range: &str) -> Value {
-    json!({"range": {"@timestamp": {"gte": range}}})
+    match range.split_once("..") {
+        Some((start, end)) => json!({"range": {"@timestamp": {"gte": start, "lte": end}}}),
+        None if range == "all" => json!({"exists": {"field": "@timestamp"}}),
+        None => json!({"range": {"@timestamp": {"gte": range}}}),
+    }
+}
+
+/// The timeline's window: the five windows, every event on record (`all`) or
+/// a custom span, written the way the events endpoint takes both.
+fn timeline_window(value: &Option<String>) -> Result<String, (StatusCode, String)> {
+    if value.as_deref() == Some("all") {
+        return Ok("all".to_string());
+    }
+    match crate::events::since_span(value.as_deref()) {
+        Some(Ok((start, end))) => {
+            let text = |at: chrono::DateTime<chrono::Utc>| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            Ok(format!("{}..{}", text(start), text(end)))
+        }
+        Some(Err(error)) => Err((StatusCode::BAD_REQUEST, error.replacen("since", "range", 1))),
+        None => range_or(value, "24h"),
+    }
 }
 
 /// `now-<window>` for an optional `range` parameter, falling back to
@@ -789,6 +827,10 @@ pub struct IocDetailQuery {
 pub struct TimelineQuery {
     pub range: Option<String>,
     pub limit: Option<u64>,
+    pub size: Option<usize>,
+    pub page: Option<usize>,
+    pub cursor: Option<String>,
+    pub kind: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -902,7 +944,7 @@ fn detected_events_body(value: &str) -> Value {
         "size": DETECTED_EVENTS_CAP,
         "_source": ["event.id"],
         "sort": [{"@timestamp": {"order": "desc"}}],
-        "query": {"term": {"threat.technique.id": value}}
+        "query": {"bool": {"filter": [{"term": {"threat.technique.id": value}}], "must_not": [crate::detections::withdrawn()]}}
     })
 }
 
@@ -1051,13 +1093,18 @@ pub async fn ioc_catalog(State(state): State<AppState>, Query(query): Query<IocC
     if size == 0 || size > CATALOG_MAX_SIZE {
         return Err((StatusCode::BAD_REQUEST, format!("size must be 1-{CATALOG_MAX_SIZE}")));
     }
-    let defs: Vec<&'static IocKindDef> = match query.kind.as_deref().map(str::trim).filter(|kind| !kind.is_empty()) {
+    let mut defs: Vec<&'static IocKindDef> = match query.kind.as_deref().map(str::trim).filter(|kind| !kind.is_empty()) {
         Some(kind) => vec![ioc_kind(kind).ok_or((StatusCode::BAD_REQUEST, format!("unknown ioc kind '{kind}'")))?],
         None => IOC_KINDS.iter().collect(),
     };
     let q = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
     if q.is_some_and(|q| q.len() > 256) {
         return Err((StatusCode::BAD_REQUEST, "q too long".into()));
+    }
+    if q.is_some() && crate::credential_view::accounts_only() {
+        // A viewer's answer has no credential and password rows, so a
+        // viewer's text is not looked up in them either.
+        defs.retain(|def| !def.secret);
     }
     let body = catalog_body(&range, &defs, q, size);
     // #3910: the dashboard's catalog request (every kind, `range=30d`,
@@ -1511,6 +1558,10 @@ fn identity_ips(doc: &Value) -> Vec<String> {
 
 const TIMELINE_DEFAULT_LIMIT: u64 = 100;
 const TIMELINE_MAX_LIMIT: u64 = 500;
+const TIMELINE_MAX_PAGE: usize = 100;
+/// The kinds an item can have, with the names the filter shows.
+const TIMELINE_KINDS: &[(&str, &str)] =
+    &[("event", "Event"), ("alert", "Alert"), ("capture", "Payload capture"), ("canary", "Canarytoken"), ("anomaly", "ML anomaly"), ("llm", "LLM analysis")];
 
 fn timeline_events_body(entity: &Entity, range: &str, limit: u64) -> Value {
     json!({"size": limit, "track_total_hits": true, "sort": [{"@timestamp": {"order": "desc"}}], "query": entity_scope(entity, range)})
@@ -1555,10 +1606,22 @@ fn event_item(hit: &Value) -> Option<Value> {
     } else if row.kind == Some("download") && !pivots.shasum.is_empty() {
         timeline_item(id, at, "capture", format!("Payload captured: {}…", short(&pivots.shasum)), detail, severity, format!("/payloads/{}", pivots.shasum))
     } else {
-        let title = if row.detail.is_empty() { row.kind.unwrap_or("event").to_string() } else { row.detail.clone() };
+        // The title is the recorded line itself when the event has one: the
+        // item says so (`recorded`) and carries the line's reading (#5133),
+        // whose offsets then count into the title. A title that is only the
+        // kind of the event is ours, and has neither.
+        let recorded = !row.detail.is_empty();
+        let title = if recorded { row.detail.clone() } else { row.kind.unwrap_or("event").to_string() };
         let service = [row.proto.to_uppercase(), row.port.clone()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
         let detail = if service.is_empty() { detail } else { format!("{detail} · {service}") };
-        timeline_item(id, at, "event", title, detail, severity, format!("/events/{id}"))
+        let mut item = timeline_item(id, at, "event", title, detail, severity, format!("/events/{id}"));
+        if recorded {
+            item["recorded"] = json!(true);
+            if let Some(reading) = &row.reading {
+                item["reading"] = json!(reading);
+            }
+        }
+        item
     };
     Some(item)
 }
@@ -1665,18 +1728,24 @@ fn entity_json(entity: &Entity) -> Value {
 #[utoipa::path(get, path = "/api/v1/entities/{id}/timeline", summary = "Chronological activity for one entity: events, alerts, canary triggers, ML anomalies and LLM analyses.",
     params(
         ("id" = inline(String), Path, description = "Entity id `kind:value`: ip:1.2.3.4 (alias source:), cidr:1.2.3.0/24 (network:; encode the slash), asn:13335, session:<id>, payload:<sha256> (hash:), identity:<attackers-v1 id>, campaign:<cidr>, cluster:<kind>:<value>, ioc:<kind>:<value>. A bare id is inferred: address, CIDR, AS<n>, 32/40/64-digit hex hash, else session."),
-        ("range" = inline(Option<String>), Query, description = "1h, 6h, 24h (default), 7d or 30d."),
-        ("limit" = inline(Option<u64>), Query, description = "Items to return, 1-500 (default 100).")
+        ("range" = inline(Option<String>), Query, description = "1h, 6h, 24h (default), 7d, 30d, `all` for every event on record, or a span `<start>..<end>` of two UTC instants (RFC 3339 or 2026-11-01T00:00Z)."),
+        ("limit" = inline(Option<u64>), Query, description = "Items to return, 1-500 (default 100). Without `size` only."),
+        ("size" = inline(Option<usize>), Query, description = "Items per page, 1-100 (apiary-dashboard#450). With it the answer is one page of the newest 500 items and carries `paging`, `kinds`, `kind` and `note`."),
+        ("page" = inline(Option<usize>), Query, description = "With `size`: the 1-based page; past the last page answers the last."),
+        ("cursor" = inline(Option<String>), Query, description = "With `size`: the `next` or `prev` cursor of an earlier answer. Replaces `page`; items that arrived since do not shift the page."),
+        ("kind" = inline(Option<String>), Query, description = "With `size`: only event, alert, capture, canary, anomaly or llm; `all` is every kind.")
     ),
     responses(
-        (status = 200, description = "{id, entity: {kind, value}, range, total, items: [{id, at, kind, title, detail, severity, href}]}, newest first. kind is event, alert, capture, canary, anomaly or llm; severity is critical/high/medium/low/info or null; href is the dashboard route of the record. total is the number of items found before the limit. Nothing in range is an empty `items` list. ML anomalies match the entity's address or the ids of its returned events; LLM analyses its address, sessions or payload hash. Fleet addresses are excluded.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "{id, entity: {kind, value}, range, total, items: [{id, at, kind, title, detail, severity, href}]}, newest first. kind is event, alert, capture, canary, anomaly or llm; severity is critical/high/medium/low/info or null; href is the dashboard route of the record. total is the number of items found before the limit. Nothing in range is an empty `items` list. With `size` also paging: {page, pages, size, total, next, prev, range_text}, kinds: [{value, label}] counted over every listed item, kind, and note (null, or how many events the range has beyond the listed ones). ML anomalies match the entity's address or the ids of its returned events; LLM analyses its address, sessions or payload hash. Fleet addresses are excluded.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Malformed id, bad range or bad limit.", body = String),
         (status = 404, description = "Identity or campaign does not exist, or the id is a fleet address.", body = String),
         (status = 502, description = "Elasticsearch failed.", body = String)
     ), security(("serviceToken" = [])))]
 pub async fn entity_timeline(State(state): State<AppState>, Path(id): Path<String>, Query(query): Query<TimelineQuery>) -> Response {
-    let range = range_or(&query.range, "24h")?;
-    let limit = query.limit.unwrap_or(TIMELINE_DEFAULT_LIMIT);
+    let range = timeline_window(&query.range)?;
+    let paged = timeline_page(&query)?;
+    // Pages are cut from everything one read may hold.
+    let limit = if paged.is_some() { TIMELINE_MAX_LIMIT } else { query.limit.unwrap_or(TIMELINE_DEFAULT_LIMIT) };
     if limit == 0 || limit > TIMELINE_MAX_LIMIT {
         return Err((StatusCode::BAD_REQUEST, format!("limit must be 1-{TIMELINE_MAX_LIMIT}")));
     }
@@ -1697,7 +1766,72 @@ pub async fn entity_timeline(State(state): State<AppState>, Path(id): Path<Strin
         async { match llm_body { Some(body) => state.es.search_index(&["llm-analysis"], body).await, None => Ok(Value::Null) } },
     )
     .map_err(bad_gateway)?;
-    Ok((StatusCode::OK, Json(timeline_response(&entity, &range, limit as usize, &events, &ml, &llm))))
+    let answer = timeline_response(&entity, &range, limit as usize, &events, &ml, &llm);
+    let answer = match paged {
+        Some(page) => paged_timeline(answer, &page, total(&events)),
+        None => answer,
+    };
+    Ok((StatusCode::OK, Json(answer)))
+}
+
+/// Which page of the timeline a caller wants (apiary-dashboard#450).
+struct TimelinePage {
+    size: usize,
+    page: Option<usize>,
+    cursor: Option<crate::keyset_cursor::KeyCursor>,
+    kind: Option<String>,
+}
+
+/// The page asked for; none without `size`, the answer older callers know.
+fn timeline_page(query: &TimelineQuery) -> Result<Option<TimelinePage>, (StatusCode, String)> {
+    let bad = |message: String| (StatusCode::BAD_REQUEST, message);
+    let Some(size) = query.size else { return Ok(None) };
+    if size == 0 || size > TIMELINE_MAX_PAGE {
+        return Err(bad(format!("size must be 1-{TIMELINE_MAX_PAGE}")));
+    }
+    let kind = query.kind.clone().filter(|kind| !kind.is_empty() && kind != "all");
+    if let Some(kind) = kind.as_deref().filter(|kind| !TIMELINE_KINDS.iter().any(|(id, _)| id == kind)) {
+        return Err(bad(format!("kind {kind:?} is not a timeline kind")));
+    }
+    let cursor = crate::keyset_cursor::decode(query.cursor.as_deref()).map_err(bad)?;
+    Ok(Some(TimelinePage { size, page: query.page, cursor, kind }))
+}
+
+/// One page of the merged timeline: the items of the wanted kind, the kinds
+/// with their counts, the pager, and a note when the range has more events
+/// than the timeline lists.
+fn paged_timeline(mut answer: Value, want: &TimelinePage, events_in_range: u64) -> Value {
+    let all = answer["items"].as_array().cloned().unwrap_or_default();
+    let count = |kind: &str| all.iter().filter(|item| item["kind"] == kind).count();
+    let label = |name: &str, n: usize| format!("{name} ({})", crate::display::count(n as u64));
+    let mut kinds = vec![json!({"value": "all", "label": label("All", all.len())})];
+    kinds.extend(
+        TIMELINE_KINDS
+            .iter()
+            .map(|(id, name)| (id, name, count(id)))
+            .filter(|(id, _, n)| *n > 0 || want.kind.as_deref() == Some(id))
+            .map(|(id, name, n)| json!({"value": id, "label": label(name, n)})),
+    );
+    let listed: Vec<&Value> = all.iter().filter(|item| want.kind.as_deref().is_none_or(|kind| item["kind"] == kind)).collect();
+    let key = |i: usize| vec![listed[i]["kind"].clone(), listed[i]["id"].clone()];
+    let window = crate::keyset_cursor::window(listed.len(), want.size, want.cursor.as_ref(), want.page, key);
+    let shown: Vec<Value> = listed[window.start..window.end].iter().map(|item| (*item).clone()).collect();
+    let page = window.page(want.size);
+    answer["paging"] =
+        crate::keyset_cursor::paging(page, want.size, window.start, shown.len(), listed.len(), (window.next, window.prev));
+    answer["kinds"] = json!(kinds);
+    answer["kind"] = json!(want.kind.as_deref().unwrap_or("all"));
+    answer["note"] = if events_in_range > TIMELINE_MAX_LIMIT {
+        json!(format!(
+            "The timeline lists the newest {} entries. This time range has {} events.",
+            crate::display::count(all.len() as u64),
+            crate::display::count(events_in_range)
+        ))
+    } else {
+        Value::Null
+    };
+    answer["items"] = json!(shown);
+    answer
 }
 
 /// The timeline document from the three store responses (`Null` for a store
@@ -2245,6 +2379,7 @@ mod tests {
         let body = rendered(&detected_events_body("T1071.001"));
         assert!(body.contains(r#""term":{"threat.technique.id":"T1071.001"}"#), "{body}");
         assert!(body.contains(r#""size":5000"#), "{body}");
+        assert!(body.contains("detection.withdrawn_at"), "{body}");
     }
 
     #[test]
@@ -2612,7 +2747,7 @@ mod tests {
                 "first": {"value_as_string": "2026-10-01T00:00:00.000Z"}, "last": {"value_as_string": "2026-10-09T10:00:00.000Z"},
                 "sensors": {"buckets": [{"key": "cowrie", "doc_count": 3}]},
                 "sources": {"buckets": [{"key": "203.0.113.7", "doc_count": 2}]},
-                "sources_fb": {"f0": {"buckets": [{"key": "198.51.100.9", "doc_count": 1}]}, "f1": {"buckets": []}},
+                "sources_fb": {"f0": {"v": {"buckets": [{"key": "198.51.100.9", "doc_count": 1}]}}, "f1": {"v": {"buckets": []}}},
                 "count_sources": {"value": 1}, "count_sources_fb": {"f0": {"v": {"value": 2}}, "f1": {"v": {"value": 0}}},
                 "sessions": {"buckets": [{"key": "s1", "doc_count": 3, "first": {"value_as_string": "a"}, "last": {"value_as_string": "b"}}]},
                 "session_count": {"value": 1}
@@ -2802,6 +2937,31 @@ mod tests {
         let item = event_item(&login).unwrap();
         assert_eq!(item["kind"], "event");
         assert!(item["detail"].as_str().unwrap().starts_with("203.0.113.7 · cowrie"));
+        // The title is the recorded line: the item says so and carries the
+        // line's reading, with offsets that lie inside the title (#5133).
+        assert_eq!(item["recorded"], true);
+        let title = item["title"].as_str().unwrap();
+        let clauses = item["reading"]["clauses"].as_array().expect("a refused sign-in has a reading");
+        assert!(!clauses.is_empty());
+        for clause in clauses {
+            assert!(clause["rule"].as_str().is_some_and(|rule| !rule.is_empty()));
+            if let (Some(start), Some(end)) = (clause["start"].as_u64(), clause["end"].as_u64()) {
+                assert!(start < end && end as usize <= title.encode_utf16().count(), "the marked part lies inside the title");
+            }
+        }
+        // An alert's title is the signature, a capture's and a canary's are
+        // our words: none of them is a recorded line, none has a reading.
+        for other in [&alert, &capture, &canary] {
+            let item = event_item(other).unwrap();
+            assert!(item.get("recorded").is_none() && item.get("reading").is_none(), "{}", item["kind"]);
+        }
+        // An event without a line of its own is titled by its kind: ours.
+        let bare = json!({"_id": "b1", "_source": {"@timestamp": "2026-10-09T10:00:04Z", "event": {"sensor": "unknown-sensor"}, "source": {"ip": "203.0.113.7"}}});
+        if let Some(item) = event_item(&bare) {
+            if item["title"] == "event" {
+                assert!(item.get("recorded").is_none() && item.get("reading").is_none());
+            }
+        }
         assert!(event_item(&json!({"_id": "x", "_source": {}})).is_none(), "a hit without a timestamp is skipped");
     }
 
@@ -2854,6 +3014,65 @@ mod tests {
         assert_eq!((empty["total"].clone(), empty["items"].clone()), (json!(0), json!([])));
     }
 
+    fn timeline_query(size: Option<usize>, kind: Option<&str>) -> TimelineQuery {
+        TimelineQuery { range: None, limit: None, size, page: None, cursor: None, kind: kind.map(String::from) }
+    }
+
+    #[test]
+    fn a_timeline_page_is_asked_for_by_size_and_checked() {
+        assert!(timeline_page(&timeline_query(None, Some("nonsense"))).unwrap().is_none(), "older callers name no size");
+        assert!(timeline_page(&timeline_query(Some(0), None)).is_err());
+        assert!(timeline_page(&timeline_query(Some(101), None)).is_err());
+        assert!(timeline_page(&timeline_query(Some(50), Some("nonsense"))).is_err());
+        assert!(timeline_page(&timeline_query(Some(50), Some("all"))).unwrap().unwrap().kind.is_none());
+        let junk = TimelineQuery { cursor: Some("junk".into()), ..timeline_query(Some(50), None) };
+        assert!(timeline_page(&junk).is_err());
+    }
+
+    #[test]
+    fn the_pages_hold_every_item_once_even_when_newer_ones_arrive() {
+        let items = |newer: usize| -> Vec<Value> {
+            (0..newer + 120).map(|i| json!({"id": format!("e{}", newer + 120 - i), "kind": if i % 10 == 0 { "alert" } else { "event" }})).collect()
+        };
+        let read = |newer: usize, cursor: Option<&str>, kind: Option<&str>| {
+            let query = TimelineQuery { cursor: cursor.map(String::from), ..timeline_query(Some(50), kind) };
+            paged_timeline(json!({"items": items(newer)}), &timeline_page(&query).unwrap().unwrap(), 120)
+        };
+        let ids = |answer: &Value| answer["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let first = read(0, None, None);
+        assert_eq!((ids(&first).len(), first["paging"]["pages"].clone(), first["paging"]["range_text"].clone()), (50, json!(3), json!("1–50 of 120")));
+        assert_eq!(first["kinds"], json!([{"value": "all", "label": "All (120)"}, {"value": "event", "label": "Event (108)"}, {"value": "alert", "label": "Alert (12)"}]));
+        assert!(first["note"].is_null());
+        // Ten newer items push the list down; the next page still follows on.
+        let second = read(10, first["paging"]["next"].as_str(), None);
+        assert_eq!(ids(&second).first().map(String::as_str), Some("e70"));
+        let alerts = read(0, None, Some("alert"));
+        assert_eq!((ids(&alerts).len(), alerts["paging"]["pages"].clone(), alerts["kind"].clone()), (12, json!(1), json!("alert")));
+        let none = read(0, None, Some("llm"));
+        assert_eq!((ids(&none).len(), none["kinds"][3].clone()), (0, json!({"value": "llm", "label": "LLM analysis (0)"})));
+    }
+
+    #[test]
+    fn a_timeline_reads_all_time_and_a_custom_span() {
+        let window = |text: &str| timeline_window(&Some(text.to_string()));
+        assert_eq!(timeline_window(&None).unwrap(), "now-24h");
+        assert_eq!(window("7d").unwrap(), "now-7d");
+        assert_eq!(time_range(&window("all").unwrap()), json!({"exists": {"field": "@timestamp"}}));
+        assert_eq!(
+            time_range(&window("2026-11-01T00:00Z..2026-11-02T06:30Z").unwrap()),
+            json!({"range": {"@timestamp": {"gte": "2026-11-01T00:00:00Z", "lte": "2026-11-02T06:30:00Z"}}})
+        );
+        assert!(window("2026-11-02T00:00Z..2026-11-01T00:00Z").is_err());
+        assert!(window("90d").is_err());
+    }
+
+    #[test]
+    fn a_timeline_that_leaves_events_out_says_so() {
+        let page = timeline_page(&timeline_query(Some(50), None)).unwrap().unwrap();
+        let answer = paged_timeline(json!({"items": [{"id": "e1", "kind": "event"}]}), &page, 12_345);
+        assert_eq!(answer["note"], "The timeline lists the newest 1 entries. This time range has 12,345 events.");
+    }
+
     #[test]
     fn hit_sessions_read_every_session_field_once() {
         let hits = vec![
@@ -2899,9 +3118,9 @@ mod tests {
     fn scope_result() -> Value {
         json!({"aggregations": {
             "sources": {"buckets": [{"key": "203.0.113.7", "doc_count": 30}, {"key": "203.0.113.9", "doc_count": 3}]},
-            "sources_fb": {"f0": {"buckets": [{"key": "198.51.100.4", "doc_count": 2}]}, "f1": {"buckets": []}},
+            "sources_fb": {"f0": {"v": {"buckets": [{"key": "198.51.100.4", "doc_count": 2}]}}, "f1": {"v": {"buckets": []}}},
             "addresses": {"buckets": [{"key": "203.0.113.7", "doc_count": 30}, {"key": "203.0.113.9", "doc_count": 3}]},
-            "addresses_fb": {"f0": {"buckets": []}, "f1": {"buckets": []}},
+            "addresses_fb": {"f0": {"v": {"buckets": []}}, "f1": {"v": {"buckets": []}}},
             "sessions": {"buckets": [{"key": "s1", "doc_count": 5, "last": {"value_as_string": "2026-10-09T10:00:00Z"}}, {"key": "s2", "doc_count": 1}]},
             "payloads": {"buckets": [{"key": "aaaa", "doc_count": 4}, {"key": "bbbb", "doc_count": 2}]},
             "fingerprints": {"v": {"buckets": [
@@ -2923,7 +3142,7 @@ mod tests {
         assert_eq!(merged, vec![("203.0.113.7".to_string(), 30), ("203.0.113.9".to_string(), 3), ("198.51.100.4".to_string(), 2)]);
         assert_eq!(merged_sources(&scope_result()["aggregations"], "sources", 2).len(), 2);
         let fallback_terms = rendered(&source_terms_aggs("sources", 10)[1].1);
-        assert!(fallback_terms.contains("\"exclude\"") && fallback_terms.contains("10.8.0.1"), "the tunnel peer is never listed: {fallback_terms}");
+        assert!(fallback_terms.contains("\"must_not\"") && fallback_terms.contains("10.8.0.1"), "the tunnel peer is never listed: {fallback_terms}");
     }
 
     #[test]
@@ -2932,6 +3151,29 @@ mod tests {
         assert_eq!(source_total(&json!({})), 0);
         let fallback = rendered(&source_card_aggs()[1].1);
         assert!(fallback.contains("10.8.0.1"), "fleet peer is not a source: {fallback}");
+    }
+
+    /// The fallback fields are keywords, so the fleet's ranges are left out by
+    /// prefix: every range of `FLEET_CIDRS` has to be covered.
+    #[test]
+    fn fallback_addresses_leave_out_the_fleets_ranges() {
+        let prefixes = fleet_prefixes();
+        let listed = |ip: &str| !prefixes.iter().any(|prefix| ip.starts_with(prefix.as_str()));
+        for ip in ["127.0.0.1", "10.8.0.1", "172.16.0.9", "172.31.255.1", "192.168.42.15", "169.254.1.1", "fc00::1", "fd12::1", "fe80::1", "febf::1"] {
+            assert!(!listed(ip), "{ip} is ours");
+            assert!(crate::events::is_fleet_address(ip), "{ip}");
+        }
+        for ip in ["203.0.113.7", "172.15.0.1", "172.32.0.1", "100.64.0.1", "11.0.0.1", "192.169.0.1", "2001:db8::1", "fec0::1"] {
+            assert!(listed(ip), "{ip} is not ours");
+        }
+        for aggs in [source_card_aggs()[1].1.clone(), source_terms_aggs("sources", 10)[1].1.clone()] {
+            for index in 0..FALLBACK_ADDRESS_FIELDS.len() {
+                let field = FALLBACK_ADDRESS_FIELDS[index];
+                let clauses = rendered(&aggs["aggs"][format!("f{index}")]["filter"]);
+                assert!(clauses.contains(&format!("{{\"prefix\":{{\"{field}\":\"192.168.\"}}}}")), "{clauses}");
+                assert!(clauses.contains("\"::1\""), "{clauses}");
+            }
+        }
     }
 
     #[test]
@@ -3017,8 +3259,8 @@ mod tests {
     #[test]
     fn stage_two_groups_label_each_shared_pivot() {
         let shared = json!({"aggregations": {
-            "payload": {"v": {"buckets": [{"key": "198.51.100.1", "doc_count": 4}]}, "v_fb": {"f0": {"buckets": []}, "f1": {"buckets": []}}},
-            "subnet": {"v": {"buckets": []}, "v_fb": {"f0": {"buckets": [{"key": "203.0.113.8", "doc_count": 2}]}, "f1": {"buckets": []}}}
+            "payload": {"v": {"buckets": [{"key": "198.51.100.1", "doc_count": 4}]}, "v_fb": {"f0": {"v": {"buckets": []}}, "f1": {"v": {"buckets": []}}}},
+            "subnet": {"v": {"buckets": []}, "v_fb": {"f0": {"v": {"buckets": [{"key": "203.0.113.8", "doc_count": 2}]}}, "f1": {"v": {"buckets": []}}}}
         }});
         let groups = shared_groups(&Entity::Ip("203.0.113.7".into()), &shared);
         let by_label = |label: &str| groups.iter().find(|g| g["label"] == label).unwrap()["items"].as_array().unwrap().clone();

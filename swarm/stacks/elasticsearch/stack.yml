@@ -4,31 +4,21 @@
 # Data: the Compose volume honeypot-elk_es-data (138 GB) is reused in place as
 # an external volume, never copied. One node per data path, ever: ES holds
 # node.lock, and a second node on the same path fails at best. So this file
-# first lands with replicas: 0, the cutover stops the Compose hp-elasticsearch
-# (kept, profile legacy) before the scale-up, and updates are stop-first.
+# first lands with replicas: 0 and updates are stop-first.
 #
 # Network: only the D2 overlay apiary-es (10.200.101.0/24, internal, encrypted,
-# attachable, created by hand, #3582). Swarm consumers (the kibana stack,
-# later backend-api) reach it as `elasticsearch` there. The Compose consumers
-# (Filebeat, Arkime, EveBox, the backend and its workers, ml-worker, ...)
-# keep http://elasticsearch:9200 on honeynet / honeypot-llm-data: the
-# honeypot-elk service `elasticsearch-shim` answers under that name on both
-# bridges and forwards to elasticsearch_es:9200 here. Only the shim joins the
-# overlay, so no consumer depends on the swarm at boot (#3837).
+# attachable, created by hand, #3582). Every consumer joins it and calls
+# https://elasticsearch:9200; the setup one-shots and the host tools do the
+# same from their containers (README.md).
 #
 # 9200 is NEVER published: portbridge forwards the public 9200 to 10.8.0.2
 # for the multipot decoy (homeserver 19200, #4012). Nothing here publishes a
 # port at all.
 services:
   es:
-    # Same digest as the Compose rollback: the same data path is opened by the
-    # same version either way, no on-disk upgrade in either direction.
-    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:8a154f8b4818f17af8fcac1e81419c07af4a56b70d1fdd55bc8b11662f96fdf7
+    image: ghcr.io/xore-inc/base-elasticsearch:9.6.0@sha256:63fa27c9cbe9e5fcaa172f391c7159f07b8f92a29922b2344cc3410009fcae6f
     labels:
       apiary.swarm.migration: elasticsearch
-    # Identical to the Compose service (arcane/home/honeypot-elk/compose.yml)
-    # except the #3981 security settings: the Compose copy is the stopped
-    # rollback and stays without them.
     environment:
       discovery.type: single-node
       # #3981: security on, TLS on HTTP and transport. Own CA (key root-only
@@ -36,8 +26,7 @@ services:
       # certificates are swarm secrets under config/certs (ES only reads TLS
       # files inside its config dir). Clients must send SNI `elasticsearch`
       # (or none): Java rejects `elasticsearch_es` as an SNI name because of
-      # the underscore, so the shim connects to the service name with
-      # snihost/commonname elasticsearch.
+      # the underscore.
       xpack.security.enabled: "true"
       xpack.security.http.ssl.enabled: "true"
       xpack.security.http.ssl.key: certs/node.key
@@ -80,8 +69,6 @@ services:
         target: /snapshots
     networks:
       es:
-        # Swarm consumers use `elasticsearch`; the Compose shim targets the
-        # service name elasticsearch_es, so it never resolves its own alias.
         aliases: [elasticsearch]
     secrets:
       # #3981. Created on the homeserver from /etc/apiary/es-security (root,

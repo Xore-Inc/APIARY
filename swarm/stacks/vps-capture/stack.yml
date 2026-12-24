@@ -1,9 +1,6 @@
 # #3595 (#3587 phase H, step 1): the VPS's passive capture sensors as a stack
 # pinned to the edge node: zeek (af_packet on the public interface) and
-# huginn-sidecar (passive fingerprints). Same work as the `zeek` and
-# `huginn-sidecar` services of vps/docker-compose.yml, which stay defined
-# behind `profiles: [legacy]` as the rollback (see README.md next to this
-# file).
+# huginn-sidecar (passive fingerprints). Same work as under Compose before.
 #
 # Differences a stack forces, and what covers them:
 # - network_mode: host is the external `host` network (`name: host`), the
@@ -77,7 +74,7 @@ services:
         apiary.pause.reason: "passive sniffer: a pause only leaves a gap in the VPS conn/http logs"
 
   huginn-sidecar:
-    image: ghcr.io/xore-inc/honeypot-vps-huginn-sidecar@sha256:69a1c3955dc4192feb10f8dd92ab0a838459f7f8ce8824ab8f6a379c2158f020
+    image: ghcr.io/xore-inc/honeypot-vps-huginn-sidecar@sha256:78bf7f1edcbe6de934cecc410ec4abf74f084609d0e5d2d453e69afd2bb4586c
     command:
       - --interface
       - eth0

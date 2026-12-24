@@ -9,7 +9,7 @@
 # Universal, which lists win-x64 as a supported RuntimeIdentifier and cross-
 # compiles cleanly from this Linux build host (managed .NET code, no
 # Windows toolchain needed).
-FROM ghcr.io/xore-inc/base-dotnet-sdk:10.0.405@sha256:a2db738625b6ebd7e91aa90dfa4903522854006c11be8b0d0e1a48cd69136453 AS build
+FROM ghcr.io/xore-inc/base-dotnet-sdk:10.0.405@sha256:ad51ecc298093090edb8359abe8536e092057fd6d58fc0d627d5ebb6b858878d AS build
 COPY certs/*.crt /usr/local/share/ca-certificates/
 RUN update-ca-certificates
 COPY Ghosts.Client.Universal/. /app/Ghosts.Client.Universal

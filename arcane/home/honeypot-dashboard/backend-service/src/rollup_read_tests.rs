@@ -1,6 +1,6 @@
 //! #3929: the handlers that read the hourly rollups, against a stand-in
 //! Elasticsearch that stores the hour documents the way the writer does
-//! (`bucket` as `%Y-%m-%dT%H:00Z`, `family` and `modbus_detail_excluded`).
+//! (`bucket` as `%Y-%m-%dT%H:00Z`, `family` and `claimed_names_apart`).
 //!
 //! Until #3929 no stored hour ever parsed, so every one of these handlers ran
 //! its live search; these pin which searches each handler makes now that the
@@ -46,7 +46,7 @@ fn family_filter(body: &Value, families: &mut Vec<String>, scoped: &mut bool) {
             }
             if map
                 .get("term")
-                .and_then(|term| term.get("modbus_detail_excluded"))
+                .and_then(|term| term.get("claimed_names_apart"))
                 == Some(&json!(true))
             {
                 *scoped = true;
@@ -101,7 +101,7 @@ async fn answer(
             .overview
             .iter()
             .filter(|doc| families.iter().any(|family| doc["family"] == json!(family)))
-            .filter(|doc| !scoped || doc["modbus_detail_excluded"] == json!(true))
+            .filter(|doc| !scoped || doc["claimed_names_apart"] == json!(true))
             .filter(|doc| {
                 since.is_none_or(|since| bucket_of(doc).is_some_and(|hour| hour >= since))
             })
@@ -169,7 +169,7 @@ fn fleet_docs(count: i64, events: u64, scoped: bool) -> Vec<Value> {
                 "sensors": [{"key": "cowrie", "count": events}, {"key": "zeek", "count": 5}]
             });
             if scoped {
-                doc["modbus_detail_excluded"] = json!(true);
+                doc["claimed_names_apart"] = json!(true);
             }
             doc
         })
@@ -230,7 +230,7 @@ async fn kpis_are_served_from_the_stored_hours() {
 }
 
 #[tokio::test]
-async fn fleet_hours_from_before_the_modbus_exclusion_are_not_served() {
+async fn fleet_hours_counted_another_way_are_not_served() {
     // Unmarked fleet docs counted another set of events: the window reads as
     // not covered and the handler answers from its own search.
     let (state, stub) = state_with(fleet_docs(50, 1000, false), Vec::new(), live_answer()).await;

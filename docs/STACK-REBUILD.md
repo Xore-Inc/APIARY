@@ -95,7 +95,7 @@ mixing pre-reset and post-reset capture files into the same session data —
 confusing at best.
 
 Suricata and portbridge run as the swarm stacks `vps-suricata` and
-`vps-portbridge` (#3595); their Compose services are stopped rollback copies.
+`vps-portbridge` (#3595).
 
 ```bash
 # from the workstation (scales the stacks to 0 through Arcane, #3135)
@@ -109,34 +109,18 @@ sudo find /opt/stacks/apiary/logs/portbridge -mindepth 1 -delete
 
 ```bash
 ssh homeserver
-# Every Arcane-managed stack under arcane/home/ except honeypot-keycloak:
-# 32 of the manifest's 33, derived as
-# `git ls-files arcane/home | cut -d/ -f3 | sort -u` minus
-# honeypot-keycloak (handled separately) and rex86-eval (never a
-# deployment piece). Written out long rather than globbed, so a stack a
-# future manifest entry adds does not get swept up before anyone has
-# decided whether a full reset should stop it.
-for s in honeypot-agent-intrusion-worker honeypot-attacker-identity-worker \
-         honeypot-beelzebub honeypot-canarytokens \
-         honeypot-cisco-asa-honeypot honeypot-citrix-honeypot \
-         honeypot-conpot honeypot-correlator-worker honeypot-cowrie \
-         honeypot-dashboard honeypot-dashboard-backend honeypot-dicompot \
-         honeypot-dionaea honeypot-dnp3 honeypot-dns-honeypot \
-         honeypot-elasticpot honeypot-elk honeypot-endlessh honeypot-galah \
-         honeypot-hellpot honeypot-http honeypot-init honeypot-mailoney \
-         honeypot-multipot honeypot-payload-analysis \
-         honeypot-payload-inventory-worker honeypot-rdp-honeypot \
-         honeypot-sentrypeer honeypot-sonicwall-sma honeypot-tanner \
-         honeypot-utilities; do
-  (cd /opt/stacks/$s && docker compose -f compose.yml down)
-done
+# Every stack except the identity tier. It holds identity data a routine reset
+# should preserve (see "What survives" above) and nothing here needs it stopped.
+for stack in $(docker stack ls --format '{{.Name}}' | grep -vx keycloak); do
+  case "$stack" in vps-*|edge-*) continue ;; esac   # the VPS: step 1
+  docker stack services "$stack" --format '{{.Name}}=0'
+done | xargs docker service scale
+# The VM of tanner's emulators
+systemctl stop apiary-emulator-check.timer apiary-emulator-vm
 ```
 
-Do **not** include `honeypot-keycloak` in the loop above -- it lives at
-`/var/dockge/stacks/honeypot-keycloak`, not `/opt/stacks/`, and unlike every
-other stack here its Postgres volume holds identity data a routine reset
-should preserve (see "What survives" above). Leave it running through the
-whole reset; nothing else in this doc's sequence needs it stopped.
+A sync that runs meanwhile starts its stack again, so don't merge anything to `main`
+until the reset is through.
 
 Then remove every honeypot-owned volume (list above), and wipe every log
 directory under `/opt/stacks/apiary/logs/` **except** `suricata/` and
@@ -158,19 +142,13 @@ documents that it will not create this subdirectory itself.
 
 ### 3. Start Elasticsearch before honeypot-init
 
-This is the real trap. `honeypot-init`'s `elasticsearch-setup` and
-`arkime-init` jobs need a running, healthy Elasticsearch to bootstrap index
-templates and the Arkime admin user — but Elasticsearch now lives in
-`honeypot-elk`, a stack that normally deploys *after* `honeypot-init` in
-steady state (because in steady state Elasticsearch is already running from
-the previous deploy, so there's no real ordering dependency day to day).
-On a cold start there is nothing already running, so bringing up
-`honeypot-init` first makes `elasticsearch-setup`/`arkime-init` hang forever
-waiting on a service that doesn't exist yet.
+This is the real trap. `honeypot-init`'s `elasticsearch-setup` and `arkime-init`
+jobs need a running, healthy Elasticsearch to create the index templates and the
+Arkime admin user. After a full stop nothing is running, so with `honeypot-init`
+first they wait forever for a service that doesn't exist yet.
 
 `honeypot-init` also expects `dionaea-lib`, `yara-results`, and `honeynet` to
-already exist (`external: true` in `arcane/home/honeypot-init/compose.yml`,
-formerly `arcane/home/honeypot-init/compose.yml` before #1502) — if you wiped
+already exist (`external: true` in `arcane/home/honeypot-init/compose.yml`) — if you wiped
 those volumes in step 2, create empty placeholders first:
 
 ```bash
@@ -178,18 +156,6 @@ docker volume create dionaea-lib
 docker volume create yara-results
 # honeynet is a network, not a volume -- confirm it survived:
 docker network ls | grep honeynet   # recreate with `docker network create honeynet` if not
-```
-
-`honeypot-llm` (an `--internal` network) and `xore-zeek:local` must also exist
-before honeypot-elk and honeypot-init come up on a host with no Docker state:
-the elk compose runs `zeek-proxy` with `pull_policy: never` on a locally
-built tag, and nothing in a project deploy builds it. Both are what
-`scripts/install-homeserver.sh` does in `step_create_shared_resources` and
-`step_build_zeek_image`:
-
-```bash
-docker network create honeypot-llm --internal
-docker build -f vps/zeek/Containerfile -t xore-zeek:local vps/zeek   # from the apiary checkout
 ```
 
 On a cold host `state/init-markers` must also be mode 0777 before
@@ -201,63 +167,24 @@ on `touch /markers/<job>.done: Permission denied`.
 Then:
 
 ```bash
-cd /opt/stacks/honeypot-elk && docker compose -f compose.yml up -d
-# wait for hp-elasticsearch to report healthy
-cd /opt/stacks/honeypot-init && docker compose -f compose.yml up -d
+# from the workstation
+ops/swarm/stackctl.py deploy elasticsearch
+# once it is healthy, on the homeserver:
+cd /var/dockge/stacks/honeypot-init && docker compose up -d
 # elasticsearch-setup / arkime-init / honeypot-kibana-setup / log-init /
-# persona-apply / snare-clone should all Exit(0) within ~30s
+# persona-apply / snare-clone should all Exit(0); honeypot-kibana-setup waits
+# for Kibana (`ops/swarm/stackctl.py deploy kibana`)
 ```
 
-When these two stacks are deployed **through Arcane** rather than by hand,
-the deploy stream reports failures that are not failures on a cold start:
-the honeypot-elk redeploy ends with `container hp-pcap-sync is unhealthy`
-(pcap-sync waits for the `log-init.done` marker that honeypot-init has not
-written yet). The honeypot-init redeploy used to end with
-`container hp-log-init exited (0)` (the one-shot behaviour, #2714); since
-#4072 its `init-complete` sentinel depends on every leaf job, so a clean run
-ends `{"done":true}` and a failing job still fails the deploy. Judge by
-`docker ps -a` and the markers, not by the final frame.
+A clean run ends with the sentinel `init-complete` (#4072), and a failing job
+fails the deploy. Judge by `docker ps -a` and the markers.
 
-### 3b. Swarm overlays before Ollama and Galah
+### 3b. The model server before Galah
 
-Since #3591, the Galah-to-Ollama broker runs as the Swarm stack
-[`swarm/stacks/galah-broker`](../swarm/stacks/galah-broker/README.md), not in
-Compose. Two Compose services join its encrypted overlays as
-`external: true` networks:
-
-- `ollama` in `analysis/ghidra/docker-compose.ghidra.yml` joins `galah-broker_back`.
-- `galah` in `arcane/home/honeypot-galah/compose.yml` joins `galah-broker_front`.
-
-Compose will not create a container whose external network is missing. So
-neither Ollama (the Ghidra/Ollama stack) nor `honeypot-galah` can start
-until the following hold:
-
-1. The homeserver is still a Swarm manager with availability `active`. A
-   full reset does not leave the Swarm (`docker swarm leave` is never part of
-   this runbook). A `pause` or `drain` node cannot attach Compose containers
-   to an overlay at all (#3722):
-   ```bash
-   docker info --format '{{.Swarm.LocalNodeState}} {{.Swarm.ControlAvailable}}'   # active true
-   docker node inspect self --format '{{.Spec.Availability}}'                     # active
-   ```
-2. The `galah-broker` stack is deployed through its Arcane GitOps sync and both
-   overlays exist:
-   ```bash
-   docker network ls --filter name=galah-broker_ --format '{{.Name}} {{.Driver}} {{.Scope}}'
-   # galah-broker_back overlay swarm
-   # galah-broker_front overlay swarm
-   ```
-
-Start the Ghidra/Ollama stack only after that, and `honeypot-galah` after
-Ollama (in step 4). If Compose reports `attaching to network failed` on the
-homeserver, check its availability first (`docker node update --availability
-active supermicro` from any manager); see the broker README.
-
-If the Swarm cannot be brought back, use the broker README's **Rollback**
-section. Starting the old Compose broker with
-`docker compose --profile legacy up -d galah-llm-broker` handles a failed
-broker, but on its own it does not handle a missing overlay. The overlay
-attachments in both Compose files have to be reverted first.
+`galah-broker` joins the overlay of the `llm` stack, and `sensor-galah` joins the
+broker's, so deploy `llm`, `galah-broker` and `sensor-galah` in this order. A
+full reset does not leave the Swarm: `docker swarm leave` is never part of this
+runbook.
 
 ### 4. Bring up everything else
 
@@ -266,39 +193,19 @@ permissions and installer-provisioned state are intact. On a **fresh
 `/var`** more than ordering matters: the installer steps listed in
 [`HOMESERVER-VAR-RECOVERY.md`](HOMESERVER-VAR-RECOVERY.md) part 8 are needed
 (enrichment output directories, GeoIP and threat-intel profiles, backend
-ACLs, `/var/image-sbom`, `GIT_SHA` in the backend and dashboard `.env`
-files). Compose profiles (`geoip-update`, `threat-intel`) are not started by
-Arcane's redeploy. And the backend/dashboard order is fixed: sync
-`honeypot-dashboard`, then build+redeploy `honeypot-dashboard-backend`, then
-build+redeploy `honeypot-dashboard`.
+ACLs, `/var/image-sbom`).
 
-Arcane syncs on the live host track `main` while
-`arcane/manifests/home-production.json` says `production`; see
-[`ARCANE-GIT-SYNC.md`](ARCANE-GIT-SYNC.md). Do not change this during a
-rebuild.
-
-For a reset on a healthy host, order doesn't matter much from here — every remaining stack either has no
-cross-stack dependency at deploy time (the standalone honeypots, dionaea,
-tanner) or tolerates being started before what it reads from (payload-analysis,
-dashboard: their shared volumes are non-`external`, so whichever project
-starts first just creates them empty and the real writer fills them in once
-it's up).
+On a healthy host the order doesn't matter from here: a stack that starts before
+what it reads from retries until it is there.
 
 ```bash
-for s in honeypot-agent-intrusion-worker honeypot-attacker-identity-worker \
-         honeypot-beelzebub honeypot-canarytokens \
-         honeypot-cisco-asa-honeypot honeypot-citrix-honeypot \
-         honeypot-conpot honeypot-correlator-worker honeypot-cowrie \
-         honeypot-dashboard honeypot-dashboard-backend honeypot-dicompot \
-         honeypot-dionaea honeypot-dnp3 honeypot-dns-honeypot \
-         honeypot-elasticpot honeypot-endlessh honeypot-galah \
-         honeypot-hellpot honeypot-http honeypot-mailoney \
-         honeypot-multipot honeypot-payload-analysis \
-         honeypot-payload-inventory-worker honeypot-rdp-honeypot \
-         honeypot-sentrypeer honeypot-sonicwall-sma honeypot-tanner \
-         honeypot-utilities; do
-  (cd /opt/stacks/$s && docker compose -f compose.yml up -d)
+# from the workstation; `deploy` restores the replica counts of the stack file
+for stack in $(ls swarm/stacks); do
+  case "$stack" in vps-*|edge-*|keycloak|elasticsearch|*.json) continue ;; esac
+  ops/swarm/stackctl.py deploy "$stack"
 done
+# on the homeserver
+systemctl start apiary-emulator-vm apiary-emulator-check.timer
 ```
 
 ### 5. Bring the VPS back up

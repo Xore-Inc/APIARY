@@ -1,8 +1,6 @@
 # #3587: CAPE's MongoDB as a stack pinned to the homeserver, in place of the
 # Compose project `cape` (sandbox/cape/compose.yml, container
-# cape-cape-mongo-1). Same image, same data volume, same host port; the
-# Compose service stays there as the rollback under the legacy profile
-# (README.md).
+# cape-cape-mongo-1).
 #
 # CAPE itself (cape.service, cape-processor, cape-web) runs on the host and
 # reaches MongoDB on 127.0.0.1:27018 (capev2-overrides/conf/reporting.conf.d/
@@ -18,7 +16,7 @@
 services:
   mongo:
     # #4840: base-mongo 9.0 (derived from mongo:9.0), the digest Compose ran.
-    image: ghcr.io/xore-inc/base-mongo:9.0@sha256:11bb312b06e77d501879b27a1304e19cd3c6a5563c0205cb446ce460c21b90cd
+    image: ghcr.io/xore-inc/base-mongo:9.0@sha256:799b9284bd665e0f8ef66bf42c35d2425f91965442857b63cf303c42a9f86382
     labels:
       apiary.swarm.migration: cape-mongo
     volumes:

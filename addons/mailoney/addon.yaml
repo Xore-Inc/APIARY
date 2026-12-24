@@ -13,7 +13,7 @@ description: >-
   json_log_patch.py adds the JSON event sink.
 issues: [1422, 3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-mailoney@sha256:026200b6a084f2e8842947f82a11367058364aa78ef51abe60749d5101747aa8
+  ref: ghcr.io/xore-inc/honeypot-mailoney@sha256:c5194090965ca2c8576247d4e99cd287e6c2d7a50e493a781c94f8352e0485b2
   source: arcane/home/honeypot-mailoney/mailoney
 stack:
   name: sensor-mailoney
@@ -21,8 +21,7 @@ stack:
   subnet: 10.200.25.0/24
   header: |
     #3593 (phase 6): the SMTP decoy hp-mailoney as a sensor stack, pinned to the
-    homeserver. arcane/home/honeypot-mailoney/compose.yml stays defined as the
-    Compose rollback (swarm/stacks/sensor-mailoney/README.md).
+    homeserver.
 
     Differences a stack forces, and what covers them:
     - The port publishes in `mode: host` on every node address (Compose bound

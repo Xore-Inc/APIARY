@@ -29,7 +29,7 @@
 # "failed to join PID namespace: No such container: <stale-id>", forever.
 # That is not a compose-level spelling mistake to fix: hp-traefik-log-rotate
 # is already declared the by-name way, `pid: "service:traefik"` in
-# vps/docker-compose.yml, and Docker still materialises it into
+# its Compose file, and Docker still materialises it into
 # `container:<id>` at create time (verified live 2026-09-04:
 # HostConfig.PidMode is the live traefik container's ID, not a service name).
 # There is no form of the declaration that survives the target's recreation.
@@ -40,11 +40,9 @@
 # being silently papered over with a recreate.
 #
 # #4918: a Compose service that is not in its project's default profile is
-# never started here. Every service that moved to a swarm stack keeps its
-# Compose definition under `profiles: ['legacy']` as the stopped rollback
-# copy; a plain `docker compose up` / Arcane `up` leaves it alone, and so must
-# this. Starting it put a second zeek and huginn-sidecar next to the
-# vps-capture stack on 2026-12-20, writing into the same log files.
+# never started here: a plain `docker compose up` / Arcane `up` leaves it alone,
+# and so must this. Starting such a stopped container put a second zeek and
+# huginn-sidecar next to the vps-capture stack on 2026-12-20.
 set -euo pipefail
 
 GRACE_SECONDS="${GRACE_SECONDS:-300}"
@@ -106,10 +104,10 @@ compose_project_of() {
 }
 
 # #4918: 0 when the container's service is outside its project's default
-# profile (a stopped rollback copy). Anything that cannot be decided (not a
+# profile. Anything that cannot be decided (not a
 # compose container, project files gone, config error) returns non-zero and
 # keeps the old behaviour.
-is_rollback_copy() {
+is_opt_in_service() {
   local cid="$1" services
   compose_project_of "$cid" || return 1
   services="$(docker compose "${compose_args[@]}" config --services 2>/dev/null)" || return 1
@@ -145,8 +143,8 @@ docker ps -a \
     age=$((now_epoch - finished_epoch))
 
     if [ "$age" -ge "$GRACE_SECONDS" ]; then
-      if is_rollback_copy "$cid"; then
-        echo "$(date -u -Iseconds) watchdog: $name left stopped -- service $service is not in its project's default profile (rollback copy, #4918)" >&2
+      if is_opt_in_service "$cid"; then
+        echo "$(date -u -Iseconds) watchdog: $name left stopped -- service $service is not in its project's default profile (#4918)" >&2
         continue
       fi
       echo "$(date -u -Iseconds) watchdog: $name exited $((age / 60))m ago (restart policy: $policy), forcing docker start" >&2

@@ -348,8 +348,8 @@ this checklist exists):
 token:      <redacted -- see #2136's comments for handling>
 memo:       "Xore verification token (working)"
 timestamp:  2026-08-17T15:48:20Z / :22Z (two hits, 2s apart)
-src_ip:     94.31.93.171 (Germany, ASN 8899 / inexio Informationstechnologie)
-useragent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/151.0.0.0 ... Edg/151.0.0.0
+src_ip:     192.0.2.10 (example value)
+useragent:  Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/... Edg/...
 origin:     browser built-in PDF viewer -- recalled 2026-09-28 (#3450), not re-observed
 ```
 
@@ -363,7 +363,7 @@ Full path confirmed today, independently, at each link:
    tokens" tab issues — `since=365d`, chosen there because tokens fire rarely
    and the events endpoint's own default is 10d; the trailing `0` in an older
    revision of this checklist was a transcription slip, not a wider window) returns this event as row `detail: "token fired: Xore
-   verification token (working) (HTTP)"`, geo-enriched (country DE, ASN 8899)
+   verification token (working) (HTTP)"`, geo-enriched (country and ASN)
    -- confirmed surfaced, not just indexed.
 
 The memo and a genuine non-loopback, non-testing-range source IP with a
@@ -381,7 +381,7 @@ that browser directly. Nothing in the payload distinguishes those two, so on
 that day the client-used column was left blank rather than guessed. The gap was
 always one sentence of recollection, and nothing else could have closed it.
 
-**Which closed it, on 2026-09-28 (#3450).** Niklas recognised the token and
+**Which closed it, on 2026-09-28 (#3450).** The maintainer recognised the token and
 recollected that the reader was a **browser's built-in PDF viewer**
 (Chrome/Edge/Firefox). That is the origin recorded for this event now, and it
 is a *recollection*, not a re-observation: the event was not re-run and cannot

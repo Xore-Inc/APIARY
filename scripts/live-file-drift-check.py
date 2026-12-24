@@ -167,6 +167,7 @@ MANIFEST_PATH = "scripts/host-files.manifest"
 
 def parse_manifest(text: str, repo: str, default_host: str = HOMESERVER_HOST) -> list[Watch]:
     """Rows of `host<TAB>live path<TAB>repo path`; `#` lines and blanks are comments.
+    `owner/name:path` names a file of another repository.
     A row names the host by role (`homeserver`, `vps`) so the aliases stay in one place."""
     hosts = {"homeserver": HOMESERVER_HOST, "vps": VPS_HOST}
     watches = []
@@ -184,13 +185,14 @@ def parse_manifest(text: str, repo: str, default_host: str = HOMESERVER_HOST) ->
             raise ValueError(
                 f"{MANIFEST_PATH}:{number}: expected 'homeserver|vps<TAB>/live/path<TAB>repo/path'"
             )
+        other, _, path = parts[2].rpartition(":")
         watches.append(
             Watch(
                 host=hosts[parts[0]],
                 name=parts[1],
                 live_path=parts[1],
-                repo=repo,
-                repo_path=parts[2],
+                repo=other or repo,
+                repo_path=path,
                 required=True,
             )
         )
@@ -511,8 +513,9 @@ def render(results: list[Result], grace_hours: float, host: str) -> str:
         [
             "",
             "To clear: decide per file which side is right. Repo behind live: port the live change through a PR. Live behind repo: "
-            "deploy surgically with a timestamped backup (VPS: copy the file; homeserver: Arcane sync then redeploy). "
-            "The next run closes this issue when nothing drifts.",
+            "a merge installs nothing on a host, so deploy it, with a timestamped backup. An installed script or unit: run, from an "
+            "up-to-date checkout, the installer that names it (`git grep -l <file name> -- '*install*.sh'`), then start its unit once. "
+            "A stack file: Arcane git sync. The VPS file: copy it. The next run closes this issue when nothing drifts.",
             "",
             f"<!-- {MARKER}{drift_set(results)} -->",
         ]

@@ -8,14 +8,11 @@
 #
 # Since #4839 the canarytokens services are the `canarytokens` stack: its
 # frontend, switchboard and http-router join this overlay and call the store
-# `canarytokens-redis_redis`. The Compose `canarytokens-redis-relay` (a socat
-# answering as `canarytokens-redis` on canarytokens_net) only serves the
-# legacy Compose copies now. 6379 is never published: portbridge forwards
-# that public port to 10.8.0.2 for the decoys. No password, as before: the
-# overlay is internal and encrypted, and only those services join it.
+# `canarytokens-redis_redis`. 6379 is never published: portbridge forwards that
+# public port to 10.8.0.2 for the decoys. No password, as before: the overlay is
+# internal and encrypted, and only those services join it.
 #
-# The Compose Redis stays as the rollback (profile legacy, container
-# hp-canarytokens-redis kept stopped). README.md has the cutover and rollback.
+# README.md has the way back.
 services:
   redis:
     # Same digest as the Compose rollback: the same AOF is opened by the same

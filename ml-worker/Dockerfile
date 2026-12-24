@@ -4,14 +4,14 @@ FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada
 
 # The packages from the hash-pinned lock (scripts/python-locks.sh), installed
 # under /install; the final stage copies that tree over /usr/local.
-FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7 AS deps
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:107d2f8c1697ee3deb118cfffa6a5a1afb64ee93774d5c6aac1922939583c02b AS deps
 COPY --from=uv /uv /opt/uv/uv
 COPY requirements.lock /tmp/requirements.lock
 RUN /opt/uv/uv pip install --no-cache --require-hashes \
     --index-strategy unsafe-best-match \
     --python /usr/local/bin/python3 --prefix /install -r /tmp/requirements.lock
 
-FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:107d2f8c1697ee3deb118cfffa6a5a1afb64ee93774d5c6aac1922939583c02b
 
 LABEL maintainer="honeypot-stack"
 LABEL description="ML anomaly detection worker for the honeypot stack"

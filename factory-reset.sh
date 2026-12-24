@@ -59,6 +59,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# #5075: the stop and start steps below only know Compose projects. On a Swarm
+# host the services would keep running and writing while their data is wiped.
+if [[ "$apply" == true && "$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null)" != inactive ]]; then
+  echo "Refusing --apply: this host runs Swarm stacks (or Docker didn't answer), which this script can't stop (#5075). Nothing was changed. Without --apply it still takes a backup." >&2
+  exit 3
+fi
+
 if [[ $(id -u) -ne 0 ]]; then
   echo "Run as root: sudo ./factory-reset.sh [options]" >&2
   exit 1
@@ -89,7 +96,7 @@ log() { printf '[factory-reset] %s\n' "$*"; }
 # honeypot-init's elasticsearch-setup/arkime-init jobs can run cold.
 STOP_ORDER=(
   honeypot-elk honeypot-dashboard honeypot-utilities honeypot-payload-analysis
-  honeypot-dionaea honeypot-tanner honeypot-dnp3 honeypot-http honeypot-multipot
+  honeypot-dionaea honeypot-dnp3 honeypot-http honeypot-multipot
   honeypot-cowrie honeypot-conpot honeypot-dicompot honeypot-dns-honeypot
   honeypot-citrix-honeypot honeypot-cisco-asa-honeypot honeypot-rdp-honeypot
   honeypot-init

@@ -13,11 +13,22 @@ the list: its MCP persona logs tool calls only, and its HTTP/SSH/LDAP
 personas see sparse traffic (106 of 168 hours), so a silence there is normal.
 Nothing is written to any index; the check only reads.
 
+A sensor can keep writing while one of its logs has stopped for good (#5222:
+ten Zeek logs for three days, no alarm). So each kind of event of the sources
+in KIND_SOURCES is judged on its own. Its limit is learned from the 14 days
+before its last event: KIND_GAP_FACTOR times the longest silence it had then,
+at least KIND_MIN_SILENCE_H hours. The single longest silence is left out, so an
+outage that is over does not teach the watch to sit through the next one. A
+kind with fewer than KIND_MIN_ACTIVE_HOURS hours of events in those days is too
+rare to learn from and is not judged. Zeek also says itself when a log writer
+dies; such a line in the last day is a finding at once.
+
 It also watches the dashboard's page snapshots (`page-rollup-v1`, #5000): the
 backend worker rewrites every one each 5 minutes, and a page whose snapshot
 stops being renewed fails quietly, with a warning in the worker's log and an
 ever older or slower page. A snapshot older than MAX_SNAPSHOT_AGE_MIN is a
-finding. If a page was retired on purpose, delete its document.
+finding. The worker removes the documents of pages it no longer has (#5132),
+so what is reported here is a page it still should be writing.
 
 Exit status: 0 all fresh; 1 at least one stale or missing
 sensor or snapshot, or Elasticsearch could not be read (a run that could not read the
@@ -57,6 +68,28 @@ STEADY_SENSORS = [
 ]
 
 
+# Per kind of event (#5222): (index patterns, field that names the kind).
+KIND_SOURCES = (
+    ("zeek-v1-*,zeek-proxy-v1-*", "event.category"),
+    ("suricata-v2-*", "event.category"),
+    ("huginn-v1-*", "huginn.kind"),
+    ("honeypot-v2-*", "event.category"),
+)
+# The HTTP honeypots have also written attack classes ("scan", "wordpress") to
+# that field; those come and go with the attackers. Only these name what a
+# honeypot writes.
+HONEYPOT_KINDS = ["authentication", "file", "network", "process", "web"]
+KIND_WINDOW_DAYS = 30
+KIND_LEARN_HOURS = 14 * 24
+KIND_MIN_ACTIVE_HOURS = 24
+KIND_MIN_SILENCE_H = 4
+KIND_GAP_FACTOR = 3
+
+ZEEK_REPORTER_INDICES = "zeek-v1-reporter-*,zeek-proxy-v1-reporter-*"
+ZEEK_WRITER_LINES = ("terminating thread", "failed to rename")
+ZEEK_ERROR_HOURS = 24
+
+
 def _es_auth_header() -> str:
     """#3981: ES_USERNAME with ES_PASSWORD or ES_PASSWORD_FILE, or a curl
     config file (ES_CURL_CONFIG, `user = "name:password"`). Empty = anonymous."""
@@ -94,7 +127,8 @@ def _es_ssl_context(url: str):
 
 def es_search(index: str, body: dict) -> dict:
     req = urllib.request.Request(
-        f"{ES_URL}/{index}/_search",
+        # Part of an answer would read as silence, so it is an error instead.
+        f"{ES_URL}/{index}/_search?allow_partial_search_results=false",
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json"},
         method="POST",
@@ -150,6 +184,98 @@ def stale_snapshots(made: dict[str, str], now: datetime) -> list[str]:
     return out
 
 
+def kind_hours(index: str, field: str) -> dict[tuple[str, str], list[int]]:
+    """(sensor, kind) -> the hours since the epoch in which it wrote, ascending."""
+    query: list[dict] = [{"range": {"@timestamp": {"gte": f"now-{KIND_WINDOW_DAYS}d/h"}}}]
+    if index.startswith("honeypot-"):
+        query.append({"terms": {"event.category": HONEYPOT_KINDS}})
+    composite: dict = {
+        "size": 5000,
+        "sources": [
+            {"sensor": {"terms": {"field": "event.sensor"}}},
+            {"kind": {"terms": {"field": field}}},
+            {"hour": {"date_histogram": {"field": "@timestamp", "fixed_interval": "1h"}}},
+        ],
+    }
+    out: dict[tuple[str, str], list[int]] = {}
+    while True:
+        data = es_search(
+            index,
+            {
+                "size": 0,
+                "query": {"bool": {"filter": query}},
+                "aggs": {"k": {"composite": composite}},
+            },
+        )
+        page = data.get("aggregations", {}).get("k", {})
+        for bucket in page.get("buckets", []):
+            key = bucket["key"]
+            out.setdefault((key["sensor"], key["kind"]), []).append(key["hour"] // 3_600_000)
+        if not page.get("after_key"):
+            return {name: sorted(hours) for name, hours in out.items()}
+        composite["after"] = page["after_key"]
+
+
+def kind_limit(hours: list[int]) -> int | None:
+    """Hours of silence after which a kind is missing; None if it is too rare to say."""
+    history = [h for h in hours if h > hours[-1] - KIND_LEARN_HOURS]
+    if len(history) < KIND_MIN_ACTIVE_HOURS:
+        return None
+    gaps = sorted((b - a - 1 for a, b in zip(history, history[1:], strict=False)), reverse=True)
+    usual = gaps[1] if len(gaps) > 1 else 0
+    return max(KIND_MIN_SILENCE_H, KIND_GAP_FACTOR * (usual + 1))
+
+
+def silent_kinds(hours: dict[tuple[str, str], list[int]], now: datetime) -> tuple[list[str], int]:
+    """(findings, how many kinds were judged)."""
+    now_hour = int(now.timestamp()) // 3600
+    findings, judged = [], 0
+    for (sensor, kind), active in sorted(hours.items()):
+        limit = kind_limit(active)
+        if limit is None:
+            continue
+        judged += 1
+        silent = now_hour - active[-1] - 1  # whole hours without an event
+        if silent >= limit:
+            last = datetime.fromtimestamp(active[-1] * 3600, UTC).strftime("%Y-%m-%d %H:00Z")
+            findings.append(
+                f"{sensor} {kind}: no event for {silent} h, its limit is {limit} h "
+                f"(last in the hour of {last})"
+            )
+    return findings, judged
+
+
+def zeek_errors() -> list[dict]:
+    data = es_search(
+        ZEEK_REPORTER_INDICES,
+        {
+            "size": 1000,
+            "sort": [{"@timestamp": "desc"}],
+            "_source": ["@timestamp", "zeek.message", "event.sensor"],
+            "query": {
+                "bool": {
+                    "filter": [
+                        {"term": {"zeek.level": "Reporter::ERROR"}},
+                        {"range": {"@timestamp": {"gte": f"now-{ZEEK_ERROR_HOURS}h"}}},
+                    ]
+                }
+            },
+        },
+    )
+    return [hit["_source"] for hit in data["hits"]["hits"]]
+
+
+def dead_writers(errors: list[dict]) -> list[str]:
+    """One finding per sensor and message about a Zeek log writer, newest first."""
+    found: dict[tuple[str, str], str] = {}
+    for doc in errors:
+        message = doc.get("zeek", {}).get("message", "")
+        if any(line in message for line in ZEEK_WRITER_LINES):
+            sensor = doc.get("event", {}).get("sensor", "zeek")
+            found.setdefault((sensor, message), doc.get("@timestamp", ""))
+    return [f"{sensor} at {stamp}: {message}" for (sensor, message), stamp in found.items()]
+
+
 # --- es decoy guard (#4012) ---
 def refuse_es_decoy(url):
     """Exit if `url` answers as the multipot decoy, never as the real cluster.
@@ -198,6 +324,8 @@ def main() -> int:
     try:
         newest = newest_per_sensor()
         snapshots = page_snapshots()
+        kinds = [(index, kind_hours(index, field)) for index, field in KIND_SOURCES]
+        writers = dead_writers(zeek_errors())
     except Exception as exc:  # noqa: BLE001 -- surfaced as a failure, never a clean run
         print(f"sensor-freshness-watch: FAILED: cannot read Elasticsearch: {exc}")
         return 1
@@ -217,6 +345,14 @@ def main() -> int:
                 f"{sensor}: last event {stamp} ({int(silence.total_seconds() // 60)} min ago)"
             )
     old_pages = stale_snapshots(snapshots, now)
+    silent: list[str] = []
+    judged = 0
+    for index, hours in kinds:
+        if not hours:
+            silent.append(f"{index}: no event of any kind in {KIND_WINDOW_DAYS} days")
+        found, count = silent_kinds(hours, now)
+        silent += found
+        judged += count
     if stale:
         print(
             f"sensor-freshness-watch: FAILED: {len(stale)} steady sensor(s) silent for more than {MAX_SILENCE_MIN} min"
@@ -225,13 +361,22 @@ def main() -> int:
         print(
             f"sensor-freshness-watch: FAILED: {len(old_pages)} dashboard page snapshot(s) not renewed for more than {MAX_SNAPSHOT_AGE_MIN} min"
         )
-    if stale or old_pages:
-        for line in stale + old_pages:
+    if silent:
+        print(f"sensor-freshness-watch: FAILED: {len(silent)} kind(s) of event have stopped")
+    if writers:
+        print(
+            f"sensor-freshness-watch: FAILED: {len(writers)} Zeek log writer message(s) in the last "
+            f"{ZEEK_ERROR_HOURS} h; a writer that ended does not start again before Zeek restarts"
+        )
+    findings = stale + old_pages + silent + writers
+    if findings:
+        for line in findings:
             print(f"  - {line}")
         return 1
     print(
         f"sensor-freshness-watch: all {len(STEADY_SENSORS)} steady sensors wrote within {MAX_SILENCE_MIN} min, "
-        f"all {len(snapshots)} page snapshots are younger than {MAX_SNAPSHOT_AGE_MIN} min"
+        f"all {len(snapshots)} page snapshots are younger than {MAX_SNAPSHOT_AGE_MIN} min, "
+        f"all {judged} judged kinds of event are within their limits"
     )
     return 0
 

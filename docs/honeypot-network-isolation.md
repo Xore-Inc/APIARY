@@ -72,8 +72,8 @@ from inside the guest.
 
 ## 3. Container isolation
 
-Each honeypot's own compose file (`arcane/home/honeypot-cowrie/compose.yml`,
-`arcane/home/honeypot-dionaea/compose.yml`, `arcane/home/honeypot-conpot/compose.yml`, etc. — split out
+Each honeypot's own stack file (`swarm/stacks/sensor-cowrie/stack.yml`,
+`swarm/stacks/sensor-dionaea/stack.yml`, `swarm/stacks/sensor-conpot/stack.yml`, etc. — split out
 of `docker-compose.yml` under #258, which is now an empty stub) gives it its
 own single-member Docker network (`cowrie_net`, `dionaea_net`, `conpot_net`,
 `conpot_s7_1200_net`, and so on) —
@@ -110,16 +110,11 @@ store. That store is the swarm stack `dashboard-sessions` on its own internal
 overlay; the dashboard reaches it as `oidc-sessions` through a relay on its
 private `oidc-session` bridge (#3596), and neither joins `honeynet`.
 
-SNARE/TANNER and its dependencies keep their own separate `tanner_local`,
-unchanged — all seven services of `honeypot-tanner`, including `snare`, are on
-it.
+SNARE/TANNER and its dependencies keep their own separate networks. The
+containers TANNER's emulators start run in a small VM ([`ops/emulator-vm`](../ops/emulator-vm/README.md)),
+which has no network card.
 
-- `tanner_docker` is `privileged: true`. This is deliberate and should stay:
-  TANNER's Docker-backed emulators need a daemon, and the design gives them a
-  disposable nested one on `tanner_local` with `/var/lib/docker` on tmpfs
-  rather than a bind mount of the host socket. The comment above the service
-  says so; do not "simplify" it into a socket mount.
-- No other container is privileged, and no honeypot-facing container mounts
+- No container is privileged, and no honeypot-facing container mounts
   `/var/run/docker.sock`.
 - `cap_drop: [ALL]` and `no-new-privileges` are on every honeypot now
   (`cowrie`, `multipot`, `http-honeypot`, `api-honeypot`, `dionaea`, `conpot`
@@ -143,11 +138,14 @@ here to implement and no issue to open. Verified by
 `scripts/isolation-audit.sh` (#88), run as part of the
 `.github/workflows/diagnostics.yml` `home` job.
 
-- **sshd** bound to the management address only, never the honeypot-facing one.
-  The check asks `ss -tlnp` for a port-22 listener, and it distinguishes the two
-  answers that used to be the same one: "nothing is listening on :22" (`OK`) and
-  "the listen address could not be read at all" (`UNMEAS`, fatal). `ss … |
-  grep :22` exits 1 for both, which is why the audit does not use it.
+- **sshd** out of reach of every sensor and sandbox. It listens on all addresses;
+  the firewall decides who gets there, so the audit asks the firewall and not the
+  listen address (#5118). It names each zone that lets port 22 in, and it fails
+  when a sandbox bridge is in such a zone, when the guard for swarm tasks
+  (`ops/firewall/home-swarm-host-guard.sh`) does not drop port 22, or when a
+  sensor runs on a plain Docker bridge. Rules it cannot read are `UNMEAS`, never
+  a pass: the runner needs the sudo rules from
+  `scripts/github-ci-runner/install-deploy-runner.sh --helpers-only`.
 - **libvirt socket** — `/var/run/libvirt/libvirt-sock` as `srwxrwx---
   root:libvirt`, and `listen_tcp = 0`. The TCP socket is off by default; the
   failure mode is someone enabling it while debugging remotely and leaving it.

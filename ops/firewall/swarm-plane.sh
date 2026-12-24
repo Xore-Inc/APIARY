@@ -95,7 +95,10 @@ desired_swarm_rules() {
     # Ops SSH on the admin path, and the Arcane agent's ssh -L to the
     # manager (arcane-fibre-tunnel on precision). SWARM_SSH_PORT overrides
     # port 22 where sshd listens elsewhere (VPS: 2222; 22 is a honeypot).
-    if [ -n "${SWARM_SSH_PORT:-}" ]; then
+    # Peers in SWARM_NO_SSH_PEERS speak the swarm plane and nothing else.
+    if [[ " ${SWARM_NO_SSH_PEERS:-} " == *" $peer "* ]]; then
+      continue
+    elif [ -n "${SWARM_SSH_PORT:-}" ]; then
       echo "rule family=\"ipv4\" source address=\"$peer\" port port=\"$SWARM_SSH_PORT\" protocol=\"tcp\" accept"
     else
       echo "rule family=\"ipv4\" source address=\"$peer\" service name=\"ssh\" accept"

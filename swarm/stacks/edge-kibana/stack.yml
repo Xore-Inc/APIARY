@@ -3,15 +3,13 @@
 # homeserver. Same shape as edge-evebox.
 #
 # The Compose gateway oidc-kibana joins this stack's attachable overlay as an
-# external network and reaches the socat under its old name. The Compose
-# socat stays behind the `legacy` profile as the rollback (README.md).
-# The VPS daemon runs no-new-privileges for every container (#3593), which
-# replaces the per-service security_opt a stack cannot set.
-# #3595 step 4: the gateway itself (Compose oidc-kibana) now runs here as `oidc`;
-# Traefik reaches it on `front`. Its Compose copy is the legacy rollback too.
+# external network and reaches the socat under its old name. The VPS daemon runs
+# no-new-privileges for every container (#3593), which replaces the per-service
+# security_opt a stack cannot set. #3595 step 4: the gateway itself (Compose
+# oidc-kibana) now runs here as `oidc`; Traefik reaches it on `front`.
 services:
   socat:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:51b8998e3e14568c4d91fa1ed8194cc3e459d710e39dae4d9ecd299fa09b858f
     command: ["TCP4-LISTEN:5601,fork,reuseaddr", "TCP4:10.8.0.2:19601"]
     networks:
       gw:

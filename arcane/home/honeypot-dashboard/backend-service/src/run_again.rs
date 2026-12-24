@@ -20,6 +20,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde_json::{json, Value};
 
+use crate::caller_limits::Refusal;
 use crate::run_options::{QueueShareLink, RunPrivacy};
 use crate::run_viewer::{error, parse_time, Failure};
 use crate::trust::VerifiedActor;
@@ -40,6 +41,7 @@ use crate::AppState;
         (status = 400, description = "Not repeated: a setting is no longer allowed or available, named in `error`.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 401, description = "No valid service token or actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 404, description = "No such run in the caller's scope.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 429, description = "The account is at its run limit; `Retry-After` says when the window opens.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch refused or failed.", body = inline(serde_json::Value), content_type = "application/json"),
     ),
     security(("serviceToken" = [])),
@@ -49,7 +51,7 @@ pub async fn run_again(
     headers: HeaderMap,
     verified: Option<Extension<VerifiedActor>>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, Failure> {
+) -> Result<Json<Value>, Refusal> {
     let actor = crate::workbench_api::require_actor(&headers)?;
     // The write scope: a developer credential repeats its own runs only.
     let scope = crate::workbench_api::share_write_scope(verified.as_ref().map(|Extension(v)| v), &actor);
@@ -62,9 +64,10 @@ pub async fn run_again(
     let (run, _) = crate::workbench_orchestrator::reconcile_run(run);
     let request = request_of(run, &actor).map_err(refused)?;
     crate::workbench_api::queue_run(&state, request, &actor).await.map_err(|failure| match failure {
-        CreateRunError::Validation(message) => refused(message),
-        CreateRunError::NotFound => refused("the sample's file is no longer stored".into()),
-        CreateRunError::Storage(err) => error(StatusCode::BAD_GATEWAY, err.to_string()),
+        CreateRunError::Validation(message) => refused(message).into(),
+        CreateRunError::NotFound => refused("the sample's file is no longer stored".into()).into(),
+        CreateRunError::Storage(err) => error(StatusCode::BAD_GATEWAY, err.to_string()).into(),
+        CreateRunError::Limited(limited) => Refusal::Limited(limited),
     })
 }
 

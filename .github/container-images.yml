@@ -60,10 +60,11 @@ images:
     context: arcane/home/honeypot-dnp3/dnp3-honeypot
   - image: dns-honeypot
     context: arcane/home/honeypot-dns-honeypot/dns-honeypot
-  - image: endlessh-honeypot
-    context: arcane/home/honeypot-endlessh/endlessh-honeypot
+  # endlessh-honeypot is published by Xore-Inc/apiary-sensors (#4111), never by both.
   - image: http-honeypot
     context: arcane/home/honeypot-http/http-honeypot
+  - image: keycloak-relay
+    context: vps/keycloak-relay
   - image: llm-worker
     context: llm-worker
   - image: multipot
@@ -78,8 +79,6 @@ images:
     context: arcane/home/honeypot-dionaea/tftp-relay
   - image: vps-portbridge
     context: vps/portbridge
-  - image: attacker-identity-worker
-    context: arcane/home/honeypot-attacker-identity-worker/attacker-identity-worker
   - image: auth-events-worker
     context: auth-events-worker
   - image: beelzebub
@@ -90,8 +89,6 @@ images:
     context: arcane/home/honeypot-canarytokens/canarytokens-adapter
   - image: canarytokens-http-router
     context: arcane/home/honeypot-canarytokens/canarytokens-http-router
-  - image: correlator-worker
-    context: arcane/home/honeypot-correlator-worker/correlator-worker
   - image: cowrie
     context: arcane/home/honeypot-cowrie/cowrie
   - image: elasticpot
@@ -104,28 +101,18 @@ images:
     context: analysis/ghidra/service
   - image: ghidra-statictools
     context: analysis/ghidra/statictools
-  - image: ghosts-api
-    context: sandbox/ghosts
-    dockerfile: Dockerfile.api-prep
-  - image: ghosts-client
-    context: sandbox/ghosts
-    dockerfile: Dockerfile.client-prep
+  # ghosts-api, ghosts-client, inetsim and sandbox-tcpdump are published by
+  # Xore-Inc/apiary-sandbox (#4111), never by both.
   - image: hellpot
     context: arcane/home/honeypot-hellpot/hellpot
   - image: geoipupdate
     context: arcane/home/honeypot-init/geoipupdate
   - image: honeyfs-implant
     context: arcane/home/honeypot-cowrie/honeyfs-implant
-  - image: inetsim
-    context: sandbox/windows/gateway/inetsim
-  - image: sandbox-tcpdump
-    context: sandbox/windows/gateway/tcpdump
   - image: mailoney
     context: arcane/home/honeypot-mailoney/mailoney
   - image: ml-worker
     context: ml-worker
-  - image: payload-inventory-worker
-    context: arcane/home/honeypot-payload-inventory-worker/payload-inventory-worker
   - image: reporter
     context: arcane/home/honeypot-utilities/reporter
   # #3587: Rev·Deck for the ghidra stack. The Dockerfile fetches the

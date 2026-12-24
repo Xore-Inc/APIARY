@@ -3,25 +3,12 @@
 # fast CI feedback on already-trusted code -- NOT the deployment runner
 # (scripts referenced from docs/CI-CD.md's "Home deployment" section,
 # labels self-hosted/linux/x64/honeypot-home, environment production-home).
-# This is a second, separate runner registration with its own labels, own
-# sudo-less system user, and docker-group access (#2565: containers, the
-# frontend lockfile check and the Keycloak/OIDC suites route here). Its
-# trust boundary is different from the deployment runner's, but NOT
-# because it lacks host-level capability -- docker-group membership is
-# effectively root-equivalent on this host (a member can
-# `docker run -v /:/host ...` and read/write anything), and this runner's
-# checkout at /opt/stacks/apiary is also plain world-readable, so it can
-# read e.g. /opt/stacks/honeypot-dashboard/.env directly without even
-# touching Docker. #2780 measured both and confirmed neither is a
-# containment boundary. What actually keeps this runner's blast radius
-# below the deployment runner's is WHICH CODE gets to run on it: the
-# ci-target router (push/workflow_dispatch, plus same-repo pull_request
-# only when repo variable CI_HOMESERVER_PRS=true -- see docs/CI-CD.md's
-# "GitHub CI runner" section, "Docker-group membership is an accepted
-# trade-off" subsection, for the full decision) keeps fork-PR (attacker-
-# controlled) code off this runner entirely. If that gate is ever wrong,
-# the practical blast radius here is not meaningfully smaller than the
-# deployment runner's -- treat a compromise of either the same way.
+# This is a second, separate runner registration with its own labels and its
+# own sudo-less system user, which is not a member of the docker group: jobs
+# build and test on a rootless engine of the account's own
+# (provision-rootless-docker.sh). Only runs on main and on release tags start
+# here (the plan job of quality.yml and job-started-hook.sh), and every job starts on an
+# empty work folder (job-clean.sh). See docs/CI-CD.md, "GitHub CI runner".
 #
 # Usage:
 #   sudo scripts/github-ci-runner/install-ci-runner.sh --repo Xore/APIARY [--token TOKEN]
@@ -261,22 +248,8 @@ if [[ -z "$token" && ! -f "$RUNNER_HOME/.runner" ]]; then
   token=$(gh api -X POST "repos/$repo/actions/runners/registration-token" --jq .token)
 fi
 
-# Dedicated system user -- no sudo. It carries no group grant scoped to
-# /var/lib/honeypot-*, /opt/stacks or sensor state specifically, but #2780
-# measured that this does not amount to "no access": the checkout at
-# /opt/stacks/apiary is plain world-readable (verified: this user can
-# `cat` the deploy runner's own .env files without elevation), and the
-# docker-group membership below is separately host-root-equivalent. Since
-# #2565 it DOES carry that docker-group membership (the same grant
-# github-deploy-runner always had) because the homeserver-first routing
-# sends docker-bound checks here: containers.yml, the frontend lockfile
-# check, the Keycloak/oauth2-proxy/OIDC suites, compose validation. The
-# trust gate in quality.yml's ci-target router (and the shared
-# ci-router.yml) is what makes carrying that capability an accepted
-# trade-off rather than a gap -- only push-to-main, workflow_dispatch, and
-# CI_HOMESERVER_PRS'd same-repo pull requests ever execute here; fork PRs
-# can never qualify. See docs/CI-CD.md's "Docker-group membership is an
-# accepted trade-off" subsection for the full decision.
+# Dedicated system user: no sudo, no docker group. What the jobs need of a
+# container engine they get from the account's own (below).
 if ! id "$RUNNER_USER" >/dev/null 2>&1; then
   useradd --system --create-home --home-dir "$RUNNER_HOME" --shell /usr/sbin/nologin "$RUNNER_USER"
 fi
@@ -308,85 +281,17 @@ if [[ ! -e "$RUNNER_COMPAT_LINK" || -L "$RUNNER_COMPAT_LINK" ]]; then
   ln -sfn "$RUNNER_HOME" "$RUNNER_COMPAT_LINK"
 fi
 
-# Homeserver-only watch helpers (#3379). compose-drift-watch and
-# backup-staleness-watch measure THE HOMESERVER (/var/dockge/stacks,
-# /mnt/usb-recovery), so their sudo grants only make sense there. A
-# --build-only executor on another box gets neither grant and registers
+# Homeserver-only watch helper (#3379). backup-staleness-watch measures THE
+# HOMESERVER (/mnt/usb-recovery), so its sudo grant only makes sense there. A
+# --build-only executor on another box does not get it and registers
 # without the honeypot-homeserver label, so those watches never land on it.
 # (Heredoc bodies below stay at column 0 -- the terminator has to.)
 if [[ "$role" == "homeserver" ]]; then
-  # #2764: the one deliberate, narrow exception to "no sudo BY DESIGN" above.
-  # compose-drift-watch.py needs `docker compose config` AND `docker compose
-  # ps` on every stack under /var/dockge/stacks/, and four of them have a
-  # root/deploy-runner-owned .env this user can't read -- confirmed live,
-  # permission denied for both subcommands, regardless of the 600/640 split.
-  # Widening group membership (e.g. adding this user to deploy-runner) was the
-  # simpler option and explicitly rejected: it would hand a scheduled,
-  # gh-token-bearing job direct read access to Keycloak admin credentials and
-  # every other secret those .env files hold. Instead: a dedicated group whose
-  # only grant is running one specific, narrow root-run helper
-  # (scripts/compose-project-state.py) that resolves the project as root but
-  # returns nothing except {"services": {name: restart_policy}, "containers":
-  # [{Service, State}]} -- never a secret value, an image, a label or a
-  # command line. Every instance's RUNNER_USER joins this same group, so N
-  # runner instances share one sudoers grant instead of needing one per
-  # instance.
-  #
-  # Note this script is NOT invoked by install-homeserver.sh -- it is a manual
-  # runbook step (docs/CI-CD.md), so a rebuild only replays this grant if the
-  # operator runs it.
-  compose_drift_group=compose-drift-ro
-  if ! getent group "$compose_drift_group" >/dev/null 2>&1; then
-    groupadd --system "$compose_drift_group"
-  fi
-  usermod -aG "$compose_drift_group" "$RUNNER_USER"
-
-  install -d -m 0755 -o root -g root /opt/github-ci-runner-helpers
-  install -m 0755 -o root -g root \
-    "$here/compose-project-state.py" \
-    /opt/github-ci-runner-helpers/compose-project-state.py
-
-  # The trailing '*' only ever reaches this helper's own argument validation
-  # (rejects anything but a clean path under /var/dockge/stacks or
-  # /opt/stacks -- see compose-project-state.py's own header), not a general
-  # command -- sudoers itself grants nothing broader than "run this one file
-  # as root."
-  #
-  # Written to a temp file and validated BEFORE it is installed: a syntax
-  # error in a file already sitting in /etc/sudoers.d breaks sudo host-wide
-  # for as long as it is there, however briefly.
-  sudoers_file=/etc/sudoers.d/compose-drift-ro
-  sudoers_tmp="$(mktemp)"
-  cat >"$sudoers_tmp" <<EOF
-%${compose_drift_group} ALL=(root) NOPASSWD: /usr/bin/python3 /opt/github-ci-runner-helpers/compose-project-state.py *
-EOF
-  if ! visudo -cf "$sudoers_tmp"; then
-    echo "generated sudoers file failed validation, not installing it" >&2
-    rm -f "$sudoers_tmp"
-    exit 1
-  fi
-  install -m 0440 -o root -g root "$sudoers_tmp" "$sudoers_file"
-  rm -f "$sudoers_tmp"
-
-  # REVIEW-A/#3030: compose-drift-watch.py's failing-healthcheck-streak
-  # duration tracker needs a state file every runner instance can both read
-  # and write across scheduled sweeps -- shared /tmp does NOT give it that:
-  # the file itself ends up owned by whichever single runner user created it,
-  # at that user's umask (confirmed live: 0644 owned by one account, EACCES
-  # for the other three github-ci-runner-{2,3,4} accounts). Reuses
-  # compose-drift-ro rather than a new group -- every RUNNER_USER is already
-  # a member from the grant just above, and this state file is no more
-  # sensitive than the drift findings it feeds. setgid (g+s) makes new files
-  # inherit the group; compose-drift-watch.py's own write path still chmods
-  # each write to 0664 since setgid does not touch permission bits.
-  install -d -m 2775 -o root -g "$compose_drift_group" /var/lib/compose-drift-watch
-
-  # REVIEW-A/#3025: same narrow shape as the #2764 grant just above, for a
-  # different unreadable-by-this-user directory. `/mnt/usb-recovery/apiary-
-  # backups` is `drwx------ xore xore`; widening its mode or this user's
-  # group membership was rejected for the same reason as the .env case --
-  # it is the only on-disk copy of the essentials backup archives, and
-  # should stay closed to every account except xore and root. The helper
+  # The compose-drift helper belongs to the deployment runner, which runs that
+  # watch (install-deploy-runner.sh).
+  # REVIEW-A/#3025: one narrow read helper for a directory this user cannot
+  # read. `/mnt/usb-recovery/apiary-backups` holds the backup archives and
+  # stays closed to every account except xore and root. The helper
   # (scripts/backup-freshness-check.py) returns only a bare mtime or
   # `EMPTY`, never a filename or listing.
   backup_staleness_group=backup-staleness-ro
@@ -395,6 +300,7 @@ EOF
   fi
   usermod -aG "$backup_staleness_group" "$RUNNER_USER"
 
+  install -d -m 0755 -o root -g root /opt/github-ci-runner-helpers
   install -m 0755 -o root -g root \
     "$here/backup-freshness-check.py" \
     /opt/github-ci-runner-helpers/backup-freshness-check.py
@@ -415,7 +321,7 @@ EOF
   install -m 0440 -o root -g root "$backup_sudoers_tmp" "$backup_sudoers_file"
   rm -f "$backup_sudoers_tmp"
 else
-  echo "--build-only: skipping homeserver watch helpers (compose-drift-ro, backup-staleness-ro)"
+  echo "--build-only: skipping the homeserver watch helper (backup-staleness-ro)"
 fi
 
 # Host provision for the routed checks, kept idempotent so re-running this
@@ -468,7 +374,7 @@ case "$PKG_FAMILY" in
   debian)
     apt-get update -qq
     apt-get install -y -qq \
-      redis-server nodejs npm shellcheck gcc g++ \
+      redis-server nodejs npm shellcheck gcc g++ gh jq \
       libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
       libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
       libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
@@ -477,7 +383,7 @@ case "$PKG_FAMILY" in
     ;;
   rhel)
     # Two repos beyond the Rocky defaults, both required:
-    #   EPEL -- ShellCheck.
+    #   EPEL -- ShellCheck, gh.
     #   CRB  -- lttng-ust, which the runner's OWN bin/installdependencies.sh
     #           (called further down) hard-requires. CRB ships disabled on
     #           Rocky, so without this that script exits with
@@ -492,7 +398,7 @@ case "$PKG_FAMILY" in
     #         a fork of Redis 7.2 and speaks the same protocol, which is all the
     #         frontend-next browser fixture wants from it.
     dnf install -y \
-      valkey nodejs nodejs-npm ShellCheck gcc gcc-c++ \
+      valkey nodejs nodejs-npm ShellCheck gcc gcc-c++ gh jq \
       alsa-lib at-spi2-atk atk at-spi2-core \
       cairo cups-libs dbus-libs libdrm mesa-libgbm glib2 \
       nspr nss pango libX11 libxcb libXcomposite \
@@ -542,10 +448,12 @@ case "$PKG_FAMILY" in
     echo "linked redis-* -> valkey-* in /usr/bin (EL10 has no redis package)"
     ;;
 esac
-if ! id -nG "$RUNNER_USER" | tr ' ' '\n' | grep -qx docker; then
-  usermod -aG docker "$RUNNER_USER"
-  echo "added $RUNNER_USER to the docker group -- the runner service will be restarted below to pick it up"
-fi
+for group in docker compose-drift-ro; do
+  if id -nG "$RUNNER_USER" | tr ' ' '\n' | grep -qx "$group"; then
+    gpasswd -d "$RUNNER_USER" "$group"
+    echo "took $RUNNER_USER out of $group -- the runner service is restarted below"
+  fi
+done
 
 if [[ ! -f "$RUNNER_HOME/run.sh" ]]; then
   tmp=$(mktemp -d)
@@ -613,21 +521,25 @@ cat >"$unit_dropin_dir/fix-work-ownership.conf" <<EOF
 ExecStartPre=+/opt/github-ci-runner-helpers/fix-work-ownership.sh $RUNNER_USER $RUNNER_HOME/_work
 EOF
 
-# Fork-PR admission control that the pull request cannot edit. The
-# workflow-level gate (ci-router.yml and the callers' runs-on expressions) is
-# part of the PR's own revision, so a fork can rewrite it or add a direct
-# self-hosted job. This root-owned job-started hook runs before every job's
-# steps (and therefore before any checkout of PR content) and refuses
-# pull-request-family events whose head repository is not the base
-# repository. It is wired through the root-owned systemd drop-in rather than
-# the runner-user-writable $RUNNER_HOME/.env so that a job cannot unset it.
-install -m 0755 -o root -g root \
-  "$here/github-ci-runner/job-started-hook.sh" \
-  /opt/github-ci-runner-helpers/job-started-hook.sh
+# The job hooks: which runs may start here (job-started-hook.sh) and an empty
+# work folder before and after each job (job-clean.sh). Root-owned and wired
+# through the systemd drop-in rather than the runner's own $RUNNER_HOME/.env.
+for hook in job-started-hook.sh job-completed-hook.sh job-clean.sh; do
+  install -m 0755 -o root -g root "$here/github-ci-runner/$hook" "/opt/github-ci-runner-helpers/$hook"
+done
 cat >"$unit_dropin_dir/job-started-hook.conf" <<EOF
 [Service]
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/github-ci-runner-helpers/job-started-hook.sh
+Environment=ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/opt/github-ci-runner-helpers/job-completed-hook.sh
 EOF
+
+# The account's own container engine; the service gets its address and waits
+# for it.
+"$here/github-ci-runner/provision-rootless-docker.sh" "$RUNNER_USER" --unit "$(basename "$service_file")"
+
+# A local copy of main's git objects, one per host, for the checkouts of all
+# runners on it.
+"$here/github-ci-runner/install-git-objects.sh"
 
 # #4372: weekly hygiene (runner logs, update staging, docker builder cache) as a
 # root-owned helper plus a timer, one per host (the same files on every runner

@@ -5,10 +5,14 @@ RUN apk add --no-cache python3 py3-jinja2 py3-mako py3-tornado
 
 FROM ghcr.io/xore-inc/base-docker:29.10.2-dind@sha256:e461d6a5b91b9567d448c572c074b6c30c1211f63567215c2892bd43da001100
 
-# Seed both emulator images without giving the nested daemon internet access.
+# Seed both emulator images: the engine imports them at every start.
 COPY --from=command_rootfs / /seed/command-rootfs/
 COPY --from=template_rootfs / /seed/template-rootfs/
-COPY entrypoint.sh /usr/local/bin/tanner-sandbox-entrypoint
-RUN chmod 755 /usr/local/bin/tanner-sandbox-entrypoint
 
-ENTRYPOINT ["/usr/local/bin/tanner-sandbox-entrypoint"]
+# This image is the root file system of the emulator VM (ops/emulator-vm).
+RUN apk add --no-cache socat
+COPY --chmod=755 guest/start /usr/local/bin/tanner-sandbox-guest
+COPY --chmod=755 guest/accept /usr/local/bin/tanner-sandbox-accept
+COPY --chmod=755 guest/initramfs-init /usr/local/share/tanner-sandbox/initramfs-init
+
+ENTRYPOINT ["/usr/local/bin/tanner-sandbox-guest"]

@@ -1014,8 +1014,7 @@ pub fn paths_answer(hash: &str, runs: &[Run], catalog: Option<&[crate::workbench
 /// the file is not in the store.
 fn payload_catalog(hash: &str) -> Option<Vec<crate::workbench_domain::WorkbenchAnalyzer>> {
     let payload = crate::payload_paths::resolve_payload(hash).ok()?;
-    let (head, size) = crate::payload_paths::read_payload_head_with_size(&payload).ok()?;
-    let classification = crate::payload_kind::classify_payload_sized(&head, size);
+    let (classification, ..) = crate::payload_paths::classify_captured(&payload).ok()?;
     Some(crate::workbench_domain::registry(&classification))
 }
 

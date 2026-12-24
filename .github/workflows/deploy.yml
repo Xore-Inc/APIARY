@@ -106,11 +106,11 @@ jobs:
       - name: Re-sync ghidra-worker.py and siblings (host-level systemd, not Compose)
         shell: bash
         run: |
-          if docker run --rm --privileged --pid=host debian:bookworm-slim \
+          if docker run --rm --privileged --pid=host debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c \
                nsenter --target 1 --mount --uts --ipc --net --pid -- \
                systemctl list-unit-files honeypot-ghidra-worker.path \
                >/dev/null 2>&1; then
-            docker run --rm --privileged --pid=host debian:bookworm-slim \
+            docker run --rm --privileged --pid=host debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c \
               nsenter --target 1 --mount --uts --ipc --net --pid -- \
               bash /opt/stacks/apiary/analysis/ghidra/install-analysis-host.sh --host-files-only
           else
@@ -164,36 +164,22 @@ jobs:
                 echo "honeypot-arcane synchronized but not started: provision .env (ARCANE_ENCRYPTION_KEY, OIDC_ISSUER_URL, ARCANE_OIDC_CLIENT_SECRET) first"
               fi'
 
-      # #1502: honeypot-init/keycloak/conpot and the 20-stack loop that used
-      # to run here (plus ip-enrichment-worker/agent-intrusion-worker/
-      # payload-analysis/utilities/elk/dashboard below them) are gone --
-      # those 29 stacks (30 counting honeypot-arcane's own bootstrap
-      # deploy above, which stays) are now Arcane-managed directory-aware
-      # Git syncs (arcane/manifests/home-production.json), not something
-      # this workflow copies files for. Running this cp/build loop
-      # alongside Arcane's own sync would be exactly the "second writer"
-      # problem #1502's own migration review flagged: two independent
-      # mechanisms racing to own the same on-host directory. What's left
-      # for this job to do now is a lightweight CI gate: every stack listed
-      # in the manifest -- the 33 that migrated under arcane/home/ plus the
-      # 6 that were already self-contained (auth-events-worker, llm-worker,
-      # ml-worker, ghidra, ghosts, pihole) and stayed at their existing
-      # path -- still has a syntactically valid compose file, so a broken
-      # commit on this branch fails here instead of silently sitting
-      # unsynced (or, worse, half-synced) on the Arcane side. None of those
-      # 39 are deployed by this workflow at all any more; the 6
-      # self-contained ones are still provisioned by
-      # scripts/install-homeserver.sh's own dedicated steps on a
-      # from-scratch install, not by anything in this file.
+      # #1502: this workflow deploys no stack. Everything runs as swarm stacks
+      # that Arcane syncs (ops/swarm/stackctl.py); what still is a Compose
+      # project is listed in arcane/manifests/home-production.json, also synced
+      # by Arcane. Copying files for them here as well would be a second writer
+      # to the same directory. What's left is a lightweight gate: every Compose
+      # project in the manifest still has a syntactically valid file, so a
+      # broken commit fails here instead of half-synced on the Arcane side.
       - name: Validate every Arcane-managed stack's compose file
         shell: bash
         run: |
-          # A stack with a genuinely required secret (canarytokens, ghosts,
-          # pihole, keycloak, arcane, ...) makes `docker compose config`
+          # A project with a genuinely required secret (ghosts, technitium,
+          # ...) makes `docker compose config`
           # fail on purpose when nothing provides a real value -- that's
           # the fail-closed behavior #1502's own migration deliberately
           # kept, not something CI should route around with a hand-
-          # maintained list of every required var across 39 stacks (which
+          # maintained list of every required var (which
           # would silently drift the moment a new one is added). Instead:
           # retry with whatever variable Compose's own error names as
           # missing set to a throwaway placeholder, until config succeeds
@@ -228,7 +214,7 @@ jobs:
               fail=1
             fi
           # Only entries synced from this repository: another repository's
-          # compose file (gitRepo apiary-dashboard) is validated in its own CI.
+          # compose file is validated in its own CI.
           done < <(jq -r '.[] | select(.gitRepo == "apiary") | [.syncName, .dockerComposePath] | @tsv' arcane/manifests/home-production.json)
           exit "$fail"
 

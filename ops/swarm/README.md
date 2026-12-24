@@ -149,12 +149,25 @@ reapply it. Keep current and previous config versions with
 spec through the manager and refuses to prune if that check fails. Remove an
 old secret only after it is no longer a rollback target.
 `ops/swarm/stackctl.py remove <name> --yes`
-deletes the sync, services and stack-owned configs after a quiet window;
+deletes the sync, scales the services to 0 and waits until their tasks have
+exited (Arcane's delete answers 500 on a task still in its stop grace period,
+#3884), then deletes the stack, overlays it left behind and stack-owned configs;
 secrets require separate `secret rm NAME` after checking other users.
+
+**Arcane behaviour these commands work around** (#3626; read in the source of
+v3.4.2 on 2026-12-22, live version v3.4.1; check again with a new major version):
+
+- The clone directory is relative by default, which breaks `file:` configs of a
+  single-file sync. Every stack sync therefore uses `syncDirectory: true`.
+- A deploy removes the stack's managed configs and secrets that the new version
+  no longer names, so a rollback would miss them. Ours are `external: true`,
+  created by `stackctl` and removed only by `prune` and `remove`.
+- A sync that is already running finishes even when its record is deleted or
+  `autoSync` is switched off. `pause` and `remove` watch for that.
 
 Pause uses `ops/swarm/stackctl.py pause <name>` / `resume`: the GitOps gate
 closes first, tasks scale to 0, and a quiet window catches in-flight syncs
-that try to restore replicas. See [the pause procedure](../../docs/OPERATIONS.md#swarm-stacks-scale-to-0-not-docker-pause-3590).
+that try to restore replicas. See [the pause procedure](../../docs/OPERATIONS.md#pausing-decoys-to-free-the-host-3135-3590).
 For node maintenance use [drain](#runbook-node-maintenance-drain--work--active),
 then restore the node's recorded availability.
 
@@ -173,7 +186,6 @@ stack is a question on #3587, not a silent exception.
 | Technitium DNS (`technitium-dns`) on the homeserver and on hermes | `technitium/` | The fleet's and the LAN's resolver. It has to answer before dockerd's swarm part is up and while the swarm is broken, on port 53 of fixed host addresses. | 2026-12-21 |
 | The training and GPU experiment jobs (`train`, `rex86-eval`), and what else [`docs/SWARM-GPU.md`](../../docs/SWARM-GPU.md) lists as staying Compose | `arcane/home/rex86-eval/compose.yml` and the training compose files | Started by hand, run to completion, and need `security_opt` or `ipc: host`, which a service cannot express. | 2026-12-21 |
 | Non-APIARY socats on the VPS | the VPS Arcane agent's projects | Not part of APIARY. They are deployed through the VPS Arcane agent, still never by hand. | 2026-12-11 |
-| `tanner_docker` (`hp-tanner-docker`), the nested Docker daemon of tanner's Docker-backed emulators | `arcane/home/honeypot-tanner/compose.yml` | It needs `privileged: true` (and `label=disable`), which a swarm service cannot express. Tested on Docker 29.10 (#3592, swarm-7): a `docker:dind` service with `--cap-add ALL` fails at start with `mkdir: can't create directory '/sys/fs/cgroup/init': Read-only file system`. Permanent: it stays the one running service of the Arcane project `honeypot-tanner`, deployed through Arcane like the per-run sandbox containers, and joins the tanner stack's `tanner_sandbox` overlay (`apiary-overlay-attach` covers the boot race, #3837, #4892). | 2026-12-21 |
 
 ## Phase 9: stateful services (#3596)
 
@@ -186,7 +198,7 @@ Plan and decisions: the 2026-11-17 plan and decision comments on #3596. Legs, on
 **Leg C, the valkey/redis stores.** Each store is its own stack (internal, encrypted, attachable overlay `<stack>_store`, `endpoint_mode: dnsrr`, never a published port). The Compose app keeps its store's name: a relay in the app's own Compose project (read-only socat, `cap_drop: ALL`, 32M) answers as the store's old name on the app's bridge and forwards over the overlay. Only the relay joins the overlay, never the app, and `apiary-overlay-attach` starts it after a dockerd restart (`start` lines in `hosts/homeserver-overlay-attach.txt`), so no app depends on the swarm at boot (#3837). The Compose store stays as the rollback under `profiles: [legacy]`; rollback is: stop the relay, scale the stack to 0, `docker start` the Compose store.
 - `dashboard-sessions` (memory-only Valkey; the relay is in Xore-Inc/apiary-dashboard's `compose.honeynet.yml`): `swarm/stacks/dashboard-sessions/README.md`.
 - `canarytokens-redis` (AOF + RDB on the reused volume `honeypot-canarytokens_canarytokens-redis-data`; one writer, so stop-first, and the cutover saves and stops the Compose Redis before the scale-up): `swarm/stacks/canarytokens-redis/README.md`.
-- `tanner-redis` (a memory-only LRU cache; the upstream base image with the Compose build's `redis.conf` as flags; the `honeypot-tanner` project is changed only through the docker:cli bridge, never an Arcane sync, #3878): `swarm/stacks/tanner-redis/README.md`.
+- `tanner-redis` (a memory-only LRU cache; the upstream base image with the Compose build's `redis.conf` as flags): `swarm/stacks/tanner-redis/README.md`.
 - Start a relay with `docker compose up -d --no-deps <relay>` (docker:cli bridge) in any project that has `build:` services: an Arcane project sync redeploys and rebuilds those images first (#3891). Cut over 2026-11-20: sessions 22 s, canarytokens 3 min 55 s (a cancelled sync), tanner 9 s.
 - A host without the stack (a fresh install) brings these Compose projects up with `--profile legacy` and without the relay (`install-homeserver.sh`), because a relay whose overlay is missing aborts the whole `compose up`.
 

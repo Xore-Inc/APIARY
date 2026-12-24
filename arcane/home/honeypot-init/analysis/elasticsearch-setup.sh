@@ -84,10 +84,11 @@ JSON
 # Policy *names* stay fixed (suricata-7d etc.) even though the actual
 # min_age they enforce is now dynamic -- they are stable ILM policy
 # identifiers referenced by index templates elsewhere in this file, not a
-# literal claim about the configured duration. That holds for all FOURTEEN
+# literal claim about the configured duration. That holds for all the
 # policies below, including honeypot-30d (#2193: its name predates the
 # knob and other tooling references it by name only).
 #
+# suricata-60d (#4336) is for the Suricata types with one index a month.
 # suricata-7d is the name that misleads most: since #4321 it enforces the FULL
 # retention window (21d at HONEYPOT_RETENTION_DAYS=21), not 7/30 of it. It keeps
 # its name instead of becoming suricata-21d because a policy's name is its
@@ -106,14 +107,16 @@ retention_days="${HONEYPOT_RETENTION_DAYS:-30}"
 # old retention*7/30 share (4d at 21) deleted a Suricata day four days after it
 # was written while the matching honeypot-v2 events stayed 21 days, so an alert
 # could not be followed back to its flow, DNS or TLS records.
-for spec in "suricata-7d:${retention_days}d" \
+# #4336: traefik-30d, dashboard-app-30d and suricata-60d cover monthly indices
+# too, so they get the doubled age as well.
+for spec in "suricata-7d:${retention_days}d" "suricata-60d:$((retention_days * 2))d" \
   "dead-letter-60d:$((retention_days * 2))d" "portbridge-30d:${retention_days}d" \
   "dionaea-incidents-30d:${retention_days}d" \
-  "traefik-30d:${retention_days}d" \
+  "traefik-30d:$((retention_days * 2))d" \
   "zeek-30d:${retention_days}d" "zeek-proxy-30d:${retention_days}d" "huginn-30d:${retention_days}d" \
   "zeek-60d:$((retention_days * 2))d" "zeek-proxy-60d:$((retention_days * 2))d" \
   "extracted-files-30d:${retention_days}d" \
-  "dashboard-app-30d:${retention_days}d" \
+  "dashboard-app-30d:$((retention_days * 2))d" \
   "analysis-results-180d:$((retention_days * 6))d" \
   "canary-selftest-60d:$((retention_days * 2))d"; do
   name=${spec%%:*}
@@ -276,8 +279,11 @@ if ! curl -fs -o /dev/null "$es_url/apiary-knowledge-reputation-v1"; then
 fi
 if ! curl -fs -o /dev/null "$es_url/apiary-detections-v1"; then
   curl -fsS -X PUT "$es_url/apiary-detections-v1" -H 'Content-Type: application/json' \
-    --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}, "mappings": {"dynamic": false, "properties": {"@timestamp": {"type": "date"}, "detected_at": {"type": "date"}, "detection": {"properties": {"engine": {"type": "keyword"}, "target": {"type": "keyword"}, "release": {"type": "keyword"}, "query": {"type": "keyword", "index": false}}}, "rule": {"properties": {"id": {"type": "keyword"}, "title": {"type": "keyword"}, "level": {"type": "keyword"}, "status": {"type": "keyword"}, "author": {"type": "keyword"}, "description": {"type": "text"}, "references": {"type": "keyword", "index": false}, "tags": {"type": "keyword"}, "attack": {"type": "keyword"}, "license": {"type": "keyword"}, "source": {"type": "keyword"}, "package": {"type": "keyword"}, "release": {"type": "keyword"}}}, "event": {"properties": {"index": {"type": "keyword"}, "id": {"type": "keyword"}, "sensor": {"type": "keyword"}, "category": {"type": "keyword"}}}, "session": {"properties": {"id": {"type": "keyword"}}}, "source": {"properties": {"ip": {"type": "ip", "ignore_malformed": true}}}, "destination": {"properties": {"port": {"type": "integer", "ignore_malformed": true}}}, "network": {"properties": {"community_id": {"type": "keyword"}}}, "threat": {"properties": {"technique": {"properties": {"id": {"type": "keyword"}}}}}, "excerpt": {"type": "flattened", "ignore_above": 4096}}}}' >/dev/null
+    --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}, "mappings": {"dynamic": false, "properties": {"@timestamp": {"type": "date"}, "detected_at": {"type": "date"}, "detection": {"properties": {"engine": {"type": "keyword"}, "target": {"type": "keyword"}, "release": {"type": "keyword"}, "query": {"type": "keyword", "index": false}, "withdrawn_at": {"type": "date"}, "withdrawn_reason": {"type": "keyword"}}}, "rule": {"properties": {"id": {"type": "keyword"}, "title": {"type": "keyword"}, "level": {"type": "keyword"}, "status": {"type": "keyword"}, "author": {"type": "keyword"}, "description": {"type": "text"}, "references": {"type": "keyword", "index": false}, "tags": {"type": "keyword"}, "attack": {"type": "keyword"}, "license": {"type": "keyword"}, "source": {"type": "keyword"}, "package": {"type": "keyword"}, "release": {"type": "keyword"}}}, "event": {"properties": {"index": {"type": "keyword"}, "id": {"type": "keyword"}, "sensor": {"type": "keyword"}, "category": {"type": "keyword"}}}, "session": {"properties": {"id": {"type": "keyword"}}}, "source": {"properties": {"ip": {"type": "ip", "ignore_malformed": true}}}, "destination": {"properties": {"port": {"type": "integer", "ignore_malformed": true}}}, "network": {"properties": {"community_id": {"type": "keyword"}}}, "threat": {"properties": {"technique": {"properties": {"id": {"type": "keyword"}}}}}, "excerpt": {"type": "flattened", "ignore_above": 4096}}}}' >/dev/null
 fi
+# #5128: sigma-recheck marks a detection whose event does not match its rule.
+curl -fsS -X PUT "$es_url/apiary-detections-v1/_mapping" -H 'Content-Type: application/json' \
+  --data-binary '{"properties": {"detection": {"properties": {"withdrawn_at": {"type": "date"}, "withdrawn_reason": {"type": "keyword"}}}}}' >/dev/null
 
 # 2. Enrich policies. A policy cannot be changed in place (and cannot be
 # deleted while a pipeline uses it), so the definitions are versioned in the
@@ -335,6 +341,68 @@ curl -fsS -X PUT "$es_url/_component_template/apiary-correlation-v1" -H 'Content
 # carries them (a backfill otherwise maps them dynamically as text).
 curl -fsS -X PUT "$es_url/honeypot-v2-*,suricata-v2-*,portbridge-v2-*,zeek-v1-*,zeek-proxy-v1-*,extracted-files-v1-*,huginn-v1-*,traefik-v1-*/_mapping?allow_no_indices=true&ignore_unavailable=true" \
   -H 'Content-Type: application/json' --data-binary "{\"properties\": $correlation_properties}" >/dev/null
+
+# #5128: `zeek` is one flattened field. A wildcard on one of its keys searches
+# every value of the document, a regular expression matches nothing and an
+# address range is compared as text, without an error. The fields that the
+# Sigma rules search are therefore copied into zeek_kw.*. Written fields need
+# their mapping first, in the existing indices too: a dynamic mapping would
+# make them text. Stored documents get the copies from
+#   _update_by_query?pipeline=apiary-zeek-fields
+# which runs this step only and leaves everything else in the document alone.
+zeek_copy_properties='{"zeek_kw": {"properties": {"schema": {"type": "byte"}, "src_ip": {"type": "ip", "ignore_malformed": true}, "method": {"type": "keyword", "ignore_above": 1024}, "uri": {"type": "wildcard", "ignore_above": 32000}, "host": {"type": "wildcard", "ignore_above": 32000}, "user_agent": {"type": "wildcard", "ignore_above": 32000}, "referrer": {"type": "wildcard", "ignore_above": 32000}, "status_code": {"type": "keyword", "ignore_above": 1024}, "username": {"type": "wildcard", "ignore_above": 32000}, "password": {"type": "wildcard", "ignore_above": 32000}, "resp_mime_types": {"type": "keyword", "ignore_above": 1024}, "orig_mime_types": {"type": "keyword", "ignore_above": 1024}, "query": {"type": "wildcard", "ignore_above": 32000}, "answers": {"type": "wildcard", "ignore_above": 32000}, "qtype_name": {"type": "keyword", "ignore_above": 1024}, "rcode_name": {"type": "keyword", "ignore_above": 1024}, "operation": {"type": "wildcard", "ignore_above": 32000}, "service": {"type": "wildcard", "ignore_above": 32000}, "name": {"type": "wildcard", "ignore_above": 32000}, "path": {"type": "wildcard", "ignore_above": 32000}}}}'
+curl -fsS -X PUT "$es_url/_component_template/apiary-zeek-fields-v1" -H 'Content-Type: application/json' \
+  --data-binary "{\"template\": {\"mappings\": {\"properties\": $zeek_copy_properties}}, \"_meta\": {\"issues\": \"#5128\"}}" >/dev/null
+curl -fsS -X PUT "$es_url/zeek-v1-*,zeek-proxy-v1-*/_mapping?allow_no_indices=true&ignore_unavailable=true" \
+  -H 'Content-Type: application/json' --data-binary "{\"properties\": $zeek_copy_properties}" >/dev/null
+curl -fsS -X PUT "$es_url/_ingest/pipeline/apiary-zeek-fields" \
+  -H 'Content-Type: application/json' \
+  --data-binary @- >/dev/null <<'JSON'
+{
+  "description": "#3911/#5128: copies single fields out of the flattened zeek object into zeek_kw.*",
+  "processors": [
+    {
+      "script": {
+        "lang": "painless",
+        "ignore_failure": true,
+        "description": "#3911/#5128: copy the zeek sub-fields the dashboard aggregates on and the Sigma rules search into zeek_kw.*, which the zeek templates map as real fields. A terms aggregation on a key of the flattened zeek field (zeek.ja4t) has to rebuild the global ordinals of the WHOLE zeek._keyed field after every refresh of a hot index: 8.1 of 9.6 s of tcp-stack-clusters on 2026-11-21. A dedicated keyword field has a handful of distinct values, so its ordinals build in milliseconds. Written only into zeek indices dated on or after params.from, i.e. indices created after the templates gained the zeek_kw mapping; an older index would map zeek_kw dynamically as text, and a terms aggregation on a text field fails that shard. zeek_kw.schema marks every zeek document of such an index, so a reader can send the documents without it (older indices) to the flattened path; from 2 on the document also has the fields the rules search. A list is copied as a list. zeek_kw.src_ip is source.ip, or the address Zeek saw where this pipeline's caller removed a private or own one from source.ip: a rule for sources that are not private must see it. Values are stored as strings, as the flattened field already returns them (iec104 type_id is a number in the log).",
+        "params": {
+          "from": "2026.11.21",
+          "schema": 2,
+          "fields": [
+            "ja4t",
+            "ja4l",
+            "ja4ls",
+            "func",
+            "function_name",
+            "fc_request",
+            "type_id",
+            "method",
+            "uri",
+            "host",
+            "user_agent",
+            "referrer",
+            "status_code",
+            "username",
+            "password",
+            "resp_mime_types",
+            "orig_mime_types",
+            "query",
+            "answers",
+            "qtype_name",
+            "rcode_name",
+            "operation",
+            "service",
+            "name",
+            "path"
+          ]
+        },
+        "source": "if (ctx.zeek instanceof Map && ctx._index != null) { String ix = ctx._index.toString(); if ((ix.startsWith('zeek-v1-') || ix.startsWith('zeek-proxy-v1-')) && ix.length() > 10) { String d = ix.substring(ix.length() - 10); if (d.length() == 10 && d.charAt(4) == (char) '.' && d.charAt(7) == (char) '.' && d.compareTo(params.from) >= 0) { Map kw = new HashMap(); kw.put('schema', params.schema); for (String f : params.fields) { def v = ctx.zeek.get(f); if (v instanceof List) { List out = new ArrayList(); for (def e : v) { if (e != null && !(e instanceof Map) && !(e instanceof List)) { out.add(e.toString()); } } if (!out.isEmpty()) { kw.put(f, out); } } else if (v != null && !(v instanceof Map)) { kw.put(f, v.toString()); } } def src = ctx.source instanceof Map ? ctx.source.ip : null; if (src == null) { src = ctx.zeek.get('id.orig_h'); } if (src != null) { kw.put('src_ip', src.toString()); } ctx.zeek_kw = kw; } } }"
+      }
+    }
+  ]
+}
+JSON
 
 # 4. apiary-threat-enrich: CVE and ATT&CK ids from every deterministic source
 # a document has, validated against the knowledge lists, written as ECS.
@@ -623,7 +691,17 @@ geoip_pipeline_body="$(cat <<'JSON'
         "lang": "painless",
         "ignore_failure": true,
         "params": {"home_net": __ES_HOME_NET_JSON__, "public_ip": "__ES_PUBLIC_IP__", "entrypoint_ports": {"web": 80, "websecure": 443, "traefik-oidc": 8081, "dashboard-oidc": 8082, "traefik-local": 8080}, "zeek_tcp_logs": ["ssl", "ssh", "http", "ftp", "rdp", "rfb", "ntlm", "ldap", "mysql", "smb_mapping", "smb_files", "smb_cmd", "ja4ssh", "smtp", "irc", "mqtt_connect", "mqtt_publish", "mqtt_subscribe", "modbus", "modbus_detailed", "s7comm", "cotp"]},
-        "source": "boolean is_fleet(String ip, def home) { if (ip == '') return false; if (ip == '::1' || ip == '::' || ip == '0.0.0.0' || ip.startsWith('127.')) return true; if (home.contains(ip)) return true; if (ip.startsWith('10.') || ip.startsWith('192.168.') || ip.startsWith('169.254.')) return true; if (ip.startsWith('172.')) { int fdot = ip.indexOf('.', 4); if (fdot > 4) { try { int foct = Integer.parseInt(ip.substring(4, fdot)); if (foct >= 16 && foct <= 31) return true; } catch (Exception e) {} } return false; } int fc = ip.indexOf(':'); if (fc == 4) { String seg = ip.toLowerCase().substring(0, 4); if (seg.startsWith('fc') || seg.startsWith('fd') || seg.startsWith('fe8') || seg.startsWith('fe9') || seg.startsWith('fea') || seg.startsWith('feb')) return true; } return false; } def norm_port(def v) { if (v == null) return null; if (v instanceof Boolean) return null; if (v instanceof Number) { long np = ((Number)v).longValue(); return (np >= 0 && np <= 65535) ? (int)np : null; } String nt = v.toString().trim(); int nc = nt.lastIndexOf(':'); if (nc >= 0) nt = nt.substring(nc + 1).trim(); if (nt == '') return null; try { int npv = Integer.parseInt(nt); return (npv >= 0 && npv <= 65535) ? npv : null; } catch (Exception e) { return null; } } if (ctx.event == null) ctx.event = new HashMap(); if (ctx.source == null) ctx.source = new HashMap(); if (ctx.destination == null) ctx.destination = new HashMap(); if (ctx.network == null) ctx.network = new HashMap(); if (ctx.honeypot != null) { def h = ctx.honeypot; if (h.sensor != null) ctx.event.sensor = h.sensor; else if (h.eventid != null && h.eventid.toString().startsWith('cowrie.')) ctx.event.sensor = 'cowrie'; def srcs = new ArrayList(); srcs.add(ctx.source.ip); srcs.add(h.src_ip); def d1 = null; def d2 = null; def d3 = null; if (h.data instanceof Map) { d1 = h.data.connection; d2 = h.data.parent; d3 = h.data.child; } srcs.add(d1 instanceof Map ? d1.remote_ip : null); srcs.add(d2 instanceof Map ? d2.remote_ip : null); srcs.add(d3 instanceof Map ? d3.remote_ip : null); int pick = -1; int first = -1; String peer = null; for (int si = 0; si < srcs.size(); si++) { def sv = srcs.get(si); if (sv == null) continue; String ss = sv.toString(); if (ss == '') continue; if (first < 0) first = si; if (!is_fleet(ss, params.home_net)) { pick = si; break; } if (peer == null) peer = ss; } int use = pick >= 0 ? pick : first; if (use > 0) { ctx.source.ip = srcs.get(use).toString(); if (use == 2) { def cp = norm_port(d1.local_port); if (cp != null) ctx.destination.port = cp; if (d1.transport != null) ctx.network.protocol = d1.transport; } else if (use == 3) { def pp = norm_port(d2.local_port); if (pp != null) ctx.destination.port = pp; if (d2.transport != null) ctx.network.protocol = d2.transport; } else if (use == 4) { def dp = norm_port(d3.local_port); if (dp != null) ctx.destination.port = dp; } } if (peer != null) h.fleet_peer = peer; if (pick > 0) { if (ctx.tags == null) ctx.tags = new ArrayList(); if (ctx.tags instanceof List && !ctx.tags.contains('source_ip_promoted')) ctx.tags.add('source_ip_promoted'); } if (h.dst_ip != null && h.dst_ip != '') ctx.destination.ip = h.dst_ip; def hdp = norm_port(h.dst_port); if (hdp == null) hdp = norm_port(h.port); if (hdp != null) ctx.destination.port = hdp; def hsp = norm_port(h.src_port); if (hsp != null) ctx.source.port = hsp; if (h.transport != null) { String tr = h.transport.toString().toLowerCase(); if (tr == 'tcp' || tr == 'udp') ctx.network.transport = tr; } else if (h.proto != null) { String pr = h.proto.toString().toLowerCase(); if (pr == 'tcp' || pr == 'udp') ctx.network.transport = pr; } if (ctx.network.transport == null && h.method != null && h.path != null) ctx.network.transport = 'tcp'; if (h.proto != null) ctx.network.protocol = h.proto; else if (h.protocol != null) ctx.network.protocol = h.protocol; else if (h.data_type != null) ctx.network.protocol = h.data_type; if (h.username != null) { if (ctx.user == null) ctx.user = new HashMap(); ctx.user.name = h.username; } if (h.password != null) { if (ctx.user == null) ctx.user = new HashMap(); ctx.user.password = h.password; } if (h.command != null || h.input != null) { if (ctx.process == null) ctx.process = new HashMap(); ctx.process.command_line = h.command != null ? h.command : h.input; } if (h.path != null) { if (ctx.url == null) ctx.url = new HashMap(); ctx.url.path = h.path; } else if (h.url != null) { if (ctx.url == null) ctx.url = new HashMap(); ctx.url.path = h.url; } if (h.shasum != null && (h.eventid == 'cowrie.session.file_download' || h.eventid == 'cowrie.session.file_upload')) { if (ctx.file == null) ctx.file = new HashMap(); if (ctx.file.hash == null) ctx.file.hash = new HashMap(); ctx.file.hash.sha256 = h.shasum; } if (h.category != null) ctx.event.category = h.category; if (h.held_ms != null) ctx.held_ms = h.held_ms; } if (ctx.log != null && ctx.log.file != null && ctx.log.file.path != null) { String p = ctx.log.file.path; if (ctx.event.sensor == null && p.contains('/conpot')) { int a = p.indexOf('/conpot') + 1; int b = p.indexOf('/', a); if (b > a) { ctx.event.sensor = p.substring(a, b); } else { String base = p.substring(a); ctx.event.sensor = base.endsWith('.json') ? base.substring(0, base.length() - 5) : base; } } if (ctx.event.sensor == null && p.contains('/dionaea')) { ctx.event.sensor = 'dionaea'; } if (ctx.event.sensor != null && ctx.event.sensor.toString().startsWith('conpot')) { if (ctx.ot == null) ctx.ot = new HashMap(); ctx.ot.persona = ctx.event.sensor; } } if (ctx.suricata != null && ctx.suricata.eve != null) { def s = ctx.suricata.eve; ctx.event.sensor = 'suricata'; if (s.event_type != null) ctx.event.category = s.event_type; String sip; String dip; def dport; if (s.flow != null && s.flow.src_ip != null && s.flow.dest_ip != null) { sip = s.flow.src_ip; dip = s.flow.dest_ip; dport = s.flow.dest_port; } else { sip = s.src_ip; dip = s.dest_ip; dport = s.dest_port; if (sip != null && params.home_net.contains(sip) && dip != null && !params.home_net.contains(dip)) { String tmp = sip; sip = dip; dip = tmp; dport = s.src_port; } } if (sip != null) ctx.source.ip = sip; if (dip != null) ctx.destination.ip = dip; if (dport != null) ctx.destination.port = dport; if (s.proto != null) ctx.network.transport = s.proto.toString().toLowerCase(); if (s.community_id != null && s.community_id != '') ctx.network.community_id = s.community_id; } if (ctx.portbridge != null) { def pb = ctx.portbridge; ctx.event.sensor = 'portbridge'; ctx.event.category = pb.event != null ? pb.event.toString() : 'connect'; if (pb.src_ip != null && pb.src_ip != '') ctx.source.ip = pb.src_ip; if (pb.port != null) ctx.destination.port = pb.port; if (pb.proto != null) ctx.network.transport = pb.proto; if (pb.community_id != null && pb.community_id != '') ctx.network.community_id = pb.community_id; } if (ctx.traefik != null) { def t = ctx.traefik; ctx.event.sensor = 'traefik'; ctx.event.category = 'http_request'; if (t.ClientHost != null && t.ClientHost != '') ctx.source.ip = t.ClientHost; if (t.RequestPath != null) { if (ctx.url == null) ctx.url = new HashMap(); ctx.url.path = t.RequestPath; } if (t.RequestHost != null) { if (ctx.url == null) ctx.url = new HashMap(); ctx.url.domain = t.RequestHost; } if (t.RequestMethod != null) { if (ctx.http == null) ctx.http = new HashMap(); if (ctx.http.request == null) ctx.http.request = new HashMap(); ctx.http.request.method = t.RequestMethod; } if (t.DownstreamStatus != null) { if (ctx.http == null) ctx.http = new HashMap(); if (ctx.http.response == null) ctx.http.response = new HashMap(); ctx.http.response.status_code = t.DownstreamStatus; } if (t.RequestProtocol != null) ctx.network.protocol = t.RequestProtocol; if (t['request_User-Agent'] != null) { if (ctx.user_agent == null) ctx.user_agent = new HashMap(); ctx.user_agent.original = t['request_User-Agent']; } if (t.ClientAddr != null && params.public_ip != null && params.public_ip != '' && t.entryPointName != null && params.entrypoint_ports.containsKey(t.entryPointName)) { String ca = t.ClientAddr.toString(); int ci = ca.lastIndexOf(':'); if (ci > 0) { String wip = ca.substring(0, ci); String wport = ca.substring(ci + 1); try { t.wire_src_ip = wip; t.wire_src_port = Integer.parseInt(wport); t.wire_dst_ip = params.public_ip; t.wire_dst_port = params.entrypoint_ports.get(t.entryPointName); t.wire_transport = 'tcp'; } catch (Exception e) {} } } } if (ctx.zeek != null) { def z = ctx.zeek; ctx.event.sensor = (ctx.logset != null && ctx.logset == 'zeek-proxy') ? 'zeek-proxy' : 'zeek'; if (z['id.orig_h'] != null && ctx.network.relay_ip == null) ctx.source.ip = z['id.orig_h']; if (z['id.orig_p'] != null) { if (ctx.source == null) ctx.source = new HashMap(); ctx.source.port = z['id.orig_p']; } if (z['id.resp_h'] != null) ctx.destination.ip = z['id.resp_h']; if (z['id.resp_p'] != null) ctx.destination.port = z['id.resp_p']; if (z.proto != null) ctx.network.transport = z.proto; if (z.service != null) ctx.network.protocol = z.service; if (z.community_id != null && z.community_id != '') ctx.network.community_id = z.community_id; if (z.uid != null && z.uid != '') ctx.network.session_id = z.uid; if (z.orig_ip_bytes instanceof Number) ctx.source.bytes = z.orig_ip_bytes; else if (z.orig_bytes instanceof Number) ctx.source.bytes = z.orig_bytes; if (z.resp_ip_bytes instanceof Number) ctx.destination.bytes = z.resp_ip_bytes; else if (z.resp_bytes instanceof Number) ctx.destination.bytes = z.resp_bytes; if (z.orig_pkts instanceof Number) ctx.source.packets = z.orig_pkts; if (z.resp_pkts instanceof Number) ctx.destination.packets = z.resp_pkts; if (ctx.source.bytes != null || ctx.destination.bytes != null) { long sb = ctx.source.bytes == null ? 0L : ((Number)ctx.source.bytes).longValue(); long db = ctx.destination.bytes == null ? 0L : ((Number)ctx.destination.bytes).longValue(); ctx.network.bytes = sb + db; } if (ctx.source.packets != null || ctx.destination.packets != null) { long sp = ctx.source.packets == null ? 0L : ((Number)ctx.source.packets).longValue(); long dp = ctx.destination.packets == null ? 0L : ((Number)ctx.destination.packets).longValue(); ctx.network.packets = sp + dp; } if (ctx.event.category == null && ctx.log != null && ctx.log.file != null && ctx.log.file.path != null) { String zp = ctx.log.file.path; int zs = zp.lastIndexOf('/'); String zb = zs >= 0 ? zp.substring(zs + 1) : zp; int zd = zb.indexOf('.'); if (zd > 0) zb = zb.substring(0, zd); ctx.event.category = zb; } if (ctx.network.transport == null && ctx.event.category != null && params.zeek_tcp_logs.contains(ctx.event.category)) { ctx.network.transport = 'tcp'; } } if (ctx.huginn != null) { def hg = ctx.huginn; ctx.event.sensor = 'huginn'; if (hg.kind != null) ctx.event.category = hg.kind; String hsip = hg.src_ip; String hdip = hg.dst_ip; def hsport = hg.src_port; def hdport = hg.dst_port; if (hsip != null && params.home_net.contains(hsip) && hdip != null && !params.home_net.contains(hdip)) { String tmp = hsip; hsip = hdip; hdip = tmp; def tmpp = hsport; hsport = hdport; hdport = tmpp; } if (hsip != null && hsip != '') ctx.source.ip = hsip; if (hsport != null) ctx.source.port = hsport; if (hdip != null && hdip != '') ctx.destination.ip = hdip; if (hdport != null) ctx.destination.port = hdport; if (hg.proto != null) ctx.network.transport = hg.proto; if (hg.community_id != null && hg.community_id != '') ctx.network.community_id = hg.community_id; } if (ctx.source.ip != null) { String fsip = ctx.source.ip.toString(); if (is_fleet(fsip, params.home_net)) { if (ctx.honeypot != null && ctx.honeypot.fleet_peer == null && fsip != '') ctx.honeypot.fleet_peer = fsip; ctx.source.remove('ip'); } }"
+        "source": "boolean is_fleet(String ip, def home) { if (ip == '') return false; if (ip == '::1' || ip == '::' || ip == '0.0.0.0' || ip.startsWith('127.')) return true; if (home.contains(ip)) return true; if (ip.startsWith('10.') || ip.startsWith('192.168.') || ip.startsWith('169.254.')) return true; if (ip.startsWith('172.')) { int fdot = ip.indexOf('.', 4); if (fdot > 4) { try { int foct = Integer.parseInt(ip.substring(4, fdot)); if (foct >= 16 && foct <= 31) return true; } catch (Exception e) {} } return false; } int fc = ip.indexOf(':'); if (fc == 4) { String seg = ip.toLowerCase().substring(0, 4); if (seg.startsWith('fc') || seg.startsWith('fd') || seg.startsWith('fe8') || seg.startsWith('fe9') || seg.startsWith('fea') || seg.startsWith('feb')) return true; } return false; } def norm_port(def v) { if (v == null) return null; if (v instanceof Boolean) return null; if (v instanceof Number) { long np = ((Number)v).longValue(); return (np >= 0 && np <= 65535) ? (int)np : null; } String nt = v.toString().trim(); int nc = nt.lastIndexOf(':'); if (nc >= 0) nt = nt.substring(nc + 1).trim(); if (nt == '') return null; try { int npv = Integer.parseInt(nt); return (npv >= 0 && npv <= 65535) ? npv : null; } catch (Exception e) { return null; } } if (ctx.event == null) ctx.event = new HashMap(); if (ctx.source == null) ctx.source = new HashMap(); if (ctx.destination == null) ctx.destination = new HashMap(); if (ctx.network == null) ctx.network = new HashMap(); if (ctx.honeypot != null) { def h = ctx.honeypot; if (h.sensor != null) ctx.event.sensor = h.sensor; else if (h.eventid != null && h.eventid.toString().startsWith('cowrie.')) ctx.event.sensor = 'cowrie'; def srcs = new ArrayList(); srcs.add(ctx.source.ip); srcs.add(h.src_ip); def d1 = null; def d2 = null; def d3 = null; if (h.data instanceof Map) { d1 = h.data.connection; d2 = h.data.parent; d3 = h.data.child; } srcs.add(d1 instanceof Map ? d1.remote_ip : null); srcs.add(d2 instanceof Map ? d2.remote_ip : null); srcs.add(d3 instanceof Map ? d3.remote_ip : null); int pick = -1; int first = -1; String peer = null; for (int si = 0; si < srcs.size(); si++) { def sv = srcs.get(si); if (sv == null) continue; String ss = sv.toString(); if (ss == '') continue; if (first < 0) first = si; if (!is_fleet(ss, params.home_net)) { pick = si; break; } if (peer == null) peer = ss; } int use = pick >= 0 ? pick : first; if (use > 0) { ctx.source.ip = srcs.get(use).toString(); if (use == 2) { def cp = norm_port(d1.local_port); if (cp != null) ctx.destination.port = cp; if (d1.transport != null) ctx.network.protocol = d1.transport; } else if (use == 3) { def pp = norm_port(d2.local_port); if (pp != null) ctx.destination.port = pp; if (d2.transport != null) ctx.network.protocol = d2.transport; } else if (use == 4) { def dp = norm_port(d3.local_port); if (dp != null) ctx.destination.port = dp; } } if (peer != null) h.fleet_peer = peer; if (pick > 0) { if (ctx.tags == null) ctx.tags = new ArrayList(); if (ctx.tags instanceof List && !ctx.tags.contains('source_ip_promoted')) ctx.tags.add('source_ip_promoted'); } if (h.dst_ip != null && h.dst_ip != '') ctx.destination.ip = h.dst_ip; def hdp = norm_port(h.dst_port); if (hdp == null) hdp = norm_port(h.port); if (hdp != null) ctx.destination.port = hdp; def hsp = norm_port(h.src_port); if (hsp != null) ctx.source.port = hsp; if (h.transport != null) { String tr = h.transport.toString().toLowerCase(); if (tr == 'tcp' || tr == 'udp') ctx.network.transport = tr; } else if (h.proto != null) { String pr = h.proto.toString().toLowerCase(); if (pr == 'tcp' || pr == 'udp') ctx.network.transport = pr; } if (ctx.network.transport == null && h.method != null && h.path != null) ctx.network.transport = 'tcp'; if (h.proto != null) ctx.network.protocol = h.proto; else if (h.protocol != null) ctx.network.protocol = h.protocol; else if (h.data_type != null) ctx.network.protocol = h.data_type; if (h.username != null) { if (ctx.user == null) ctx.user = new HashMap(); ctx.user.name = h.username; } if (h.password != null) { if (ctx.user == null) ctx.user = new HashMap(); ctx.user.password = h.password; } if (h.command != null || h.input != null) { if (ctx.process == null) ctx.process = new HashMap(); ctx.process.command_line = h.command != null ? h.command : h.input; } if (h.path != null) { if (ctx.url == null) ctx.url = new HashMap(); ctx.url.path = h.path; } else if (h.url != null) { if (ctx.url == null) ctx.url = new HashMap(); ctx.url.path = h.url; } if (h.shasum != null && (h.eventid == 'cowrie.session.file_download' || h.eventid == 'cowrie.session.file_upload')) { if (ctx.file == null) ctx.file = new HashMap(); if (ctx.file.hash == null) ctx.file.hash = new HashMap(); ctx.file.hash.sha256 = h.shasum; } if (h.held_ms != null) ctx.held_ms = h.held_ms; } if (ctx.log != null && ctx.log.file != null && ctx.log.file.path != null) { String p = ctx.log.file.path; if (ctx.event.sensor == null && p.contains('/conpot')) { int a = p.indexOf('/conpot') + 1; int b = p.indexOf('/', a); if (b > a) { ctx.event.sensor = p.substring(a, b); } else { String base = p.substring(a); ctx.event.sensor = base.endsWith('.json') ? base.substring(0, base.length() - 5) : base; } } if (ctx.event.sensor == null && p.contains('/dionaea')) { ctx.event.sensor = 'dionaea'; } if (ctx.event.sensor != null && ctx.event.sensor.toString().startsWith('conpot')) { if (ctx.ot == null) ctx.ot = new HashMap(); ctx.ot.persona = ctx.event.sensor; } } if (ctx.suricata != null && ctx.suricata.eve != null) { def s = ctx.suricata.eve; ctx.event.sensor = 'suricata'; if (s.event_type != null) ctx.event.category = s.event_type; String sip; String dip; def dport; if (s.flow != null && s.flow.src_ip != null && s.flow.dest_ip != null) { sip = s.flow.src_ip; dip = s.flow.dest_ip; dport = s.flow.dest_port; } else { sip = s.src_ip; dip = s.dest_ip; dport = s.dest_port; if (sip != null && params.home_net.contains(sip) && dip != null && !params.home_net.contains(dip)) { String tmp = sip; sip = dip; dip = tmp; dport = s.src_port; } } if (sip != null) ctx.source.ip = sip; if (dip != null) ctx.destination.ip = dip; if (dport != null) ctx.destination.port = dport; if (s.proto != null) ctx.network.transport = s.proto.toString().toLowerCase(); if (s.community_id != null && s.community_id != '') ctx.network.community_id = s.community_id; } if (ctx.portbridge != null) { def pb = ctx.portbridge; ctx.event.sensor = 'portbridge'; ctx.event.category = pb.event != null ? pb.event.toString() : 'connect'; if (pb.src_ip != null && pb.src_ip != '') ctx.source.ip = pb.src_ip; if (pb.port != null) ctx.destination.port = pb.port; if (pb.proto != null) ctx.network.transport = pb.proto; if (pb.community_id != null && pb.community_id != '') ctx.network.community_id = pb.community_id; } if (ctx.traefik != null) { def t = ctx.traefik; ctx.event.sensor = 'traefik'; ctx.event.category = 'http_request'; if (t.ClientHost != null && t.ClientHost != '') ctx.source.ip = t.ClientHost; if (t.RequestPath != null) { if (ctx.url == null) ctx.url = new HashMap(); ctx.url.path = t.RequestPath; } if (t.RequestHost != null) { if (ctx.url == null) ctx.url = new HashMap(); ctx.url.domain = t.RequestHost; } if (t.RequestMethod != null) { if (ctx.http == null) ctx.http = new HashMap(); if (ctx.http.request == null) ctx.http.request = new HashMap(); ctx.http.request.method = t.RequestMethod; } if (t.DownstreamStatus != null) { if (ctx.http == null) ctx.http = new HashMap(); if (ctx.http.response == null) ctx.http.response = new HashMap(); ctx.http.response.status_code = t.DownstreamStatus; } if (t.RequestProtocol != null) ctx.network.protocol = t.RequestProtocol; if (t['request_User-Agent'] != null) { if (ctx.user_agent == null) ctx.user_agent = new HashMap(); ctx.user_agent.original = t['request_User-Agent']; } if (t.ClientAddr != null && params.public_ip != null && params.public_ip != '' && t.entryPointName != null && params.entrypoint_ports.containsKey(t.entryPointName)) { String ca = t.ClientAddr.toString(); int ci = ca.lastIndexOf(':'); if (ci > 0) { String wip = ca.substring(0, ci); String wport = ca.substring(ci + 1); try { t.wire_src_ip = wip; t.wire_src_port = Integer.parseInt(wport); t.wire_dst_ip = params.public_ip; t.wire_dst_port = params.entrypoint_ports.get(t.entryPointName); t.wire_transport = 'tcp'; } catch (Exception e) {} } } } if (ctx.zeek != null) { def z = ctx.zeek; ctx.event.sensor = (ctx.logset != null && ctx.logset == 'zeek-proxy') ? 'zeek-proxy' : 'zeek'; if (z['id.orig_h'] != null && ctx.network.relay_ip == null) ctx.source.ip = z['id.orig_h']; if (z['id.orig_p'] != null) { if (ctx.source == null) ctx.source = new HashMap(); ctx.source.port = z['id.orig_p']; } if (z['id.resp_h'] != null) ctx.destination.ip = z['id.resp_h']; if (z['id.resp_p'] != null) ctx.destination.port = z['id.resp_p']; if (z.proto != null) ctx.network.transport = z.proto; if (z.service != null) ctx.network.protocol = z.service; if (z.community_id != null && z.community_id != '') ctx.network.community_id = z.community_id; if (z.uid != null && z.uid != '') ctx.network.session_id = z.uid; if (z.orig_ip_bytes instanceof Number) ctx.source.bytes = z.orig_ip_bytes; else if (z.orig_bytes instanceof Number) ctx.source.bytes = z.orig_bytes; if (z.resp_ip_bytes instanceof Number) ctx.destination.bytes = z.resp_ip_bytes; else if (z.resp_bytes instanceof Number) ctx.destination.bytes = z.resp_bytes; if (z.orig_pkts instanceof Number) ctx.source.packets = z.orig_pkts; if (z.resp_pkts instanceof Number) ctx.destination.packets = z.resp_pkts; if (ctx.source.bytes != null || ctx.destination.bytes != null) { long sb = ctx.source.bytes == null ? 0L : ((Number)ctx.source.bytes).longValue(); long db = ctx.destination.bytes == null ? 0L : ((Number)ctx.destination.bytes).longValue(); ctx.network.bytes = sb + db; } if (ctx.source.packets != null || ctx.destination.packets != null) { long sp = ctx.source.packets == null ? 0L : ((Number)ctx.source.packets).longValue(); long dp = ctx.destination.packets == null ? 0L : ((Number)ctx.destination.packets).longValue(); ctx.network.packets = sp + dp; } if (ctx.event.category == null && ctx.log != null && ctx.log.file != null && ctx.log.file.path != null) { String zp = ctx.log.file.path; int zs = zp.lastIndexOf('/'); String zb = zs >= 0 ? zp.substring(zs + 1) : zp; int zd = zb.indexOf('.'); if (zd > 0) zb = zb.substring(0, zd); ctx.event.category = zb; } if (ctx.network.transport == null && ctx.event.category != null && params.zeek_tcp_logs.contains(ctx.event.category)) { ctx.network.transport = 'tcp'; } } if (ctx.huginn != null) { def hg = ctx.huginn; ctx.event.sensor = 'huginn'; if (hg.kind != null) ctx.event.category = hg.kind; String hsip = hg.src_ip; String hdip = hg.dst_ip; def hsport = hg.src_port; def hdport = hg.dst_port; if (hsip != null && params.home_net.contains(hsip) && hdip != null && !params.home_net.contains(hdip)) { String tmp = hsip; hsip = hdip; hdip = tmp; def tmpp = hsport; hsport = hdport; hdport = tmpp; } if (hsip != null && hsip != '') ctx.source.ip = hsip; if (hsport != null) ctx.source.port = hsport; if (hdip != null && hdip != '') ctx.destination.ip = hdip; if (hdport != null) ctx.destination.port = hdport; if (hg.proto != null) ctx.network.transport = hg.proto; if (hg.community_id != null && hg.community_id != '') ctx.network.community_id = hg.community_id; } if (ctx.source.ip != null) { String fsip = ctx.source.ip.toString(); if (is_fleet(fsip, params.home_net)) { if (ctx.honeypot != null && ctx.honeypot.fleet_peer == null && fsip != '') ctx.honeypot.fleet_peer = fsip; ctx.source.remove('ip'); } }"
+      }
+    },
+    {
+      "script": {
+        "lang": "painless",
+        "ignore_failure": true,
+        "description": "#3559: ECS event fields of a sensor event. event.category holds ECS categories; the sensor's own attack class (scan, secret-hunt, ...) stays in honeypot.category. event.severity is ip_enrichment's rating as a number (docs/EVENT-SEVERITY.md); an event without a rating gets none.",
+        "if": "ctx.honeypot instanceof Map && ctx.event instanceof Map",
+        "params": {"severity": {"low": 21, "medium": 47, "high": 73, "critical": 99}},
+        "source": "def h = ctx.honeypot; List c = new ArrayList(); String kind = h.event == null ? '' : h.event.toString(); String id = h.eventid == null ? '' : h.eventid.toString(); if (h.method != null || h.path != null || h.category != null) c.add('web'); if (id.startsWith('cowrie.login.') || kind == 'login' || kind == 'auth_attempt') c.add('authentication'); if (id.startsWith('cowrie.command.') || kind == 'command') c.add('process'); if (h.canonical_shasum != null) c.add('file'); if (c.isEmpty()) c.add('network'); ctx.event.category = c; ctx.event.kind = 'event'; def n = params.severity.get(h.canonical_severity); if (n != null) ctx.event.severity = n;"
       }
     },
     {
@@ -748,12 +826,10 @@ geoip_pipeline_body="$(cat <<'JSON'
       }
     },
     {
-      "script": {
-        "lang": "painless",
-        "ignore_failure": true,
-        "description": "#3911: copy the zeek sub-fields the dashboard aggregates on into zeek_kw.*, which the zeek templates map as real keyword fields. A terms aggregation on a key of the flattened zeek field (zeek.ja4t) has to rebuild the global ordinals of the WHOLE zeek._keyed field after every refresh of a hot index: 8.1 of 9.6 s of tcp-stack-clusters on 2026-11-21. A dedicated keyword field has a handful of distinct values, so its ordinals build in milliseconds. Written only into zeek indices dated on or after params.from, i.e. indices created after the templates gained the zeek_kw mapping; an older index would map zeek_kw dynamically as text, and a terms aggregation on a text field fails that shard. zeek_kw.schema marks every zeek document of such an index, so a reader can send the documents without it (older indices) to the flattened path. Values are stored as strings, as the flattened field already returns them (iec104 type_id is a number in the log).",
-        "params": {"from": "2026.11.21", "fields": ["ja4t", "ja4l", "ja4ls", "func", "function_name", "fc_request", "type_id"]},
-        "source": "if (ctx.zeek instanceof Map && ctx._index != null) { String ix = ctx._index.toString(); if ((ix.startsWith('zeek-v1-') || ix.startsWith('zeek-proxy-v1-')) && ix.length() > 10) { String d = ix.substring(ix.length() - 10); if (d.length() == 10 && d.charAt(4) == (char) '.' && d.charAt(7) == (char) '.' && d.compareTo(params.from) >= 0) { Map kw = new HashMap(); kw.put('schema', 1); for (String f : params.fields) { def v = ctx.zeek.get(f); if (v != null && !(v instanceof Map) && !(v instanceof List)) { kw.put(f, v.toString()); } } ctx.zeek_kw = kw; } } }"
+      "pipeline": {
+        "description": "#3911/#5128: real copies of single zeek.* fields, see apiary-zeek-fields above.",
+        "name": "apiary-zeek-fields",
+        "ignore_failure": true
       }
     },
     {
@@ -853,7 +929,7 @@ curl -fsS -X PUT "$es_url/_index_template/honeypot-events-v2" \
         "sensor": { "type": "keyword" },
         "event_format": { "type": "keyword" },
         "logset": { "type": "keyword" },
-        "event": { "properties": { "sensor": { "type": "keyword" }, "category": { "type": "keyword" }, "kind": { "type": "keyword" } } },
+        "event": { "properties": { "sensor": { "type": "keyword" }, "category": { "type": "keyword" }, "kind": { "type": "keyword" }, "severity": { "type": "long" } } },
         "source": { "properties": {
           "ip": { "type": "ip", "ignore_malformed": true },
           "geo": { "properties": { "location": { "type": "geo_point" }, "country_iso_code": { "type": "keyword" }, "city_name": { "type": "keyword" } } },
@@ -884,17 +960,16 @@ JSON
 # text+.keyword mapping (`suricata.eve.tls.ja4.keyword`), which no template ever
 # declared. Same pair the honeypot and portbridge templates map, so one terms
 # agg correlates fingerprints across all three raw families.
-curl -fsS -X PUT "$es_url/_index_template/suricata-events" \
+# #4336: two templates share these mappings. suricata-events is for the types
+# that get one index a month (kept 30-60 days, like zeek-60d); suricata-daily
+# wins for the three types that keep one a day.
+curl -fsS -X PUT "$es_url/_component_template/suricata-mappings" \
   -H 'Content-Type: application/json' \
   --data-binary @- <<'JSON'
 {
-  "index_patterns": ["suricata-*"],
-  "composed_of": ["apiary-correlation-v1"],
-  "priority": 400,
   "template": {
     "settings": {
       "index.default_pipeline": "geoip-honeypot",
-      "index.lifecycle.name": "suricata-7d",
       "index.number_of_replicas": 0,
       "index.mapping.total_fields.limit": 5000,
       "index.mapping.ignore_malformed": true,
@@ -922,6 +997,14 @@ curl -fsS -X PUT "$es_url/_index_template/suricata-events" \
   }
 }
 JSON
+
+curl -fsS -X PUT "$es_url/_index_template/suricata-events" \
+  -H 'Content-Type: application/json' \
+  --data-binary '{"index_patterns":["suricata-*"],"composed_of":["apiary-correlation-v1","suricata-mappings"],"priority":400,"template":{"settings":{"index.lifecycle.name":"suricata-60d"}}}' >/dev/null
+
+curl -fsS -X PUT "$es_url/_index_template/suricata-daily" \
+  -H 'Content-Type: application/json' \
+  --data-binary '{"index_patterns":["suricata-v2-alert-*","suricata-v2-dns-*","suricata-v2-tls-*"],"composed_of":["apiary-correlation-v1","suricata-mappings"],"priority":410,"template":{"settings":{"index.lifecycle.name":"suricata-7d"}}}' >/dev/null
 
 # #3918: the alert signature and category were never declared, so every
 # suricata-v2-alert index got Elasticsearch's dynamic default for a string: text
@@ -1021,10 +1104,11 @@ JSON
 # dashboard aggregates on (JA4T/JA4L/JA4LS on conn, the ICS function fields).
 # `zeek` itself stays flattened, and a terms aggregation on one of its keys
 # rebuilds the global ordinals of every key of every document after each
-# refresh of the hot index. The geoip-honeypot pipeline fills zeek_kw only in
+# refresh of the hot index. The apiary-zeek-fields pipeline fills zeek_kw only in
 # indices created after this mapping (see its params.from), so existing
 # indices are left exactly as they are; backend-service/src/charts.rs reads
-# documents without zeek_kw.schema through the flattened field instead.
+# documents without zeek_kw.schema through the flattened field instead. The
+# fields that the Sigma rules search come from apiary-zeek-fields-v1 (#5128).
 #
 # zeek-v1-* retention deliberately matches the pcap window rather than
 # Suricata's shorter one. Zeek is the highest-volume producer here, but an
@@ -1040,7 +1124,7 @@ curl -fsS -X PUT "$es_url/_index_template/zeek-events" \
     "zeek-v1-*",
     "zeek-proxy-v1-*"
   ],
-  "composed_of": ["apiary-correlation-v1"],
+  "composed_of": ["apiary-correlation-v1", "apiary-zeek-fields-v1"],
   "priority": 470,
   "template": {
     "settings": {
@@ -1186,7 +1270,7 @@ curl -fsS -X PUT "$es_url/_index_template/zeek-proxy-events" \
   --data-binary @- <<'JSON'
 {
   "index_patterns": ["zeek-proxy-v1-*"],
-  "composed_of": ["apiary-correlation-v1"],
+  "composed_of": ["apiary-correlation-v1", "apiary-zeek-fields-v1"],
   "priority": 480,
   "template": {
     "settings": {
@@ -2138,11 +2222,13 @@ curl -fsS -X PUT "$es_url/_index_template/honeypot-dead-letter" \
   -H 'Content-Type: application/json' \
   --data-binary '{"index_patterns":["dead-letter-honeypot*"],"priority":450,"template":{"settings":{"index.lifecycle.name":"dead-letter-60d","index.number_of_replicas":0}}}' >/dev/null
 
-# Adopt indices created before this policy was introduced. A missing wildcard
-# is harmless on a fresh installation.
-curl -fsS -X PUT "$es_url/suricata-*/_settings?allow_no_indices=true" \
+# #4336: a monthly index has the name of the daily index of the 1st, so one that
+# was still daily when the cadence changed must not expire on the daily age with
+# the rest of its month in it. A missing wildcard is harmless.
+curl -fsS -X PUT "$es_url/suricata-v2-*.01,-suricata-v2-alert-*,-suricata-v2-dns-*,-suricata-v2-tls-*/_settings?allow_no_indices=true" \
   -H 'Content-Type: application/json' \
-  -d '{"index.lifecycle.name":"suricata-7d"}' >/dev/null || true
+  -d '{"index.lifecycle.name":"suricata-60d"}' >/dev/null || true
+# Adopt indices created before this policy was introduced.
 curl -fsS -X PUT "$es_url/.ds-honeypot-v2-*/_settings?allow_no_indices=true&expand_wildcards=all" \
   -H 'Content-Type: application/json' \
   -d '{"index.lifecycle.name":"honeypot-30d"}' >/dev/null || true

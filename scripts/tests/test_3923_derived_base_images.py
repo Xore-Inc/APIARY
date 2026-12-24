@@ -142,6 +142,25 @@ def test_adopted_definition_is_measured_at_its_output(repo):
     assert UP_OLD not in listed and f"docker.io/library/{UP_OLD2}" not in listed
 
 
+def test_a_swarm_stack_counts_as_a_consumer(repo):
+    # #3956: with the Compose copies gone, a stack is the only consumer left.
+    repin(repo)
+    for rel in ("svc-a/Dockerfile", "svc-b/Dockerfile", "vendored/vendor/Dockerfile"):
+        (repo / rel).write_text("FROM scratch\n")
+    (repo / "svc-c/compose.yml").write_text("services: {}\n")
+    stack = repo / "swarm/stacks/svc/stack.yml"
+    stack.parent.mkdir(parents=True)
+    own = "ghcr.io/xore-inc/honeypot-svc@sha256:" + "e" * 64
+    stack.write_text(
+        f"services:\n  a:\n    image: {DERIVED}\n  b:\n    image: {own}\n"
+        "  c:\n    image: busybox:1.38.0\n"
+    )
+    commit(repo)
+    listed = run(repo, "scripts/list-docker-base-images.py").split()
+    assert DERIVED in listed and "busybox:1.38.0" in listed
+    assert UP_OLD not in listed and own not in listed
+
+
 def test_bump_upstream_rewrites_only_the_definition(repo):
     run(repo, "scripts/base-images.py", "bump-upstream", "golang-1.27-alpine", f"sha256:{D_NEW}")
     assert (
@@ -210,3 +229,176 @@ def test_a_pull_request_builds_only_the_definitions_it_changes(tmp_path):
     assert changed() == ["node-26"]
     write({"zeek-9": 2})
     assert changed() == ["node-26", "zeek-9"]
+
+
+def test_a_compiler_moves_in_the_definitions_too_and_our_own_ref_in_vendored_trees(repo):
+    # #5240: a Go program carries the standard library of the image it was built in.
+    old = f"ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:{D_OLD}"
+    manifest = MANIFEST + "  - {dir: tool-1, name: tool, tag: '1', upstream: 'tool:1'}\n"
+    write(repo, "base-images/images.yml", manifest)
+    tool = f"FROM {old} AS build\nFROM tool:1@sha256:{D_OLD}\n"
+    write(repo, "base-images/tool-1/Dockerfile", tool)
+    write(repo, "vendored/vendor/Ours.yml", f"image: {old}\n")
+    commit(repo)
+    repin(repo)
+    assert (repo / "base-images/tool-1/Dockerfile").read_text() == tool.replace(old, DERIVED)
+    assert (repo / "vendored/vendor/Ours.yml").read_text() == f"image: {DERIVED}\n"
+    # The definition's own upstream line is not a consumer.
+    assert UP_OLD in (repo / "base-images/golang-1.27-alpine/Dockerfile").read_text()
+
+
+def base_images():
+    spec = importlib.util.spec_from_file_location("base_images", SCRIPTS / "base-images.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_medium_finding_counts_only_where_a_rebuild_installs_the_fix(monkeypatch):
+    module = base_images()
+
+    def rows(*severities: str) -> list[dict]:
+        return [{"Severity": s} for s in severities]
+
+    report = {
+        "Results": [
+            {"Class": "os-pkgs", "Vulnerabilities": rows("HIGH", "MEDIUM", "MEDIUM")},
+            {"Class": "lang-pkgs", "Vulnerabilities": rows("CRITICAL", "MEDIUM")},
+        ]
+    }
+
+    class Done:
+        returncode = 0
+        stdout = json.dumps(report)
+
+    monkeypatch.setattr(module.subprocess, "run", lambda *a, **k: Done())
+    assert module.fixable_findings("x") == (2, 2)
+    Done.returncode = 1
+    assert module.fixable_findings("x") is None
+
+
+def test_plan_reasons_and_the_daily_limit_of_age_rebuilds(monkeypatch, capsys):
+    module = base_images()
+    names = [f"old{n}" for n in range(module.AGED_PER_RUN + 2)] + [
+        "fresh",
+        "medium",
+        "again",
+        "gated",
+    ]
+    rows = [
+        {"dir": n, "name": n, "image": f"r/base-{n}", "tag": "1", "upstream": "x:1"} for n in names
+    ]
+    days = {f"old{n}": 20 + n for n in range(module.AGED_PER_RUN + 2)}
+    days["medium"] = 3
+    # "again" was built a day ago and still has its medium findings.
+    found = {"medium": (0, 3), "again": (0, 5), "gated": (1, 0)}
+    monkeypatch.setattr(module, "pinned_from", lambda row: "x:1@d")
+    monkeypatch.setattr(module, "resolve_digest", lambda ref: "d")
+    monkeypatch.setattr(module, "pinned_outputs", lambda row: {f"{row['image']}:1@p"})
+    monkeypatch.setattr(module, "image_label", lambda ref, key: "hash")
+    monkeypatch.setattr(module, "definition_hash", lambda row: "hash")
+    monkeypatch.setattr(
+        module,
+        "fixable_findings",
+        lambda ref: found.get(ref.split("base-")[1].split(":")[0], (0, 0)),
+    )
+    monkeypatch.setattr(
+        module, "age", lambda row, now: module.timedelta(days=days.get(row["dir"], 1))
+    )
+
+    class Args:
+        changed_since = None
+        force = False
+
+    module.cmd_plan(rows, Args)
+    plan = {p["dir"]: p for p in json.loads(capsys.readouterr().out)}
+    assert plan["medium"]["reasons"] == "medium (3)" and plan["gated"]["reasons"] == "findings (1)"
+    assert "fresh" not in plan and "again" not in plan
+    # Its pin moves only when a package changed; a high finding moves it at once.
+    assert plan["medium"]["compare_with"] and not plan["gated"]["compare_with"]
+    aged = [d for d in plan if d.startswith("old")]
+    # The oldest first, and only so many a day.
+    assert aged == [f"old{n}" for n in range(module.AGED_PER_RUN + 1, 1, -1)]
+    # Only an age rebuild is compared before its pin moves.
+    assert plan[aged[0]]["compare_with"] == f"r/base-{aged[0]}:1@p"
+    assert plan["gated"]["compare_with"] == ""
+
+
+def test_the_age_is_that_of_the_newest_build_not_of_the_pin(monkeypatch):
+    module = base_images()
+    asked = []
+    monkeypatch.setattr(
+        module,
+        "inspect_image",
+        lambda ref: asked.append(ref) or {"Created": "2026-12-01T10:00:00.123456789Z"},
+    )
+    now = module.datetime(2026, 12, 21, 11, tzinfo=module.UTC)
+    assert module.age({"image": "r/base-x", "tag": "1"}, now).days == 20
+    assert asked == ["r/base-x:1"]
+    monkeypatch.setattr(module, "inspect_image", lambda ref: None)
+    assert module.age({"image": "r/base-x", "tag": "1"}, now).days == 0
+
+
+KEYCLOAK_PIN = f"ghcr.io/xore-inc/base-keycloak:1@sha256:{D_OLD}"
+
+
+def test_keycloak_is_never_repinned_beside_an_image_that_is(repo):
+    manifest = MANIFEST + "  - {dir: keycloak-1, name: keycloak, tag: '1', upstream: 'kc/kc:1'}\n"
+    write(repo, "base-images/images.yml", manifest)
+    write(repo, "base-images/keycloak-1/Dockerfile", f"FROM kc/kc:1@sha256:{D_OLD}\n")
+    stack = f"image: {KEYCLOAK_PIN}\nother: kc/kc:1@sha256:{D_OLD}\ndb: {UP_OLD}\n"
+    write(repo, "swarm/stacks/keycloak/stack.yml", stack)
+    commit(repo)
+    digests = {"keycloak-1": f"sha256:{D_NEW}", "golang-1.27-alpine": f"sha256:{D_NEW}"}
+    (repo / "d.json").write_text(json.dumps(digests))
+    run(repo, "scripts/base-images.py", "repin", "d.json")
+    assert (repo / "swarm/stacks/keycloak/stack.yml").read_text() == stack
+    assert DERIVED in (repo / "svc-a/Dockerfile").read_text()
+
+
+def test_a_pin_in_the_keycloak_stack_is_no_reason_for_a_rebuild(monkeypatch, tmp_path):
+    module = base_images()
+    row = {"dir": "g", "image": "ghcr.io/xore-inc/base-golang", "tag": "1"}
+    held, other = tmp_path / "swarm/stacks/keycloak/stack.yml", tmp_path / "other.yml"
+    held.parent.mkdir(parents=True)
+    held.write_text(f"{row['image']}:1@sha256:{D_OLD}\n")
+    other.write_text(f"{row['image']}:1@sha256:{D_NEW}\n")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(module, "consumer_files", lambda: [held, other])
+    assert module.pinned_outputs(row) == {f"{row['image']}:1@sha256:{D_NEW}"}
+    monkeypatch.setattr(module, "consumer_files", lambda: [held])
+    assert module.pinned_outputs(row) == {f"{row['image']}:1@sha256:{D_OLD}"}
+
+
+def test_keycloak_is_reported_but_built_only_for_a_new_definition(monkeypatch, capsys, tmp_path):
+    module = base_images()
+    rows = [{"dir": "k", "name": "keycloak", "image": "r/k", "tag": "1", "upstream": "x:1"}]
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(module, "pinned_from", lambda row: "x:1@d")
+    monkeypatch.setattr(module, "resolve_digest", lambda ref: "sha256:moved")
+    monkeypatch.setattr(module, "pinned_outputs", lambda row: {"r/k:1@p"})
+    monkeypatch.setattr(module, "definition_hash", lambda row: "hash")
+    monkeypatch.setattr(module, "fixable_findings", lambda ref: (2, 1))
+    monkeypatch.setattr(module, "age", lambda row, now: module.timedelta(days=1))
+
+    class Args:
+        changed_since = None
+        force = False
+
+    def plan(label: str) -> list[dict]:
+        monkeypatch.setattr(module, "image_label", lambda ref, key: label)
+        module.cmd_plan(rows, Args)
+        return json.loads(capsys.readouterr().out)
+
+    assert plan("hash") == []
+    assert "k is held back" in summary.read_text() and "findings (2)" in summary.read_text()
+    built = plan("another")
+    assert [entry["held"] for entry in built] == [True]
+
+
+def test_the_workflow_records_no_digest_of_a_held_image():
+    workflow = (SCRIPTS.parent / ".github/workflows/base-images.yml").read_text()
+    step = workflow.split("- name: Record the digest", 1)[1].split("env:", 1)[0]
+    assert "!matrix.held" in step
+    assert "keycloak" in {row["name"] for row in base_images().load()}

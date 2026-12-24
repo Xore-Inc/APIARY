@@ -324,6 +324,8 @@ def compose_overlay_users(overlays: set[str]):
             if isinstance(v, dict) and v.get("external")
         }
         for _svc_name, svc in (doc.get("services") or {}).items():
+            if (svc or {}).get("restart") == "no":
+                continue  # run by hand; dockerd never restores it at boot
             svc_nets = (svc or {}).get("networks") or []
             keys = svc_nets if isinstance(svc_nets, list) else list(svc_nets)
             for key in keys:
@@ -339,9 +341,7 @@ class RepoTest(unittest.TestCase):
     def test_every_compose_service_on_a_swarm_overlay_is_listed(self):
         """vps/ compose runs on the VPS; every other compose file on the homeserver."""
         found = list(compose_overlay_users(swarm_overlays()))
-        self.assertTrue(
-            found, "expected tanner, tftp-relay, galah, ghidra ollama and the VPS OIDC proxies"
-        )
+        self.assertTrue(found, "expected at least the VPS socats")
         for path, container, net in found:
             cfg, cfg_path = (self.vps, VPS_CONFIG) if path.parts[0] == "vps" else (self.cfg, CONFIG)
             listed = {(n, x) for n, t in cfg.targets.items() for x in t.start_nets}
@@ -358,27 +358,17 @@ class RepoTest(unittest.TestCase):
                     f"{path}: list the container on {net} in {cfg_path.name}",
                 )
 
-    def test_listed_networks_are_swarm_overlays_or_d2(self):
-        overlays = swarm_overlays() | {"apiary-es"}
+    def test_listed_networks_are_swarm_overlays(self):
+        overlays = swarm_overlays()
         for t in [*self.cfg.targets.values(), *self.vps.targets.values()]:
             for net in t.overlays:
                 self.assertIn(net, overlays, f"{t.name}: {net} is not a swarm stack overlay")
 
-    def test_d2_has_no_attach_line(self):
-        # Phase 9 leg D (#3596): the swarm ES is on apiary-es. The D2 connect
-        # line is retired, and so is the shim's start line (#4892): its
-        # clients join the overlay themselves, the shim is a rollback copy
-        # that stays the only Compose service of honeypot-elk on it.
-        lines = CONFIG.read_text().splitlines()
-        self.assertEqual(
-            [ln for ln in lines if "apiary-es" in ln and not ln.startswith("#")],
-            [],
-        )
-        self.assertNotIn("hp-elasticsearch", self.cfg.targets)
-        compose = yaml.safe_load((ROOT / "arcane/home/honeypot-elk/compose.yml").read_text())
-        on_es = [n for n, svc in compose["services"].items() if "es" in (svc.get("networks") or {})]
-        self.assertEqual(on_es, ["elasticsearch-shim"])
-        self.assertEqual(compose["networks"]["es"], {"name": "apiary-es", "external": True})
+    def test_elasticsearch_overlay_has_no_attach_line(self):
+        # #4892: every client of the swarm Elasticsearch joins apiary-es itself.
+        for cfg in (self.cfg, self.vps):
+            for target in cfg.targets.values():
+                self.assertNotIn("apiary-es", target.overlays)
 
     def test_anchor_image_is_pinned(self):
         for cfg in (self.cfg, self.vps):

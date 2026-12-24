@@ -2,11 +2,12 @@
 """install-homeserver.sh's Arcane import associates every manifest entry with
 the repository its gitRepo names.
 
-The standalone dashboard's entry (gitRepo apiary-dashboard) must be created
-against Xore/apiary-dashboard on its own branch, never against Xore/APIARY:
-the wrong association would materialize the monorepo into the stack
-directory. Runs step_arcane_import_stacks from the real installer against the
-real manifest, with Arcane's API stubbed and stack directories in a temp dir.
+An entry of another repository must be created against that repository on its
+own branch, never against APIARY: the wrong association would materialize the
+monorepo into the stack directory. Runs step_arcane_import_stacks from the real
+installer against the real manifest plus one entry of a second repository (no
+stack of one is on Compose any more, #3956), with Arcane's API stubbed and stack
+directories in a temp dir.
 """
 
 from __future__ import annotations
@@ -23,6 +24,16 @@ INSTALLER = ROOT / "scripts" / "install-homeserver.sh"
 MANIFEST = ROOT / "arcane" / "manifests" / "home-production.json"
 APIARY_URL = "https://github.com/Xore/APIARY.git"
 DASHBOARD_URL = "https://github.com/Xore/apiary-dashboard.git"
+
+OTHER_ENTRY = {
+    "syncName": "honeypot-other",
+    "gitRepo": "apiary-dashboard",
+    "branch": "main",
+    "dockerComposePath": "arcane/home/honeypot-other/compose.yml",
+    "autoSync": False,
+    "syncDirectory": True,
+    "syncInterval": 300,
+}
 
 
 def function_source(text: str, name: str) -> str:
@@ -67,12 +78,14 @@ def run_import(
         (state / "stacks").mkdir()
         (state / "repos.json").write_text(json.dumps(existing_repos))
         (state / "calls.jsonl").write_text("")
+        manifest = state / "manifest.json"
+        manifest.write_text(json.dumps([*json.loads(MANIFEST.read_text()), OTHER_ENTRY]))
         script = "\n".join(
             [
                 "set -euo pipefail",
                 f'STATE="{state}"',
                 f'ARCANE_STACKS_ROOT="{state}/stacks"',
-                f'ARCANE_STACK_MANIFEST="{MANIFEST}"',
+                f'ARCANE_STACK_MANIFEST="{manifest}"',
                 f'GIT_REPO_URL="{APIARY_URL}"',
                 'GIT_REF="production"',
                 STUB,
@@ -91,16 +104,12 @@ def syncs(calls: list[dict]) -> dict[str, dict]:
 
 
 class ArcaneImportManifestTest(unittest.TestCase):
-    def test_manifest_lists_the_standalone_dashboard(self) -> None:
-        entry = next(
-            e for e in json.loads(MANIFEST.read_text()) if e["syncName"] == "apiary-dashboard"
-        )
-        self.assertEqual(entry["gitRepo"], "apiary-dashboard")
-        self.assertEqual(entry["branch"], "main")
-        self.assertEqual(entry["dockerComposePath"], "arcane/home/apiary-dashboard/compose.yml")
-        self.assertFalse(entry["autoSync"])
+    def test_manifest_holds_only_what_stays_on_compose(self) -> None:
+        for entry in json.loads(MANIFEST.read_text()):
+            with self.subTest(entry["syncName"]):
+                self.assertTrue((ROOT / entry["dockerComposePath"]).is_file())
 
-    def test_fresh_host_associates_dashboard_with_its_own_repository(self) -> None:
+    def test_fresh_host_associates_an_entry_with_its_own_repository(self) -> None:
         proc, calls, repos = run_import([])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         by_name = {r["name"]: r for r in repos}
@@ -109,11 +118,11 @@ class ArcaneImportManifestTest(unittest.TestCase):
         self.assertEqual(by_name["apiary-dashboard"]["authType"], "none")
 
         created = syncs(calls)
-        dashboard = created["apiary-dashboard"]
-        self.assertEqual(dashboard["repositoryId"], by_name["apiary-dashboard"]["id"])
-        self.assertNotEqual(dashboard["repositoryId"], by_name["apiary"]["id"])
-        self.assertEqual(dashboard["branch"], "main")
-        self.assertEqual(dashboard["composePath"], "arcane/home/apiary-dashboard/compose.yml")
+        other = created["honeypot-other"]
+        self.assertEqual(other["repositoryId"], by_name["apiary-dashboard"]["id"])
+        self.assertNotEqual(other["repositoryId"], by_name["apiary"]["id"])
+        self.assertEqual(other["branch"], "main")
+        self.assertEqual(other["composePath"], OTHER_ENTRY["dockerComposePath"])
 
         # APIARY's own stacks are unchanged: its repository, the installer's ref.
         elk = created["honeypot-elk"]
@@ -131,7 +140,7 @@ class ArcaneImportManifestTest(unittest.TestCase):
         self.assertFalse(
             [c for c in calls if c["method"] == "POST" and c["path"] == "/gitops/repositories"]
         )
-        self.assertEqual(syncs(calls)["apiary-dashboard"]["repositoryId"], "d")
+        self.assertEqual(syncs(calls)["honeypot-other"]["repositoryId"], "d")
 
     def test_registration_with_the_wrong_url_fails_closed(self) -> None:
         proc, calls, _ = run_import([{"id": "d", "name": "apiary-dashboard", "url": APIARY_URL}])

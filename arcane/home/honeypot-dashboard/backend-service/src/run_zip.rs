@@ -5,6 +5,10 @@
 //! (`trust::ADMIN_READ_ROUTES`), `kind` and `id` as for the run report's LLM
 //! outputs: `sandbox` and a sandbox job id, or `cape` and the sample's SHA-256.
 //!
+//! `GET /api/v1/run-reports/{kind}/{id}/export/{name}` is one file of the
+//! archive's `report/` on its own, for any signed-in reader of the run, so the
+//! page and the archive cannot disagree (apiary-dashboard#727).
+//!
 //! The archive holds:
 //! - `report/run.json`: the run's record as stored (the sandbox export, or
 //!   CAPE's whole report);
@@ -41,7 +45,7 @@ use std::io::{Read, Seek, Write};
 use axum::{
     body::Body,
     extract::{Path, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde_json::{json, Value};
@@ -67,6 +71,9 @@ pub enum Source {
     Bytes(Vec<u8>),
     /// A file of a host export directory, read when it is written.
     Host(Root, String),
+    /// An artifact of the store (its job and filename), read when it is
+    /// written, so only one is held in memory at a time.
+    Stored(String, String),
 }
 
 /// One file of the archive.
@@ -146,7 +153,8 @@ pub fn write_archive<W: Write + Seek>(
     left_out: &[String],
     cap: u64,
 ) -> Result<W, String> {
-    write_archive_with(out, header, parts, left_out, cap, |root, name| host_fs::host().open(root, name))
+    let open = |root, name: &str| host_fs::host().open(root, name);
+    write_archive_with(out, header, parts, left_out, cap, open, |_, name| Err(format!("{name}: no artifact store")))
 }
 
 /// A host file's content for one entry.
@@ -155,7 +163,12 @@ enum Content {
     Open(std::fs::File, u64),
     /// Already in memory (a rendered part, or a whole read through the gateway).
     Bytes(Vec<u8>),
+    /// A stored artifact, holding its share of the memory until written.
+    Stored(StoredBytes),
 }
+
+/// A stored artifact's bytes as `write_archive_with` receives them.
+pub type StoredBytes = Box<dyn AsRef<[u8]>>;
 
 /// The archive's limit, as the refusal names it (answered as 413).
 fn over_limit(cap: u64) -> String {
@@ -178,6 +191,7 @@ fn write_archive_with<W: Write + Seek>(
     left_out: &[String],
     cap: u64,
     open: impl Fn(Root, &str) -> Option<std::io::Result<(std::fs::File, u64)>>,
+    fetch: impl Fn(&str, &str) -> Result<StoredBytes, String>,
 ) -> Result<W, String> {
     use zip::write::SimpleFileOptions;
     let mut zip = zip::ZipWriter::new(out);
@@ -189,6 +203,13 @@ fn write_archive_with<W: Write + Seek>(
         let left = cap.saturating_sub(total);
         let content = match part.source {
             Source::Bytes(bytes) => Content::Bytes(bytes),
+            Source::Stored(job, name) => match fetch(&job, &name) {
+                Ok(bytes) => Content::Stored(bytes),
+                Err(reason) => {
+                    left_out.push(format!("{}: {reason}", part.path));
+                    continue;
+                }
+            },
             Source::Host(root, name) => match open(root, &name) {
                 Some(Ok((file, size))) => Content::Open(file, size),
                 Some(Err(e)) => {
@@ -216,6 +237,7 @@ fn write_archive_with<W: Write + Seek>(
         let size = match &content {
             Content::Open(_, size) => *size,
             Content::Bytes(bytes) => bytes.len() as u64,
+            Content::Stored(bytes) => (**bytes).as_ref().len() as u64,
         };
         if size > left {
             return Err(over_limit(cap));
@@ -230,6 +252,7 @@ fn write_archive_with<W: Write + Seek>(
             // At most `size` bytes: a file still growing cannot pass the limit checked above.
             Content::Open(file, size) => hashing.copy(file.take(size), &mut zip),
             Content::Bytes(bytes) => hashing.copy(bytes.as_slice(), &mut zip),
+            Content::Stored(bytes) => hashing.copy((*bytes).as_ref(), &mut zip),
         };
         let (bytes, sha256) = copied.map_err(|e| format!("{}: {e}", part.path))?;
         total += bytes;
@@ -354,6 +377,77 @@ fn url_run(record: &Value) -> bool {
 
 #[utoipa::path(
     get,
+    path = "/api/v1/run-reports/{kind}/{id}/export/{name}",
+    summary = "One export of a run, the same bytes the run archive carries under report/ (apiary-dashboard#727). Any signed-in reader who may read the run.",
+    params(
+        ("kind" = inline(String), Path, description = "sandbox (a sandbox job id) or cape (a CAPE SHA-256)."),
+        ("id" = inline(String), Path, description = "The run's key."),
+        ("name" = inline(String), Path, description = "report.txt, summary.json, iocs.json, iocs.csv, stix-2.1.json or misp-event.json."),
+    ),
+    responses(
+        (status = 200, description = "The export.", body = Vec<u8>, content_type = "application/octet-stream"),
+        (status = 404, description = "No such run or export.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch refused or failed a read.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn export(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<axum::Extension<crate::trust::VerifiedActor>>,
+    Path((kind, id, name)): Path<(String, String, String)>,
+) -> Response {
+    if !crate::run_report_llm::valid_key(&kind, &id) {
+        return problem(StatusCode::NOT_FOUND, "no such run");
+    }
+    let record = if kind == "cape" {
+        match cape_record(&state, &id).await {
+            Ok(doc) => doc,
+            Err((status, message)) => return problem(status, message),
+        }
+    } else {
+        // The report's own read, so a run of another owner stays unreadable.
+        match crate::detail::sandbox_run(State(state), headers, verified, Path(id.clone())).await {
+            Ok(axum::Json(doc)) => doc,
+            Err((status, message)) => return problem(status, message),
+        }
+    };
+    export_response(&kind, &id, &name, &record)
+}
+
+/// The named export of a record, as an attachment.
+fn export_response(kind: &str, id: &str, name: &str, record: &Value) -> Response {
+    let Some(file) = crate::run_exports::build(kind, id, record)
+        .into_iter()
+        .find(|file| file.path.strip_prefix("report/") == Some(name))
+    else {
+        return problem(StatusCode::NOT_FOUND, "no such export");
+    };
+    let content_type = match name.rsplit_once('.').map(|(_, ext)| ext) {
+        Some("json") => "application/json",
+        Some("csv") => "text/csv; charset=utf-8",
+        _ => "text/plain; charset=utf-8",
+    };
+    (
+        [
+            (header::CONTENT_TYPE, content_type.to_owned()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}-{name}\"", safe_name(id))),
+        ],
+        file.bytes,
+    )
+        .into_response()
+}
+
+async fn cape_record(state: &AppState, id: &str) -> Result<Value, (StatusCode, String)> {
+    match state.es.get_doc("cape-analysis-v1", &format!("cape:{id}")).await {
+        Ok(Some(doc)) => Ok(doc),
+        Ok(None) => Err((StatusCode::NOT_FOUND, "no such run".into())),
+        Err(e) => Err((StatusCode::BAD_GATEWAY, e.to_string())),
+    }
+}
+
+#[utoipa::path(
+    get,
     path = "/api/v1/run-reports/{kind}/{id}/zip",
     summary = "All of a run's data as one zip, built here (APIARY#4560): its record, its text report, JSON summary, IOC list (JSON and CSV), STIX 2.1 bundle and MISP event, the local-LLM output, every exported capture and the sample, with a manifest of sizes and SHA-256s. Malicious content is AES-256 encrypted with the password `infected`. Administrators only.",
     params(
@@ -384,10 +478,9 @@ pub async fn zip(State(state): State<AppState>, Path((kind, id)): Path<(String, 
 
     // The record.
     let record = if kind == "cape" {
-        match state.es.get_doc("cape-analysis-v1", &format!("cape:{id}")).await {
-            Ok(Some(doc)) => doc,
-            Ok(None) => return problem(StatusCode::NOT_FOUND, "no such run"),
-            Err(e) => return bad_gateway(e),
+        match cape_record(&state, &id).await {
+            Ok(doc) => doc,
+            Err((status, message)) => return problem(status, message),
         }
     } else {
         match crate::detail::sandbox_job(&state, &id).await {
@@ -459,23 +552,33 @@ pub async fn zip(State(state): State<AppState>, Path((kind, id)): Path<(String, 
         }
         match crate::artifacts::sandbox_rows(&state.es, &id).await {
             Ok(rows) => {
+                // The stored sizes are checked against the archive's limit
+                // before anything is read.
+                let mut declared = 0u64;
                 for row in rows {
                     let name = row["filename"].as_str().unwrap_or("").to_string();
                     if name.is_empty() || local_names.contains(&name) {
                         continue;
                     }
-                    match crate::artifacts::reassemble(&state.es, "sandbox", &id, &name, true).await {
-                        Ok((bytes, _)) => parts.push(Part {
-                            path: format!("captures/{}", safe_name(&name)),
-                            source: Source::Bytes(bytes),
-                            encrypted: malicious_capture(&name),
-                            what: capture_label(&name).into(),
-                        }),
-                        Err((_, message)) => left_out.push(format!("{name}: {message}")),
+                    // One too large to reassemble is left out below, so it
+                    // does not count.
+                    let size = row["size_bytes"].as_u64().unwrap_or(0);
+                    declared = declared.saturating_add(Some(size).filter(|s| *s <= crate::artifacts::MAX_ARTIFACT_DOWNLOAD_BYTES).unwrap_or(0));
+                    if declared > max_input_bytes() {
+                        return problem(StatusCode::PAYLOAD_TOO_LARGE, over_limit(max_input_bytes()));
                     }
+                    parts.push(Part {
+                        path: format!("captures/{}", safe_name(&name)),
+                        encrypted: malicious_capture(&name),
+                        what: capture_label(&name).into(),
+                        source: Source::Stored(id.clone(), name),
+                    });
                 }
             }
-            Err(e) => left_out.push(format!("the artifact store: {e}")),
+            Err(e) => {
+                tracing::error!(error = %e, "run archive: the artifact store could not be listed");
+                left_out.push("captures in the artifact store: it could not be listed".into());
+            }
         }
         left_out.push("dropped files and memory dumps beyond what the sandbox exported: the list of files the run wrote is in report/run.json (changed_files)".into());
         if !parts.iter().any(|p| p.path.starts_with("captures/")) {
@@ -521,9 +624,18 @@ pub async fn zip(State(state): State<AppState>, Path((kind, id)): Path<(String, 
     let tmp = std::env::temp_dir().join(format!("run-zip-{}-{}.zip", std::process::id(), generated_at.timestamp_nanos_opt().unwrap_or(0)));
     let cap = max_input_bytes();
     let tmp_build = tmp.clone();
+    let es = state.es.clone();
+    let runtime = tokio::runtime::Handle::current();
     let built = tokio::task::spawn_blocking(move || -> Result<(), String> {
         let file = std::fs::OpenOptions::new().write(true).read(true).create_new(true).open(&tmp_build).map_err(|e| e.to_string())?;
-        write_archive(file, &header, parts, &left_out, cap)?.sync_all().map_err(|e| e.to_string())
+        let fetch = |job: &str, name: &str| {
+            runtime
+                .block_on(crate::artifacts::reassemble(&es, "sandbox", job, name, true))
+                .map(|artifact| Box::new(artifact) as StoredBytes)
+                .map_err(|(_, reason)| reason)
+        };
+        let open = |root, name: &str| host_fs::host().open(root, name);
+        write_archive_with(file, &header, parts, &left_out, cap, open, fetch)?.sync_all().map_err(|e| e.to_string())
     })
     .await;
     let failure = match built {
@@ -576,6 +688,22 @@ mod tests {
     use super::*;
     use std::io::{Cursor, Read};
 
+    #[tokio::test]
+    async fn an_export_is_the_archives_own_file() {
+        let record = json!({"sandbox": {"risk_score": 0, "iocs": {"dns_domains": ["example.org"]}}});
+        for file in crate::run_exports::build("sandbox", "linux-1", &record) {
+            let name = file.path.trim_start_matches("report/");
+            let response = export_response("sandbox", "linux-1", name, &record);
+            assert_eq!(response.status(), StatusCode::OK, "{name}");
+            assert_eq!(response.headers()[header::CONTENT_DISPOSITION], format!("attachment; filename=\"linux-1-{name}\""));
+            let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.expect("body");
+            assert_eq!(body.as_ref(), file.bytes.as_slice(), "{name}");
+        }
+        for name in ["run.json", "report/misp-event.json", "../misp-event.json"] {
+            assert_eq!(export_response("sandbox", "linux-1", name, &record).status(), StatusCode::NOT_FOUND, "{name}");
+        }
+    }
+
     fn read(zip: &mut zip::ZipArchive<Cursor<Vec<u8>>>, name: &str, password: Option<&str>) -> Vec<u8> {
         let mut out = Vec::new();
         match password {
@@ -583,6 +711,33 @@ mod tests {
             None => zip.by_name(name).expect("entry").read_to_end(&mut out).expect("read"),
         };
         out
+    }
+
+    /// A stored artifact is read when its entry is written, and one the store
+    /// cannot give is named as left out.
+    #[test]
+    fn stored_artifacts_are_read_one_at_a_time() {
+        let part = |name: &str| Part {
+            path: format!("captures/{name}"),
+            source: Source::Stored("linux-1".into(), name.into()),
+            encrypted: false,
+            what: "exported file".into(),
+        };
+        let asked = std::cell::RefCell::new(Vec::new());
+        let built = write_archive_with(Cursor::new(Vec::new()), &json!({}), vec![part("a.png"), part("b.png")], &[], 1 << 20, |_, _| None, |job, name| {
+            asked.borrow_mut().push(format!("{job}/{name}"));
+            match name {
+                "a.png" => Ok(Box::new(b"frame".to_vec()) as StoredBytes),
+                _ => Err("the artifact store is unavailable".into()),
+            }
+        });
+        let mut zip = zip::ZipArchive::new(Cursor::new(built.expect("built").into_inner())).expect("a zip");
+        assert_eq!(asked.into_inner(), ["linux-1/a.png", "linux-1/b.png"]);
+        assert!(zip.by_name("captures/a.png").is_ok());
+        assert!(zip.by_name("captures/b.png").is_err());
+        let mut manifest = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("manifest.json").unwrap(), &mut manifest).unwrap();
+        assert!(manifest.contains("captures/b.png: the artifact store is unavailable"), "{manifest}");
     }
 
     #[test]
@@ -670,7 +825,7 @@ mod tests {
             encrypted: true,
             what: "pcap".into(),
         }];
-        let built = write_archive_with(Cursor::new(Vec::new()), &json!({}), parts, &[], 768 << 20, |_, _| capture.open());
+        let built = write_archive_with(Cursor::new(Vec::new()), &json!({}), parts, &[], 768 << 20, |_, _| capture.open(), |_, _| Err(String::new()));
         let mut zip = zip::ZipArchive::new(Cursor::new(built.expect("built").into_inner())).expect("a zip");
         let expected = std::fs::read(&capture.0).expect("read");
         assert_eq!(read(&mut zip, "captures/linux-1.guest.pcap", Some("infected")), expected);
@@ -692,7 +847,7 @@ mod tests {
                 what: "pcap".into(),
             },
         ];
-        let err = write_archive_with(Cursor::new(Vec::new()), &json!({}), parts, &[], 4096, |_, _| capture.open()).expect_err("refused");
+        let err = write_archive_with(Cursor::new(Vec::new()), &json!({}), parts, &[], 4096, |_, _| capture.open(), |_, _| Err(String::new())).expect_err("refused");
         assert!(err.contains("-byte limit"), "{err}");
     }
 

@@ -283,7 +283,7 @@ fi
 section "sbx-* macvlan network (docker-compose.sandbox.yml)"
 # docker-group membership (already granted, see #2565/#2780) covers plain
 # 'docker' commands without sudo -- the isolation-audit sudoers grant this
-# script otherwise references is only for iptables/ss/aa-status, which do
+# script otherwise references is only for iptables/firewall-cmd/aa-status, which do
 # need root (#2778).
 if net_json=$(docker network inspect sandbox_sandbox 2>/dev/null || docker network inspect honeypot-sandbox_sandbox 2>/dev/null); then
   if grep -q '"Internal": true' <<<"$net_json"; then
@@ -337,30 +337,38 @@ for entry in "${GUARDED_BRIDGES[@]}"; do
 done
 
 # ---------------------------------------------------------------------------
-section "Stack containers (hp-*/sbx-* only -- this host also runs unrelated stacks: dockge, pihole, ghidra/ollama, ghosts-*, etc.)"
+section "Stack containers (swarm tasks and hp-*/sbx-*; anything else on this host is not ours)"
 # #3312: `if containers=$(docker ps -a | grep -E '^(hp-|sbx-)')` fused two
 # different answers into one FAIL. grep exits 1 when nothing matches, so a host
 # with no stack containers at all was reported as "could not enumerate
 # containers (docker ps failed)" -- a claim about the tool, printed when the
 # truth is a claim about the deployment, and the reader had no way to tell
 # which. Enumeration and emptiness are now decided separately.
-all_containers=$(docker ps -a --format '{{.Names}}\t{{.Image}}' 2>&1)
+#
+# #4906: a swarm task is named <stack>_<service>.<slot>.<task id>, so the name
+# filter alone skipped every service that moved to a stack. The inventory is
+# "<name>\t<container>": a task goes by its service name, which is what the
+# exception lists below use, and only running tasks count (swarm keeps a few
+# finished ones around).
+all_containers=$(docker ps -a --format '{{.Names}}\t{{.State}}\t{{.Label "com.docker.swarm.service.name"}}' 2>&1)
 if [ $? -ne 0 ]; then
   bad "could not enumerate containers (docker ps failed: ${all_containers//$'\n'/ })"
   containers=''
-elif ! containers=$(grep -E '^(hp-|sbx-)' <<<"$all_containers"); then
-  bad "no hp-* or sbx-* container exists on this host at all -- the honeypot stack is not deployed here (or every one of its containers was removed). This is not a docker failure"
+elif ! containers=$(awk -F'\t' '
+    $3 != "" { if ($2 == "running") print $3 "\t" $1; next }
+    /^(hp-|sbx-)/ { print $1 "\t" $1 }' <<<"$all_containers" | sort -u | grep .); then
+  bad "no swarm task and no hp-* or sbx-* container exists on this host at all -- the honeypot stack is not deployed here (or every one of its containers was removed). This is not a docker failure"
   containers=''
 fi
 if [ -n "$containers" ]; then
   privileged_others=""
-  while IFS=$'\t' read -r name _; do
+  while IFS=$'\t' read -r name container; do
     [ -z "$name" ] && continue
-    is_priv=$(docker inspect "$name" --format '{{.HostConfig.Privileged}}' 2>/dev/null || echo false)
-    if [ "$is_priv" = "true" ] && [ "$name" != "hp-tanner-docker" ]; then
+    is_priv=$(docker inspect "$container" --format '{{.HostConfig.Privileged}}' 2>/dev/null || echo false)
+    if [ "$is_priv" = "true" ]; then
       privileged_others="$privileged_others $name"
     fi
-    sock=$(docker inspect "$name" --format '{{range .Mounts}}{{.Source}} {{end}}' 2>/dev/null | grep -o '/var/run/docker.sock' || true)
+    sock=$(docker inspect "$container" --format '{{range .Mounts}}{{.Source}} {{end}}' 2>/dev/null | grep -o '/var/run/docker.sock' || true)
     # #2877: hp-arcane's socket mount is deliberate and already documented --
     # it is the deploy control plane, and a manager that creates containers on
     # this host cannot do its job without the socket. So FAIL was the wrong
@@ -374,20 +382,33 @@ if [ -n "$containers" ]; then
     # named on every run, not failing the run.
     if [ -n "$sock" ] && [ "$name" = "hp-arcane" ]; then
       info "$name mounts /var/run/docker.sock (root-equivalent) -- deliberate and permanent: the deploy control plane cannot create containers on this host without it. Reported, not failed; see CAP_EXCEPTIONS below, which depends on this line existing"
-    elif [ -n "$sock" ] && [ "$name" != "hp-tanner-docker" ] && [ "$name" != "hp-services-adapter" ] && [ "$name" != "hp-autoheal" ] && [ "$name" != "hp-docker-socket-proxy" ]; then
-      bad "$name mounts /var/run/docker.sock (root-equivalent) -- not one of the known, deliberate exceptions"
+    elif [ -n "$sock" ]; then
+      case "$name" in
+        hp-services-adapter | hp-autoheal | hp-docker-socket-proxy) : ;;
+        backend-workers_services-adapter | utilities_docker-socket-proxy) : ;;
+        *) bad "$name mounts /var/run/docker.sock (root-equivalent) -- not one of the known, deliberate exceptions" ;;
+      esac
     fi
   done <<<"$containers"
   if [ -n "$privileged_others" ]; then
-    bad "privileged container(s) other than hp-tanner-docker:$privileged_others"
+    bad "privileged container(s):$privileged_others"
   else
-    ok "no privileged container besides hp-tanner-docker (deliberate, isolated tanner_local network + tmpfs docker)"
+    ok "no privileged container"
+  fi
+
+  # ops/emulator-vm: the VM talks to this host over its engine socket only.
+  if ! command -v virsh >/dev/null 2>&1 || ! virsh --readonly -c qemu:///system domstate emulator-vm >/dev/null 2>&1; then
+    info "the emulator VM does not run here, or this user may not ask libvirt"
+  elif virsh --readonly -c qemu:///system dumpxml emulator-vm | grep -qE '<(interface|hostdev|filesystem)[ >]'; then
+    bad "the emulator VM has a network card, a host device or a shared directory"
+  else
+    ok "the emulator VM has no network card, host device or shared directory"
   fi
 
   cap_offenders=""
-  for name in $(printf '%s\n' "$containers" | cut -f1); do
+  while IFS=$'\t' read -r name container; do
     [ -z "$name" ] && continue
-    caps=$(docker inspect "$name" --format '{{range .HostConfig.CapAdd}}{{.}} {{end}}' 2>/dev/null || true)
+    caps=$(docker inspect "$container" --format '{{range .HostConfig.CapAdd}}{{.}} {{end}}' 2>/dev/null || true)
     if grep -qE 'NET_ADMIN|NET_RAW' <<<"$caps"; then
       case "$name" in
         # #2877: hp-zeek-proxy triaged -- a genuine, deliberate NET_RAW/
@@ -397,11 +418,11 @@ if [ -n "$containers" ]; then
         # same real-traffic-capture role sbx-zeek/sbx-suricata/sbx-tcpdump
         # play for sandbox-detonation traffic -- not a regression, a
         # fourth member of the same class this list already exists for.
-        sbx-zeek | sbx-suricata | sbx-tcpdump | hp-zeek-proxy) : ;;
+        sbx-zeek | sbx-suricata | sbx-tcpdump | hp-zeek-proxy | elk_zeek-proxy) : ;;
         *) cap_offenders="$cap_offenders $name" ;;
       esac
     fi
-  done
+  done <<<"$containers"
   if [ -n "$cap_offenders" ]; then
     bad "NET_ADMIN/NET_RAW granted outside sbx-zeek/sbx-suricata/sbx-tcpdump:$cap_offenders"
   else
@@ -410,7 +431,7 @@ if [ -n "$containers" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-section "Container capability posture (hp-* containers)"
+section "Container capability posture (swarm tasks and hp-* containers)"
 # #2366: the fourth time capability hardening lapsed for a whole generation
 # of stacks (#89 -> #118 -> #133 -> #2366), because nothing here ever
 # checked capabilities -- a stack could drop every other mitigation and
@@ -442,48 +463,13 @@ section "Container capability posture (hp-* containers)"
 # stale (already hardened, or no longer deployed) so neither list can quietly
 # rot into a permanent excuse.
 CAP_EXCEPTIONS=(
-  "hp-tanner-docker|deliberate privileged exception -- runs its own disposable nested Docker daemon on an isolated tanner_local network with a tmpfs /var/lib/docker, and never touches the host socket. Its containment is the network and the throwaway daemon, not its capability set"
   "hp-arcane|the deploy control plane itself -- a third-party manager image that runs as root against the real /var/run/docker.sock, which is root-equivalent by construction. Dropping capabilities inside a container that can create privileged containers on the host buys nothing; the exposure that matters for it is the socket mount, which the 'Stack containers' section above already reports separately, deliberately and by name"
 )
 CAP_NOT_YET_HARDENED=(
-  # #2825's owner issue closed 2026-09-05 with these 14 rows still WARN
-  # (#3045). Eleven are now hardened and off this list: hp-pcap-sync,
-  # hp-geoipupdate, hp-threat-cidrs-refresh and hp-persona-apply each
-  # measured to need cap_drop: ALL + cap_add: [DAC_OVERRIDE] (a plain
-  # touch/write against their real bind mount/volume, each owned by a
-  # uid other than 0, failed without it and succeeded with only that
-  # added back); hp-log-init measured to CHOWN + FOWNER (its whole job is
-  # chown -R to per-sensor uids, then chmod on some of what it just
-  # chowned away from itself -- CHOWN alone got every chown to succeed
-  # but not the chmod); hp-arkime-capture, hp-arkime-viewer,
-  # hp-elasticsearch-setup, hp-honeypot-kibana-setup, hp-arkime-init and
-  # hp-snare-clone measured to need no cap_add at all, each run for real
-  # against the live cluster/host paths rather than assumed from owner
-  # bits alone (hp-arkime-capture's privilege drop is enforced by compose's
-  # `user: nobody:daemon` -- Docker-level, not advisory -- after #3074
-  # found the previous ARKIME__dropUser/dropGroup env vars never took
-  # effect in this offline-import mode (upstream's arkime_drop_privileges()
-  # is only reached when NOT reading pcap offline) and removed them).
-  #
-  # Those eleven will FAIL here (deploy drift, same shape as #2877 and as
-  # #2825 round 2) until the two projects that own them -- honeypot-elk
-  # (hp-pcap-sync, hp-arkime-capture, hp-arkime-viewer) and honeypot-init
-  # (the rest) -- are actually re-synced and redeployed. That is expected,
-  # not a regression. Five of the eleven still exist as running containers
-  # and so are the five that go red; the six one-shot jobs have already
-  # exited and contribute nothing. Unlike previous rounds the redeploy is
-  # not a few minutes away: it is blocked on #3051 (the Arcane API key is
-  # dead), so the window is open-ended. This note exists so that stays a
-  # known, dated gap rather than a section everyone learns to ignore --
-  # if it is still red once #3051 is unblocked and both projects are
-  # redeployed, that IS a regression.
-  #
-  # The remaining three are internal workers with their own `build:`
-  # step (not a pulled image), so they could not be measured inside this
-  # round's budget the same way -- still unmeasured, not to be guessed at.
-  "hp-attacker-identity-worker|#3045 -- internal worker, out of #2366's internet-facing scope, unmeasured (custom-built image)"
-  "hp-correlator-worker|#3045 -- internal worker, out of #2366's internet-facing scope, unmeasured (custom-built image)"
-  "hp-payload-inventory-worker|#3045 -- internal worker, out of #2366's internet-facing scope, unmeasured (custom-built image)"
+  # Every service this list used to name runs from a hardened stack today
+  # (#3587). These two are non-root already; only the formal drop is missing.
+  "ghidra_ghidra|#5069 -- runs as an unprivileged user, the stack does not set cap_drop yet"
+  "ghidra_statictools|#5069 -- runs as an unprivileged user, the stack does not set cap_drop yet"
 )
 
 # Returns the reason string for $1 if it appears in the remaining arguments.
@@ -501,10 +487,10 @@ cap_listed_reason() {
 
 cap_hardened_names=""
 if [ -n "${containers:-}" ]; then
-  while IFS=$'\t' read -r name _; do
+  while IFS=$'\t' read -r name container; do
     [ -z "$name" ] && continue
     case "$name" in sbx-*) continue ;; esac
-    capdrop=$(docker inspect "$name" --format '{{.HostConfig.CapDrop}}' 2>/dev/null || echo "")
+    capdrop=$(docker inspect "$container" --format '{{.HostConfig.CapDrop}}' 2>/dev/null || echo "")
     # Checked before either list, so a service that gets hardened starts
     # reporting OK immediately and its stale list entry is surfaced below --
     # being on a list can never mask real progress.
@@ -573,7 +559,7 @@ if [ -n "${containers:-}" ]; then
       # GITHUB_REPOSITORY is set for free under Actions; the default covers
       # the root systemd timer.
       owner_state=$(timeout 10 gh issue view "${owner_issue#\#}" \
-        --repo "${GITHUB_REPOSITORY:-Xore/APIARY}" --json state -q .state 2>/dev/null) || owner_state=""
+        --repo "${GITHUB_REPOSITORY:-Xore-Inc/APIARY}" --json state -q .state 2>/dev/null) || owner_state=""
       if [ "$owner_state" = "CLOSED" ]; then
         info "list hygiene: $listed_name names $owner_issue as its owner issue, and $owner_issue is closed -- repoint this entry at whatever now tracks the gap, or the list will silently rot the way #2825's closure did"
       fi
@@ -592,24 +578,123 @@ fi
 
 # ---------------------------------------------------------------------------
 section "Host posture (reports only, does not fix)"
-# #3312: this check used to be `if ss_out=$(sudo -n ss -tlnp | grep ':22 ')`.
-# That fuses two different outcomes into one branch: "ss could not run" and
-# "nothing is listening on :22" both make the pipeline's last stage exit 1, so
-# both printed 'could not confirm'. On the live homeserver that line has been
-# printing on every run -- an sshd-listen-address check that has never once
-# actually answered the question it exists to answer, and an UNMEAS line is
-# exactly as easy to overlook as a wrong one. The stages are separated now:
-# run ss, and only judge its output if it ran.
-if ss_out=$(sudo -n ss -tlnp 2>/dev/null); then
-  if ! grep -q ':22 ' <<<"$ss_out"; then
-    ok "nothing is listening on :22, so sshd cannot be on a honeypot-facing address"
-  elif grep -qE '10\.8\.0\.|10\.10\.10\.' <<<"$ss_out"; then
-    bad "sshd appears to be listening on a honeypot-facing address"
+# sshd answers on every address of this host, and Linux accepts a connection to
+# any local address on any interface, so the listen address says nothing about
+# who gets there (#5118). The firewall decides that, and this asks it.
+#
+# Prints one line per active zone that lets TCP 22 in: "<zone>|<who>|<interfaces>",
+# <who> being "accept" (the zone takes everything), "any" (ssh from any source)
+# or the peers a rich rule names.
+ssh_zones() {
+  awk '
+    function flush() {
+      if (zone == "") return
+      who = target == "ACCEPT" ? "accept" : any ? "any" : peers
+      if (who != "") print zone "|" who "|" ifaces
+    }
+    /^[^[:space:]]/ {
+      flush()
+      zone = $0 ~ /\(.*active.*\)/ ? $1 : ""
+      target = ifaces = peers = ""; any = 0
+      next
+    }
+    $1 == "target:" { target = $2 }
+    $1 == "interfaces:" { sub(/^[[:space:]]*interfaces:[[:space:]]*/, ""); ifaces = $0 }
+    $1 == "services:" { for (i = 2; i <= NF; i++) if ($i == "ssh") any = 1 }
+    $1 == "ports:" { for (i = 2; i <= NF; i++) if ($i == "22/tcp") any = 1 }
+    $1 == "rule" && / accept/ && (/service name="ssh"/ || /port port="22" protocol="tcp"/) {
+      if (match($0, /source address="[^"]+"/)) {
+        peer = substr($0, RSTART + 16, RLENGTH - 17)
+        peers = peers == "" ? peer : peers " " peer
+      } else any = 1
+    }
+    END { flush() }
+  '
+}
+
+# Succeeds when a new TCP 22 connection from docker_gwbridge meets a DROP: INPUT
+# must enter the guard chain before anything accepts, and in the chain no rule
+# that fits port 22 may come before the DROP. Rules for other ports, for UDP, for
+# replies, for loopback and for logging don't fit it.
+swarm_tasks_dropped() {
+  local input="$1" chain="$2" first
+  first=$(grep -E '^-A INPUT .*-j (ACCEPT|APIARY-SWARM-INPUT)$' <<<"$input" | head -1)
+  [ "$first" = "-A INPUT -j APIARY-SWARM-INPUT" ] || return 1
+  first=$(grep '^-A ' <<<"$chain" |
+    grep -vE -- '-j LOG|-p udp|-i lo |--ctstate RELATED,ESTABLISHED' |
+    grep -vE -- '--(dport|ctorigdstport) ([013-9]|2[013-9]|22[0-9]|2 )' | head -1)
+  grep -qE -- '-i docker_gwbridge (.* )?-j DROP$' <<<"$first"
+}
+
+judge_ssh_reach() {
+  local zones input chain open zone who ifaces bridge net names name project
+  if ! command -v firewall-cmd >/dev/null 2>&1 || ! zones=$(sudo -n firewall-cmd --list-all-zones 2>/dev/null); then
+    unmeasured 0 "sshd listens beyond loopback and the firewall's zones could not be read (sudo -n firewall-cmd --list-all-zones failed -- it needs the isolation-audit sudoers grant). Who reaches port 22 is unknown; this is not a pass"
+    return
+  fi
+  open=$(ssh_zones <<<"$zones")
+  while IFS='|' read -r zone who ifaces; do
+    [ -n "$zone" ] || continue
+    case "$who" in
+      accept) info "port 22: zone '$zone' accepts everything from its $(wc -w <<<"$ifaces") interface(s)" ;;
+      any) info "port 22: zone '$zone' lets in any source on $ifaces" ;;
+      *) info "port 22: zone '$zone' lets in only $who, on $ifaces" ;;
+    esac
+  done <<<"$open"
+
+  # A bridge in no active zone at all falls to the default zone, which allows ssh.
+  for bridge in $(ip -o link show 2>/dev/null | awk -F': ' '$2 ~ /^virbr-/ { print $2 }'); do
+    if ! grep -qE "^  interfaces:.* $bridge( |$)" <<<"$zones" || grep -qE "[| ]$bridge( |$)" <<<"$open"; then
+      bad "the firewall lets the sandbox bridge $bridge reach sshd"
+    else
+      ok "sandbox bridge $bridge cannot reach sshd"
+    fi
+  done
+
+  # Docker's own bridges sit in a zone that accepts, so two more answers count.
+  if grep -qE '^[^|]*\|(accept|any)\|(.* )?docker_gwbridge( |$)' <<<"$open"; then
+    if input=$(sudo -n iptables -S INPUT 2>/dev/null) && chain=$(sudo -n iptables -S APIARY-SWARM-INPUT 2>/dev/null); then
+      if swarm_tasks_dropped "$input" "$chain"; then
+        ok "swarm tasks (every sensor) cannot reach sshd: APIARY-SWARM-INPUT drops them"
+      else
+        bad "swarm tasks (every sensor) can reach sshd: no DROP for docker_gwbridge applies to port 22 (ops/firewall/home-swarm-host-guard.sh)"
+      fi
+    else
+      unmeasured 0 "could not read whether swarm tasks are kept away from sshd (sudo -n iptables -S INPUT / APIARY-SWARM-INPUT failed: the isolation-audit sudoers grant or the chain is missing). This is not a pass"
+    fi
+  fi
+  if grep -qE '^[^|]*\|(accept|any)\|(.* )?(docker0|br-[0-9a-f]+)( |$)' <<<"$open"; then
+    names=$(for net in $(docker network ls --filter driver=bridge --format '{{.Name}}' 2>/dev/null); do
+      [ "$net" = docker_gwbridge ] || docker ps --filter "network=$net" --format '{{.Names}}|{{.Label "com.docker.compose.project"}}' 2>/dev/null
+    done | sort -u)
+    while IFS='|' read -r name project; do
+      [ -n "$name" ] || continue
+      # The Compose projects named honeypot-* were the sensors before they moved
+      # to swarm; honeypot-arcane is the control plane and holds the Docker
+      # socket, so SSH gives it nothing it does not have.
+      if [ "$project" != honeypot-arcane ] && [[ "$project" == honeypot-* || "$name" == sensor-* ]]; then
+        bad "$name is on a plain Docker bridge and can reach sshd -- sensors belong on swarm networks, where the guard drops them"
+      else
+        info "port 22: $name can reach it from its Docker bridge"
+      fi
+    done <<<"$names"
+  fi
+}
+
+# No sudo: the addresses are readable by everyone, only the process names are
+# not. The old call went through a sudo rule for /usr/bin/ss that never matched
+# the host's /usr/sbin/ss, so the scheduled run never got an answer (#5118).
+if ss_out=$(ss -tln 2>/dev/null); then
+  ssh_listen=$(awk '$4 ~ /:22$/ { print $4 }' <<<"$ss_out")
+  if [ -z "$ssh_listen" ]; then
+    ok "nothing is listening on :22, so nothing can reach sshd there"
+  elif ! grep -qvE '^(127\.|\[::1\])' <<<"$ssh_listen"; then
+    ok "sshd listens on loopback only"
   else
-    ok "sshd is not listening on a honeypot-facing address"
+    judge_ssh_reach
   fi
 else
-  unmeasured 0 "could not read the sshd listen address at all (sudo -n ss -tlnp failed -- it needs the isolation-audit sudoers grant, or ss is not on this host's PATH). This check has not run; it is not a pass"
+  unmeasured 0 "could not read the sshd listen address at all (ss -tln failed). This check has not run; it is not a pass"
 fi
 
 sock_path=/var/run/libvirt/libvirt-sock

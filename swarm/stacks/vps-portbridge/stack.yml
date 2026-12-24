@@ -2,31 +2,26 @@
 # pinned to the edge node: portbridge (every honeypot port on the public
 # address -> the homeserver over WireGuard), p0f (passive OS guess portbridge
 # folds into its connection log), the log pruning, and the opt-in mass-scanner
-# blackhole refresh. Same work as the `portbridge`, `p0f`,
-# `portbridge-log-maintenance` and `portbridge-blackhole-refresh` services of
-# vps/docker-compose.yml, which stay defined behind `profiles: [legacy]` as
-# the rollback (README.md next to this file).
+# blackhole refresh.
 #
-# Differences a stack forces, and what covers them:
+# Choices, and what covers them:
 # - network_mode: host is the external `host` network (`name: host`), as in
 #   vps-capture: portbridge binds the public ports and dials 10.8.0.2 over
 #   wg0, p0f sniffs the default-route interface.
 # - The Compose images were local builds of vps/portbridge and vps/p0f; the
 #   stack runs CI's GHCR builds of the same contexts, pinned by digest.
-# - RULES stays the same string as vps/docker-compose.yml's, which remains its
-#   source of truth for scripts/apiary_addon.py, the firewall check and the
-#   dashboard's topology parity test; scripts/tests/test_3595_vps_portbridge_stack.py
-#   holds the two equal.
+# - The RULES line below is the source of truth for the public ports:
+#   scripts/apiary_addon.py, the firewall check and the backend's topology
+#   parity test read it from this file.
 # - PUBLIC_IP came from the VPS .env; it names the VPS address, so it is the
 #   secret vps-portbridge_public_ip_v1 (README.md), read via PUBLIC_IP_FILE.
 # - Health: portbridge's image is FROM scratch, so its check is
 #   `portbridge -healthcheck` (vps/portbridge/health.go): every RULES port
 #   must be held by PID 1. No probe connection, so no fake attacker hit.
-#   p0f keeps its socket check; autoheal (Compose) is swarm's job here.
+#   p0f keeps its socket check.
 # - The p0f socket and blackhole volumes are the Compose project's
 #   (vps_p0f-api-socket, vps_portbridge-blackhole): the host timer
-#   apiary-manual-blackhole-pull writes manual.txt into the latter, and the
-#   Compose rollback finds both where it left them.
+#   apiary-manual-blackhole-pull writes manual.txt into the latter.
 # - The blackhole refresh was an opt-in Compose profile (not running). Xore
 #   turned it on on 2026-12-21 (#4929): 1 replica here. To turn it off, set 0
 #   and run `stackctl ensure vps-portbridge` (a `docker service scale` is reset
@@ -61,10 +56,10 @@ x-deploy: &deploy
 
 services:
   p0f:
-    image: ghcr.io/xore-inc/honeypot-vps-p0f@sha256:54323e9d16693157e378b70018a34b2e483406f968b777e69d709b3238f80bbc
+    image: ghcr.io/xore-inc/honeypot-vps-p0f@sha256:98652ee7152559485aa89aa0fe4f4af7103e1e3c666f3c0b4a3e46241e627173
     networks: [hostnet]
-    # p0f starts as root and drops to its own user (vps/docker-compose.yml's
-    # p0f comment); these are exactly the capabilities that startup uses.
+    # p0f starts as root and drops to its own user;
+    # these are exactly the capabilities that startup uses.
     cap_drop: [ALL]
     cap_add: [NET_RAW, SETUID, SETGID, SYS_CHROOT]
     security_opt: [no-new-privileges:true]
@@ -105,7 +100,7 @@ services:
       - PUBLIC_IP_FILE=/run/secrets/public_ip
       - BLACKHOLE_LIST=/blackhole/mass_scanner.txt
       - BLACKHOLE_MANUAL_LIST=/blackhole/manual.txt
-      # Same string as vps/docker-compose.yml (see the header).
+      # The source of truth for the public ports (see the header).
       - "RULES=tcp:22:10.8.0.2:19022 tcp:23:10.8.0.2:19023 tcp:25:10.8.0.2:25 tcp:5432:10.8.0.2:19432:pp tcp:5900:10.8.0.2:19590:pp tcp:6379:10.8.0.2:19379:pp tcp:9200:10.8.0.2:19200:pp tcp:2375:10.8.0.2:19375:pp tcp:110:10.8.0.2:19110:pp tcp:143:10.8.0.2:19143:pp tcp:1080:10.8.0.2:19180:pp tcp:2575:10.8.0.2:19257:pp tcp:5555:10.8.0.2:19555:pp tcp:11112:10.8.0.2:11112:pp tcp:4443:10.8.0.2:443:pp tcp:8443:10.8.0.2:8443:pp tcp:8543:10.8.0.2:8543:pp tcp:3389:10.8.0.2:3389:pp tcp:8888:10.8.0.2:18083:pp tcp:8081:10.8.0.2:19081:pp tcp:21:10.8.0.2:21 tcp:135:10.8.0.2:135 tcp:445:10.8.0.2:445 tcp:1433:10.8.0.2:1433 tcp:3306:10.8.0.2:3306 tcp:27017:10.8.0.2:27017 tcp:1723:10.8.0.2:1723 tcp:1883:10.8.0.2:1883 tcp:5060:10.8.0.2:5060 tcp:9100:10.8.0.2:9100 tcp:11211:10.8.0.2:11211 tcp:20000:10.8.0.2:20000:pp tcp:102:10.8.0.2:102:pp tcp:1102:10.8.0.2:1102:pp tcp:2102:10.8.0.2:2102:pp tcp:502:10.8.0.2:502:pp tcp:1502:10.8.0.2:1502:pp tcp:2502:10.8.0.2:2502:pp tcp:2404:10.8.0.2:2404:pp tcp:10001:10.8.0.2:10001:pp tcp:1025:10.8.0.2:1025:pp tcp:50100:10.8.0.2:50100:pp tcp:44818:10.8.0.2:44818:pp tcp:2200:10.8.0.2:19220 tcp:389:10.8.0.2:19389 tcp:8000:10.8.0.2:19800 tcp:8880:10.8.0.2:19880 tcp:8080:10.8.0.2:8080 tcp:9201:10.8.0.2:9201 tcp:8889:10.8.0.2:8888 tcp:5070:10.8.0.2:5070 tcp:2022:10.8.0.2:19024:pp udp:69:10.8.0.2:1069 udp:161:10.8.0.2:19161 udp:1900:10.8.0.2:1900 udp:47808:10.8.0.2:47808 udp:623:10.8.0.2:623 udp:5060:10.8.0.2:5060 udp:5070:10.8.0.2:5070 udp:53:10.8.0.2:19053 udp:500:10.8.0.2:500"
     secrets:
       - {source: public_ip, target: public_ip, mode: 0400}

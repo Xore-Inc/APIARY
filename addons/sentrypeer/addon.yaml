@@ -10,7 +10,7 @@ description: >-
   call.
 issues: [1424, 3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-sentrypeer@sha256:641b5404f1d009d5b72945aad40401e08a53aaddb403b41945e0fb1f8afb5138
+  ref: ghcr.io/xore-inc/honeypot-sentrypeer@sha256:86c9c3fe4ec1d7b16e35b968150c5d41bba98761401830f41238d894de0a4c80
   source: arcane/home/honeypot-sentrypeer/sentrypeer
 stack:
   name: sensor-sentrypeer
@@ -18,9 +18,7 @@ stack:
   subnet: 10.200.38.0/24
   header: |
     #3593 (phase 6): the SIP honeypot hp-sentrypeer as a sensor stack, pinned to
-    the homeserver. Same image and environment as the sentrypeer service in
-    arcane/home/honeypot-sentrypeer/compose.yml, which stays defined as the
-    rollback (see README.md next to this file).
+    the homeserver. Same image and environment as under Compose before.
 
     Differences a stack forces, and what covers them:
     - Both ports publish in `mode: host` on every node address (Compose bound
@@ -31,7 +29,7 @@ stack:
       unrelated traffic (#3769).
     - The database volume is the existing Compose volume
       honeypot-sentrypeer_sentrypeer-db (external), so the SIP bad-actor history
-      carries over and the rollback copy still sees the same data.
+      carries over.
     - The tmpfs at /opt/sentrypeer is mode 1777, not 0700 uid 2000 as in
       Compose: a swarm tmpfs cannot set an owner. The only process in the
       container is the sentrypeer user (uid 2000), and the mount is read-only

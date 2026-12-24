@@ -1,0 +1,49 @@
+{
+  "_comment": "To be merged into ops/elasticsearch/security.json and the setup step when this goes live (README.md).",
+  "ilm_policy": {
+    "host-logs": {
+      "phases": {
+        "hot": {"actions": {"rollover": {"max_age": "7d", "max_primary_shard_size": "5gb"}}},
+        "delete": {"min_age": "90d", "actions": {"delete": {}}}
+      }
+    }
+  },
+  "index_template": {
+    "host-logs-v1": {
+      "index_patterns": ["host-logs-v1*"],
+      "data_stream": {},
+      "priority": 300,
+      "template": {
+        "settings": {
+          "index.lifecycle.name": "host-logs",
+          "index.number_of_shards": 1,
+          "index.number_of_replicas": 0,
+          "index.codec": "best_compression"
+        },
+        "mappings": {
+          "dynamic": false,
+          "properties": {
+            "@timestamp": {"type": "date"},
+            "message": {"type": "match_only_text"},
+            "tags": {"type": "keyword"},
+            "host": {"properties": {"role": {"type": "keyword"}}},
+            "log": {"properties": {"syslog": {"properties": {"appname": {"type": "keyword"}}}}}
+          }
+        }
+      }
+    }
+  },
+  "roles": {
+    "apiary_host_logs": {
+      "cluster": ["monitor"],
+      "indices": [{"names": ["host-logs-v1"], "privileges": ["create_doc", "auto_configure"]}]
+    },
+    "apiary_host_logs_reader": {
+      "cluster": [],
+      "indices": [{"names": ["host-logs-v1"], "privileges": ["read", "view_index_metadata"]}]
+    }
+  },
+  "users": {
+    "apiary-host-logs": {"roles": ["apiary_host_logs"], "consumer": "host-logs shipper, one per host"}
+  }
+}

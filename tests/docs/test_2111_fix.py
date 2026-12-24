@@ -55,9 +55,9 @@ def test_download_validates_before_decoding_any_chunk_bytes():
     ahead of the error."""
     src = _read_source()
     validate_call = src.find("validated_chunk_set(&sources)")
-    decode_call = src.find('.decode(source["data_base64"]')
-    assert validate_call != -1, "validated_chunk_set(&sources) call not found in download()"
-    assert decode_call != -1, "per-chunk data_base64 decode not found in download()"
+    decode_call = src.find(".decode(encoded)")
+    assert validate_call != -1, "validated_chunk_set(&sources) call not found in reassemble()"
+    assert decode_call != -1, "per-chunk data_base64 decode not found in reassemble()"
     assert validate_call < decode_call, (
         "chunk-set validation must happen before any chunk is decoded, "
         "so a partial set never reaches the byte-assembly step"
@@ -90,18 +90,20 @@ def test_acceptance_criteria_shapes_are_covered_by_rust_unit_tests():
 
 def test_reassembly_size_is_capped_before_allocating():
     """MAX_ARTIFACT_DOWNLOAD_BYTES bounds the in-memory reassembly buffer
-    at 256MiB -- half this service's 512M container limit -- and must be
-    checked against the manifest's declared size before the Vec is
-    allocated, not after, so an oversized artifact 413s instead of
-    OOM-killing the process."""
+    at 256MiB and must be checked against the manifest's declared size
+    before any chunk's bytes are read or the Vec is allocated, not after,
+    so an oversized artifact 413s instead of OOM-killing the process."""
     src = _read_source()
     assert "MAX_ARTIFACT_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024" in src
     assert "StatusCode::PAYLOAD_TOO_LARGE" in src
-    cap_check = src.find("declared_size.unwrap_or(0) > MAX_ARTIFACT_DOWNLOAD_BYTES")
+    cap_check = src.find("declared_size.filter(|size| *size > MAX_ARTIFACT_DOWNLOAD_BYTES)")
     alloc_call = src.find("Vec::with_capacity(declared_size")
     assert cap_check != -1, "oversized-artifact rejection check not found"
     assert alloc_call != -1, "reassembly buffer allocation not found"
     assert cap_check < alloc_call, "size must be validated before the buffer is allocated"
+    bytes_read = src.find('"_source": ["data_base64"]')
+    assert bytes_read != -1, "per-chunk read not found"
+    assert cap_check < bytes_read, "size must be validated before any chunk bytes are read"
 
 
 def test_reassembled_length_is_cross_checked_against_manifest_size():

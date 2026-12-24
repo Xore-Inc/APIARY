@@ -1,0 +1,2 @@
+# Root file system of the emulator VM: tanner-sandbox from a main Containers run (README.md).
+ghcr.io/xore-inc/honeypot-tanner-sandbox@sha256:1636d2885326d6b30fa4f77ff6d11145041e15371aee773f0afee0fe1a20012b

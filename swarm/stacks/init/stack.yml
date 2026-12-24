@@ -1,7 +1,5 @@
-# #4806 (#3587 phase D, step 3): the two long-running updaters of
-# honeypot-init as a stack pinned to the homeserver. Their Compose services in
-# arcane/home/honeypot-init/compose.yml stay defined behind
-# `profiles: [legacy]` as the rollback (see README.md next to this file).
+# #4806 (#3587 phase D, step 3): the two long-running updaters of honeypot-init
+# as a stack pinned to the homeserver.
 #
 # The project's bootstrap one-shots (persona-apply, log-init,
 # elasticsearch-setup, honeypot-kibana-setup, arkime-init, snare-clone) and
@@ -46,21 +44,23 @@ x-deploy: &deploy
 services:
   geoipupdate:
     image: ghcr.io/xore-inc/honeypot-geoipupdate@sha256:4b48bd1a83515ea2be6060e2f28d8355febee83ffd22541a9e01069ecc10f4bc
+    # The owner of the GeoIP folder on the host.
+    user: "980:977"
     environment:
       GEOIPUPDATE_ACCOUNT_ID_FILE: /run/secrets/maxmind_account_id
       GEOIPUPDATE_LICENSE_KEY_FILE: /run/secrets/maxmind_license_key
       GEOIPUPDATE_EDITION_IDS: GeoLite2-City GeoLite2-ASN GeoLite2-Country
       GEOIPUPDATE_FREQUENCY: "24"
     secrets:
-      - {source: maxmind_account_id, target: maxmind_account_id, mode: 0400}
-      - {source: maxmind_license_key, target: maxmind_license_key, mode: 0400}
+      - {source: maxmind_account_id, target: maxmind_account_id, uid: "980", gid: "977", mode: 0400}
+      - {source: maxmind_license_key, target: maxmind_license_key, uid: "980", gid: "977", mode: 0400}
     volumes:
       - type: bind
         source: /opt/stacks/apiary/analysis/geoip
         target: /usr/share/GeoIP
     networks: [egress]
     cap_drop: [ALL]
-    cap_add: [DAC_OVERRIDE]
+    security_opt: [no-new-privileges:true]
     healthcheck:
       # The image's own check.
       test: ["CMD", "/usr/bin/healthcheck.sh"]

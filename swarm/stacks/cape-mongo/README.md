@@ -46,8 +46,4 @@ ops/swarm/stackctl.py status cape-mongo
 `apiary.pause: never`: a CAPE run processed while MongoDB is down loses its
 MongoDB report, and the web views fail.
 
-**Rollback to Compose.** The cutover left `cape-cape-mongo-1` stopped with
-`restart=no` (listed on #3956). To roll back, scale the service to 0 through
-Arcane (or `docker service scale cape-mongo_mongo=0` on a manager) to free the
-port, then run `docker start cape-cape-mongo-1` on the homeserver. The Compose
-service is behind the `legacy` profile, so a plain `up` starts nothing.
+Going back is the previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md), "Rollback".

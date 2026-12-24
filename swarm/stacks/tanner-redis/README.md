@@ -16,53 +16,13 @@ starts empty, like a restart of the Compose one did.
 
 ## How tanner reaches it
 
-tanner, tanner_api and tanner_web stay on Compose (the privileged nested
-daemon can't move, #3837) and keep `REDIS.host: tanner_redis`
-(`tanner/tanner/config.yaml`). `tanner_redis_relay` (`hp-tanner-redis-relay`,
-read-only socat, `cap_drop: ALL`) answers as `tanner_redis` on `tanner_local`
-and forwards to `tanner-redis_redis:6379` on the overlay. Only the relay joins
-the overlay; `apiary-overlay-attach` starts it after a dockerd restart.
-
-A host without this stack (a fresh install) gets the Compose `tanner_redis`
-instead: `install-homeserver.sh` brings the project up with `--profile legacy`
-and without the relay.
-
-## Never sync this project through Arcane (#3878)
-
-`honeypot-tanner` still defines the stopped `hp-snare` rollback copy of the
-`sensor-snare` stack. An Arcane sync or redeploy can start it next to
-`sensor-snare` (#3891). Change this project only through the docker:cli
-bridge, and only the services you change:
-
-```bash
-# after copying the changed compose.yml into /var/dockge/stacks/honeypot-tanner (backup first)
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-  -v /var/dockge:/var/dockge -v /opt:/opt -w /var/dockge/stacks/honeypot-tanner \
-  docker:cli docker compose up -d --no-deps tanner_redis_relay
-```
-
-If `hp-snare` starts anyway, stop it at once and check `sensor-snare`.
-
-## Cutover (done 2026-11-20)
-
-1. `stackctl deploy tanner-redis` (or `ensure`): the service at 0/0.
-2. `docker stop hp-tanner-redis` (kept, profile `legacy`).
-3. `docker service scale tanner-redis_redis=1`, wait for healthy.
-4. Copy `compose.yml` from main into the live project dir (backup first) and
-   start only the relay through the bridge above.
-5. Check: a request through `sensor-snare` lands in tanner's report, and the
-   new Redis takes writes.
-
-Measured on 2026-11-20: the cache path was down 9 s. No tanner container was
-recreated, `hp-snare` stayed stopped, and a marker request appeared in
-`tanner_report.json` within 6 s while the empty Redis gained its first keys.
+The `tanner` stack (#4838) joins `tanner-redis_store` as an external network,
+where this service answers as `tanner_redis`, the name in
+`swarm/stacks/tanner/configs/config.yaml`.
 
 ## Rollback
 
-```bash
-docker stop hp-tanner-redis-relay
-docker service scale tanner-redis_redis=0
-docker start hp-tanner-redis
-```
+The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".
 
 Never `stackctl remove` this stack (#3884); scale it to 0.
