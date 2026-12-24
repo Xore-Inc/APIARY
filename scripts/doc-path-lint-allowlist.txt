@@ -28,9 +28,7 @@ analysis/geoip # geoipupdate owns this dir on the runner; nothing under it is tr
 analysis/geoip/ # geoipupdate owns this dir on the runner; nothing under it is tracked (#1258)
 analysis/threat-intel/threat-cidrs.csv # generated on the host from the tracked .csv.example
 analysis/ghidra/revdeck/ # hand-vendored/build-generated on the host, untracked (CI-CD says so itself)
-analysis/ghidra/revdeck/ai-reverse-engineering # upstream clone target inside that host-side tree
 docs/sandbox/windows/vm-detection-results/ # written by verify_vm_detection.py and ignored by git on purpose: the reports are private
-docs/benchmarks/runs/ # host-side and historical transcript directory; committed August runs now live in runs-archive-20261005
 ../.env # untracked local env file; the tracked template is vps/.env.example
 
 # --- removed components kept deliberately in era records ---
@@ -42,11 +40,9 @@ sandbox/reset-vm.sh # orphaned and slated for deletion (#90); both docs blockquo
 docs/vm-detection-verification.md # retired by #2367; era plan citation
 sandbox/windows_kimi/RESEARCH.md # deleted; era plan cites it for provenance
 sandbox/cape/install-analysis-host.sh # planned mirror of ghidra's installer never landed; era plan
-docs/MODALS.md # retired by #2367; era plan citation
 analysis/scan_samples.py # removed; security-fixes narrates the deletion
 vps/forward-auth/ # moved to Xore-Inc/auth-backend; security-fixes narrates the move
 .github/workflows/analyze.yml # superseded section (#107); the workflow lived in a different repo
-.claude/settings.local.json # untracked local settings / content inside upstream release assets
 
 # --- prose phrases that merely look like paths ---
 analysis/management # prose shorthand ("analysis/management plane"), not a path
@@ -75,16 +71,6 @@ tests/test_es_consume.py # root-relative test path; the consuming doc predates t
 # --- CAPEv2's own source tree, on the host only ---
 modules/machinery/capekvm.py # path inside CAPEv2, not this repository's modules/
 
-# --- upstream JustVugg/colibri clone, pinned at ce370e8 in
-#     docs/local-llm-model-evaluation.md (#3199) ---
-# These name files in the colibri clone this repo reads as an oracle, not
-# paths here. The sibling citations in the same table (c/family_registry.py,
-# tools/convert_*.py) are upstream too and pass only because `c` and `tools`
-# are not tracked top-level dirs; `docs` is tracked, so these two are the only
-# upstream spans the first-segment screen cannot discard on its own.
-docs/kimi_k3.md # upstream colibri doc the `kimi` family guard points at; not a path in this repo
-docs/deepseek-v4.md # upstream colibri doc the `deepseek_v4` family guard points at; not a path in this repo
-
 # --- graphify knowledge-graph output (#3497): the index page deliberately
 #     names the excluded artifacts so a reader knows what is NOT published.
 #     All of it is generated and regenerable; only graph.html and the dated
@@ -99,8 +85,6 @@ graphify-out/.graphify_labels.json # graphify cluster-label sidecar, untracked (
 arcane/home/honeypot-dashboard/frontend-next/src/lib/oidc.server.ts # removed in #3749; threat-model §10 analysis of the legacy BFF, re-assessment is #3751
 arcane/home/honeypot-dashboard/frontend-next/src/lib/backend.server.ts # removed in #3749; threat-model §10 analysis of the legacy BFF, re-assessment is #3751
 arcane/home/honeypot-dashboard/frontend-next/src/lib/cspNonce.server.ts # removed in #3749; threat-model §11 analysis of the legacy renderer, re-assessment is #3751
-arcane/home/honeypot-dashboard/frontend-next/src/routes/llm-analysis.tsx # removed in #3749; dated roadmap entry
-arcane/home/honeypot-dashboard/frontend-next/src/routes/ml-anomalies.tsx # removed in #3749; dated plan entry
 
 # --- vendored GHOSTS example compose, trimmed from the vendored copy in #3923;
 #     docs/ARCANE-GIT-SYNC.md's restart-policy audit table cites it as it was ---

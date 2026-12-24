@@ -249,7 +249,7 @@ class BackupEssentialsTest(unittest.TestCase):
         self.assertIn("mountpoint -q", text)
 
     def _module(self) -> str:
-        """A stand-in for apiary-analysis; returns the commit to pin."""
+        """A stand-in for both modules; returns the commit to pin."""
         module = self.tmp / "org" / "apiary-analysis.git"
         (module / "docs").mkdir(parents=True)
         (module / "ghidra").mkdir()
@@ -265,6 +265,7 @@ class BackupEssentialsTest(unittest.TestCase):
         commit = subprocess.check_output(["git", "-C", str(module), "rev-parse", "HEAD"], text=True)
         (module / "docs" / "models.md").write_text("newer than the pin\n")
         self._git(module, "commit", "-q", "-a", "-m", "newer")
+        shutil.copytree(module, self.tmp / "org" / "apiary-sandbox.git")
         return commit.strip()
 
     def _checkout(self, commit: str) -> pathlib.Path:
@@ -272,7 +273,11 @@ class BackupEssentialsTest(unittest.TestCase):
         (checkout / "docs").mkdir(parents=True)
         (checkout / "docs" / "BACKUP-ESSENTIALS.md").write_text("from main\n")
         (checkout / "modules").mkdir()
-        lock = {"apiary-analysis": {"commit": commit}, "apiary-build": {"commit": "f" * 40}}
+        lock = {
+            "apiary-analysis": {"commit": commit},
+            "apiary-build": {"commit": "f" * 40},
+            "apiary-sandbox": {"commit": commit},
+        }
         (checkout / "modules" / "lock.json").write_text(json.dumps(lock, indent=2))
         self._git(checkout, "init", "-q")
         self._git(checkout, "add", "-A")
@@ -292,6 +297,8 @@ class BackupEssentialsTest(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 module = "./repo/modules/apiary-analysis"
                 self.assertEqual(self._read(f"{module}/docs/models.md"), "pinned\n")
+                sandbox = "./repo/modules/apiary-sandbox/docs/models.md"
+                self.assertEqual(self._read(sandbox), "pinned\n")
                 self.assertEqual(self._read(f"{module}/ghidra/install.sh"), "true\n")
                 # Host installers live beside docs/ and ghidra/; the whole module is taken.
                 self.assertEqual(self._read(f"{module}/feeds/install-feeds.sh"), "true\n")
@@ -302,16 +309,18 @@ class BackupEssentialsTest(unittest.TestCase):
         self._checkout("0" * 40)
         r = self._run(env_extra={"MODULE_ORG": str(self.tmp / "nowhere")})
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("REQUIRED item missing: runbooks of the analysis", r.stderr)
-        self.assertIn("runbooks of the analysis", self._read("./MANIFEST.txt"))
+        for name in ("apiary-analysis", "apiary-sandbox"):
+            self.assertIn(f"REQUIRED item missing: runbooks of {name}", r.stderr)
+            self.assertIn(f"runbooks of {name}", self._read("./MANIFEST.txt"))
 
-    def test_working_tree_fallback_names_the_missing_module(self) -> None:
+    def test_working_tree_fallback_names_the_missing_modules(self) -> None:
         checkout = self._checkout(self._module())
         self._git(checkout, "update-ref", "-d", "refs/remotes/origin/main")
         r = self._run(env_extra={"MODULE_ORG": str(self.tmp / "org")})
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("runbooks taken from its working tree", r.stderr)
-        self.assertIn("REQUIRED item missing: runbooks of the analysis", r.stderr)
+        for name in ("apiary-analysis", "apiary-sandbox"):
+            self.assertIn(f"REQUIRED item missing: runbooks of {name}", r.stderr)
         self.assertEqual(self._read("./repo/docs/BACKUP-ESSENTIALS.md"), "from main\n")
 
     def test_runbooks_come_from_origin_main_not_the_working_tree(self) -> None:

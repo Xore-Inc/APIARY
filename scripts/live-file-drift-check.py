@@ -29,7 +29,9 @@ behind cannot hide drift.
 * host files (#4418): every row of `scripts/host-files.manifest` (live path on a
   host, repo path on main): the installed workers, libexec scripts, sandbox host
   files and systemd units. The sandbox and drainer files drifted unnoticed
-  before; this reads them with the same sha256 comparison and grace.
+  before; this reads them with the same sha256 comparison and grace. A row of a
+  module repository is read at the commit `modules/lock.json` pins on main, the
+  commit its installers run from; what the module merged since is not expected.
 
 Merged is not deployed
 ----------------------
@@ -37,7 +39,8 @@ Merging to `main` does not deploy (docs/ARCANE-GIT-SYNC.md), so a file that
 changed on `main` a few hours ago legitimately differs from the live one.
 A difference counts as DRIFT only when the repo file's last commit on the
 branch is older than `--grace-hours` (default 24, `LIVE_DRIFT_GRACE_HOURS`);
-younger differences are listed as `pending deploy`, not alarmed.
+younger differences are listed as `pending deploy`, not alarmed. For a module's
+file the grace starts when the pin brought the new content.
 
 What it never does
 ------------------
@@ -64,11 +67,12 @@ import difflib
 import hashlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 LABEL = "live-file-drift-alarm"
@@ -97,7 +101,8 @@ class Watch:
     live_path: str
     repo: str  # owner/name on GitHub
     repo_path: str
-    branch: str = "main"
+    branch: str = "main"  # or the pinned commit of a module
+    pinned_in: str = ""  # the repository whose modules/lock.json pins that commit
     alt_live_paths: tuple[str, ...] = ()
     # A required file that is missing is an alarm. A sync-derived one may
     # legitimately have no compose on disk (a retired stack's directory keeps
@@ -163,11 +168,20 @@ def static_watches(repo: str) -> list[Watch]:
 
 
 MANIFEST_PATH = "scripts/host-files.manifest"
+LOCK_PATH = "modules/lock.json"
+COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
-def parse_manifest(text: str, repo: str, default_host: str = HOMESERVER_HOST) -> list[Watch]:
+def pinned_commit(lock: dict, repo: str) -> str | None:
+    """The commit modules/lock.json pins `owner/name` at, None without a valid pin."""
+    entry = lock.get(repo.rpartition("/")[2])
+    commit = entry.get("commit") if isinstance(entry, dict) else None
+    return commit if isinstance(commit, str) and COMMIT.fullmatch(commit) else None
+
+
+def parse_manifest(text: str, repo: str, lock: dict) -> list[Watch]:
     """Rows of `host<TAB>live path<TAB>repo path`; `#` lines and blanks are comments.
-    `owner/name:path` names a file of another repository.
+    `owner/name:path` names a file of a module, read at the commit `lock` pins.
     A row names the host by role (`homeserver`, `vps`) so the aliases stay in one place."""
     hosts = {"homeserver": HOMESERVER_HOST, "vps": VPS_HOST}
     watches = []
@@ -186,6 +200,9 @@ def parse_manifest(text: str, repo: str, default_host: str = HOMESERVER_HOST) ->
                 f"{MANIFEST_PATH}:{number}: expected 'homeserver|vps<TAB>/live/path<TAB>repo/path'"
             )
         other, _, path = parts[2].rpartition(":")
+        commit = pinned_commit(lock, other) if other else "main"
+        if commit is None:
+            raise ValueError(f"{MANIFEST_PATH}:{number}: {LOCK_PATH} does not pin {other}")
         watches.append(
             Watch(
                 host=hosts[parts[0]],
@@ -193,28 +210,21 @@ def parse_manifest(text: str, repo: str, default_host: str = HOMESERVER_HOST) ->
                 live_path=parts[1],
                 repo=other or repo,
                 repo_path=path,
+                branch=commit,
+                pinned_in=repo if other else "",
                 required=True,
             )
         )
     return watches
 
 
-def host_file_watches(repo: str, branch: str = "main") -> list[Watch]:
-    """The manifest, read from the repo on GitHub like every other repo side."""
-    done = subprocess.run(
-        [
-            "gh",
-            "api",
-            "-H",
-            "Accept: application/vnd.github.raw",
-            f"repos/{repo}/contents/{MANIFEST_PATH}?ref={branch}",
-        ],
-        capture_output=True,
-        timeout=60,
-    )
-    if done.returncode != 0:
-        raise RuntimeError(f"{MANIFEST_PATH} could not be read on {repo}@{branch}")
-    return parse_manifest(done.stdout.decode(), repo)
+def host_file_watches(repo: str) -> list[Watch]:
+    """The manifest and the pins, read from the repo on GitHub like every other repo side."""
+    manifest = github_file(repo, MANIFEST_PATH, "main")
+    lock = github_file(repo, LOCK_PATH, "main")
+    if manifest is None or lock is None:
+        raise RuntimeError(f"{MANIFEST_PATH} or {LOCK_PATH} could not be read on {repo}@main")
+    return parse_manifest(manifest.decode(), repo, json.loads(lock))
 
 
 def repo_slug(url: str, fallback: str) -> str:
@@ -336,14 +346,14 @@ def live_text(watch: Watch) -> str | None:
     return None
 
 
-def repo_file(watch: Watch) -> bytes | None:
+def github_file(repo: str, path: str, ref: str) -> bytes | None:
     done = subprocess.run(
         [
             "gh",
             "api",
             "-H",
             "Accept: application/vnd.github.raw",
-            f"repos/{watch.repo}/contents/{watch.repo_path}?ref={watch.branch}",
+            f"repos/{repo}/contents/{path}?ref={ref}",
         ],
         capture_output=True,
         timeout=60,
@@ -351,24 +361,44 @@ def repo_file(watch: Watch) -> bytes | None:
     return done.stdout if done.returncode == 0 else None
 
 
-def repo_last_change(watch: Watch) -> datetime | None:
-    done = run(
-        [
-            "gh",
-            "api",
-            f"repos/{watch.repo}/commits?path={watch.repo_path}&sha={watch.branch}&per_page=1",
-            "--jq",
-            ".[0].commit.committer.date // empty",
-        ],
-        timeout=60,
-    )
-    text = done.stdout.strip()
-    if done.returncode != 0 or not text:
+def repo_file(watch: Watch) -> bytes | None:
+    return github_file(watch.repo, watch.repo_path, watch.branch)
+
+
+def last_commit(
+    repo: str, path: str, ref: str, until: datetime | None = None
+) -> tuple[str, datetime] | None:
+    """The newest commit that touched the path, up to `until`."""
+    query = f"path={path}&sha={ref}&per_page=1"
+    if until:
+        query += f"&until={until:%Y-%m-%dT%H:%M:%SZ}"
+    jq = '.[0] // empty | .sha + " " + .commit.committer.date'
+    done = run(["gh", "api", f"repos/{repo}/commits?{query}", "--jq", jq], timeout=60)
+    sha, _, date = done.stdout.strip().partition(" ")
+    if done.returncode != 0 or not date:
         return None
     try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return sha, datetime.fromisoformat(date.replace("Z", "+00:00"))
     except ValueError:
         return None
+
+
+def repo_last_change(watch: Watch, grace_start: datetime) -> datetime | None:
+    """When the repo side became what it is now. A module's file changes here
+    when the pin moves to it, however old its own commit is: if the pin at
+    `grace_start` still had other content, that is the date of the pin."""
+    changed = last_commit(watch.repo, watch.repo_path, watch.branch)
+    if not watch.pinned_in:
+        return changed[1] if changed else None
+    moved = last_commit(watch.pinned_in, LOCK_PATH, "main")
+    before = last_commit(watch.pinned_in, LOCK_PATH, "main", until=grace_start)
+    if moved and before and moved[0] != before[0]:
+        lock = github_file(watch.pinned_in, LOCK_PATH, before[0])
+        if lock is not None:
+            old = pinned_commit(json.loads(lock), watch.repo)
+            if not old or github_file(watch.repo, watch.repo_path, old) != repo_file(watch):
+                return moved[1]
+    return changed[1] if changed else None
 
 
 def changed_line_count(a: str, b: str) -> int:
@@ -444,7 +474,8 @@ def sweep(watches: list[Watch], grace_hours: float, now: datetime) -> list[Resul
             repo_bytes = repo_file(watch)
             # The commit date only matters for a file that differs: skip the API call for the identical ones.
             differs = repo_bytes is not None and live is not None and sha256(repo_bytes) != live[0]
-            changed = repo_last_change(watch) if differs else None
+            grace_start = now - timedelta(hours=grace_hours)
+            changed = repo_last_change(watch, grace_start) if differs else None
             result = classify(watch, live, repo_bytes, changed, now, grace_hours)
             if result.state in ("drift", "pending"):
                 text = live_text(watch)
@@ -514,7 +545,7 @@ def render(results: list[Result], grace_hours: float, host: str) -> str:
             "",
             "To clear: decide per file which side is right. Repo behind live: port the live change through a PR. Live behind repo: "
             "a merge installs nothing on a host, so deploy it, with a timestamped backup. An installed script or unit: run, from an "
-            "up-to-date checkout, the installer that names it (`git grep -l <file name> -- '*install*.sh'`), then start its unit once. "
+            "up-to-date checkout (a module's file: a checkout of the commit in `modules/lock.json`), the installer that names it (`git grep -l <file name> -- '*install*.sh'`), then start its unit once. "
             "A stack file: Arcane git sync. The VPS file: copy it. The next run closes this issue when nothing drifts.",
             "",
             f"<!-- {MARKER}{drift_set(results)} -->",

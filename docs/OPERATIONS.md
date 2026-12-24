@@ -666,10 +666,11 @@ scripts/live-file-drift-check.py --vps-only          # no Arcane key needed
 
 Installed host files (#4418) are watched the same way: every row of
 `scripts/host-files.manifest` (host, live path, repo path on `main`, or `owner/name:path` for a file
-of another repository) is compared
+of a module repository, read at the commit `modules/lock.json` pins) is compared
 by sha256, so a worker, libexec script, sandbox host file or systemd unit that was
 installed from an older commit (or edited in place) shows as drift after the 24 h
-grace. Add a row when an installer starts putting a new file on a host; files that
+grace. For a module's file the grace starts when the pin brought the new content.
+Add a row when an installer starts putting a new file on a host; files that
 are rendered or host-local (the WireGuard mount drop-ins, `honeypot-log-mounts`,
 the unsloth unit) stay out. `--no-host-files` skips them. To clear one: diff it,
 bring a correct live edit into `main` through a PR, otherwise back the live file up

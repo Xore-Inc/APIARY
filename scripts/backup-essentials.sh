@@ -674,6 +674,12 @@ module_runbooks() { # <repository> [<path>...], without a path all of it
   log "runbooks of $repo from its pinned commit ${commit:0:9}"
 }
 
+require_runbooks() { # as module_runbooks; a missing part fails the run, not the archive
+  module_runbooks "$@" && return
+  missing+=("runbooks of $1 (repo/modules/$1/)")
+  log "ERROR: REQUIRED item missing: ${missing[-1]}"
+}
+
 if [ -d "$REPO_DIR/docs" ]; then
   log "collecting runbooks from $REPO_DIR"
   mkdir -p "$staging/repo"
@@ -707,10 +713,8 @@ if [ -d "$REPO_DIR/docs" ]; then
     log "runbooks from $runbook_src"
   fi
   # Also after the fallback: the working tree holds no copy of a module.
-  if ! module_runbooks apiary-analysis; then
-    missing+=("runbooks of the analysis (repo/modules/apiary-analysis/)")
-    log "ERROR: REQUIRED item missing: ${missing[-1]}"
-  fi
+  require_runbooks apiary-analysis
+  require_runbooks apiary-sandbox README.md docs
   # Keep only what a human reads or runs during a rebuild.
   find "$staging/repo" -type f \
     ! -name '*.md' ! -name '*.sh' ! -name '*.py' ! -name '*.yml' ! -name '*.yaml' \
@@ -782,6 +786,8 @@ Layout:
   repo/modules/apiary-analysis/
                               the analysis part: runbooks, installers and stacks,
                               at the commit repo/ pins
+  repo/modules/apiary-sandbox/
+                              the sandbox runbooks, at the commit repo/ pins
 
 Swarm secrets this archive does NOT hold (no running service used them):
 $(printf '  %s\n' "${secrets_not_copied[@]:-none}")
