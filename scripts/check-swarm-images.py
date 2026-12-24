@@ -80,7 +80,18 @@ EXEMPT_CONTEXTS: dict[str, str] = {
 # Images of ours that another repository publishes (#4111). A row here as well would
 # make two repositories push the same image.
 PUBLISHED_ELSEWHERE = {
+    "beelzebub": "Xore-Inc/apiary-sensors",
+    "cisco-asa-honeypot": "Xore-Inc/apiary-sensors",
+    "citrix-honeypot": "Xore-Inc/apiary-sensors",
+    "dnp3-honeypot": "Xore-Inc/apiary-sensors",
     "endlessh-honeypot": "Xore-Inc/apiary-sensors",
+    "galah": "Xore-Inc/apiary-sensors",
+    "galah-llm-broker": "Xore-Inc/apiary-sensors",
+    "hellpot": "Xore-Inc/apiary-sensors",
+    "http-honeypot": "Xore-Inc/apiary-sensors",
+    "rdp-honeypot": "Xore-Inc/apiary-sensors",
+    "sentrypeer": "Xore-Inc/apiary-sensors",
+    "sonicwall-sma-honeypot": "Xore-Inc/apiary-sensors",
     "backend-service": "Xore-Inc/apiary-backend",
     "services-adapter": "Xore-Inc/apiary-backend",
     "ghosts-api": "Xore-Inc/apiary-sandbox",
