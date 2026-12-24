@@ -441,7 +441,8 @@ impl Walk {
             .header("x-actor-assertion", self.signer.mint(role, "GET", path, chrono::Utc::now().timestamp()))
             .body(Body::empty())
             .unwrap();
-        let Ok(response) = tokio::time::timeout(Duration::from_secs(5), self.app.clone().oneshot(request)).await else {
+        // Longer than a viewer's search may take.
+        let Ok(response) = tokio::time::timeout(Duration::from_secs(20), self.app.clone().oneshot(request)).await else {
             return (StatusCode::GATEWAY_TIMEOUT, String::new());
         };
         let response = response.unwrap();
@@ -707,11 +708,117 @@ async fn an_administrator_still_searches_for_parts() {
     }
 }
 
+/// However many viewers search and whatever their texts cost: few of these
+/// searches run at once, on few shards, for a short time, and whoever gets no
+/// answer is told why. An administrator waits for none of them.
+#[tokio::test]
+async fn viewers_searches_cannot_fill_elasticsearch() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    struct Runs(Arc<AtomicUsize>);
+    impl Drop for Runs {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, SeqCst);
+        }
+    }
+    let (now, top) = (running.clone(), most.clone());
+    let app = Router::new().fallback(move |uri: axum::http::Uri, body: String| {
+        let (now, top) = (now.clone(), top.clone());
+        async move {
+            if body.contains("endless") {
+                assert!(uri.query().unwrap_or("").contains("max_concurrent_shard_requests"), "{uri}");
+                top.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+                let _runs = Runs(now);
+                std::future::pending::<()>().await;
+            }
+            axum::Json(json!({"_shards": {"failed": 0}, "hits": {"total": {"value": 0, "relation": "eq"}, "hits": []}, "aggregations": {"tokens": {"buckets": []}},
+                "fields": {"honeypot": {"flattened": {"type": "flattened", "searchable": true}}}}))
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(listener, app).await.ok() });
+    let walk = Walk::over(url, Asked::default());
+    let viewers = futures::future::join_all((0..8).map(|n| {
+        let walk = &walk;
+        async move { walk.get("viewer", &format!("/api/v1/events?q=endless{n}")).await }
+    }));
+    let admin = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let began = std::time::Instant::now();
+        let (status, _) = walk.get("admin", "/api/v1/events?q=root").await;
+        (status, began.elapsed())
+    };
+    let (answers, (status, waited)) = tokio::join!(viewers, admin);
+    assert_eq!(status, StatusCode::OK);
+    assert!(waited < std::time::Duration::from_secs(1), "an administrator waited {waited:?}");
+    assert!((1..=2).contains(&most.load(SeqCst)), "{} at once", most.load(SeqCst));
+    for (status, text) in &answers {
+        assert_eq!(*status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(text.starts_with("this search takes too long") || text.starts_with("too many searches are running"), "{text}");
+    }
+    assert!(answers.iter().any(|(_, text)| text.starts_with("this search takes too long")));
+    // The ones that ran out of time were ended, not left behind.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(running.load(SeqCst), 0);
+}
+
+/// Whoever sends a decoy texts of his own and reads them back learns nothing
+/// about a token's id: no letters are counted off by what is replaced.
+#[tokio::test]
+async fn a_viewer_learns_nothing_from_a_guess() {
+    let in_base64 = |lead: &str| coded(format!("{lead}https://canary.test/x/{VEILED}/a.gif").as_bytes());
+    let guesses: Vec<String> = (6..12).map(|n| format!("[{}zz]", &VEILED[..n])).collect();
+    let near = format!("[a{}zzzz]", &VEILED[..15]);
+    let body = format!("{}{near}{} {} {}", guesses.concat(), in_base64(""), in_base64("a"), in_base64("ab"));
+    let searches = Asked::default();
+    let asked = searches.clone();
+    let app = Router::new().fallback(move |uri: axum::http::Uri, sent: String| {
+        asked.lock().unwrap().push((uri.to_string(), sent));
+        let source = if uri.path().starts_with("/dashboard-canarytokens-v1") {
+            json!({"id": VEILED, "hostname": "", "token_url": ""})
+        } else {
+            json!({"@timestamp": "2026-12-01T10:00:00.000Z", "event": {"sensor": "cowrie", "id": "own"}, "source": {"ip": "192.0.2.7"}, "honeypot": {"sensor": "cowrie", "eventid": "cowrie.command.input", "input": body}})
+        };
+        let hit = json!({"_index": "honeypot-v2-2026.12.01", "_id": "own", "_source": source, "sort": [1, "own", 1]});
+        let answer = json!({"took": 7, "timed_out": false, "_shards": {"total": 1, "successful": 1, "failed": 0}, "hits": {"total": {"value": 1, "relation": "eq"}, "hits": [hit]},
+            "aggregations": {"tokens": {"buckets": []}}, "fields": {"honeypot": {"flattened": {"type": "flattened", "searchable": true}}}});
+        async move { axum::Json(answer) }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(listener, app).await.ok() });
+    let walk = Walk::over(url, Asked::default());
+
+    // The answer repeats the viewer's own text as it is, right or wrong.
+    for text in [&VEILED[..8], &VEILED[..14], &VEILED[..24], "veiledtokenzz"] {
+        let (status, answer) = walk.get("viewer", &format!("/api/v1/search?q={text}")).await;
+        assert_eq!((status, serde_json::from_str::<Value>(&answer).unwrap()["query"].as_str()), (StatusCode::OK, Some(text)), "{answer}");
+    }
+
+    let (status, answer) = walk.get("viewer", "/api/v1/export/history.json").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    // Few letters in common can be chance, or a guess: they stay. More of
+    // them take the whole run with them, and the coded texts too.
+    for guess in &guesses {
+        assert!(answer.contains(guess.as_str()), "{guess} in {answer}");
+    }
+    assert!(answer.contains(&format!("{}[[redacted]]", guesses.last().unwrap())), "{answer}");
+    for lead in ["", "a", "ab"] {
+        assert!(!answer.contains(&in_base64(lead)[..40]), "{lead:?}: {answer}");
+    }
+    // Neither the time a search took nor a changing order is part of it.
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(answer.as_object().unwrap().keys().collect::<Vec<_>>(), ["hits"]);
+    let sort = searches.lock().unwrap().iter().filter_map(|(_, sent)| serde_json::from_str::<Value>(sent).ok()).find(|sent| sent["sort"].as_array().is_some_and(|sort| sort.len() > 1));
+    assert!(sort.is_some(), "events of the same time have an order");
+}
+
 /// A list of tokens that does not answer holds nobody up for longer than the
 /// one limit, whoever they waited behind.
 #[tokio::test]
 async fn a_token_list_that_hangs_holds_a_viewer_up_once() {
-    let hanging = Router::new().fallback(|| std::future::pending::<StatusCode>());
+    let hanging = Router::new().fallback(std::future::pending::<StatusCode>);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let url = format!("http://{}", listener.local_addr().expect("address"));
     tokio::spawn(async move { axum::serve(listener, hanging).await.ok() });

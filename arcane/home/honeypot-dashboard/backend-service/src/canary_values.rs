@@ -20,7 +20,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context};
@@ -484,6 +484,16 @@ pub fn seed(es: &crate::es::Es) {
 pub struct Request {
     pub hidden: Arc<Hidden>,
     pub asked: Arc<Asked>,
+    /// Why a search of this request was not answered, in words for its reader.
+    pub reason: Arc<OnceLock<&'static str>>,
+}
+
+/// Says why a search of this request is not answered (`credential_view`
+/// sends it instead of the general text).
+pub fn explain(reason: &'static str) {
+    if let Some(own) = request() {
+        own.reason.get_or_init(|| reason);
+    }
 }
 
 tokio::task_local! {

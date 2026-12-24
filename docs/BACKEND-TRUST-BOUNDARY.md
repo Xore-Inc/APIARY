@@ -729,13 +729,19 @@ Under `enforce`, for requests on the BFF credential:
     and addresses can be compared (`destination.port:[1 TO 1024]`,
     `source.ip:"192.0.2.0/24"`), and `_exists_` works.
   - One check stands before every search that is sent
-    (`viewer_search::settle`): for a viewer, a clause that matches a part of
+    (`viewer_search::Places::ready`): for a viewer, a clause that matches a part of
     a value is an error, not a search. A clause with a pattern of the
     backend's own is marked with `decides_nothing`, which that check takes
     off. A new route that forgets the rule therefore fails for viewers
     instead of answering. The rule rests on the standard analyser, which
     keeps a run of letters and digits in one piece: a field with an n-gram,
     edge n-gram or path analyser must not be searchable for viewers.
+  - **It cannot fill Elasticsearch.** A search with a viewer's text has 10
+    seconds and then is ended in Elasticsearch too; two of them run at once
+    in each backend process, each on two shards at a time. Whoever gets no
+    answer reads why (503: "this search takes too long ..." or "too many
+    searches are running ..."). Administrators' searches and searches without
+    a typed text do not count and do not wait.
   - A field that only an administrator reads is refused by name: 403
     `administrator role required to search in <field>`. A field pattern
     (`user.\*:x`) covers the fields a viewer is shown.
@@ -748,11 +754,12 @@ Under `enforce`, for requests on the BFF credential:
     Elasticsearch. A match in them counts when the document holds only shown
     values, when a key that is always shown matches, or when one of the
     document's shown values matches, read from its source at search time.
-    That last check costs about 40 microseconds per document that matched, so
-    a new sensor works without being listed; listing it in
-    `FIXED_KEY_SENSORS` makes its documents faster, and is right only when no
-    key name in its records is the visitor's and every password key it writes
-    is in `TELLING_KEYS`.
+    Which kind of document it is, is asked once for a search; the parts of a
+    text share one search-time field for each record or key. The check costs
+    about 40 microseconds per document that matched, so a new sensor works
+    without being listed; listing it in `FIXED_KEY_SENSORS` makes its
+    documents faster, and is right only when no key name in its records is
+    the visitor's and every password key it writes is in `TELLING_KEYS`.
   - After a change to `credential_view.rs`, `secrets_boundary.rs` or
     `viewer_search.rs`, and before an Elasticsearch upgrade, run the
     rehearsal. It plants documents in an empty cluster of its own and checks

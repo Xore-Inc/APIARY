@@ -350,8 +350,13 @@ pub async fn viewer_answer(state: &AppState, request: Request, next: Next) -> Re
         }
     };
     let asked = canary_values::Asked::new(&percent_decode(&request.uri().to_string().replace('+', " ")));
-    let own = canary_values::Request { hidden, asked: asked.into() };
-    canary_values::scope(own, async { redact_response(scope(true, next.run(request)).await).await }).await
+    let own = canary_values::Request { hidden, asked: asked.into(), reason: Default::default() };
+    let reason = own.reason.clone();
+    let answer = canary_values::scope(own, async { redact_response(scope(true, next.run(request)).await).await }).await;
+    match reason.get() {
+        Some(reason) if answer.status().is_server_error() => (axum::http::StatusCode::SERVICE_UNAVAILABLE, *reason).into_response(),
+        _ => answer,
+    }
 }
 
 /// Layer 2 for a whole response: JSON bodies are parsed, stripped and
@@ -623,7 +628,7 @@ mod tests {
     async fn a_viewer_is_sent_no_text_under_another_type() {
         const ID: &str = "exampletoken0123456789abc";
         let hidden = crate::canary_values::Hidden::new([ID.to_string()].into(), Default::default());
-        let own = crate::canary_values::Request { hidden: std::sync::Arc::new(hidden), asked: Default::default() };
+        let own = crate::canary_values::Request { hidden: std::sync::Arc::new(hidden), asked: Default::default(), reason: Default::default() };
         for (kind, sent) in [
             ("application/x-asciicast+json", true), ("application/x-ndjson", true), ("image/svg+xml", true), ("application/x-sh", true), ("", true),
             ("application/x-something-new", false),

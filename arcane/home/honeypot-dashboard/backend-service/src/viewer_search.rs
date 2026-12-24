@@ -32,11 +32,13 @@
 //! for counts.
 
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::credential_view::{accounts_only, is_secret_key, CANARY_ID_MIN_LEN, FIRING_KEYS, PAIR_LIST_KEYS, SECRET_KINDS};
 use crate::secrets_boundary::{BODY_FIELDS, CREDENTIAL_SENSORS, ENVELOPE_FIELDS, REDACT_KEYS, REDACT_MARKER, SECRET_HEADERS};
@@ -83,7 +85,22 @@ pub fn as_typed(text: &str, language: Language) -> Value {
 fn viewer_clause(text: &str, language: Language, fields: &Fields) -> Result<Value, Refusal> {
     match parse(text, language.all_words) {
         Ok(node) if fields.holds_nothing_hidden() && !node.matches_in_part() => Ok(as_typed(text, language)),
-        Ok(node) => Build { language, fields }.node(&node),
+        Ok(node) if fields.events => {
+            let of = |kind| Build { language, fields, of: Some(kind) }.node(&node);
+            let (plain_ones, firings, others) = (of(Documents::Plain)?, of(Documents::Firings)?, of(Documents::Others)?);
+            // What a document is does not depend on the text, and finding out
+            // is dear: it is asked once and not beside every part.
+            Ok(if plain_ones == firings && plain_ones == others {
+                others
+            } else {
+                any(vec![
+                    json!({"bool": {"filter": [plain(), plain_ones], "must_not": [firing()]}}),
+                    json!({"bool": {"filter": [firing(), firings]}}),
+                    json!({"bool": {"filter": [others], "must_not": [firing(), plain()]}}),
+                ])
+            })
+        }
+        Ok(node) => Build { language, fields, of: None }.node(&node),
         // `us*r:x` is no search text at all, but what is meant is a part.
         Err(_) if text.contains(['*', '?']) => Err(part_refused()),
         Err(_) if language.lenient => Ok(json!({"match_none": {}})),
@@ -124,11 +141,83 @@ const PARTIAL: &[&str] = &[
     "simple_query_string", "percolate", "suggest", "highlight",
 ];
 
-/// The last step before a search is sent (`Es`), for every role: takes
-/// [`decides_nothing`] off. A search that answers a viewer is refused when
+/// How many searches with a viewer's text run at once, each on this many
+/// shards at a time; an administrator's do not count. A text can be as dear as
+/// its writer likes (each match in a record is checked on the document's
+/// source), so what bounds the load on Elasticsearch is these numbers and
+/// [`TIME_FOR_A_TEXT`], not the text.
+const TEXTS_AT_ONCE: usize = 2;
+const SHARDS_AT_ONCE: &str = "2";
+const TIME_FOR_A_TEXT: Duration = Duration::from_secs(10);
+const TIME_FOR_A_PLACE: Duration = Duration::from_secs(5);
+const TOO_LONG: &str = "this search takes too long; use fewer words or a shorter time window";
+const TOO_MANY: &str = "too many searches are running; try again in a moment";
+
+/// The places one Elasticsearch has for searches with a viewer's text.
+pub struct Places(Semaphore);
+
+impl Default for Places {
+    fn default() -> Self {
+        Places(Semaphore::new(TEXTS_AT_ONCE))
+    }
+}
+
+/// One search's place among those that run; it is free again when dropped.
+#[derive(Default)]
+pub struct Turn<'a>(Option<SemaphorePermit<'a>>);
+
+impl Turn<'_> {
+    /// What the address of the search says besides.
+    pub fn params(&self) -> &'static [(&'static str, &'static str)] {
+        if self.0.is_some() { &[("max_concurrent_shard_requests", SHARDS_AT_ONCE)] } else { &[] }
+    }
+
+    /// The answer to the search, in the time a viewer's text has. After that
+    /// the connection is closed, which ends the search in Elasticsearch too:
+    /// its own `timeout` counts for each shard anew.
+    pub async fn answer<T>(&self, search: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+        if self.0.is_none() {
+            return search.await;
+        }
+        tokio::time::timeout(TIME_FOR_A_TEXT, search).await.unwrap_or_else(|_| {
+            crate::canary_values::explain(TOO_LONG);
+            anyhow::bail!(TOO_LONG)
+        })
+    }
+}
+
+impl Places {
+    /// The last step before a search is sent (`Es`), for every route and role:
+    /// [`settle`], the search-time fields, and a viewer's place.
+    pub async fn ready(&self, body: &mut Value) -> anyhow::Result<Turn<'_>> {
+        settle(body)?;
+        define(body);
+        if !accounts_only() || !holds_a_text(body) {
+            return Ok(Turn::default());
+        }
+        match tokio::time::timeout(TIME_FOR_A_PLACE, self.0.acquire()).await {
+            Ok(Ok(place)) => Ok(Turn(Some(place))),
+            _ => {
+                crate::canary_values::explain(TOO_MANY);
+                anyhow::bail!(TOO_MANY)
+            }
+        }
+    }
+}
+
+/// Whether a typed text is in the search: all of them end in a `query_string`.
+fn holds_a_text(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, inner)| key == "query_string" || holds_a_text(inner)),
+        Value::Array(items) => items.iter().any(holds_a_text),
+        _ => false,
+    }
+}
+
+/// Before a search is sent, for every role: takes [`decides_nothing`] off. A search that answers a viewer is refused when
 /// anything else in it matches a part of a value, so a route that forgets the
 /// rule answers nothing rather than too much.
-pub fn settle(body: &mut Value) -> anyhow::Result<()> {
+fn settle(body: &mut Value) -> anyhow::Result<()> {
     settled(body, accounts_only()).map_err(|part| {
         tracing::error!(part, "a viewer's search matches parts of values; not sent");
         anyhow::anyhow!("a viewer's search matches parts of values ({part}); not sent")
@@ -312,14 +401,32 @@ async fn shown_fields(state: &AppState, indices: &[&str]) -> Result<Arc<Fields>,
 // From the parsed text to clauses
 // ---------------------------------------------------------------------------
 
+/// Every event is one of these, and a part of a text is looked for in each of
+/// them in its own way.
+#[derive(Clone, Copy, PartialEq)]
+enum Documents {
+    /// Every value is shown as it is stored ([`plain`]).
+    Plain,
+    /// Of a canarytoken ([`firing`]).
+    Firings,
+    /// A match in a record is checked on the document's source.
+    Others,
+}
+
 struct Build<'a> {
     language: Language,
     fields: &'a Fields,
+    /// The events the clause is for; none for a store's documents.
+    of: Option<Documents>,
+}
+
+fn nothing() -> Value {
+    json!({"match_none": {}})
 }
 
 fn any(mut clauses: Vec<Value>) -> Value {
     match clauses.len() {
-        0 => json!({"match_none": {}}),
+        0 => nothing(),
         1 => clauses.remove(0),
         _ => json!({"bool": {"should": clauses, "minimum_should_match": 1}}),
     }
@@ -395,7 +502,7 @@ impl Build<'_> {
             // What a firing's record holds beside its time and source is not
             // shown, and neither is that it is there.
             let of_a_firing = below(&asked, REPEATING_FIELDS) || asked.strip_prefix("honeypot.").is_some_and(|key| !FIRING_KEYS.contains(&key));
-            return Ok(if self.fields.events && of_a_firing { json!({"bool": {"filter": [clause], "must_not": [firing()]}}) } else { clause });
+            return Ok(if of_a_firing && self.of == Some(Documents::Firings) { nothing() } else { clause });
         }
         if name == "*" {
             return Ok(self.without_field(leaf));
@@ -414,10 +521,7 @@ impl Build<'_> {
             return Ok(self.account_clause(leaf, base));
         }
         let clause = self.over(&leaf.raw, &[name], self.language.lenient);
-        if self.fields.events && below(name, REPEATING_FIELDS) {
-            return Ok(json!({"bool": {"filter": [clause], "must_not": [firing()]}}));
-        }
-        Ok(clause)
+        Ok(if below(name, REPEATING_FIELDS) && self.of == Some(Documents::Firings) { nothing() } else { clause })
     }
 
     fn without_field(&self, leaf: &Leaf) -> Value {
@@ -428,8 +532,8 @@ impl Build<'_> {
         if !self.fields.shown.is_empty() {
             clauses.push(self.over(&leaf.raw, &self.fields.shown, true));
         }
-        if !self.fields.repeating.is_empty() {
-            clauses.push(json!({"bool": {"filter": [self.over(&leaf.raw, &self.fields.repeating, true)], "must_not": [firing()]}}));
+        if !self.fields.repeating.is_empty() && self.of != Some(Documents::Firings) {
+            clauses.push(self.over(&leaf.raw, &self.fields.repeating, true));
         }
         if !self.fields.flattened.is_empty() {
             clauses.push(self.records(leaf, &self.fields.flattened));
@@ -440,24 +544,19 @@ impl Build<'_> {
 
     /// A match on any value of the flattened records `roots`.
     fn records(&self, leaf: &Leaf, roots: &[String]) -> Value {
-        let shown_values = self.over(&leaf.raw, &[value_field(Holds::AsStored, roots, None, &leaf.needle())], true);
-        let mut proof = Vec::new();
-        if self.fields.events {
-            let keys: Vec<String> = SHOWN_KEYS.iter().filter(|_| roots.iter().any(|root| root == "honeypot")).map(|key| format!("honeypot.{key}")).collect();
-            if !keys.is_empty() {
-                proof.push(json!({"bool": {"filter": [self.over(&leaf.raw, &keys, true)], "must_not": [firing()]}}));
+        let matched = self.over(&leaf.raw, roots, true);
+        let checked = || self.over(&leaf.raw, &[value_field(Holds::AsStored, roots, None, &leaf.needle())], true);
+        let honeypot = roots.iter().any(|root| root == "honeypot");
+        let mut clauses = match self.of {
+            Some(Documents::Plain) => vec![matched],
+            Some(Documents::Others) if honeypot => {
+                let keys: Vec<String> = SHOWN_KEYS.iter().map(|key| format!("honeypot.{key}")).collect();
+                vec![all(vec![matched, any(vec![self.over(&leaf.raw, &keys, true), checked()])])]
             }
-            proof.push(plain());
-            proof.push(unless_plain(shown_values));
-        } else {
-            proof.push(shown_values);
-        }
-        let mut clauses = vec![json!({"bool": {"filter": [self.over(&leaf.raw, roots, true), any(proof)]}})];
-        if self.fields.events && roots.iter().any(|root| root == "honeypot") {
-            clauses.push(self.firing_clause(leaf, None));
-            if leaf.may_be_login_message() {
-                clauses.push(self.login_clause(leaf));
-            }
+            _ => vec![all(vec![matched, checked()])],
+        };
+        if honeypot {
+            clauses.extend(self.replaced(leaf, None));
         }
         any(clauses)
     }
@@ -465,31 +564,32 @@ impl Build<'_> {
     /// A match on one key of a flattened record (`honeypot.path:x`).
     fn key_of_record(&self, leaf: &Leaf, path: &str, root: &str) -> Value {
         let keyed = self.over(&leaf.raw, &[path], self.language.lenient);
-        let shown_value = self.over(&leaf.raw, &[value_field(Holds::AsStored, &[root.to_string()], Some(path), &leaf.needle())], true);
-        if !self.fields.events {
-            return all(vec![keyed, shown_value]);
-        }
+        let checked = || self.over(&leaf.raw, &[value_field(Holds::AsStored, &[root.to_string()], Some(path), &leaf.needle())], true);
+        let Some(of) = self.of else {
+            return all(vec![keyed, checked()]);
+        };
         if root != "honeypot" {
             return keyed;
         }
-        let message = path == "honeypot.message";
-        let as_stored = if SHOWN_KEYS.iter().any(|key| path.strip_prefix("honeypot.") == Some(*key)) {
-            json!({"bool": {"must_not": [firing()]}})
-        } else {
-            plain()
+        let as_stored = SHOWN_KEYS.iter().any(|key| path.strip_prefix("honeypot.") == Some(*key));
+        let mut clauses = match of {
+            Documents::Firings => Vec::new(),
+            Documents::Others if !as_stored => vec![all(vec![keyed, checked()])],
+            _ => vec![keyed],
         };
-        let mut clauses = vec![json!({"bool": {"filter": [keyed, any(vec![as_stored, unless_plain(shown_value)])]}}), self.firing_clause(leaf, Some(path))];
-        if message && leaf.may_be_login_message() {
-            clauses.push(self.login_clause(leaf));
-        }
+        clauses.extend(self.replaced(leaf, Some(path)));
         any(clauses)
     }
 
-    /// A canarytoken firing as a viewer reads it: every text without the
-    /// token's id.
-    fn firing_clause(&self, leaf: &Leaf, path: Option<&str>) -> Value {
-        let values = value_field(Holds::Firing, &["honeypot".to_string()], path, &leaf.needle());
-        json!({"bool": {"filter": [firing(), self.over(&leaf.raw, &[values], true)]}})
+    /// Texts of the sensors' record that a viewer reads changed: those of a
+    /// firing without its token's id, and the login message with the account
+    /// and the outcome. `path` is the one key the part names.
+    fn replaced(&self, leaf: &Leaf, path: Option<&str>) -> Option<Value> {
+        match self.of? {
+            Documents::Firings => Some(self.over(&leaf.raw, &[value_field(Holds::Firing, &["honeypot".to_string()], path, &leaf.needle())], true)),
+            _ if path.is_none_or(|path| path == "honeypot.message") && leaf.may_be_login_message() => Some(self.login_clause(leaf)),
+            _ => None,
+        }
     }
 
     /// The login message as a viewer reads it: the account and the outcome.
@@ -504,7 +604,7 @@ impl Build<'_> {
     fn account_clause(&self, leaf: &Leaf, pair: &str) -> Value {
         let words = leaf.words();
         if words.is_empty() {
-            return json!({"match_none": {}});
+            return nothing();
         }
         let top = pair.split('.').next().unwrap_or(pair);
         let clauses: Vec<Value> = words
@@ -553,13 +653,6 @@ fn plain() -> Value {
     json!({"bool": {"filter": [{"terms": {"event.sensor": FIXED_KEY_SENSORS}}], "must_not": telling}})
 }
 
-/// The check of a document's source, for the documents that need it. It is by
-/// far the dearest clause, and Elasticsearch does not run the cheap ones beside
-/// it first.
-fn unless_plain(shown_values: Value) -> Value {
-    json!({"bool": {"filter": [shown_values], "must_not": [plain()]}})
-}
-
 /// Keys of the sensors' record that are shown as they are stored in every
 /// document (a canarytoken firing excepted). Only a shortcut: a match on
 /// another key is checked on the document's source.
@@ -577,7 +670,7 @@ const LOGIN_OPEN: &str = "login attempt [";
 
 /// A search-time field's name starts with this. What follows is its
 /// definition, so a clause is complete by itself: [`define`] reads the
-/// definitions out of the finished request.
+/// definitions out of the finished request and gives the fields short names.
 const VALUE_FIELD: &str = "shown_values.";
 const LOGIN_FIELD: &str = "shown_login_message";
 
@@ -601,72 +694,102 @@ fn value_field(holds: Holds, roots: &[String], path: Option<&str>, needle: &str)
         Holds::Firing => "firing",
         Holds::Accounts => "accounts",
     };
-    named(VALUE_FIELD, &json!({"holds": holds, "roots": roots, "path": path.unwrap_or(""), "needle": needle}))
+    let hex = |text: &str| text.bytes().map(|byte| format!("{byte:02x}")).collect::<String>();
+    format!("{VALUE_FIELD}{}.{}", hex(&json!({"holds": holds, "roots": roots, "path": path.unwrap_or("")}).to_string()), hex(needle))
 }
 
-fn named(prefix: &str, definition: &Value) -> String {
-    let mut name = String::from(prefix);
-    for byte in definition.to_string().bytes() {
-        name.push_str(&format!("{byte:02x}"));
-    }
-    name
+/// The definition and the needle a [`value_field`]'s name carries.
+fn definition(name: &str) -> Option<(Value, String)> {
+    let text = |hex: &str| {
+        let bytes: Option<Vec<u8>> = hex.as_bytes().chunks(2).map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()).collect();
+        String::from_utf8(bytes?).ok()
+    };
+    let (holds, needle) = name.strip_prefix(VALUE_FIELD)?.split_once('.')?;
+    Some((serde_json::from_str(&text(holds)?).ok()?, text(needle)?))
+}
+
+/// The search-time fields of one request.
+#[derive(Default)]
+struct Used {
+    /// Each definition once, with the needles of all parts that use it.
+    values: Vec<(Value, Vec<String>)>,
+    login: bool,
 }
 
 /// Adds the definition of every search-time field a request's clauses use.
-/// Called for each search (`Es`), so no route has to remember it.
-pub fn define(body: &mut Value) {
-    let mut names = Vec::new();
+/// The parts of a text share a field, whose name is then a short one: a text
+/// of many parts would otherwise define, compile and run one for each.
+fn define(body: &mut Value) {
+    let mut used = Used::default();
     for part in ["query", "post_filter", "aggs"] {
-        used_fields(&body[part], &mut names);
+        if let Some(clauses) = body.get_mut(part) {
+            used.collect(clauses);
+        }
     }
-    for name in names {
-        let field = if name == LOGIN_FIELD {
-            json!({"type": "keyword", "script": {"source": LOGIN_MESSAGE}})
-        } else {
-            let Some(mut params) = definition(&name) else { continue };
-            params["hidden_kinds"] = json!(SECRET_KINDS);
-            params["pair_lists"] = json!(PAIR_LIST_KEYS);
-            params["token_length"] = json!(CANARY_ID_MIN_LEN);
-            params["decoys"] = json!(CREDENTIAL_SENSORS);
-            params["envelope"] = json!(ENVELOPE_FIELDS);
-            params["replaced"] = json!(REDACT_KEYS);
-            params["headers"] = json!(SECRET_HEADERS);
-            params["bodies"] = json!(BODY_FIELDS);
-            params["marker"] = json!(REDACT_MARKER);
-            params["login"] = json!(LOGIN_OPEN);
-            params["firing_keys"] = json!(FIRING_KEYS);
-            json!({"type": "keyword", "script": {"source": SHOWN_VALUES, "params": params}})
-        };
-        body["runtime_mappings"][name] = field;
+    if used.login {
+        body["runtime_mappings"][LOGIN_FIELD] = json!({"type": "keyword", "script": {"source": LOGIN_MESSAGE}});
+    }
+    for (n, (mut params, needles)) in used.values.into_iter().enumerate() {
+        params["needles"] = if needles.iter().any(String::is_empty) { json!([]) } else { json!(needles) };
+        params["hidden_kinds"] = json!(SECRET_KINDS);
+        params["pair_lists"] = json!(PAIR_LIST_KEYS);
+        params["token_length"] = json!(CANARY_ID_MIN_LEN);
+        params["decoys"] = json!(CREDENTIAL_SENSORS);
+        params["envelope"] = json!(ENVELOPE_FIELDS);
+        params["replaced"] = json!(REDACT_KEYS);
+        params["headers"] = json!(SECRET_HEADERS);
+        params["bodies"] = json!(BODY_FIELDS);
+        params["marker"] = json!(REDACT_MARKER);
+        params["login"] = json!(LOGIN_OPEN);
+        params["firing_keys"] = json!(FIRING_KEYS);
+        body["runtime_mappings"][format!("{VALUE_FIELD}{n}")] = json!({"type": "keyword", "script": {"source": SHOWN_VALUES, "params": params}});
     }
 }
 
-fn used_fields(value: &Value, names: &mut Vec<String>) {
-    match value {
-        Value::Object(map) => {
-            if let Some(fields) = map.get("query_string").and_then(|query| query["fields"].as_array()) {
-                for name in fields.iter().filter_map(Value::as_str).filter(|name| [VALUE_FIELD, LOGIN_FIELD].iter().any(|own| name.starts_with(own))) {
-                    if !names.iter().any(|known| known == name) {
-                        names.push(name.to_string());
+impl Used {
+    fn collect(&mut self, value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                if let Some(fields) = map.get_mut("query_string").and_then(|query| query.get_mut("fields")).and_then(Value::as_array_mut) {
+                    for field in fields {
+                        match field.as_str() {
+                            Some(LOGIN_FIELD) => self.login = true,
+                            Some(name) => {
+                                if let Some(short) = self.short(name) {
+                                    *field = json!(short);
+                                }
+                            }
+                            None => {}
+                        }
                     }
                 }
-            }
-            for name in map.get("term").and_then(Value::as_object).into_iter().flat_map(|term| term.keys()).filter(|name| name.starts_with(VALUE_FIELD)) {
-                if !names.contains(name) {
-                    names.push(name.clone());
+                if let Some(term) = map.get_mut("term").and_then(Value::as_object_mut) {
+                    let named: Vec<(String, String)> = term.keys().filter_map(|name| Some((name.clone(), self.short(name)?))).collect();
+                    for (name, short) in named {
+                        let wanted = term.remove(&name).unwrap_or_default();
+                        term.insert(short, wanted);
+                    }
                 }
+                map.values_mut().for_each(|child| self.collect(child));
             }
-            map.values().for_each(|child| used_fields(child, names));
+            Value::Array(items) => items.iter_mut().for_each(|child| self.collect(child)),
+            _ => {}
         }
-        Value::Array(items) => items.iter().for_each(|child| used_fields(child, names)),
-        _ => {}
     }
-}
 
-fn definition(name: &str) -> Option<Value> {
-    let hex = name.split_once('.')?.1.as_bytes();
-    let bytes: Option<Vec<u8>> = hex.chunks(2).map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()).collect();
-    serde_json::from_slice(&bytes?).ok()
+    /// The name the field has in this request.
+    fn short(&mut self, name: &str) -> Option<String> {
+        let (wanted, needle) = definition(name)?;
+        let at = self.values.iter().position(|(known, _)| *known == wanted).unwrap_or_else(|| {
+            self.values.push((wanted, Vec::new()));
+            self.values.len() - 1
+        });
+        let needles = &mut self.values[at].1;
+        if !needles.contains(&needle) {
+            needles.push(needle);
+        }
+        Some(format!("{VALUE_FIELD}{at}"))
+    }
 }
 
 /// cowrie's login message with the password replaced, from the account and the
@@ -737,21 +860,22 @@ boolean unchanged(String raw, Map p) {
   }
   return true;
 }
-void account(String v, String needle, Set out) { if (out.size() < 100 && v.contains(needle)) { out.add(v); } }
-void accounts(String s, String needle, Set out) {
+boolean wanted(String v, List needles) { if (needles.size() == 0) { return true; } for (def needle : needles) { if (v.contains(needle)) { return true; } } return false; }
+void account(String v, List needles, Set out) { if (out.size() < 100 && wanted(v, needles)) { out.add(v); } }
+void accounts(String s, List needles, Set out) {
   int cut = s.indexOf(' / '); String user = (cut < 0 ? s : s.substring(0, cut)).toLowerCase();
-  account(user, needle, out);
+  account(user, needles, out);
   StringBuilder word = new StringBuilder();
   for (int i = 0; i <= user.length(); i++) {
     if (i < user.length() && Character.isLetterOrDigit(user.charAt(i))) { word.append(user.charAt(i)); }
-    else if (word.length() > 0) { account(word.toString(), needle, out); word.setLength(0); }
+    else if (word.length() > 0) { account(word.toString(), needles, out); word.setLength(0); }
   }
 }
 void leaf(String v, String path, String key, boolean pairs, Map s, Map p, Set out) {
   if (p.path != '' && path != p.path) { return; }
   if (v.length() > 32000) { return; }
   if (s.pairMode) {
-    accounts(v, p.needle, out); return;
+    accounts(v, p.needles, out); return;
   }
   if (out.size() >= 100) { return; }
   if (pairs && v.contains(' / ')) { return; }
@@ -766,7 +890,7 @@ void leaf(String v, String path, String key, boolean pairs, Map s, Map p, Set ou
       v = b.append(v, from, v.length()).toString(); low = v.toLowerCase();
     }
   }
-  if (p.needle != '' && !v.contains(p.needle)) { return; }
+  if (!wanted(v, p.needles)) { return; }
   if (s.decoy && p.bodies.contains(key)) {
     if (key == 'body_b64') { String text; try { text = v.decodeBase64(); } catch (Exception e) { return; } if (!unchanged(text, p)) { return; } }
     else if (!unchanged(v, p)) { return; }
@@ -1402,7 +1526,9 @@ mod tests {
     fn what_a_firing_holds_is_not_told_by_asking_whether_it_is_there() {
         for (text, narrowed) in [("honeypot.memo", true), ("honeypot.token_type", true), ("url.path", true), ("honeypot.src_ip", false), ("source.ip", false), ("honeypot", false)] {
             let clause = viewer_clause(&format!("_exists_:{text}"), EVENTS, &events()).unwrap();
-            assert_eq!(clause["bool"]["must_not"] == json!([firing()]), narrowed, "{text}");
+            let of_firings = json!({"bool": {"filter": [firing(), nothing()]}});
+            assert_eq!(clause["bool"]["should"][1] == of_firings, narrowed, "{text}: {clause}");
+            assert_eq!(clause["query_string"].is_object(), !narrowed, "{text}: {clause}");
         }
     }
 
@@ -1455,24 +1581,27 @@ mod tests {
                 assert!(!fields.iter().any(|field| field.ends_with('*') && "user.password".starts_with(field.trim_end_matches('*'))), "{text}: {fields:?}");
                 assert!(!fields.iter().any(|field| is_hidden(field)), "{text}: {fields:?}");
             }
-            // The search over the records stands beside the proof.
-            let over_records = |clause: &Value| searches(clause).iter().any(|(_, fields)| fields.iter().any(|field| field == "honeypot"));
-            fn find<'a>(value: &'a Value, wanted: &dyn Fn(&Value) -> bool, out: &mut Vec<&'a Value>) {
+            // A search over the records is for the events that are shown as
+            // they are stored, or stands beside the check.
+            let kinds = clause["bool"]["should"].as_array().unwrap();
+            assert_eq!((&kinds[0]["bool"]["filter"][0], &kinds[0]["bool"]["must_not"]), (&plain(), &json!([firing()])), "{text}");
+            assert_eq!((&kinds[1]["bool"]["filter"][0], &kinds[2]["bool"]["must_not"]), (&firing(), &json!([firing(), plain()])), "{text}");
+            fn unchecked(value: &Value) -> usize {
+                let over = |part: &Value, start: &str| searches(part).iter().any(|(_, fields)| fields.iter().any(|field| field.starts_with(start)));
                 match value {
                     Value::Object(map) => {
-                        if let Some(filter) = map.get("filter").and_then(Value::as_array).filter(|filter| filter.iter().any(|part| part["query_string"].is_object() && wanted(part))) {
-                            out.extend(filter.iter());
+                        let parts = map.get("filter").and_then(Value::as_array);
+                        if parts.is_some_and(|parts| parts.iter().any(|part| part["query_string"].is_object()) && parts.iter().any(|part| over(part, VALUE_FIELD))) {
+                            return 0;
                         }
-                        map.values().for_each(|child| find(child, wanted, out));
+                        let own = map.get("query_string").is_some_and(|query| query["fields"].as_array().unwrap().iter().any(|field| field == "honeypot"));
+                        usize::from(own) + map.values().map(unchecked).sum::<usize>()
                     }
-                    Value::Array(items) => items.iter().for_each(|child| find(child, wanted, out)),
-                    _ => {}
+                    Value::Array(items) => items.iter().map(unchecked).sum(),
+                    _ => 0,
                 }
             }
-            let mut beside = Vec::new();
-            find(&clause, &over_records, &mut beside);
-            assert_eq!(beside.len(), 2, "{text}: the search and its proof");
-            assert!(beside[1]["bool"]["should"].as_array().is_some_and(|proof| proof.contains(&plain())), "{text}");
+            assert_eq!(kinds.iter().map(unchecked).collect::<Vec<_>>(), [1, 0, 0], "{text}: {clause}");
         }
         assert_eq!(viewer_clause("*", EVENTS, &events()).unwrap(), json!({"match_all": {}}));
         assert_eq!(viewer_clause("*:*", EVENTS, &events()).unwrap(), json!({"match_all": {}}));
@@ -1532,6 +1661,17 @@ mod tests {
         let before = plain_body.clone();
         define(&mut plain_body);
         assert_eq!(plain_body, before);
+    }
+
+    #[test]
+    fn the_parts_of_a_text_share_their_fields() {
+        let text = (0..100).map(|n| format!("word{n}")).collect::<Vec<_>>().join(" OR ");
+        let mut body = json!({"query": viewer_clause(&text, EVENTS, &events()).unwrap()});
+        define(&mut body);
+        let fields = body["runtime_mappings"].as_object().unwrap();
+        assert_eq!(fields.len(), 2, "{:?}", fields.keys());
+        assert_eq!(fields["shown_values.0"]["script"]["params"]["needles"].as_array().unwrap().len(), 100);
+        assert!(body.to_string().len() < 500_000, "{}", body.to_string().len());
     }
 
     #[test]
@@ -1660,6 +1800,7 @@ mod tests {
                         Err(refusal) => panic!("{text}: {refusal:?}"),
                     };
                     let mut body = json!({"size": 0, "query": {"bool": {"filter": [{"ids": {"values": [n.to_string()]}}, clause]}}});
+                    settle(&mut body).unwrap();
                     define(&mut body);
                     let answer = send(reqwest::Method::POST, format!("/{INDEX}/_search"), body).await;
                     let got = answer["hits"]["total"]["value"].as_u64().unwrap_or_else(|| panic!("{text}: {answer}")) == 1;
@@ -1676,6 +1817,7 @@ mod tests {
             ("honeypot.many.k149:value149", 1), ("honeypot.many.k148:value149", 0), ("value149", 1), ("larch", 0), ("_exists_:honeypot.memo", 0), ("_exists_:honeypot.command", 1),
             ("@timestamp:[2026-01-01 TO 2026-01-02]", docs.len()), ("@timestamp:>2026-01-02", 0)] {
             let mut body = json!({"query": viewer_clause(text, EVENTS, &fields).unwrap()});
+            settle(&mut body).unwrap();
             define(&mut body);
             let answer = send(reqwest::Method::POST, format!("/{INDEX}/_search"), body).await;
             if answer["hits"]["total"]["value"] != wanted {

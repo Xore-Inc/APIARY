@@ -202,6 +202,8 @@ pub struct Es {
     http: reqwest::Client,
     base: reqwest::Url,
     basic: Option<(String, String)>,
+    /// The places for searches with a viewer's text.
+    texts: crate::viewer_search::Places,
 }
 
 /// A document write that can lose an optimistic-concurrency race. Distinct
@@ -319,6 +321,7 @@ impl Es {
             http: builder.build()?,
             base,
             basic: access.basic.clone(),
+            texts: Default::default(),
         })
     }
 
@@ -870,10 +873,14 @@ impl Es {
         self.search_with_policy(EVENT_INDICES, body, true).await
     }
 
+    async fn searched(&self, path: &[&str], params: &[(&str, &str)], body: &Value) -> anyhow::Result<(reqwest::StatusCode, Value)> {
+        let response = self.send(Method::POST, path, params, Some(body)).await?;
+        Ok((response.status(), response.json::<Value>().await?))
+    }
+
     async fn search_with_policy(&self, indices: &[&str], mut body: Value, strict: bool) -> anyhow::Result<Value> {
         absolute_time(&mut body, chrono::Utc::now());
-        crate::viewer_search::settle(&mut body)?;
-        crate::viewer_search::define(&mut body);
+        let turn = self.texts.ready(&mut body).await?;
         let aggregation_only = body.get("size").and_then(Value::as_u64) == Some(0);
         let aggregations = aggregation_names(&body);
         let request_cache = if aggregation_only { "true" } else { "false" };
@@ -881,16 +888,8 @@ impl Es {
         if strict {
             params.push(("allow_partial_search_results", "false"));
         }
-        let response = self
-            .send(
-                Method::POST,
-                &[&indices.join(","), "_search"],
-                &params,
-                Some(&body),
-            )
-            .await?;
-        let status = response.status();
-        let json = response.json::<Value>().await?;
+        params.extend(turn.params());
+        let (status, json) = turn.answer(self.searched(&[&indices.join(","), "_search"], &params, &body)).await?;
         if !status.is_success() {
             anyhow::bail!("elasticsearch {}: {}", status, json);
         }
@@ -934,8 +933,7 @@ impl Es {
                 (id.to_string(), None)
             }
         };
-        crate::viewer_search::settle(&mut body)?;
-        crate::viewer_search::define(&mut body);
+        let turn = self.texts.ready(&mut body).await?;
         body["size"] = Value::from(size);
         body["pit"] = json!({"id": pit, "keep_alive": crate::store_window::CURSOR_KEEP_ALIVE});
         if let Some(sort) = search_after {
@@ -944,9 +942,7 @@ impl Es {
         if let Some(object) = body.as_object_mut() {
             object.remove("from");
         }
-        let response = self.send(Method::POST, &["_search"], &[], Some(&body)).await?;
-        let status = response.status();
-        let json = response.json::<Value>().await?;
+        let (status, json) = turn.answer(self.searched(&["_search"], turn.params(), &body)).await?;
         if !status.is_success() {
             if json.to_string().contains("search_context_missing") {
                 anyhow::bail!(crate::store_window::CURSOR_EXPIRED);
@@ -1184,10 +1180,8 @@ impl Es {
                 let mut body = body_fn(search_after.as_ref());
                 body["size"] = Value::from(page_size);
                 body["pit"] = serde_json::json!({"id": pit_id, "keep_alive": "2m"});
-                crate::viewer_search::settle(&mut body)?;
-                let response = self.send(Method::POST, &["_search"], &[], Some(&body)).await?;
-                let status = response.status();
-                let mut json = response.json::<Value>().await?;
+                let turn = self.texts.ready(&mut body).await?;
+                let (status, mut json) = turn.answer(self.searched(&["_search"], turn.params(), &body)).await?;
                 if !status.is_success() {
                     anyhow::bail!("elasticsearch pit search {status}: {json}");
                 }

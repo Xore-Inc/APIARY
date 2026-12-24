@@ -205,6 +205,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -1221,6 +1231,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -1728,6 +1748,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -3698,6 +3728,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -5645,6 +5685,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -6189,6 +6239,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -6507,6 +6567,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -6825,6 +6895,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -7230,6 +7310,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -8774,6 +8864,16 @@
               }
             },
             "description": "Elasticsearch failed."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -10511,6 +10611,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -14553,6 +14663,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -16326,6 +16446,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
@@ -20913,6 +21043,16 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which."
           }
         },
         "security": [
