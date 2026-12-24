@@ -106,13 +106,14 @@ fn answer(result: &Value, selected: Option<(&str, Option<Value>)>, searched: boo
     path = "/api/v1/workbench/targets",
     summary = "The captured samples the new-run dialog offers: the newest matches of the operator's text as picker options, labels written out (apiary-dashboard#578).",
     params(
-        ("q" = inline(Option<String>), Query, description = "Free text, matched like the payload list's: hash prefix, kind, platform, MIME type, source, analysis path."),
+        ("q" = inline(Option<String>), Query, description = "Free text, matched like the payload list's: hash prefix, kind, platform, MIME type, source, analysis path. A viewer's text is a whole value."),
         ("selected" = inline(Option<String>), Query, description = "The SHA-256 the dialog has selected: its option is included even when the search does not list it."),
         ("size" = inline(Option<contract::PositiveCount>), Query, description = "Options per answer, default 20, at most 50."),
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text asks for a part of a word (`*`, `?`); the text says so.", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),

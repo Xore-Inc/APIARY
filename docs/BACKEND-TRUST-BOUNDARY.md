@@ -685,15 +685,14 @@ Under `enforce`, for requests on the BFF credential:
   - On the way out they are blanked in every answer that can be read as
     text: JSON and Server-Sent Events (`[redacted]`, base64 fields
     included), and text and byte downloads (overwritten with `x`, so they
-    keep their length). Pictures, video and packed files are sent as they
+    keep their length). The whole run of letters and digits around a value
+    goes, also where only a part of it stands there or where it is written
+    in base64 or hex. Pictures, video and packed files are sent as they
     are; a content type the backend does not know is not sent to a viewer.
-    A value the request itself carries stays, so that the answer to a guess
-    does not say whether the guess is a token.
-  - In a search, every part of a viewer's text that matches less than a whole
-    value (wildcard, prefix, regular expression, fuzzy word, range,
-    comparison), and the search box's partial matches, are true only in
-    documents that name no token. The other parts of the search are as
-    typed.
+    A value the request itself carries whole stays, so that the answer to a
+    guess does not say whether the guess is a token.
+  - The read of the tokens has its own limit of 3 seconds; after that the
+    values already known are used.
   - A generated report says when it is made whether it names a token. One
     that does, or that was made before reports were marked, is for
     administrators (403 on its PDF).
@@ -722,6 +721,21 @@ Under `enforce`, for requests on the BFF credential:
   lists runs over the fields and values that a viewer's answers carry; the
   query language is the same. An administrator's text goes to Elasticsearch
   as typed.
+  - **It is for whole words and whole values.** What matches a part of a word
+    (`*`, `?`, a regular expression, a fuzzy word, a comparison of texts) is
+    a 403 that says so, on every route that takes a search text. Lists and
+    the search box, which look for parts of a value for an administrator,
+    look for the whole value or its whole words for a viewer. Numbers, dates
+    and addresses can be compared (`destination.port:[1 TO 1024]`,
+    `source.ip:"192.0.2.0/24"`), and `_exists_` works.
+  - One check stands before every search that is sent
+    (`viewer_search::settle`): for a viewer, a clause that matches a part of
+    a value is an error, not a search. A clause with a pattern of the
+    backend's own is marked with `decides_nothing`, which that check takes
+    off. A new route that forgets the rule therefore fails for viewers
+    instead of answering. The rule rests on the standard analyser, which
+    keeps a run of letters and digits in one piece: a field with an n-gram,
+    edge n-gram or path analyser must not be searchable for viewers.
   - A field that only an administrator reads is refused by name: 403
     `administrator role required to search in <field>`. A field pattern
     (`user.\*:x`) covers the fields a viewer is shown.
@@ -739,8 +753,6 @@ Under `enforce`, for requests on the BFF credential:
     `FIXED_KEY_SENSORS` makes its documents faster, and is right only when no
     key name in its records is the visitor's and every password key it writes
     is in `TELLING_KEYS`.
-  - A pattern with a `*` that is not at its end, or a `?`, is never sent on a
-    single key of such a record: Elasticsearch matches it on every key.
   - After a change to `credential_view.rs`, `secrets_boundary.rs` or
     `viewer_search.rs`, and before an Elasticsearch upgrade, run the
     rehearsal. It plants documents in an empty cluster of its own and checks

@@ -125,10 +125,11 @@ fn is_ip_or_cidr(needle: &str) -> bool {
     path = "/api/v1/search",
     summary = "Cross-surface search for the omnibox.",
     params(
-        ("q" = inline(Option<String>), Query, description = "What to search for."),
+        ("q" = inline(Option<String>), Query, description = "What to search for. A viewer finds whole words and values; parts of words need administrator rights."),
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 403, description = "A viewer: the search text asks for a part of a word (`*`, `?`); the text says so.", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
     ),

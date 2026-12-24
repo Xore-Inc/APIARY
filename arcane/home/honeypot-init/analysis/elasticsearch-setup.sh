@@ -281,6 +281,18 @@ if ! curl -fs -o /dev/null "$es_url/apiary-detections-v1"; then
   curl -fsS -X PUT "$es_url/apiary-detections-v1" -H 'Content-Type: application/json' \
     --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}, "mappings": {"dynamic": false, "properties": {"@timestamp": {"type": "date"}, "detected_at": {"type": "date"}, "detection": {"properties": {"engine": {"type": "keyword"}, "target": {"type": "keyword"}, "release": {"type": "keyword"}, "query": {"type": "keyword", "index": false}, "withdrawn_at": {"type": "date"}, "withdrawn_reason": {"type": "keyword"}}}, "rule": {"properties": {"id": {"type": "keyword"}, "title": {"type": "keyword"}, "level": {"type": "keyword"}, "status": {"type": "keyword"}, "author": {"type": "keyword"}, "description": {"type": "text"}, "references": {"type": "keyword", "index": false}, "tags": {"type": "keyword"}, "attack": {"type": "keyword"}, "license": {"type": "keyword"}, "source": {"type": "keyword"}, "package": {"type": "keyword"}, "release": {"type": "keyword"}}}, "event": {"properties": {"index": {"type": "keyword"}, "id": {"type": "keyword"}, "sensor": {"type": "keyword"}, "category": {"type": "keyword"}}}, "session": {"properties": {"id": {"type": "keyword"}}}, "source": {"properties": {"ip": {"type": "ip", "ignore_malformed": true}}}, "destination": {"properties": {"port": {"type": "integer", "ignore_malformed": true}}}, "network": {"properties": {"community_id": {"type": "keyword"}}}, "threat": {"properties": {"technique": {"properties": {"id": {"type": "keyword"}}}}}, "excerpt": {"type": "flattened", "ignore_above": 4096}}}}' >/dev/null
 fi
+# #5217: the backend answers viewers only when it can read the list of decoy
+# tokens, so a new store starts with an empty one. Only a store without events:
+# where events exist, a missing list is a fault to look at, not to paper over.
+if ! curl -fs -o /dev/null "$es_url/dashboard-canarytokens-v1"; then
+  event_indices=$(curl -fsS "$es_url/_cat/indices/honeypot-v*,traefik-v*,zeek-*,suricata-v*?h=index&expand_wildcards=all")
+  if [ -z "$event_indices" ]; then
+    curl -fsS -X PUT "$es_url/dashboard-canarytokens-v1" -H 'Content-Type: application/json' \
+      --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}}' >/dev/null
+  else
+    echo "elasticsearch-setup: dashboard-canarytokens-v1 is missing although events exist; not created" >&2
+  fi
+fi
 # #5128: sigma-recheck marks a detection whose event does not match its rule.
 curl -fsS -X PUT "$es_url/apiary-detections-v1/_mapping" -H 'Content-Type: application/json' \
   --data-binary '{"properties": {"detection": {"properties": {"withdrawn_at": {"type": "date"}, "withdrawn_reason": {"type": "keyword"}}}}}' >/dev/null

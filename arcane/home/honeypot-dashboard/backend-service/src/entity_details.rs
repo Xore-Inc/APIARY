@@ -1083,13 +1083,14 @@ fn ioc_detail_response(def: &IocKindDef, value: &str, range: &str, result: &Valu
 #[utoipa::path(get, path = "/api/v1/ioc/catalog", summary = "Indicators seen, by kind, aggregated from the event indices.",
     params(
         ("kind" = inline(Option<String>), Query, description = "Only this kind: hash, domain, url, credential, command, fingerprint, cve, technique, signature, username or password. Default all eleven."),
-        ("q" = inline(Option<String>), Query, description = "Case-insensitive substring filter on the indicator value."),
+        ("q" = inline(Option<String>), Query, description = "Case-insensitive substring filter on the indicator value; for a viewer, whole words of it or the whole value."),
         ("size" = inline(Option<u64>), Query, description = "Values per kind, 1-100 (default 25)."),
         ("range" = inline(Option<String>), Query, description = "1h, 6h, 24h, 7d (default) or 30d.")
     ),
     responses(
         (status = 200, description = "{range, size, kinds: {<kind>: [{id, kind, value, events, sources, sessions, first_seen, last_seen}]}, truncated: [kind]}, busiest value first. Every kind is present (empty list when nothing was seen); `truncated` names kinds with more values than `size`. `sources` counts distinct source.ip. Credential values are `user:password` (password-only is `:password`); sensors whose stored passwords are scrubbed (http-honeypot, cisco-asa-honeypot) are excluded from credential and password rows. Fleet addresses are excluded.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Unknown kind, bad size or bad range.", body = String),
+        (status = 403, description = "A viewer: the search text asks for a part of a word (`*`, `?`); the text says so.", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch failed.", body = String)
     ), security(("serviceToken" = [])))]
 pub async fn ioc_catalog(State(state): State<AppState>, Query(query): Query<IocCatalogQuery>) -> Response {
