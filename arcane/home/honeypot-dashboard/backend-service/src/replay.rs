@@ -144,17 +144,21 @@ async fn fetch_ttylog(
         "size": 1,
         "query": {"term": {"shasum": shasum}}
     });
-    let result = state
+    let mut result = state
         .es
         .search_index(&["cowrie-ttylog-v1"], body)
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
     let hit = result["hits"]["hits"]
-        .as_array()
-        .and_then(|hits| hits.first())
+        .as_array_mut()
+        .and_then(|hits| hits.first_mut())
         .ok_or((StatusCode::NOT_FOUND, "no such recording".to_string()))?;
-    let source = hit["_source"].clone();
-    let encoded = source["ttylog_base64"].as_str().unwrap_or("").to_string();
+    // Taken, not copied: a recording is long, and may wait for its reading.
+    let mut source = hit["_source"].take();
+    let encoded = match source.get_mut("ttylog_base64").map(serde_json::Value::take) {
+        Some(serde_json::Value::String(text)) => text,
+        _ => String::new(),
+    };
     let mut raw = base64::engine::general_purpose::STANDARD
         .decode(&encoded)
         .map_err(|error| (StatusCode::BAD_GATEWAY, format!("ttylog decode: {error}")))?;
@@ -162,7 +166,7 @@ async fn fetch_ttylog(
         return Ok((source, raw, encoded));
     };
     let reader = own.clone();
-    let read = crate::canary_values::aside(Some(&reader), raw.len(), move || {
+    let read = crate::canary_values::aside(Some(&reader), raw.len() + encoded.len(), move || {
         let changed = blank_streams(&mut raw, &own);
         let encoded = if changed { base64::engine::general_purpose::STANDARD.encode(&raw) } else { encoded };
         (raw, encoded)

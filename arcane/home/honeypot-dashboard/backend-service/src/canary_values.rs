@@ -20,7 +20,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context};
@@ -517,17 +517,54 @@ const READ_AT_ONCE: usize = 32 << 10;
 
 static READERS: LazyLock<Places> = LazyLock::new(|| Places::new(2));
 
+/// The most bytes of long answers an account has in this process at a time,
+/// waiting or being read; one answer is taken whatever its length.
+const HELD_MOST: usize = 32 << 20;
+const TOO_MANY: &str = "too many long answers are being prepared; try again in a moment";
+
+static HELD: LazyLock<Mutex<HashMap<Arc<str>, usize>>> = LazyLock::new(Default::default);
+
+/// Bytes an account has in this process until this is dropped.
+struct Held(Arc<str>, usize);
+
+impl Held {
+    fn take(account: &Arc<str>, bytes: usize) -> Option<Held> {
+        let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = held.get(account).copied().unwrap_or(0);
+        if before > 0 && before + bytes > HELD_MOST {
+            return None;
+        }
+        held.insert(account.clone(), before + bytes);
+        Some(Held(account.clone(), bytes))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(bytes) = held.get_mut(&self.0) {
+            *bytes -= self.1;
+        }
+    }
+}
+
 /// Runs `work`, which reads `bytes` of an answer to a viewer. Coded text takes
 /// a second for 8 MB, so a long answer is read outside the threads that answer
-/// requests, two at once in a process and one for each account; the others wait.
+/// requests, two at once in a process and one for each account. The others wait,
+/// or are refused when their account has too much waiting ([`HELD_MOST`]).
 pub async fn aside<T: Send + 'static>(own: Option<&Request>, bytes: usize, work: impl FnOnce() -> T + Send + 'static) -> anyhow::Result<T> {
     if bytes <= READ_AT_ONCE {
         return Ok(work());
     }
-    let place = READERS.place(own.map(|own| own.account.clone()).unwrap_or_default()).await?;
+    let account = own.map(|own| own.account.clone()).unwrap_or_default();
+    let Some(held) = Held::take(&account, bytes) else {
+        explain(TOO_MANY);
+        anyhow::bail!(TOO_MANY)
+    };
+    let place = READERS.place(account).await?;
     let read = move || {
-        // Held until the work is done, also when nobody waits for it any more.
-        let _place = place;
+        // Kept until the work is done, also when nobody waits for it any more.
+        let _kept = (place, held);
         work()
     };
     Ok(tokio::task::spawn_blocking(read).await?)
@@ -715,6 +752,14 @@ mod tests {
         assert!(threads.iter().all(|thread| *thread != std::thread::current().id()));
         assert!(longest < Duration::from_millis(150), "the thread was kept for {longest:?}");
         assert_eq!(most.load(SeqCst), 1);
+        // What waits is bounded for each account, and free again afterwards.
+        let long = |account: &str, bytes: usize| {
+            let own = Request { hidden: hidden().into(), asked: Default::default(), account: account.into(), reason: Default::default() };
+            async move { aside(Some(&own), bytes, || std::thread::sleep(Duration::from_millis(50))).await.is_ok() }
+        };
+        let both = tokio::join!(long("two", HELD_MOST + 1), long("two", READ_AT_ONCE + 1), long("three", HELD_MOST / 2), long("three", HELD_MOST / 2), long("three", READ_AT_ONCE + 1));
+        assert_eq!(both, (true, false, true, true, false));
+        assert!(long("two", READ_AT_ONCE + 1).await && long("three", HELD_MOST).await);
         assert_eq!(aside(None, 10, || std::thread::current().id()).await.expect("read"), std::thread::current().id());
     }
 }
