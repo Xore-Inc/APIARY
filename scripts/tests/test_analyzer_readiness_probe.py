@@ -26,6 +26,7 @@ probe.WINDOWS_IMAGES = {
     image: (domain, "/nonexistent/" + Path(p).name)
     for image, (domain, p) in probe.WINDOWS_IMAGES.items()
 }
+probe.ANDROID_DIR = "/nonexistent/android"
 probe.ANDROID_UNAVAILABLE = "/nonexistent/android/UNAVAILABLE"
 
 

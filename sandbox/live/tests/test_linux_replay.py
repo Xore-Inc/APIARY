@@ -28,6 +28,8 @@ from test_workspace import (  # noqa: E402
 
 bridge = load("live_bridge")
 linux_replay = load("linux_replay")
+# The host's country database is a live path: these tests run without one (#4172).
+linux_replay.live_feed._GEO[:] = [None]
 # The recorder's work directory, outside the host's /var/lib.
 os.environ.setdefault("SANDBOX_RECORDING_WORK", tempfile.mkdtemp(prefix="rec-work-"))
 recorder = load("recorder")
