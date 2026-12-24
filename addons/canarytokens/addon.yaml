@@ -112,10 +112,14 @@ stack:
           # See the Compose file: token URLs are https behind Traefik.
           CANARY_FORCE_HTTPS: "true"
           CANARY_USING_NGINX: "true"
+          # uv wants a cache folder and the user has no home (apiary-sensors#8).
+          HOME: /tmp
         secrets:
           - source: settings
             target: canarytokens_settings
             mode: 0400
+            uid: "65534"
+            gid: "65534"
         ports:
           # The dashboard backend's create/manage API, WireGuard side only.
           - target: 8082
@@ -131,10 +135,9 @@ stack:
             target: /logs
         networks: [canary, redis_store]
         security_opt: [no-new-privileges:true]
-        # uid 0 (the image sets no USER); /logs is 65534:65534 0755, so writes
-        # need DAC_OVERRIDE and nothing else (measured, #2825).
+        # 65534 owns /logs and the uploads volume (#5272, apiary-sensors#8).
+        user: "65534:65534"
         cap_drop: [ALL]
-        cap_add: [DAC_OVERRIDE]
         healthcheck:
           test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8082), 3).close()"]
           interval: 30s
@@ -154,7 +157,7 @@ stack:
       switchboard:
         image: ghcr.io/xore-inc/honeypot-canarytokens@sha256:b5b510ee43b3510a3521785be4c0fef9e15c892f2892c24d922b9bab9fd8d320
         entrypoint: *settings-entrypoint
-        command: ["bash", "-c", "cd switchboard && rm -f switchboard.pid && exec uv run --no-sync twistd -noy switchboard.tac --pidfile=switchboard.pid"]
+        command: ["bash", "-c", "cd switchboard && rm -f /tmp/switchboard.pid && exec uv run --no-sync twistd -noy switchboard.tac --pidfile=/tmp/switchboard.pid"]
         environment:
           TZ: Europe/Berlin
           CANARY_PUBLIC_IP: 10.8.0.2
@@ -163,10 +166,13 @@ stack:
           CANARY_CHANNEL_HTTP_PORT: "8083"
           # #4615: the client address of a public hit (Cloudflare's header).
           CANARY_REAL_IP_HEADER: cf-connecting-ip
+          HOME: /tmp
         secrets:
           - source: settings
             target: canarytokens_settings
             mode: 0400
+            uid: "65534"
+            gid: "65534"
         ports:
           # #4779: the DNS channel for the delegated token zone, reached by the
           # VPS's IPv6 53/udp bridge. SMTP and WireGuard stay unpublished.
@@ -187,8 +193,8 @@ stack:
             aliases: [canarytokens-switchboard]
           redis_store: {}
         security_opt: [no-new-privileges:true]
+        user: "65534:65534"
         cap_drop: [ALL]
-        cap_add: [DAC_OVERRIDE]
         healthcheck:
           test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8083), 3).close()"]
           interval: 30s
