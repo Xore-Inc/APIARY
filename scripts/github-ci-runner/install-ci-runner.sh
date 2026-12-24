@@ -7,7 +7,7 @@
 # own sudo-less system user, which is not a member of the docker group: jobs
 # build and test on a rootless engine of the account's own
 # (provision-rootless-docker.sh). Only runs on main and on release tags start
-# here (ci-router.yml and job-started-hook.sh), and every job starts on an
+# here (the plan job of quality.yml and job-started-hook.sh), and every job starts on an
 # empty work folder (job-clean.sh). See docs/CI-CD.md, "GitHub CI runner".
 #
 # Usage:

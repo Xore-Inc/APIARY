@@ -3,7 +3,7 @@
 healthy wait (#2499).
 
 2026-08-27 quality's entire pipeline head-of-line blocked for hours: every
-run's first job ("Pick CI executor") queues behind the same GitHub-hosted
+run's first job queued behind the same GitHub-hosted
 pool as every matrix, so nothing in any run can start until its router
 lands -- and with a merge storm plus a dozen PR pushes the pool never
 drained. Measured live that afternoon: 54 runs queued repo-wide while ~5
@@ -19,10 +19,6 @@ Design, kept honest:
   above ordinary delayed-start noise (GitHub's own incident taxonomy calls
   >5m "delayed"; the 2026-08-26 incident's tail ran 40 minutes). A sweep
   that fires has something real to say.
-- "CI heartbeat" canaries are excluded: their queueing while the
-  homeserver is offline is the router's designed-for signal (quality.yml
-  bounds them with its own decision window and falls back), so they would
-  be a standing false alarm, not a stall.
 - State lives in a labeled tracking issue, not a file: at most one open
   `ci-queue-stall` issue exists. A sweep finding fresh stalls opens or
   appends; a sweep finding the queue recovered closes the open issue with
@@ -54,7 +50,6 @@ STALL_MINUTES = int(os.environ.get("CI_QUEUE_STALL_MINUTES", "60"))
 LABEL = "ci-queue-stall"
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 DRY_RUN = "--dry-run" in sys.argv[1:]
-HEARTBEAT_NAME = "CI heartbeat"
 SCAN_DAYS = 1
 
 
@@ -105,8 +100,6 @@ def stalled_runs() -> list[dict]:
     stale: list[dict] = []
     for run in runs:
         if run.get("status") != "queued":
-            continue
-        if run.get("name") == HEARTBEAT_NAME:
             continue
         started = run.get("run_started_at")
         if not started:

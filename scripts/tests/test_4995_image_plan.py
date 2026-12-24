@@ -330,19 +330,22 @@ class WorkflowContract(unittest.TestCase):
     def test_the_gate_accepts_a_skipped_build_only_when_nothing_was_planned(self) -> None:
         gate = self.workflow["jobs"]["containers-gate"]
         self.assertEqual(gate["name"], "Containers gate")
-        self.assertEqual(sorted(gate["needs"]), ["build", "ci-target", "scope"])
+        self.assertEqual(sorted(gate["needs"]), ["build", "sandbox", "scope"])
         script = gate["steps"][0]["run"]
-        for router, scope, count, build, ok in (
-            ("success", "success", "3", "success", True),
-            ("success", "success", "0", "skipped", True),
-            ("success", "success", "3", "skipped", False),
-            ("success", "success", "3", "failure", False),
-            ("success", "success", "3", "cancelled", False),
-            ("success", "failure", "", "skipped", False),
-            ("failure", "success", "0", "skipped", False),
+        for scope, count, build, changed, sandbox, ok in (
+            ("success", "3", "success", "false", "skipped", True),
+            ("success", "0", "skipped", "true", "success", True),
+            ("success", "3", "skipped", "false", "skipped", False),
+            ("success", "3", "failure", "false", "skipped", False),
+            ("success", "3", "cancelled", "false", "skipped", False),
+            ("success", "0", "skipped", "true", "skipped", False),
+            ("success", "0", "skipped", "true", "failure", False),
+            ("success", "0", "skipped", "", "skipped", False),
+            ("failure", "", "skipped", "", "skipped", False),
         ):
-            with self.subTest(router=router, scope=scope, count=count, build=build):
-                env = {"ROUTER": router, "SCOPE": scope, "COUNT": count, "BUILD": build}
+            with self.subTest(scope=scope, count=count, build=build, sandbox=sandbox):
+                env = {"SCOPE": scope, "COUNT": count, "BUILD": build}
+                env |= {"SANDBOX_CHANGED": changed, "SANDBOX": sandbox}
                 out = subprocess.run(["bash", "-c", script], env=env, capture_output=True)
                 self.assertEqual(out.returncode == 0, ok)
 
@@ -354,7 +357,10 @@ class WorkflowContract(unittest.TestCase):
         )
         # A full build only checks: it publishes nothing under the commit's name.
         self.assertIn("!inputs.full", self.workflow["jobs"]["digest-manifest"]["if"])
-        self.assertEqual(self.workflow["jobs"]["digest-manifest"]["needs"], ["scope", "build"])
+        manifest = self.workflow["jobs"]["digest-manifest"]
+        self.assertEqual(manifest["needs"], ["scope", "build", "sandbox"])
+        for result in ("failure", "cancelled"):
+            self.assertIn(f"needs.sandbox.result != '{result}'", manifest["if"])
 
 
 NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)

@@ -14,11 +14,7 @@ on:
   workflow_dispatch:
 
 # #3313: workflow level defaults to none; each job declares what it spends.
-# The ci-target router dispatches the ci-heartbeat canary with GITHUB_TOKEN,
-# and a called reusable workflow can never exceed the caller's envelope --
-# under-granting it startup-fails the whole run as "Invalid workflow file",
-# so that one grant stays on ci-target and reaches no other job. The deploy
-# job keeps its own narrower envelope (pages: write, id-token: write).
+# The deploy job keeps its own narrower envelope (pages: write, id-token: write).
 permissions: {}
 
 concurrency:
@@ -26,27 +22,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Executor routing ("homeserver first, GitHub-hosted fallback") via the
-  # shared ci-router.yml -- same trust gate and heartbeat liveness proof
-  # quality.yml's ci-target job documents. The build's whole runtime is
-  # checkout files plus a stdlib python script and an artifact upload, so
-  # it is executor-agnostic and simply picks runs-on off the router
-  # output; on fallback days it reports under the "(GitHub-hosted)"
-  # suffixed name per quality.yml's pair-naming rule.
-  ci-target:
-    name: Pick CI executor
-    uses: ./.github/workflows/ci-router.yml
-    permissions:
-      contents: read
-      actions: write
-    with:
-      ci_homeserver_prs: ${{ vars.CI_HOMESERVER_PRS || '' }}
-
   build:
-    name: Build Pages artifact${{ needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
-    needs: [ci-target]
-    runs-on: ${{ needs.ci-target.outputs.homeserver == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
-    timeout-minutes: ${{ needs.ci-target.outputs.homeserver == 'true' && 15 || 360 }}
+    name: Build Pages artifact
+    # Where jobs run: see the plan job in quality.yml.
+    runs-on: ${{ vars.CI_OWN_RUNNERS != 'off' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -66,10 +46,6 @@ jobs:
         with:
           path: _site
 
-  # Stays GitHub-hosted unconditionally: it is a seconds-long API call
-  # against the github-pages environment (no compute to relocate), and
-  # routing it through the heartbeat would only add a router leg between
-  # the artifact upload above and the deploy.
   deploy:
     name: Deploy Pages
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -80,7 +56,7 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_OWN_RUNNERS != 'off' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     steps:
       - name: Deploy Pages
         id: deployment
