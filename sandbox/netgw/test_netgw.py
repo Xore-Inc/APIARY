@@ -854,8 +854,13 @@ class ImageRebuildGuards(unittest.TestCase):
         sys.modules["verify_netgw2"] = module
         spec.loader.exec_module(module)
         answers = {"docker": "sbx-gw-linux\nhp-arcane\n", "virsh": "hpsbx-1\n"}
+        card = "<domain><devices><interface type='bridge'/></devices></domain>"
+        definitions = {"hpsbx-1": card}
 
         def fake_run(argv, **kw):
+            if argv[:2] == ["virsh", "dumpxml"]:
+                xml = definitions.get(argv[2])
+                return subprocess.CompletedProcess(argv, 0 if xml else 1, xml or "", "")
             return subprocess.CompletedProcess(argv, 0, answers[argv[0]], "")
 
         module.run = fake_run
@@ -865,6 +870,15 @@ class ImageRebuildGuards(unittest.TestCase):
         self.assertNotIn("hp-arcane", found[0])
         answers.update(docker="hp-arcane\n", virsh="\n")
         self.assertEqual(module.gate_runs_alone(), [])
+        # A guest without a network cannot reach a bridge; one that has a card, a passed-through
+        # device or no readable definition still stops the gate.
+        definitions["emulator-vm"] = "<domain><devices><vsock model='virtio'/></devices></domain>"
+        answers.update(virsh="emulator-vm\n")
+        self.assertEqual(module.gate_runs_alone(), [])
+        definitions["passed"] = "<domain><devices><hostdev type='pci'/></devices></domain>"
+        for other in ("hpsbx-1", "passed", "unreadable"):
+            answers.update(virsh=f"emulator-vm\n{other}\n")
+            self.assertEqual(module.gate_runs_alone(), [f"guest(s) running: {other}"])
 
     def test_the_public_address_check_retries_only_a_request_without_an_answer(self):
         import subprocess
