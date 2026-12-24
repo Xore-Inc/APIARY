@@ -79,6 +79,7 @@ services:
       HONEYPOT_RETENTION_DAYS: "21"
       JSON_RETENTION_MINUTES: ""
       MAILONEY_MAIL_RETENTION_DAYS: ""
+      MULTIPOT_UPLOAD_RETENTION_DAYS: ""
     configs:
       - source: log_maintenance_script
         target: /usr/local/bin/log-maintenance.sh
@@ -293,7 +294,7 @@ services:
 configs:
   log_maintenance_script:
     external: true
-    name: utilities_log_maintenance_script_v1
+    name: utilities_log_maintenance_script_v2
     x-apiary-file: ./configs/log-maintenance.sh
   disk_space_script:
     external: true
