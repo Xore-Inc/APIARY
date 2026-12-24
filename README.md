@@ -102,6 +102,35 @@ ML, LLM, the Windows sandbox, and CAPE run their own independently managed
 services outside this count — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 for where those fit.
 
+## Public repositories
+
+The platform is split over public repositories in the Xore-Inc organization.
+
+| Repository | What it holds |
+|---|---|
+| [APIARY](https://github.com/Xore-Inc/APIARY) | This repository: the platform, its documentation, the shared stacks and settings |
+| [apiary-sensors](https://github.com/Xore-Inc/apiary-sensors) | Honeypot sensors of the APIARY platform, one folder per add-on |
+| [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis) | Malware and session analysis of the APIARY platform: Ghidra, YARA, LLM and ML workers |
+| [apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox) | Isolated malware sandboxes of the APIARY platform: Linux, Windows, CAPE and GHOSTS |
+| [apiary-backend](https://github.com/Xore-Inc/apiary-backend) | Backend API and workers of the APIARY platform |
+| [apiary-build](https://github.com/Xore-Inc/apiary-build) | Base images and shared CI for the APIARY repositories |
+| [apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard) | The web dashboard of the APIARY platform (TanStack Start, Bun and Astryx) |
+| [auth-backend](https://github.com/Xore-Inc/auth-backend) | Presentation-only Keycloak theme for the sign-in; no identity configuration |
+| [.github](https://github.com/Xore-Inc/.github) | Organization profile and shared defaults for all repositories |
+
+Some folders of this repository have moved to one of the repositories above and
+are still built from here until [#5342](https://github.com/Xore-Inc/APIARY/issues/5342)
+is done. A folder that starts an image build has no README of its own here (a
+file in it would start the build); its link is in this table:
+
+| Folder here | Lives in |
+|---|---|
+| `sandbox/` | [apiary-sandbox/sandbox](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox) |
+| `ml-worker/` | [apiary-analysis/ml-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/ml-worker) |
+| `llm-worker/` | [apiary-analysis/llm-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/llm-worker) |
+| `vault-worker/` | [apiary-analysis/vault-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/vault-worker) |
+| `auth-events-worker/` | [apiary-analysis/auth-events-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/auth-events-worker) |
+
 ## Read next
 
 | Guide | Covers |
