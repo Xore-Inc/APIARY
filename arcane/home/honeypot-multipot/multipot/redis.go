@@ -388,7 +388,7 @@ func (c *redisConn) command(name string, args []string) bool {
 	if c.multi && name != "exec" && name != "discard" && (len(c.queued) >= 1024 || c.waits+redisWaits(args) > redisMaxQueue) {
 		return false
 	}
-	quit := c.locked(name, args)
+	quit := c.locked(name, args, false)
 	for len(c.batch) > 0 && !quit {
 		if c.w.size > 64<<10 && !c.send() {
 			return false
@@ -396,7 +396,7 @@ func (c *redisConn) command(name string, args []string) bool {
 		c.t.yield()
 		q := c.batch[0]
 		c.batch = c.batch[1:]
-		quit = c.locked("", q)
+		quit = c.locked(strings.ToLower(q[0]), q, true)
 	}
 	c.batch = nil
 	return c.send() && !quit
@@ -449,12 +449,12 @@ func joinCut(args []string) string {
 	return b.String()
 }
 
-// locked runs one command. The lock is released even if the command panics.
-func (c *redisConn) locked(name string, args []string) (quit bool) {
+// locked runs one command; one from a queue was checked when it was queued. The
+// lock is released even if the command panics.
+func (c *redisConn) locked(name string, args []string, queued bool) (quit bool) {
 	c.v.mu.Lock()
 	defer c.v.mu.Unlock()
-	if name == "" { // checked when it was queued
-		name = strings.ToLower(args[0])
+	if queued {
 		quit = c.run(name, c.s.id.commands[name], args)
 	} else {
 		quit = c.do(name, args)

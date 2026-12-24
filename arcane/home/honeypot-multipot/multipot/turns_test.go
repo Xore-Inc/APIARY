@@ -394,7 +394,7 @@ func TestLongCommandsStayCheap(t *testing.T) {
 	begin := time.Now()
 	for range 20 {
 		for _, w := range [][]string{{"lpush", "l"}, {"sadd", "s"}, {"hset", "h"}, {"hmget", "h"}} {
-			c.locked(w[0], append(w, many...))
+			c.locked(w[0], append(w, many...), false)
 		}
 	}
 	names := make([]string, 2300)

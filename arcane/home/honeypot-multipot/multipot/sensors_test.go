@@ -318,7 +318,7 @@ func TestRedisReplies(t *testing.T) {
 	c.SetDeadline(time.Now().Add(5 * time.Second))
 	r := bufio.NewReader(c)
 	for _, x := range [][2]string{
-		{"PING", "+PONG"}, {"PING hi", "$2|hi"}, {"foo a", "-ERR unknown command `foo`, with args beginning with: `a`, "},
+		{"PING", "+PONG"}, {"PING hi", "$2|hi"}, {"foo a", "-ERR unknown command `foo`, with args beginning with: `a`, "}, {`""`, "-ERR unknown command ``, with args beginning with: "},
 		{"AUTH x", "-ERR AUTH <password> called without any password configured for the default user. Are you sure your configuration is correct?"},
 		{"GET example:counter", "$2|41"}, {"INCR example:counter", ":42"}, {"SET k v", "+OK"}, {"GET k", "$1|v"}, {"TYPE example:queue", "+list"},
 		{"GET example:queue", "-WRONGTYPE Operation against a key holding the wrong kind of value"},

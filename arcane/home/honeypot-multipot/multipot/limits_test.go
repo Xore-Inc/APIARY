@@ -374,7 +374,7 @@ func FuzzShell(f *testing.F) {
 }
 
 func FuzzRedis(f *testing.F) {
-	for _, s := range []string{"PING\r\n", "*2\r\n$3\r\nGET\r\n$1\r\na\r\n", "EVAL \"return {KEYS[1],1..'a'}\" 1 a\r\n", "SCAN 0 MATCH *a* COUNT 10\r\n", "MULTI\r\nSET a b\r\nEXEC\r\n", "CONFIG SET dir /tmp\r\nSAVE\r\n", "LRANGE a -1 99999999999\r\n", "SETEX a 99999999999999 b\r\nTTL a\r\n"} {
+	for _, s := range []string{"PING\r\n", "*2\r\n$3\r\nGET\r\n$1\r\na\r\n", "EVAL \"return {KEYS[1],1..'a'}\" 1 a\r\n", "SCAN 0 MATCH *a* COUNT 10\r\n", "MULTI\r\nSET a b\r\nEXEC\r\n", "CONFIG SET dir /tmp\r\nSAVE\r\n", "LRANGE a -1 99999999999\r\n", "SETEX a 99999999999999 b\r\nTTL a\r\n", "\"\"\r\n", "MULTI\r\n\"\"\r\nPING\r\nEXEC\r\n"} {
 		f.Add(s)
 	}
 	s := testSensors(f)
