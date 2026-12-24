@@ -77,6 +77,12 @@ if ((${#temp_dirs[@]})); then
     \( -type f -o -type d -o -type l \) ! -name .dotnet -print0 2>/dev/null)
 fi
 
+# A gpg-agent of an earlier job; it ends when its socket is gone.
+agents="/run/user/$(id -u)/gnupg"
+if [[ "$0" == /opt/github-ci-runner-helpers/* && -e "$agents" ]]; then
+  remove "$agents" || rest=1
+fi
+
 # Only ever the engine that belongs to this account, never the host's.
 socket="/run/user/$(id -u)/docker.sock"
 if [[ "${DOCKER_HOST:-}" == "unix://$socket" && -S "$socket" ]]; then
