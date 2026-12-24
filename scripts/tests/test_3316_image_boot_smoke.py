@@ -797,9 +797,9 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # apiary-backend publishes the backend and the services adapter.
         # #5272 added the threat-cidrs-refresh row: a script loop, whose stack
         # healthcheck covers boot as well.
-        # Eleven fewer: apiary-sensors publishes the first batch of sensors.
+        # 29 fewer: apiary-sensors publishes the sensors.
         # Eight fewer: apiary-analysis publishes its images, and smokes them itself.
-        self.assertEqual(len(rows), 29, "the build matrix changed size")
+        self.assertEqual(len(rows), 11, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
         self.assertEqual(smoked, set())
 

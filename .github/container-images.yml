@@ -25,36 +25,14 @@
 images:
   # backend-service and services-adapter are published by Xore-Inc/apiary-backend (#4111),
   # never by both.
-  - image: conpot
-    context: arcane/home/honeypot-conpot/conpot
-  - image: dicompot
-    context: arcane/home/honeypot-dicompot/dicompot
-  - image: dionaea
-    context: arcane/home/honeypot-dionaea/dionaea
-  - image: dns-honeypot
-    context: arcane/home/honeypot-dns-honeypot/dns-honeypot
   # The sensors PUBLISHED_ELSEWHERE names in scripts/check-swarm-images.py are published by
   # Xore-Inc/apiary-sensors (#4111), never by both.
   - image: keycloak-relay
     context: vps/keycloak-relay
-  - image: multipot
-    context: arcane/home/honeypot-multipot/multipot
   - image: portbridge
     context: portbridge
-  - image: tftp-relay
-    context: arcane/home/honeypot-dionaea/tftp-relay
   - image: vps-portbridge
     context: vps/portbridge
-  - image: canarytokens
-    context: arcane/home/honeypot-canarytokens/canarytokens
-  - image: canarytokens-adapter
-    context: arcane/home/honeypot-canarytokens/canarytokens-adapter
-  - image: canarytokens-http-router
-    context: arcane/home/honeypot-canarytokens/canarytokens-http-router
-  - image: cowrie
-    context: arcane/home/honeypot-cowrie/cowrie
-  - image: elasticpot
-    context: arcane/home/honeypot-elasticpot/elasticpot
   # The images of the analysis (Ghidra and its tools, Rev-Deck, YARA, the LLM, ML, vault and
   # sign-in workers) are published by Xore-Inc/apiary-analysis (#4111), never by both.
   # ghosts-api, ghosts-client, inetsim and sandbox-tcpdump are published by
@@ -63,27 +41,12 @@ images:
     context: arcane/home/honeypot-init/geoipupdate
   - image: threat-cidrs-refresh
     context: arcane/home/honeypot-init/threat-cidrs
-  - image: honeyfs-implant
-    context: arcane/home/honeypot-cowrie/honeyfs-implant
-  - image: mailoney
-    context: arcane/home/honeypot-mailoney/mailoney
   - image: reporter
     context: arcane/home/honeypot-utilities/reporter
   - image: socat
     context: vps/socat
-  - image: snare
-    context: arcane/home/honeypot-tanner/snare
-    also_contexts: arcane/home/honeypot-init/snare
-  - image: tanner
-    context: arcane/home/honeypot-tanner/tanner/tanner
-  - image: tanner-phpox
-    context: arcane/home/honeypot-tanner/tanner/phpox
-  - image: tanner-redis
-    context: arcane/home/honeypot-tanner/tanner/redis
   - image: technitium
     context: technitium/image
-  - image: tanner-sandbox
-    context: arcane/home/honeypot-tanner/tanner/sandbox
   - image: vps-huginn-sidecar
     context: vps/huginn-sidecar
   - image: vps-p0f
