@@ -7,7 +7,7 @@ former Arcane project `apiary-dashboard`.
 
 | Need | From | Network |
 |---|---|---|
-| The VPS (Traefik → `vps-edge` `dashboard-next` socat) | host-mode port `19092` → `3000`, guarded (`homeserver-swarm-host-ports.txt`) | `front` (not internal) |
+| The VPS (Traefik → `vps-edge` `dashboard` relay) | host-mode port `19092` → `3000`, guarded (`homeserver-swarm-host-ports.txt`) | `front` (not internal) |
 | Backend API | `backend-service:8081`, `backend-service-mounted:8082` | `backend-api_bff` |
 | Sessions and pending sign-ins | `dashboard-sessions_valkey:6379` | `dashboard-sessions_store` |
 | OIDC issuer (public URL) | outbound | `front` |
