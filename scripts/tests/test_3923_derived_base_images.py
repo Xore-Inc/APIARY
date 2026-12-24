@@ -337,7 +337,7 @@ def test_keycloak_is_never_repinned_beside_an_image_that_is(repo):
     manifest = MANIFEST + "  - {dir: keycloak-1, name: keycloak, tag: '1', upstream: 'kc/kc:1'}\n"
     write(repo, "base-images/images.yml", manifest)
     write(repo, "base-images/keycloak-1/Dockerfile", f"FROM kc/kc:1@sha256:{D_OLD}\n")
-    stack = f"image: {KEYCLOAK_PIN}\nother: kc/kc:1@sha256:{D_OLD}\n"
+    stack = f"image: {KEYCLOAK_PIN}\nother: kc/kc:1@sha256:{D_OLD}\ndb: {UP_OLD}\n"
     write(repo, "swarm/stacks/keycloak/stack.yml", stack)
     commit(repo)
     digests = {"keycloak-1": f"sha256:{D_NEW}", "golang-1.27-alpine": f"sha256:{D_NEW}"}
@@ -345,6 +345,20 @@ def test_keycloak_is_never_repinned_beside_an_image_that_is(repo):
     run(repo, "scripts/base-images.py", "repin", "d.json")
     assert (repo / "swarm/stacks/keycloak/stack.yml").read_text() == stack
     assert DERIVED in (repo / "svc-a/Dockerfile").read_text()
+
+
+def test_a_pin_in_the_keycloak_stack_is_no_reason_for_a_rebuild(monkeypatch, tmp_path):
+    module = base_images()
+    row = {"dir": "g", "image": "ghcr.io/xore-inc/base-golang", "tag": "1"}
+    held, other = tmp_path / "swarm/stacks/keycloak/stack.yml", tmp_path / "other.yml"
+    held.parent.mkdir(parents=True)
+    held.write_text(f"{row['image']}:1@sha256:{D_OLD}\n")
+    other.write_text(f"{row['image']}:1@sha256:{D_NEW}\n")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(module, "consumer_files", lambda: [held, other])
+    assert module.pinned_outputs(row) == {f"{row['image']}:1@sha256:{D_NEW}"}
+    monkeypatch.setattr(module, "consumer_files", lambda: [held])
+    assert module.pinned_outputs(row) == {f"{row['image']}:1@sha256:{D_OLD}"}
 
 
 def test_keycloak_is_reported_but_built_only_for_a_new_definition(monkeypatch, capsys, tmp_path):

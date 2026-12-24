@@ -68,6 +68,8 @@ COMPILERS = ("golang",)
 # Images whose pin only a person moves, and why (#5240). The run reports what they
 # miss and never moves their pin or definition.
 HOLD = {"keycloak": "a restart signs people out: the owner decides when (swarm/stacks/keycloak)"}
+# The same for every pin in these files: without its database nobody can sign in.
+HELD_FILES = ("swarm/stacks/keycloak/",)
 FROM_RE = re.compile(r"^(FROM\s+(?:--platform=\S+\s+)?)(\S+)", re.M)
 
 
@@ -136,16 +138,31 @@ def definition_hash(row: dict) -> str:
     return hashlib.sha256((REPO_ROOT / row["dockerfile"]).read_bytes()).hexdigest()
 
 
+def is_held_file(path: Path) -> bool:
+    return path.relative_to(REPO_ROOT).as_posix().startswith(HELD_FILES)
+
+
 def pinned_outputs(row: dict) -> set[str]:
-    """Derived refs (image:tag@digest) the consumers pin today."""
+    """Derived refs (image:tag@digest) the consumers pin today.
+
+    A pin in a held file counts only when no other file pins the image. Its old
+    digest would otherwise be a reason for a rebuild every day.
+    """
     pat = re.compile(rf"{re.escape(row['image'])}:{re.escape(row['tag'])}@{DIGEST}")
     found: set[str] = set()
+    held: set[str] = set()
     for path in consumer_files():
         try:
-            found |= set(pat.findall(path.read_text()))
+            refs = set(pat.findall(path.read_text()))
         except (UnicodeDecodeError, FileNotFoundError):
             continue
-    return found
+        if is_held_file(path):
+            held |= refs
+        else:
+            found |= refs
+    if found and held - found:
+        print(f"::notice::{row['dir']}: held back in {', '.join(HELD_FILES)}", file=sys.stderr)
+    return found or held
 
 
 def fixable_findings(ref: str) -> tuple[int, int] | None:
@@ -402,6 +419,8 @@ def cmd_repin(rows: list[dict], args) -> int:
     changed = 0
     definitions = {REPO_ROOT / row["dockerfile"] for row in rows}
     for path in [*consumer_files(), *sorted(definitions)]:
+        if is_held_file(path):
+            continue
         try:
             text = path.read_text()
         except (UnicodeDecodeError, FileNotFoundError):

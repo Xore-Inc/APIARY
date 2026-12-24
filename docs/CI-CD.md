@@ -340,7 +340,8 @@ the list yet (#5121).
 Keycloak is held back (`HOLD` in `scripts/base-images.py`): a restart signs people
 out, so its owner decides when. The run reports what its pin misses, but moves
 neither the pin nor the definition, and builds the image only when the definition
-changed or with `force`. Its pin is moved by hand.
+changed or with `force`. Its pin is moved by hand. The same goes for every other
+pin in `swarm/stacks/keycloak/`, because its database stops the sign-ins too.
 
 The Xore-Inc organization does not allow GitHub Actions to create pull
 requests (an organization setting; it is not changed for this), so the job
