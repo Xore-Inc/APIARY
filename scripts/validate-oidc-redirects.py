@@ -11,10 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # #1502: keycloak/ and keycloak.env.example both moved under
 # arcane/home/honeypot-keycloak/.
 REALM = ROOT / "arcane/home/honeypot-keycloak/keycloak/realm/apiary-realm.json"
-COMPOSE = ROOT / "vps/docker-compose.yml"
+GATEWAY_CONFIG = ROOT / "vps/oidc-gateway-config.sh"
 VPS_ENV_EXAMPLE = ROOT / "vps/.env.example"
 KEYCLOAK_ENV_EXAMPLE = ROOT / "arcane/home/honeypot-keycloak/.env.example"
-PLACEHOLDER = "${OIDC_PUBLIC_DOMAIN:?set OIDC_PUBLIC_DOMAIN}"
 REALM_TEMPLATE_DOMAIN = "example.invalid"
 
 
@@ -46,23 +45,25 @@ def main() -> None:
         )
 
     realm_text = REALM.read_text()
-    # Simulate the exact substitution arcane/home/honeypot-keycloak/compose.yml's startup
-    # command performs (`sed s/example\.invalid/$KEYCLOAK_PUBLIC_DOMAIN/g`) so
+    # Simulate the exact substitution the keycloak stack's startup command
+    # performs (`sed s/example\.invalid/$KEYCLOAK_PUBLIC_DOMAIN/g`) so
     # the redirectUris checked below match what Keycloak will actually import.
     realm = json.loads(realm_text.replace(REALM_TEMPLATE_DOMAIN, keycloak_public_domain))
     allowed = {
         client["clientId"]: set(client.get("redirectUris", []))
         for client in realm.get("clients", [])
     }
-    compose = COMPOSE.read_text()
-    gateways = re.findall(
-        r"OAUTH2_PROXY_CLIENT_ID:\s*([^\s#]+).*?"
-        r"OAUTH2_PROXY_REDIRECT_URL:\s*([^\n#]+)",
-        compose,
-        flags=re.DOTALL,
-    )
-    if not gateways:
-        raise SystemExit("no OIDC gateways found in VPS Compose")
+    # The gateways' redirect_url comes from vps/oidc-gateway-config.sh: one
+    # "<client>:<public host>" pair per gateway, put into one template.
+    script = GATEWAY_CONFIG.read_text()
+    pairs = re.search(r"^for pair in ([^;]+); do$", script, re.M)
+    template = re.search(r"redirect_url = \"(https://%s\.%s/[^\"]+)\"", script)
+    if not pairs or not template:
+        raise SystemExit(f"no gateway list or redirect_url in {GATEWAY_CONFIG.name}")
+    gateways = [
+        (client, template.group(1) % (host, oidc_public_domain))
+        for client, _, host in (pair.partition(":") for pair in pairs.group(1).split())
+    ]
 
     failures: list[str] = []
     seen: set[str] = set()
@@ -70,11 +71,10 @@ def main() -> None:
         if client_id in seen:
             failures.append(f"duplicate gateway client: {client_id}")
         seen.add(client_id)
-        normalized = callback.strip().replace(PLACEHOLDER, oidc_public_domain)
         if client_id not in allowed:
             failures.append(f"gateway has no realm client: {client_id}")
-        elif normalized not in allowed[client_id]:
-            failures.append(f"{client_id} callback is not allowlisted: {normalized}")
+        elif callback not in allowed[client_id]:
+            failures.append(f"{client_id} callback is not allowlisted: {callback}")
 
     if failures:
         raise SystemExit("\n".join(failures))

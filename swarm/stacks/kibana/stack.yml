@@ -12,14 +12,13 @@
 # home-swarm-host-guard drops every flow that is not the VPS on wg0 (or a
 # local container to 10.8.0.2, e.g. honeypot-init's kibana-setup).
 #
-# The Compose `kibana` in arcane/home/honeypot-elk stays behind the `legacy`
-# profile as the rollback (README.md). The two never run together: they
-# would contend for the port, so this file first landed with replicas: 0.
+# The two never run together: they would contend for the port, so this file
+# first landed with replicas: 0.
 services:
   kibana:
     # Same digest as the Compose Kibana: a move is not a version change, so
     # no saved-object migration runs in either direction.
-    image: ghcr.io/xore-inc/base-kibana:9.6.0@sha256:cdbdb4a76a3e9685e7bb17b6b05f4f7f2a47e5b7dbf30c054a1667814db858eb
+    image: ghcr.io/xore-inc/base-kibana:9.6.0@sha256:888d6ac6f018a3bd0824d638b0b2a8183220faf97170abd128f9fe9feb281693
     labels:
       apiary.swarm.migration: kibana
     # #3981: settings in the kibana_yml config. The wrapper exports the

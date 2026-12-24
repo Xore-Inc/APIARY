@@ -34,11 +34,9 @@ ARG GIT_SHA
 # APIARY_GIT_SHA since #3315.
 COPY build.rs ./
 COPY src ./src
-# report_pdf.rs's two include_bytes!("../assets_pdf/...") calls need this
-# present at compile time, not just runtime -- omitting it here isn't a
-# missing-at-runtime issue, it's a build failure (only caught now that
-# #1628's prep work added this image to containers.yml's build matrix
-# for the first time).
+# report_pdf.rs embeds its typefaces and the look's colour roles from here
+# (include_bytes!/include_str!), so the directory has to be present at compile
+# time: without it the build fails.
 COPY assets_pdf ./assets_pdf
 RUN cargo build --release
 

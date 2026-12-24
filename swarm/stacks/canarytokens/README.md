@@ -14,9 +14,6 @@ stack; the three Redis clients join its overlay and call it
 path. The images are the GHCR builds of the Compose `build:` directories,
 pinned by digest from the `image-digests` manifest of a `main` Containers run.
 
-The Compose services stay as `legacy` rollback copies, and the
-`honeypot-canarytokens` sync is files-only (`redeployPolicy: never`).
-
 | Port | Service | Reached by |
 |---|---|---|
 | tcp 19426 | frontend :8082 | the dashboard backend (local bridge) |
@@ -50,33 +47,7 @@ sudo grep -E '^CANARY_(WG_PRIVATE_KEY_SEED|PUBLIC_HOSTNAME|DNS_TOKEN_(ZONE|NS|A|
 Rotate by creating `_v(N+1)` and changing the stack file. Changing the seed
 invalidates every WireGuard token already issued.
 
-## Cutover
-
-1. Guard list from `main` (adds tcp 19426, tcp 19427, udp 19354), backup
-   alongside.
-2. Set the `honeypot-canarytokens` sync to `redeployPolicy: never` and sync it:
-   files only, every container keeps its id.
-3. Create the settings secret (above).
-4. `docker stop hp-canarytokens-http-router hp-canarytokens-frontend
-   hp-canarytokens-switchboard hp-canarytokens-adapter` (kept as the
-   rollback), then `ops/swarm/stackctl.py ensure canarytokens`.
-5. `docker stop hp-canarytokens-redis-relay` and install
-   `ops/swarm/hosts/homeserver-overlay-attach.txt` from `main`.
-6. Prove:
-   - all four tasks run on `supermicro`, `healthy`;
-   - a self-test token minted through the backend's create path
-     (`scripts/canary-benchmark.py mint web`) fires through the VPS hub's
-     route to 19427 and lands in `canary-selftest-v1-*` with the right
-     source; then retire it;
-   - from the LAN, the three ports are not open;
-   - Arcane lists the stack and its sync is `success`.
-
 ## Rollback
 
-```bash
-docker service scale canarytokens_frontend=0 canarytokens_switchboard=0 \
-  canarytokens_http-router=0 canarytokens_adapter=0
-# on the homeserver:
-docker start hp-canarytokens-redis-relay hp-canarytokens-switchboard \
-  hp-canarytokens-adapter hp-canarytokens-frontend hp-canarytokens-http-router
-```
+The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".

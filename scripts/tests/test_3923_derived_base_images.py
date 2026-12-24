@@ -142,6 +142,25 @@ def test_adopted_definition_is_measured_at_its_output(repo):
     assert UP_OLD not in listed and f"docker.io/library/{UP_OLD2}" not in listed
 
 
+def test_a_swarm_stack_counts_as_a_consumer(repo):
+    # #3956: with the Compose copies gone, a stack is the only consumer left.
+    repin(repo)
+    for rel in ("svc-a/Dockerfile", "svc-b/Dockerfile", "vendored/vendor/Dockerfile"):
+        (repo / rel).write_text("FROM scratch\n")
+    (repo / "svc-c/compose.yml").write_text("services: {}\n")
+    stack = repo / "swarm/stacks/svc/stack.yml"
+    stack.parent.mkdir(parents=True)
+    own = "ghcr.io/xore-inc/honeypot-svc@sha256:" + "e" * 64
+    stack.write_text(
+        f"services:\n  a:\n    image: {DERIVED}\n  b:\n    image: {own}\n"
+        "  c:\n    image: busybox:1.38.0\n"
+    )
+    commit(repo)
+    listed = run(repo, "scripts/list-docker-base-images.py").split()
+    assert DERIVED in listed and "busybox:1.38.0" in listed
+    assert UP_OLD not in listed and own not in listed
+
+
 def test_bump_upstream_rewrites_only_the_definition(repo):
     run(repo, "scripts/base-images.py", "bump-upstream", "golang-1.27-alpine", f"sha256:{D_NEW}")
     assert (

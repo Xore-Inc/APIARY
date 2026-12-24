@@ -1234,11 +1234,14 @@ pub struct MarkerRun {
     /// #4223: the run's tools collection, by SHA-256 and the name it gets in
     /// the guest.
     pub tools: Vec<crate::run_tools::ToolRef>,
+    /// Whose run it is, for the account's share of a queue. Not written to
+    /// the marker.
+    pub owner: String,
 }
 
 impl MarkerRun {
     pub fn new(run_id: &str, run_expires_at: &str, now: chrono::DateTime<chrono::Utc>) -> Self {
-        Self { run_id: run_id.to_string(), recording_expires_at: recording_expires_at(now, run_expires_at), url: None, tools: Vec::new() }
+        Self { run_id: run_id.to_string(), recording_expires_at: recording_expires_at(now, run_expires_at), url: None, tools: Vec::new(), owner: String::new() }
     }
 }
 

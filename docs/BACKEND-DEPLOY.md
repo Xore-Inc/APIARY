@@ -115,3 +115,6 @@ Going forward again is a normal `ops/swarm/stackctl.py deploy <stack>`. The
 API and the workers have to run the same backend build, so roll both stacks
 back unless the fault is in `services-adapter` alone. The same two steps work
 for every other stack, Filebeat (`elk`) included.
+
+Last proven on 2026-12-22 with `canary`: one image version back and forth again
+with `stackctl rollback`, 45 seconds, both replicas up the whole time.

@@ -243,7 +243,9 @@ fn tanner_requests(hits: &[Value]) -> Vec<TannerRequest> {
     hits.iter()
         .filter_map(|hit| {
             let source = &hit["_source"];
-            let event = &source["honeypot"];
+            let sensor = source["event"]["sensor"].as_str().unwrap_or("tanner");
+            let scrubbed = secrets_boundary::scrub_event(sensor, &source["honeypot"]);
+            let event = scrubbed.as_ref().unwrap_or(&source["honeypot"]);
             if !event.is_object() {
                 return None;
             }
@@ -1178,9 +1180,8 @@ mod tests {
     fn a_tanner_request_is_untouched_by_this_boundary() {
         // tanner is out of #3213's scope, and this is the test that keeps
         // the scope a decision rather than an accident. `tanner_requests`
-        // has no boundary call in it at all, so a future edit that widened
-        // `CREDENTIAL_SENSORS` would not change this -- and one that wrongly
-        // added a scrub to the shared helper would fail it.
+        // reads through `scrub_event` like its neighbours, which leaves a
+        // tanner event as it is; widening `CREDENTIAL_SENSORS` fails here.
         let hit = json!({"_id": "t-1", "_source": {
             "@timestamp": "2026-09-01T00:00:00Z",
             "honeypot": {"sensor": "tanner", "method": "POST", "path": "/index.php", "username": "root", "password": "toor"}

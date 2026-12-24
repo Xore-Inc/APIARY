@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """No script talks to a stopped Compose copy of a swarm service (#5007).
 
-The copies on #3956 are stopped rollbacks: `docker exec`, `logs` or `inspect`
-on one fails or answers with stale data. Look up the running task instead
+The copies are gone (#3956): `docker exec`, `logs` or `inspect` on one fails. Look up the running task instead
 (scripts/lib/task-container.sh, or the com.docker.swarm.service.name label)."""
 
 from __future__ import annotations
@@ -23,10 +22,6 @@ CALL = re.compile(
     r"\bdocker[\s\",']+(?:container[\s\",']+)?(?:exec|logs|inspect|stop|start|restart|top|cp)\b"
     rf"[^\n#|;]*(?<![\w-])(?:{RETIRED})(?![\w-])"
 )
-# Deliberate: a fallback for a host without the elk stack (#4918), and the
-# check whether the retired shim runs, which picks the overlay when it doesn't
-# (#4892).
-ALLOWED = {"scripts/homeserver-login-status.sh": 1, "scripts/es-security-provision.py": 2}
 DIRS = ("scripts", "sandbox", "analysis", "ops", "llm-worker", "ml-worker", ".github")
 
 
@@ -41,8 +36,7 @@ class RetiredContainerTest(unittest.TestCase):
                 for line in path.read_text(errors="replace").splitlines():
                     if not line.lstrip().startswith("#") and CALL.search(line):
                         found.setdefault(name, []).append(line.strip())
-        extra = {n: lines for n, lines in found.items() if len(lines) != ALLOWED.get(n, 0)}
-        self.assertEqual(extra, {})
+        self.assertEqual(found, {})
 
     def test_the_pattern_matches_what_it_must(self):
         for line in (

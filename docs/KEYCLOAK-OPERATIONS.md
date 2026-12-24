@@ -41,29 +41,27 @@ addresses, passwords, client secrets, cookies, and realm users out of Git.
 - Two more confidential clients, `arcane` and `auth-events-poller`, live
   entirely on the homeserver side and never touch the VPS at all. Realm
   total: eight confidential clients across three surfaces (§3).
-- `Xore/auth-backend` supplies only the read-only `themes/apiary` directory.
+- `Xore-Inc/auth-backend` supplies only the read-only `themes/apiary` directory.
 
 ## Files and host paths
 
 | Item | Repository source | Runtime location |
 |---|---|---|
-| Arcane Compose file | `arcane/home/honeypot-keycloak/compose.yml` | `/var/dockge/stacks/honeypot-keycloak/compose.yml` |
-| Arcane environment | `arcane/home/honeypot-keycloak/.env.example` | `/var/dockge/stacks/honeypot-keycloak/.env` |
+| Settings of the host tools | `arcane/home/honeypot-keycloak/.env.example` | `/var/dockge/stacks/honeypot-keycloak/.env` |
 | Realm template | `arcane/home/honeypot-keycloak/keycloak/realm/apiary-realm.json` | `/var/dockge/stacks/honeypot-keycloak/keycloak/realm/` |
-| Theme | `Xore/auth-backend:themes/apiary` | `/var/dockge/stacks/honeypot-keycloak/theme/apiary` |
+| Theme | `Xore-Inc/auth-backend:themes/apiary` | `/var/dockge/stacks/honeypot-keycloak/theme/apiary` |
 | Keycloak secrets | none | `/var/dockge/stacks/honeypot-keycloak/secrets` (the stack also reads `public-domain` there) |
 | Swarm stack | `swarm/stacks/keycloak/stack.yml` | Arcane sync `swarm-keycloak` |
 | VPS Compose | `vps/docker-compose.yml` | existing VPS stack directory |
 | VPS OIDC secrets | none | `vps/secrets/oidc/<client>/` on the VPS |
 
-Arcane must own the homeserver stack directory. Do not create a second
-standalone Compose project for Keycloak.
+Keycloak is the Swarm stack `keycloak` and nothing else. Do not start a second one
+on the same database volume.
 
 ## 1. Prepare the homeserver stack
 
-Synchronize the Compose file, `keycloak/` directory, and reviewed theme into
-the paths above. The production home deployment workflow performs this copy.
-For a manual installation, create the directories first:
+Copy the `keycloak/` directory and the reviewed theme into
+the paths above. Create the directories first:
 
 ```bash
 sudo install -d -m 755 /var/dockge/stacks/honeypot-keycloak
@@ -105,19 +103,17 @@ Validate before starting:
 
 ```bash
 ./arcane/home/honeypot-keycloak/keycloak/realm/validate.sh
-docker compose --env-file arcane/home/honeypot-keycloak/.env.example \
-  -f arcane/home/honeypot-keycloak/compose.yml config --quiet
+python3 scripts/check-swarm-stacks.py
 ```
 
-Start from Arcane, or from the stack directory:
+Create the `public-domain` file (`swarm/stacks/keycloak/README.md`), then start the
+stack from the workstation:
 
 ```bash
-cd /var/dockge/stacks/honeypot-keycloak
-sudo docker compose --env-file .env -f compose.yml up -d
-sudo docker compose --env-file .env -f compose.yml ps
+ops/swarm/stackctl.py ensure keycloak
 ```
 
-Wait for both containers to become healthy. A first start performs Keycloak's
+Wait for both services to become healthy. A first start performs Keycloak's
 Quarkus augmentation and database migration, so it is slower than later starts.
 The upstream image needs a writable disposable container layer for this step;
 do not set `read_only: true` unless a separately reviewed optimized image is
@@ -188,13 +184,65 @@ the variable and run the script again: it uses the admin API, not the console.
 Human accounts are created by an operator with that client (or in the admin
 console once one exists): a named human in the `apiary` realm with a verified
 operator-owned email, a temporary policy-compliant password, and required
-actions `UPDATE_PASSWORD` and `CONFIGURE_TOTP`, in `/administrators` (and
-`/users`) with the `realm-management` client role `realm-admin`. Do not add
-`recovery-authn-codes-config`: the pinned runtime does not provide that
-required action factory. Recovery is an administrator-driven credential reset.
+actions `UPDATE_PASSWORD` and `CONFIGURE_TOTP`, in `/users` or, for a dashboard
+administrator, also in `/administrators`. No account of this realm gets a
+`realm-management` role: the realm is administered from `master` and by the
+scripts. Do not add `recovery-authn-codes-config`: the pinned runtime does not
+provide that required action factory. Recovery is an administrator-driven
+credential reset: a new temporary password, or the one-time code removed from the
+account so that the next sign-in sets up a new one.
 
 The public realm has self-registration disabled. Administrators create every
-human account, and TOTP is a default required action for all humans.
+human account.
+
+### Sign-in rules of the apiary realm
+
+`realm/apiary-realm.json` holds the rules, `realm/validate.sh` refuses a file that
+departs from them, and `provision-apiary-realm.sh` holds a running Keycloak to
+them (the import skips a realm that exists):
+
+| Part | Rule |
+|---|---|
+| `token-roles` | A token carries only the roles of the client it is for. `auth-events-poller` additionally has `view-events` of `realm-management` in its scope |
+| `admin-role` | The composite role `apiary-admin` holds no `realm-management` role |
+| `password-grant` | No client accepts a user name and password at the token address |
+| `second-factor` | The browser login asks every account for a one-time code; an account without one sets it up first. Passkeys are not offered as the second step, as in `master` |
+| `password-reset` | "Forgot password" is off; an operator resets passwords |
+| `accounts` | No person or group holds a `realm-management` role |
+
+```bash
+cd /var/dockge/stacks/honeypot-keycloak/keycloak
+sudo ./provision-apiary-realm.sh                  # what differs; changes nothing
+sudo ./provision-apiary-realm.sh --apply          # all parts
+sudo ./provision-apiary-realm.sh --only token-roles --apply
+sudo ./provision-apiary-realm.sh --restore /var/lib/apiary-keycloak-rules/<file>.json
+sudo ./provision-apiary-realm.sh --restore /var/lib/apiary-keycloak-rules/<file>.json --apply
+```
+
+Every `--apply` first saves the settings it is about to change and prints the file
+name; `--restore` with that file is the way back. The files hold account names and
+no secret. `accounts` is refused while `master` has no enabled person with the
+role `admin` and a one-time code. A client added to the realm later has to be added
+to `TOKEN_ROLES` in `realm-rules.py` as well.
+
+A realm in use takes the parts one at a time, in the order of the table, with a
+check after each: sign in to the dashboard and to one gateway as a viewer and as an
+administrator, and look at the events worker's log. Before `second-factor`,
+automated accounts need their code (the dashboard repository's
+`e2e/live/README.md`). Before `accounts`, sign in to the `master` console once.
+
+No part ends a session. Somebody signed in before `second-factor` stays signed in
+until that session ends, at most 12 hours; to end it at once, sign the account out
+in the console (Users, Sessions). Smaller tokens arrive at the next refresh.
+
+Sessions: a sign-in ends after 1 hour without activity and after 12 hours in any
+case, there is no "remember me", and an account may have several sessions at once
+(several devices). Access tokens live 5 minutes; a refresh token works once. The
+gateways end their own session after 30 minutes and ask Keycloak again every 2.
+
+`scripts/test-keycloak-realm-rules.py` proves all of this on a disposable
+Keycloak: every client's roles, the real gateways, both kinds of account, and the
+way back.
 
 ## 3. Provision VPS OIDC gateways
 
@@ -348,7 +396,8 @@ upgrade:
    authorization endpoint.
 6. A wrong-role user is denied.
 7. The admin console loads without HTTP Basic and requires Keycloak login.
-8. First login requires a password replacement and TOTP.
+8. First login requires a password replacement and TOTP, and
+   `keycloak/provision-apiary-realm.sh --check` finds nothing to change.
 9. `/realms/apiary/protocol/openid-connect/login-status-iframe.html/init`
    **and** `/realms/master/...` (any realm, not just `apiary`) both return
    `204` and `X-Frame-Options: SAMEORIGIN` (not `DENY`) -- #1028 found the
@@ -404,13 +453,13 @@ sudo KEYCLOAK_RESTORE_CONFIRM=restore-keycloak-database \
 
 1. Review Keycloak and PostgreSQL release notes.
 2. Update tag and digest together for each image in
-   `arcane/home/honeypot-keycloak/compose.yml` (resolve the digest from the
+   `swarm/stacks/keycloak/stack.yml` (resolve the digest from the
    registry, e.g. quay.io's tag API, not from a local pull). For Keycloak also
    move the same pin in the four `scripts/test-*` fixtures that boot it and
    re-measure the image with the base-image scan's trivy command. The new
    digest must not regress against the old one (docs/CI-CD.md).
 3. Re-test the theme against the pinned Keycloak parent theme.
-4. Validate Compose and the realm template.
+4. Validate the stack file and the realm template.
 5. Deploy to a disposable stack and exercise the acceptance tests.
 6. For a deliberate clean rebuild (#3824 is the worked example):
    - back up first: `pg_dump -Fc`, plus an offline full export with users
@@ -423,7 +472,8 @@ sudo KEYCLOAK_RESTORE_CONFIRM=restore-keycloak-database \
      created with only the temporary admin client, and `apiary` imports from
      the template;
    - `keycloak/provision-admin-client.sh`, then
-     `keycloak/provision-master-realm.sh` and
+     `keycloak/provision-master-realm.sh`,
+     `keycloak/provision-apiary-realm.sh --apply` and
      `keycloak/provision-account-console-scopes.sh` (§2);
    - rotate all eight confidential clients' secrets in two steps -- both
      required, either order:

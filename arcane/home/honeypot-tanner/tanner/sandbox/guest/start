@@ -1,0 +1,74 @@
+#!/bin/sh
+# PID 1 of the emulator VM (ops/emulator-vm/README.md): a container engine
+# without any network card. Its socket leaves the VM only over vsock, which the
+# host alone can reach. Everything writable is a tmpfs: a restart is a clean start.
+# shellcheck disable=SC3045  # busybox has these ulimit options
+set -u
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+fail() {
+  echo "emulator-vm: $*"
+  sleep 5
+  echo b >/proc/sysrq-trigger
+  sleep 60
+}
+
+mkdir -p /dev/pts /dev/shm
+mount -t devpts -o nosuid,noexec,gid=5,mode=620,ptmxmode=666 devpts /dev/pts
+mount -t tmpfs -o nosuid,nodev,noexec,size=64m shm /dev/shm
+mount -t tmpfs -o mode=0755,size=64m tmpfs /run
+mount -t tmpfs -o nosuid,nodev,size=64m tmpfs /tmp
+mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,size=2147483648 tmpfs /var/lib/docker || fail "no docker directory"
+mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup || fail "no cgroups"
+
+# The engine and everything it starts share 4 CPUs and 3 GiB.
+cg=/sys/fs/cgroup
+echo "+cpu +memory +pids +hugetlb" >$cg/cgroup.subtree_control
+mkdir -p $cg/engine
+echo 3221225472 >$cg/engine/memory.max
+echo "400000 100000" >$cg/engine/cpu.max
+echo 16384 >$cg/engine/pids.max
+echo 0 >$cg/engine/hugetlb.2MB.max
+echo 0 >$cg/engine/hugetlb.1GB.max
+echo "+cpu +memory +pids" >$cg/engine/cgroup.subtree_control
+mkdir -p $cg/engine/daemon
+
+# Only 4.5 GiB stay usable, the rest is set aside in a pool that nothing in the
+# engine's group may take from. So the VM can't grow into the host's limit, where
+# it would hang. The pages are never touched and cost the host nothing.
+free_kib=$(awk '/^MemFree:/ {print $2}' /proc/meminfo)
+echo $(((free_kib - 4718592) / 2048)) >/proc/sys/vm/nr_hugepages
+
+# The container network. The VM itself has no card.
+ip link set lo up
+ip link add dummy0 type dummy
+ip addr add 172.16.24.2/24 dev dummy0
+ip link set dummy0 up
+ip route add default via 172.16.24.1 dev dummy0
+echo 1 >/proc/sys/net/ipv4/ip_forward
+
+ulimit -Hn 524288
+ulimit -Sn 1024
+ulimit -l 8192
+ulimit -c unlimited
+ulimit -u unlimited
+
+sh -c 'echo $$ >/sys/fs/cgroup/engine/daemon/cgroup.procs
+echo -900 >/proc/self/oom_score_adj
+echo system_u:system_r:spc_t:s0 >/proc/self/attr/current 2>/dev/null
+exec dockerd --host=unix:///var/run/docker.sock --iptables=false --ip6tables=false \
+  --ip-forward=false --cgroup-parent=/engine/containers' &
+daemon_pid=$!
+
+until docker info >/dev/null 2>&1; do
+  kill -0 "$daemon_pid" 2>/dev/null || fail "engine did not start"
+  sleep 0.2
+done
+
+tar -C /seed/command-rootfs -cf - . | docker import - tanner-sandbox:latest >/dev/null || fail "no command image"
+tar -C /seed/template-rootfs -cf - . | docker import - template_injection:latest >/dev/null || fail "no template image"
+
+socat VSOCK-LISTEN:2375,fork,backlog=512,max-children=512 EXEC:/usr/local/bin/tanner-sandbox-accept,nofork &
+echo "emulator-vm: ready after $(cut -d' ' -f1 /proc/uptime) s"
+wait "$daemon_pid"
+fail "engine stopped"

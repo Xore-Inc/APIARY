@@ -14,6 +14,19 @@ use base64::Engine;
 use serde_json::{json, Value};
 
 use crate::AppState;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::Instant;
+
+/// What a caller is told when the store fails. The store's own words go to
+/// the log.
+const STORE_UNAVAILABLE: &str = "artifact store unavailable";
+
+fn store_failed(error: anyhow::Error) -> (StatusCode, String) {
+    tracing::error!(error = %error, "artifact store read failed");
+    (StatusCode::BAD_GATEWAY, STORE_UNAVAILABLE.to_string())
+}
 
 fn store_for(kind: &str) -> Option<(&'static str, &'static str)> {
     // (index, key field)
@@ -44,7 +57,7 @@ pub async fn list(
     Path((kind, key)): Path<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let (index, field) = store_for(&kind).ok_or((StatusCode::NOT_FOUND, "unknown artifact kind".to_string()))?;
-    let rows = rows(&state.es, index, field, &key).await.map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let rows = rows(&state.es, index, field, &key).await.map_err(store_failed)?;
     Ok(Json(json!({"rows": rows})))
 }
 
@@ -98,7 +111,7 @@ async fn rows(es: &crate::es::Es, index: &str, field: &str, key: &str) -> anyhow
         (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
         (status = 413, description = "The stored artifact is larger than this endpoint will serve.", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
-        (status = 503, description = "A dependency this route needs is not configured or not reachable.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A dependency this route needs is not configured or not reachable, or other downloads are using the memory set aside for them; retry shortly.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -106,41 +119,54 @@ pub async fn download(
     State(state): State<AppState>,
     Path((kind, key, filename)): Path<(String, String, String)>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
-    let (bytes, content_type) = reassemble(&state.es, &kind, &key, &filename, false).await?;
+    let artifact = reassemble(&state.es, &kind, &key, &filename, false).await?;
     let safe_name = filename.replace(['"', '\\', '\n', '\r', '/'], "_");
-    Ok((
-        [
-            (header::CONTENT_TYPE, content_type),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe_name}\"")),
-        ],
-        bytes,
-    ))
+    let headers = [
+        (header::CONTENT_TYPE, artifact.content_type.clone()),
+        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe_name}\"")),
+        (header::CONTENT_LENGTH, artifact.bytes.len().to_string()),
+    ];
+    Ok((headers, held_body(artifact.bytes, artifact.held)))
+}
+
+/// One reassembled artifact. The memory it takes stays reserved until this is
+/// dropped.
+pub(crate) struct Artifact {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) content_type: String,
+    held: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for Artifact {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
 }
 
 /// One stored artifact's bytes and content type, its chunks checked and
-/// reassembled (#2111). One reassembly runs at a time (#3977): `wait` queues
-/// behind the one in progress (the run zip, APIARY#4560), otherwise the caller
-/// is told to retry. 404 when the store holds no such artifact.
+/// reassembled (#2111). The stored size is checked, and its memory reserved,
+/// before any of its bytes are read; the reservations of all downloads
+/// together stay within one artifact's limit (#3977). `wait` queues for the
+/// memory (the run zip, APIARY#4560), otherwise the caller is told to retry.
+/// 404 when the store holds no such artifact.
 pub(crate) async fn reassemble(
     es: &crate::es::Es,
     kind: &str,
     key: &str,
     filename: &str,
     wait: bool,
-) -> Result<(Vec<u8>, String), (StatusCode, String)> {
+) -> Result<Artifact, (StatusCode, String)> {
     let (index, field) = store_for(kind).ok_or((StatusCode::NOT_FOUND, "unknown artifact kind".to_string()))?;
     let body = json!({
         "size": 1000,
+        "_source": {"excludes": ["data_base64"]},
         "query": {"bool": {"filter": [
             {"term": {field: key}},
             {"term": {"filename": filename}}
         ]}},
         "sort": [{"chunk_index": {"order": "asc", "unmapped_type": "long"}}]
     });
-    let result = es
-        .search_index(&[index], body)
-        .await
-        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let result = es.search_index(&[index], body).await.map_err(store_failed)?;
     let hits = result["hits"]["hits"].as_array().cloned().unwrap_or_default();
     if hits.is_empty() {
         return Err((StatusCode::NOT_FOUND, "no such artifact".into()));
@@ -156,45 +182,51 @@ pub(crate) async fn reassemble(
     let (_, declared_size) =
         validated_chunk_set(&sources).map_err(|message| (StatusCode::SERVICE_UNAVAILABLE, message))?;
 
-    // Reassembly holds one decoded copy in memory. The import tiers cap
-    // stored artifacts at MAX_CHUNKED_ARTIFACT_BYTES (256MiB — es_importer.rs
-    // and importer.py share the constant's semantics), already half of this
-    // service's 512M container; refuse anything declaring larger before
-    // allocating, so drift between the tiers' caps fails loudly here instead
-    // of inside an OOM kill.
-    if declared_size.unwrap_or(0) > MAX_ARTIFACT_DOWNLOAD_BYTES {
-        return Err((
-            StatusCode::PAYLOAD_TOO_LARGE,
-            format!(
-                "artifact declares {} bytes, over the {MAX_ARTIFACT_DOWNLOAD_BYTES}-byte reassembly cap",
-                declared_size.unwrap_or(0)
-            ),
-        ));
+    // The import tiers cap stored artifacts at MAX_CHUNKED_ARTIFACT_BYTES
+    // (es_importer.rs and importer.py share the constant's semantics); refuse
+    // anything declaring larger before reading it, so drift between the tiers'
+    // caps fails loudly here instead of inside an OOM kill.
+    if let Some(size) = declared_size.filter(|size| *size > MAX_ARTIFACT_DOWNLOAD_BYTES) {
+        return Err(too_large(format!("artifact declares {size} bytes")));
     }
 
-    // #3977: one reassembly holds up to MAX_ARTIFACT_DOWNLOAD_BYTES in memory,
-    // so only one runs at a time. A second caller is told to retry rather than
-    // queueing behind it and stacking buffers.
-    let _slot = if wait {
-        ARTIFACT_REASSEMBLY
-            .acquire()
+    // An artifact that declares no size is taken to be as large as allowed.
+    let share = memory_share(declared_size.unwrap_or(MAX_ARTIFACT_DOWNLOAD_BYTES));
+    let memory = ARTIFACT_MEMORY.clone();
+    let held = if wait {
+        memory
+            .acquire_many_owned(share)
             .await
             .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "artifact reassembly is closed".to_string()))?
     } else {
-        ARTIFACT_REASSEMBLY
-            .try_acquire()
-            .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "another artifact download is being assembled; retry shortly".to_string()))?
+        memory.try_acquire_many_owned(share).map_err(|_| {
+            (StatusCode::SERVICE_UNAVAILABLE, "other artifact downloads are in progress; retry shortly".to_string())
+        })?
     };
-    let mut bytes: Vec<u8> = Vec::with_capacity(declared_size.unwrap_or(0).min(MAX_ARTIFACT_DOWNLOAD_BYTES) as usize);
+
+    let mut bytes: Vec<u8> = Vec::with_capacity(declared_size.unwrap_or(0) as usize);
     let mut content_type = "application/octet-stream".to_string();
+    // One chunk at a time, so the store's answer is never larger than one.
     for hit in &hits {
-        let source = &hit["_source"];
-        if let Some(ct) = source["content_type"].as_str() {
+        if let Some(ct) = hit["_source"]["content_type"].as_str() {
             content_type = ct.to_string();
         }
-        let chunk = base64::engine::general_purpose::STANDARD
-            .decode(source["data_base64"].as_str().unwrap_or(""))
-            .map_err(|error| (StatusCode::BAD_GATEWAY, format!("artifact decode: {error}")))?;
+        let id = hit["_id"].as_str().unwrap_or_default();
+        let one = json!({"size": 1, "_source": ["data_base64"], "query": {"ids": {"values": [id]}}});
+        let answer = es.search_index(&[index], one).await.map_err(store_failed)?;
+        let encoded = answer["hits"]["hits"][0]["_source"]["data_base64"].as_str().unwrap_or("");
+        let chunk = base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|error| {
+            tracing::error!(error = %error, "artifact chunk does not decode");
+            (StatusCode::BAD_GATEWAY, "a stored chunk of this artifact does not decode".to_string())
+        })?;
+        // Never past what was reserved, whatever the manifest said.
+        let limit = declared_size.unwrap_or(MAX_ARTIFACT_DOWNLOAD_BYTES);
+        if (bytes.len() + chunk.len()) as u64 > limit {
+            return Err(match declared_size {
+                Some(size) => (StatusCode::BAD_GATEWAY, format!("artifact holds more than the {size} bytes its manifest declares")),
+                None => too_large("artifact".to_string()),
+            });
+        }
         bytes.extend_from_slice(&chunk);
     }
     // Manifest cross-check: size_bytes describes the whole artifact, so the
@@ -207,16 +239,72 @@ pub(crate) async fn reassemble(
             ));
         }
     }
-    Ok((bytes, content_type))
+    Ok(Artifact { bytes, content_type, held })
+}
+
+fn too_large(what: String) -> (StatusCode, String) {
+    (StatusCode::PAYLOAD_TOO_LARGE, format!("{what}, over the {MAX_ARTIFACT_DOWNLOAD_BYTES}-byte reassembly cap"))
 }
 
 /// Upper bound on a single download's reassembled buffer — mirrors
 /// MAX_CHUNKED_ARTIFACT_BYTES in es_importer.rs (kept a literal here so the
 /// serving tier's contract doesn't move silently with the import tier's).
-const MAX_ARTIFACT_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_ARTIFACT_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
 
-/// The single reassembly slot. See the note where it is taken.
-static ARTIFACT_REASSEMBLY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+/// The memory all reassembled artifacts may take together, in MiB: one of the
+/// largest, or many small ones.
+const MEMORY_MIB: u32 = (MAX_ARTIFACT_DOWNLOAD_BYTES >> 20) as u32;
+
+static ARTIFACT_MEMORY: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(MEMORY_MIB as usize)));
+
+fn memory_share(size: u64) -> u32 {
+    size.div_ceil(1 << 20).clamp(1, MEMORY_MIB as u64) as u32
+}
+
+/// The piece of a download handed to the connection at a time.
+const SEND_BYTES: usize = 64 * 1024;
+/// A caller that takes nothing for this long is given up on.
+const SEND_STALL: Duration = Duration::from_secs(60);
+/// The longest one download may hold its memory.
+const SEND_DEADLINE: Duration = Duration::from_secs(30 * 60);
+
+/// The response body of a reassembled artifact. The bytes and their reserved
+/// memory are released when the last piece is handed over, when the caller
+/// goes away, or when it stops reading; a body given up on ends in an error,
+/// so it cannot pass for the whole file.
+fn held_body(bytes: Vec<u8>, held: OwnedSemaphorePermit) -> axum::body::Body {
+    held_body_within(bytes, held, SEND_STALL, SEND_DEADLINE)
+}
+
+fn held_body_within(bytes: Vec<u8>, held: OwnedSemaphorePermit, stall: Duration, longest: Duration) -> axum::body::Body {
+    let total = bytes.len();
+    let (sender, receiver) = tokio::sync::mpsc::channel::<axum::body::Bytes>(1);
+    tokio::spawn(async move {
+        let _held = held;
+        let deadline = Instant::now() + longest;
+        // Copies, so a piece still queued does not keep the whole buffer alive.
+        for piece in bytes.chunks(SEND_BYTES) {
+            let wait = stall.min(deadline.saturating_duration_since(Instant::now()));
+            let piece = axum::body::Bytes::copy_from_slice(piece);
+            if tokio::time::timeout(wait, sender.send(piece)).await.map_or(true, |sent| sent.is_err()) {
+                break;
+            }
+        }
+    });
+    axum::body::Body::from_stream(futures::stream::unfold((receiver, 0usize, false), move |(mut receiver, sent, ended)| async move {
+        if ended {
+            return None;
+        }
+        match receiver.recv().await {
+            Some(piece) => {
+                let sent = sent + piece.len();
+                Some((Ok(piece), (receiver, sent, false)))
+            }
+            None if sent < total => Some((Err(std::io::Error::other("download given up on")), (receiver, sent, true))),
+            None => None,
+        }
+    }))
+}
 
 /// Chunk-set validation for download (#2111). Every chunk carries
 /// chunk_index/total_chunks (and the manifest's size_bytes rides along on
@@ -276,9 +364,85 @@ fn validated_chunk_set(sources: &[&Value]) -> Result<(u64, Option<u64>), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn chunk(index: u64, total: u64, size: u64) -> Value {
         json!({"chunk_index": index, "total_chunks": total, "size_bytes": size, "data_base64": ""})
+    }
+
+    /// An Elasticsearch holding one artifact in `chunks`, declaring `size`
+    /// bytes; `loaded` counts the reads that asked for its bytes.
+    async fn store(chunks: Vec<&'static [u8]>, size: u64) -> (crate::es::Es, Arc<AtomicUsize>) {
+        let loaded = Arc::new(AtomicUsize::new(0));
+        let counted = loaded.clone();
+        let answer = move |body: String| async move {
+            let body: Value = serde_json::from_str(&body).unwrap_or_default();
+            let total = chunks.len();
+            let meta = |i: usize| json!({"chunk_index": i, "total_chunks": total, "size_bytes": size});
+            let hits: Vec<Value> = if let Some(id) = body["query"]["ids"]["values"][0].as_str() {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let i: usize = id.parse().unwrap();
+                let data = base64::engine::general_purpose::STANDARD.encode(chunks[i]);
+                vec![json!({"_id": id, "_source": {"data_base64": data}})]
+            } else {
+                if body["_source"]["excludes"][0] != "data_base64" {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
+                (0..total).map(|i| json!({"_id": i.to_string(), "_source": meta(i)})).collect()
+            };
+            axum::Json(json!({"hits": {"hits": hits}, "_shards": {"failed": 0}}))
+        };
+        let app = axum::Router::new().route("/{index}/_search", axum::routing::post(answer));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (crate::es::Es::connect(&url).expect("client"), loaded)
+    }
+
+    /// The memory budget is one for the process, so the tests that take from it
+    /// run one after another in here.
+    #[tokio::test]
+    async fn the_size_is_checked_and_reserved_before_any_bytes_are_read() {
+        // Over the cap: refused on the metadata alone.
+        let (es, loaded) = store(vec![b"abc"], MAX_ARTIFACT_DOWNLOAD_BYTES + 1).await;
+        let (status, _) = reassemble(&es, "sandbox", "job", "a.pcap", false).await.err().expect("refused");
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(loaded.load(Ordering::SeqCst), 0);
+
+        // No memory left: told to retry, still without reading any bytes.
+        let (es, loaded) = store(vec![b"abc", b"def"], 6).await;
+        let all = ARTIFACT_MEMORY.clone().acquire_many_owned(MEMORY_MIB).await.unwrap();
+        let (status, message) = reassemble(&es, "sandbox", "job", "a.pcap", false).await.err().expect("busy");
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{message}");
+        assert_eq!(loaded.load(Ordering::SeqCst), 0);
+        drop(all);
+
+        // Chunk by chunk, and the share stays taken while the artifact lives.
+        let artifact = reassemble(&es, "sandbox", "job", "a.pcap", false).await.expect("assembled");
+        assert_eq!(artifact.bytes, b"abcdef");
+        assert_eq!(loaded.load(Ordering::SeqCst), 2);
+        assert_eq!(ARTIFACT_MEMORY.available_permits(), MEMORY_MIB as usize - 1);
+        // ... and on into the response, until it has been taken.
+        let body = held_body(artifact.bytes, artifact.held);
+        assert_eq!(axum::body::to_bytes(body, 1024).await.unwrap().as_ref(), b"abcdef");
+
+        // A store holding more than it declares is not read past that.
+        let (es, _) = store(vec![b"abc", b"def"], 4).await;
+        let (status, _) = reassemble(&es, "sandbox", "job", "a.pcap", false).await.err().expect("refused");
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        all_released().await;
+
+        // A caller that stops reading is given up on: the memory comes back
+        // and the body does not end as if it were whole.
+        let held = ARTIFACT_MEMORY.clone().acquire_many_owned(MEMORY_MIB).await.unwrap();
+        let body = held_body_within(vec![7u8; SEND_BYTES * 8], held, Duration::from_millis(50), SEND_DEADLINE);
+        all_released().await;
+        assert!(axum::body::to_bytes(body, usize::MAX).await.is_err());
+    }
+
+    async fn all_released() {
+        let all = tokio::time::timeout(Duration::from_secs(5), ARTIFACT_MEMORY.acquire_many(MEMORY_MIB)).await;
+        drop(all.expect("the memory is released").unwrap());
     }
 
     #[test]

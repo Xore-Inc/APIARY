@@ -148,19 +148,12 @@ jobs:
             exit 0
           fi
 
-          # Dockge runs compose.yml; deploy.yml copies docker-compose.yml onto it.
-          compose="$stack/compose.yml"
-          [ -f "$compose" ] || compose="$stack/docker-compose.yml"
-
-          section "Compose services"
-          if [ ! -f "$compose" ]; then
-            report "No Compose file in \`$stack\`."
-          else
-            report '```'
-            docker compose -f "$compose" --project-directory "$stack" ps -a \
-              2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || report "compose ps failed"
-            report '```'
-          fi
+          # The services are swarm stacks; this host is a manager.
+          section "Swarm services"
+          report '```'
+          docker service ls --format 'table {{.Name}}\t{{.Replicas}}' \
+            2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || report "docker service ls failed"
+          report '```'
 
           section "Container health"
           report '```'
@@ -224,18 +217,15 @@ jobs:
           if [ ! -x "$verify" ]; then
             report "not checked: $verify is missing from the checkout"
           else
-            # The backend is the backend-api stack's api task since #3592
-            # group 5; hp-apiary-backend is its stopped Compose rollback, used
-            # only if no task runs. The image is the one that container runs
-            # (a GHCR digest), not the local apiary-backend:latest tag the
-            # stack no longer uses. The bind address comes from the
-            # container's own LISTEN_ADDR, a wildcard bind is asked on
-            # loopback.
+            # The backend is the backend-api stack's api task (#3592). The
+            # image is the one that container runs (a GHCR digest). The bind
+            # address comes from the container's own LISTEN_ADDR, a wildcard
+            # bind is asked on loopback.
             backend_c=$(docker ps -q --filter label=com.docker.swarm.service.name=backend-api_api \
               --filter status=running | head -1) || true
-            backend_c=${backend_c:-hp-apiary-backend}
+            backend_c=${backend_c:-no-running-backend-api-task}
             backend_img=$(docker inspect -f '{{.Image}}' "$backend_c" 2>/dev/null) || true
-            backend_img=${backend_img:-apiary-backend:latest}
+            backend_img=${backend_img:-no-running-backend-api-task}
             healthz_cmd="docker exec $backend_c sh -c 'h=\${LISTEN_ADDR%:*}; case \$h in \"\"|0.0.0.0|\"[::]\") h=127.0.0.1 ;; esac; curl -sf http://\$h:\${LISTEN_ADDR##*:}/healthz'"
             if stamp=$("$verify" --warn-only --repo-root "$GITHUB_WORKSPACE" \
               --same-path arcane/home/honeypot-dashboard/backend-service \
@@ -517,7 +507,7 @@ jobs:
           report '```'
           # #79: the eve.json path here pointed at /root/vps/logs/suricata,
           # which does not exist on the VPS — the real log volume is the
-          # absolute host path vps/docker-compose.yml actually mounts,
+          # absolute host path swarm/stacks/vps-suricata mounts,
           # /opt/stacks/apiary/logs/suricata. This block was
           # silently checking a nonexistent file. eve.json also now rotates
           # hourly into eve-<timestamp>.json (see suricata.yaml), so this
@@ -538,7 +528,7 @@ jobs:
           # wrong cause. The sentinel only appears when the script ran to the
           # end, so a genuine connection failure still takes the else branch.
           vps_output=$(ssh "${ssh_options[@]}" "${VPS_USER:-root}@${VPS_HOST}" \
-            'cd /root/vps && docker compose -f docker-compose.yml ps -a
+            'docker service ls --format "table {{.Name}}\t{{.Replicas}}"
              echo
              echo "--- suricata eve-*.json ---"
              dir=/opt/stacks/apiary/logs/suricata
@@ -557,7 +547,7 @@ jobs:
                stat -c "%n: %s bytes, compiled %y" "$rules"
                echo "Age: ${age}s"
                if [ "$age" -gt 43200 ]; then
-                 echo "That is over twelve hours old -- check the rules refresh (docker service logs vps-suricata_rules-refresh; Compose rollback: docker logs hp-suricata-rules-refresh)."
+                 echo "That is over twelve hours old -- check the rules refresh (docker service logs vps-suricata_rules-refresh)."
                fi
              else
                echo "No compiled suricata.rules found at $rules"

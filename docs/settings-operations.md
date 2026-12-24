@@ -169,7 +169,7 @@ If the settings subsystem itself misbehaves:
   viewer;
   the admin
   panes and endpoints are gated server-side on live introspection, so access
-  ends on the next request. `Xore/auth-backend` was the pre-Keycloak home
+  ends on the next request. `Xore-Inc/auth-backend` was the pre-Keycloak home
   for those roles and is retired.
 
 ### User projection retention

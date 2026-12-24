@@ -1,0 +1,12 @@
+[Unit]
+Description=Restore the newest essentials backup into a throwaway place and check it
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The user that owns the passphrase file and the ssh aliases, as for the backup.
+User=xore
+Group=xore
+ExecStart=/usr/local/libexec/apiary-backup-restore-test.sh
+TimeoutStartSec=30min

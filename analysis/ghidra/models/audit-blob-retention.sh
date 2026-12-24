@@ -32,14 +32,12 @@ for slot in d.get("slots", {}).values():
         print(tag)
 PY
   grep -h '^\s*LLM_MODEL=' "$REPO_ROOT/llm-worker/.env.example" 2>/dev/null | cut -d= -f2-
-  # CAUTION: this reads the live tag out of compose by pattern, not by
-  # parsing YAML. A quoting or line-wrapping change upstream makes the
-  # sed produce nothing, which drops a live model out of the "known" set
-  # and *over*-classifies it as prunable. That is harmless today because
-  # this script only reports and has no removal mode. It must not gain
-  # one without a test that fails when this extraction returns empty.
-  grep -h 'LLM_MODEL=' "$REPO_ROOT/arcane/home/honeypot-galah/compose.yml" 2>/dev/null |
-    sed -n 's/.*LLM_MODEL=\([^"]*\)".*/\1/p; s/.*LLM_MODEL=\([^[:space:]"]*\)$/\1/p'
+  # Read by pattern, not by parsing YAML: a quoting change makes this print
+  # nothing, which drops a live model out of the "known" set and
+  # *over*-classifies it as prunable. That is harmless while this script only
+  # reports. It must not gain a removal mode without a test that fails when
+  # this extraction returns empty.
+  sed -n 's/^ *LLM_MODEL: *"\{0,1\}\([^"[:space:]]*\).*/\1/p' "$REPO_ROOT/swarm/stacks/sensor-galah/stack.yml" 2>/dev/null
   grep -h '^\s*VAULT_EMBEDDING_MODEL=' "$REPO_ROOT/vault-worker/.env.example" 2>/dev/null | cut -d= -f2-
 }
 

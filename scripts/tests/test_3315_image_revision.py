@@ -39,8 +39,6 @@ SCRIPT = ROOT / "scripts" / "verify-deploy.sh"
 BACKEND_DOCKERFILE = (
     ROOT / "arcane" / "home" / "honeypot-dashboard" / "backend-service" / "Dockerfile"
 )
-BACKEND_COMPOSE = ROOT / "arcane" / "home" / "honeypot-dashboard-backend" / "compose.yml"
-BACKEND_ENV_EXAMPLE = ROOT / "arcane" / "home" / "honeypot-dashboard-backend" / ".env.example"
 BUILD_RS = ROOT / "arcane" / "home" / "honeypot-dashboard" / "backend-service" / "build.rs"
 BACKEND_SRC = ROOT / "arcane" / "home" / "honeypot-dashboard" / "backend-service" / "src"
 # #3325 moved every backend-service module and the route table out of
@@ -193,29 +191,7 @@ class DockerfileWiring(unittest.TestCase):
                 self.assertIn('org.opencontainers.image.created="${BUILD_DATE:-unknown}"', runtime)
 
 
-class ComposeWiring(unittest.TestCase):
-    def test_both_stacks_pass_the_arg_to_their_build(self) -> None:
-        for name, path in (("honeypot-dashboard-backend", BACKEND_COMPOSE),):
-            with self.subTest(stack=name):
-                self.assertIn("GIT_SHA: ${GIT_SHA:-}", path.read_text(encoding="utf-8"))
-
-    def test_both_env_examples_document_the_knob(self) -> None:
-        # scripts/check-compose-env-docs.py already gates this; asserting it
-        # here too means the gate's own failure explains what the knob is for.
-        for name, path in (("honeypot-dashboard-backend", BACKEND_ENV_EXAMPLE),):
-            with self.subTest(stack=name):
-                self.assertRegex(path.read_text(encoding="utf-8"), r"(?m)^GIT_SHA=")
-
-    def test_the_short_form_compose_still_validates(self) -> None:
-        if shutil.which("docker") is None:
-            self.skipTest("docker is not available to render compose config")
-        for name, path, workdir in (
-            ("honeypot-dashboard-backend", BACKEND_COMPOSE, BACKEND_COMPOSE.parent),
-        ):
-            with self.subTest(stack=name):
-                res = run("docker", "compose", "-f", path, "config", "--quiet", cwd=workdir)
-                self.assertEqual(res.returncode, 0, res.stderr)
-
+class CiWiring(unittest.TestCase):
     def test_ci_passes_the_same_sha_the_labels_already_carry(self) -> None:
         # metadata-action already stamps an org.opencontainers.revision on
         # every image this workflow pushes. Passing GIT_SHA as well is what

@@ -65,6 +65,7 @@ from __future__ import annotations
 import argparse
 import base64
 import calendar
+import hashlib
 import html
 import http.client
 import json
@@ -126,6 +127,7 @@ def assertion(method: str, path: str, audience: str) -> str:
         "jti": b64url(secrets.token_bytes(16)),
         "htm": method,
         "htu": urllib.parse.urlsplit(path).path,
+        "htq": b64url(hashlib.sha256(urllib.parse.urlsplit(path).query.encode()).digest()),
     }
     header = b64url(b'{"alg":"EdDSA","typ":"JWT"}')
     signing_input = f"{header}.{b64url(json.dumps(claims, separators=(',', ':')).encode())}"

@@ -119,7 +119,7 @@ class RouterHarness:
         # curl stub: record that a dispatch was attempted, return the code.
         (self.bin / "curl").write_text(
             "#!/usr/bin/env bash\n"
-            f'echo "dispatch" >> {self.dispatch_log}\n'
+            f'echo "dispatch $*" >> {self.dispatch_log}\n'
             f'printf "%s" "{http_code}"\n'
         )
         for name in ("gh", "curl"):
@@ -129,7 +129,14 @@ class RouterHarness:
         self.script.write_text("#!/usr/bin/env bash\n" + extract_run_block())
         self.script.chmod(0o755)
 
-    def run(self, event_name="push", homeserver_prs="true", force_github_hosted="", same_repo=True):
+    def run(
+        self,
+        event_name="push",
+        homeserver_prs="true",
+        force_github_hosted="",
+        same_repo=True,
+        ref="refs/heads/main",
+    ):
         event = self.tmp / "event.json"
         head_repo = "Xore/APIARY" if same_repo else "someone/APIARY"
         event.write_text(
@@ -157,7 +164,8 @@ class RouterHarness:
                 "CI_HOMESERVER_PRS": homeserver_prs,
                 "FORCE_GITHUB_HOSTED": force_github_hosted,
                 "GITHUB_REPOSITORY": "Xore/APIARY",
-                "GITHUB_REF_NAME": "some-branch",
+                "GITHUB_REF": ref,
+                "GITHUB_REF_NAME": ref.split("/", 2)[-1],
                 "GITHUB_API_URL": "https://api.github.com",
                 "GH_TOKEN": "not-a-real-token",
                 "GITHUB_OUTPUT": str(out),
@@ -182,6 +190,8 @@ class RouterHarness:
             "stdout": proc.stdout,
             "stderr": proc.stderr,
             "output": out.read_text(),
+            "summary": summary.read_text(),
+            "dispatch_log": self.dispatch_log.read_text(),
             "dispatches": len([x for x in self.dispatch_log.read_text().splitlines() if x]),
         }
 
@@ -264,6 +274,93 @@ class RouterCanaryReuseTest(unittest.TestCase):
         res = self._run([[run_object(4, "completed", "success", 30, event="push")]])
         self.assertEqual(res["dispatches"], 1)
         self.assertNotIn("reusing successful canary", res["stdout"])
+
+    # --- which refs may use the self-hosted runners -------------------
+
+    def test_main_and_release_tags_route_home(self):
+        for event in ("push", "schedule", "workflow_dispatch"):
+            for ref in ("refs/heads/main", "refs/tags/v1.2.3"):
+                with self.subTest(event=event, ref=ref):
+                    res = self._run(
+                        [[run_object(1, "completed", "success", 30)]], event_name=event, ref=ref
+                    )
+                    self.assertIn("homeserver=true", res["output"])
+                    self.assertIn("trusted=true", res["summary"])
+                    self.harness.cleanup()
+
+    def test_other_refs_use_hosted_runners_and_send_no_canary(self):
+        refs = (
+            "refs/heads/feature",
+            "refs/heads/main-2",
+            "refs/heads/v1.2.3",
+            "refs/heads/x/refs/heads/main",
+            "refs/tags/archive/v1",
+            "",
+        )
+        for event in ("push", "schedule", "workflow_dispatch"):
+            for ref in refs:
+                with self.subTest(event=event, ref=ref):
+                    res = self._run(
+                        [[run_object(1, "completed", "success", 30)]], event_name=event, ref=ref
+                    )
+                    self.assertEqual(res["rc"], 0, res["stderr"])
+                    self.assertIn("homeserver=false", res["output"])
+                    self.assertIn("firecracker=false", res["output"])
+                    self.assertIn("trusted=false", res["summary"])
+                    self.assertEqual(res["dispatches"], 0)
+                    self.harness.cleanup()
+
+    def test_canary_is_dispatched_on_main_for_a_release_tag(self):
+        res = self._run([[]], event_name="workflow_dispatch", ref="refs/tags/v1.2.3")
+        self.assertEqual(res["dispatches"], 1)
+        self.assertIn('{"ref":"main"}', res["dispatch_log"])
+
+    def test_every_caller_takes_the_routers_answer(self):
+        """A job that can run on the CI runners must depend on the router's
+        answer; only the workflows listed here address a runner directly,
+        and the runner hosts' job-started hook covers those."""
+        direct = {
+            "backup-staleness-watch.yml",
+            "ci-heartbeat.yml",
+            "compose-drift-watch.yml",
+            "container-memory-watch.yml",
+            "deploy.yml",
+            "diagnostics.yml",
+            "disk-usage-watch.yml",
+            "es-doc-count-watch.yml",
+            "feed-freshness-watch.yml",
+        }
+        callers = set()
+        for wf in sorted(ROUTER.parent.glob("*.yml")):
+            text = wf.read_text()
+            jobs = re.split(r"(?m)^  (?=[A-Za-z0-9_-]+:\s*$)", text.split("\njobs:\n", 1)[-1])
+            calls = "uses: ./.github/workflows/ci-router.yml" in text
+            if calls:
+                callers.add(wf.name)
+            for job in jobs:
+                line = re.search(r"(?m)^    runs-on: .*self-hosted.*$", job)
+                if line is None or wf.name in direct:
+                    continue
+                name = job.split(":", 1)[0]
+                with self.subTest(workflow=wf.name, job=name):
+                    self.assertTrue(calls)
+                    self.assertRegex(job, r"(?m)^    needs: .*\bci-target\b")
+                    condition = re.search(r"(?m)^    if: .*$", job)
+                    decided = line.group(0) + (condition.group(0) if condition else "")
+                    self.assertRegex(
+                        decided,
+                        r"needs\.ci-target\.outputs\.homeserver == 'true'",
+                    )
+        self.assertEqual(
+            callers,
+            {
+                "containers.yml",
+                "image-security-scan.yml",
+                "pages.yml",
+                "quality.yml",
+                "security.yml",
+            },
+        )
 
     # --- unchanged guarantees ----------------------------------------
 

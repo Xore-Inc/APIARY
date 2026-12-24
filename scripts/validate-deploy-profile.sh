@@ -92,7 +92,7 @@ while IFS= read -r line; do
   line="$(echo "$line" | tr -d '[:space:]')"
   [ -n "$line" ] || continue
   if ! [ -d "$repo_root/arcane/home/honeypot-$line" ]; then
-    fail "profile enables '$line' but no arcane/home/honeypot-$line/ stack exists -- typo or retired stack? The authoritative roster is arcane/manifests/home-production.json (#1502)."
+    fail "profile enables '$line' but no arcane/home/honeypot-$line/ exists -- typo or retired stack? What runs is in swarm/stacks/."
   fi
   enabled["$line"]=1
 done <"$profile"
