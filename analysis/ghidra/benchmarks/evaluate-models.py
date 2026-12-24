@@ -2705,8 +2705,17 @@ BENCHMARK_SAMPLING = {
 HARMONY_SAMPLING = {"repeat_last_n": 256, "repeat_penalty": 1.3}
 # The seven revdeck failures on baronllm-llama3.1:q6_k were repetition loops,
 # not missing stop tokens. A 256-token window still let one loop consume all
-# 16,000 tokens; the same seven prompts stopped with this measured window.
+# 16,000 tokens; the same seven prompts stopped with this measured window. The
+# revdeck slot no longer sends it (production does not); captures still use it.
 REVDECK_SAMPLING = {"repeat_last_n": 4096, "repeat_penalty": 1.3}
+# #4331: a production slot is qualified with what its caller really puts on the
+# wire; whatever is not listed is left to the model file, as it is in
+# production. BENCHMARK_SAMPLING is for comparisons outside these three.
+DEPLOYED_SAMPLING: dict[str, dict[str, Any]] = {
+    "ghidra": {"temperature": 0, "seed": 144},  # ghidra-worker.py's triage call
+    "sessions": {"temperature": 0, "seed": 66},  # llm-worker's analyze()
+    "revdeck": {},  # the upstream client sends no sampling at all
+}
 HARMONY_NUM_PREDICT = 4096
 
 # --- Output budgets, one named constant per slot ---------------------------
@@ -2836,11 +2845,16 @@ def qualification_request(slot: str, context: int) -> dict[str, Any]:
     is for. So a manifest still declaring 8192 or 2048 is refused -- it has to
     be updated to the numbers the harness runs at, deliberately.
     """
-    return {
+    request = {
         **QUALIFICATION_REQUEST,
         "output_tokens": budget_for(slot),
         "context_tokens": num_ctx_for(context),
     }
+    if slot in DEPLOYED_SAMPLING:
+        sampling = DEPLOYED_SAMPLING[slot]
+        request["temperature"] = sampling.get("temperature", "upstream-default")
+        request["seed"] = sampling.get("seed", "upstream-uncontrolled")
+    return request
 
 
 def prompt_fixture_sources(slot: str) -> tuple[Path, ...]:
@@ -2994,7 +3008,7 @@ def chat(
     parser: Callable[[str], Any] | None = None,
     tools: Sequence[Any] | None = None,
     transport: Callable[..., dict[str, Any]] | None = None,
-    sampling: dict[str, Any] | None = None,
+    slot: str | None = None,
 ) -> dict[str, Any]:
     """Single choke point for every model call, and therefore the only place a
     transcript has to be written. `body` below is the literal request posted to
@@ -3022,13 +3036,11 @@ def chat(
         "think": False,
         "keep_alive": "10m",
         "options": {
-            **BENCHMARK_SAMPLING,
+            **DEPLOYED_SAMPLING.get(slot, {**BENCHMARK_SAMPLING, "seed": 144}),
             "num_ctx": context,
             "num_predict": num_predict,
-            "seed": 144,
         },
     }
-    body["options"].update(sampling or {})
     started = time.monotonic()
     post = transport if transport is not None else request_json
     cli_mode = getattr(post, "is_coding_cli", False)
@@ -3434,6 +3446,7 @@ def score_triage(
                 num_ctx_for(context),
                 True,
                 num_predict=budget_for("ghidra"),
+                slot="ghidra",
                 recorder=recorder,
                 case=case.name,
                 workflow=workflow,
@@ -3599,6 +3612,7 @@ def score_sessions(
             num_ctx_for(context),
             schema,
             num_predict=budget_for("sessions"),
+            slot="sessions",
             recorder=recorder,
             case=case.name,
             workflow="session_analysis",
@@ -3710,7 +3724,7 @@ def score_revdeck(
             case=case.name,
             workflow="rev_analysis",
             transport=transport,
-            sampling=REVDECK_SAMPLING,
+            slot="revdeck",
         )
         results.append(_score_revdeck_case(case, raw))
     return results
@@ -4771,6 +4785,7 @@ def context_probe(
         num_ctx_for(context),
         True,
         num_predict=budget_for("ghidra"),
+        slot="ghidra",
         recorder=recorder,
         case="context_probe",
         workflow="context_probe",

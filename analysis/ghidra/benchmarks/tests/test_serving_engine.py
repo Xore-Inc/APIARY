@@ -1802,13 +1802,9 @@ class TranslationTest(unittest.TestCase):
             raw_arguments,
         )
 
-    def test_revdeck_uses_the_sampling_that_stopped_the_captured_loop(self):
-        """revdeck must go out with its own sampling.
-
-        The captured `revdeck-prose` request is the one a revdeck body really
-        produced, so asserting the harness reproduces its `options` proves the
-        per-slot exception is actually on the wire -- not merely defined in
-        `REVDECK_SAMPLING` and never applied.
+    def test_revdeck_goes_out_with_the_deployed_sampling(self):
+        """The upstream Rev-Deck client sends no sampling, so the harness sends
+        none either (#4331): the model file decides, as it does in production.
         """
         captured = LLAMACPP_CAPTURES["revdeck-prose"]
         case = next(case for case in evaluate_models.REV_CASES if case.name == "process-injection")
@@ -1826,16 +1822,7 @@ class TranslationTest(unittest.TestCase):
                 transport=transport,
             )
 
-        self.assertEqual(
-            requests[0]["options"]["repeat_penalty"],
-            evaluate_models.REVDECK_SAMPLING["repeat_penalty"],
-        )
-        self.assertEqual(
-            requests[0]["options"]["repeat_last_n"],
-            evaluate_models.REVDECK_SAMPLING["repeat_last_n"],
-        )
-        # The other slots keep their own sampling; the exception is not global.
-        self.assertNotEqual(evaluate_models.REVDECK_SAMPLING, evaluate_models.HARMONY_SAMPLING)
+        self.assertEqual(set(requests[0]["options"]), {"num_ctx", "num_predict"})
         self.assertEqual(captured["raw_response"]["choices"][0]["finish_reason"], "stop")
 
 
