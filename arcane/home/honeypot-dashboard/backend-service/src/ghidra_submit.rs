@@ -6,10 +6,13 @@
 //! disassembles anything with code in it, including payloads the sandbox
 //! refuses to detonate.
 
-use axum::{http::StatusCode, Json};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::caller_limits::{self, Kind, ShareError};
 use crate::host_fs::{host, Root};
 use crate::payload_paths::resolve_payload;
 use crate::sandbox_submit::create_request_marker;
@@ -32,12 +35,26 @@ pub struct SubmitBody {
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
         (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
         (status = 503, description = "A dependency this route needs is not configured or not reachable.", body = String, content_type = "text/plain"),
+        (status = 429, description = "The account is at its submission limit or its share of the queue; `Retry-After` says when the window opens.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 415, description = "The `Content-Type` is not `application/json`; the extractor refused the body before the handler ran.", body = String, content_type = "text/plain"),
         (status = 422, description = "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an unresolvable scope or an unexpected storage failure).", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
-pub async fn submit(Json(body): Json<SubmitBody>) -> (StatusCode, Json<Value>) {
+pub async fn submit(headers: HeaderMap, Json(body): Json<SubmitBody>) -> Response {
+    let caller = caller_limits::caller(&headers);
+    let slot = match caller_limits::take(Kind::GhidraSubmit, &caller) {
+        Ok(slot) => slot,
+        Err(limited) => return limited.into_response(),
+    };
+    let answer = queue(&caller, body);
+    if answer.0 != StatusCode::OK {
+        caller_limits::give_back(slot);
+    }
+    answer.into_response()
+}
+
+fn queue(caller: &str, body: SubmitBody) -> (StatusCode, Json<Value>) {
     let hash = body.hash.to_lowercase();
     if !crate::payload_paths::is_valid_hash(&hash) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid payload hash"})));
@@ -65,8 +82,9 @@ pub async fn submit(Json(body): Json<SubmitBody>) -> (StatusCode, Json<Value>) {
             Json(json!({"error": "Ghidra analysis queue is full; retry later"})),
         );
     }
-    match create_request_marker(Root::GhidraRequests, &hash) {
+    match caller_limits::queue_ghidra(caller, &hash, || create_request_marker(Root::GhidraRequests, &hash)) {
         Ok(()) => (StatusCode::OK, Json(json!({"queued": true}))),
-        Err(reason) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": reason}))),
+        Err(refused @ ShareError::Full) => (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": refused.to_string()}))),
+        Err(reason) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": reason.to_string()}))),
     }
 }

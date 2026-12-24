@@ -233,6 +233,8 @@ pub struct Metrics {
     pub(crate) report_retries: AtomicU64,
     pub(crate) geo_rejections: AtomicU64,
     pub(crate) geo_live_fallbacks: AtomicU64,
+    /// Verified assertions that did not name their request's query (`htq`).
+    pub(crate) assertions_without_query: AtomicU64,
 }
 
 impl Default for Metrics {
@@ -252,6 +254,7 @@ impl Metrics {
             report_retries: AtomicU64::new(0),
             geo_rejections: AtomicU64::new(0),
             geo_live_fallbacks: AtomicU64::new(0),
+            assertions_without_query: AtomicU64::new(0),
         }
     }
 
@@ -307,6 +310,7 @@ impl Metrics {
             ("report_retries", &self.report_retries),
             ("geo_rejected_publications", &self.geo_rejections),
             ("geo_live_fallbacks", &self.geo_live_fallbacks),
+            ("assertions_without_query", &self.assertions_without_query),
         ] {
             out.push_str(&format!("# TYPE apiary_backend_{name}_total counter\napiary_backend_{name}_total {}\n", counter.load(Ordering::Relaxed)));
         }

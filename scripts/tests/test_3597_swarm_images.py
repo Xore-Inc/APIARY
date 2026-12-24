@@ -24,6 +24,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import yaml
@@ -256,6 +257,11 @@ class RealTree(unittest.TestCase):
         errors, report = mod.check_completeness(REPO)
         self.assertEqual(errors, [], "\n".join(errors))
         self.assertTrue(report)
+
+    def test_an_image_has_one_publisher(self):
+        with unittest.mock.patch.dict(mod.PUBLISHED_ELSEWHERE, {"backend-service": "Xore-Inc/x"}):
+            errors, _ = mod.check_completeness(REPO)
+        self.assertEqual(len([e for e in errors if "Xore-Inc/x publishes it" in e]), 1, errors)
 
     def test_repo_has_no_unpinned_stack_files(self):
         errors, _ = mod.check_stacks(REPO)

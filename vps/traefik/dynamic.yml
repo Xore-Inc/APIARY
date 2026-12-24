@@ -39,7 +39,7 @@
 # socat-hp-tanner         :8091   →  10.8.0.2:19091 (tanner_web :8091) [swarm stack edge-tanner, #3595]
 # socat-hp-evebox         :5636   →  10.8.0.2:19636 (evebox :5636) [swarm stack edge-evebox, #3595]
 # socat-hp-arkime         :8005   →  10.8.0.2:19080 (arkime viewer :8005) [swarm stack edge-arkime, #3595]
-# socat-hp-keycloak       :8080   →  10.8.0.2:18080 (Keycloak :8080)
+# socat-hp-keycloak       :8080   →  10.8.0.2:18080 (Keycloak :8080), reached as tasks.<name>
 #
 # Traefik dashboard — localhost only:
 #   curl http://localhost:8080/dashboard/
@@ -178,6 +178,16 @@ http:
       tls:
         options: modern
       middlewares: [security-headers]
+
+    # #5167: the project's front page (stack `website`). An exact host, so it
+    # wins over the decoys' catch-all; every other name goes where it went.
+    website:
+      rule: "Host(`apiary.honeypot.example`)"
+      entryPoints: [websecure]
+      service: website
+      tls:
+        options: modern
+      middlewares: [website-headers]
 
     # #1511: Cloudflare's proxy only carries a fixed allowlist of
     # non-standard ports for orange-cloud records -- galah's own raw port
@@ -505,6 +515,12 @@ http:
           - url: "http://socat-hp-hellpot:8084"
         passHostHeader: true
 
+    website:
+      loadBalancer:
+        servers:
+          - url: "http://apiary-website:8080"
+        passHostHeader: true
+
     honeypot-galah:
       loadBalancer:
         servers:
@@ -557,7 +573,7 @@ http:
     keycloak-candidate:
       loadBalancer:
         servers:
-          - url: "http://socat-hp-keycloak:8080"
+          - url: "http://tasks.socat-hp-keycloak:8080"
         passHostHeader: true
 
     honeypot-web:
@@ -676,6 +692,16 @@ http:
         stsPreload: true
         customResponseHeaders:
           X-Powered-By: ""
+          Server: ""
+
+    # #5167: the front page's image sends its own, stricter headers; only what
+    # belongs to the host is added here.
+    website-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        customResponseHeaders:
           Server: ""
 
     # Identical to security-headers except X-Frame-Options: SAMEORIGIN in

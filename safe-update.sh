@@ -2,10 +2,9 @@
 set -euo pipefail
 
 # #267: nothing in this repo's deploy path takes a snapshot before mutating
-# anything. Per docs/CI-CD.md, home deployment does `docker compose up -d
-# --build` on every push -- if a bad deploy needs rolling back, or `.env`/
-# config drift needs to be diffed against what was actually running, there
-# is nothing to compare against except `git log` archaeology after the fact.
+# anything. If a bad deploy needs rolling back, or `.env`/config drift needs to
+# be diffed against what was actually running, there is nothing to compare
+# against except `git log` archaeology after the fact.
 #
 # This is the lightweight "about to deploy, keep a snapshot in case this is
 # bad" step -- read-only, no stack stop/wipe/restart, safe to run before any
@@ -74,4 +73,4 @@ log ""
 log "rollback path if the next deploy goes bad:"
 log "  git -C '$STACK_DIR' checkout \$(cat '$snapshot_dir/git-head-sha.txt')"
 log "  # restore any .env drift you actually want back from $snapshot_dir/env/"
-log "  # then redeploy each affected stack: docker compose -f compose.yml up -d --build"
+log "  # then redeploy each affected stack from that commit: python3 -I ops/swarm/stackctl.py deploy <stack>"

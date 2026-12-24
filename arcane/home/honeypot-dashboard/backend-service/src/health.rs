@@ -24,14 +24,6 @@ pub struct SensorHealth {
     /// speaks rather than a flat hour for the whole fleet — see
     /// `sensor_state` for why (#1931).
     pub state: String,
-    /// #3908: documents in Zeek's per-PDU Modbus log from this sensor, all
-    /// time. They are NOT in `documents` (or in any total on this page):
-    /// one doc per Modbus request or response from a few dozen pollers was
-    /// 59 % of every event and made this page take 14 s. Present only on
-    /// the sensors that write that log, so the zeek rows can still say
-    /// where the rest of their data went.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub modbus_pdus: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -152,11 +144,6 @@ pub struct SourceHealth {
     /// operator UIs, link-local and loopback). Not attacker traffic, so not in
     /// `unattributed_24h`; shown as its own line.
     pub fleet_internal_24h: u64,
-    /// #3908: all documents in Zeek's per-PDU Modbus log
-    /// (`es::MODBUS_DETAIL_INDICES`), counted separately because every
-    /// other figure here leaves them out; the per-sensor split is on the
-    /// zeek rows' `modbus_pdus`. 0 when the count could not be read.
-    pub modbus_pdus: u64,
     /// Payload Workbench runs the reconcile sweep has not finished (see
     /// `WorkbenchHealth`). Shown here because this is the page an operator
     /// opens when analysis results stop arriving.
@@ -402,44 +389,6 @@ async fn gpu_queue_health(state: &AppState) -> GpuQueueHealth {
         Ok(jobs) => gpu_queue_health_from(&jobs, chrono::Utc::now()),
         Err(_) => GpuQueueHealth::default(),
     }
-}
-
-/// Total and per-sensor document counts of the per-PDU Modbus log (#3908).
-/// A cheap read on its own: no query, one terms aggregation on a field
-/// that is constant per index. A failure degrades to "unknown" (all zero)
-/// rather than failing the page.
-async fn modbus_pdu_counts(state: &AppState) -> (u64, std::collections::HashMap<String, u64>) {
-    // #3910: an all-time count, so the worker's snapshot serves it.
-    if let Some(snapshot) = crate::page_rollup::read(state, crate::page_rollup::SOURCE_HEALTH_MODBUS).await {
-        return parse_modbus_pdu_counts(&snapshot);
-    }
-    match state.es.search_index(crate::es::MODBUS_DETAIL_INDICES, modbus_pdu_body()).await {
-        Ok(result) => parse_modbus_pdu_counts(&result),
-        Err(error) => {
-            tracing::warn!(%error, "source-health: modbus PDU count failed");
-            (0, Default::default())
-        }
-    }
-}
-
-/// The Modbus PDU count behind `source-health`, shared with its snapshot.
-pub(crate) fn modbus_pdu_body() -> serde_json::Value {
-    json!({
-        "size": 0,
-        "track_total_hits": true,
-        "aggs": {"sensors": {"terms": {"field": "event.sensor", "size": 10}}}
-    })
-}
-
-fn parse_modbus_pdu_counts(result: &serde_json::Value) -> (u64, std::collections::HashMap<String, u64>) {
-    let total = result["hits"]["total"]["value"].as_u64().unwrap_or(0);
-    let per_sensor = result["aggregations"]["sensors"]["buckets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|bucket| Some((bucket["key"].as_str()?.to_string(), bucket["doc_count"].as_u64()?)))
-        .collect();
-    (total, per_sensor)
 }
 
 /// Uptime + memory from /proc/self — zeroes off Linux or on parse failure
@@ -737,10 +686,10 @@ const RECENT_WINDOW: &str = "now-1h";
 async fn sensor_activity(state: &AppState) -> anyhow::Result<serde_json::Value> {
     match crate::page_rollup::read(state, crate::page_rollup::SOURCE_HEALTH).await {
         Some(snapshot) => {
-            let recent = state.es.search_agg(recent_body()).await?;
+            let recent = state.es.search(recent_body()).await?;
             Ok(with_recent(&snapshot, &recent))
         }
-        None => state.es.search_agg(all_time_body()).await,
+        None => state.es.search(all_time_body()).await,
     }
 }
 
@@ -801,10 +750,7 @@ pub async fn source_health(State(state): State<AppState>) -> Result<Json<SourceH
 /// summary's conditions as well as the page.
 pub(crate) async fn read_source_health(state: &AppState) -> Result<SourceHealth, (StatusCode, String)> {
     let state = state.clone();
-    // #3908: the fleet-wide aggregation skips the per-PDU Modbus log, which
-    // is counted on its own beside it.
-    let (result, (modbus_pdus, modbus_per_sensor)) = tokio::join!(sensor_activity(&state), modbus_pdu_counts(&state));
-    let result = result.map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let result = sensor_activity(&state).await.map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
 
     let cluster_status = state.es.cluster_status().await;
     let total_documents = result["hits"]["total"]["value"].as_u64().unwrap_or(0);
@@ -839,7 +785,6 @@ pub(crate) async fn read_source_health(state: &AppState) -> Result<SourceHealth,
                     let recent_7d = bucket["recent"]["doc_count"].as_u64().unwrap_or(0);
                     let sensor = bucket["key"].as_str().unwrap_or("").to_string();
                     SensorHealth {
-                        modbus_pdus: modbus_per_sensor.get(&sensor).copied(),
                         sensor,
                         documents: bucket["doc_count"].as_u64().unwrap_or(0),
                         last_seen: bucket["last"]["value_as_string"].as_str().unwrap_or("").to_string(),
@@ -871,7 +816,6 @@ pub(crate) async fn read_source_health(state: &AppState) -> Result<SourceHealth,
         webhook: crate::webhook_delivery::summary(&state.es).await,
         unattributed_24h: result["aggregations"]["unattributed"]["doc_count"].as_u64().unwrap_or(0),
         fleet_internal_24h: result["aggregations"]["fleet_internal"]["doc_count"].as_u64().unwrap_or(0),
-        modbus_pdus,
         workbench,
         gpu_queue,
         sandbox_isolation: sandbox_isolation_from(crate::analyzer_readiness::load().as_ref(), chrono::Utc::now()),
@@ -939,22 +883,6 @@ mod tests {
         let recent = super::recent_body();
         assert_eq!(recent["query"]["bool"]["filter"][0]["range"]["@timestamp"]["gte"], "now-1h");
         assert_eq!(recent["query"]["bool"]["must_not"], body["query"]["bool"]["must_not"]);
-    }
-
-    #[test]
-    fn modbus_pdu_counts_read_total_and_per_sensor() {
-        let result = serde_json::json!({
-            "hits": {"total": {"value": 218_332_307u64, "relation": "eq"}},
-            "aggregations": {"sensors": {"buckets": [
-                {"key": "zeek", "doc_count": 178_222_049u64},
-                {"key": "zeek-proxy", "doc_count": 40_110_258u64}
-            ]}}
-        });
-        let (total, per_sensor) = super::parse_modbus_pdu_counts(&result);
-        assert_eq!(total, 218_332_307);
-        assert_eq!(per_sensor.get("zeek"), Some(&178_222_049));
-        assert_eq!(per_sensor.get("zeek-proxy"), Some(&40_110_258));
-        assert_eq!(super::parse_modbus_pdu_counts(&serde_json::Value::Null), (0, Default::default()));
     }
 
     // Rates measured on the live fleet, 2026-08-25.

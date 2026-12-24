@@ -10,7 +10,7 @@ description: >-
   connections, and the incident stream with its own index.
 issues: [565, 747, 3587, 3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-dionaea@sha256:71ff02cbae5dc7cc8daf2c6a314bcd52eb734b8a541c6c9887220587f39e4d22
+  ref: ghcr.io/xore-inc/honeypot-dionaea@sha256:33365d8d55951aacbb945123774c489e8dd1012cfaacd733e8f53caf4179c249
   source: arcane/home/honeypot-dionaea/dionaea
 stack:
   name: sensor-dionaea
@@ -72,7 +72,7 @@ stack:
   compose:
     services:
       dionaea:
-        image: ghcr.io/xore-inc/honeypot-dionaea@sha256:71ff02cbae5dc7cc8daf2c6a314bcd52eb734b8a541c6c9887220587f39e4d22
+        image: ghcr.io/xore-inc/honeypot-dionaea@sha256:33365d8d55951aacbb945123774c489e8dd1012cfaacd733e8f53caf4179c249
         entrypoint:
           - /bin/sh
           - -c
@@ -206,6 +206,8 @@ stack:
         cap_add: [NET_BIND_SERVICE, CHOWN, SETUID, SETGID, DAC_OVERRIDE]
         security_opt: [no-new-privileges:true]
         networks: [decoy]
+        # #4800: a greeting proves the event loop runs; a connect does not (see
+        # arcane/home/honeypot-dionaea/compose.yml).
         healthcheck:
           test:
             - CMD
@@ -213,7 +215,9 @@ stack:
             - -c
             - |
               import socket
-              socket.create_connection(('127.0.0.1', 445), 3).close()
+              s = socket.create_connection(('127.0.0.1', 21), 3)
+              assert s.recv(1)
+              s.close()
               import os, sys
               stat_path = '/sys/fs/cgroup/memory.stat'
               max_path = '/sys/fs/cgroup/memory.max'

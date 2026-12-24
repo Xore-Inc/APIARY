@@ -38,34 +38,13 @@ VPS_HOST="${VPS_HOST:-vps}"
 VPS_SECRETS_DIR="${VPS_SECRETS_DIR:-/root/vps/secrets/oidc}"
 ADMIN_ID="${KEYCLOAK_ADMIN_CLIENT_ID:-apiary-ops-admin}"
 
-# client id -> vps/docker-compose.yml service/container name of its
-# oauth2-proxy gateway sidecar (not always a plain "oidc-<client>" prefix --
-# traefik-dashboard's is oidc-traefik, not oidc-traefik-dashboard). Two
-# entries have rotted out from under this map before, each the same way: its
-# gateway got decommissioned elsewhere in the repo and nothing here noticed.
-# A different, now-retired gateway pair lived here until #1194
-# decommissioned it (removed by #2195, two days after this script landed);
-# apiary-dashboard/oidc-dashboard lived here until #1026's follow-up retired
-# that compose service three weeks before anyone noticed this map still
-# targeted it (#2368). Either kind turns the closing `docker compose up -d
-# --force-recreate` into a guaranteed reject, since Compose validates every
-# named service before recreating any of them -- so a single stale row
-# silently blocks every *valid* gateway from ever picking up its rotated
-# secret. The pre-flight check below guards against a repeat: a
-# listed-but-decommissioned client aborts loudly before any writes instead
-# of quietly wedging the whole run again.
-declare -A CLIENT_CONTAINERS=(
-  [kibana]=oidc-kibana               # Kibana's oauth2-proxy gateway
-  [evebox]=oidc-evebox               # EveBox's oauth2-proxy gateway
-  [arkime]=oidc-arkime               # Arkime's oauth2-proxy gateway
-  [tanner]=oidc-tanner               # TANNER's oauth2-proxy gateway
-  ["traefik-dashboard"]=oidc-traefik # Traefik dashboard's oauth2-proxy gateway
-)
-# #3595 (#3587 phase H step 4): client id -> the swarm service that runs its
-# gateway now (swarm/stacks/edge-*, vps-edge). The gateway mounts the same
-# secrets directory, so after the write it only needs a restart. The Compose
-# service above stays the rollback: it is recreated only when the swarm
-# service does not exist (stack paused/removed and the Compose copy back).
+# client id -> the swarm service that runs its oauth2-proxy gateway
+# (swarm/stacks/edge-*, vps-edge; traefik-dashboard's is vps-edge_oidc-traefik).
+# The gateway mounts the secrets directory, so after the write it only needs a
+# restart. A gateway that is retired must leave this map in the same change:
+# stale rows blocked the restart of every valid gateway twice (#2195, #2368).
+# The pre-flight check below aborts before any write when the realm no longer
+# has a listed client.
 declare -A CLIENT_SERVICES=(
   [kibana]=edge-kibana_oidc
   [evebox]=edge-evebox_oidc
@@ -73,33 +52,28 @@ declare -A CLIENT_SERVICES=(
   [tanner]=edge-tanner_oidc
   ["traefik-dashboard"]=vps-edge_oidc-traefik
 )
-CLIENTS=("${!CLIENT_CONTAINERS[@]}")
+CLIENTS=("${!CLIENT_SERVICES[@]}")
 
 kc_login "${ADMIN_ID}" "${KEYCLOAK_SECRETS_DIR}/admin-client-secret"
 
 # #2195: validate the hand-maintained map against the realm's own client
 # list BEFORE syncing anything. A listed-but-decommissioned client used to
-# fail silently at both ends at once: every run printed "SKIP <client>",
-# set fail=1, and exited 1 forever after (so a real missing-client SKIP
-# could never stand out), while the dead gateway still rode along in the
-# recreate step and made docker compose reject it outright -- even
-# validly-synced gateways were then never restarted until someone stepped
-# in by hand. One loud abort before any writes replaces both failure modes;
-# when this fires the MAP above has drifted from the realm and needs
-# editing, not a rerun.
+# fail silently: every run printed "SKIP <client>" and exited 1 forever after,
+# so a real missing-client SKIP could never stand out. When this fires the map
+# above has drifted from the realm and needs editing, not a rerun.
 realm_clients="$(kc_api GET "/${REALM}/clients" | kc_json '"\n".join(c["clientId"] for c in d)')"
 missing=()
 for client in "${CLIENTS[@]}"; do
   grep -qxF "$client" <<<"$realm_clients" || missing+=("$client")
 done
 if ((${#missing[@]})); then
-  printf 'ABORT: listed in CLIENT_CONTAINERS but absent from realm %s: %s\n' \
+  printf 'ABORT: listed in CLIENT_SERVICES but absent from realm %s: %s\n' \
     "$REALM" "${missing[*]}" >&2
   exit 2
 fi
 
 fail=0
-synced_containers=()
+synced_services=()
 for client in "${CLIENTS[@]}"; do
   uuid="$(kc_client_uuid "${REALM}" "${client}")"
   if [[ -z "$uuid" ]]; then
@@ -128,31 +102,24 @@ for client in "${CLIENTS[@]}"; do
     chown root:65532 '${VPS_SECRETS_DIR}/${client}/client-secret' && \
     chmod 440 '${VPS_SECRETS_DIR}/${client}/client-secret'" <"${kc_tmp}/${client}.secret"
   rm -f "${kc_tmp}/${client}.secret"
-  synced_containers+=("${CLIENT_SERVICES[$client]}:${CLIENT_CONTAINERS[$client]}")
+  synced_services+=("${CLIENT_SERVICES[$client]}")
   echo "synced $client"
 done
 
-# #2195: recreate ONLY gateways whose secret actually changed hands this
-# run. The old always-full list is what let a stale entry turn "every sync
-# ok, restart rejected by compose" into "nothing restarted". An empty set
-# means every row skipped -- say so rather than calling compose with zero
-# services.
-if ((${#synced_containers[@]})); then
-  # One "<swarm service>:<compose service>" word per synced gateway: restart
-  # the swarm service when it exists, else recreate the Compose rollback
-  # copy (all Compose ones on one command line, as before).
-  ssh "$VPS_HOST" "set -e; cd /root/vps; compose=''
-    for pair in ${synced_containers[*]}; do
-      svc=\${pair%%:*}; ctr=\${pair#*:}
-      if docker service inspect \"\$svc\" >/dev/null 2>&1; then
-        docker service update --force --quiet \"\$svc\" >/dev/null && echo \"restarted \$svc\"
+# #2195: restart ONLY gateways whose secret actually changed hands this run. A
+# service that is missing is reported and doesn't stop the others (#2368).
+if ((${#synced_services[@]})); then
+  ssh "$VPS_HOST" "rc=0
+    for svc in ${synced_services[*]}; do
+      if docker service update --force --quiet \"\$svc\" >/dev/null; then
+        echo \"restarted \$svc\"
       else
-        compose=\"\$compose \$ctr\"
+        echo \"FAILED to restart \$svc\" >&2; rc=1
       fi
     done
-    if [ -n \"\$compose\" ]; then docker compose --profile legacy up -d --force-recreate \$compose; fi"
+    exit \$rc" || fail=1
 else
-  echo "no secrets synced; skipping gateway recreation" >&2
+  echo "no secrets synced; nothing to restart" >&2
 fi
 
 exit "$fail"

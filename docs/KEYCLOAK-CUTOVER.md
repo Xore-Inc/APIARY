@@ -26,7 +26,7 @@ Status: accepted Phase 0 decision record for #976 and epic #986.
 >   `docs/research/518-smoke-test-research.md` record), never in `vps/` or
 >   `arcane/`. No `forward-auth`/`forwardAuth` middleware reference remains
 >   under `vps/` or `arcane/`.
-> - The `Xore/auth-backend` line below is accurate as written and should not be
+> - The `Xore-Inc/auth-backend` line below is accurate as written and should not be
 >   read as a live dependency: the *runtime* is retired and only the
 >   presentation-only theme is still sourced from that repository, which is
 >   what `docs/SENSORS.md` and `docs/KEYCLOAK-OPERATIONS.md` already say.
@@ -36,11 +36,11 @@ Status: accepted Phase 0 decision record for #976 and epic #986.
 > [`KEYCLOAK-OPERATIONS.md`](KEYCLOAK-OPERATIONS.md).
 
 Implementation and operations are documented in
-[`KEYCLOAK-OPERATIONS.md`](KEYCLOAK-OPERATIONS.md). `Xore/auth-backend` owns
+[`KEYCLOAK-OPERATIONS.md`](KEYCLOAK-OPERATIONS.md). `Xore-Inc/auth-backend` owns
 exactly the presentation-only `themes/apiary` Keycloak theme, checked out
 read-only into the APIARY deployment at build/install time -- see
-[`Xore/auth-backend#96`](https://github.com/Xore/auth-backend/issues/96) (that
-repo's own epic) and [`Xore/auth-backend#91`](https://github.com/Xore/auth-backend/issues/91)
+[`Xore-Inc/auth-backend#96`](https://github.com/Xore-Inc/auth-backend/issues/96) (that
+repo's own epic) and [`Xore-Inc/auth-backend#91`](https://github.com/Xore-Inc/auth-backend/issues/91)
 (the theme build itself). APIARY owns every other row in the matrix below,
 including Keycloak's own deployment, realm, and routing.
 

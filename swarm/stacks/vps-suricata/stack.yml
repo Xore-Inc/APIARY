@@ -1,10 +1,8 @@
 # #3595 (#3587 phase H, step 2): Suricata on the VPS as a stack pinned to the
-# edge node: the sensor itself, its rules refresh and its log maintenance.
-# Same work as the `suricata`, `suricata-rules-refresh` and
-# `suricata-log-maintenance` services of vps/docker-compose.yml, which stay
-# defined behind `profiles: [legacy]` as the rollback (README.md next to this
-# file). `suricata-update`, the deploy-time one-shot that fills the rules
-# volume, stays a Compose service (swarm jobs loop on this cluster, #4910).
+# edge node: the sensor itself, its rules refresh and its log maintenance. Same
+# work as under Compose before. `suricata-update`, the deploy-time one-shot that
+# fills the rules volume, stays a Compose service (swarm jobs loop on this
+# cluster, #4910).
 #
 # Differences a stack forces, and what covers them:
 # - network_mode: host is the external `host` network (`name: host`), as in
@@ -56,7 +54,7 @@ x-deploy: &deploy
 
 services:
   suricata:
-    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:bace05214c642985ac645130840c0b010be45b17c83b344f06a94f257cc3fa72
+    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:770a6ae67dc0de1014c3d46adcd8a1f85ddcc766baa122f70dd3b21c4eb560ba
     entrypoint: ["/bin/bash", "-c"]
     command:
       - >-
@@ -114,7 +112,7 @@ services:
         apiary.pause.reason: "passive IDS: a pause only leaves a gap in eve.json and the pcaps"
 
   rules-refresh:
-    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:bace05214c642985ac645130840c0b010be45b17c83b344f06a94f257cc3fa72
+    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:770a6ae67dc0de1014c3d46adcd8a1f85ddcc766baa122f70dd3b21c4eb560ba
     entrypoint: ["/bin/sh", "/usr/local/bin/suricata-rules-refresh.sh"]
     # Fetches the rule sources over the VPS's own network path, as before.
     networks: [hostnet]

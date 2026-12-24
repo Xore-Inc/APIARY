@@ -15,9 +15,12 @@ ExecStart=/usr/local/libexec/apiary-backup-essentials.sh
 # The archive holds every secret in the fleet. Keep it 0600 all the way
 # through, on every filesystem that can express it.
 UMask=0077
-# The run is entirely network + read-only-remote; it writes only to its
-# destinations and a private temp dir.
-PrivateTmp=false
+# Secrets are collected here before they are encrypted: a folder in memory that
+# may not be swapped out and is gone after the run (#5105).
+RuntimeDirectory=apiary-backup-run
+RuntimeDirectoryMode=0700
+Environment=MEMORY_DIR=/run/apiary-backup-run
+MemorySwapMax=0
 NoNewPrivileges=true
 TimeoutStartSec=1800
 

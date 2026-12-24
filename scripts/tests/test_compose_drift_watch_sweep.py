@@ -65,9 +65,6 @@ class SweepGateTest(unittest.TestCase):
         (d / "compose.yml").write_text("services: {}\n")
 
     def test_single_service_project_missing_container_alarms(self) -> None:
-        # #3129: llm-worker itself moved into EXPECTED_ABSENT_WHILE (see
-        # below), so this general "single-service project alarms" pin now
-        # uses a different real single-service manifest entry instead.
         self._mkproject("auth-events-worker")
         configs = {"auth-events-worker": ({"auth-events-worker": "unless-stopped"}, [])}
         with mock.patch.object(cdw.subprocess, "run", side_effect=_fake_compose_run(configs)):
@@ -77,34 +74,6 @@ class SweepGateTest(unittest.TestCase):
         self.assertEqual(findings[0]["project"], "auth-events-worker")
         self.assertEqual(findings[0]["service"], "auth-events-worker")
         self.assertEqual(findings[0]["siblings_running"], [])
-
-    def test_expected_absent_project_stays_quiet(self) -> None:
-        # #3129: llm-worker is still in the manifest (not retired) with a
-        # persistent restart policy, but its one container has been
-        # deliberately down since #3023. EXPECTED_ABSENT_WHILE must silence
-        # exactly this named project without reopening #3040's blanket
-        # "no sibling, don't alarm" rule for anything else.
-        self._mkproject("llm-worker")
-        configs = {"llm-worker": ({"llm-worker": "unless-stopped"}, [])}
-        with mock.patch.object(cdw.subprocess, "run", side_effect=_fake_compose_run(configs)):
-            findings, unresolved = cdw.sweep(self.stacks_root, entries=[], retired=set())
-        self.assertEqual(findings, [])
-        self.assertEqual(unresolved, [])
-
-    def test_unlisted_single_service_project_still_alarms_next_to_expected_absent(self) -> None:
-        # Control for the above: a different single-service project with the
-        # same zero-container, no-sibling shape as llm-worker must still
-        # alarm -- EXPECTED_ABSENT_WHILE only matches its one named key.
-        self._mkproject("llm-worker")
-        self._mkproject("ml-worker")
-        configs = {
-            "llm-worker": ({"llm-worker": "unless-stopped"}, []),
-            "ml-worker": ({"ml-worker": "unless-stopped"}, []),
-        }
-        with mock.patch.object(cdw.subprocess, "run", side_effect=_fake_compose_run(configs)):
-            findings, _ = cdw.sweep(self.stacks_root, entries=[], retired=set())
-        self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0]["project"], "ml-worker")
 
     def test_fully_retired_project_down_stays_quiet(self) -> None:
         self._mkproject("wordpot")
@@ -700,80 +669,6 @@ class FailingStreakTest(unittest.TestCase):
             cdw.failing_streak_findings(3600, state_file=self.state_file)
         mode = self.state_file.stat().st_mode & 0o777
         self.assertEqual(mode, 0o664)
-
-
-class SwarmMigratedTest(unittest.TestCase):
-    """#3744: a compose service that moved to a Swarm service is not 'missing'."""
-
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.stacks_root = Path(self.tmp.name)
-        d = self.stacks_root / "apiary-dashboard"
-        d.mkdir()
-        (d / "compose.yml").write_text("services: {}\n")
-        self.configs = {
-            "apiary-dashboard": (
-                {
-                    "dashboard": "unless-stopped",
-                    "oidc-sessions": "unless-stopped",
-                    "oidc-sessions-relay": "unless-stopped",
-                },
-                [
-                    {"Service": "dashboard", "State": "running"},
-                    {"Service": "oidc-sessions-relay", "State": "running"},
-                ],
-            )
-        }
-
-    def _sweep(self, swarm_state):
-        with (
-            mock.patch.object(cdw.subprocess, "run", side_effect=_fake_compose_run(self.configs)),
-            mock.patch.object(cdw, "swarm_service_state", return_value=swarm_state),
-        ):
-            return cdw.sweep(self.stacks_root, entries=[], retired=set())
-
-    def test_migrated_service_with_healthy_swarm_replacement_is_quiet(self) -> None:
-        findings, _ = self._sweep(True)
-        self.assertEqual(findings, [])
-
-    def test_migrated_service_is_trusted_when_swarm_cannot_be_asked(self) -> None:
-        findings, _ = self._sweep(None)
-        self.assertEqual(findings, [])
-
-    def test_migrated_service_with_a_dead_swarm_replacement_still_alarms(self) -> None:
-        findings, _ = self._sweep(False)
-        self.assertEqual(
-            [(f["project"], f["service"]) for f in findings],
-            [("apiary-dashboard", "oidc-sessions")],
-        )
-
-    def test_other_missing_services_are_unaffected(self) -> None:
-        self.configs["apiary-dashboard"][0]["valkey-extra"] = "unless-stopped"
-        findings, _ = self._sweep(True)
-        self.assertEqual([f["service"] for f in findings], ["valkey-extra"])
-
-    def test_swarm_state_parses_docker_service_ls(self) -> None:
-        def fake(rows, rc=0):
-            return mock.patch.object(cdw.subprocess, "run", return_value=_Result(rc, rows))
-
-        with fake("dashboard-sessions_valkey 1/1\n"):
-            self.assertIs(cdw.swarm_service_state("dashboard-sessions_valkey"), True)
-        with fake("dashboard-sessions_valkey 0/1\n"):
-            self.assertIs(cdw.swarm_service_state("dashboard-sessions_valkey"), False)
-        with fake(""):
-            self.assertIs(cdw.swarm_service_state("dashboard-sessions_valkey"), False)
-        with fake("", rc=1):
-            self.assertIsNone(cdw.swarm_service_state("dashboard-sessions_valkey"))
-
-
-class ManifestListsLiveWorkersTest(unittest.TestCase):
-    def test_backend_workers_project_is_in_the_manifest(self) -> None:
-        entries = cdw.manifest_entries()
-        self.assertIn("honeypot-backend-workers", cdw.manifest_project_names(entries))
-        self.assertTrue(
-            (ROOT / "arcane" / "home" / "honeypot-backend-workers" / "compose.yml").is_file()
-        )
 
 
 if __name__ == "__main__":

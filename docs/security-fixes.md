@@ -20,7 +20,8 @@ scanner output goes stale the moment anyone commits.
 Earlier revisions of this document were exactly that snapshot: seventeen alerts
 captured on 2026-07-26, with a fix recipe for each. By 2026-07-30 twelve of the
 seventeen had ceased to exist, because the files holding them had been deleted
-— `vps/forward-auth/` moved to `Xore/auth-backend`, `analysis/scan_samples.py`
+— `vps/forward-auth/` moved to `Xore/auth-backend` (today
+`Xore-Inc/auth-backend`), `analysis/scan_samples.py`
 was removed, and `dashboard/static/hp-adminlte.js` was replaced by
 `Xore/theme`. The document went on describing all seventeen as open. Meanwhile
 three genuinely new alerts had appeared and it mentioned none of them.

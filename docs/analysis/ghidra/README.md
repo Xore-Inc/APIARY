@@ -229,15 +229,8 @@ The `ghidra` swarm stack (#4974) keeps the Compose project's volumes by name
 Its ports are loopback-only through the host guard's loopback list; the stack
 README explains how.
 
-`docker-compose.ghidra.yml` is the legacy rollback: every service is behind the
-`legacy` profile, and the stopped Compose containers `ghidra-*-1` (restart=no,
-#3956) are what a rollback starts. `/var/dockge/stacks/ghidra` (Arcane project
-`ghidra`, no GitOps sync) holds the deployed copy those containers were
-created from. Before #4974, that directory was refreshed by this script's stack
-step.
-
-`ghidra_ollama_models` (the legacy Ollama's weights, shared with the #3706
-benchmark) is not used by any stack and must not be touched.
+`ghidra_ollama_models` (the weights of the #3706 benchmark's Ollama) is not used by
+any stack and must not be touched.
 
 **The worker half** installs `ghidra-worker.py` to `/opt/honeypot-ghidra/`,
 creates the spools `0700 root:root`, installs and enables
@@ -277,16 +270,8 @@ root, and is never an analysis source by itself.
 
 ### GPU
 
-Auto-detected from `docker info` and opted into with a compose overlay:
-
-```bash
-docker compose -f analysis/ghidra/docker-compose.ghidra.yml \
-  -f analysis/ghidra/docker-compose.ghidra.gpu.yml up -d ollama
-```
-
-The overlay is separate because a device reservation the host cannot satisfy is
-a hard `could not select device driver` on `up`. The base file works everywhere;
-on CPU the model is slower and the worker cannot tell the difference.
+Ollama is the `llm` stack, which reserves the card
+([`docs/SWARM-GPU.md`](../../SWARM-GPU.md)).
 
 ### The dashboard side
 

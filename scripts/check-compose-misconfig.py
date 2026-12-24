@@ -71,11 +71,6 @@ SECRET_OK_SUFFIX = ("_FILE", "_PATH", "_URL", "_URI", "_ID", "_NAME", "_ENABLED"
 ALLOWED: dict[tuple[str, str, str], str] = {
     # --- host networking: sensors that must see the host's interfaces or own its ports ---
     (
-        "arcane/home/honeypot-elk/compose.yml",
-        "zeek-proxy",
-        "C002",
-    ): "Zeek sniffs the host's capture interface",
-    (
         "swarm/stacks/elk/stack.yml",
         "zeek-proxy",
         "C002",
@@ -95,14 +90,12 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "tcpdump",
         "C002",
     ): "sandbox sniffers watch the sandbox bridge, which lives in the host's network namespace",
-    ("vps/docker-compose.yml", "zeek", "C002"): "the VPS sensor captures the public interface",
     ("swarm/stacks/vps-capture/stack.yml", "zeek", "C002"): (
         "the VPS sensor captures the public interface (#3595)"
     ),
     ("swarm/stacks/vps-capture/stack.yml", "huginn-sidecar", "C002"): (
         "passive fingerprints of the public interface (#3595)"
     ),
-    ("vps/docker-compose.yml", "suricata", "C002"): "the VPS sensor captures the public interface",
     ("swarm/stacks/vps-suricata/stack.yml", "suricata", "C002"): (
         "the VPS sensor captures the public interface (#3595)"
     ),
@@ -128,31 +121,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "C002",
     ): "one-shot job that fetches rule sources over the VPS's own network path (the sensor's side of the host network)",
     (
-        "vps/docker-compose.yml",
-        "suricata-rules-refresh",
-        "C002",
-    ): "signals Suricata (shared PID namespace) for a live rule reload without docker.sock",
-    (
-        "vps/docker-compose.yml",
-        "p0f",
-        "C002",
-    ): "passive fingerprinting needs the public interface; capabilities cut to what the binary uses",
-    (
-        "vps/docker-compose.yml",
-        "portbridge",
-        "C002",
-    ): "owns the public ports and forwards over WireGuard to the sensors",
-    (
-        "vps/docker-compose.yml",
-        "socat-hp-canarytokens-dns",
-        "C002",
-    ): "#4779: the token zone's nameserver is the VPS's public IPv6 address, which only the host namespace has; binds [::]:53/udp v6-only beside portbridge's IPv4 :53 and relays to canarytokens over WireGuard",
-    (
-        "vps/docker-compose.yml",
-        "huginn-sidecar",
-        "C002",
-    ): "reads the public-side traffic next to portbridge",
-    (
         "ops/arcane-agent/compose.yml",
         "arcane-edge-agent",
         "C002",
@@ -174,41 +142,16 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "C004",
     ): "the remote deploy agent is the control plane's hands on that host",
     (
-        "arcane/home/honeypot-utilities/compose.yml",
-        "docker-socket-proxy",
-        "C004",
-    ): "the one holder of the socket; clients get a filtered API through it",
-    (
         "swarm/stacks/utilities/stack.yml",
         "docker-socket-proxy",
         "C004",
     ): "the same proxy as a stack (#4806): the one holder of the socket; clients get a filtered API through it",
-    (
-        "vps/docker-compose.yml",
-        "docker-socket-proxy",
-        "C004",
-    ): "the one holder of the socket on the VPS; clients get a filtered API through it",
-    (
-        "arcane/home/honeypot-backend-workers/compose.yml",
-        "services-adapter",
-        "C004",
-    ): "reads container state for the services page (docker.sock, read side)",
     (
         "swarm/stacks/backend-workers/stack.yml",
         "services-adapter",
         "C004",
     ): "the same adapter as a stack (#3592): container state for the services page (docker.sock, read side)",
     # --- DAC_READ_SEARCH: root-owned result directories, read only, no write capability ---
-    (
-        "arcane/home/honeypot-backend-workers/compose.yml",
-        "backend-worker",
-        "C005",
-    ): "reads root-owned result directories; DAC_READ_SEARCH only, no write capability (comment in the file)",
-    (
-        "arcane/home/honeypot-backend-workers/compose.yml",
-        "backend-worker-importer",
-        "C005",
-    ): "reads root-owned result directories; DAC_READ_SEARCH only, no write capability (comment in the file)",
     (
         "swarm/stacks/backend-workers/stack.yml",
         "worker",
@@ -220,20 +163,10 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "C005",
     ): "the same importer as a stack (#3592): reads root-owned result directories, DAC_READ_SEARCH only",
     (
-        "arcane/home/honeypot-payload-analysis/compose.yml",
-        "yara-scanner",
-        "C005",
-    ): "reads root-owned captured payloads; DAC_READ_SEARCH only",
-    (
         "swarm/stacks/payload-analysis/stack.yml",
         "yara-scanner",
         "C005",
     ): "the same scanner as a stack (#4806): reads root-owned captured payloads; DAC_READ_SEARCH only",
-    (
-        "arcane/home/honeypot-utilities/compose.yml",
-        "reporter",
-        "C005",
-    ): "reads root-owned logs for the report; DAC_READ_SEARCH only",
     (
         "swarm/stacks/utilities/stack.yml",
         "reporter",
@@ -246,11 +179,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "C001",
     ): "a disposable nested Docker daemon for the emulators; never replaced by a bind of the host socket (comment in the file)",
     # --- not secrets ---
-    (
-        "analysis/ghidra/docker-compose.ghidra.yml",
-        "revdeck",
-        "C007",
-    ): "the placeholder 'ollama' an OpenAI-compatible client insists on; Ollama checks no key",
     (
         "swarm/stacks/llm-worker/stack.yml",
         "llm-worker",

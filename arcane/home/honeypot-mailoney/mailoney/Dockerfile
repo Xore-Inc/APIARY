@@ -18,7 +18,7 @@
 # directly. Every other sensor here writes one JSON line per event to a
 # bind-mounted file for ip-enrichment-worker/Filebeat; this patch adds that
 # without touching the existing DB write. See that file's own doc comment.
-FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7 AS build
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:107d2f8c1697ee3deb118cfffa6a5a1afb64ee93774d5c6aac1922939583c02b AS build
 RUN apt-get update && apt-get install -y --no-install-recommends git \
  && rm -rf /var/lib/apt/lists/*
 ARG MAILONEY_REF=0987c40b45c2f0491cff3c2cbec4fc8d08a2a54d
@@ -29,7 +29,7 @@ COPY smtp_dialogue.py /build/mailoney/smtp_dialogue.py
 COPY json_log_patch.py /tmp/json_log_patch.py
 RUN python3 /tmp/json_log_patch.py
 
-FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:107d2f8c1697ee3deb118cfffa6a5a1afb64ee93774d5c6aac1922939583c02b
 RUN apt-get update && apt-get install -y --no-install-recommends netcat-openbsd \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
