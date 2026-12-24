@@ -21,6 +21,9 @@ newest completed run of each gated workflow on main decides):
                      green flips red when main breaks and a red one flips
                      green when main recovers, without a new push.
 
+A job of main that waits for one of our runners for more than STALLED_AFTER blocks
+as well: main has no result then, and our runners are probably down.
+
 Needs gh and GITHUB_REPOSITORY.
 """
 
@@ -30,6 +33,7 @@ import argparse
 import importlib.util
 import os
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 LABEL = "fixes-main"
@@ -41,6 +45,8 @@ LABEL = "fixes-main"
 # takes. It joins this tuple when #3923 is closed -- the test pins that.
 GATE_WORKFLOWS = ("quality.yml", "containers.yml", "security.yml")
 GATE_WORKFLOW = "main-green.yml"
+# A whole run of main takes about 10 minutes.
+STALLED_AFTER = timedelta(minutes=45)
 
 _spec = importlib.util.spec_from_file_location(
     "main_health_watch", Path(__file__).resolve().parent / "main-health-watch.py"
@@ -51,6 +57,34 @@ _spec.loader.exec_module(mhw)
 
 def red_workflows(repo: str) -> dict[str, dict]:
     return {wf: e for wf, e in mhw.assess(repo, workflows=GATE_WORKFLOWS).items() if e["red"]}
+
+
+def stalled_jobs(repo: str) -> list[dict]:
+    """Jobs of main that have been waiting for one of our runners for too long."""
+    limit = datetime.now(UTC) - STALLED_AFTER
+
+    def old(date: str) -> bool:
+        return datetime.fromisoformat(date.replace("Z", "+00:00")) < limit
+
+    stalled = []
+    for wf in GATE_WORKFLOWS:
+        for status in ("queued", "in_progress"):
+            for run in mhw.gh_json(
+                *("run", "list", "-R", repo, "--workflow", wf, "--branch", "main"),
+                *("--status", status, "--limit", "20", "--json", "databaseId,startedAt"),
+            ):
+                if not old(run["startedAt"]):
+                    continue
+                path = f"repos/{repo}/actions/runs/{run['databaseId']}/jobs?per_page=100"
+                stalled += [
+                    {**job, "workflow": wf}
+                    for page in mhw.gh_json("api", path, "--paginate", "--slurp")
+                    for job in page["jobs"]
+                    if job["status"] == "queued"
+                    and "self-hosted" in job["labels"]
+                    and old(job["created_at"])
+                ]
+    return stalled
 
 
 def pr_labels(repo: str, pr: int) -> set[str]:
@@ -68,8 +102,28 @@ def explain(red: dict[str, dict]) -> list[str]:
     return lines
 
 
+def explain_stalled(repo: str, stalled: list[dict]) -> list[str]:
+    return [
+        f"{job['workflow']}, {job['name']}: queued since {job['created_at']} ({job['html_url']})"
+        for job in stalled
+    ] + [
+        "",
+        "Main waits for our own runners. See whether they are online:",
+        f"  gh api repos/{repo}/actions/runners --jq '.runners[] | [.name, .status, .busy]'",
+        "If they cannot be brought back soon, move main to GitHub-hosted machines:",
+        f"  gh variable set CI_OWN_RUNNERS -R {repo} --body off",
+        "then cancel the waiting runs and start new ones instead of re-running them",
+        '(docs/CI-CD.md, "Where jobs run"). Then re-run this check.',
+    ]
+
+
 def check(repo: str, pr: int) -> int:
     red = red_workflows(repo)
+    stalled = stalled_jobs(repo)
+    if stalled and LABEL not in pr_labels(repo, pr):
+        print("::error::main has no result: jobs have been waiting for over 45 minutes")
+        print("\n".join([*explain(red), *explain_stalled(repo, stalled)]))
+        return 1
     if not red:
         print("main is green: the newest run of every workflow that runs on main succeeded")
         return 0
@@ -89,12 +143,12 @@ def check(repo: str, pr: int) -> int:
     return 1
 
 
-def verdict(red: dict[str, dict], labels: set[str]) -> str:
+def verdict(red: dict[str, dict] | list[dict], labels: set[str]) -> str:
     return "failure" if red and LABEL not in labels else "success"
 
 
 def rerun(repo: str) -> int:
-    red = red_workflows(repo)
+    red = red_workflows(repo) or stalled_jobs(repo)
     prs = mhw.gh_json(
         "pr",
         "list",

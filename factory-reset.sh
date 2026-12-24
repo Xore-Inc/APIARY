@@ -96,7 +96,7 @@ log() { printf '[factory-reset] %s\n' "$*"; }
 # honeypot-init's elasticsearch-setup/arkime-init jobs can run cold.
 STOP_ORDER=(
   honeypot-elk honeypot-dashboard honeypot-utilities honeypot-payload-analysis
-  honeypot-dionaea honeypot-tanner honeypot-dnp3 honeypot-http honeypot-multipot
+  honeypot-dionaea honeypot-dnp3 honeypot-http honeypot-multipot
   honeypot-cowrie honeypot-conpot honeypot-dicompot honeypot-dns-honeypot
   honeypot-citrix-honeypot honeypot-cisco-asa-honeypot honeypot-rdp-honeypot
   honeypot-init

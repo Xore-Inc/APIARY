@@ -139,6 +139,32 @@ impl Region {
         self
     }
 
+    /// A region that holds only empty tables and lists says so in `empty`, one
+    /// sentence with what was looked for, so it reads as one line (#450).
+    pub fn empty_in_a_line(mut self) -> Self {
+        let holds = !self.facts.is_empty()
+            || !self.text.is_empty()
+            || !self.code_block.is_empty()
+            || self.tables.iter().any(|table| !table.rows.is_empty())
+            || self.lists.iter().any(|list| !list.items.is_empty());
+        if holds || !self.empty.is_empty() || (self.tables.is_empty() && self.lists.is_empty()) {
+            return self;
+        }
+        let tables = self.tables.drain(..).map(|t| (t.caption, t.empty, t.note));
+        let lists = self.lists.drain(..).map(|l| (l.caption, l.empty, l.note));
+        self.empty = tables
+            .chain(lists)
+            .flat_map(|(caption, empty, note)| {
+                let caption = if caption.is_empty() { caption } else { format!("{caption}:") };
+                [caption, if empty.is_empty() { "None.".into() } else { empty }, note]
+            })
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.pager = None;
+        self
+    }
+
     pub fn fact(&mut self, label: &str, value: impl Into<String>) {
         self.facts.push(Fact { label: label.into(), value: value.into(), code: false });
     }
@@ -193,6 +219,22 @@ pub fn kept_note(shown: usize, total: u64, by: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_region_of_empty_parts_says_so_in_one_line() {
+        let mut region = Region::new("floss", "FLOSS");
+        region.lists.push(List::new("stack", "Stack strings", vec![], true).empty("None."));
+        region.lists.push(List::new("decoded", "Decoded strings", vec![], true));
+        let told = region.clone().empty_in_a_line();
+        assert_eq!(told.empty, "Stack strings: None. Decoded strings: None.");
+        assert!(told.lists.is_empty());
+        // One filled part, a fact or a sentence of its own: left as it is.
+        region.lists[1].items.push("http://x".into());
+        assert_eq!(region.clone().empty_in_a_line(), region);
+        let absent = Region::absent("capa", "Capabilities", "No record.");
+        assert_eq!(absent.clone().empty_in_a_line(), absent);
+        assert_eq!(Region::new("a", "A").empty_in_a_line().empty, "");
+    }
 
     #[test]
     fn a_region_serializes_only_what_it_holds() {

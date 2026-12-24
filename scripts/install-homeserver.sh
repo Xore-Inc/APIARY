@@ -485,7 +485,7 @@ step_docker_daemon_config() {
   # hardening their Compose files set per service only from the daemon. The
   # VPS has had it daemon-wide since its installer was written. Containers
   # that need it off say so explicitly (`security_opt:
-  # [no-new-privileges:false]`: hp-tanner-docker's nested daemon). Applying
+  # [no-new-privileges:false]`). Applying
   # this needs a dockerd restart, which restarts every container here.
   cat >/etc/docker/daemon.json <<'EOF'
 {
@@ -1047,7 +1047,7 @@ env_restore_stacks() {
     return
   fi
   {
-    printf '%s\n' honeypot-keycloak honeypot-init honeypot-elk honeypot-tanner honeypot-canarytokens \
+    printf '%s\n' honeypot-keycloak honeypot-init honeypot-elk honeypot-canarytokens \
       honeypot-backend-workers honeypot-utilities auth-events-worker ml-worker llm-worker \
       apiary-dashboard ghosts technitium honeypot-stack
     [[ ! -r "$manifest" ]] || jq -r '.[].syncName' "$manifest"
@@ -1166,8 +1166,7 @@ step_restore_env_files() {
 # documents from the first live reset (2026-08-02).
 #
 # What still runs on Compose, and why, is the manifest below: one-time setup
-# containers (swarm jobs loop on this cluster, #4910) and the privileged
-# nested daemon of the tanner stack (#4838). Technitium and sandbox/ghosts are
+# containers (swarm jobs loop on this cluster, #4910). Technitium and sandbox/ghosts are
 # Compose too, with their own steps: host-local state and a build context
 # Arcane's directory sync can't express (#1506).
 ARCANE_STACK_MANIFEST="$REPO_DIR/arcane/manifests/home-production.json"
@@ -1310,7 +1309,7 @@ step_arcane_import_stacks() {
     # deadlocked on itself until honeypot-elk was imported out of band by hand.
     #
     # Deploy order is not this step's job. start-elasticsearch -> start-init ->
-    # start-tanner-docker exist precisely to honour the ordering
+    # install-emulator-vm exist precisely to honour the ordering
     # docs/STACK-REBUILD.md documents, and they cover every project imported
     # here. Syncing without deploying keeps exactly one place responsible for
     # start order.
@@ -1700,15 +1699,11 @@ step_fix_snare_ownership() {
   echo "logs/snare (and its contents) set root:root for snare's pre-drop check_privileges()"
 }
 
-# The tanner stack's nested Docker daemon is privileged, which a swarm service
-# can't express (#4838). It joins the stack's network, so the stack is first.
-step_start_tanner_docker() {
-  docker network inspect tanner_sandbox >/dev/null 2>&1 || {
-    require_stack tanner
-    return 1
-  }
-  cd /var/dockge/stacks/honeypot-tanner || return 1
-  with_retry 3 15 docker compose -f compose.yml up -d --wait
+# The containers of tanner's emulators run in a small VM (ops/emulator-vm). The
+# tanner stack mounts the socket directory, so this comes before the stack.
+step_install_emulator_vm() {
+  command -v virsh >/dev/null || step_libvirt_install || return 1
+  "$REPO_DIR/ops/emulator-vm/install.sh"
 }
 
 # ---------------------------------------------------------------------------
@@ -2965,7 +2960,7 @@ run_step sshfs-boot-ordering "Install WireGuard-aware mount ordering" step_sshfs
 
 run_step geoip-reload-es "Reload ES if geoip databases arrived after it started" step_geoip_reload_elasticsearch
 run_step fix-snare-ownership "Set logs/snare root-owned (snare drops caps)" step_fix_snare_ownership
-run_step start-tanner-docker "Start the tanner stack's nested Docker daemon" step_start_tanner_docker
+run_step install-emulator-vm "Install the VM for the web emulator's containers" step_install_emulator_vm
 
 run_step provision-keycloak-admin-client "Permanent master admin client, drop the bootstrap one, master realm settings (#3824)" step_provision_keycloak_admin_client
 run_step provision-events-poller-secrets "Grant auth-events-poller view-events + write its secret" step_provision_events_poller_secrets

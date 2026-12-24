@@ -1,6 +1,12 @@
-# uv overrides for sandbox/netgw/requirements.lock (#4460). mitmproxy 12.3.1,
-# the newest release, still pins aioquic==1.2.0, which carries five fixed
-# high-severity advisories; 1.9.x fixes them. Checked before this landed:
-# mitmproxy's QUIC and HTTP/3 layers import against it, mitmdump proxies HTTP
-# and HTTPS, and it starts an HTTP/3 reverse listener. Drop the override once mitmproxy's own pin moves.
-aioquic==1.9.3
+# uv overrides for sandbox/netgw/requirements.lock (#4460). mitmproxy 12.3.2
+# pins aioquic==1.9.3, and 1.9.x fixes the five high-severity advisories that
+# aioquic 1.2.0 carries. This override takes 1.10.0, the newest release
+# (Dependabot #6 in apiary-sandbox): the lock installs with --require-hashes
+# and mitmdump starts and proxies from it; the image smoke test covers the
+# rest. Drop the override once mitmproxy's own pin moves.
+aioquic==1.10.0
+#
+# mitmproxy 12.3.2, the newest release, also caps cryptography at 50.0.2;
+# 51.0.0 fixes the four advisories that version carries (#5268). pyOpenSSL
+# 26.5.1 allows it. Drop the override once mitmproxy's own cap moves.
+cryptography==51.0.1

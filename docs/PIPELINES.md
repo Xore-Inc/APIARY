@@ -230,7 +230,11 @@ version, last successful sync, age, status and a state (`fresh`, `failed`,
 only, never part of the readiness verdict). `/api/v1/detections` serves the
 Sigma hits the scheduled run stores in `apiary-detections-v1` (one document per
 rule and event, rule metadata incl. ATT&CK ids and licence), newest first with a
-per-rule rollup, filterable by `session_id`, `event_id`, `rule_id` and `level`.
+per-rule rollup, filterable by `session_id`, `event_id`, `rule_id` and `level`
+and paged with `size` and `page` (within the newest 10,000; `paging` carries the
+page, the count and the range as text). `/api/v1/entities/{key}/timeline` pages
+its newest 500 entries the same way when `size` is given, with `kind` to filter
+and `cursor` to step (dash#450).
 The ATT&CK ids live on the detection document, not on the event the rule
 matched, so `/api/v1/ioc/technique/{id}` (and the entity reads under
 `ioc:technique:{id}`) also match the events those detections point at

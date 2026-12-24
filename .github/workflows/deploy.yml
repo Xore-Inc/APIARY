@@ -106,11 +106,11 @@ jobs:
       - name: Re-sync ghidra-worker.py and siblings (host-level systemd, not Compose)
         shell: bash
         run: |
-          if docker run --rm --privileged --pid=host debian:bookworm-slim \
+          if docker run --rm --privileged --pid=host debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c \
                nsenter --target 1 --mount --uts --ipc --net --pid -- \
                systemctl list-unit-files honeypot-ghidra-worker.path \
                >/dev/null 2>&1; then
-            docker run --rm --privileged --pid=host debian:bookworm-slim \
+            docker run --rm --privileged --pid=host debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c \
               nsenter --target 1 --mount --uts --ipc --net --pid -- \
               bash /opt/stacks/apiary/analysis/ghidra/install-analysis-host.sh --host-files-only
           else

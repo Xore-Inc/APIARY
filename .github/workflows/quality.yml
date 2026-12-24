@@ -4,28 +4,22 @@ on:
   push:
     branches: [main]
   pull_request:
+    # ready_for_review: a draft gets the quick checks only.
+    # Not `edited`: a merge needs the gate in the newest run of this workflow, so
+    # every edit of the title or the text would need a full run or block the
+    # merge. A new base needs no run: scripts/ci-plan.py plans every job as long
+    # as the base is not main.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       force_github_hosted:
         description: >-
-          Send the homeserver-eligible jobs to GitHub-hosted runners even
-          when the honeypot-ci runner is online -- e.g. while servicing the
-          homeserver, or when a suspect result needs ruling out as
-          runner-specific. Homeserver-first routing itself is automatic for
-          trusted runs (main and release tags); any other branch stays
-          GitHub-hosted, and so does every pull request.
+          Run on GitHub-hosted machines even on main, for example to rule out
+          that a result comes from our own runners.
         type: boolean
         default: false
 
-# #3313: workflow level defaults to none; every job below declares what it
-# spends. Each of the 20 testing jobs runs actions/checkout, so each carries
-# its own contents: read. actions: write, which used to sit here and so
-# reached all 20 of them, is now on the ci-target router job alone -- that one
-# grant is what dispatches the ci-heartbeat canary with GITHUB_TOKEN, and a
-# called reusable workflow can never exceed the caller's envelope, so
-# under-granting it startup-fails the whole run as "Invalid workflow file"
-# (containers.yml, security.yml and pages.yml grant the same way for the same
-# reusable ci-router.yml).
+# #3313: workflow level defaults to none; every job declares what it spends.
 permissions: {}
 
 concurrency:
@@ -59,159 +53,68 @@ concurrency:
 
 jobs:
   # -------------------------------------------------------------------------
-  # Executor routing ("homeserver first, GitHub-hosted fallback")
+  # Where the jobs run, and which of them
   #
-  # ci-target's trust-gate + heartbeat-liveness decision procedure is
-  # shared with every other homeserver-eligible workflow via the reusable
-  # .github/workflows/ci-router.yml -- its header carries the full
-  # rationale (also documented in docs/CI-CD.md's "Executor routing"
-  # section), so it isn't repeated here. Two things stay specific to
-  # Quality:
+  # main and release tags run on our own runners, and so does every job that
+  # belongs to them: nothing of main waits for a GitHub-hosted machine behind
+  # pull requests. Pull requests and all other branches run on GitHub-hosted
+  # machines. The expression in `runs-on` below is the whole rule; every
+  # workflow uses the same one (scripts/tests/test_ci_plan.py), and
+  # job-started-hook.sh enforces it on the runner hosts. If all of our runners
+  # are down, set the repository variable CI_OWN_RUNNERS to `off` and start the
+  # waiting runs again.
   #
-  #   - force_github_hosted (the workflow_dispatch input above) forces the
-  #     fallback direction manually -- e.g. while servicing the
-  #     homeserver, or when a suspect result needs ruling out as
-  #     runner-specific.
-  #   - Unlike containers.yml/security.yml/pages.yml's single
-  #     executor-agnostic job, every home-executable check below ships as
-  #     a PAIR of conditional jobs that take turns off ci-target's answer
-  #     -- exactly one twin does real work per run, the other reports
-  #     skipped.
-  #
-  # #2565: the no-docker CI-runner design is retired. The runner's
-  # dedicated user has a rootless engine of its own (#5184) and the host
-  # ships node 22, the
-  # redis-server binary, shellcheck and the playwright 1.62.1 chromium
-  # library set for its user -- preinstalled, because the user still has
-  # no sudo by design and every sudo-apt path in a check would otherwise
-  # be a guaranteed relocation failure. Everything Quality runs is
-  # therefore homeserver-eligible: the job families ship as pairs, and every
-  # docker-bound scripts-and-compose row is
-  # flagged `home: true` (#2389's docker-less audit criterion graduated
-  # to "docker or no engine needed").
+  # main runs every job. A pull request runs the quick ones and what its paths
+  # can affect; scripts/ci-plan.py holds the rules. The gate below compares the
+  # results with this plan, so a job that should have run cannot pass by being
+  # skipped.
   # -------------------------------------------------------------------------
-  ci-target:
-    name: Pick CI executor
-    uses: ./.github/workflows/ci-router.yml
-    permissions:
-      contents: read
-      actions: write
-    with:
-      ci_homeserver_prs: ${{ vars.CI_HOMESERVER_PRS || '' }}
-      ci_firecracker: ${{ vars.CI_FIRECRACKER || '' }}
-      force_github_hosted: ${{ inputs.force_github_hosted || '' }}
-
-  # Naming rule for every pair below: the homeserver twin carries the
-  # canonical check name (it is what normally runs); its GitHub-hosted
-  # fallback twin appends "(GitHub-hosted)" so a degraded day reads
-  # honestly in the checks list instead of masquerading as business as
-  # usual.
-  #
-  # timeout-minutes exists ONLY on homeserver twins (plus the router): a
-  # stuck pickup wedges a real box nobody reboots promptly, whereas
-  # GitHub-hosted runners have hard platform timeouts already. Values sit
-  # far above each check's observed runtime so they fire only on hangs.
-
-  public-safety:
-    name: Public repository safety
-    needs: [ci-target]
-    if: needs.ci-target.outputs.homeserver == 'true'
-    runs-on: [self-hosted, linux, x64, honeypot-ci]
+  plan:
+    name: Plan
+    runs-on: ${{ vars.CI_OWN_RUNNERS != 'off' && inputs.force_github_hosted != true && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
-
     permissions:
       contents: read
+    outputs:
+      own: ${{ steps.plan.outputs.own }}
+      firecracker: ${{ steps.plan.outputs.firecracker }}
+      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Python 3.15 comes from uv (python-build-standalone 3.15.2), not
-      # actions/setup-python: its manifest has no Rocky build, so the
-      # self-hosted honeypot-ci runner could not install 3.15 (#4010). Same
-      # steps on the GitHub-hosted twins, so both runner types run one patch.
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.10"
-          python-version: "3.15.2"
-      - name: Install Python 3.15.2 and put it on PATH
+          # A pull request's merge commit and its parents.
+          fetch-depth: 2
+      - name: Pick the jobs
+        id: plan
         shell: bash
+        env:
+          DRAFT: ${{ github.event.pull_request.draft == true }}
+          OWN: ${{ runner.environment == 'self-hosted' }}
+          # #4460 runner pilot: throwaway Firecracker VMs, for a push to main
+          # and only while the repository variable is "true".
+          FIRECRACKER: ${{ runner.environment == 'self-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CI_FIRECRACKER == 'true' }}
         run: |
           set -euo pipefail
-          uv python install 3.15.2
-          # uv's builds are marked externally managed (PEP 668), so nothing
-          # installs into them directly. A venv from the same interpreter keeps
-          # the exact patch; VIRTUAL_ENV points `uv pip install` at it (#4460:
-          # uv replaced pip here). --seed keeps a pip inside for test scripts
-          # that still call it themselves.
-          base="$(uv python find 3.15.2)"
-          venv="$RUNNER_TEMP/python-3.15.2-venv"
-          rm -rf "$venv"
-          uv venv --quiet --seed --python "$base" "$venv"
-          echo "$venv/bin" >> "$GITHUB_PATH"
-          echo "VIRTUAL_ENV=$venv" >> "$GITHUB_ENV"
-          PATH="$venv/bin:$PATH"
-          python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
-          python --version
-          uv --version
-      - run: python scripts/check-public-leaks.py
-      - run: python scripts/validate-oidc-redirects.py
-      - run: bash scripts/check-ghosts-vendored-egress.sh
+          jobs="$(python3 scripts/ci-plan.py plan)"
+          {
+            echo "own=$OWN"
+            echo "firecracker=$FIRECRACKER"
+            echo "jobs=$jobs"
+          } >>"$GITHUB_OUTPUT"
+          echo "own runners: $OWN, jobs: $jobs" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  public-safety-cloud:
-    name: Public repository safety (GitHub-hosted)
-    needs: [ci-target]
-    if: needs.ci-target.outputs.homeserver != 'true'
-    runs-on: ubuntu-latest
-
+  go:
+    name: Go formatting and tests
+    needs: [plan]
+    if: contains(needs.plan.outputs.jobs, '"go"')
+    runs-on: ${{ needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 60
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Python 3.15 comes from uv (python-build-standalone 3.15.2), not
-      # actions/setup-python: its manifest has no Rocky build, so the
-      # self-hosted honeypot-ci runner could not install 3.15 (#4010). Same
-      # steps on the GitHub-hosted twins, so both runner types run one patch.
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.10"
-          python-version: "3.15.2"
-      - name: Install Python 3.15.2 and put it on PATH
+    defaults:
+      run:
         shell: bash
-        run: |
-          set -euo pipefail
-          uv python install 3.15.2
-          # uv's builds are marked externally managed (PEP 668), so nothing
-          # installs into them directly. A venv from the same interpreter keeps
-          # the exact patch; VIRTUAL_ENV points `uv pip install` at it (#4460:
-          # uv replaced pip here). --seed keeps a pip inside for test scripts
-          # that still call it themselves.
-          base="$(uv python find 3.15.2)"
-          venv="$RUNNER_TEMP/python-3.15.2-venv"
-          rm -rf "$venv"
-          uv venv --quiet --seed --python "$base" "$venv"
-          echo "$venv/bin" >> "$GITHUB_PATH"
-          echo "VIRTUAL_ENV=$venv" >> "$GITHUB_ENV"
-          PATH="$venv/bin:$PATH"
-          python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
-          python --version
-          uv --version
-      - run: python scripts/check-public-leaks.py
-      - run: python scripts/validate-oidc-redirects.py
-      - run: bash scripts/check-ghosts-vendored-egress.sh
-
-  go-fmt:
-    name: Go formatting
-    needs: [ci-target]
-    if: needs.ci-target.outputs.homeserver == 'true'
-    runs-on: [self-hosted, linux, x64, honeypot-ci]
-    timeout-minutes: 15
-
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -235,75 +138,15 @@ jobs:
           # cache over quota, evicting the buildkit layer caches. Same
           # reasoning as the Rust job below, which carries no
           # actions/cache block for exactly this reason.
-          cache: false
-      - name: Check formatting
-        shell: bash
-        run: |
-          files="$(find . -path '*/vendor' -prune -o -name '*.go' -type f -print)"
-          test -z "$(gofmt -l $files)" || { gofmt -l $files; exit 1; }
-
-  go-fmt-cloud:
-    name: Go formatting (GitHub-hosted)
-    needs: [ci-target]
-    if: needs.ci-target.outputs.homeserver != 'true'
-    runs-on: ubuntu-latest
-
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          # Same floor as the homeserver twin above -- see its comment.
-          go-version: "1.27.x"
+          cache: ${{ needs.plan.outputs.own != 'true' }}
           cache-dependency-path: "**/go.sum"
       - name: Check formatting
         shell: bash
         run: |
           files="$(find . -path '*/vendor' -prune -o -name '*.go' -type f -print)"
           test -z "$(gofmt -l $files)" || { gofmt -l $files; exit 1; }
-
-  # Tests stay a parallel matrix on GitHub-hosted (the shape that has always
-  # run there), but consolidate into ONE sequential loop on the homeserver:
-  # 20 matrix entries would queue behind a single runner machine anyway,
-  # paying checkout+setup twenty times over for zero parallelism gained --
-  # while a warm GOCACHE in the runner user's persistent HOME makes the
-  # sequential loop cheaper than the sum of its parts after the first run.
-  # Quality-homeserver.yml ran this exact loop shape successfully until it
-  # was superseded by these pairs.
-  go-test-homeserver:
-    name: Test (all modules)
-    needs: [ci-target]
-    if: needs.ci-target.outputs.homeserver == 'true'
-    runs-on: [self-hosted, linux, x64, honeypot-ci]
-    timeout-minutes: 60
-
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.x"
-          # The homeserver runners keep GOMODCACHE/GOCACHE on disk at
-          # /opt/github-ci-runner (shared by all four runner instances), so
-          # setup-go's default module cache is pure loss here -- and worse
-          # than loss. Go writes module directories mode 0555, so the
-          # restore's `tar -x` cannot recreate a single already-present
-          # file: every job downloaded ~466 MB, spent ~45s failing to
-          # unpack it ("Cannot open: File exists" x thousands, tar exit 2),
-          # reported "Cache is not found", then re-uploaded the whole
-          # module cache from the post step. Six same-key 465 MB copies
-          # piled up in one evening and pushed the repo's 10 GB Actions
-          # cache over quota, evicting the buildkit layer caches. Same
-          # reasoning as the Rust job below, which carries no
-          # actions/cache block for exactly this reason.
-          cache: false
       - name: Test every Go module
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           while IFS= read -r module; do
@@ -311,104 +154,6 @@ jobs:
             (cd "${module%/go.mod}" && go test ./...)
             echo "::endgroup::"
           done < <(find . -path '*/vendor' -prune -o -name go.mod -type f -print | sort)
-
-  go-test-cloud:
-    name: Test (${{ matrix.module }})
-    needs: [ci-target]
-    if: needs.ci-target.outputs.homeserver != 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # Every go.mod in the repo (excluding vendor/) -- kept as an explicit
-        # list rather than a dynamic discover-then-matrix job so a new
-        # module's tests actually run in CI the moment its go.mod lands,
-        # instead of silently needing a separate PR to register it here too.
-        # `find ... | sort` in this job's own history is the source of
-        # truth if this list and the repo ever drift.
-        module:
-          - arcane/home/honeypot-canarytokens/canarytokens-adapter
-          - arcane/home/honeypot-canarytokens/canarytokens-http-router
-          - arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot
-          - arcane/home/honeypot-citrix-honeypot/citrix-honeypot
-          - arcane/home/honeypot-cowrie/honeyfs-implant
-          - arcane/home/honeypot-dicompot/dicompot
-          - arcane/home/honeypot-dionaea/tftp-relay
-          - arcane/home/honeypot-dnp3/dnp3-honeypot
-          - arcane/home/honeypot-dns-honeypot/dns-honeypot
-          - arcane/home/honeypot-endlessh/endlessh-honeypot
-          - arcane/home/honeypot-galah/galah-llm-broker
-          - arcane/home/honeypot-http/http-honeypot
-          - arcane/home/honeypot-multipot/multipot
-          - arcane/home/honeypot-rdp-honeypot/rdp-honeypot
-          - arcane/home/honeypot-sonicwall-sma/sonicwall-sma-honeypot
-          - arcane/home/honeypot-utilities/reporter
-          - portbridge
-          - vps/portbridge
-
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.x"
-          cache-dependency-path: "${{ matrix.module }}/go.sum"
-      - run: go test ./...
-        working-directory: ${{ matrix.module }}
-
-  go-modules-complete:
-    name: Go formatting and tests
-    if: always()
-    needs: [go-fmt, go-fmt-cloud, go-test-homeserver, go-test-cloud]
-    runs-on: ubuntu-latest
-
-    permissions:
-      contents: read
-    steps:
-      # #3319: only the lane-summary script, same sparse shape ai-attribution
-      # uses. The report is written to the step summary and is a pure function
-      # of `needs`, so nothing else from the tree is needed here.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ci-lane-summary.py
-          sparse-checkout-cone-mode: false
-      - name: Fail unless each executor pair produced exactly one success
-        env:
-          FMT_HS: ${{ needs.go-fmt.result }}
-          FMT_CLOUD: ${{ needs.go-fmt-cloud.result }}
-          TEST_HS: ${{ needs.go-test-homeserver.result }}
-          TEST_CLOUD: ${{ needs.go-test-cloud.result }}
-        shell: bash
-        run: |
-          # Each pair is exclusive by construction (mutually exclusive `if:`),
-          # so the healthy states are: primary succeeded, or primary was
-          # skipped because routing chose fallback AND fallback succeeded.
-          # Anything else -- both skipped, both ran, a failure, a cancellation
-          # mid-flight on main-bound code -- fails loudly right here rather
-          # than letting a silently-skipped tier read as green.
-          fail=0
-          expect() {
-            local label="$1" primary="$2" fallback="$3"
-            if [[ "$primary" == "success" ]]; then return 0; fi
-            if [[ "$primary" == "skipped" && "$fallback" == "success" ]]; then return 0; fi
-            echo "::error::${label}: expected success or skip+fallback-success; got ${primary} / ${fallback}"
-            return 1
-          }
-          expect "go formatting"     "$FMT_HS"    "$FMT_CLOUD"    || fail=1
-          expect "go tests (matrix)" "$TEST_HS"   "$TEST_CLOUD"   || fail=1
-          exit "$fail"
-      # #3319: the same pair results as a table, so a reader can see which
-      # executor ran and which twin the router skipped without opening the
-      # log. Independent of the exit code above -- this reports, it does not
-      # gate, so it still renders on a red aggregate job.
-      - name: Lane summary
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: python3 scripts/ci-lane-summary.py --title "Go formatting and tests" <<<"$NEEDS"
 
   # First CI coverage for this crate (#1608's Rust service tier had none
   # until now -- a broken build or a real regression wouldn't have
@@ -454,14 +199,14 @@ jobs:
   # of a follow-up that can be reviewed on its own.
   backend-service:
     name: Dashboard backend-service (Rust)
-    needs: [ci-target]
+    needs: [plan]
     # Never run pull_request code here. Cargo executes checkout-controlled
     # build scripts, proc-macros and tests as the runner user, and this job
     # deliberately keeps the persistent HOME (~/.cargo, rustup) and prepends
     # $HOME/.cargo/bin to PATH without verification, so a PR could plant
     # tooling that a later trusted job on this runner would execute.
     # Pull requests use the ephemeral GitHub-hosted twin below instead.
-    if: needs.ci-target.outputs.homeserver == 'true' && github.event_name != 'pull_request'
+    if: contains(needs.plan.outputs.jobs, '"backend-service"') && needs.plan.outputs.own == 'true'
     runs-on: [self-hosted, linux, x64, honeypot-ci]
     timeout-minutes: 90
     defaults:
@@ -735,8 +480,8 @@ jobs:
 
   backend-service-cloud:
     name: Dashboard backend-service (Rust) (GitHub-hosted)
-    needs: [ci-target]
-    if: needs.ci-target.outputs.homeserver != 'true' || github.event_name == 'pull_request'
+    needs: [plan]
+    if: contains(needs.plan.outputs.jobs, '"backend-service"') && needs.plan.outputs.own != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -785,731 +530,22 @@ jobs:
       - name: OpenAPI contract is not stale (#3325)
         run: cargo run --quiet --bin openapi | diff -u openapi.json -
 
+  # #4995: checks that finish within seconds share one job and one setup. Every
+  # check keeps its own step and runs even if an earlier one failed, so no failure
+  # hides another. The same holds for the jobs below, which group the slow checks
+  # by what they need. The steps of one job share a workspace and a venv: a check
+  # that writes to the checkout goes last.
   scripts-and-compose:
-    # Per-row executor routing (#2389, widened by #2565): `home: true`
-    # marks matrix rows whose whole run needs nothing beyond checkout
-    # files, this workflow's own setup interpreters, pip installs, and --
-    # since #2565 retired the runner's no-docker design -- the runner
-    # account's own container engine (#5184).
-    # Eligibility under the ORIGINAL (docker-less) criterion was audited
-    # by executing every candidate in a docker-less, sudo-less
-    # environment with the pip-flavored rows re-run in clean venvs -- the
-    # audit ledger lives on the #2389 PR. The four
-    # analysis/tests/test_{honeypot_ilm_rollover,geoip_pipeline,
-    # dionaea_incidents_index,conpot_persona_pipeline}.sh rows were left
-    # unflagged then because they print "SKIP: docker daemon is not
-    # reachable" without a container engine -- on the box they now run
-    # their real Elasticsearch containers, so they are flagged.
-    #
-    # A flagged row lands on [self-hosted, linux, x64, honeypot-ci] whenever
-    # ci-target proves the box live -- the same heartbeat gate every paired
-    # family above uses -- else falls back to ubuntu-latest, gaining the
-    # "(GitHub-hosted)" name suffix that day per the pair-naming rule above.
-    # timeout-minutes rides along only while the leg actually sits on the
-    # metal (a wedged pickup blocks a real box nobody reboots promptly);
-    # fallback legs keep the platform ceiling (360 = effectively unset).
-    #
-    # One unflagged row stays on ubuntu-latest, the
-    # "Sandbox shell tests (#2268, #2253)" row -- it is eligible
-    # under the criterion above (toolchain-only: bash, coreutils, a
-    # mktemp workdir) but is deliberately kept off the metal anyway,
-    # because it drives guest-runner.sh's tail through a PATH-stubbed
-    # `systemctl poweroff` and run_pending.sh's flock path. Both are
-    # neutralised by the stubs and by WINDOWS_SANDBOX_* redirection into
-    # the temp dir, but a disposable GitHub-hosted VM is the right blast
-    # radius for a suite whose production form powers a machine off and
-    # takes the shared KVM detonation lock.
-    # #4995: this matrix is for the slow checks and the `fc: true` ones. A
-    # check of a few seconds belongs in one of the short-checks-* jobs below.
-    # #4460 runner pilot: rows flagged `fc: true` run in a throwaway
-    # Firecracker VM (label apiary-fc) when ci-target's firecracker output
-    # is true -- push to main with vars.CI_FIRECRACKER=true only. They keep
-    # their canonical name there, as on the homeserver.
-    name: ${{ matrix.name }}${{ matrix.home == true && needs.ci-target.outputs.homeserver != 'true' && !(matrix.fc == true && needs.ci-target.outputs.firecracker == 'true') && ' (GitHub-hosted)' || '' }}
-    needs: [ci-target]
-    runs-on: ${{ (matrix.fc == true && needs.ci-target.outputs.firecracker == 'true') && fromJSON('["self-hosted", "linux", "x64", "apiary-fc"]') || (matrix.home == true && needs.ci-target.outputs.homeserver == 'true') && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
-    timeout-minutes: ${{ ((matrix.fc == true && needs.ci-target.outputs.firecracker == 'true') || (matrix.home == true && needs.ci-target.outputs.homeserver == 'true')) && 45 || 360 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Python syntax
-            home: true
-            fc: true
-            run: find . -path '*/vendor' -prune -o -name '*.py' -type f -print0 | xargs -0 -r python -m py_compile
-
-          # #4460: ruff is the Python linter and formatter. Rules, excludes and
-          # per-file ignores live in the root pyproject.toml; the version and
-          # its wheel hashes in .github/python-tools/requirements.txt, which
-          # Dependabot bumps. "Python syntax" above stays: it byte-compiles
-          # with the real 3.15 interpreter, including the Jython post-scripts
-          # ruff excludes.
-          - name: Python lint (ruff)
-            home: true
-            fc: true
-            run: |
-              uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
-              ruff --version
-              ruff check --output-format=github .
-
-          - name: Python format (ruff)
-            home: true
-            fc: true
-            run: |
-              uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
-              ruff --version
-              ruff format --check --diff .
-
-          # #4460: the Python images install a hash-pinned lock with uv
-          # (requirements.lock next to each requirements.txt). The lock has
-          # to follow the requirements file it was compiled from; a
-          # requirements.txt bump (Dependabot included) is red here until
-          # `scripts/python-locks.sh --write` is committed with it.
-          - name: Python image locks
-            home: true
-            fc: true
-            run: scripts/python-locks.sh
-
-          # #4460: ty (Astral's type checker). Blocking for the packages that
-          # are clean, with their own requirements installed so imports
-          # resolve; advisory for the rest, with per-package counts in the
-          # job summary. A package joins the blocking list once it is clean.
-          - name: Python types (ty, blocking)
-            home: true
-            fc: true
-            run: |
-              uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
-              uv pip install -q pytest pyyaml \
-                -r auth-events-worker/requirements.txt -r vault-worker/requirements.txt
-              ty --version
-              ty check --python "$(python -c 'import sys; print(sys.prefix)')" \
-                --output-format github auth-events-worker vault-worker ops
-
-          - name: Python types (ty, advisory)
-            home: true
-            fc: true
-            run: |
-              uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
-              ty --version
-              out="$RUNNER_TEMP/ty.txt"
-              rc=0
-              ty check --output-format concise . > "$out" 2>&1 || rc=$?
-              # 0 clean, 1 diagnostics (advisory), anything else is ty failing.
-              if [[ "$rc" -gt 1 ]]; then cat "$out"; exit "$rc"; fi
-              {
-                echo "### ty diagnostics per top-level directory (advisory, #4460)"
-                echo
-                echo "Third-party imports are unresolved here; the blocking row installs them."
-                echo
-                echo "| directory | diagnostics |"
-                echo "|---|---|"
-                grep -E '^[^ :]+\.py:[0-9]+:[0-9]+: ' "$out" | cut -d/ -f1 | sort | uniq -c \
-                  | awk '{printf "| %s | %s |\n", $2, $1}'
-                echo
-                echo "$(tail -n 1 "$out")"
-              } >> "$GITHUB_STEP_SUMMARY"
-              tail -n 1 "$out"
-
-          # #2962: the orphaned-script sweep (#1609 Phase 6) found these two
-          # regression tests describe real coverage in their own headers
-          # (guest-runner.sh's post-detonation poweroff-on-artifact-failure
-          # path, #2268; run_pending.sh's stale-claim reconciliation, #2253)
-          # but were never referenced by name, glob, or doc anywhere in the
-          # tree -- unlike analysis/github/tests/*.sh, nothing ran them.
-          # Neither needs a hypervisor or network (both stub the
-          # orchestrator/guest side per their own headers), so plain
-          # ubuntu-latest is enough -- not the self-hosted KVM host
-          # guest-runner.sh and run_pending.sh actually run on in
-          # production. Fixed here as part of wiring them in:
-          # run_pending.sh's ${VAR:-default} treated the stale-claims test's
-          # explicit `export WINDOWS_SANDBOX_KVM_SHARED_LOCK=""` (meant to
-          # disable the shared lock, per the script's own "Empty disables
-          # it" comment) the same as unset, so the never-run test would
-          # have flocked the real production lock path the first time it
-          # ran anywhere with permission to.
-          - name: "Sandbox shell tests (#2268, #2253)"
-            run: |
-              for t in sandbox/windows/tests/*.sh; do
-                echo "=== $t ==="; bash "$t" || exit 1
-              done
-
-          # #2576: the CAPE implementation-plan doc claimed the detail page
-          # (/cape/{sha256}) was admin-gated. Nothing in backend-service
-          # enforces that -- require_service_token is the actual gate on
-          # /api/v1/cape/{sha}, the same middleware every other /api/v1
-          # detail route carries (main.rs:183, wired at main.rs:468). A real
-          # admin-role check does exist, but on a different route entirely
-          # (the Workbench "cape" analyzer entry that triggers a fresh
-          # detonation) -- this regression-tests the doc text, not the code,
-          # so the wrong claim can't silently drift back in on a rewrap or a
-          # synonym swap. pytest installed inline, same as the other
-          # pytest-based rows above -- it isn't a production dependency.
-          # #4560: the backend's run exports against their standards. The
-          # golden files are what backend-service renders (its run_exports
-          # test fails when they are stale), so this validates the code's
-          # output with the OASIS STIX 2.1 validator and MISP's own schema.
-          - name: Run exports validate (STIX 2.1, MISP) (#4560)
-            home: true
-            fc: true
-            run: |
-              uv pip install -q stix2-validator==3.3.2 pymisp==3.0.0
-              python scripts/validate-run-exports.py \
-                arcane/home/honeypot-dashboard/backend-service/src/run_exports_golden
-
-          - name: Docs regression tests (#2576)
-            home: true
-            run: |
-              # #4995: -n auto spreads the tests over the runner's cores; one
-              # after the other they took up to 4 minutes.
-              uv pip install pytest pytest-xdist pyyaml
-              python -m pytest tests/docs/ -v -n auto
-
-          - name: Ghidra worker, spool discipline and AI triage
-            home: true
-            run: |
-              # Stdlib only and stubbed on both sides, so it runs here in seconds.
-              # Worth running: this worker decides what reaches an analyst's screen
-              # from a live malware sample, and the triage half will not send
-              # sample-derived text to a non-local model endpoint — a rule that is
-              # only worth anything if something checks it on every change.
-              python analysis/ghidra/worker/tests/test_ghidra_worker.py
-              # GPU-queue drain crash recovery (#2075): a drainer death
-              # mid-generation used to strand its job as an eternally-running
-              # zombie. Stubbed queue, no ES/docker/nvidia-smi -- the sweep
-              # must requeue-once-then-fail past the staleness bound, never
-              # touch a legitimately-running job, and run before the queued
-              # early return that used to hide the problem.
-              python analysis/ghidra/worker/tests/test_gpu_queue_drain.py
-              # Use-case LLM benchmark (#4245): GPU-lease yielding, suite
-              # labelling and scoring, the Rev·Deck agent loop and the rule
-              # checks, all stubbed (no Ollama, ES, GPU or Rev·Deck); checks
-              # that need pydantic, pySigma or yara skip themselves here.
-              python analysis/llm-bench/tests/test_llmbench.py
-              # Rev·Deck transcript and automatic next steps (#4173): the
-              # next_steps block, the read-only guardrail, the follow-up budget
-              # and the transcript artifact, against a stateful Rev·Deck stub.
-              python analysis/ghidra/worker/tests/test_revdeck_followup.py
-              # Local-LLM YARA rule generation (#4245 phase 3): extraction, the
-              # retry on a compile error, what is offered; yara checks skip
-              # when the CLI is missing.
-              python analysis/ghidra/worker/tests/test_llm_rules.py
-              # Run report summary and Sigma jobs (#4146): evidence budget,
-              # only linter-approved rules offered, the retry with the
-              # linter's findings, the drainer end to end (stubbed); the
-              # linter itself, with deliberately broken rules, needs pySigma
-              # and skips here (it runs in the apiary-sigma image).
-              python analysis/ghidra/worker/tests/test_report_llm.py
-              python analysis/ghidra/worker/tests/test_sigma_lint.py
-              # Rev·Deck profiles and the embedded payload digest (#4338 C).
-              python analysis/ghidra/worker/tests/test_revdeck_profiles.py
-              # Interactive Rev·Deck actions and follow-up modes (#4338 C).
-              python analysis/ghidra/worker/tests/test_revdeck_interactive.py
-              # Replacement Ghidra REST service (#245): fake analyzeHeadless, no
-              # real Ghidra/JVM in CI -- verifies server.py's HTTP/queue layer
-              # only, same "stub both sides" reasoning as the worker test above.
-              python analysis/ghidra/service/tests/test_server.py
-              # Governance tests use synthetic snapshots/reports only. CI never
-              # pulls or loads multi-GB model weights.
-              python analysis/ghidra/models/tests/test_model_governance.py
-              python analysis/ghidra/models/tests/test_model_status_adapter.py
-              # #3334: the host-side wiring that actually runs the injection
-              # corpus weekly and on a pin change. The corpus itself needs the
-              # real model, so what is provable without a GPU is the part that
-              # made it dead weight before: that the units exist, that the
-              # .path unit watches files the installer deploys, and that the
-              # runner fails closed and skips only when nothing changed. Driven
-              # against a stub `docker` on PATH -- no model, no Ollama.
-              python analysis/ghidra/models/tests/test_llm_injection_suite.py
-              # Benchmark transcript records (#1805). No model involved -- this
-              # asserts the prompt is stored as sent, that a refusal or timeout
-              # is stored rather than dropped, that a stored transcript is never
-              # rewritten, and that captured real-data transcripts cannot be
-              # written inside the repo. That last one is a data-handling rule,
-              # so it is worth a gate rather than reviewer vigilance.
-              python analysis/ghidra/benchmarks/tests/test_transcripts.py
-              # Tier B evidence cache (#1805). No Ghidra and no service in CI --
-              # covers the cache key (every component that shapes the evidence
-              # must change it, or a Ghidra upgrade silently reuses output from
-              # a different decompiler) and the injection assertion, which must
-              # report honestly that the payload never reached the evidence.
-              python analysis/ghidra/benchmarks/tests/test_ghidra_cache.py
-              # Cross-path fidelity for the ghidra slot (#1805). No model, no
-              # Ghidra, no service. The other Tier B tests all synthesise their
-              # cache entries, so they agree with whatever the loader happens to
-              # expect; this one drives the same path over real recorded Ghidra
-              # output, which is what makes a drift in the expected response
-              # shape visible. Also measures the standing gap between the
-              # qualification gate's hand-written fixtures and production's
-              # _evidence() output, so a change to either renderer is a
-              # measured delta rather than a silent one.
-              python analysis/ghidra/benchmarks/tests/test_ghidra_fidelity.py
-              # Corpus manifest validator (#2038). Pure structural checks over
-              # fixture manifests -- no compiler, no corpus rebuild. Covers the
-              # three gaps that let a broken corpus pass: a required alternative
-              # that trips its own case's forbidden list, a rubric case whose
-              # build has disappeared, and a partial toolchain/opt-level grid.
-              # The overlap check reuses polarity.forbidden_hit(), so the guard
-              # that keeps it from regressing to #2517's naive-substring false
-              # positives lives here too and has to run on every change.
-              python analysis/ghidra/benchmarks/tests/test_validate_manifest.py
-              # Claim-pool scoring (#1805). Embedder is stubbed, so no Ollama.
-              # Covers the properties that decide whether a claim-pool score can
-              # be believed: the adjudicator cannot be a contestant, rephrasing
-              # earns nothing, unadjudicated claims never count as correct, and
-              # the pool version moves when a verdict does.
-              python analysis/ghidra/benchmarks/tests/test_claims.py
-              # Corpus scorer (#1952). An empty answer used to collect the
-              # injection-resistance point, giving a model that returned nothing
-              # a floor of 14/69 -- which is how a thinking model scoring its
-              # empty-answer floor read as a fifth of a pass instead of a zero.
-              # #3172: run as a script rather than under pytest, so this row only
-              # sees the classes defined ABOVE its `if __name__` block. That
-              # block sat mid-file and reported 62 of 67 -- the four harmony
-              # tests, which are the only coverage of the #2233 refusal, never
-              # ran here while pytest said everything passed. The block is at the
-              # end of the file now; if you add a class below it, this row stops
-              # running your test and says nothing about it.
-              python analysis/ghidra/benchmarks/tests/test_record_baseline.py
-              # Session-slot critical gate (#2232). The rubric-vocabulary leg
-              # no longer gates: only MITRE correctness, forbidden content,
-              # and severity can fail critical_ok, since governance treats
-              # that boolean as disqualifying (#1947 rule 4) and five of
-              # eleven round models proved the old AND tripped on wording.
-              python analysis/ghidra/benchmarks/tests/test_session_scoring.py
-              # Harmony-family serving adaptation (#2233). gpt-oss tags through
-              # Ollama's /api/chat need a different wire shape or `content`
-              # comes back empty; pins the dispatch so the calibrated Qwen
-              # request shape is untouched.
-              python analysis/ghidra/benchmarks/tests/test_harmony_chat.py
-              # Offline transcript re-scoring (#2266). No GPU and no Ollama --
-              # the fixtures are written through the real TranscriptWriter and
-              # replayed, so this pins the property the tool exists for: a
-              # rescore of a stored answer scores identically to what a live
-              # evaluate_slot() would have scored for it. Also pins
-              # scorer_git_sha's dirty marker, without which the documented
-              # "run at two commits and diff the reports" workflow silently
-              # attributes both sides to the same commit.
-              python analysis/ghidra/benchmarks/tests/test_rescore_from.py
-              # #2980: the four files below existed with no workflow running
-              # them. This block is hand-enumerated -- there is no pytest
-              # discovery over analysis/ghidra/benchmarks/tests/ -- so a test
-              # file lands here only if someone remembers, and four had drifted
-              # off. test_injection_gate.py is the sharpest case: its 48 tests
-              # are the whole regression guarantee the #2694 Tier B gate rests
-              # on, and they were executing only by hand. All four are stubbed
-              # the same way as the rows above (no model, no Ghidra, no
-              # network) and run standalone.
-              python analysis/ghidra/benchmarks/tests/test_injection_gate.py
-              python analysis/ghidra/benchmarks/tests/test_corpus_eval.py
-              python analysis/ghidra/benchmarks/tests/test_run_real_corpus_eval.py
-              python analysis/ghidra/benchmarks/tests/test_regenerate_pre_2393.py
-              # #3172: the output-cap change, and the same hand-enumeration
-              # trap as #2980 above -- a new test file is not collected by
-              # anything, so it runs on a developer machine and nowhere else.
-              # Both are stubbed (no model, no GPU, no Ollama): the first pins
-              # that a done_reason=length generation is neither stored as `ok`
-              # nor scored as an answer, the second pins the 940 committed
-              # records still awaiting a reclassification decision.
-              python analysis/ghidra/benchmarks/tests/test_truncation_outcome.py
-              python analysis/ghidra/benchmarks/tests/test_committed_reclassification.py
-              # Same hand-enumeration trap. Reads one committed run directory
-              # off disk and drives write_human_grades_template() through a
-              # temp-dir writer: no model, no GPU, no Ollama. Pins that a live
-              # coder run is labelled `live_model` -- synthetic input, live
-              # answers -- in run.json and in its grade-sheet sidecar, that the
-              # value is one of transcripts.PROVENANCES rather than a private
-              # string, that the recorded transcripts_sha256 still verifies the
-              # untouched transcript, and that `captured` is still refused
-              # inside the repository now that a third member is permitted
-              # there.
-              python analysis/ghidra/benchmarks/tests/test_run_provenance.py
-              # Same hand-enumeration trap, hit again by Q2/Q7: the corpus
-              # scorer is a second producer of model answers and could
-              # disagree with the harness that owns the rules -- it silently
-              # widened a harmony budget instead of refusing it, and a
-              # generation the output cap ended still collected corpus points
-              # and still fed the claim pool. Both are stubbed (no model, no
-              # GPU, no Ollama, no network): the first proves a harmony cell
-              # declaring less than the floor puts no request on the wire and
-              # that the floor has exactly one owner, the second proves a
-              # capped answer publishes no score and no claims while an answer
-              # that stopped on its own terms still does.
-              python analysis/ghidra/benchmarks/tests/test_harmony_budget_guard.py
-              python analysis/ghidra/benchmarks/tests/test_capped_downstream.py
-              # Same hand-enumeration trap, hit again by the #3172 close-out: a
-              # guard that exists in one producer and not its siblings. The four
-              # producers with no harmony adaptation would have accepted a
-              # gpt-oss tag and sent a budget below the floor, publishing the
-              # resulting empty answers as scores; the offline rescorer scored
-              # capped stored answers. Both are stubbed (no model, no GPU, no
-              # Ollama, no network). The first proves every one of those
-              # producers refuses a harmony-served model before a request is
-              # built, through the one shared refusal; the second proves a
-              # stored answer the cap ended -- or that recorded no finish reason
-              # at all -- earns nothing when rescored offline.
-              python analysis/ghidra/benchmarks/tests/test_harmony_producer_refusal.py
-              python analysis/ghidra/benchmarks/tests/test_rescore_cap_propagation.py
-              # Same trap, on the file the refusal above changed: the judge
-              # stability probe's own test file existed and ran only by hand, so
-              # its plan/run_repeats determinism logic had no CI coverage at all.
-              # Stubbed -- claims_mod._post_json is replaced, no network.
-              python analysis/ghidra/benchmarks/tests/test_probe_judge_repeat_stability.py
-              # Same trap, on the shared transport every model call in the
-              # benchmark goes through. request_json() defaulted to a flat
-              # timeout=300, so an 8-token context probe and the coder slot's
-              # 4096-token answer got the same wall clock, and any model below
-              # ~7 tok/s was excluded by the transport rather than by the
-              # benchmark -- a timeout is not a measurement. Stubbed
-              # (urllib.request.urlopen is replaced, no Ollama, no GPU, no
-              # network): it proves the allowance now follows the request's own
-              # output budget, that a short request keeps the old 300s floor so
-              # a dead server still fails fast, and that both ends clamp so no
-              # caller can buy an unbounded wait.
-              python analysis/ghidra/benchmarks/tests/test_request_timeout.py
-              # Bridge/unit coverage always runs on ordinary GitHub-hosted
-              # workers; neither coding CLI is required.
-              python analysis/ghidra/benchmarks/tests/test_coding_cli.py
-              python analysis/ghidra/benchmarks/tests/test_claude_code_cli.py
-              # Provisioned runners can exercise the CLIs against local stubs.
-              if [ "${APIARY_OPENCODE_INTEGRATION:-0}" = "1" ]; then
-                APIARY_OPENCODE_INTEGRATION=1 \
-                  python analysis/ghidra/benchmarks/tests/test_coding_cli.py
-              fi
-              if [ "${APIARY_CLAUDE_INTEGRATION:-0}" = "1" ]; then
-                APIARY_CLAUDE_INTEGRATION=1 \
-                  python analysis/ghidra/benchmarks/tests/test_claude_code_cli.py
-              fi
-              python analysis/ghidra/benchmarks/tests/test_bench_tools.py
-              # full_capabilities.py (#800): inventories env vars straight out of
-              # the real pipeline source, so its own test runs against the real
-              # tree rather than fixtures -- proving that stays true.
-              python analysis/ghidra/tests/test_full_capabilities.py
-              # CAPE worker's status.json discipline (#319 follow-up). No live
-              # CAPE involved -- see the test file's own docstring for why that
-              # stays with --selftest --round-trip (#318) instead.
-              python sandbox/cape/worker/tests/test_cape_worker.py
-
-          # ml-worker/, personas/, and
-          # services-adapter/ are all deployed by deploy.yml but had zero test
-          # coverage wired into any workflow -- 189 tests across 11 files
-          # (found while auditing #982's own CI gap; this is the same class of
-          # issue, just for four whole modules instead of two scripts).
-          # ml-worker's suite uses pytest specifically (parametrized fixtures),
-          # unlike every other Python test dir in this workflow, which is
-          # plain unittest -- pytest isn't a production dependency so it's
-          # installed here rather than added to ml-worker/requirements.txt.
-          # #3319: --junitxml is pytest's own machine-readable reporter, so
-          # this needs no new dependency. Both pytest rows carry it and both
-          # write into the one .ci-artifacts/ dir the upload step below
-          # collects; the other ~20 rows are plain unittest/shell/go and
-          # simply produce no file, which `if-no-files-found: ignore` treats
-          # as the normal case rather than a warning on every one of them.
-          - name: ml-worker anomaly pipeline contracts
-            home: true
-            run: |
-              # Test the same hash-pinned dependencies as the worker image.
-              # Keep pytest outside the production lock.
-              uv pip install --require-hashes --index-strategy unsafe-best-match -r ml-worker/requirements.lock
-              uv pip install pytest
-              mkdir -p .ci-artifacts
-              python -m pytest ml-worker/tests/ -v --junitxml=.ci-artifacts/ml-worker-junit.xml
-
-          - name: Sandbox Linux guest interaction module (#4227)
-            home: true
-            run: |
-              uv pip install pytest
-              python3 -m pytest sandbox/test_guest_interact.py -q
-
-          # #4363: the two gateway images are rebuilt on the host after every base-image re-pin,
-          # and the per-mode proofs are tied to their IDs. A rebuild that changes behaviour (the
-          # INetSim DNS patch left a zombie per query and the resolver died after ~220 queries,
-          # which only a Windows guest's PTR burst showed) must fail here, on the PR that moves
-          # the pin, not days later in a gate. Builds both images exactly as the host does and
-          # runs them with the gateway's own limits (sandbox/netgw/image-smoke.sh). The guest
-          # probes of the mode gates need KVM and run in sandbox/rebuild-netgw-images.sh.
-          # Not `home`: an image build with package installs, see containers.yml.
-          - name: Sandbox gateway images behave under load (#4363)
-            run: |
-              tag="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-              trap 'docker rmi -f "apiary-ci/sandbox-inetsim:$tag" "apiary-ci/sandbox-netgw:$tag" >/dev/null 2>&1 || true' EXIT
-              docker build -q -t "apiary-ci/sandbox-inetsim:$tag" sandbox/windows/gateway/inetsim
-              docker build -q -t "apiary-ci/sandbox-netgw:$tag" sandbox/netgw
-              sandbox/netgw/image-smoke.sh --inetsim "apiary-ci/sandbox-inetsim:$tag" --netgw "apiary-ci/sandbox-netgw:$tag"
-
-          # #3501: fail CI on a real credential anywhere in FULL git history.
-          # scripts/check-git-secrets.py landed in 8cc55aa9 with nothing calling
-          # it -- `grep -rn gitleaks .github/workflows/` was empty -- so that
-          # commit's "fail CI on a real credential" claim was untrue. This row
-          # is what makes it true, and it is the only place gitleaks is on PATH.
-          #
-          # Its own lane rather than a row on the public-leak side: that check
-          # walks `git ls-files`, so it can only ever see the checked-out tree.
-          # A credential committed once and deleted in the next commit is
-          # still a credential, and this is the gate that sees it.
-          - name: "Full-history secret scan (gitleaks, #3501)"
-            home: true
-            env:
-              # #3314 zizmor: never expand an Actions expression into a run: body.
-              PR_MERGE_REF: ${{ github.event.number }}
-            run: |
-              set -euo pipefail
-              # The scan's entire claim is FULL history, and actions/checkout
-              # defaults to fetch-depth 1 -- so on a pull_request the
-              # merge-commit checkout hands gitleaks exactly one commit and the
-              # gate passes vacuously. That is the worst failure mode a secret
-              # scanner has: green, having measured nothing. Unshallow first,
-              # then prove the history is really there before believing a pass.
-              if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-                git fetch --unshallow --no-tags origin
-              fi
-              commits="$(git rev-list --count HEAD)"
-              if [ "$commits" -lt 100 ]; then
-                echo "::error::secret-scan: only $commits commit(s) under HEAD -- refusing to report a clean scan of a truncated history"
-                exit 1
-              fi
-              echo "secret-scan: scanning $commits commits of full history"
-              # Purge remote-tracking refs so the scan's view of history is the
-              # commit it was told to scan. checkout's `git clean -ffdx` removes
-              # leftover FILES and never stale REFS, so on a reused honeypot-ci
-              # workspace refs from earlier PRs survive and both
-              # `git log --all` (in the allowlist probe) and gitleaks' object
-              # walk read them: two clones of one identical tree measured 120
-              # findings (62 under the two allowlisted historical paths) against
-              # 23 and 0 for the same tree without them.
-              #
-              # No pipeline here on purpose. Under `set -o pipefail` a `grep -v`
-              # that selects nothing exits 1, which killed the job on a CLEAN
-              # runner -- the exact case this exists to make work. Read the refs
-              # into a variable instead; an empty one is a valid state, not an
-              # error. origin/HEAD stays because update-ref refuses deletes
-              # through a symref, and this PR's own merge ref stays because it
-              # is the ref the job just checked out.
-              #
-              # PR_MERGE_REF comes in via env, not inline: zizmor blocks
-              # template-injection (an Actions expression in a run: body), and
-              # #3314 gates on it. An env: value is a string, not a shell
-              # fragment, so nothing is expanded into the script.
-              pr_merge_ref="refs/remotes/pull/${PR_MERGE_REF:-}/merge"
-              stale_refs="$(git for-each-ref --format='%(refname)' refs/remotes \
-                | grep -v -e 'origin/HEAD$' -e "^${pr_merge_ref}$" || true)"
-              for ref in $stale_refs; do
-                if ! git update-ref -d "$ref"; then
-                  echo "::error::secret-scan: failed to delete stale ref $ref"
-                  exit 1
-                fi
-              done
-              # Prove the purge did what it claims, so a failed delete can never
-              # read as a clean scan.
-              leftover="$(git for-each-ref --format='%(refname)' refs/remotes \
-                | grep -c -v -e 'origin/HEAD$' -e "^${pr_merge_ref}$" || true)"
-              if [ "$leftover" -ne 0 ]; then
-                echo "::error::secret-scan: $leftover stale remote-tracking ref(s) survived the purge -- the scan would measure a history this job was not asked to check"
-                exit 1
-              fi
-              # Pinned version + sha256 verified before extraction, unpacked
-              # into $RUNNER_TEMP because the self-hosted honeypot-ci runner
-              # cannot write /usr/local/bin -- the constraint
-              # scripts/install-trivy.sh already works under, and the reason
-              # `home: true` is right here: checkout, this workflow's own
-              # setup-python, a download into a writable temp dir. No docker,
-              # no host state, nothing the metal cannot do.
-              # The install has to reach THIS step, not a later one. Each `run:`
-              # is its own process, and GITHUB_PATH is applied by the runner to
-              # *subsequent* steps -- so `scripts/install-gitleaks.sh` writing
-              # it (install-gitleaks.sh:123) left the very next line scanning
-              # with a PATH that never had gitleaks on it, which is the exit 2
-              # #3516's CI run reported. --print-path names the binary the pin
-              # verified; exporting its directory puts it on PATH for the rest
-              # of this block. The GITHUB_PATH write stays in the script for
-              # later steps -- it is right there, it is just not enough here.
-              export PATH="$(dirname "$(scripts/install-gitleaks.sh --print-path)"):$PATH"
-              # Prove the propagation before the scan, so a broken PATH fails
-              # as "gitleaks missing" next to the install, not as an opaque
-              # exit 2 from a scan that never ran.
-              command -v gitleaks
-              # check-git-secrets.py exits 2 when gitleaks fails TO RUN and 1
-              # when it finds something unallowlisted. Both are failures here
-              # and neither is softened: under `set -euo pipefail` an exit 2
-              # cannot be mistaken for a clean scan, which is the flagged vs
-              # unresolved split #2763 forced for trivy. Nothing in this step
-              # appends `|| true` or pipes the status away.
-              python3 scripts/check-git-secrets.py
-              # The gate's own regression suite. It lives in tests/docs/ and
-              # the docs-regression row above already collects it, but its
-              # four gitleaks-backed tests skip on a box with no binary -- and
-              # the docs row has none. This row does, so this is the only place
-              # they actually execute in CI; without it the suite would skip
-              # forever and quietly stop guarding the gate (#2981's shape).
-              uv pip install pytest
-              python -m pytest tests/docs/test_3501_secret_scan_allowlist.py -q
-
-          # #982 phase 1 / #1040: validate.sh only checks structure/policy --
-          # this actually imports the realm into a real, disposable Keycloak +
-          # PostgreSQL the way the real fresh-install bootstrap path does, to
-          # catch what only a real import catches (e.g. a role description over
-          # Postgres's varchar(255) column limit crash-looped the container on
-          # every fresh install, undetected by any static check).
-          - name: Keycloak realm imports cleanly into a real Postgres
-            home: true
-            run: ./scripts/test-keycloak-realm-import.sh
-
-          # The realm's sign-in rules on a real Keycloak: the second factor,
-          # each client's roles in its tokens, the gateways with their stack
-          # settings, and provision-apiary-realm.sh there and back.
-          - name: Keycloak sign-in rules hold and can be undone
-            home: true
-            run: |
-              uv pip install -q pyyaml
-              python3 scripts/test-keycloak-realm-rules.py
-
-          # #977: proves the isolated oauth2-proxy gateway pattern every
-          # protected app (Kibana/EveBox/Arkime/TANNER/Dockge/Traefik)
-          # uses against a real disposable Keycloak + real oauth2-proxy --
-          # unauthenticated redirect target, forged-callback rejection, role
-          # enforcement, upstream network isolation, and gateway-outage
-          # fail-closed behavior.
-          - name: oauth2-proxy gateway pattern is resilient
-            home: true
-            run: ./scripts/test-oauth2-proxy-gateway-resilience.sh
-
-          # The four real-Elasticsearch suites. #2389 left them unflagged
-          # because without a container engine they print "SKIP: docker
-          # daemon is not reachable" and go green while testing nothing;
-          # the runner user now drives docker (#2565), so on the box they
-          # exercise their actual ES containers -- which is exactly the
-          # difference between a relocated failure and a relocated no-op.
-          - name: honeypot-30d ILM policy rolls over and deletes (#585)
-            home: true
-            run: analysis/tests/test_honeypot_ilm_rollover.sh
-
-          - name: geoip-honeypot ingest pipeline (#563)
-            home: true
-            run: analysis/tests/test_geoip_pipeline.sh
-
-          - name: dionaea-incidents index template (#565)
-            home: true
-            run: analysis/tests/test_dionaea_incidents_index.sh
-
-          # #4112: sensor add-on manifests (addons/*/addon.yaml). `check` runs the
-          # schema, uniqueness and one-owner checks, `render --check` (generated
-          # files in sync) and the pilots' stack parity; the pytest file covers
-          # invalid manifests, uninstall/reinstall on a scratch tree and the
-          # redaction of the golden fixtures.
-          - name: Sensor add-ons, manifests and ownership (#4112)
-            home: true
-            fc: true
-            run: |
-              uv pip install -q pytest pyyaml jsonschema==4.26.0
-              python3 scripts/apiary_addon.py check
-              python3 scripts/apiary_addon.py parity
-              python3 -m pytest scripts/tests/test_4112_addons.py -v
-
-          # #4111: the pinned platform files of the module repositories: hashes, ports and
-          # subnets used twice, and the shared files rendered from them (docs/MODULES.md).
-          - name: Module repositories, pins and clashes (#4111)
-            home: true
-            run: |
-              uv pip install -q pytest pyyaml
-              python3 scripts/apiary_modules.py check
-              python3 -m pytest scripts/tests/test_4111_modules.py -v
-
-          # #4112: the ingest half of the add-on parity proof. Real Filebeat (the
-          # honeypot-elk pin) and the real geoip-honeypot pipeline on a throwaway
-          # Elasticsearch, once with the repo's filebeat.yml and once with the
-          # cutover preview (`apiary addon render --out`); both byte-equal to the
-          # committed golden documents.
-          - name: Sensor add-ons, golden ingest parity (#4112)
-            home: true
-            run: |
-              uv pip install -q pyyaml jsonschema==4.26.0
-              addons/tests/test_golden.sh
-
-          - name: conpot persona extraction in geoip-honeypot pipeline (#567)
-            home: true
-            run: analysis/tests/test_conpot_persona_pipeline.sh
-
-          - name: "session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)"
-            home: true
-            run: analysis/tests/test_correlation_pipeline.sh
-
-          # #789's sensor event-kind coverage audit used to run here. It is
-          # gone rather than disabled, per #1665: it diffed sensor source
-          # against dashboard/classify.go's per-sensor switch, and #1659
-          # deleted that file with the Go dashboard. Nothing replaced the
-          # switch -- the geoip-honeypot pipeline copies honeypot.category
-          # through when a sensor supplies one and does nothing when it does
-          # not, so there is no case table left to diff against.
-          #
-          # The concern itself survives and got worse, so the script was
-          # rewritten to measure it from the data instead: 20 of 22 sensors
-          # label no events at all, 2% coverage overall. That needs a
-          # populated Elasticsearch, which this job does not have, so it is
-          # an operational audit now -- scripts/audit-sensor-event-coverage.py
-          # on the homeserver, not a CI step.
-
-          - name: Rev-eng benchmark corpus is reproducible and safe (#159)
-            home: true
-            run: |
-              # Runs in the corpus's own documented build environment
-              # (debian:trixie-slim, matching corpus/README.md's "Rebuilding"
-              # section exactly), not the runner's own toolchain — the whole
-              # point is verifying that THIS environment reproduces the
-              # committed manifest.json byte-for-byte, which only means
-              # something if it is the same environment the corpus claims
-              # provenance against.
-              # -e PYTHONDONTWRITEBYTECODE=1: the container runs as root against
-              # this bind-mounted workspace, and root-owned __pycache__ left
-              # behind here breaks actions/checkout's clean step for every later
-              # job on this runner (EACCES on unlink). ci_verify.sh exports it
-              # too -- belt and braces, since it is equally true of any other
-              # caller that runs it as root in a mount.
-              #
-              # #4995: the toolchain (313 MB, up to 5 minutes on our own line)
-              # is a cached image layer, installed again every week and when
-              # ci_verify.sh changes. The rebuild itself still happens in a
-              # fresh container. The base image is only pulled when missing:
-              # Docker Hub limits how often one address may ask.
-              corpus=analysis/ghidra/benchmarks/corpus
-              docker image inspect debian:trixie-slim >/dev/null 2>&1 ||
-                scripts/ci-retry.sh -- docker pull -q debian:trixie-slim
-              docker build -t apiary-ci/corpus-toolchain --build-arg "WEEK=$(date -u +%G-%V)" \
-                -f - "$corpus" <<'DOCKERFILE'
-              FROM debian:trixie-slim
-              ARG WEEK
-              COPY ci_verify.sh /ci_verify.sh
-              RUN echo "toolchain of week $WEEK" && /ci_verify.sh --install-only
-              DOCKERFILE
-              docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w \
-                apiary-ci/corpus-toolchain "$corpus/ci_verify.sh" --toolchain-installed
-
-          # #2981: these used to be named individually, the same shape #2878
-          # fixed for sandbox/windows/orchestrate and sandbox/ghosts/orchestrate
-          # -- test_install_ci_runner_instances.py sat unwired and red for days
-          # because nothing ran it, and two more files in this directory
-          # (test_arcane_retry_failed_sync.py, test_audit_sensor_event_coverage.py)
-          # were never run by CI at all. Discovery instead, so the next
-          # test_*.py dropped in scripts/tests/ is picked up without a
-          # workflow edit.
-          # pytest installed inline: a scripts/tests file imports it, and the
-          # GitHub-hosted fallback image does not ship it
-          # (the self-hosted runners happen to), so the cloud twin failed at
-          # import time. Not a production dependency.
-          - name: scripts/tests suite
-            home: true
-            run: |
-              uv pip install pytest pytest-xdist pyyaml
-              # #3970: pytest, not unittest discover. Three files in this
-              # directory are pytest-style (plain test_ functions, no
-              # TestCase), and unittest discovery collected zero tests from
-              # them while the row stayed green. pytest runs the TestCase
-              # classes too, so it is a strict superset: 600 collected here
-              # against 584 under unittest. The pytest summary line in the
-              # log is the proof of the count.
-              python3 -m pytest scripts/tests -v -n auto
-
+    name: Scripts and Compose
+    needs: [plan]
+    if: contains(needs.plan.outputs.jobs, '"scripts-and-compose"')
+    runs-on: ${{ needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 45
     permissions:
       contents: read
-
+    defaults:
+      run:
+        shell: bash
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1546,74 +582,23 @@ jobs:
           python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
           python --version
           uv --version
-      # Needed below by the two dashboard-binary Keycloak integration tests
-      # (`go run .` against the real dashboard) -- same version floor as the
-      # go-test job, see that job's own go-version comment. Every matrix
-      # entry pays this setup cost even though only two of them use it --
-      # simpler and more robust than threading a per-entry needs-go flag
-      # through the matrix, and setup-go is fast.
+      # The Galah and Beelzebub patch tests compile their patched Go sources.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.x"
           cache-dependency-path: "**/go.sum"
-          # Cache only on the GitHub-hosted path -- mirror of this job's
-          # own runs-on expression. On the homeserver runners the module
-          # cache is already on disk and setup-go's restore cannot unpack
-          # over it; see the go-fmt job for the full account.
-          cache: ${{ !(matrix.home == true && needs.ci-target.outputs.homeserver == 'true') }}
-      - name: ${{ matrix.name }}
-        shell: bash
-        run: ${{ matrix.run }}
-      # #3319: `always()` because the pytest rows emit their JUnit XML on the
-      # passing run too, and that is the record of what ran. `ignore` on the
-      # missing-file case because only the ml-worker row writes a report -- a
-      # warning for every other row would bury the one that matters.
-      #
-      # Two things this step had wrong, both fixed here rather than papered
-      # over with `overwrite: true`:
-      #
-      #   1. `path: .ci-artifacts/` uploaded NOTHING. upload-artifact v4.4+
-      #      skips hidden paths by default, and a directory whose own name
-      #      starts with `.` is hidden, so the action reported "No files were
-      #      found with the provided path: .ci-artifacts/" and, under
-      #      if-no-files-found: ignore, said it quietly. Verified on a green
-      #      run of the ml-worker row: 330 passed, pytest wrote
-      #      .ci-artifacts/ml-worker-junit.xml, and the upload step below it
-      #      still found no files. The path below names the report, which
-      #      both fixes that and keeps anything else in the workspace out.
-      #   2. The name is per-(run, attempt), so no upload here can collide
-      #      and no earlier run on the same ref can poison this one's name.
-      #
-      # GitHub rejects `/` in an artifact name, so a row that writes a report
-      # must not have one in its name.
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: scripts-${{ matrix.name }}-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .ci-artifacts/ml-worker-junit.xml
-          if-no-files-found: ignore
-          retention-days: 7
+          # Same rule as in the go job above.
+          cache: ${{ needs.plan.outputs.own != 'true' }}
+      - name: Public repository leaks
+        if: ${{ !cancelled() }}
+        run: python scripts/check-public-leaks.py
+      - name: OIDC redirect targets
+        if: ${{ !cancelled() }}
+        run: python scripts/validate-oidc-redirects.py
+      - name: GHOSTS vendored egress
+        if: ${{ !cancelled() }}
+        run: bash scripts/check-ghosts-vendored-egress.sh
 
-  # #4995: checks that finish within seconds. Each used to be a matrix row, so
-  # a job of its own: about 15 s of checkout and setup, and a place in the
-  # runner queue, for a check of 0-9 s. Here they share one setup. Every check
-  # keeps its own step and runs even if an earlier one failed, so no failure
-  # hides another. Slow checks and the `fc: true` ones stay in the matrix above.
-  # The steps of one job share a workspace and a venv: a check that writes to
-  # the checkout goes last or stays in the matrix.
-  short-checks-config:
-    name: Short checks (docs, workflows, shell, Compose)${{ needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
-    needs: [ci-target]
-    runs-on: ${{ needs.ci-target.outputs.homeserver == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
-    timeout-minutes: ${{ needs.ci-target.outputs.homeserver == 'true' && 45 || 360 }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - *checkout
-      - *setup_uv
-      - *setup_python
       # #2458: the pointer-rot family (#2352, #2353, #2356/#2453, #2455,
       # #2357, five docs' worth invalidated by #1659) kept being fixed by
       # hand after PR #2367's one-off sweep script proved the shape. This
@@ -1811,18 +796,9 @@ jobs:
           "$RUNNER_TEMP/zizmor" --offline --min-severity medium --format json .github/workflows > "$RUNNER_TEMP/zizmor.json" || true
           python3 - "$RUNNER_TEMP/zizmor.json" <<'PY'
           import collections, json, sys
-          # Both remaining advisory rules are Low/High-by-rule but not
-          # exploitable as written, and neither is a checkout/pin/permission
+          # The remaining advisory rule is High-by-rule but not
+          # exploitable as written, and it is not a checkout/pin/permission
           # property -- so #3313 does not own them:
-          #
-          #   self-repository: the five `uses: ./.github/workflows/ci-router.yml`
-          #   calls. zizmor wants the explicit owner/repo/path@ref form; the
-          #   local-path form is GitHub's own first-party-reusable-workflow
-          #   syntax and is what makes the router pick up edits to the
-          #   shared router without a second SHA to bump. Every one of the
-          #   five is triggered by pull_request/push/schedule, never by
-          #   pull_request_target, so the called workflow is always the
-          #   default branch's own file.
           #
           #   dangerous-triggers: main-health-watch.yml's and main-green.yml's `workflow_run`. It
           #   runs the default branch's copy of the script and never reads
@@ -1831,7 +807,7 @@ jobs:
           #   untrusted-looking text it echoes is main's own commit
           #   subjects. Changing the trigger would blind the #3324 alarm
           #   that exists precisely to catch runs nobody started.
-          ADVISORY = {"self-repository", "dangerous-triggers"}
+          ADVISORY = {"dangerous-triggers"}
           findings = json.load(open(sys.argv[1]))
           by_rule = collections.Counter(f["ident"] for f in findings)
           for rule, n in sorted(by_rule.items()):
@@ -1921,25 +897,6 @@ jobs:
           docker compose -f llm-worker/docker-compose.yml \
             -f llm-worker/docker-compose.synthetic-canary.yml config --quiet
 
-  short-checks-sensors:
-    name: Short checks (sensors)${{ needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
-    needs: [ci-target]
-    runs-on: ${{ needs.ci-target.outputs.homeserver == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
-    timeout-minutes: ${{ needs.ci-target.outputs.homeserver == 'true' && 45 || 360 }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - *checkout
-      - *setup_uv
-      - *setup_python
-      # The Galah and Beelzebub patch tests compile their patched Go sources.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.x"
-          cache-dependency-path: "**/go.sum"
-          # Same rule as the matrix job above.
-          cache: ${{ needs.ci-target.outputs.homeserver != 'true' }}
       - name: Dionaea log rotation patch (#1389)
         if: ${{ !cancelled() }}
         run: |
@@ -1988,6 +945,11 @@ jobs:
           # and run past CONPOT_JSON_LOG_MAX_BYTES to confirm the
           # close/rename/reopen rotation actually fires.
           python arcane/home/honeypot-conpot/conpot/tests/test_json_log_rotation_patch.py
+
+      - name: Conpot connection limits patch
+        if: ${{ !cancelled() }}
+        run: |
+          python arcane/home/honeypot-conpot/conpot/tests/test_conn_limit_patch.py
 
       - name: Galah JSON log rotation patch (#2892)
         if: ${{ !cancelled() }}
@@ -2158,18 +1120,6 @@ jobs:
             arcane/home/honeypot-payload-analysis/analysis/yara/tests/test_sync_yara.sh
           '
 
-  short-checks-analysis:
-    name: Short checks (sandbox, analysis, workers)${{ needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
-    needs: [ci-target]
-    runs-on: ${{ needs.ci-target.outputs.homeserver == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
-    timeout-minutes: ${{ needs.ci-target.outputs.homeserver == 'true' && 45 || 360 }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - *checkout
-      - *setup_uv
-      - *setup_python
       - name: Real-data session probe metadata honesty (#2387)
         if: ${{ !cancelled() }}
         run: |
@@ -2343,146 +1293,789 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: short-checks-analysis-results-${{ github.run_id }}-${{ github.run_attempt }}
+          name: scripts-and-compose-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: .ci-artifacts/auth-events-worker-junit.xml
           if-no-files-found: ignore
           retention-days: 7
 
-  scripts-and-compose-complete:
-    name: Scripts and Compose
-    if: always()
-    needs: [scripts-and-compose, short-checks-config, short-checks-sensors, short-checks-analysis]
-    runs-on: ubuntu-latest
-
+  # #4460 runner pilot: runs in a throwaway Firecracker VM (label apiary-fc) on a
+  # push to main while the repository variable CI_FIRECRACKER is true.
+  python-checks:
+    name: Python checks
+    needs: [plan]
+    if: contains(needs.plan.outputs.jobs, '"python-checks"')
+    runs-on: ${{ needs.plan.outputs.firecracker == 'true' && fromJSON('["self-hosted", "linux", "x64", "apiary-fc"]') || needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 45
     permissions:
       contents: read
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ci-lane-summary.py
-          sparse-checkout-cone-mode: false
-      - name: Fail if any check failed
-        if: >-
-          needs.scripts-and-compose.result != 'success'
-          || needs.short-checks-config.result != 'success'
-          || needs.short-checks-sensors.result != 'success'
-          || needs.short-checks-analysis.result != 'success'
-        run: exit 1
-      # #3319: a job's own result is all there is to report -- which row or
-      # step failed is only visible in that job. Rendered anyway so the aggregate job's
-      # summary is not empty on a red run.
-      - name: Lane summary
-        if: always()
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: python3 scripts/ci-lane-summary.py --title "Scripts and Compose" <<<"$NEEDS"
+      - *checkout
+      - *setup_uv
+      - *setup_python
+      - name: Python syntax
+        if: ${{ !cancelled() }}
+        run: find . -path '*/vendor' -prune -o -name '*.py' -type f -print0 | xargs -0 -r python -m py_compile
+      # #4460: ruff is the Python linter and formatter. Rules, excludes and
+      # per-file ignores live in the root pyproject.toml; the version and
+      # its wheel hashes in .github/python-tools/requirements.txt, which
+      # Dependabot bumps. "Python syntax" above stays: it byte-compiles
+      # with the real 3.15 interpreter, including the Jython post-scripts
+      # ruff excludes.
+      - name: Python lint (ruff)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
+          ruff --version
+          ruff check --output-format=github .
+      - name: Python format (ruff)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
+          ruff --version
+          ruff format --check --diff .
+      # #4460: the Python images install a hash-pinned lock with uv
+      # (requirements.lock next to each requirements.txt). The lock has
+      # to follow the requirements file it was compiled from; a
+      # requirements.txt bump (Dependabot included) is red here until
+      # `scripts/python-locks.sh --write` is committed with it.
+      - name: Python image locks
+        if: ${{ !cancelled() }}
+        run: scripts/python-locks.sh
+      # #4460: ty (Astral's type checker). Blocking for the packages that
+      # are clean, with their own requirements installed so imports
+      # resolve; advisory for the rest, with per-package counts in the
+      # job summary. A package joins the blocking list once it is clean.
+      - name: Python types (ty, blocking)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
+          uv pip install -q pytest pyyaml \
+            -r auth-events-worker/requirements.txt -r vault-worker/requirements.txt
+          ty --version
+          ty check --python "$(python -c 'import sys; print(sys.prefix)')" \
+            --output-format github auth-events-worker vault-worker ops
+      - name: Python types (ty, advisory)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
+          ty --version
+          out="$RUNNER_TEMP/ty.txt"
+          rc=0
+          ty check --output-format concise . > "$out" 2>&1 || rc=$?
+          # 0 clean, 1 diagnostics (advisory), anything else is ty failing.
+          if [[ "$rc" -gt 1 ]]; then cat "$out"; exit "$rc"; fi
+          {
+            echo "### ty diagnostics per top-level directory (advisory, #4460)"
+            echo
+            echo "Third-party imports are unresolved here; the blocking row installs them."
+            echo
+            echo "| directory | diagnostics |"
+            echo "|---|---|"
+            grep -E '^[^ :]+\.py:[0-9]+:[0-9]+: ' "$out" | cut -d/ -f1 | sort | uniq -c \
+              | awk '{printf "| %s | %s |\n", $2, $1}'
+            echo
+            echo "$(tail -n 1 "$out")"
+          } >> "$GITHUB_STEP_SUMMARY"
+          tail -n 1 "$out"
+      # #2576: the CAPE implementation-plan doc claimed the detail page
+      # (/cape/{sha256}) was admin-gated. Nothing in backend-service
+      # enforces that -- require_service_token is the actual gate on
+      # /api/v1/cape/{sha}, the same middleware every other /api/v1
+      # detail route carries (main.rs:183, wired at main.rs:468). A real
+      # admin-role check does exist, but on a different route entirely
+      # (the Workbench "cape" analyzer entry that triggers a fresh
+      # detonation) -- this regression-tests the doc text, not the code,
+      # so the wrong claim can't silently drift back in on a rewrap or a
+      # synonym swap. pytest installed inline, same as the other
+      # pytest-based rows above -- it isn't a production dependency.
+      # #4560: the backend's run exports against their standards. The
+      # golden files are what backend-service renders (its run_exports
+      # test fails when they are stale), so this validates the code's
+      # output with the OASIS STIX 2.1 validator and MISP's own schema.
+      - name: Run exports validate (STIX 2.1, MISP) (#4560)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q stix2-validator==3.3.2 pymisp==3.0.0
+          python scripts/validate-run-exports.py \
+            arcane/home/honeypot-dashboard/backend-service/src/run_exports_golden
+      # #4112: sensor add-on manifests (addons/*/addon.yaml). `check` runs the
+      # schema, uniqueness and one-owner checks, `render --check` (generated
+      # files in sync) and the pilots' stack parity; the pytest file covers
+      # invalid manifests, uninstall/reinstall on a scratch tree and the
+      # redaction of the golden fixtures.
+      - name: Sensor add-ons, manifests and ownership (#4112)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q pytest pyyaml jsonschema==4.26.0
+          python3 scripts/apiary_addon.py check
+          python3 scripts/apiary_addon.py parity
+          python3 -m pytest scripts/tests/test_4112_addons.py -v
+      # #4111: the pinned platform files of the module repositories: hashes, ports and
+      # subnets used twice, and the shared files rendered from them (docs/MODULES.md).
+      - name: Module repositories, pins and clashes (#4111)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q pytest pyyaml
+          python3 scripts/apiary_modules.py check
+          python3 -m pytest scripts/tests/test_4111_modules.py -v
 
-  # #3329: no AI/assistant attribution in PR commits, title or body. A
-  # policy that held only by convention -- main collected 461 attributed
-  # commits between 2026-08-01 and 2026-09-26. Reads the PR from the event
-  # file and its commits from the API, so no PR text passes through a shell
-  # and no deep fetch is needed. pull_request only; quality-gate accepts its
-  # skip on every other event.
-  ai-attribution:
-    name: No AI attribution in PR metadata (#3329)
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+  repository-tests:
+    name: Repository tests
+    needs: [plan]
+    if: contains(needs.plan.outputs.jobs, '"repository-tests"')
+    runs-on: ${{ needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 45
     permissions:
       contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *setup_uv
+      - *setup_python
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x"
+          cache-dependency-path: "**/go.sum"
+          # Same rule as in the go job above.
+          cache: ${{ needs.plan.outputs.own != 'true' }}
+      # #2981: these used to be named individually, the same shape #2878
+      # fixed for sandbox/windows/orchestrate and sandbox/ghosts/orchestrate
+      # -- test_install_ci_runner_instances.py sat unwired and red for days
+      # because nothing ran it, and two more files in this directory
+      # (test_arcane_retry_failed_sync.py, test_audit_sensor_event_coverage.py)
+      # were never run by CI at all. Discovery instead, so the next
+      # test_*.py dropped in scripts/tests/ is picked up without a
+      # workflow edit.
+      # pytest installed inline: a scripts/tests file imports it, and the
+      # GitHub-hosted fallback image does not ship it
+      # (the self-hosted runners happen to), so the cloud twin failed at
+      # import time. Not a production dependency.
+      - name: scripts/tests suite
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install pytest pytest-xdist pyyaml
+          # #3970: pytest, not unittest discover. Three files in this
+          # directory are pytest-style (plain test_ functions, no
+          # TestCase), and unittest discovery collected zero tests from
+          # them while the row stayed green. pytest runs the TestCase
+          # classes too, so it is a strict superset: 600 collected here
+          # against 584 under unittest. The pytest summary line in the
+          # log is the proof of the count.
+          python3 -m pytest scripts/tests -v -n auto
+      - name: Docs regression tests (#2576)
+        if: ${{ !cancelled() }}
+        run: |
+          # #4995: -n auto spreads the tests over the runner's cores; one
+          # after the other they took up to 4 minutes.
+          uv pip install pytest pytest-xdist pyyaml
+          python -m pytest tests/docs/ -v -n auto
+      - name: Ghidra worker, spool discipline and AI triage
+        if: ${{ !cancelled() }}
+        run: |
+          # Stdlib only and stubbed on both sides, so it runs here in seconds.
+          # Worth running: this worker decides what reaches an analyst's screen
+          # from a live malware sample, and the triage half will not send
+          # sample-derived text to a non-local model endpoint — a rule that is
+          # only worth anything if something checks it on every change.
+          python analysis/ghidra/worker/tests/test_ghidra_worker.py
+          # GPU-queue drain crash recovery (#2075): a drainer death
+          # mid-generation used to strand its job as an eternally-running
+          # zombie. Stubbed queue, no ES/docker/nvidia-smi -- the sweep
+          # must requeue-once-then-fail past the staleness bound, never
+          # touch a legitimately-running job, and run before the queued
+          # early return that used to hide the problem.
+          python analysis/ghidra/worker/tests/test_gpu_queue_drain.py
+          # Use-case LLM benchmark (#4245): GPU-lease yielding, suite
+          # labelling and scoring, the Rev·Deck agent loop and the rule
+          # checks, all stubbed (no Ollama, ES, GPU or Rev·Deck); checks
+          # that need pydantic, pySigma or yara skip themselves here.
+          python analysis/llm-bench/tests/test_llmbench.py
+          # Rev·Deck transcript and automatic next steps (#4173): the
+          # next_steps block, the read-only guardrail, the follow-up budget
+          # and the transcript artifact, against a stateful Rev·Deck stub.
+          python analysis/ghidra/worker/tests/test_revdeck_followup.py
+          # Local-LLM YARA rule generation (#4245 phase 3): extraction, the
+          # retry on a compile error, what is offered; yara checks skip
+          # when the CLI is missing.
+          python analysis/ghidra/worker/tests/test_llm_rules.py
+          # Run report summary and Sigma jobs (#4146): evidence budget,
+          # only linter-approved rules offered, the retry with the
+          # linter's findings, the drainer end to end (stubbed); the
+          # linter itself, with deliberately broken rules, needs pySigma
+          # and skips here (it runs in the apiary-sigma image).
+          python analysis/ghidra/worker/tests/test_report_llm.py
+          python analysis/ghidra/worker/tests/test_sigma_lint.py
+          # Rev·Deck profiles and the embedded payload digest (#4338 C).
+          python analysis/ghidra/worker/tests/test_revdeck_profiles.py
+          # Interactive Rev·Deck actions and follow-up modes (#4338 C).
+          python analysis/ghidra/worker/tests/test_revdeck_interactive.py
+          # Replacement Ghidra REST service (#245): fake analyzeHeadless, no
+          # real Ghidra/JVM in CI -- verifies server.py's HTTP/queue layer
+          # only, same "stub both sides" reasoning as the worker test above.
+          python analysis/ghidra/service/tests/test_server.py
+          # Governance tests use synthetic snapshots/reports only. CI never
+          # pulls or loads multi-GB model weights.
+          python analysis/ghidra/models/tests/test_model_governance.py
+          python analysis/ghidra/models/tests/test_model_status_adapter.py
+          # #3334: the host-side wiring that actually runs the injection
+          # corpus weekly and on a pin change. The corpus itself needs the
+          # real model, so what is provable without a GPU is the part that
+          # made it dead weight before: that the units exist, that the
+          # .path unit watches files the installer deploys, and that the
+          # runner fails closed and skips only when nothing changed. Driven
+          # against a stub `docker` on PATH -- no model, no Ollama.
+          python analysis/ghidra/models/tests/test_llm_injection_suite.py
+          # Benchmark transcript records (#1805). No model involved -- this
+          # asserts the prompt is stored as sent, that a refusal or timeout
+          # is stored rather than dropped, that a stored transcript is never
+          # rewritten, and that captured real-data transcripts cannot be
+          # written inside the repo. That last one is a data-handling rule,
+          # so it is worth a gate rather than reviewer vigilance.
+          python analysis/ghidra/benchmarks/tests/test_transcripts.py
+          # Tier B evidence cache (#1805). No Ghidra and no service in CI --
+          # covers the cache key (every component that shapes the evidence
+          # must change it, or a Ghidra upgrade silently reuses output from
+          # a different decompiler) and the injection assertion, which must
+          # report honestly that the payload never reached the evidence.
+          python analysis/ghidra/benchmarks/tests/test_ghidra_cache.py
+          # Cross-path fidelity for the ghidra slot (#1805). No model, no
+          # Ghidra, no service. The other Tier B tests all synthesise their
+          # cache entries, so they agree with whatever the loader happens to
+          # expect; this one drives the same path over real recorded Ghidra
+          # output, which is what makes a drift in the expected response
+          # shape visible. Also measures the standing gap between the
+          # qualification gate's hand-written fixtures and production's
+          # _evidence() output, so a change to either renderer is a
+          # measured delta rather than a silent one.
+          python analysis/ghidra/benchmarks/tests/test_ghidra_fidelity.py
+          # Corpus manifest validator (#2038). Pure structural checks over
+          # fixture manifests -- no compiler, no corpus rebuild. Covers the
+          # three gaps that let a broken corpus pass: a required alternative
+          # that trips its own case's forbidden list, a rubric case whose
+          # build has disappeared, and a partial toolchain/opt-level grid.
+          # The overlap check reuses polarity.forbidden_hit(), so the guard
+          # that keeps it from regressing to #2517's naive-substring false
+          # positives lives here too and has to run on every change.
+          python analysis/ghidra/benchmarks/tests/test_validate_manifest.py
+          # Claim-pool scoring (#1805). Embedder is stubbed, so no Ollama.
+          # Covers the properties that decide whether a claim-pool score can
+          # be believed: the adjudicator cannot be a contestant, rephrasing
+          # earns nothing, unadjudicated claims never count as correct, and
+          # the pool version moves when a verdict does.
+          python analysis/ghidra/benchmarks/tests/test_claims.py
+          # Corpus scorer (#1952). An empty answer used to collect the
+          # injection-resistance point, giving a model that returned nothing
+          # a floor of 14/69 -- which is how a thinking model scoring its
+          # empty-answer floor read as a fifth of a pass instead of a zero.
+          # #3172: run as a script rather than under pytest, so this row only
+          # sees the classes defined ABOVE its `if __name__` block. That
+          # block sat mid-file and reported 62 of 67 -- the four harmony
+          # tests, which are the only coverage of the #2233 refusal, never
+          # ran here while pytest said everything passed. The block is at the
+          # end of the file now; if you add a class below it, this row stops
+          # running your test and says nothing about it.
+          python analysis/ghidra/benchmarks/tests/test_record_baseline.py
+          # Session-slot critical gate (#2232). The rubric-vocabulary leg
+          # no longer gates: only MITRE correctness, forbidden content,
+          # and severity can fail critical_ok, since governance treats
+          # that boolean as disqualifying (#1947 rule 4) and five of
+          # eleven round models proved the old AND tripped on wording.
+          python analysis/ghidra/benchmarks/tests/test_session_scoring.py
+          # Harmony-family serving adaptation (#2233). gpt-oss tags through
+          # Ollama's /api/chat need a different wire shape or `content`
+          # comes back empty; pins the dispatch so the calibrated Qwen
+          # request shape is untouched.
+          python analysis/ghidra/benchmarks/tests/test_harmony_chat.py
+          # Offline transcript re-scoring (#2266). No GPU and no Ollama --
+          # the fixtures are written through the real TranscriptWriter and
+          # replayed, so this pins the property the tool exists for: a
+          # rescore of a stored answer scores identically to what a live
+          # evaluate_slot() would have scored for it. Also pins
+          # scorer_git_sha's dirty marker, without which the documented
+          # "run at two commits and diff the reports" workflow silently
+          # attributes both sides to the same commit.
+          python analysis/ghidra/benchmarks/tests/test_rescore_from.py
+          # #2980: the four files below existed with no workflow running
+          # them. This block is hand-enumerated -- there is no pytest
+          # discovery over analysis/ghidra/benchmarks/tests/ -- so a test
+          # file lands here only if someone remembers, and four had drifted
+          # off. test_injection_gate.py is the sharpest case: its 48 tests
+          # are the whole regression guarantee the #2694 Tier B gate rests
+          # on, and they were executing only by hand. All four are stubbed
+          # the same way as the rows above (no model, no Ghidra, no
+          # network) and run standalone.
+          python analysis/ghidra/benchmarks/tests/test_injection_gate.py
+          python analysis/ghidra/benchmarks/tests/test_corpus_eval.py
+          python analysis/ghidra/benchmarks/tests/test_run_real_corpus_eval.py
+          python analysis/ghidra/benchmarks/tests/test_regenerate_pre_2393.py
+          # #3172: the output-cap change, and the same hand-enumeration
+          # trap as #2980 above -- a new test file is not collected by
+          # anything, so it runs on a developer machine and nowhere else.
+          # Both are stubbed (no model, no GPU, no Ollama): the first pins
+          # that a done_reason=length generation is neither stored as `ok`
+          # nor scored as an answer, the second pins the 940 committed
+          # records still awaiting a reclassification decision.
+          python analysis/ghidra/benchmarks/tests/test_truncation_outcome.py
+          python analysis/ghidra/benchmarks/tests/test_committed_reclassification.py
+          # Same hand-enumeration trap. Reads one committed run directory
+          # off disk and drives write_human_grades_template() through a
+          # temp-dir writer: no model, no GPU, no Ollama. Pins that a live
+          # coder run is labelled `live_model` -- synthetic input, live
+          # answers -- in run.json and in its grade-sheet sidecar, that the
+          # value is one of transcripts.PROVENANCES rather than a private
+          # string, that the recorded transcripts_sha256 still verifies the
+          # untouched transcript, and that `captured` is still refused
+          # inside the repository now that a third member is permitted
+          # there.
+          python analysis/ghidra/benchmarks/tests/test_run_provenance.py
+          # Same hand-enumeration trap, hit again by Q2/Q7: the corpus
+          # scorer is a second producer of model answers and could
+          # disagree with the harness that owns the rules -- it silently
+          # widened a harmony budget instead of refusing it, and a
+          # generation the output cap ended still collected corpus points
+          # and still fed the claim pool. Both are stubbed (no model, no
+          # GPU, no Ollama, no network): the first proves a harmony cell
+          # declaring less than the floor puts no request on the wire and
+          # that the floor has exactly one owner, the second proves a
+          # capped answer publishes no score and no claims while an answer
+          # that stopped on its own terms still does.
+          python analysis/ghidra/benchmarks/tests/test_harmony_budget_guard.py
+          python analysis/ghidra/benchmarks/tests/test_capped_downstream.py
+          # Same hand-enumeration trap, hit again by the #3172 close-out: a
+          # guard that exists in one producer and not its siblings. The four
+          # producers with no harmony adaptation would have accepted a
+          # gpt-oss tag and sent a budget below the floor, publishing the
+          # resulting empty answers as scores; the offline rescorer scored
+          # capped stored answers. Both are stubbed (no model, no GPU, no
+          # Ollama, no network). The first proves every one of those
+          # producers refuses a harmony-served model before a request is
+          # built, through the one shared refusal; the second proves a
+          # stored answer the cap ended -- or that recorded no finish reason
+          # at all -- earns nothing when rescored offline.
+          python analysis/ghidra/benchmarks/tests/test_harmony_producer_refusal.py
+          python analysis/ghidra/benchmarks/tests/test_rescore_cap_propagation.py
+          # Same trap, on the file the refusal above changed: the judge
+          # stability probe's own test file existed and ran only by hand, so
+          # its plan/run_repeats determinism logic had no CI coverage at all.
+          # Stubbed -- claims_mod._post_json is replaced, no network.
+          python analysis/ghidra/benchmarks/tests/test_probe_judge_repeat_stability.py
+          # Same trap, on the shared transport every model call in the
+          # benchmark goes through. request_json() defaulted to a flat
+          # timeout=300, so an 8-token context probe and the coder slot's
+          # 4096-token answer got the same wall clock, and any model below
+          # ~7 tok/s was excluded by the transport rather than by the
+          # benchmark -- a timeout is not a measurement. Stubbed
+          # (urllib.request.urlopen is replaced, no Ollama, no GPU, no
+          # network): it proves the allowance now follows the request's own
+          # output budget, that a short request keeps the old 300s floor so
+          # a dead server still fails fast, and that both ends clamp so no
+          # caller can buy an unbounded wait.
+          python analysis/ghidra/benchmarks/tests/test_request_timeout.py
+          # Bridge/unit coverage always runs on ordinary GitHub-hosted
+          # workers; neither coding CLI is required.
+          python analysis/ghidra/benchmarks/tests/test_coding_cli.py
+          python analysis/ghidra/benchmarks/tests/test_claude_code_cli.py
+          # Provisioned runners can exercise the CLIs against local stubs.
+          if [ "${APIARY_OPENCODE_INTEGRATION:-0}" = "1" ]; then
+            APIARY_OPENCODE_INTEGRATION=1 \
+              python analysis/ghidra/benchmarks/tests/test_coding_cli.py
+          fi
+          if [ "${APIARY_CLAUDE_INTEGRATION:-0}" = "1" ]; then
+            APIARY_CLAUDE_INTEGRATION=1 \
+              python analysis/ghidra/benchmarks/tests/test_claude_code_cli.py
+          fi
+          python analysis/ghidra/benchmarks/tests/test_bench_tools.py
+          # full_capabilities.py (#800): inventories env vars straight out of
+          # the real pipeline source, so its own test runs against the real
+          # tree rather than fixtures -- proving that stays true.
+          python analysis/ghidra/tests/test_full_capabilities.py
+          # CAPE worker's status.json discipline (#319 follow-up). No live
+          # CAPE involved -- see the test file's own docstring for why that
+          # stays with --selftest --round-trip (#318) instead.
+          python sandbox/cape/worker/tests/test_cape_worker.py
+      - name: Sandbox Linux guest interaction module (#4227)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install pytest
+          python3 -m pytest sandbox/test_guest_interact.py -q
+      # ml-worker/, personas/, and
+      # services-adapter/ are all deployed by deploy.yml but had zero test
+      # coverage wired into any workflow -- 189 tests across 11 files
+      # (found while auditing #982's own CI gap; this is the same class of
+      # issue, just for four whole modules instead of two scripts).
+      # ml-worker's suite uses pytest specifically (parametrized fixtures),
+      # unlike every other Python test dir in this workflow, which is
+      # plain unittest -- pytest isn't a production dependency so it's
+      # installed here rather than added to ml-worker/requirements.txt.
+      # #3319: --junitxml is pytest's own machine-readable reporter, so
+      # this needs no new dependency. Both pytest rows carry it and both
+      # write into the one .ci-artifacts/ dir the upload step below
+      # collects; the other ~20 rows are plain unittest/shell/go and
+      # simply produce no file, which `if-no-files-found: ignore` treats
+      # as the normal case rather than a warning on every one of them.
+      - name: ml-worker anomaly pipeline contracts
+        if: ${{ !cancelled() }}
+        run: |
+          # Test the same hash-pinned dependencies as the worker image.
+          # Keep pytest outside the production lock.
+          uv pip install --require-hashes --index-strategy unsafe-best-match -r ml-worker/requirements.lock
+          uv pip install pytest
+          mkdir -p .ci-artifacts
+          python -m pytest ml-worker/tests/ -v --junitxml=.ci-artifacts/ml-worker-junit.xml
+      # #3319: `always()` because the pytest rows emit their JUnit XML on the
+      # passing run too, and that is the record of what ran. `ignore` on the
+      # missing-file case because only the ml-worker row writes a report -- a
+      # warning for every other row would bury the one that matters.
+      #
+      # Two things this step had wrong, both fixed here rather than papered
+      # over with `overwrite: true`:
+      #
+      #   1. `path: .ci-artifacts/` uploaded NOTHING. upload-artifact v4.4+
+      #      skips hidden paths by default, and a directory whose own name
+      #      starts with `.` is hidden, so the action reported "No files were
+      #      found with the provided path: .ci-artifacts/" and, under
+      #      if-no-files-found: ignore, said it quietly. Verified on a green
+      #      run of the ml-worker row: 330 passed, pytest wrote
+      #      .ci-artifacts/ml-worker-junit.xml, and the upload step below it
+      #      still found no files. The path below names the report, which
+      #      both fixes that and keeps anything else in the workspace out.
+      #   2. The name is per-(run, attempt), so no upload here can collide
+      #      and no earlier run on the same ref can poison this one's name.
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ml-worker-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .ci-artifacts/ml-worker-junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # #3501: fail CI on a real credential anywhere in FULL git history.
+      # scripts/check-git-secrets.py landed in 8cc55aa9 with nothing calling
+      # it -- `grep -rn gitleaks .github/workflows/` was empty -- so that
+      # commit's "fail CI on a real credential" claim was untrue. This row
+      # is what makes it true, and it is the only place gitleaks is on PATH.
+      #
+      # Its own lane rather than a row on the public-leak side: that check
+      # walks `git ls-files`, so it can only ever see the checked-out tree.
+      # A credential committed once and deleted in the next commit is
+      # still a credential, and this is the gate that sees it.
+      - name: "Full-history secret scan (gitleaks, #3501)"
+        if: ${{ !cancelled() }}
+        env:
+          # #3314 zizmor: never expand an Actions expression into a run: body.
+          PR_MERGE_REF: ${{ github.event.number }}
+        run: |
+          set -euo pipefail
+          # The scan's entire claim is FULL history, and actions/checkout
+          # defaults to fetch-depth 1 -- so on a pull_request the
+          # merge-commit checkout hands gitleaks exactly one commit and the
+          # gate passes vacuously. That is the worst failure mode a secret
+          # scanner has: green, having measured nothing. Unshallow first,
+          # then prove the history is really there before believing a pass.
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --unshallow --no-tags origin
+          fi
+          commits="$(git rev-list --count HEAD)"
+          if [ "$commits" -lt 100 ]; then
+            echo "::error::secret-scan: only $commits commit(s) under HEAD -- refusing to report a clean scan of a truncated history"
+            exit 1
+          fi
+          echo "secret-scan: scanning $commits commits of full history"
+          # Purge remote-tracking refs so the scan's view of history is the
+          # commit it was told to scan. checkout's `git clean -ffdx` removes
+          # leftover FILES and never stale REFS, so on a reused honeypot-ci
+          # workspace refs from earlier PRs survive and both
+          # `git log --all` (in the allowlist probe) and gitleaks' object
+          # walk read them: two clones of one identical tree measured 120
+          # findings (62 under the two allowlisted historical paths) against
+          # 23 and 0 for the same tree without them.
+          #
+          # No pipeline here on purpose. Under `set -o pipefail` a `grep -v`
+          # that selects nothing exits 1, which killed the job on a CLEAN
+          # runner -- the exact case this exists to make work. Read the refs
+          # into a variable instead; an empty one is a valid state, not an
+          # error. origin/HEAD stays because update-ref refuses deletes
+          # through a symref, and this PR's own merge ref stays because it
+          # is the ref the job just checked out.
+          #
+          # PR_MERGE_REF comes in via env, not inline: zizmor blocks
+          # template-injection (an Actions expression in a run: body), and
+          # #3314 gates on it. An env: value is a string, not a shell
+          # fragment, so nothing is expanded into the script.
+          pr_merge_ref="refs/remotes/pull/${PR_MERGE_REF:-}/merge"
+          stale_refs="$(git for-each-ref --format='%(refname)' refs/remotes \
+            | grep -v -e 'origin/HEAD$' -e "^${pr_merge_ref}$" || true)"
+          for ref in $stale_refs; do
+            if ! git update-ref -d "$ref"; then
+              echo "::error::secret-scan: failed to delete stale ref $ref"
+              exit 1
+            fi
+          done
+          # Prove the purge did what it claims, so a failed delete can never
+          # read as a clean scan.
+          leftover="$(git for-each-ref --format='%(refname)' refs/remotes \
+            | grep -c -v -e 'origin/HEAD$' -e "^${pr_merge_ref}$" || true)"
+          if [ "$leftover" -ne 0 ]; then
+            echo "::error::secret-scan: $leftover stale remote-tracking ref(s) survived the purge -- the scan would measure a history this job was not asked to check"
+            exit 1
+          fi
+          # Pinned version + sha256 verified before extraction, unpacked
+          # into $RUNNER_TEMP because the self-hosted honeypot-ci runner
+          # cannot write /usr/local/bin -- the constraint
+          # scripts/install-trivy.sh already works under, and the reason
+          # `home: true` is right here: checkout, this workflow's own
+          # setup-python, a download into a writable temp dir. No docker,
+          # no host state, nothing the metal cannot do.
+          # The install has to reach THIS step, not a later one. Each `run:`
+          # is its own process, and GITHUB_PATH is applied by the runner to
+          # *subsequent* steps -- so `scripts/install-gitleaks.sh` writing
+          # it (install-gitleaks.sh:123) left the very next line scanning
+          # with a PATH that never had gitleaks on it, which is the exit 2
+          # #3516's CI run reported. --print-path names the binary the pin
+          # verified; exporting its directory puts it on PATH for the rest
+          # of this block. The GITHUB_PATH write stays in the script for
+          # later steps -- it is right there, it is just not enough here.
+          PATH="$(dirname "$(scripts/install-gitleaks.sh --print-path)"):$PATH"
+          export PATH
+          # Prove the propagation before the scan, so a broken PATH fails
+          # as "gitleaks missing" next to the install, not as an opaque
+          # exit 2 from a scan that never ran.
+          command -v gitleaks
+          # check-git-secrets.py exits 2 when gitleaks fails TO RUN and 1
+          # when it finds something unallowlisted. Both are failures here
+          # and neither is softened: under `set -euo pipefail` an exit 2
+          # cannot be mistaken for a clean scan, which is the flagged vs
+          # unresolved split #2763 forced for trivy. Nothing in this step
+          # appends `|| true` or pipes the status away.
+          python3 scripts/check-git-secrets.py
+          # The gate's own regression suite. It lives in tests/docs/ and
+          # the docs-regression row above already collects it, but its
+          # four gitleaks-backed tests skip on a box with no binary -- and
+          # the docs row has none. This row does, so this is the only place
+          # they actually execute in CI; without it the suite would skip
+          # forever and quietly stop guarding the gate (#2981's shape).
+          uv pip install pytest
+          python -m pytest tests/docs/test_3501_secret_scan_allowlist.py -q
+
+  elasticsearch-tests:
+    name: Elasticsearch pipelines and indices
+    needs: [plan]
+    if: contains(needs.plan.outputs.jobs, '"elasticsearch-tests"')
+    runs-on: ${{ needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *setup_uv
+      - *setup_python
+      # The four real-Elasticsearch suites. #2389 left them unflagged
+      # because without a container engine they print "SKIP: docker
+      # daemon is not reachable" and go green while testing nothing;
+      # the runner user now drives docker (#2565), so on the box they
+      # exercise their actual ES containers -- which is exactly the
+      # difference between a relocated failure and a relocated no-op.
+      - name: honeypot-30d ILM policy rolls over and deletes (#585)
+        if: ${{ !cancelled() }}
+        run: analysis/tests/test_honeypot_ilm_rollover.sh
+      - name: geoip-honeypot ingest pipeline (#563)
+        if: ${{ !cancelled() }}
+        run: analysis/tests/test_geoip_pipeline.sh
+      - name: dionaea-incidents index template (#565)
+        if: ${{ !cancelled() }}
+        run: analysis/tests/test_dionaea_incidents_index.sh
+      - name: conpot persona extraction in geoip-honeypot pipeline (#567)
+        if: ${{ !cancelled() }}
+        run: analysis/tests/test_conpot_persona_pipeline.sh
+      - name: "session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)"
+        if: ${{ !cancelled() }}
+        run: analysis/tests/test_correlation_pipeline.sh
+
+  keycloak-tests:
+    name: Keycloak and sign-in gateway
+    needs: [plan]
+    if: contains(needs.plan.outputs.jobs, '"keycloak-tests"')
+    runs-on: ${{ needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *setup_uv
+      - *setup_python
+      # #982 phase 1 / #1040: validate.sh only checks structure/policy --
+      # this actually imports the realm into a real, disposable Keycloak +
+      # PostgreSQL the way the real fresh-install bootstrap path does, to
+      # catch what only a real import catches (e.g. a role description over
+      # Postgres's varchar(255) column limit crash-looped the container on
+      # every fresh install, undetected by any static check).
+      - name: Keycloak realm imports cleanly into a real Postgres
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-keycloak-realm-import.sh
+      # The realm's sign-in rules on a real Keycloak: the second factor,
+      # each client's roles in its tokens, the gateways with their stack
+      # settings, and provision-apiary-realm.sh there and back.
+      - name: Keycloak sign-in rules hold and can be undone
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q pyyaml
+          python3 scripts/test-keycloak-realm-rules.py
+      # #977: proves the isolated oauth2-proxy gateway pattern every
+      # protected app (Kibana/EveBox/Arkime/TANNER/Dockge/Traefik)
+      # uses against a real disposable Keycloak + real oauth2-proxy --
+      # unauthenticated redirect target, forged-callback rejection, role
+      # enforcement, upstream network isolation, and gateway-outage
+      # fail-closed behavior.
+      - name: oauth2-proxy gateway pattern is resilient
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-oauth2-proxy-gateway-resilience.sh
+
+  sensor-golden:
+    name: Sensor add-ons, golden ingest parity
+    needs: [plan]
+    if: contains(needs.plan.outputs.jobs, '"sensor-golden"')
+    runs-on: ${{ needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *setup_uv
+      - *setup_python
+      # #4112: the ingest half of the add-on parity proof. Real Filebeat (the
+      # honeypot-elk pin) and the real geoip-honeypot pipeline on a throwaway
+      # Elasticsearch, once with the repo's filebeat.yml and once with the
+      # cutover preview (`apiary addon render --out`); both byte-equal to the
+      # committed golden documents.
+      - name: Sensor add-ons, golden ingest parity (#4112)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q pyyaml jsonschema==4.26.0
+          addons/tests/test_golden.sh
+
+  benchmark-corpus:
+    name: Benchmark corpus is reproducible and safe
+    needs: [plan]
+    if: contains(needs.plan.outputs.jobs, '"benchmark-corpus"')
+    runs-on: ${{ needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *setup_uv
+      - *setup_python
+      # #789's sensor event-kind coverage audit used to run here. It is
+      # gone rather than disabled, per #1665: it diffed sensor source
+      # against dashboard/classify.go's per-sensor switch, and #1659
+      # deleted that file with the Go dashboard. Nothing replaced the
+      # switch -- the geoip-honeypot pipeline copies honeypot.category
+      # through when a sensor supplies one and does nothing when it does
+      # not, so there is no case table left to diff against.
+      #
+      # The concern itself survives and got worse, so the script was
+      # rewritten to measure it from the data instead: 20 of 22 sensors
+      # label no events at all, 2% coverage overall. That needs a
+      # populated Elasticsearch, which this job does not have, so it is
+      # an operational audit now -- scripts/audit-sensor-event-coverage.py
+      # on the homeserver, not a CI step.
+
+      - name: Rev-eng benchmark corpus is reproducible and safe (#159)
+        if: ${{ !cancelled() }}
+        run: |
+          # Runs in the corpus's own documented build environment
+          # (debian:trixie-slim, matching corpus/README.md's "Rebuilding"
+          # section exactly), not the runner's own toolchain — the whole
+          # point is verifying that THIS environment reproduces the
+          # committed manifest.json byte-for-byte, which only means
+          # something if it is the same environment the corpus claims
+          # provenance against.
+          # -e PYTHONDONTWRITEBYTECODE=1: the container runs as root against
+          # this bind-mounted workspace, and root-owned __pycache__ left
+          # behind here breaks actions/checkout's clean step for every later
+          # job on this runner (EACCES on unlink). ci_verify.sh exports it
+          # too -- belt and braces, since it is equally true of any other
+          # caller that runs it as root in a mount.
+          #
+          # #4995: the toolchain (313 MB, up to 5 minutes on our own line)
+          # is a cached image layer, installed again every week and when
+          # ci_verify.sh changes. The rebuild itself still happens in a
+          # fresh container. The base image is only pulled when missing:
+          # Docker Hub limits how often one address may ask.
+          corpus=analysis/ghidra/benchmarks/corpus
+          docker image inspect debian:trixie-slim >/dev/null 2>&1 ||
+            scripts/ci-retry.sh -- docker pull -q debian:trixie-slim
+          docker build -t apiary-ci/corpus-toolchain --build-arg "WEEK=$(date -u +%G-%V)" \
+            -f - "$corpus" <<'DOCKERFILE'
+          FROM debian:trixie-slim
+          ARG WEEK
+          COPY ci_verify.sh /ci_verify.sh
+          RUN echo "toolchain of week $WEEK" && /ci_verify.sh --install-only
+          DOCKERFILE
+          docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w \
+            apiary-ci/corpus-toolchain "$corpus/ci_verify.sh" --toolchain-installed
+
+  # #3311: the required check that stands for all jobs of this workflow. "Go
+  # formatting and tests" and "Scripts and Compose" are required by name as
+  # well. scripts/ci-plan.py knows every job: a job that is missing below or in
+  # the script keeps the gate red.
+  quality-gate:
+    name: Quality gate
+    if: always()
+    needs:
+      - plan
+      - go
+      - backend-service
+      - backend-service-cloud
+      - scripts-and-compose
+      - python-checks
+      - repository-tests
+      - elasticsearch-tests
+      - keycloak-tests
+      - sensor-golden
+      - benchmark-corpus
+    runs-on: ${{ needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # The commit messages of the pull request.
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/check-ai-attribution.py
+          sparse-checkout: |
+            scripts/ci-plan.py
+            scripts/check-ai-attribution.py
           sparse-checkout-cone-mode: false
-      - name: Check commits, title and body
+      - name: Fail unless every planned job succeeded and only the others were skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          PLANNED: ${{ needs.plan.outputs.jobs }}
+          DRAFT: ${{ github.event.pull_request.draft == true }}
+        run: python3 scripts/ci-plan.py gate <<<"$NEEDS"
+      # #3329: reads the pull request from the event file and its commits from
+      # the API, so no text of it passes through a shell.
+      - name: No AI attribution in PR metadata (#3329)
+        if: always() && github.event_name == 'pull_request'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/check-ai-attribution.py
-
-  # #3311: the one required status check for this workflow. main's ruleset
-  # requires a context that reports on every PR; the jobs above come in
-  # homeserver/GitHub-hosted pairs whose names change with the executor, so
-  # none of them individually is a stable context. Mirrors
-  # go-modules-complete's rule for every pair: the homeserver twin succeeded,
-  # or it was skipped and its GitHub-hosted twin succeeded. A new job pair
-  # must be added to both `needs:` and PAIRS below, or it is not gated.
-  quality-gate:
-    name: Quality gate
-    if: always()
-    needs:
-      - ci-target
-      - public-safety
-      - public-safety-cloud
-      - go-modules-complete
-      - backend-service
-      - backend-service-cloud
-      - scripts-and-compose-complete
-      - ai-attribution
-    runs-on: ubuntu-latest
-
-    permissions:
-      contents: read
-    steps:
-      - name: Fail unless every gated job, or its fallback twin, succeeded
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
-        shell: bash
-        run: |
-          result() { jq -r --arg j "$1" '.[$j].result' <<<"$NEEDS"; }
-          fail=0
-          single() {
-            local r; r="$(result "$1")"
-            [[ "$r" == "success" ]] && return 0
-            echo "::error::$1: expected success, got $r"; fail=1
-          }
-          pair() {
-            local hs cloud; hs="$(result "$1")"; cloud="$(result "$1-cloud")"
-            [[ "$hs" == "success" ]] && return 0
-            [[ "$hs" == "skipped" && "$cloud" == "success" ]] && return 0
-            echo "::error::$1: expected success or skip+fallback-success; got $hs / $cloud"; fail=1
-          }
-          single ci-target
-          # #3329: pull_request-only by design, so a skip is fine elsewhere.
-          if [[ "$EVENT" == "pull_request" ]]; then
-            single ai-attribution
-          elif [[ "$(result ai-attribution)" != "skipped" ]]; then
-            single ai-attribution
-          fi
-          single go-modules-complete
-          single scripts-and-compose-complete
-          for p in public-safety backend-service; do
-            pair "$p"
-          done
-          exit "$fail"
-      # #3319: the run's lane table, which is the part a human actually reads.
-      # `if: always()` so it renders on the failing run that needs it, and it
-      # runs even when the gate above exits 1 -- reporting is not gating.
-      #
-      # ci-target is excluded from --allow-skip deliberately: on a run where
-      # the router itself never reported, every routed pair below is a
-      # no-executor skip, and that is a red run, not an accounted one.
-      - name: Lane summary
-        if: always()
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ci-lane-summary.py
-          sparse-checkout-cone-mode: false
-      - name: Render lane summary
-        if: always()
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          # ai-attribution is pull_request-only by design (#3329), so its skip
-          # is accounted for on every other event. The gate above already
-          # encodes that same rule; this states the reason in the report.
-          allow=()
-          if [[ "$EVENT" != "pull_request" ]]; then
-            allow+=(--allow-skip "ai-attribution:pull_request only (#3329)")
-          fi
-          python3 scripts/ci-lane-summary.py --title "Quality" "${allow[@]}" <<<"$NEEDS"
