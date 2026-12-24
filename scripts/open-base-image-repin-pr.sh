@@ -10,6 +10,8 @@
 #   scripts/open-base-image-repin-pr.sh --dry-run    # print the body, open nothing
 #   scripts/open-base-image-repin-pr.sh --auto       # for a timer: do nothing when the newest
 #                                                    # branch already had a PR or is on main
+#   scripts/open-base-image-repin-pr.sh --images     # the same for the product images: branches
+#                                                    # ci/image-repin-* of the nightly build (#5240)
 #
 # Needs `gh` (logged in with PR rights) and python3. REPO overrides the repository.
 # When run inside a clone that has the local Aikido hook installed, the PR body gets the
@@ -18,6 +20,7 @@ set -euo pipefail
 
 repo="${REPO:-Xore-Inc/APIARY}"
 prefix="ci/base-image-repin-"
+label=base-image-repin
 dry=0
 auto=0
 arg=""
@@ -25,8 +28,12 @@ for a in "$@"; do
   case "$a" in
     --dry-run) dry=1 ;;
     --auto) auto=1 ;;
+    --images)
+      prefix="ci/image-repin-"
+      label=image-repin
+      ;;
     -h | --help)
-      sed -n '2,17p' "$0"; exit 0
+      sed -n '2,19p' "$0"; exit 0
       ;;
     *) arg="$a" ;;
   esac
@@ -40,7 +47,7 @@ if [ -n "$arg" ]; then
   branch="${prefix}${arg#"$prefix"}"
 else
   branch="$(gh api "repos/$repo/git/matching-refs/heads/$prefix" --jq '.[].ref' |
-    sed 's#^refs/heads/##' | sort -t- -k4 -n | tail -n1)"
+    sed 's#^refs/heads/##' | sort -V | tail -n1)"
 fi
 if [ -z "$branch" ] && [ "$auto" = 1 ]; then
   echo "open-base-image-repin-pr: no re-pin branch, nothing to do"
@@ -85,7 +92,12 @@ if [ "$auto" = 1 ]; then
     exit 0
   fi
 fi
-python3 - "$tmp/compare.json" "$repo" "$run_id" >"$tmp/body.md" <<'PY'
+if [ "$label" = image-repin ]; then
+  # The nightly build wrote the text into its commit.
+  jq -r '.commits[-1].commit.message | sub("^[^\n]*\n\n?"; "")' "$tmp/compare.json" >"$tmp/body.md"
+  printf '\nFrom the nightly build https://github.com/%s/actions/runs/%s (#5240).\n' "$repo" "$run_id" >>"$tmp/body.md"
+else
+  python3 - "$tmp/compare.json" "$repo" "$run_id" >"$tmp/body.md" <<'PY'
 import json, re, sys
 data = json.load(open(sys.argv[1]))
 repo, run_id = sys.argv[2], sys.argv[3]
@@ -110,6 +122,7 @@ print("%d files change; only image references change." % len(files))
 print()
 print("Deploy after merge, through each consumer's documented path (docs/CI-CD.md, \"Derived base images\"), then verify each one live.")
 PY
+fi
 
 # Aikido line, when this machine has the hook and a clone of the repository.
 aik=""
@@ -127,16 +140,21 @@ if [ -n "$aik" ] || [ "$auto" = 0 ]; then
 fi
 
 title="chore(images): re-pin derived base images (loop run $run_id)"
+if [ "$label" = image-repin ]; then
+  title="chore(images): pin the nightly build's package updates (run $run_id)"
+  [ "$dry" = 1 ] || gh label create "$label" -R "$repo" --force --color 0E8A16 \
+    --description "pins of the product images moved to the nightly build" >/dev/null
+fi
 if [ "$dry" = 1 ]; then
   echo "$title"
   echo
   cat "$tmp/body.md"; exit 0
 fi
-pr="$(gh pr create -R "$repo" --base main --head "$branch" --label base-image-repin \
+pr="$(gh pr create -R "$repo" --base main --head "$branch" --label "$label" \
   --title "$title" --body-file "$tmp/body.md")"
 echo "$pr"
 # One open re-pin PR at a time: the newest supersedes the rest.
-gh pr list -R "$repo" --label base-image-repin --state open --json url,headRefName \
+gh pr list -R "$repo" --label "$label" --state open --json url,headRefName \
   -q '.[]|select(.headRefName!="'"$branch"'")|.url' | while read -r old; do
     [ -n "$old" ] && gh pr close "$old" --delete-branch --comment "Superseded by $pr."
   done

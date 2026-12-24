@@ -84,6 +84,8 @@ def test_every_sbom_step_is_gated_on_the_matrix_opt_in():
                 "upload-artifact",
             )
         )
+        # #5240: the package comparison of the nightly build, not an SBOM.
+        and not str((s.get("with") or {}).get("name", "")).startswith("repin-")
     ]
     assert sbom_steps, "no SBOM steps found in containers.yml's build job (#3321)"
     for step in sbom_steps:
@@ -137,7 +139,10 @@ def test_the_key_is_the_pushed_digest_not_a_tag():
 def test_the_sbom_survives_the_run_as_an_artifact():
     workflow = _load(CONTAINERS)
     uploads = [
-        s for s in _steps(workflow) if s.get("uses", "").startswith("actions/upload-artifact@")
+        s
+        for s in _steps(workflow)
+        if s.get("uses", "").startswith("actions/upload-artifact@")
+        and not str((s.get("with") or {}).get("name", "")).startswith("repin-")  # #5240
     ]
     assert len(uploads) == 1, "expected exactly one upload-artifact step for the SBOM (#3321)"
     upload = uploads[0]
