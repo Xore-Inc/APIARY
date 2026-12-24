@@ -361,6 +361,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gpu_queue  # noqa: E402
 import revdeck_followup as rdf  # noqa: E402
 import revdeck_profiles as rdp  # noqa: E402
+import static_stages  # noqa: E402
 
 # #4078: Rev·Deck's own VRAM claim for the queue's admission check. Since #4245
 # phase 3 Rev·Deck serves OrcaSAQ-2 27B at a 64k context (REVDECK_MODEL in the
@@ -1180,187 +1181,137 @@ def scan_crypto(sample: Path) -> list:
     return hits
 
 
-def _statictools_post(path: str, data: bytes) -> dict | None:
-    """POST raw sample bytes to the statictools sidecar. None on any failure.
+STATIC_PATHS = {
+    "lief": "/v1/lief-parse",
+    "fuzzy_hashes": "/v1/fuzzy-hash",
+    "capa": "/v1/capa",
+    "floss": "/v1/floss",
+}
+
+
+def _statictools_call(path: str, data: bytes | None) -> tuple[dict | None, str, str]:
+    """(answer, state, reason) of one sidecar call; states as in static_stages.
 
     Fail-soft, same contract as triage(): this is an enrichment on top of a
     finished Ghidra run, and losing it because a sidecar container was down
-    must not throw away the analysis it decorates.
+    must not throw away the analysis it decorates. What went wrong is kept,
+    so that "not analysed" never reads as "nothing found" (#4667).
     """
-    req = urllib.request.Request(f"{STATICTOOLS_API_BASE}{path}", data=data, method="POST")
+    if not STATICTOOLS_API_BASE:
+        return None, "disabled", "STATICTOOLS_API_BASE is empty"
+    req = urllib.request.Request(
+        f"{STATICTOOLS_API_BASE}{path}", data=data, method="GET" if data is None else "POST"
+    )
     req.add_header("Content-Type", "application/octet-stream")
     try:
         with urllib.request.urlopen(req, timeout=STATICTOOLS_TIMEOUT) as r:
-            return json.loads(r.read())
+            return json.loads(r.read()), "ok", ""
     except urllib.error.HTTPError as e:
-        # 422 is expected and unremarkable for lief-parse on a format lief
-        # does not recognise (a script, a corrupt file, ...) — log it quietly
-        # rather than at the same level as an actual failure.
         body = e.read()
         try:
-            reason = json.loads(body).get("error", "")
+            parsed = json.loads(body)
         except ValueError:
-            reason = body[:200]
-        level = "[.]" if e.code == 422 else "[!]"
-        log(f"  {level} statictools {path}: HTTP {e.code}: {reason}")
-        return None
+            parsed = {}
+        parsed = parsed if isinstance(parsed, dict) else {}
+        error = str(parsed.get("error") or body[:200])
+        if e.code == 422:
+            # The engine works and declined this input: an architecture or
+            # format it does not cover (#195, #207), or no binary for lief.
+            unsupported = parsed.get("unsupported")
+            log(f"  [.] statictools {path}: HTTP 422: {unsupported or error}")
+            answer = {"unsupported": unsupported} if unsupported else None
+            return answer, "unsupported", str(unsupported or error)
+        log(f"  [!] statictools {path}: HTTP {e.code}: {error}")
+        again = e.code >= 500 or e.code == 429
+        return None, "transient_failure" if again else "permanent_failure", error
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         log(f"  [!] statictools {path}: {e}")
-        return None
+        return None, "transient_failure", str(e)
+
+
+def _statictools_post(path: str, data: bytes) -> dict | None:
+    """The sidecar's answer, None on any failure."""
+    return _statictools_call(path, data)[0]
+
+
+def _static_stage(stage: str, sample: Path) -> tuple[dict | None, str, str]:
+    try:
+        data = sample.read_bytes()
+    except OSError as e:
+        log(f"  [!] {stage}: {e}")
+        return None, "transient_failure", str(e)
+    value, state, reason = _statictools_call(STATIC_PATHS[stage], data)
+    if state == "ok":
+        state = static_stages.outcome(stage, value)
+    return value, state, reason
 
 
 def fuzzy_hash(sample: Path) -> dict | None:
     """ssdeep/tlsh of the sample, via the statictools sidecar. None if unavailable."""
-    if not STATICTOOLS_API_BASE:
-        return None
-    try:
-        data = sample.read_bytes()
-    except OSError as e:
-        log(f"  [!] fuzzy hash: {e}")
-        return None
-    return _statictools_post("/v1/fuzzy-hash", data)
+    return _static_stage("fuzzy_hashes", sample)[0]
 
 
 def lief_parse(sample: Path) -> dict | None:
-    """Structural metadata (format, sections, libraries, ...) via lief.
-
-    None if the sidecar is unavailable OR lief did not recognise the format —
-    the two are indistinguishable to the caller on purpose, same reasoning as
-    triage() and scan_crypto() above: an enrichment that did not run and one
-    that ran and found nothing both mean "nothing to show," and the result
-    schema treats them the same way (a null field, not a special case).
-    """
-    if not STATICTOOLS_API_BASE:
-        return None
-    try:
-        data = sample.read_bytes()
-    except OSError as e:
-        log(f"  [!] lief parse: {e}")
-        return None
-    return _statictools_post("/v1/lief-parse", data)
-
-
-def _capa_post(data: bytes) -> dict | None:
-    """POST to /v1/capa, preserving the unsupported-architecture reason.
-
-    Unlike _statictools_post (used by fuzzy_hash()/lief_parse(), where an
-    unrecognised format and a down sidecar are deliberately indistinguishable
-    — see lief_parse()'s own docstring), capa's 422 body carries a
-    distinguishing "unsupported" key the server only sends for the
-    correctly-declined case (statictools/server.py's Handler, contract
-    proven by /v1/capa's own 422 shape), never for a generic error. #195
-    asked for this distinction to survive at least one layer up rather than
-    collapsing to the same null every other failure produces — this is that
-    layer. Any other failure (network error, non-422 HTTP status, a 422 with
-    no "unsupported" key) still returns None, same as before.
-    """
-    req = urllib.request.Request(f"{STATICTOOLS_API_BASE}/v1/capa", data=data, method="POST")
-    req.add_header("Content-Type", "application/octet-stream")
-    try:
-        with urllib.request.urlopen(req, timeout=STATICTOOLS_TIMEOUT) as r:
-            return json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        body = e.read()
-        try:
-            parsed = json.loads(body)
-        except ValueError:
-            parsed = {}
-        reason = parsed.get("unsupported") if isinstance(parsed, dict) else None
-        if e.code == 422 and reason:
-            log(f"  [.] statictools /v1/capa: HTTP 422: {reason}")
-            return {"unsupported": reason}
-        level = "[.]" if e.code == 422 else "[!]"
-        log(
-            f"  {level} statictools /v1/capa: HTTP {e.code}: "
-            f"{(parsed.get('error') if isinstance(parsed, dict) else None) or body[:200]}"
-        )
-        return None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
-        log(f"  [!] statictools /v1/capa: {e}")
-        return None
+    """Structural metadata (format, sections, libraries, ...) via lief. None if
+    the sidecar is unavailable or lief did not recognise the format; the
+    stage record of run_static_stages() tells the two apart."""
+    return _static_stage("lief", sample)[0]
 
 
 def capa_scan(sample: Path) -> dict | None:
-    """MITRE ATT&CK/MBC capability tags via capa, via the statictools sidecar.
-
-    None if the sidecar is unavailable or the request otherwise failed.
-    {"unsupported": reason} if capa's default backend declined this sample's
-    architecture/format/OS (it only covers x86/amd64/arm64 — no MIPS or
-    ARM32, both common in this honeypot's IoT catch) — a real, distinct
-    signal from "no data," per #195: an operator reading "unsupported
-    architecture" on a MIPS sample should not have to wonder whether the
-    sidecar was actually reachable. A dict with "capabilities" (a real,
-    successful scan) is the only other shape this returns.
-    """
-    if not STATICTOOLS_API_BASE:
-        return None
-    try:
-        data = sample.read_bytes()
-    except OSError as e:
-        log(f"  [!] capa scan: {e}")
-        return None
-    return _capa_post(data)
-
-
-def _floss_post(data: bytes) -> dict | None:
-    """POST to /v1/floss, preserving the unsupported-format reason.
-
-    Same shape as _capa_post() above, for the same reason (#207): floss's
-    422 body carries a distinguishing "unsupported" key the server only
-    sends for the correctly-declined case, never for a generic error, so
-    that survives as {"unsupported": reason} instead of collapsing to the
-    same None every other failure produces. Any other failure (network
-    error, non-422 HTTP status, a 422 with no "unsupported" key) still
-    returns None.
-    """
-    req = urllib.request.Request(f"{STATICTOOLS_API_BASE}/v1/floss", data=data, method="POST")
-    req.add_header("Content-Type", "application/octet-stream")
-    try:
-        with urllib.request.urlopen(req, timeout=STATICTOOLS_TIMEOUT) as r:
-            return json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        body = e.read()
-        try:
-            parsed = json.loads(body)
-        except ValueError:
-            parsed = {}
-        reason = parsed.get("unsupported") if isinstance(parsed, dict) else None
-        if e.code == 422 and reason:
-            log(f"  [.] statictools /v1/floss: HTTP 422: {reason}")
-            return {"unsupported": reason}
-        level = "[.]" if e.code == 422 else "[!]"
-        log(
-            f"  {level} statictools /v1/floss: HTTP {e.code}: "
-            f"{(parsed.get('error') if isinstance(parsed, dict) else None) or body[:200]}"
-        )
-        return None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
-        log(f"  [!] statictools /v1/floss: {e}")
-        return None
+    """ATT&CK/MBC capability tags via capa. {"unsupported": reason} if its
+    default backend declined the sample (it covers x86/amd64/arm64 only, #195)."""
+    return _static_stage("capa", sample)[0]
 
 
 def floss_scan(sample: Path) -> dict | None:
-    """Obfuscated/decoded string recovery via floss, via the statictools sidecar.
+    """Decoded, stack, tight and static strings via floss. {"unsupported":
+    reason} if floss declined the sample (PE and shellcode only, #207)."""
+    return _static_stage("floss", sample)[0]
 
-    None if the sidecar is unavailable or the request otherwise failed.
-    {"unsupported": reason} if floss declined this sample's format — its
-    emulation-based categories (decoded/stack/tight strings, the actual
-    "obfuscated string solver" value floss adds beyond plain extraction)
-    only cover PE and raw shellcode, confirmed directly against a real ELF
-    binary (#207). This pipeline's own catch is predominantly ELF (MIPS/
-    ARM32 IoT malware), so this fires often — a real, distinct signal from
-    "no data," same reasoning capa_scan() above already applies for its own
-    architecture-coverage gap (#195). A dict with "static_strings" etc. (a
-    real, successful scan) is the only other shape this returns.
+
+def earlier_static_result(sha: str) -> tuple[dict, dict]:
+    """(values, records) of the newest result that carries stage records."""
+    found = []
+    for name, key in ((f"{sha}_statictools.json", "statictools"), (f"{sha}_ghidra.json", None)):
+        try:
+            doc = json.loads((RESULTS_DIR / name).read_text())
+            records = doc.get("static_stages")
+            if records:
+                found.append((doc.get("completed_at") or "", doc[key] if key else doc, records))
+        except (OSError, ValueError, KeyError, AttributeError):
+            continue
+    if not found:
+        return {}, {}
+    _, values, records = max(found, key=lambda f: f[0])
+    return {stage: values.get(stage) for stage in STATIC_PATHS}, records
+
+
+def run_static_stages(sha: str, sample: Path) -> tuple[dict, dict, dict]:
+    """(values, records, plan): run the stages that have no usable result yet.
+
+    A reused value keeps its observed_at, so it never looks newly observed. A
+    failed refresh leaves the earlier value and says that the refresh failed.
     """
-    if not STATICTOOLS_API_BASE:
-        return None
-    try:
-        data = sample.read_bytes()
-    except OSError as e:
-        log(f"  [!] floss scan: {e}")
-        return None
-    return _floss_post(data)
+    values, records = earlier_static_result(sha)
+    identities = _statictools_call("/v1/stages", None)[0] or {}
+    todo = static_stages.plan(records, identities)
+    values = {stage: values.get(stage) for stage in STATIC_PATHS}
+    records = dict(records)
+    for stage, why in todo.items():
+        if why is None:
+            continue
+        value, state, reason = _static_stage(stage, sample)
+        record, keep = static_stages.settle(
+            records.get(stage), state, reason, identities.get(stage) or {}, now()
+        )
+        records[stage] = record
+        if not keep:
+            values[stage] = value
+    reused = [stage for stage, why in todo.items() if why is None]
+    if reused:
+        log(f"  [.] static stages reused: {', '.join(reused)}")
+    return values, records, todo
 
 
 def _revdeck_multipart(sample: Path) -> tuple[bytes, str]:
@@ -4152,14 +4103,15 @@ def embedded_parents(sha: str) -> list[dict]:
 
 
 def store_embedded(child: dict, parent_sha: str, depth: int) -> Path | None:
-    """Write one extracted payload by its SHA-256 (verified) and record its parent."""
+    """Write one extracted payload by its SHA-256 and record its parent. None
+    when the bytes are not what the extractor said they are."""
     try:
         blob = base64.b64decode(child["data_b64"], validate=True)
     except (KeyError, ValueError):
         return None
     sha = hashlib.sha256(blob).hexdigest()
     if sha != child.get("sha256") or not SHA256_RE.match(sha):
-        log(f"  [!] embedded payload hash mismatch, skipped ({child.get('sha256', '')[:12]})")
+        log(f"  [!] embedded payload hash mismatch, not stored ({child.get('sha256', '')[:12]})")
         return None
     EMBEDDED_DIR.mkdir(parents=True, exist_ok=True)
     path = EMBEDDED_DIR / sha
@@ -4204,42 +4156,109 @@ def _child_digest(child: dict, child_result: dict | None, depth: int) -> dict:
     return out
 
 
+def _embedded_coverage(scan: str, found: dict, children: list[dict]) -> dict:
+    """What was looked at below one sample, and what was not (#4672). Counted
+    from the occurrences, so the same bytes under two parents count twice as
+    occurrences and once as content."""
+    flat, waiting = [], list(children)
+    while waiting:
+        child = waiting.pop()
+        flat.append(child)
+        waiting += child.get("children") or []
+    skipped = dict(found.get("skipped") or {})
+    if found.get("truncated") and not skipped:
+        skipped["unknown_limit"] = 1  # an older sidecar says no more than this
+    for child in flat:
+        for limit, n in (child.get("skipped") or {}).items():
+            skipped[limit] = skipped.get(limit, 0) + n
+    looked = ("scanned", "not_applicable", "reused")
+    unexamined = [c for c in flat if c["traversal"] not in looked]
+    return {
+        "occurrences": len(flat),
+        "distinct": len({c["sha256"] for c in flat if c.get("sha256")}),
+        "analysed": sum(c["analysis"] == "analysed" for c in flat),
+        "reused": sum(c["analysis"] == "reused" for c in flat),
+        "unexamined": len(unexamined),
+        "skipped": skipped,
+        # Below a branch nobody looked at, the number of payloads is unknown.
+        "complete": scan == "scanned" and not unexamined and not skipped,
+    }
+
+
 def analyse_embedded(
-    client: GhidraClient, sha: str, sample: Path, requested_at: str, depth: int, budget: dict | None
+    client: GhidraClient,
+    sha: str,
+    sample: Path,
+    requested_at: str,
+    depth: int,
+    budget: dict | None,
+    occurrence: str = "0",
 ) -> dict | None:
     """Extract, store, analyse and link the payloads embedded in one sample.
 
     Each PE/ELF child is analysed with analyse_one() itself (one level
     deeper) and gets its own result file; archives are listed, not unpacked.
-    Returns the digest stored on the parent as result["embedded"]."""
-    if not STATICTOOLS_API_BASE or depth >= EMBEDDED_MAX_DEPTH:
+    Returns the digest stored on the parent as result["embedded"], None when
+    the sidecar is switched off.
+
+    A child is named by where it was found (`occurrence`: its parent's number
+    and its own), so the same bytes under two parents stay two entries. Its
+    storage, its analysis and the look for further payloads inside it are
+    recorded apart, each with the reason it did not happen:
+
+        storage    stored | integrity_failure | failed
+        analysis   analysed | reused | failed | node_limit | unsupported_kind |
+                   not_stored
+        traversal  scanned | reused | failed | depth_limit | not_reached |
+                   not_applicable
+    """
+    if not STATICTOOLS_API_BASE:
         return None
+    if depth >= EMBEDDED_MAX_DEPTH:
+        return {
+            "scan": "depth_limit",
+            "children": [],
+            "truncated": False,
+            "max_depth": EMBEDDED_MAX_DEPTH,
+            "coverage": _embedded_coverage("depth_limit", {}, []),
+        }
     budget = budget if budget is not None else {"nodes": EMBEDDED_MAX_NODES, "seen": {sha}}
     try:
         found = _statictools_post("/v1/embedded", sample.read_bytes())
     except OSError as e:
         log(f"  [!] embedded: cannot read {sample}: {e}")
-        return None
-    if not found or not found.get("children"):
-        return (
-            {"children": [], "truncated": bool(found and found.get("truncated"))}
-            if found is not None
-            else None
-        )
+        found = None
+    if found is None:
+        return {
+            "scan": "failed",
+            "error": "the search for embedded payloads did not run",
+            "children": [],
+            "truncated": False,
+            "max_depth": EMBEDDED_MAX_DEPTH,
+            "coverage": _embedded_coverage("failed", {}, []),
+        }
     children = []
-    for child in found["children"]:
-        path = store_embedded(child, sha, depth)
-        if path is None:
-            continue
-        child_sha = child["sha256"]
+    for ordinal, child in enumerate(found.get("children") or []):
+        name = f"{occurrence}.{ordinal}"
+        child_sha = child.get("sha256")
         child_result = None
-        analysable = child.get("kind") in ("pe", "elf")
-        if (
-            analysable
-            and depth + 1 <= EMBEDDED_MAX_DEPTH
-            and budget["nodes"] > 0
-            and child_sha not in budget["seen"]
-        ):
+        inner: dict = {}
+        storage, traversal = "stored", "not_reached"
+        try:
+            path = store_embedded(child, sha, depth)
+        except OSError as e:
+            log(f"  [!] embedded {str(child_sha)[:12]}: not stored: {e}")
+            path, storage = None, "failed"
+        if path is None:
+            storage = "integrity_failure" if storage == "stored" else storage
+            analysis = "not_stored"
+        elif child.get("kind") not in ("pe", "elf"):
+            analysis, traversal = "unsupported_kind", "not_applicable"
+        elif child_sha in budget["seen"]:
+            analysis = traversal = "reused"
+        elif budget["nodes"] <= 0:
+            analysis = "node_limit"
+        else:
             budget["nodes"] -= 1
             budget["seen"].add(child_sha)
             log(
@@ -4252,24 +4271,46 @@ def analyse_embedded(
                 # Written before its own children are analysed, so a triage
                 # job queued for it finds the file; the digest is patched in.
                 write_result(child_sha, child_result)
-                grand = analyse_embedded(client, child_sha, path, requested_at, depth + 1, budget)
-                if grand is not None:
-                    patch_result_field(child_sha, "embedded", grand)
-                    child_result["embedded"] = grand
+                analysis = "analysed"
+                inner = (
+                    analyse_embedded(client, child_sha, path, requested_at, depth + 1, budget, name)
+                    or {}
+                )
+                traversal = inner.get("scan", "failed")
+                patch_result_field(child_sha, "embedded", inner or None)
+                child_result["embedded"] = inner
             except Exception as e:  # noqa: BLE001 -- one bad child must not lose its parent
                 log(f"  [!] embedded {child_sha[:12]} analysis failed: {e!r}")
-                write_result(
-                    child_sha, ghidra_failure_result(child_sha, requested_at, f"embedded: {e}")
-                )
-        elif analysable:
-            log(
-                f"  [.] embedded {child_sha[:12]}: stored, not analysed (depth/node bound or already seen)"
-            )
-        children.append(_child_digest(child, child_result, depth))
+                if child_result is None:
+                    analysis = "failed"
+                    write_result(
+                        child_sha, ghidra_failure_result(child_sha, requested_at, f"embedded: {e}")
+                    )
+                else:
+                    traversal = "failed"
+        if analysis == "node_limit":
+            log(f"  [.] embedded {child_sha[:12]}: stored, not analysed (node limit)")
+        digest = _child_digest(child, child_result, depth)
+        digest.update(
+            occurrence=name,
+            parent=occurrence,
+            storage=storage,
+            analysis=analysis,
+            traversal=traversal,
+        )
+        if inner.get("skipped"):
+            digest["skipped"] = inner["skipped"]
+        if storage != "stored":
+            # Nothing is stored under this hash, so nothing may link to it.
+            digest["sha256"] = None
+        children.append(digest)
     return {
+        "scan": "scanned",
         "children": children,
         "truncated": bool(found.get("truncated")),
+        "skipped": found.get("skipped") or {},
         "max_depth": EMBEDDED_MAX_DEPTH,
+        "coverage": _embedded_coverage("scanned", found, children),
     }
 
 
@@ -4318,10 +4359,7 @@ def analyse_one(
             f"family={ai_triage['family_guess'] or 'none offered'}"
         )
 
-    fuzzy = fuzzy_hash(sample)
-    lief_info = lief_parse(sample)
-    capa_info = capa_scan(sample)
-    floss_info = floss_scan(sample)
+    static, static_records, _ = run_static_stages(sha, sample)
     # #4078: with the GPU queue on, Rev·Deck is a queued job the drainer runs
     # after this result is written (drain_ghidra_one), not a call made here
     # that holds the card while triage waits behind it.
@@ -4373,10 +4411,9 @@ def analyse_one(
         "annotations": deep["annotations"],
         "memory_map": deep["memory_map"],
         "ai_triage": ai_triage,
-        "fuzzy_hashes": fuzzy,
-        "lief": lief_info,
-        "capa": capa_info,
-        "floss": floss_info,
+        **static,
+        "static_stages": static_records,
+        "static_coverage": static_stages.coverage(static_records),
         "yara": yara,
         "embedded": None,
         "embedded_from": embedded_parents(sha),
@@ -4412,40 +4449,59 @@ STATICTOOLS_LOCK_FILE = Path(
 )
 
 
-def _count(value) -> int:
-    if isinstance(value, (list, dict)):
-        return len(value)
-    return 0
-
-
 def statictools_payload(sha: str, sample: Path, requested_at: str) -> dict:
     """#4225: capa, FLOSS, LIEF and fuzzy hashes on their own, without Ghidra
     or the GPU. The same sidecar calls the Ghidra analysis makes."""
     started = now()
-    lief = lief_parse(sample)
-    fuzzy = fuzzy_hash(sample)
-    capa = capa_scan(sample)
-    floss = floss_scan(sample)
+    values, records, todo = run_static_stages(sha, sample)
+    coverage = static_stages.coverage(records)
     payload = {
         "sha256": sha,
         "requested_at": requested_at,
         "started_at": started,
         "completed_at": now(),
         "kind": "statictools",
-        "statictools": {"lief": lief, "fuzzy_hashes": fuzzy, "capa": capa, "floss": floss},
-        "format": (lief or {}).get("format") or "unknown",
-        "capa_capabilities": _count((capa or {}).get("capabilities")),
-        "floss_strings": sum(
-            _count((floss or {}).get(k))
-            for k in ("decoded_strings", "stack_strings", "tight_strings", "static_strings")
-        ),
+        "statictools": values,
+        "static_stages": records,
+        "static_coverage": coverage,
+        "stages_run": [stage for stage, why in todo.items() if why],
+        "stages_reused": [stage for stage, why in todo.items() if not why],
+        "format": (values.get("lief") or {}).get("format") or "unknown",
+        **static_stages.counts(values, records),
+        "exit_status": "ok",
     }
-    if lief is None and fuzzy is None and capa is None and floss is None:
+    if coverage == "none":
         payload["exit_status"] = "error"
-        payload["error"] = "the statictools sidecar did not answer (STATICTOOLS_API_BASE)"
-    else:
-        payload["exit_status"] = "ok"
+        payload["error"] = "no static tool gave an answer: " + "; ".join(
+            f"{stage}: {record.get('reason') or record['state']}"
+            for stage, record in records.items()
+        )
     return payload
+
+
+def statictools_plan() -> int:
+    """--statictools-plan: which stored results have stages to run again, and
+    why. Reads only; a refresh is an ordinary statictools request."""
+    identities = _statictools_call("/v1/stages", None)[0]
+    if not identities:
+        log("the statictools sidecar did not say what it runs")
+        return 1
+    stale = 0
+    shas = sorted(
+        {p.name[:64] for p in RESULTS_DIR.glob("*_*.json") if SHA256_RE.match(p.name[:64])}
+    )
+    for sha in shas:
+        records = earlier_static_result(sha)[1]
+        todo = {k: why for k, why in static_stages.plan(records, identities).items() if why}
+        if todo:
+            stale += 1
+            print(
+                json.dumps(
+                    {"sha256": sha, "coverage": static_stages.coverage(records), "run": todo}
+                )
+            )
+    log(f"{stale} of {len(shas)} result(s) have static stages to run")
+    return 0
 
 
 def write_statictools_result(sha: str, payload: dict) -> None:
@@ -4496,7 +4552,8 @@ def drain_statictools() -> int:
             claimed.unlink(missing_ok=True)
             processed += 1
             log(
-                f"statictools {sha[:16]}: {payload['exit_status']}, {payload['capa_capabilities']} capa, {payload['floss_strings']} strings"
+                f"statictools {sha[:16]}: {payload['exit_status']}, coverage {payload['static_coverage']}, "
+                f"ran {', '.join(payload['stages_run']) or 'nothing'}"
             )
         except Exception as e:  # keep the evidence next to the spool
             log(f"statictools {sha[:16]} failed: {e}")
@@ -4772,6 +4829,8 @@ def main() -> int:
         REVDECK_REQUEST_DIR,
         REVDECK_RESULTS_DIR,
     )
+    if "--statictools-plan" in sys.argv:
+        return statictools_plan()
     if "--statictools-only" in sys.argv:
         STATICTOOLS_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
         lock = open(STATICTOOLS_LOCK_FILE, "w")

@@ -38,7 +38,7 @@ SHELL_WORKERS = {
     "sandbox/windows/process-windows-web-requests.sh": "/var/lib/honeypot-windows-sandbox",
     "sandbox/ghosts/run_pending.sh": "/var/lib/honeypot-ghosts-sandbox",
     "sandbox/ghosts/process-ghosts-web-requests.sh": "/var/lib/honeypot-ghosts-sandbox",
-    "analysis/github/process-github-requests.sh": "/var/lib/honeypot-github",
+    "analysis/github/process-github-requests.sh": "/etc/honeypot-github.env",
 }
 
 
@@ -102,6 +102,72 @@ class GuardFailsABadTest(unittest.TestCase):
             "--network apiary-es",
         )
 
+    def test_looking_at_a_live_path_fails_whether_or_not_it_exists(self):
+        # TARGET exists on no machine: exists() and friends only call stat,
+        # which raises no audit event. The guard must not depend on the disk.
+        calls = (
+            "os.path.exists(P)",
+            "os.path.isdir(P)",
+            "os.path.isfile(P)",
+            "os.path.islink(P)",
+            "os.access(P, os.R_OK)",
+            "__import__('pathlib').Path(P).is_dir()",
+            "__import__('pathlib').Path(P).is_file()",
+            "__import__('pathlib').Path(P).exists()",
+            "os.stat(path=P)",
+        )
+        for call in calls:
+            with self.subTest(call):
+                self.setUp()
+                body = f"P = {TARGET!r}\ntry:\n    {call}\nexcept OSError:\n    pass"
+                self.assert_caught(self.bad_test(body))
+
+    def test_an_installed_helper_is_live_too(self):
+        # Present on the stack's hosts only: a test that looks for it behaves
+        # differently there.
+        for path in (
+            "/usr/local/libexec/honeypot-sandbox/test-4172-none.py",
+            "/opt/honeypot-ghidra/test-4172-none.py",
+            "/etc/default/honeypot-test-4172-none",
+        ):
+            with self.subTest(path):
+                self.setUp()
+                self.assert_caught(self.bad_test(f"os.path.isfile({path!r})"), path)
+
+    def test_the_wrapped_calls_still_do_their_work(self):
+        result = self.bad_test(
+            "import shutil, tempfile\n"
+            "assert shutil.rmtree.avoids_symlink_attacks\n"
+            "assert os.stat in os.supports_dir_fd and os.stat in os.supports_follow_symlinks\n"
+            "with tempfile.TemporaryDirectory() as d:\n"
+            "    os.mkdir(os.path.join(d, 'a'))\n"
+            "    open(os.path.join(d, 'a', 'x'), 'w').close()\n"
+            "    shutil.copytree(os.path.join(d, 'a'), os.path.join(d, 'b'))\n"
+            "    self.assertTrue(os.path.isfile(os.path.join(d, 'b', 'x')))\n"
+            "    shutil.rmtree(os.path.join(d, 'b'))\n"
+            "    self.assertFalse(os.path.exists(os.path.join(d, 'b')))"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.run_python(str(GUARD), "check").returncode, 0)
+
+    def test_report_only_lets_the_test_pass_and_warns_at_the_end(self):
+        self.run_python(str(GUARD), "install", "--report-only").check_returncode()
+        result = self.bad_test(f"os.path.isfile({TARGET!r})")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = Path(self.tmp.name) / "summary.md"
+        summary.write_text("")
+        check = subprocess.run(
+            [self.python, str(GUARD), "check"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+            env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary)},
+        )
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertIn("::warning title=Live path guard (report only)::1 live path", check.stdout)
+        self.assertIn(f"os.stat {TARGET}", summary.read_text())
+
     def test_a_hermetic_test_passes(self):
         result = self.bad_test(
             "import tempfile\nwith tempfile.TemporaryDirectory() as d:\n"
@@ -123,7 +189,8 @@ class QualityJobs(unittest.TestCase):
         for name, steps in with_python.items():
             with self.subTest(name):
                 setup = next(s for s in steps if s.get("name", "").startswith("Install Python"))
-                self.assertIn("live_path_guard.py install", setup["run"])
+                # Report only until every runner kind has run clean (#4172).
+                self.assertIn("live_path_guard.py install --report-only", setup["run"])
                 self.assertEqual(steps[-1]["run"], "python scripts/live_path_guard.py check")
 
 
@@ -152,6 +219,25 @@ class WorkersRefuseUnderCI(unittest.TestCase):
                 result = self.run_worker(["bash", str(ROOT / name)])
                 self.assertEqual(result.returncode, 78, result.stderr)
                 self.assertIn(f"(#4172): {path}", result.stderr)
+
+    def test_the_github_handler_also_refuses_a_live_spool(self):
+        # Its settings file is judged first; with that one elsewhere, the spool is.
+        with tempfile.TemporaryDirectory() as folder:
+            env = {
+                "PATH": os.environ["PATH"],
+                "CI": "true",
+                "GITHUB_ANALYSIS_ENV_FILE": os.path.join(folder, "none.env"),
+            }
+            result = subprocess.run(
+                ["bash", str(ROOT / "analysis/github/process-github-requests.sh")],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 78, result.stderr)
+        self.assertIn("(#4172): /var/lib/honeypot-github", result.stderr)
 
     @unittest.skipIf(os.geteuid() == 0, "without the refusal this would run as root")
     def test_python_workers_refuse_their_default_paths(self):

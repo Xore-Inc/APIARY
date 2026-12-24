@@ -582,9 +582,10 @@ jobs:
           python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
           python --version
           uv --version
-          # #4172: from here on every Python process of this job fails on a live
-          # path or the live job queue; the job's last step reports it.
-          python scripts/live_path_guard.py install
+          # #4172: from here on every Python process of this job reports a live
+          # path or the live job queue; the job's last step warns in the summary.
+          # Report only until every kind of runner has run these jobs clean.
+          python scripts/live_path_guard.py install --report-only
       # The Galah and Beelzebub patch tests compile their patched Go sources.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -1166,6 +1167,8 @@ jobs:
           python analysis/ghidra/statictools/tests/test_lief_parse.py
           # Embedded payload carving (#4338 C): pure Python, no lief needed.
           python analysis/ghidra/statictools/tests/test_embedded.py
+          # The comparison the Containers workflow runs in the built image (#4740).
+          python analysis/ghidra/statictools/tests/test_evidence_check.py
 
       - name: Guarded LLM worker contracts
         if: ${{ !cancelled() }}
@@ -1522,6 +1525,8 @@ jobs:
           # next_steps block, the read-only guardrail, the follow-up budget
           # and the transcript artifact, against a stateful Rev·Deck stub.
           python analysis/ghidra/worker/tests/test_revdeck_followup.py
+          # Static stage records, refresh planning, nested files (#4667, #4672).
+          python analysis/ghidra/worker/tests/test_static_stages.py
           # Local-LLM YARA rule generation (#4245 phase 3): extraction, the
           # retry on a compile error, what is offered; yara checks skip
           # when the CLI is missing.

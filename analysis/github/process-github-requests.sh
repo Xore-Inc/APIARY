@@ -18,6 +18,20 @@
 set -euo pipefail
 
 env_file=${GITHUB_ANALYSIS_ENV_FILE:-/etc/honeypot-github.env}
+# #4172: under CI=true a live path is refused. The settings file is judged by
+# its name, before anything looks for it, so every machine answers the same.
+live='^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))'
+refuse_live() {
+  [[ ${CI:-} == true && ${APIARY_ALLOW_LIVE_PATHS:-} != 1 ]] || return 0
+  local path
+  for path in "$@"; do
+    if [[ $path =~ $live ]]; then
+      echo "refusing live path under CI=true (#4172): $path" >&2
+      exit 78
+    fi
+  done
+}
+refuse_live "$env_file"
 # shellcheck disable=SC1090
 if [[ -f $env_file ]]; then
   # set -a: the token and settings must reach the publish and collect children (#4141).
@@ -44,16 +58,8 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 pending="$GITHUB_ANALYSIS_REQUEST_DIR"
 rejected="$(dirname "$pending")/rejected"
 results="$GITHUB_ANALYSIS_RESULTS_DIR"
-# #4172: a worker started by CI (CI=true) never works on a live path.
-if [[ ${CI:-} == true && ${APIARY_ALLOW_LIVE_PATHS:-} != 1 ]]; then
-  live='^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))'
-  for path in "$pending" "$results" "$GITHUB_ANALYSIS_PENDING_DIR" "$GITHUB_ANALYSIS_LOCK" "${GH_ANALYSIS_WORK_ROOT:-/run/honeypot-github-work}"; do
-    if [[ $path =~ $live ]]; then
-      echo "refusing live path under CI=true (#4172): $path" >&2
-      exit 78
-    fi
-  done
-fi
+# #4172: nor does a worker started by CI ever work on a live path.
+refuse_live "$pending" "$results" "$GITHUB_ANALYSIS_PENDING_DIR" "$GITHUB_ANALYSIS_LOCK" "${GH_ANALYSIS_WORK_ROOT:-/run/honeypot-github-work}"
 
 # -o/-g root only when actually root: the installed systemd unit always is,
 # but a test run as an ordinary user needs to create these under a temp dir

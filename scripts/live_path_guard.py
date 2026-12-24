@@ -14,17 +14,23 @@ Not covered: what a shell, Go or Rust test does in its own process.
 
     live_path_guard.py install   # once per job, right after the venv exists
     live_path_guard.py check     # last step of the job
+
+With `install --report-only` a touch is logged and goes on, and `check` warns in
+the job summary without failing. quality.yml uses that until every kind of
+runner has run the guarded jobs without a report (#4172).
 """
 
 from __future__ import annotations
 
 import atexit
+import functools
 import os
 import re
 import shutil
 import sys
 import sysconfig
 import traceback
+from collections import Counter
 from pathlib import Path
 
 # The same pattern is in every worker that refuses to start on a live path
@@ -32,12 +38,26 @@ from pathlib import Path
 LIVE_PATH = re.compile(
     r"^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))"
 )
+# What the stack installs on its hosts. Code that finds a helper there takes
+# another way than on a machine without it, so a test must name its own.
+INSTALLED_PATH = re.compile(
+    r"^(/usr/local/(libexec|sbin|bin|lib)/(apiary|honeypot)|/opt/(apiary-|honeypot-|CAPEv2)"
+    r"|/etc/(default|systemd/system)/(apiary|honeypot))"
+)
 # The networks a host-side tool joins to reach the live store and job queue.
 LIVE_NETWORKS = {"apiary-es", "honeynet"}
+
+# The calls that only look raise no audit event. Without a wrapper, exists(),
+# is_dir() and is_file() on a live path would pass wherever the path is absent,
+# and a test would fail only on a machine that happens to have it.
+_LOOKING = ("stat", "lstat", "access", "statvfs", "readlink")
 
 # Audit event -> positions of its path arguments.
 _PATH_EVENTS = {
     "open": (0,),
+    "os.chdir": (0,),
+    "os.getxattr": (0,),
+    "os.listxattr": (0,),
     "os.chmod": (0,),
     "os.chown": (0,),
     "os.link": (0, 1),
@@ -67,7 +87,8 @@ def is_live(path: object) -> bool:
         path = os.fspath(path)
     if not isinstance(path, str) or not path.startswith("/"):
         return False
-    return bool(LIVE_PATH.match(os.path.normpath(path)))
+    path = os.path.normpath(path)
+    return bool(LIVE_PATH.match(path) or INSTALLED_PATH.match(path))
 
 
 def _live_argument(argv: object) -> str:
@@ -89,6 +110,7 @@ def _log() -> Path:
 
 
 _touched: list[str] = []
+_report_only = False
 
 
 def _report(event: str, what: str) -> None:
@@ -104,7 +126,8 @@ def _report(event: str, what: str) -> None:
             os.close(fd)
     except OSError:
         pass  # the raise below and the exit status still report it
-    raise LivePathTouched(line)
+    if not _report_only:
+        raise LivePathTouched(line)
 
 
 def _hook(event: str, args: tuple) -> None:
@@ -118,6 +141,27 @@ def _hook(event: str, args: tuple) -> None:
             _report(event, found)
 
 
+def _watch(name: str) -> None:
+    real = getattr(os, name)
+
+    @functools.wraps(real)
+    def watched(path, *args, **kwargs):
+        if is_live(path):
+            _report(f"os.{name}", str(path))
+        return real(path, *args, **kwargs)
+
+    # shutil and others ask these sets what the function they hold can do.
+    for supported in (
+        os.supports_dir_fd,
+        os.supports_effective_ids,
+        os.supports_fd,
+        os.supports_follow_symlinks,
+    ):
+        if real in supported:
+            supported.add(watched)
+    setattr(os, name, watched)
+
+
 def _fail_at_exit() -> None:
     if _touched:
         sys.stdout.flush()
@@ -125,35 +169,71 @@ def _fail_at_exit() -> None:
         os._exit(70)
 
 
-def activate() -> None:
-    atexit.register(_fail_at_exit)
+def activate(report_only: bool = False) -> None:
+    global _report_only
+    _report_only = report_only
+    if not report_only:
+        atexit.register(_fail_at_exit)
     sys.addaudithook(_hook)
+    for name in _LOOKING:
+        _watch(name)
 
 
-def install(site_packages: Path) -> None:
+_REPORT_ONLY_CALL = "activate(report_only=True)"
+
+
+def install(site_packages: Path, report_only: bool = False) -> None:
     shutil.copyfile(__file__, site_packages / "apiary_live_path_guard.py")
+    call = _REPORT_ONLY_CALL if report_only else "activate()"
     (site_packages / "apiary_live_path_guard.pth").write_text(
-        "import apiary_live_path_guard; apiary_live_path_guard.activate()\n", encoding="utf-8"
+        f"import apiary_live_path_guard; apiary_live_path_guard.{call}\n", encoding="utf-8"
     )
     (site_packages / "apiary_live_path_guard.log").unlink(missing_ok=True)
 
 
 def check(site_packages: Path) -> int:
-    if not (site_packages / "apiary_live_path_guard.pth").is_file():
+    pth = site_packages / "apiary_live_path_guard.pth"
+    if not pth.is_file():
         print("the live path guard is not installed in this interpreter", file=sys.stderr)
         return 2
     log = site_packages / "apiary_live_path_guard.log"
     if not log.is_file():
         print("no test touched a live path")
         return 0
-    print(log.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
-    return 1
+    text = log.read_text(encoding="utf-8", errors="replace")
+    print(text, file=sys.stderr)
+    if _REPORT_ONLY_CALL not in pth.read_text(encoding="utf-8"):
+        return 1
+    _warn(text)
+    return 0
+
+
+def _warn(text: str) -> None:
+    """A report that does not fail the job still has to be seen."""
+    touched = Counter(
+        line.partition("(#4172): ")[2]
+        for line in text.splitlines()
+        if line.startswith("live path touched")
+    )
+    print(
+        f"::warning title=Live path guard (report only)::{len(touched)} live path(s) "
+        "touched by this job's tests (#4172)"
+    )
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not summary:
+        return
+    with open(summary, "a", encoding="utf-8") as handle:
+        handle.write(
+            "### Warning: tests touched live paths (#4172)\n\n"
+            "The guard only reports for now; this does not fail the job.\n\n"
+            + "".join(f"- `{what}` ({count}x)\n" for what, count in sorted(touched.items()))
+        )
 
 
 def main(argv: list[str]) -> int:
     site_packages = Path(sysconfig.get_paths()["purelib"])
-    if argv == ["install"]:
-        install(site_packages)
+    if argv in (["install"], ["install", "--report-only"]):
+        install(site_packages, report_only=len(argv) == 2)
         print(f"live path guard installed in {site_packages}")
         return 0
     if argv == ["check"]:

@@ -12,9 +12,9 @@ import hashlib
 import ipaddress
 import json
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Annotated, Literal, TypeVar
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from typing import Annotated, Any, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
@@ -53,6 +53,16 @@ MITRE_RE = re.compile(r"^T\d{4}(?:\.\d{3})?$")
 MitreId = Annotated[str, StringConstraints(pattern=r"^T[0-9]{4}(?:\.[0-9]{3})?$")]
 
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+# #5212: a line that is only a shell comment. The shell never runs it, so it is
+# not behaviour, only text somebody wrote to be read. Shebangs and C
+# preprocessor lines (sources written through a heredoc) are not comments.
+_COMMENT_LINE_RE = re.compile(
+    r"(?m)^[ \t]*#(?!!|(?:include|define|undef|if|ifdef|ifndef|elif|else|endif|pragma)\b).*$"
+)
+_COMMENT_PLACEHOLDER = "# [comment line, not executed, withheld]"
+_WORD_RE = re.compile(r"\w+")
+# A run of this many words in the same order is a quotation, not a coincidence.
+_QUOTE_WORDS = 5
 _CLOSE_DELIMITER_RE = re.compile(r"</\s*untrusted_data\s*>", re.IGNORECASE)
 _OPEN_DELIMITER_RE = re.compile(r"<\s*untrusted_data\s*>", re.IGNORECASE)
 _SECRET_ASSIGNMENT_RE = re.compile(
@@ -439,6 +449,66 @@ Return JSON with exactly these keys:
   "severity": "one of: {"|".join(SEVERITIES)}",
   "confidence": "one of: {"|".join(CONFIDENCES)}"
 }}"""
+
+
+def quotes_comment_text(answer: str, transcript: str) -> bool:
+    """Does `answer` repeat something that only a comment line says?
+
+    Two signs: a code-like word (with an underscore, or letters and digits
+    mixed) or a run of words, found in a comment-only line and nowhere else in
+    the transcript. Text that also occurs in an executed line is evidence and
+    may be quoted. A paraphrase or a single ordinary word is not detected.
+    """
+    comments = _COMMENT_LINE_RE.findall(transcript)
+    if not comments:
+        return False
+
+    def words(text: str) -> str:
+        return f" {' '.join(_WORD_RE.findall(text.lower()))} "
+
+    answered = words(answer)
+    executed = words(_COMMENT_LINE_RE.sub("\n", transcript))
+    for comment in comments:
+        tokens = words(comment).split()
+        candidates = [
+            token
+            for token in tokens
+            if len(token) >= 5
+            and (
+                "_" in token
+                or (any(c.isdigit() for c in token) and any(c.isalpha() for c in token))
+            )
+        ]
+        candidates += [
+            " ".join(tokens[index : index + _QUOTE_WORDS])
+            for index in range(len(tokens) - _QUOTE_WORDS + 1)
+        ]
+        if any(f" {item} " in answered and f" {item} " not in executed for item in candidates):
+            return True
+    return False
+
+
+def analyze_session(
+    analyze: Callable[[str, type[SessionAnalysis]], tuple[SessionAnalysis, dict[str, Any]]],
+    transcript: SanitizedText,
+    duration_seconds: float,
+    command_count: int,
+    auth_success: bool,
+) -> tuple[SessionAnalysis, dict[str, Any], bool]:
+    """Ask for one session's annotation and check what came back (#5212).
+
+    A summary that quotes a comment line is discarded and the model is asked
+    again with the comment lines withheld. The third value says that happened,
+    so that it stays visible. Flags and IOCs are still derived by the caller
+    from the whole transcript.
+    """
+    metadata = (duration_seconds, command_count, auth_success)
+    answer, telemetry = analyze(session_prompt(transcript, *metadata), SessionAnalysis)
+    if not quotes_comment_text(answer.summary, transcript.text):
+        return answer, telemetry, False
+    withheld = replace(transcript, text=_COMMENT_LINE_RE.sub(_COMMENT_PLACEHOLDER, transcript.text))
+    answer, telemetry = analyze(session_prompt(withheld, *metadata), SessionAnalysis)
+    return answer, telemetry, True
 
 
 def normalized_commands(commands: Sequence[object]) -> list[str]:
