@@ -11,6 +11,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import hermetic  # noqa: F401 - closes every live default (#4172)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import revdeck_profiles as rdp  # noqa: E402
 

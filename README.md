@@ -48,20 +48,31 @@ sandbox's per-run containers and one privileged daemon (see
 [docs/ARCANE-GIT-SYNC.md](docs/ARCANE-GIT-SYNC.md) for how a commit reaches the live host, and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit):
 
-| Piece | Runs on | What |
-|---|---|---|
-| [`keycloak`](swarm/stacks/keycloak/README.md) | **home** | Keycloak and PostgreSQL; only Keycloak is reachable from the VPS's Traefik over WireGuard |
-| `sensor-*`, one stack per decoy | **home** | the sensors; what each one emulates is in [docs/SENSORS.md](docs/SENSORS.md) |
-| [`canarytokens`](swarm/stacks/canarytokens/README.md) | **home** | self-hosted honeytoken platform (#1426): planted artifacts rather than a listening decoy. The dashboard's Settings > Canarytokens pane creates tokens for use *outside* this honeypot |
-| [`tanner`](swarm/stacks/tanner/README.md) | **home** | the TANNER emulators behind the SNARE decoy; the containers they start run in a small VM ([`ops/emulator-vm`](ops/emulator-vm/README.md)) |
-| [`elasticsearch`](swarm/stacks/elasticsearch/README.md), [`kibana`](swarm/stacks/kibana/README.md), [`elk`](swarm/stacks/elk/README.md) | **home** | storage, search, Filebeat, EveBox and Arkime |
-| [`backend-api`](swarm/stacks/backend-api/README.md), [`backend-workers`](swarm/stacks/backend-workers/README.md) | **home** | the Rust backend: the read and write APIs, and the loops that attribute, correlate, enrich and import |
-| [`dashboard`](swarm/stacks/dashboard/README.md) | **home** | the web interface, [Xore-Inc/apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard) |
-| [`ml-worker`](swarm/stacks/ml-worker/README.md), [`llm-worker`](swarm/stacks/llm-worker/README.md), [`llm`](swarm/stacks/llm/README.md), [`ghidra`](swarm/stacks/ghidra/README.md) | **home** | anomaly scoring, local model analysis and static analysis |
-| [`payload-analysis`](swarm/stacks/payload-analysis/README.md) | **home** | payload dedup and YARA scanning |
-| [`utilities`](swarm/stacks/utilities/README.md), [`init`](swarm/stacks/init/README.md) | **home** | log rotation, disk monitoring and reporting; GeoIP and threat-list updates |
-| [`honeypot-init`](arcane/home/honeypot-init/compose.yml) (Compose) | **home** | one-time setup jobs: log paths, Elasticsearch templates, Arkime schema, persona validation |
-| `vps-*`, `edge-*` | **VPS** | Traefik, portbridge's raw tunnels, Suricata, the bridges to the homeserver and the login gateways |
+| Piece | Runs on | Maturity | What |
+|---|---|---|---|
+| [`keycloak`](swarm/stacks/keycloak/README.md) | **home** | supported | Keycloak and PostgreSQL; only Keycloak is reachable from the VPS's Traefik over WireGuard |
+| `sensor-*`, one stack per decoy, except `sensor-galah` | **home** | supported | the sensors; what each one emulates is in [docs/SENSORS.md](docs/SENSORS.md) |
+| [`sensor-galah`](swarm/stacks/sensor-galah/README.md), [`galah-broker`](swarm/stacks/galah-broker/README.md) | **home** | experimental | an LLM-driven decoy: its answers come from a model through the broker, so the output is unverified (the broker is its guard) |
+| [`sensor-sonicwall-sma`](swarm/stacks/sensor-sonicwall-sma/README.md) | **home** | supported | a decoy like the other sensors, enabled in its addon and in the full profile ([`deploy-profiles/full.txt`](deploy-profiles/full.txt)) |
+| [`canarytokens`](swarm/stacks/canarytokens/README.md) | **home** | supported | self-hosted honeytoken platform (#1426): planted artifacts rather than a listening decoy. The dashboard's Settings > Canarytokens pane creates tokens for use *outside* this honeypot |
+| [`tanner`](swarm/stacks/tanner/README.md) | **home** | supported | the TANNER emulators behind the SNARE decoy; the containers they start run in a small VM ([`ops/emulator-vm`](ops/emulator-vm/README.md)) |
+| [`elasticsearch`](swarm/stacks/elasticsearch/README.md), [`kibana`](swarm/stacks/kibana/README.md), [`elk`](swarm/stacks/elk/README.md) | **home** | supported | storage, search, Filebeat, EveBox and Arkime |
+| [`backend-api`](swarm/stacks/backend-api/README.md), [`backend-workers`](swarm/stacks/backend-workers/README.md) | **home** | supported | the Rust backend: the read and write APIs, and the loops that attribute, correlate, enrich and import |
+| [`dashboard`](swarm/stacks/dashboard/README.md) | **home** | supported | the web interface, [Xore-Inc/apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard) |
+| [`ml-worker`](swarm/stacks/ml-worker/README.md), [`llm-worker`](swarm/stacks/llm-worker/README.md), [`llm`](swarm/stacks/llm/README.md) | **home** | experimental | anomaly scoring and local model triage |
+| [`ghidra`](swarm/stacks/ghidra/README.md) | **home** | experimental | static analysis |
+| `revdeck` (a service of [`ghidra`](swarm/stacks/ghidra/README.md)) | **home** | experimental | the Rev·Deck front end, built with APIARY's ProxyFix shim ([`ghidra` stack](swarm/stacks/ghidra/stack.yml)) |
+| [`auth-events-worker`](swarm/stacks/auth-events-worker/README.md) | **home** | supported | the authentication event worker, a stack of its own on the deploy path |
+| `attacker-identity`, `correlator`, `payload-inventory` | **home** | supported | roles of the [`backend-workers`](swarm/stacks/backend-workers/README.md) stack (`WORKER_LOOPS`), where the backend image runs them |
+| `vault-worker` | **home** | research-only | built by [`container-images.yml`](.github/container-images.yml), but no stack or deploy profile runs it |
+| `legacy` Compose services in [`honeypot-dionaea`](arcane/home/honeypot-dionaea/compose.yml) and [`honeypot-init`](arcane/home/honeypot-init/compose.yml) | **home** | rollback-only | kept under `profiles: [legacy]` as the rollback copy; not started |
+| [`payload-analysis`](swarm/stacks/payload-analysis/README.md) | **home** | supported | payload dedup and YARA scanning |
+| [`utilities`](swarm/stacks/utilities/README.md), [`init`](swarm/stacks/init/README.md) | **home** | supported | log rotation, disk monitoring and reporting; GeoIP and threat-list updates |
+| [`honeypot-init`](arcane/home/honeypot-init/compose.yml) (Compose) | **home** | supported | one-time setup jobs: log paths, Elasticsearch templates, Arkime schema, persona validation |
+| `vps-*`, `edge-*` | **VPS** | supported | Traefik, portbridge's raw tunnels, Suricata, the bridges to the homeserver and the login gateways |
+| `rex86-eval`, `llm-bench` | **home** | research-only | benchmarking and interactive reverse-engineering tools, run by hand |
+
+Maturity says what a piece is meant for, not whether it is healthy right now; see [docs/MATURITY.md](docs/MATURITY.md).
 
 Every stack above is an Arcane Git sync. The Compose projects that stay are listed in
 [`arcane/manifests/home-production.json`](arcane/manifests/home-production.json)
@@ -91,11 +102,40 @@ ML, LLM, the Windows sandbox, and CAPE run their own independently managed
 services outside this count — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 for where those fit.
 
+## Public repositories
+
+The platform is split over public repositories in the Xore-Inc organization.
+
+| Repository | What it holds |
+|---|---|
+| [APIARY](https://github.com/Xore-Inc/APIARY) | This repository: the platform, its documentation, the shared stacks and settings |
+| [apiary-sensors](https://github.com/Xore-Inc/apiary-sensors) | Honeypot sensors of the APIARY platform, one folder per add-on |
+| [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis) | Malware and session analysis of the APIARY platform: Ghidra, YARA, LLM and ML workers |
+| [apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox) | Isolated malware sandboxes of the APIARY platform: Linux, Windows, CAPE and GHOSTS |
+| [apiary-backend](https://github.com/Xore-Inc/apiary-backend) | Backend API and workers of the APIARY platform |
+| [apiary-build](https://github.com/Xore-Inc/apiary-build) | Base images and shared CI for the APIARY repositories |
+| [apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard) | The web dashboard of the APIARY platform (TanStack Start, Bun and Astryx) |
+| [auth-backend](https://github.com/Xore-Inc/auth-backend) | Presentation-only Keycloak theme for the sign-in; no identity configuration |
+| [.github](https://github.com/Xore-Inc/.github) | Organization profile and shared defaults for all repositories |
+
+Some folders of this repository have moved to one of the repositories above and
+are still built from here until [#5342](https://github.com/Xore-Inc/APIARY/issues/5342)
+is done. A folder that starts an image build has no README of its own here (a
+file in it would start the build); its link is in this table:
+
+| Folder here | Lives in |
+|---|---|
+| `sandbox/` | [apiary-sandbox/sandbox](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox) |
+| `ml-worker/` | [apiary-analysis/ml-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/ml-worker) |
+| `llm-worker/` | [apiary-analysis/llm-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/llm-worker) |
+| `vault-worker/` | [apiary-analysis/vault-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/vault-worker) |
+| `auth-events-worker/` | [apiary-analysis/auth-events-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/auth-events-worker) |
+
 ## Read next
 
 | Guide | Covers |
 |---|---|
-| [branding/](branding/) / [live specimen](https://xore.github.io/APIARY/) | Canonical logos, favicons, social assets, web theme starter, design tokens, and printable brand guide |
+| [branding/](branding/) / [live specimen](https://xore-inc.github.io/APIARY/) | Canonical logos, favicons, social assets, web theme starter, design tokens, and printable brand guide |
 | [docs/CGNAT-DEPLOYMENT.md](docs/CGNAT-DEPLOYMENT.md) | **Start here to deploy.** Home + VPS setup, Arcane, firewall, DNS, boot-safe networking |
 | [docs/ARCANE-GIT-SYNC.md](docs/ARCANE-GIT-SYNC.md) | How a repo commit reaches a live home stack: the directory-aware Git sync model, cutover procedure, and confirmed Arcane v2.8.0 platform limitations |
 | [docs/KEYCLOAK-OPERATIONS.md](docs/KEYCLOAK-OPERATIONS.md) | Complete Keycloak/Arcane deployment, secret provisioning, administrator/MFA bootstrap, VPS gateways, validation, backup, rebuild, and troubleshooting runbook |
@@ -117,7 +157,7 @@ for where those fit.
 | [docs/TESTING.md](docs/TESTING.md) | The three testing tiers -- CI, live feature smoke tests, and the full clean-reinstall release gate -- and how to repeat each one |
 | [docs/HOMESERVER-VAR-RECOVERY.md](docs/HOMESERVER-VAR-RECOVERY.md) | Runbook for a homeserver whose `/var` was lost — diagnose, re-create the filesystem, restore the essentials archive, rebuild Arcane/Keycloak/ELK/stacks/runners, recover Swarm quorum, verify; includes the #3708 incident record |
 | [docs/STACK-REBUILD.md](docs/STACK-REBUILD.md) | Runbook for a full deliberate reset — stop order, what's preserved vs wiped, and the ordering/permission pitfalls to avoid |
-| [deploy-profiles/](deploy-profiles/) | Named deployment shapes (full / ICS-only / web-only) — which of the 26 split home stacks run for a given deployment, plus a validator catching cross-stack drift before deploy |
+| [deploy-profiles/](deploy-profiles/) | Named deployment shapes (full / ICS-only / web-only) — which of the 28 split home stacks run for a given deployment, plus a validator catching cross-stack drift before deploy |
 | [docs/RECOVERY.md](docs/RECOVERY.md) | `factory-reset.sh` — one entry point for "back up, optionally wipe/reset, restart" on the same host |
 | [docs/ROADMAP.md](docs/ROADMAP.md) / [docs/WORK-LEDGER.md](docs/WORK-LEDGER.md) | What order work happens in, and how issues are claimed/reviewed |
 | [docs/ml-worker-plan.md](docs/ml-worker-plan.md), [docs/gpu-llm-analysis-worker.md](docs/gpu-llm-analysis-worker.md), [docs/gpu-ml-worker-acceleration.md](docs/gpu-ml-worker-acceleration.md) | The homeserver's NVIDIA GPU running local LLM log/payload analysis and CUDA-accelerated anomaly detection — no data leaves the machine |

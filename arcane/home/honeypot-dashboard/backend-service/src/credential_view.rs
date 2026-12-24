@@ -25,10 +25,9 @@
 //!    and cowrie's `login attempt [user/pass]` message. A read added later
 //!    that forgets layer 1 still cannot hand a viewer a password field.
 //!
-//! A canarytoken's id is treated the same way: the minted tokens are an
-//! administrator's read, so a viewer's copy of a firing says what kind of
-//! token fired, its memo, when and from where, and neither the token's id nor
-//! its management link ([`strip_canary_ids`]).
+//! Canarytokens are an administrator's read. A viewer's copy of a firing says
+//! that a decoy was hit, when and from where, and nothing of the token
+//! ([`strip_canary_ids`]).
 //!
 //! What stays: usernames (`username`, `canonical_user`, username indicators,
 //! the account half of a pair). What is not covered: a password typed as a
@@ -106,11 +105,29 @@ fn is_canary_fire(map: &Map<String, Value>) -> bool {
         || (map.contains_key("token_type") && (map.contains_key("manage_url") || map.contains_key("public_domain")))
 }
 
-/// Takes the token's id and management link off a firing, and the id out of
-/// every text the firing carries (the requested URL and host name contain it).
+/// What a viewer reads of a firing's record: that something was hit, when, and
+/// from where. Not the token, its type, its note, its names or its links.
+pub(crate) const FIRING_KEYS: &[&str] = &["sensor", "src_ip", "src_port", "timestamp"];
+
+/// A firing's one-line text as a viewer reads it (it names the note).
+pub(crate) const FIRING_TEXT: &str = "token fired";
+
+/// Cuts a firing down to [`FIRING_KEYS`], and takes the token's id out of what
+/// stays. A row about a firing (no record of its own) keeps its columns.
 fn strip_canary_ids(map: &mut Map<String, Value>) {
     let ids = canary_ids(map);
-    map.retain(|key, _| !CANARY_ID_KEYS.contains(&key.as_str()));
+    if map.contains_key("token") || map.contains_key("token_type") {
+        map.retain(|key, _| FIRING_KEYS.contains(&key.as_str()));
+    } else {
+        map.retain(|key, _| !CANARY_ID_KEYS.contains(&key.as_str()));
+        for key in ["detail", "headline"] {
+            if let Some(Value::String(text)) = map.get_mut(key) {
+                if !text.is_empty() {
+                    *text = FIRING_TEXT.to_string();
+                }
+            }
+        }
+    }
     blank_ids(map, &ids);
 }
 
@@ -129,17 +146,6 @@ fn blank_ids(map: &mut Map<String, Value>, ids: &[String]) {
             blank_text(value, id);
         }
     }
-}
-
-/// A row of the canarytokens page as a viewer reads it: the firing without
-/// its token's id and management link. `tokenId` stays as an empty string, so
-/// the row keeps its shape.
-pub fn without_canary_id(mut row: Value) -> Value {
-    if let Some(map) = row.as_object_mut() {
-        strip_canary_ids(map);
-        map.insert("tokenId".into(), Value::String(String::new()));
-    }
-    row
 }
 
 /// Replaces `id` (lower case) in every string and key below `value`, whatever
@@ -441,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn a_canarytoken_firing_keeps_its_story_and_loses_the_token_s_id() {
+    fn a_canarytoken_firing_stays_an_event_and_loses_what_it_was() {
         const ID: &str = "exampletoken0123456789abc";
         let mut doc = json!({
             "event": {"sensor": "canarytokens"},
@@ -457,14 +463,10 @@ mod tests {
         strip_secrets(&mut doc);
         let text = doc.to_string();
         assert!(!text.to_ascii_lowercase().contains(ID), "{text}");
-        assert!(!text.contains("0a1b2c"), "{text}");
-        let fire = &doc["honeypot"];
-        assert_eq!(fire["memo"], "payroll share");
-        assert_eq!(fire["token_type"], "ms_word");
-        assert_eq!(fire["src_ip"], "192.0.2.7");
-        assert_eq!(fire["src_data"]["useragent"], "ms-office");
-        assert_eq!(fire["src_data"]["host"], "[redacted].canary.example");
-        assert_eq!(fire["additional_data"]["location"], "http://canary.example/[redacted]/x.gif");
+        for hidden in ["0a1b2c", "payroll", "ms_word", "canary.example", "ms-office"] {
+            assert!(!text.contains(hidden), "{hidden}: {text}");
+        }
+        assert_eq!(doc["honeypot"], json!({"sensor": "canarytokens", "src_ip": "192.0.2.7", "timestamp": "2026-12-14T05:20:37Z"}));
     }
 
     #[test]
@@ -574,7 +576,7 @@ mod tests {
         strip_secrets(&mut doc);
         assert!(!doc.to_string().to_lowercase().contains(id), "{doc}");
         assert_eq!(doc["url"]["path"], "/images/[redacted]/index.html");
-        assert_eq!((doc["honeypot"]["memo"].as_str(), doc["source"]["ip"].as_str()), (Some("file server"), Some("192.0.2.7")));
+        assert_eq!((doc["honeypot"].get("memo"), doc["source"]["ip"].as_str()), (None, Some("192.0.2.7")));
         // Another sensor's document keeps every text.
         let mut other = json!({"honeypot": {"sensor": "cowrie", "token": id}, "url": {"path": format!("/{id}")}});
         let before = other.clone();

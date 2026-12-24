@@ -70,7 +70,7 @@ x-es-ca: &es-ca
 services:
   # hp-apiary-worker: the ES write loops (#1610).
   worker:
-    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:d3c77da0bb4990cdee0cc1a486dc658b0de9367520bc120ae37f647fab3e72f1
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:c0959fc64798237426266e1d72691ca783bca60d5d5680000110ce399ccc69d6
     environment:
       LISTEN_ADDR: 127.0.0.1:8099
       ELASTICSEARCH_URL: https://elasticsearch:9200
@@ -219,7 +219,7 @@ services:
 
   # hp-apiary-worker-importer: result spools and capture side files into ES.
   importer:
-    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:d3c77da0bb4990cdee0cc1a486dc658b0de9367520bc120ae37f647fab3e72f1
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:c0959fc64798237426266e1d72691ca783bca60d5d5680000110ce399ccc69d6
     environment:
       LISTEN_ADDR: 127.0.0.1:8098
       ELASTICSEARCH_URL: https://elasticsearch:9200
@@ -322,7 +322,7 @@ services:
   # hp-apiary-worker-enrichment: sensor logs in, enriched copies out; no
   # network at all.
   enrichment:
-    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:d3c77da0bb4990cdee0cc1a486dc658b0de9367520bc120ae37f647fab3e72f1
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:c0959fc64798237426266e1d72691ca783bca60d5d5680000110ce399ccc69d6
     environment:
       # Loopback only, as under network_mode: none (the image default is
       # 0.0.0.0:8081).
@@ -366,7 +366,7 @@ services:
 
   # hp-apiary-worker-payload-inventory: the payload stores into ES.
   payload-inventory:
-    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:d3c77da0bb4990cdee0cc1a486dc658b0de9367520bc120ae37f647fab3e72f1
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:c0959fc64798237426266e1d72691ca783bca60d5d5680000110ce399ccc69d6
     environment:
       LISTEN_ADDR: 127.0.0.1:8097
       ELASTICSEARCH_URL: https://elasticsearch:9200
@@ -431,7 +431,7 @@ services:
   # hp-apiary-cowrie-download-readable: makes Cowrie's tmp* downloads
   # world-readable for the readers above.
   cowrie-download-readable:
-    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:d3c77da0bb4990cdee0cc1a486dc658b0de9367520bc120ae37f647fab3e72f1
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:c0959fc64798237426266e1d72691ca783bca60d5d5680000110ce399ccc69d6
     user: "2000:2000"
     entrypoint: ["/bin/sh", "-c"]
     command:
@@ -464,7 +464,7 @@ services:
   # hp-services-adapter: the services page's only path to this host's Docker
   # daemon, through a unix socket in the shared volume the backend mounts.
   services-adapter:
-    image: ghcr.io/xore-inc/honeypot-services-adapter@sha256:edf235863e47d527ffefbd86ff7b3c23c251b661284a7d11e41649542a707822
+    image: ghcr.io/xore-inc/honeypot-services-adapter@sha256:93fff60a01eefcc52ac758ab264876e34e37e6e8baed24bbb18d2169ea30747a
     volumes:
       - type: bind
         source: /var/run/docker.sock

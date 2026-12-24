@@ -709,6 +709,17 @@ def test_resolve_sample():
     cowrie = tmp / "cowrie-downloads"
     samples.mkdir()
     cowrie.mkdir()
+    # Restored at the end, never removed: the values from hermetic.py must still
+    # hold for the tests that follow.
+    before = {
+        key: os.environ.get(key)
+        for key in (
+            "GHIDRA_SAMPLES_DIR",
+            "GHIDRA_COWRIE_DOWNLOADS_DIR",
+            "GHIDRA_DIONAEA_VOLUME",
+            "GHIDRA_DASHBOARD_STATE_VOLUME",
+        )
+    }
     os.environ.update(
         {
             "GHIDRA_SAMPLES_DIR": str(samples),
@@ -747,13 +758,11 @@ def test_resolve_sample():
         "a hash with no matching sample anywhere resolves to None",
     )
 
-    for key in (
-        "GHIDRA_SAMPLES_DIR",
-        "GHIDRA_COWRIE_DOWNLOADS_DIR",
-        "GHIDRA_DIONAEA_VOLUME",
-        "GHIDRA_DASHBOARD_STATE_VOLUME",
-    ):
-        os.environ.pop(key, None)
+    for key, value in before.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
 
 
 def test_spool(ghidra):
@@ -2409,7 +2418,7 @@ def test_embedded_payloads_stored_linked_and_bounded():
     """#4338 part C: children are stored by verified SHA-256 with a parent
     sidecar, analysed one level deeper within the depth/node bounds, and the
     parent gets their digest; a child whose bytes do not match its hash is
-    dropped."""
+    not stored, and listed without one (#4672)."""
     import base64 as _b64
     import hashlib as _hl
     import tempfile
@@ -2476,8 +2485,8 @@ def test_embedded_payloads_stored_linked_and_bounded():
         digest = w.analyse_embedded(None, root_sha, sample, "t0", 0, None)
         c0 = _hl.sha256(blobs[0]).hexdigest()
         check(
-            digest and [c["sha256"] for c in digest["children"]] == [c0],
-            "the verified child is kept, the one whose bytes do not match its hash is dropped",
+            digest and [c["sha256"] for c in digest["children"]] == [c0, None],
+            "the verified child is kept, the one whose bytes do not match is listed without a hash",
         )
         check(
             (w.EMBEDDED_DIR / c0).read_bytes() == blobs[0], "the child is stored under its SHA-256"

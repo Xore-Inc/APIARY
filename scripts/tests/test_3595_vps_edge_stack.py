@@ -24,6 +24,8 @@ BRIDGES = {
     "socat-hp-hellpot": ("hellpot", "proxy", 8084, 8090),
     "socat-hp-galah": ("galah", "proxy", 8085, 8890),
     "socat-hp-dashboard-next": ("dashboard-next", "dashboard", 8092, 19092),
+    # Traefik reaches this one as tasks.dashboard, so it has no alias (#3869).
+    "dashboard": ("dashboard", "dashboard", 8092, 19092),
 }
 # Compose gateway -> (stack, service, network Traefik reaches it on, client dir)
 GATEWAYS = {
@@ -63,7 +65,8 @@ class VpsEdgeStackTest(unittest.TestCase):
                 [f"TCP4-LISTEN:{listen},fork,reuseaddr", f"TCP4:10.8.0.2:{target}"],
                 name,
             )
-            self.assertEqual(ES[svc]["networks"][net]["aliases"], [name])
+            aliases = ES[svc]["networks"][net].get("aliases", [])
+            self.assertEqual(aliases, [] if name == "dashboard" else [name])
             check = " ".join(ES[svc]["healthcheck"]["test"])
             # Reads the listening socket, never connects (a fake honeypot hit).
             self.assertIn(f"00000000:{listen:04X} ", check)
@@ -84,10 +87,10 @@ class VpsEdgeStackTest(unittest.TestCase):
 
     def test_dashboard_url_bypasses_the_service_vip(self) -> None:
         """The alias of a dnsrr service can still resolve to a dead VIP (#4998)."""
-        self.assertEqual(ES["dashboard-next"]["deploy"]["endpoint_mode"], "dnsrr")
+        self.assertEqual(ES["dashboard"]["deploy"]["endpoint_mode"], "dnsrr")
         dynamic = yaml.safe_load((ROOT / "vps/traefik/dynamic.yml").read_text())
         servers = dynamic["http"]["services"]["honeypot-dashboard"]["loadBalancer"]["servers"]
-        self.assertEqual(servers, [{"url": "http://tasks.dashboard-next:8092"}])
+        self.assertEqual(servers, [{"url": "http://tasks.dashboard:8092"}])
 
     def test_sign_in_url_bypasses_the_service_vip(self) -> None:
         """A VIP the cluster no longer records can be given to another container."""
