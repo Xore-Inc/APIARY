@@ -643,6 +643,8 @@ are rendered or host-local (the WireGuard mount drop-ins, `honeypot-log-mounts`,
 the unsloth unit) stay out. `--no-host-files` skips them. To clear one: diff it,
 bring a correct live edit into `main` through a PR, otherwise back the live file up
 (`.bak-<issue>-<UTC timestamp>`) and install the repo file with its installer.
+A merge runs no installer, which is why these files fall behind:
+`git grep -l <file name> -- '*install*.sh'` names the one to run.
 
 Clearing drift: decide per file which side is right. Repo behind live: port the
 live change through a PR. Live behind repo: VPS, back the file up with a
