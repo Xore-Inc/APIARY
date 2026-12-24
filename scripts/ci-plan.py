@@ -5,8 +5,10 @@
 get every job. A pull request always gets the quick jobs, which read the whole
 repository, and a slow job when a changed path can affect it (AREAS). A path
 that KNOWN does not list, a change to the CI itself, or a comparison that fails
-selects every job: a gap here costs time, never a check. A draft gets the
-quickest jobs only, and its gate stays red.
+selects every job: a gap here costs time, never a check. So does a pull request
+whose base is not main: it can be pointed at main later, and then brings along
+what its old base changed. A draft gets the quickest jobs only, and its gate
+stays red.
 
 `languages` prints the languages that CodeQL analyses (security.yml).
 
@@ -57,11 +59,16 @@ AREAS: dict[str, tuple[str, ...]] = {
     "sensor-golden": (
         "addons/",
         "arcane/home/honeypot-elk/",
+        "arcane/home/honeypot-utilities/analysis/log-maintenance.sh",
         ES_SETUP,
         "scripts/apiary",
         "swarm/stacks/elk/",
+        "vps/honeypot-firewall.sh",
     ),
-    "benchmark-corpus": ("analysis/ghidra/benchmarks/corpus/",),
+    "benchmark-corpus": (
+        "analysis/ghidra/benchmarks/corpus/",
+        "analysis/ghidra/benchmarks/polarity.py",
+    ),
 }
 
 # The CI itself: everything runs.
@@ -126,11 +133,13 @@ def changed_in_merge(root: Path = ROOT) -> list[str] | None:
     return [p for p in diff.stdout.split("\0") if p] if diff.returncode == 0 else None
 
 
-def plan(event: str, draft: bool, root: Path = ROOT) -> list[str]:
+def plan(event: str, draft: bool, base: str = "main", root: Path = ROOT) -> list[str]:
     if event != "pull_request":
         return jobs()
     if draft:
         return list(DRAFT)
+    if base != "main":
+        return jobs()
     return select(changed_in_merge(root), go_modules(root))
 
 
@@ -141,11 +150,11 @@ LANGUAGES = {
 }
 
 
-def languages(event: str, draft: bool, root: Path = ROOT) -> list[str]:
+def languages(event: str, draft: bool, base: str = "main", root: Path = ROOT) -> list[str]:
     """What CodeQL (security.yml) analyses."""
-    changed = changed_in_merge(root) if event == "pull_request" else None
     if draft and event == "pull_request":
         return []
+    changed = changed_in_merge(root) if event == "pull_request" and base == "main" else None
     if not changed or any(p.startswith(".github/") for p in changed):
         return list(LANGUAGES)
     return [name for name, ends in LANGUAGES.items() if any(p.endswith(ends) for p in changed)]
@@ -182,7 +191,11 @@ def main() -> int:
     draft = os.environ.get("DRAFT") == "true"
     if command != "gate":
         pick = plan if command == "plan" else languages
-        print(json.dumps(pick(os.environ["GITHUB_EVENT_NAME"], draft)))
+        print(
+            json.dumps(
+                pick(os.environ["GITHUB_EVENT_NAME"], draft, os.environ.get("GITHUB_BASE_REF", ""))
+            )
+        )
         return 0
     planned = json.loads(os.environ.get("PLANNED") or "[]")
     needs = json.load(sys.stdin)

@@ -10,7 +10,8 @@ name: Main green gate
 #
 #   gate    ("Main is green", required by the ruleset) fails while the newest
 #           run of Quality, Containers or CodeQL on main is red, unless the PR
-#           carries the `fixes-main` label. The base-image scan is alarmed but
+#           carries the `fixes-main` label. It also fails while a run of main
+#           has been waiting for a runner for 45 minutes. The base-image scan is alarmed but
 #           not gated until #3923 closes. See scripts/main-green-gate.py.
 #
 # Keeping the verdict current: main-health-watch.yml (it already reacts to every

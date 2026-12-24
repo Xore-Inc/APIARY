@@ -2,16 +2,14 @@
 """Alarm when workflow runs sit parked in the Actions queue far beyond a
 healthy wait (#2499).
 
-2026-08-27 quality's entire pipeline head-of-line blocked for hours: every
-run's first job queued behind the same GitHub-hosted
-pool as every matrix, so nothing in any run can start until its router
-lands -- and with a merge storm plus a dozen PR pushes the pool never
-drained. Measured live that afternoon: 54 runs queued repo-wide while ~5
-jobs were in flight and 40-minute dead windows separated brief drains --
-delayed-start degradation layered on the structural single-router-per-run
-dependency. Either way the observable is the same and the response is the
-same: notice, and open a tracking issue instead of silently parking green
-PRs behind an invisible queue.
+2026-08-27 quality's entire pipeline was blocked for hours: 54 runs queued
+repo-wide while ~5 jobs were in flight. Runs of main and release tags wait for
+our own runners, all others for GitHub-hosted machines; either pool can fill up
+or go away. The response is the same: notice, and open a tracking issue instead
+of silently parking runs behind an invisible queue.
+
+GitHub starts the schedule of this watch hours late. What stops a merge while
+main waits is the "Main is green" check (scripts/main-green-gate.py).
 
 Design, kept honest:
 
@@ -220,9 +218,9 @@ def main() -> int:
                 "",
                 runner_capacity_line(),
                 "",
-                "Context: #2499 — the router job every quality matrix waits on shares one",
-                "GitHub-hosted pool with all matrices, so repo-wide saturation turns into a",
-                "head-of-line block; delayed-start degradation produces the same observable.",
+                "Runs of main and release tags wait for our own runners, all others for",
+                "GitHub-hosted machines. If main waits, see whether our runners are online;",
+                'docs/CI-CD.md, "Where jobs run", says how to move main over.',
                 "Check <https://www.githubstatus.com> for an active Actions incident before",
                 "assuming a repo-side cause. Once the queue drains, rerun failed legs",
                 "individually (never trust the aggregate) per the house flake rule.",

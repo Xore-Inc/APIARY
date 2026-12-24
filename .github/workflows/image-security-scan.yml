@@ -118,12 +118,13 @@ jobs:
       - name: Measure base images and apply the gate
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/base-image-gate"
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            merge_base=$(git merge-base "$PR_BASE_SHA" HEAD)
+            # Always main, also for a pull request on another base: it can be
+            # pointed at main later, and that starts no new run of this check.
+            merge_base=$(git merge-base origin/main HEAD)
             echo "PR gate: refs added or changed since merge-base $merge_base"
             python3 scripts/check-base-image-gate.py --mode pr --base-rev "$merge_base" \
               --workdir "$RUNNER_TEMP/base-image-gate" \

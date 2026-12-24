@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -41,6 +42,10 @@ class Repo(unittest.TestCase):
     IMAGES = "images:\n  - image: one\n    context: a/one\n  - image: two\n    context: a/two\n"
 
     def setUp(self) -> None:
+        # A CI run of a pull request on another base must not decide these tests.
+        env = mock.patch.dict(os.environ, {"GITHUB_BASE_REF": "main"})
+        env.start()
+        self.addCleanup(env.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -213,6 +218,19 @@ class PullRequestTests(Repo):
         self.git("merge", "-q", "--no-ff", "-m", "merge", "pr")
         reasons, copies, _ = self.plan("pull_request", pr_base_sha=self.base)
         self.assertEqual((reasons, copies), ({"two": "a/two/new changed"}, {}))
+
+    def test_a_pull_request_on_another_base_is_compared_with_main(self) -> None:
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "-b", "parent")
+        parent = self.commit({"a/one/f": "changed by the parent"})
+        self.git("checkout", "-q", "-b", "pr")
+        self.commit({"docs/x": "x"})
+        self.git("checkout", "-q", "parent")
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "pr")
+        with mock.patch.dict(os.environ, {"GITHUB_BASE_REF": "parent"}):
+            self.assertEqual(sorted(self.plan("pull_request", pr_base_sha=parent)[0]), ["one"])
+        with mock.patch.dict(os.environ, {"GITHUB_BASE_REF": "main"}):
+            self.assertEqual(self.plan("pull_request", pr_base_sha=parent)[0], {})
 
     def test_without_a_merge_commit_the_event_base_is_used(self) -> None:
         self.commit({"a/two/new": "x"})

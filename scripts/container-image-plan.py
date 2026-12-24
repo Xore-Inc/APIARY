@@ -219,8 +219,11 @@ def pr_base(fallback: str, root: Path = ROOT) -> str:
 
     HEAD is GitHub's merge commit, whose first parent is the base branch as it
     was merged: the diff is exactly the pull request. The event's base SHA can
-    be older and would add main's own changes.
+    be older and would add main's own changes. A pull request on another base
+    can be pointed at main later: it is compared with main from the start.
     """
+    if os.environ.get("GITHUB_BASE_REF", "main") not in ("", "main"):
+        return (git("merge-base", "origin/main", "HEAD", root=root) or "").strip()
     parents = (git("rev-list", "--parents", "-n", "1", "HEAD", root=root) or "").split()[1:]
     return parents[0] if len(parents) == 2 else fallback
 

@@ -454,8 +454,9 @@ the gate red.
 `Scripts and Compose`, `Python checks` and `Repository tests`, which read the
 whole repository, and of the slow jobs those that a changed path can affect
 (`AREAS` in `scripts/ci-plan.py`). A change under `.github/` or to the CI
-scripts, a path the script does not know, and a comparison that fails select
-every job. CodeQL analyses the languages that changed, `Dependency review` runs
+scripts, a path the script does not know, a comparison that fails, and a base
+other than `main` select every job. Changing the base starts a new run, editing
+the title or the text does not. CodeQL analyses the languages that changed, `Dependency review` runs
 when a manifest or lock file changed. A new push cancels the older run of the
 same pull request. A draft gets `Scripts and Compose` and `Python checks` and a
 red `Quality gate`; the full run starts with **Ready for review**. A normal pull
@@ -1215,17 +1216,25 @@ they depend on changed: image builds (package installs inside a build do not wor
 on our hosts) and the sandbox checks (`sandbox` in `containers.yml`), which need
 a disposable machine.
 
-**When all of our runners are down**, `main` waits for them;
-`ci-queue-watch.yml`, which itself runs on a GitHub-hosted machine, opens an
-issue after an hour. To move `main` over:
+**When all of our runners are down**, `main` waits for them. `Main is green`,
+which runs on a GitHub-hosted machine, turns red on a pull request once a job of
+`main` has waited for one of our runners for 45 minutes, and says what to do. A
+result from before that stays until the next push or a re-run of the check,
+because the sweep that renews it runs on our runners too. (`ci-queue-watch.yml`
+also opens an issue, but GitHub starts that schedule hours late.) To move `main`
+over:
 
 ```bash
 gh variable set CI_OWN_RUNNERS -R Xore-Inc/APIARY --body off
+gh run list -R Xore-Inc/APIARY --branch main --status queued        # and --status in_progress
+gh run cancel <id> -R Xore-Inc/APIARY                                # each run that waits
+for w in quality containers security; do gh workflow run "$w.yml" -R Xore-Inc/APIARY --ref main; done
 ```
 
-Then cancel the waiting runs and start them again. `gh variable delete
-CI_OWN_RUNNERS -R Xore-Inc/APIARY` is the way back. The `force_github_hosted`
-input of Quality does the same for one run.
+Start new runs instead of re-running the cancelled ones: the first job decides
+for the whole run, and a re-run of the waiting jobs keeps its old answer.
+`gh variable delete CI_OWN_RUNNERS -R Xore-Inc/APIARY` is the way back. The
+`force_github_hosted` input of Quality does the same for one run.
 
 ### Why this stays off pull_request
 
@@ -1307,8 +1316,7 @@ Controls that hold on every runner host:
   restart it with `sudo systemctl --user -M github-ci-runner-2@ restart ci-docker`.
   `supermicro-home` is the only runner that works with the host's daemon.
 - **Images are built on GitHub-hosted runners** (#5184), on `main` as on pull requests:
-  `containers.yml` sets `force_github_hosted` and the sandbox gateway row of `quality.yml`
-  is not `home`. The hosts' endpoint protection checks what an account downloads, also
+  the `build` and `sandbox` jobs of `containers.yml` always run there. The hosts' endpoint protection checks what an account downloads, also
   inside the account's own engine, and a package install in an image build does not know
   its certificate. The tests that only start containers are not affected. The layer cache
   is `type=gha` there; `/var/buildx-cache` and `/var/image-sbom` get nothing new from CI

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
+import posixpath
 import re
 import subprocess
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from unittest import mock
 
 import yaml
 
@@ -32,6 +35,39 @@ def load(name: str) -> dict:
     return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
 
 
+def used_files(user: str, tracked: set[str]) -> set[str]:
+    """Tracked files that a script or Go file names, seen from its folder and those above."""
+    folder = PurePosixPath(user).parent
+    if user.endswith(".go"):
+        text = (ROOT / user).read_text(encoding="utf-8")
+        names = re.findall(r'"((?:\.\./)+\w[\w./-]*)"', text)
+        found = {posixpath.normpath(folder / name) for name in names}
+        return {t for t in tracked for f in found if t == f or t.startswith(f + "/")}
+    if not user.endswith((".py", ".sh")):
+        return set()
+    text = (ROOT / user).read_text(encoding="utf-8")
+    script = r"[\w-][\w./-]*\.(?:py|sh)"
+    if user.endswith(".sh"):
+        code = "\n".join(line for line in text.split("\n") if not line.strip().startswith("#"))
+        code = re.sub(r"""\$\{?\w+\}?["']?/""", " ", code)  # "$folder/name.py" -> name.py
+        names = set(re.findall(script + r"\b", code))
+    else:
+        names = set()
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Import):
+                names |= {alias.name.replace(".", "/") + ".py" for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names.add(node.module.replace(".", "/") + ".py")
+            elif isinstance(node, ast.Constant) and re.fullmatch(script, str(node.value)):
+                names.add(node.value)
+    return {
+        path
+        for name in names
+        for place in (folder, *folder.parents)
+        if (path := posixpath.normpath(place / name)) in tracked
+    }
+
+
 class WhereJobsRun(unittest.TestCase):
     def test_our_runners_only_take_main_and_release_tags(self) -> None:
         """Every job on the honeypot-ci label uses the one rule, or the answer of a job that does."""
@@ -50,7 +86,9 @@ class WhereJobsRun(unittest.TestCase):
                 if "honeypot-ci" not in str(runs_on) or str(runs_on) in allowed:
                     continue
                 with self.subTest(workflow=path.name, job=name):
-                    source = re.search(r"needs\.([a-z-]+)\.outputs\.(\w+) == 'true'", str(job))
+                    source = re.search(
+                        r"needs\.([a-z-]+)\.outputs\.(\w+) == 'true'", job.get("if", "")
+                    )
                     if isinstance(runs_on, str):
                         source = re.search(
                             r"needs\.([a-z-]+)\.outputs\.(own|build_on_own) == 'true' &&", runs_on
@@ -115,6 +153,46 @@ class WhatAPullRequestRuns(unittest.TestCase):
             self.assertEqual(ci.plan(event, False), ci.jobs())
             self.assertEqual(ci.languages(event, False), list(ci.LANGUAGES))
         self.assertEqual(ci.plan("pull_request", True), list(ci.DRAFT))
+
+    def test_another_base_than_main_runs_everything(self) -> None:
+        self.assertEqual(ci.plan("pull_request", False, "topic"), ci.jobs())
+        self.assertEqual(ci.languages("pull_request", False, "topic"), list(ci.LANGUAGES))
+        self.assertEqual(ci.plan("pull_request", True, "topic"), list(ci.DRAFT))
+        with mock.patch.object(ci, "changed_in_merge", return_value=["docs/README.md"]):
+            self.assertEqual(ci.plan("pull_request", False, "main"), list(ci.QUICK))
+            self.assertEqual(ci.languages("pull_request", False, "main"), [])
+
+    def test_every_file_an_area_uses_from_another_folder_selects_it(self) -> None:
+        """Python imports, files a script calls and "../" paths in Go, followed to the end."""
+        tracked = set(
+            subprocess.run(
+                ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+            ).stdout.splitlines()
+        )
+        modules = ci.go_modules()
+        gaps = {}
+        for job in ci.AREAS:
+            steps = QUALITY[job]["steps"]
+            run = "\n".join(str(step.get("run", "")) for step in steps)
+            todo = [p for p in tracked if p.endswith((".py", ".sh")) and p in run]
+            if job == "go":
+                todo += [p for p in tracked if p.startswith(modules) and p.endswith(".go")]
+            seen = set(todo)
+            while todo:
+                user = todo.pop()
+                for path in used_files(user, tracked) - seen:
+                    seen.add(path)
+                    todo.append(path)
+                    if job not in ci.select([path], modules):
+                        gaps[f"{job}: {path}"] = user
+        self.assertEqual(gaps, {})
+
+    def test_the_search_for_used_files_finds_an_import_of_the_parent_folder(self) -> None:
+        folder = "analysis/ghidra/benchmarks/"
+        script, corpus = folder + "corpus/ci_verify.sh", folder + "corpus/validate_manifest.py"
+        polarity = folder + "polarity.py"
+        self.assertEqual(used_files(script, {corpus, polarity}), {corpus})
+        self.assertEqual(used_files(corpus, {corpus, polarity}), {polarity})
 
     def test_every_file_a_slow_test_names_selects_it(self) -> None:
         tests = {
@@ -212,9 +290,7 @@ class TheGate(unittest.TestCase):
         self.assertEqual(set(QUALITY["quality-gate"]["needs"]), others)
         self.assertEqual(others - {"plan", "backend-service-cloud"}, set(ci.jobs()))
         for name in ci.jobs():
-            self.assertIn(
-                f"contains(fromJSON(needs.plan.outputs.jobs), '{name}')", QUALITY[name]["if"]
-            )
+            self.assertIn(f"contains(needs.plan.outputs.jobs, '\"{name}\"')", QUALITY[name]["if"])
 
     def test_required_names_stay(self) -> None:
         names = {
@@ -223,6 +299,9 @@ class TheGate(unittest.TestCase):
             for job in load(file.name)["jobs"].values()
             if "name" in job
         }
+        # Its name changes for an edit of the text only, see the next test.
+        self.assertIn("&& 'Quality gate' ||", QUALITY["quality-gate"]["name"])
+        names.add("Quality gate")
         self.assertLessEqual(
             {
                 "Quality gate",
@@ -233,6 +312,25 @@ class TheGate(unittest.TestCase):
                 "Main is green",
             },
             names,
+        )
+
+    def test_a_new_base_starts_a_run_and_a_text_edit_does_not(self) -> None:
+        self.assertIn("edited", load("quality.yml")[True]["pull_request"]["types"])
+        code = "github.event.action != 'edited' || github.event.changes.base"
+        self.assertEqual(QUALITY["plan"]["if"], code)
+        gate = QUALITY["quality-gate"]
+        self.assertEqual(gate["if"], f"always() && ({code})")
+        self.assertEqual(
+            gate["name"],
+            "${{ (" + code + ") && 'Quality gate' || 'Quality gate, not run for a text edit' }}",
+        )
+        # No other job overrides the skip that follows from the skipped plan.
+        for name in ci.jobs():
+            self.assertNotRegex(QUALITY[name]["if"], r"always\(|cancelled\(|failure\(")
+        # The run of a text edit does not cancel the run that tests the code.
+        self.assertIn(
+            "github.event.action == 'edited' && !github.event.changes.base && github.run_id ||",
+            load("quality.yml")["concurrency"]["group"],
         )
 
     def test_green_only_if_the_plan_was_carried_out(self) -> None:
