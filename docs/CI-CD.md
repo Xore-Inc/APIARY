@@ -256,121 +256,46 @@ did for the backend.
 
 ### Derived base images (#3923)
 
-Most upstream base images carry fixable findings only because they are not
-rebuilt when their distribution ships a fix. For those the repository builds
-its own image: `base-images/<dir>/Dockerfile` is the upstream image (pinned by
-digest) plus the fixes the distribution already ships (`apk upgrade`,
-`apt-get upgrade`, `dnf upgrade`; `pip`/`npm` self-upgrade for the Python and
-Node images), published as `ghcr.io/xore-inc/base-<name>:<tag>`.
-`base-images/images.yml` lists the definitions. Consumers pin the derived image
-by digest, like any other base image. The #4284 socat image was the first of
-this kind.
+Most upstream base images carry fixable findings only because they are not rebuilt when their
+distribution ships a fix. [apiary-build](https://github.com/Xore-Inc/apiary-build) builds its own
+from them, as `ghcr.io/xore-inc/base-<name>:<tag>`: every day at 02:20 UTC it rebuilds an image
+whose Dockerfile changed, whose upstream tag moved, or which has a fixable finding (CRITICAL or
+HIGH, or, every three days, MEDIUM in the distribution's packages), and up to four a day that
+are older than 14 days. The tag moves only when the new image scans clean; after a rebuild for age
+or a MEDIUM finding alone, only when a package changed.
+Which images go beyond the distribution's fixes, and why, is in its `base-images/README.md`.
 
-**Rebuilt parts (#4572).** Two definitions go beyond the distribution's own
-fixes, because upstream ships vulnerable parts a package upgrade does not touch;
-the application itself (arkime, zeek, zkg) is kept as shipped. `arkime`
-rebuilds `geoipupdate` (v7 line, current Go via `base-golang`), upgrades the
-bundled npm and updates the flagged node modules in place, with a require smoke
-test at build time. `zeek` replaces Debian's python3-git with GitPython 3.2.1
-(`/usr/local`) and rebuilds the JavaScript runtime: the zeek binary links
-libnode, Debian only ships nodejs 20.19.2 (libnode.so.115), so the definition
-compiles Node.js 22 as a shared libnode (checksum pinned) and builds the same
-zeek 9.0.2 release against it with the official image's configure flags. The
-result replaces `/usr/local/zeek`, Debian's nodejs and libnode115 are purged,
-and libnode.so.127 sits in `/opt/node/lib` (the binary's rpath); a build-time
-smoke test runs a JavaScript script. That row takes about an hour on a hosted
-runner, so the build job's timeout is 240 minutes. Left as upstream, with the
-reason in the Dockerfile header: tar inside node-gyp in arkime (the fix is a
-major release node-gyp rejects). Review trigger: a Node 22 security release
-(bump `NODE_VERSION` and `NODE_SHA256`), a zeek release on a newer libnode, or
-a node-gyp release that accepts tar 8.
+The base-image scan gate measures what consumers pin: a derived image in a Dockerfile, a Compose
+file or a Swarm stack is scanned like any other. Of the upstream images that stacks pull directly,
+two are not in the list yet (#5121).
 
-**Rebuilt binary (#3923).** `oauth2-proxy` has no package manager and its newest
-release (v7.15.6) is built with an old Go, x/net and go-jose, so the definition
-builds the same tag from source with the current Go (`base-golang`) and the
-fixed x/net and go-jose, with upstream's build flags and version string, and
-replaces `/bin/oauth2-proxy` in the upstream image. Review trigger: a new
-oauth2-proxy release built with a fixed Go.
+`.github/workflows/base-pins.yml` then moves the digests here, daily at 04:40 UTC, in Dockerfiles,
+Compose and stack files, shell, units and Python outside docs and tests. A pin moves only when the
+new image has another package or another recipe (its Dockerfile without the digests in it): a plain
+rebuild restarts nothing. The run pushes a branch `bump/base-<run id>`. The organization doesn't let
+workflows open pull requests, so the backup host does it within the hour (`apiary-watch@digest-bumps`,
+ops/alarms/README.md), with the label `digest-bump`; a newer bump closes the older one.
 
-**Changed module (#5156).** `kibana` replaces the node modules the gate flags
-with their fixed releases, in place (the list is in the Dockerfile header). One
-of them is not the released module byte for byte: `domutils` 4.1.2 gets two
-lines at the end of its `dist/index.js`,
+The input `hold` in `base-pins.yml` names the pins a person moves. The bump names what is newer.
 
-```js
-export { isTag, isText, isComment, isCDATA, isDocument, hasChildren } from "domhandler";
-export function findOneChild(test, nodes) { return nodes.find(test); }
-```
+- **Keycloak:** its stack folder, the database's pin with it, and the two scripts that test the same
+  image. A restart signs people out, so its owner decides when.
+- **Ollama** (`base-ollama`): its digest is part of the approved model runtime
+  (`analysis/ghidra/models/approved-models.json`, `bump_policy`) and moves with a model qualification.
 
-domutils 3 has no fixed release, and version 4 stopped passing on these seven
-names. `css-select` 5 uses the whole domutils namespace as its adapter and calls
-`adapter.isTag`, and `cheerio-select` 2 takes `isTag` from it, so with the
-released module every cheerio select throws; Kibana's reporting request
-validator and the security solution's feed adapter use cheerio. No release of
-cheerio or cheerio-select takes domutils 4 yet. The six type checks come from
-the module's own domhandler and `findOneChild` is version 3's one line; the code
-that fixes the findings (`getFeed`, `removeSubsets`) is the released 4.1.2
-unchanged. The build fails if the released module already exports one of the
-names or if one is missing afterwards, and its last step calls the users of
-domutils and axios with Kibana's own node (cheerio, htmlparser2, css-select,
-Kibana's reporting validator), compares with the answers of the upstream image,
-and runs the two fixed cases (a feed of nested items, `find()` below deeply
-nested elements) against a time limit. Review trigger: a Kibana release that
-ships these modules fixed, or cheerio and cheerio-select on domutils 4; then the
-two lines go.
-
-**What the gate measures.** A definition's own upstream `FROM` is measured at
-its output: once a consumer pins `ghcr.io/xore-inc/base-<name>:<tag>@sha256:...`,
-the full scan lists and scans that derived ref instead of the definition's
-input (`list-docker-base-images.py`, `collect_images()`). A definition no
-consumer pins keeps its upstream ref in the list, and any other file that
-still pulls the upstream ref keeps it there too. Nothing is exempted: every
-reference in the list is scanned with the same flags. A Swarm stack counts as a
-consumer too. Of the upstream images that stacks pull directly, two are not in
-the list yet (#5121).
-
-**The loop** (`.github/workflows/base-images.yml`, `scripts/base-images.py`):
-
-| step | what happens |
-|---|---|
-| plan (daily 02:20 UTC, push to `main` under `base-images/`, manual) | a definition is rebuilt when no consumer pins it yet, its pinned output was built from another Dockerfile (label `apiary.base-image.definition`), its upstream tag moved to a new digest, its pinned output has fixable CRITICAL/HIGH findings now, or cannot be measured, or has fixable MEDIUM ones in the distribution's packages and was not rebuilt in the last three days, or its newest build is older than 14 days (at most the four oldest per run). A manual run with `force` rebuilds all. A MEDIUM finding in a part the vendor bundles starts no rebuild, because a rebuild does not change that part. |
-| build | `--pull --no-cache`, pushed as `<tag>` and `<tag>-<run id>`, scanned with the gate's flags (a dirty image fails its row and is not re-pinned), digest-bound SBOM uploaded with the digest. On a pull request only the definitions it changes are built and scanned, without pushing (one small one when it changes the loop itself); all of them take two hours. |
-| re-pin | a rebuild for age or a medium finding that changed no package moves no pin. The other clean digests replace every digest-pinned consumer ref of the upstream `repo:tag` (any spelling) and of the derived image, in Dockerfiles, compose/stack files, shell, units and Python outside `base-images/`, docs and tests. In a vendored tree only a ref that is already ours moves. `base-golang` also moves in the definitions that compile with it (arkime, oauth2-proxy), because a Go program carries the standard library it was built with; the next run rebuilds them. A moved upstream digest is written into the definition. The PR (label `base-image-repin`) supersedes any older open one and names rows that were rebuilt but not clean. |
-
-Keycloak is held back (`HOLD` in `scripts/base-images.py`): a restart signs people
-out, so its owner decides when. The run reports what its pin misses, but moves
-neither the pin nor the definition, and builds the image only when the definition
-changed or with `force`. Its pin is moved by hand. The same goes for every other
-pin in `swarm/stacks/keycloak/`, because its database stops the sign-ins too.
-Ollama is held as well: its digest is part of the approved model runtime
-(`analysis/ghidra/models/approved-models.json`, `bump_policy`) and moves with a
-model qualification.
-
-The Xore-Inc organization does not allow GitHub Actions to create pull
-requests (an organization setting; it is not changed for this), so the job
-pushes `ci/base-image-repin-<run id>` and comments on #3923 with the branch,
-the finished PR body. The backup host opens the PR within the hour: its timer
-`apiary-watch@base-image-repin` (ops/alarms/README.md) runs the script with
-`--auto`, which does nothing when the newest branch already had a PR or its pins
-are on `main`. By hand:
+By hand, from a clone of apiary-build:
 
 ```bash
-scripts/open-base-image-repin-pr.sh [<run id>]   # default: the newest ci/base-image-repin-* branch
-scripts/open-base-image-repin-pr.sh --dry-run    # print the body only
+gh workflow run base-images.yml -R Xore-Inc/apiary-build -f only=<folder>   # rebuild one image
+gh workflow run base-pins.yml -R Xore-Inc/APIARY                            # look for new digests now
+tools/bump-pr.sh Xore-Inc/APIARY                                            # open the pull request
 ```
 
-The script builds the body from the branch diff (definition, new digest and
-consumers per row), adds the `Aikido: N new / M cleared` line when the local
-hook is installed, opens the PR with the label `base-image-repin`, and closes
-older re-pin PRs. A PR opened by a person starts its checks; one opened with
-`GITHUB_TOKEN` (where the organization allows it) starts none, so it is closed
-and reopened. Either way it merges under the merge rule (PR checks and main
-green and finished, every thread answered). Deploying it is not optional: every
-re-pinned consumer is redeployed through its documented path (backend chain,
-workers pinned before the sync, Swarm via `stackctl` with a dry run first,
-legacy projects through the docker:cli bridge) and verified. A consumer image
-built by `containers.yml` gets a new GHCR digest on the merge; its Swarm/compose
-digest pins follow in the usual digest re-pin PR before the deploy.
+The pull request merges under the merge rule. Deploying it is not optional: every re-pinned
+consumer is redeployed through its documented path (`stackctl` with a dry run first, legacy
+projects through the docker:cli bridge) and verified. A consumer image built by `containers.yml`
+gets a new GHCR digest on the merge; its Swarm and Compose digest pins follow in the usual digest
+re-pin PR before the deploy.
 
 **The sandbox gateway images are a consumer with a gate of their own (#4363).**
 `sandbox/netgw/Dockerfile` and `sandbox/windows/gateway/inetsim/Dockerfile` pin
@@ -827,12 +752,10 @@ nothing that runs until that pin moves, so every nightly build compares:
    distribution packages, libraries, Go modules, the runtime version of the base
    image).
 2. The job `repin` moves the pins of all images whose packages differ, in one
-   commit on the branch `ci/image-repin-<run id>`, and gives each new digest the
+   commit on the branch `bump/images-<run id>`, and gives each new digest the
    tag `nightly-<run id>`.
-3. The backup host opens one pull request for it (timer
-   `apiary-watch@base-image-repin`, or by hand
-   `scripts/open-base-image-repin-pr.sh --images`) with the label `image-repin`.
-   It closes the one of the day before.
+3. The backup host opens one pull request for it (timer `apiary-watch@digest-bumps`)
+   with the label `digest-bump`. It closes the one of the day before.
 
 The text lists the packages per image, the fixable CRITICAL/HIGH findings before
 and after, and the commits an image also brings because its source changed since
@@ -865,7 +788,7 @@ Some findings no rebuild can remove. What holds each of them:
 
 A new release tag of an upstream image (`29.10.2` to the next one) is not taken
 by the loop either: the tag is part of the definition's name. Moving it is an edit
-of `base-images/images.yml`.
+of `base-images/images.yml` in apiary-build.
 `scripts/check-swarm-images.py` is the CI job "GHCR image coverage and
 swarm stack pinning" in `quality.yml`. It fails when:
 

@@ -14,8 +14,8 @@ containers.yml calls this script in its full (nightly) runs:
       once, after the builds: move the pins of the images whose packages differ
       and write one text for all of them. Prints the moved images as JSON.
 
-The workflow pushes the result as one branch, ci/image-repin-<run id>. The backup
-host opens the pull request (scripts/open-base-image-repin-pr.sh --images). Nothing
+The workflow pushes the result as one branch, bump/images-<run id>. The backup
+host opens the pull request (apiary-watch@digest-bumps). Nothing
 is merged or deployed by itself.
 
 A pin does not move when the image has the same packages, when the build is older

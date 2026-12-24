@@ -771,8 +771,10 @@ jobs:
           # of recording it. Offline and deterministic -- no network, so it
           # cannot flake. Dependabot rewrites both halves of a pin on a
           # bump, so this stays satisfied as versions move.
+          # apiary-build is ours and has no releases, so its commit is all there is.
           if grep -nEo 'uses: +[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}( *# *[^ ]+)?' \
                .github/workflows/*.yml \
+             | grep -vE 'uses: +Xore-Inc/apiary-build/' \
              | grep -vE '@[0-9a-f]{40} *# *v[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error::action pin without a full '# vX.Y.Z' comment -- SHA is pinned but its version is not stated, or is stated as a bare major"
             exit 1
