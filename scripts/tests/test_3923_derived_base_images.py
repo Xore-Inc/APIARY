@@ -229,3 +229,100 @@ def test_a_pull_request_builds_only_the_definitions_it_changes(tmp_path):
     assert changed() == ["node-26"]
     write({"zeek-9": 2})
     assert changed() == ["node-26", "zeek-9"]
+
+
+def test_a_compiler_moves_in_the_definitions_too_and_our_own_ref_in_vendored_trees(repo):
+    # #5240: a Go program carries the standard library of the image it was built in.
+    old = f"ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:{D_OLD}"
+    manifest = MANIFEST + "  - {dir: tool-1, name: tool, tag: '1', upstream: 'tool:1'}\n"
+    write(repo, "base-images/images.yml", manifest)
+    tool = f"FROM {old} AS build\nFROM tool:1@sha256:{D_OLD}\n"
+    write(repo, "base-images/tool-1/Dockerfile", tool)
+    write(repo, "vendored/vendor/Ours.yml", f"image: {old}\n")
+    commit(repo)
+    repin(repo)
+    assert (repo / "base-images/tool-1/Dockerfile").read_text() == tool.replace(old, DERIVED)
+    assert (repo / "vendored/vendor/Ours.yml").read_text() == f"image: {DERIVED}\n"
+    # The definition's own upstream line is not a consumer.
+    assert UP_OLD in (repo / "base-images/golang-1.27-alpine/Dockerfile").read_text()
+
+
+def base_images():
+    spec = importlib.util.spec_from_file_location("base_images", SCRIPTS / "base-images.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_medium_finding_counts_only_where_a_rebuild_installs_the_fix(monkeypatch):
+    module = base_images()
+
+    def rows(*severities: str) -> list[dict]:
+        return [{"Severity": s} for s in severities]
+
+    report = {
+        "Results": [
+            {"Class": "os-pkgs", "Vulnerabilities": rows("HIGH", "MEDIUM", "MEDIUM")},
+            {"Class": "lang-pkgs", "Vulnerabilities": rows("CRITICAL", "MEDIUM")},
+        ]
+    }
+
+    class Done:
+        returncode = 0
+        stdout = json.dumps(report)
+
+    monkeypatch.setattr(module.subprocess, "run", lambda *a, **k: Done())
+    assert module.fixable_findings("x") == (2, 2)
+    Done.returncode = 1
+    assert module.fixable_findings("x") is None
+
+
+def test_plan_reasons_and_the_daily_limit_of_age_rebuilds(monkeypatch, capsys):
+    module = base_images()
+    names = [f"old{n}" for n in range(module.AGED_PER_RUN + 2)] + ["fresh", "medium", "gated"]
+    rows = [{"dir": n, "image": f"r/base-{n}", "tag": "1", "upstream": "x:1"} for n in names]
+    days = {f"old{n}": 20 + n for n in range(module.AGED_PER_RUN + 2)}
+    found = {"medium": (0, 3), "gated": (1, 0)}
+    monkeypatch.setattr(module, "pinned_from", lambda row: "x:1@d")
+    monkeypatch.setattr(module, "resolve_digest", lambda ref: "d")
+    monkeypatch.setattr(module, "pinned_outputs", lambda row: {f"{row['image']}:1@p"})
+    monkeypatch.setattr(module, "image_label", lambda ref, key: "hash")
+    monkeypatch.setattr(module, "definition_hash", lambda row: "hash")
+    monkeypatch.setattr(
+        module,
+        "fixable_findings",
+        lambda ref: found.get(ref.split("base-")[1].split(":")[0], (0, 0)),
+    )
+    monkeypatch.setattr(
+        module, "age", lambda row, now: module.timedelta(days=days.get(row["dir"], 1))
+    )
+
+    class Args:
+        changed_since = None
+        force = False
+
+    module.cmd_plan(rows, Args)
+    plan = {p["dir"]: p for p in json.loads(capsys.readouterr().out)}
+    assert plan["medium"]["reasons"] == "medium (3)" and plan["gated"]["reasons"] == "findings (1)"
+    assert "fresh" not in plan
+    aged = [d for d in plan if d.startswith("old")]
+    # The oldest first, and only so many a day.
+    assert aged == [f"old{n}" for n in range(module.AGED_PER_RUN + 1, 1, -1)]
+    # Only an age rebuild is compared before its pin moves.
+    assert plan[aged[0]]["compare_with"] == f"r/base-{aged[0]}:1@p"
+    assert plan["gated"]["compare_with"] == ""
+
+
+def test_the_age_is_that_of_the_newest_build_not_of_the_pin(monkeypatch):
+    module = base_images()
+    asked = []
+    monkeypatch.setattr(
+        module,
+        "inspect_image",
+        lambda ref: asked.append(ref) or {"Created": "2026-12-01T10:00:00.123456789Z"},
+    )
+    now = module.datetime(2026, 12, 21, 11, tzinfo=module.UTC)
+    assert module.age({"image": "r/base-x", "tag": "1"}, now).days == 20
+    assert asked == ["r/base-x:1"]
+    monkeypatch.setattr(module, "inspect_image", lambda ref: None)
+    assert module.age({"image": "r/base-x", "tag": "1"}, now).days == 0

@@ -68,3 +68,46 @@ FORK = {"url": "u", "isCrossRepository": True}
 def test_auto(tmp_path, branches, prs, main, opened) -> None:
     out, created = run(tmp_path, branches=branches, prs=prs, main=main)
     assert created is opened, out
+
+
+def test_images_opens_the_nightly_branch_with_the_text_of_its_commit(tmp_path) -> None:
+    (tmp_path / "bin").mkdir()
+    gh = tmp_path / "bin/gh"
+    gh.write_text(
+        GH.replace("created >>", '"$@" >>').replace(
+            '"pr create"*)', '"pr create"*) cp "${@: -1}" "$STUB/body";'
+        )
+    )
+    gh.chmod(0o755)
+    (tmp_path / "branches").write_text(
+        "refs/heads/ci/image-repin-9\nrefs/heads/ci/image-repin-12\n"
+    )
+    (tmp_path / "prs.json").write_text("[]")
+    (tmp_path / "main").write_text(OLD + "\n")
+    message = "subject\n\n| `galah` | new |\n"
+    patch = f"@@ -1 +1 @@\n-{OLD}\n+{NEW}"
+    (tmp_path / "compare.json").write_text(
+        json.dumps(
+            {
+                "files": [{"filename": "a", "patch": patch}],
+                "commits": [{"commit": {"message": message}}],
+            }
+        )
+    )
+    env = os.environ | {
+        "PATH": f"{tmp_path}/bin:{os.environ['PATH']}",
+        "STUB": str(tmp_path),
+        "HOME": str(tmp_path),
+    }
+    out = subprocess.run(
+        ["bash", str(SCRIPT), "--auto", "--images"],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 0, out.stderr
+    log = (tmp_path / "log").read_text()
+    assert "--head ci/image-repin-12 --label image-repin" in log
+    body = (tmp_path / "body").read_text()
+    assert body.startswith("| `galah` | new |") and "actions/runs/12" in body

@@ -9,9 +9,11 @@ name: Base images
 # rebuilt image is clean, opens a re-pin PR that points every consumer at the
 # new digests (scripts/base-images.py repin). A derived image is clean only
 # until the next advisory, so the plan job re-checks daily and rebuilds a
-# definition when its pinned output has fixable CRITICAL/HIGH findings, its
-# upstream tag moved, or its Dockerfile changed. Unchanged clean images are
-# not rebuilt, so nothing is re-pinned (and redeployed) without a reason.
+# definition when its pinned output has fixable findings (CRITICAL/HIGH, or
+# MEDIUM in the distribution's packages), its upstream tag moved, its Dockerfile
+# changed, or its newest build is 14 days old (a few per day, #5240). An age
+# rebuild that changes no package is not re-pinned, so nothing is redeployed
+# without a reason.
 #
 # The re-pin PR is opened with GITHUB_TOKEN where the organization allows it
 # (events made with that token start no workflows: the operator closes and
@@ -35,11 +37,13 @@ on:
     paths:
       - "base-images/**"
       - "scripts/base-images.py"
+      - "scripts/container-image-repin.py"
       - ".github/workflows/base-images.yml"
   pull_request:
     paths:
       - "base-images/**"
       - "scripts/base-images.py"
+      - "scripts/container-image-repin.py"
       - ".github/workflows/base-images.yml"
 
 permissions: {}
@@ -162,8 +166,22 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/out"
           scripts/generate-image-sbom.sh --image "$REF" --out "$RUNNER_TEMP/out/${{ matrix.dir }}.sbom.json"
+      # A rebuild for its age alone moves the pin only when it brought something.
+      - name: Compare an age rebuild with the pinned image
+        if: github.event_name != 'pull_request' && matrix.compare_with != ''
+        id: compare
+        env:
+          NEW: ${{ matrix.image }}:${{ matrix.tag }}@${{ steps.build.outputs.digest }}
+          PINNED: ${{ matrix.compare_with }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086 # one reference per word
+          if python3 scripts/base-images.py same-packages "$NEW" $PINNED; then
+            echo "same=true" >>"$GITHUB_OUTPUT"
+            echo "No package changed, the pin stays: $NEW" >>"$GITHUB_STEP_SUMMARY"
+          fi
       - name: Record the digest
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.compare.outputs.same != 'true'
         env:
           DIR: ${{ matrix.dir }}
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -220,7 +238,7 @@ jobs:
             while read -r dir digest; do python3 scripts/base-images.py bump-upstream "$dir" "$digest"; done <"$IN/bumps.txt"
           fi
           if [ "$(cat "$RUNNER_TEMP/digests.json")" = "{}" ]; then
-            echo "No rebuilt image scanned clean; nothing to re-pin." >>"$GITHUB_STEP_SUMMARY"
+            echo "No rebuilt image is clean and has a changed package; nothing to re-pin." >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           python3 scripts/base-images.py repin "$RUNNER_TEMP/digests.json" | tee "$RUNNER_TEMP/repinned.txt"
@@ -242,7 +260,7 @@ jobs:
             python3 -c 'import json,sys; [print(f"| {k} | `{v}` |") for k,v in sorted(json.load(open(sys.argv[1])).items())]' "$RUNNER_TEMP/digests.json"
             echo
             echo "Every image above was scanned clean (fixable CRITICAL/HIGH) in that run."
-            python3 -c 'import json,sys; done=json.load(open(sys.argv[1])); left=[r["dir"] for r in json.loads(sys.argv[2]) if r["dir"] not in done]; print("Rebuilt but not clean, not re-pinned (see the run): " + ", ".join(left) + "." if left else "")' "$RUNNER_TEMP/digests.json" "$PLAN"
+            python3 -c 'import json,sys; done=json.load(open(sys.argv[1])); left=[r["dir"] for r in json.loads(sys.argv[2]) if r["dir"] not in done]; print("Rebuilt, not re-pinned (not clean, or no package changed; see the run): " + ", ".join(left) + "." if left else "")' "$RUNNER_TEMP/digests.json" "$PLAN"
             echo "Files re-pinned: $(grep -c '^re-pinned' "$RUNNER_TEMP/repinned.txt")."
             echo
             echo "Merge under the normal rule, then deploy each re-pinned consumer through its"
