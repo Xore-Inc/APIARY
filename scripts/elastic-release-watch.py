@@ -19,8 +19,7 @@ workflow and the analysis/tests harnesses each pin the image too, and the
 watcher used to see none of them. A pin that drifts in any of those places
 must be seen here, not discovered by accident. All pins for one image must be
 byte-identical (tag *and* digest); a divergence is reported as a failure, not
-ignored. Markdown and docs/ are not scanned: they hold records and examples
-(docs/runtime-compatibility-record.md quotes the old 9.5.1 pin on purpose).
+ignored. Markdown and docs/ are not scanned: they hold examples.
 
 It does NOT bump the pin itself -- verification (CONTAINER-UPDATES.md's
 own checklist: real release notes, the Arkime-as-second-consumer check,

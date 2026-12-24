@@ -50,10 +50,8 @@ everything currently hardened is applied:
 4. The script pushes each tool to `C:\Inbox`, runs it over WinRM, and
    writes a timestamped Markdown report to `docs/sandbox/windows/vm-detection-results/`
    containing both tools' full output plus the three residual-tell checks
-   above. **Commit the report** — this is the durable, checked-in record
-   that verification actually happened, matching the pattern
-   `04-tools.ps1` already uses for `C:\golden_image_provenance.txt` inside
-   the image itself.
+   above. **Don't commit the report:** it lists what still gives the sandbox
+   away. Note on the issue that the check ran, and keep the file privately.
 
 ## When to re-run
 

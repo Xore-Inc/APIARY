@@ -202,6 +202,6 @@ bounded ~50 GB ring, and `eve.json` rotates hourly with old files pruned by
 - [Zeek documentation](https://docs.zeek.org/en/master/)
 - [Arkime documentation](https://arkime.com/documentation)
 - [INetSim manual](https://www.inetsim.org/documentation.html)
-- [`docs/kvm-snapshot-vs-golden-image.md`](kvm-snapshot-vs-golden-image.md)
+- [Decisions](understand/decisions.md)
 - [`sandbox/README.md`](sandbox/README.md) — the Linux runner, in detail
 - [`sandbox/windows/IMPLEMENTATION_PLAN.md`](sandbox/windows/IMPLEMENTATION_PLAN.md) — the Windows phases

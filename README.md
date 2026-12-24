@@ -28,7 +28,7 @@ Blocklist.de, dry-run by default
 ([arcane/home/honeypot-utilities/reporter/](arcane/home/honeypot-utilities/reporter/),
 see [docs/ip-reporting-plan.md](docs/ip-reporting-plan.md)). The full sweep
 behind that sentence is
-[docs/claims-audit-3504.md](docs/claims-audit-3504.md).
+in [#3504](https://github.com/Xore-Inc/APIARY/issues/3504).
 
 This is a public repository: copy the example environment files locally and
 never commit real addresses, credentials, captures, payloads, or sandbox images.
@@ -159,7 +159,7 @@ file in it would start the build); its link is in this table:
 | [docs/STACK-REBUILD.md](docs/STACK-REBUILD.md) | Runbook for a full deliberate reset — stop order, what's preserved vs wiped, and the ordering/permission pitfalls to avoid |
 | [deploy-profiles/](deploy-profiles/) | Named deployment shapes (full / ICS-only / web-only) — which of the 28 split home stacks run for a given deployment, plus a validator catching cross-stack drift before deploy |
 | [docs/RECOVERY.md](docs/RECOVERY.md) | `factory-reset.sh` — one entry point for "back up, optionally wipe/reset, restart" on the same host |
-| [docs/ROADMAP.md](docs/ROADMAP.md) / [docs/WORK-LEDGER.md](docs/WORK-LEDGER.md) | What order work happens in, and how issues are claimed/reviewed |
+| [docs/WORK-LEDGER.md](docs/WORK-LEDGER.md) | What order work happens in, and how issues are claimed/reviewed |
 | [docs/ml-worker-plan.md](docs/ml-worker-plan.md), [docs/gpu-llm-analysis-worker.md](docs/gpu-llm-analysis-worker.md), [docs/gpu-ml-worker-acceleration.md](docs/gpu-ml-worker-acceleration.md) | The homeserver's NVIDIA GPU running local LLM log/payload analysis and CUDA-accelerated anomaly detection — no data leaves the machine |
 
 Work is tracked in [GitHub issues](https://github.com/Xore/APIARY/issues).

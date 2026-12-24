@@ -65,6 +65,14 @@ class DashboardStackTest(unittest.TestCase):
         )
         self.assertIn("sessions", self.svc["networks"])
 
+    def test_the_store_and_the_dashboard_share_one_password(self) -> None:
+        store = load(SESSIONS)
+        self.assertEqual(
+            self.doc["secrets"]["session_store_password"], store["secrets"]["password"]
+        )
+        self.assertIn("requirepass $$password", store["services"]["valkey"]["command"][0])
+        self.assertNotIn("cap_add", store["services"]["valkey"])
+
     def test_port_is_host_mode_and_guarded(self) -> None:
         self.assertEqual(
             self.svc["ports"],
@@ -93,7 +101,9 @@ class DashboardStackTest(unittest.TestCase):
         self.assertTrue(binds["/run/apiary-live/sock"]["read_only"])
         self.assertEqual(self.svc["group_add"], ["977", "963"])
         for key, value in self.env.items():
-            if key.endswith("_FILE") and key != "DASHBOARD_BFF_LOG_FILE":
+            if key == "OIDC_SESSION_REDIS_PASSWORD_FILE":
+                self.assertEqual(value, "/run/secrets/session_store_password")
+            elif key.endswith("_FILE") and key != "DASHBOARD_BFF_LOG_FILE":
                 self.assertTrue(value.startswith("/run/secrets/dashboard/"), key)
         self.assertNotIn("SERVICE_TOKEN", self.env)
         self.assertNotIn("EXPORT_TOKEN", self.env)

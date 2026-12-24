@@ -98,7 +98,7 @@ authority in
   that record: `nvidia-smi` reported **615.71.09** on 2026-10-17, so check
   `nvidia-smi` rather than trusting either figure, and re-record the approved
   host when the benchmark pin is next refreshed. (This document previously said
-  580.173.02 / CUDA 13.0; `docs/runtime-compatibility-record.md:39` keeps that
+  580.173.02 / CUDA 13.0; the record on #82 keeps that
   2026-08-01 reading, with a dated correction note below it.)
 - nvidia-container-toolkit 1.19.1 present; `docker run --rm --gpus all
   nvidia/cuda:12.4.0-base-ubuntu22.04 nvidia-smi -L` succeeds.

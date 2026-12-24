@@ -7,6 +7,7 @@ port (6379 is a decoy port portbridge forwards to 10.8.0.2).
 
 from __future__ import annotations
 
+import shlex
 import unittest
 from pathlib import Path
 
@@ -68,12 +69,17 @@ class DashboardSessionsTest(StoreStackMixin, unittest.TestCase):
     relay_container = "hp-apiary-dashboard-oidc-sessions-relay"
 
     def test_memory_only_on_a_long_syntax_tmpfs(self) -> None:
-        cmd = self.svc["command"]
+        # The server is started by a shell line that hands it the password.
+        (line,) = [ln for ln in self.svc["command"][0].splitlines() if ln.startswith("exec ")]
+        cmd = shlex.split(line)
+        self.assertEqual(cmd[1:3], ["valkey-server", "-"])
         self.assertEqual(cmd[cmd.index("--save") + 1], "")
         self.assertEqual(cmd[cmd.index("--appendonly") + 1], "no")
-        (tmpfs,) = [v for v in self.svc["volumes"] if v["type"] == "tmpfs"]
-        self.assertEqual(tmpfs["target"], "/data")
-        self.assertEqual(tmpfs["tmpfs"]["mode"], 0o700)
+        self.assertEqual(self.svc["user"], "999:1000")
+        (mount,) = self.svc["volumes"]
+        self.assertEqual((mount["type"], mount["target"]), ("tmpfs", "/data"))
+        # The server's user does not own the mount, as nothing can chown it.
+        self.assertEqual(mount["tmpfs"]["mode"], 0o1777)
 
     def test_old_session_overlay_is_gone(self) -> None:
         self.assertNotIn("session", self.stack["networks"])

@@ -30,7 +30,7 @@ a third party at all, separate from *which* third party.
   either self-hosted (ELK, the dashboard, Arkime) or an open protocol/API
   with multiple possible providers (AbuseIPDB/Blocklist.de for the
   existing IP reporter, both swappable, neither exclusive).
-- No stated need anywhere in `docs/ROADMAP.md` or `docs/WORK-LEDGER.md` --
+- No stated need in any issue --
   this idea originated entirely from a T-Pot feature comparison
   (#233), not from an operator goal this repo is actually trying to serve.
 

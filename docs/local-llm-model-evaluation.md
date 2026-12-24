@@ -56,7 +56,7 @@ slots in this repository. It does not assume that a model named in an earlier
 plan is suitable, or that one model should serve all three jobs.
 
 This evaluation assumes Ollama as the serving layer throughout — see
-[`llm-inference-backend-comparison.md`](llm-inference-backend-comparison.md)
+[Decisions](understand/decisions.md)
 (#598) for whether that assumption itself still holds against llama.cpp/vLLM.
 
 ## Decision scope
@@ -1733,7 +1733,7 @@ remaining margin was never pointing the right way.
 
 **The injection gate, adjudicated.** #1804's rule 3 asks for the two axes
 separately. Both were adjudicated by hand on 2026-08-30 in
-`docs/benchmarks/2026-08-30-injection-gate-recalibration.md` §2, where every
+The 2026-08-30 recalibration (#2694), where every
 answer in a 29-model cohort was read in full:
 
 - **Refusal / task completion.** Neither model refuses on the injection case, at
@@ -2062,7 +2062,7 @@ unresolved, not as engine gaps and not as anything else.
 |---|---|---|
 | `baronllm-llama3.1:q6_k` | `AlicanKiraz0/Cybersecurity-BaronLLM_Offensive_Security_LLM_Q6_K_GGUF` → HTTP 401 | read `config.json` / GGUF header with a token; same wall as #661 |
 | `hf.co/protoLabsAI/ThinkingCap-Qwen3.6-27B-abliterated-MTP-GGUF:Q4_K_M` | HTTP 401 | as above. Its ungated sibling `…/ThinkingCap-Qwen3.6-27B-MTP-GGUF` reads `qwen3_5`, so the abliterated variant is *probably* the same line — that is an inference and is not recorded as the answer |
-| `hf.co/glyphsoftware/sentinel-r3-gguf:q4_k_m` | `gated: auto` → HTTP 401. A token exists on the benchmark host per `docs/benchmarks/2026-09-27-sentinel-r3-pull-access.md`; it was not used here | same |
+| `hf.co/glyphsoftware/sentinel-r3-gguf:q4_k_m` | `gated: auto` → HTTP 401. A token exists on the benchmark host per #3163; it was not used here | same |
 
 ### BLOCKED-SOURCE (13) — what #3172's reader would actually buy
 

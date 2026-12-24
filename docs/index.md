@@ -14,6 +14,7 @@ New here? Read [What APIARY is](start/overview.md). It takes five minutes.
 | understand what this is | [What APIARY is](start/overview.md) |
 | look up a word | [Glossary](start/glossary.md) |
 | know what protects the system | [Security model](understand/security-model.md) |
+| know why something was built this way | [Decisions](understand/decisions.md) |
 | write or change a page | [Writing documentation](contribute/writing-docs.md) |
 
 > [!NOTE]

@@ -101,3 +101,6 @@ oc-*-wt/
 /HANDOFF-*.md
 /DIFF.md
 /CONTAINER-SCAN-MEASUREMENT.md
+
+# Reports of verify_vm_detection.py list what still gives the sandbox away.
+docs/sandbox/windows/vm-detection-results/
