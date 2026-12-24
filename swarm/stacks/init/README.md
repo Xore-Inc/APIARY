@@ -55,3 +55,6 @@ The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPL
 `/opt/stacks/apiary/analysis/threat-intel`, without capabilities (#5272). It
 needs no change of owner: it replaces `threat-cidrs.csv` by a rename, and the
 file stays world readable. Way back: the previous revision.
+
+A failed run is tried again after 15 minutes. The service is unhealthy when
+`threat-cidrs.csv` is older than 26 hours.
