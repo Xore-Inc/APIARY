@@ -1738,9 +1738,7 @@ pub async fn child_action(
                     child.cancelable = false;
                 }
                 let hash = run.payload_sha256.clone();
-                let mut marker_run = crate::run_options::MarkerRun::new(&run.id, &run.expires_at, chrono::Utc::now());
-                marker_run.url = run.url.clone();
-                marker_run.tools = run.tools.clone();
+                let marker_run = retry_marker_run(run);
                 let child = &mut run.children[index];
                 // No YARA fetch on retry — see this file's module doc
                 // comment and fetch_yara_matches' own comment for why.
@@ -1756,6 +1754,15 @@ pub async fn child_action(
         Ok(true)
     })
     .await
+}
+
+/// The stored run as its retried child's request sees it.
+fn retry_marker_run(run: &WorkbenchRun) -> crate::run_options::MarkerRun {
+    let mut marker_run = crate::run_options::MarkerRun::new(&run.id, &run.expires_at, chrono::Utc::now());
+    marker_run.url = run.url.clone();
+    marker_run.tools = run.tools.clone();
+    marker_run.owner = run.owner.clone();
+    marker_run
 }
 
 /// How many runs one pass will reconcile.
@@ -2513,6 +2520,15 @@ mod tests {
 
         assert!(refused.unwrap_err().contains("already waiting"));
         assert!(other.is_ok(), "{other:?}");
+    }
+
+    /// A retried request is its owner's, like the first one: it counts toward
+    /// the same share of the queue.
+    #[test]
+    fn a_retried_request_keeps_the_runs_owner() {
+        let run = WorkbenchRun { id: "run_x".into(), owner: "alice".into(), ..Default::default() };
+        let marker_run = retry_marker_run(&run);
+        assert_eq!((marker_run.run_id.as_str(), marker_run.owner.as_str()), ("run_x", "alice"));
     }
 
     #[test]
