@@ -94,12 +94,16 @@ WORKDIR /srv
 # scans clean) to their newest releases that fit
 # upstream's own constraints, as a recorded deviation until upstream moves;
 # `uv sync --locked` then installs that lock without re-resolving.
-# Left as they are (medium, recorded on #4575): pydantic at upstream's exact
-# `==2.13.4` pin, and cryptography 50.0.2, which the newest msal that resolves
-# here (1.39.0, needed by azure-identity) caps below 51.
+# #5247: cryptography with msal (1.40.0 is the first that takes 51), and pydantic,
+# whose exact `==2.13.4` in upstream's pyproject.toml is raised first. The build
+# fails if upstream has moved that line.
 # `uv cache clean` drops the copy of every wheel that UV_LINK_MODE=copy left in
 # /root/.cache/uv: it is not used at runtime and doubled every scanner finding.
-RUN uv lock \
+RUN grep -qF '"pydantic[email]==2.13.4"' pyproject.toml \
+ && sed -i 's/"pydantic\[email\]==2\.13\.4"/"pydantic[email]==2.14.4"/' pyproject.toml \
+ && uv lock \
+      --upgrade-package pydantic --upgrade-package pydantic-core \
+      --upgrade-package cryptography --upgrade-package msal \
       --upgrade-package starlette --upgrade-package fastapi \
       --upgrade-package dnspython --upgrade-package twisted \
       --upgrade-package pyopenssl --upgrade-package requests \

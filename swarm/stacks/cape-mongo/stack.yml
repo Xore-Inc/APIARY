@@ -16,7 +16,7 @@
 services:
   mongo:
     # #4840: base-mongo 9.0 (derived from mongo:9.0), the digest Compose ran.
-    image: ghcr.io/xore-inc/base-mongo:9.0@sha256:11bb312b06e77d501879b27a1304e19cd3c6a5563c0205cb446ce460c21b90cd
+    image: ghcr.io/xore-inc/base-mongo:9.0@sha256:799b9284bd665e0f8ef66bf42c35d2425f91965442857b63cf303c42a9f86382
     labels:
       apiary.swarm.migration: cape-mongo
     volumes:

@@ -333,9 +333,15 @@ the list yet (#5121).
 
 | step | what happens |
 |---|---|
-| plan (daily 02:20 UTC, push to `main` under `base-images/`, manual) | a definition is rebuilt when no consumer pins it yet, its pinned output was built from another Dockerfile (label `apiary.base-image.definition`), its upstream tag moved to a new digest, or its pinned output has fixable CRITICAL/HIGH findings now (or cannot be measured). A manual run with `force` rebuilds all. An unchanged, clean image is not rebuilt, so nothing is re-pinned without a reason. |
+| plan (daily 02:20 UTC, push to `main` under `base-images/`, manual) | a definition is rebuilt when no consumer pins it yet, its pinned output was built from another Dockerfile (label `apiary.base-image.definition`), its upstream tag moved to a new digest, its pinned output has fixable CRITICAL/HIGH findings now, or cannot be measured, or has fixable MEDIUM ones in the distribution's packages and was not rebuilt in the last three days, or its newest build is older than 14 days (at most the four oldest per run). A manual run with `force` rebuilds all. A MEDIUM finding in a part the vendor bundles starts no rebuild, because a rebuild does not change that part. |
 | build | `--pull --no-cache`, pushed as `<tag>` and `<tag>-<run id>`, scanned with the gate's flags (a dirty image fails its row and is not re-pinned), digest-bound SBOM uploaded with the digest. On a pull request only the definitions it changes are built and scanned, without pushing (one small one when it changes the loop itself); all of them take two hours. |
-| re-pin | the clean digests replace every digest-pinned consumer ref of the upstream `repo:tag` (any spelling) and of the derived image, in Dockerfiles, compose/stack files, shell, units and Python outside `base-images/`, docs, tests and vendored trees. A moved upstream digest is written into the definition. The PR (label `base-image-repin`) supersedes any older open one and names rows that were rebuilt but not clean. |
+| re-pin | a rebuild for age or a medium finding that changed no package moves no pin. The other clean digests replace every digest-pinned consumer ref of the upstream `repo:tag` (any spelling) and of the derived image, in Dockerfiles, compose/stack files, shell, units and Python outside `base-images/`, docs and tests. In a vendored tree only a ref that is already ours moves. `base-golang` also moves in the definitions that compile with it (arkime, oauth2-proxy), because a Go program carries the standard library it was built with; the next run rebuilds them. A moved upstream digest is written into the definition. The PR (label `base-image-repin`) supersedes any older open one and names rows that were rebuilt but not clean. |
+
+Keycloak is held back (`HOLD` in `scripts/base-images.py`): a restart signs people
+out, so its owner decides when. The run reports what its pin misses, but moves
+neither the pin nor the definition, and builds the image only when the definition
+changed or with `force`. Its pin is moved by hand. The same goes for every other
+pin in `swarm/stacks/keycloak/`, because its database stops the sign-ins too.
 
 The Xore-Inc organization does not allow GitHub Actions to create pull
 requests (an organization setting; it is not changed for this), so the job
@@ -774,9 +780,10 @@ A break from outside the repository (a package mirror, an upstream release, a
 new CVE in an unchanged image) doesn't show up on a push any more. It shows up
 at night: `containers.yml` with `full: true` builds every image without the
 layer cache, including the SBOM and its vulnerability scan, and
-`image-security-scan.yml` scans every base image. It is only a check: its images
-get the tag `nightly`, and no digest manifest is published, so the tags and
-digests of the commit stay what they were.
+`image-security-scan.yml` scans every base image. Its images get the tag
+`nightly`, and no digest manifest is published, so the tags and digests of the
+commit stay what they were. Its package updates reach the pins through a pull
+request, see the next section.
 
 `scripts/nightly-image-build.py` starts both. There is no `schedule:` for it,
 because GitHub skips most scheduled runs of this repository (#4999). The Main
@@ -790,6 +797,55 @@ A later push can turn `main` green again without rebuilding the broken image, so
 go by the issue and not by the main gate. After a fix, or to try again:
 `gh workflow run containers.yml --ref main -f full=true`.
 
+### From the nightly build to the pins (#5240)
+
+A stack runs the digest it pins. A new package in the nightly build changes
+nothing that runs until that pin moves, so every nightly build compares:
+
+1. Each build row lists the packages of the image it just built and of every
+   digest of it the repository pins (`scripts/container-image-repin.py compare`:
+   distribution packages, libraries, Go modules, the runtime version of the base
+   image).
+2. The job `repin` moves the pins of all images whose packages differ, in one
+   commit on the branch `ci/image-repin-<run id>`, and gives each new digest the
+   tag `nightly-<run id>`.
+3. The backup host opens one pull request for it (timer
+   `apiary-watch@base-image-repin`, or by hand
+   `scripts/open-base-image-repin-pr.sh --images`) with the label `image-repin`.
+   It closes the one of the day before.
+
+The text lists the packages per image, the fixable CRITICAL/HIGH findings before
+and after, and the commits an image also brings because its source changed since
+it was pinned. Merging it is a person's decision, and so is each deploy
+(`stackctl`, one stack at a time, verified). For a decoy, compare its answers with
+the running one before the deploy.
+
+A pin stays, and the text says why, when the pinned image is newer, was not built
+from an earlier commit of main, has fewer fixable CRITICAL/HIGH findings than the
+new build, or is on the list `HOLD` in the script (backend, Elasticsearch decoys,
+the emulator VM's image).
+
+The repositories split from APIARY build all their images without a cache every
+Sunday and push the new pins themselves (`reuse-images.yml` in `apiary-build`).
+
+Some findings no rebuild can remove. What holds each of them:
+
+| image | what stays old | what it waits for |
+|---|---|---|
+| galah | `langchaingo` 0.1.10 in its `go.mod` | upstream; a newer one changes what galah sends to the model, so it is a source change |
+| zeek, vps-zeek | `websockets` 15 from Debian | a Debian update |
+| snare, tanner, ml-worker, canarytokens, ghidra-statictools | `wheel` and `platformdirs` inside setuptools, `setuptools` 70.3.0 inside pip | the next setuptools and pip releases |
+| tanner-sandbox, `base-docker` | Go modules in the Docker CLI plugins, containerd and runc | the next Docker release |
+| ghidra | `jline` 2.14.6 inside Ghidra's Jython library | a Jython or Ghidra release |
+| `base-arkime` | `geoipupdate`, npm and the flagged node modules are replaced in the definition; everything else is upstream's | an edit of the definition, or an Arkime release |
+| `base-kibana`, `base-elasticsearch`, `base-filebeat`, `base-keycloak` | the vendor's own libraries (Node.js, jars) | the vendor's next release, or a replacement in the definition as in `kibana` |
+| `base-dionaea` | Ubuntu 18.04 and Python 3.6, both out of support | a build of dionaea on a supported base |
+| Python images | findings whose only fix is Python 3.16 | that release |
+| Debian images | `coreutils` 9.7 | a Debian update; 9.12 is not packaged for trixie |
+
+A new release tag of an upstream image (`29.10.2` to the next one) is not taken
+by the loop either: the tag is part of the definition's name. Moving it is an edit
+of `base-images/images.yml`.
 `scripts/check-swarm-images.py` is the CI job "GHCR image coverage and
 swarm stack pinning" in `quality.yml`. It fails when:
 

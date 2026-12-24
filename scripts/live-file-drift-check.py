@@ -167,6 +167,7 @@ MANIFEST_PATH = "scripts/host-files.manifest"
 
 def parse_manifest(text: str, repo: str, default_host: str = HOMESERVER_HOST) -> list[Watch]:
     """Rows of `host<TAB>live path<TAB>repo path`; `#` lines and blanks are comments.
+    `owner/name:path` names a file of another repository.
     A row names the host by role (`homeserver`, `vps`) so the aliases stay in one place."""
     hosts = {"homeserver": HOMESERVER_HOST, "vps": VPS_HOST}
     watches = []
@@ -184,13 +185,14 @@ def parse_manifest(text: str, repo: str, default_host: str = HOMESERVER_HOST) ->
             raise ValueError(
                 f"{MANIFEST_PATH}:{number}: expected 'homeserver|vps<TAB>/live/path<TAB>repo/path'"
             )
+        other, _, path = parts[2].rpartition(":")
         watches.append(
             Watch(
                 host=hosts[parts[0]],
                 name=parts[1],
                 live_path=parts[1],
-                repo=repo,
-                repo_path=parts[2],
+                repo=other or repo,
+                repo_path=path,
                 required=True,
             )
         )
