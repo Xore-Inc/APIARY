@@ -6,3 +6,6 @@ FROM jasonish/evebox:0.32.0@sha256:363e6f7727e0daeff6af4746784a73947ad9e68030a53
 
 RUN microdnf -y upgrade --refresh \
     && microdnf clean all
+# The server needs no root: a fresh volume takes this folder's owner.
+RUN chown 65534:65534 /var/lib/evebox
+USER 65534:65534

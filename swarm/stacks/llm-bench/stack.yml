@@ -99,7 +99,7 @@ services:
 
   relay:
     # socat 127.0.0.1:11436 -> bench-ollama:11434.
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:0d97d92f26b1fcb9e1edc831287595f6ef14e027eacee61485478c5a94174640
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:51b8998e3e14568c4d91fa1ed8194cc3e459d710e39dae4d9ecd299fa09b858f
     labels:
       apiary.swarm.migration: llm-bench
     command: ["TCP4-LISTEN:11436,fork,reuseaddr", "TCP4:bench-ollama:11434"]

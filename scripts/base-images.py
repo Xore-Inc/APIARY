@@ -223,6 +223,10 @@ def image_label(ref: str, key: str) -> str | None:
 # groups and would otherwise all be due in the same night.
 MAX_AGE = timedelta(days=14)
 AGED_PER_RUN = 4
+# A medium finding is tried again only this often. Some name a fix that the
+# distribution never ships to us (dionaea's Ubuntu 18.04), so a rebuild a day
+# would build, pin and restart the same packages for ever.
+MEDIUM_AGAIN = timedelta(days=3)
 
 
 def age(row: dict, now: datetime) -> timedelta:
@@ -279,7 +283,9 @@ def cmd_plan(rows: list[dict], args) -> int:
     definition      the pinned output was built from a different Dockerfile
     upstream        the upstream tag now resolves to a newer digest
     findings        the pinned output has fixable CRITICAL/HIGH findings now
-    medium          ... or fixable MEDIUM ones in the distribution's packages
+    medium          ... or fixable MEDIUM ones in the distribution's packages, when
+                    the newest build is older than MEDIUM_AGAIN. Its pin moves
+                    only when a package changed.
     not-measured    the pinned output could not be scanned or inspected
     age             the newest build is older than MAX_AGE (the AGED_PER_RUN
                     oldest per run). Its pin moves only when a package changed.
@@ -293,7 +299,7 @@ def cmd_plan(rows: list[dict], args) -> int:
     for row in rows:
         pinned = pinned_from(row).split("@", 1)[1]
         current = resolve_digest(row["upstream"])
-        reasons = []
+        reasons, medium = [], []
         if args.force:
             reasons.append("forced")
         if args.changed_since:
@@ -314,25 +320,30 @@ def cmd_plan(rows: list[dict], args) -> int:
                 if found[0]:
                     reasons.append(f"findings ({found[0]})")
                 if found[1]:
-                    reasons.append(f"medium ({found[1]})")
+                    medium.append(f"medium ({found[1]})")
         if current != pinned:
             reasons.append(f"upstream ({pinned[7:19]} -> {current[7:19]})")
+        old = age(row, now)
+        only_medium = bool(medium) and not reasons
         entry = {
             "dir": row["dir"],
             "image": row["image"],
             "tag": row["tag"],
             "upstream_digest": current if current != pinned else "",
-            "reasons": ", ".join(reasons),
-            "compare_with": "",
+            "reasons": ", ".join(reasons + medium),
+            "compare_with": " ".join(sorted(outputs)) if only_medium else "",
             "held": row["name"] in HOLD,
         }
         if entry["held"] and not args.changed_since:
             report_held(entry, HOLD[row["name"]])
             if not {"forced", "definition"} & set(reasons):
                 continue
-        if reasons:
+        if only_medium and old < MEDIUM_AGAIN:
+            print(f"{row['dir']}: {entry['reasons']}, built {old.days} days ago", file=sys.stderr)
+            continue
+        if reasons or medium:
             plan.append(entry)
-        elif (old := age(row, now)) > MAX_AGE:
+        elif old > MAX_AGE:
             aged.append((old, entry | {"compare_with": " ".join(sorted(outputs))}))
             continue
         print(f"{row['dir']}: {entry['reasons'] or 'current and clean, skipped'}", file=sys.stderr)

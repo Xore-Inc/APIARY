@@ -101,22 +101,14 @@ images:
     context: analysis/ghidra/service
   - image: ghidra-statictools
     context: analysis/ghidra/statictools
-  - image: ghosts-api
-    context: sandbox/ghosts
-    dockerfile: Dockerfile.api-prep
-  - image: ghosts-client
-    context: sandbox/ghosts
-    dockerfile: Dockerfile.client-prep
+  # ghosts-api, ghosts-client, inetsim and sandbox-tcpdump are published by
+  # Xore-Inc/apiary-sandbox (#4111), never by both.
   - image: hellpot
     context: arcane/home/honeypot-hellpot/hellpot
   - image: geoipupdate
     context: arcane/home/honeypot-init/geoipupdate
   - image: honeyfs-implant
     context: arcane/home/honeypot-cowrie/honeyfs-implant
-  - image: inetsim
-    context: sandbox/windows/gateway/inetsim
-  - image: sandbox-tcpdump
-    context: sandbox/windows/gateway/tcpdump
   - image: mailoney
     context: arcane/home/honeypot-mailoney/mailoney
   - image: ml-worker

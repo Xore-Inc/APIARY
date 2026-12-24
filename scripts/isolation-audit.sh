@@ -283,7 +283,7 @@ fi
 section "sbx-* macvlan network (docker-compose.sandbox.yml)"
 # docker-group membership (already granted, see #2565/#2780) covers plain
 # 'docker' commands without sudo -- the isolation-audit sudoers grant this
-# script otherwise references is only for iptables/ss/aa-status, which do
+# script otherwise references is only for iptables/firewall-cmd/aa-status, which do
 # need root (#2778).
 if net_json=$(docker network inspect sandbox_sandbox 2>/dev/null || docker network inspect honeypot-sandbox_sandbox 2>/dev/null); then
   if grep -q '"Internal": true' <<<"$net_json"; then
@@ -578,24 +578,123 @@ fi
 
 # ---------------------------------------------------------------------------
 section "Host posture (reports only, does not fix)"
-# #3312: this check used to be `if ss_out=$(sudo -n ss -tlnp | grep ':22 ')`.
-# That fuses two different outcomes into one branch: "ss could not run" and
-# "nothing is listening on :22" both make the pipeline's last stage exit 1, so
-# both printed 'could not confirm'. On the live homeserver that line has been
-# printing on every run -- an sshd-listen-address check that has never once
-# actually answered the question it exists to answer, and an UNMEAS line is
-# exactly as easy to overlook as a wrong one. The stages are separated now:
-# run ss, and only judge its output if it ran.
-if ss_out=$(sudo -n ss -tlnp 2>/dev/null); then
-  if ! grep -q ':22 ' <<<"$ss_out"; then
-    ok "nothing is listening on :22, so sshd cannot be on a honeypot-facing address"
-  elif grep -qE '10\.8\.0\.|10\.10\.10\.' <<<"$ss_out"; then
-    bad "sshd appears to be listening on a honeypot-facing address"
+# sshd answers on every address of this host, and Linux accepts a connection to
+# any local address on any interface, so the listen address says nothing about
+# who gets there (#5118). The firewall decides that, and this asks it.
+#
+# Prints one line per active zone that lets TCP 22 in: "<zone>|<who>|<interfaces>",
+# <who> being "accept" (the zone takes everything), "any" (ssh from any source)
+# or the peers a rich rule names.
+ssh_zones() {
+  awk '
+    function flush() {
+      if (zone == "") return
+      who = target == "ACCEPT" ? "accept" : any ? "any" : peers
+      if (who != "") print zone "|" who "|" ifaces
+    }
+    /^[^[:space:]]/ {
+      flush()
+      zone = $0 ~ /\(.*active.*\)/ ? $1 : ""
+      target = ifaces = peers = ""; any = 0
+      next
+    }
+    $1 == "target:" { target = $2 }
+    $1 == "interfaces:" { sub(/^[[:space:]]*interfaces:[[:space:]]*/, ""); ifaces = $0 }
+    $1 == "services:" { for (i = 2; i <= NF; i++) if ($i == "ssh") any = 1 }
+    $1 == "ports:" { for (i = 2; i <= NF; i++) if ($i == "22/tcp") any = 1 }
+    $1 == "rule" && / accept/ && (/service name="ssh"/ || /port port="22" protocol="tcp"/) {
+      if (match($0, /source address="[^"]+"/)) {
+        peer = substr($0, RSTART + 16, RLENGTH - 17)
+        peers = peers == "" ? peer : peers " " peer
+      } else any = 1
+    }
+    END { flush() }
+  '
+}
+
+# Succeeds when a new TCP 22 connection from docker_gwbridge meets a DROP: INPUT
+# must enter the guard chain before anything accepts, and in the chain no rule
+# that fits port 22 may come before the DROP. Rules for other ports, for UDP, for
+# replies, for loopback and for logging don't fit it.
+swarm_tasks_dropped() {
+  local input="$1" chain="$2" first
+  first=$(grep -E '^-A INPUT .*-j (ACCEPT|APIARY-SWARM-INPUT)$' <<<"$input" | head -1)
+  [ "$first" = "-A INPUT -j APIARY-SWARM-INPUT" ] || return 1
+  first=$(grep '^-A ' <<<"$chain" |
+    grep -vE -- '-j LOG|-p udp|-i lo |--ctstate RELATED,ESTABLISHED' |
+    grep -vE -- '--(dport|ctorigdstport) ([013-9]|2[013-9]|22[0-9]|2 )' | head -1)
+  grep -qE -- '-i docker_gwbridge (.* )?-j DROP$' <<<"$first"
+}
+
+judge_ssh_reach() {
+  local zones input chain open zone who ifaces bridge net names name project
+  if ! command -v firewall-cmd >/dev/null 2>&1 || ! zones=$(sudo -n firewall-cmd --list-all-zones 2>/dev/null); then
+    unmeasured 0 "sshd listens beyond loopback and the firewall's zones could not be read (sudo -n firewall-cmd --list-all-zones failed -- it needs the isolation-audit sudoers grant). Who reaches port 22 is unknown; this is not a pass"
+    return
+  fi
+  open=$(ssh_zones <<<"$zones")
+  while IFS='|' read -r zone who ifaces; do
+    [ -n "$zone" ] || continue
+    case "$who" in
+      accept) info "port 22: zone '$zone' accepts everything from its $(wc -w <<<"$ifaces") interface(s)" ;;
+      any) info "port 22: zone '$zone' lets in any source on $ifaces" ;;
+      *) info "port 22: zone '$zone' lets in only $who, on $ifaces" ;;
+    esac
+  done <<<"$open"
+
+  # A bridge in no active zone at all falls to the default zone, which allows ssh.
+  for bridge in $(ip -o link show 2>/dev/null | awk -F': ' '$2 ~ /^virbr-/ { print $2 }'); do
+    if ! grep -qE "^  interfaces:.* $bridge( |$)" <<<"$zones" || grep -qE "[| ]$bridge( |$)" <<<"$open"; then
+      bad "the firewall lets the sandbox bridge $bridge reach sshd"
+    else
+      ok "sandbox bridge $bridge cannot reach sshd"
+    fi
+  done
+
+  # Docker's own bridges sit in a zone that accepts, so two more answers count.
+  if grep -qE '^[^|]*\|(accept|any)\|(.* )?docker_gwbridge( |$)' <<<"$open"; then
+    if input=$(sudo -n iptables -S INPUT 2>/dev/null) && chain=$(sudo -n iptables -S APIARY-SWARM-INPUT 2>/dev/null); then
+      if swarm_tasks_dropped "$input" "$chain"; then
+        ok "swarm tasks (every sensor) cannot reach sshd: APIARY-SWARM-INPUT drops them"
+      else
+        bad "swarm tasks (every sensor) can reach sshd: no DROP for docker_gwbridge applies to port 22 (ops/firewall/home-swarm-host-guard.sh)"
+      fi
+    else
+      unmeasured 0 "could not read whether swarm tasks are kept away from sshd (sudo -n iptables -S INPUT / APIARY-SWARM-INPUT failed: the isolation-audit sudoers grant or the chain is missing). This is not a pass"
+    fi
+  fi
+  if grep -qE '^[^|]*\|(accept|any)\|(.* )?(docker0|br-[0-9a-f]+)( |$)' <<<"$open"; then
+    names=$(for net in $(docker network ls --filter driver=bridge --format '{{.Name}}' 2>/dev/null); do
+      [ "$net" = docker_gwbridge ] || docker ps --filter "network=$net" --format '{{.Names}}|{{.Label "com.docker.compose.project"}}' 2>/dev/null
+    done | sort -u)
+    while IFS='|' read -r name project; do
+      [ -n "$name" ] || continue
+      # The Compose projects named honeypot-* were the sensors before they moved
+      # to swarm; honeypot-arcane is the control plane and holds the Docker
+      # socket, so SSH gives it nothing it does not have.
+      if [ "$project" != honeypot-arcane ] && [[ "$project" == honeypot-* || "$name" == sensor-* ]]; then
+        bad "$name is on a plain Docker bridge and can reach sshd -- sensors belong on swarm networks, where the guard drops them"
+      else
+        info "port 22: $name can reach it from its Docker bridge"
+      fi
+    done <<<"$names"
+  fi
+}
+
+# No sudo: the addresses are readable by everyone, only the process names are
+# not. The old call went through a sudo rule for /usr/bin/ss that never matched
+# the host's /usr/sbin/ss, so the scheduled run never got an answer (#5118).
+if ss_out=$(ss -tln 2>/dev/null); then
+  ssh_listen=$(awk '$4 ~ /:22$/ { print $4 }' <<<"$ss_out")
+  if [ -z "$ssh_listen" ]; then
+    ok "nothing is listening on :22, so nothing can reach sshd there"
+  elif ! grep -qvE '^(127\.|\[::1\])' <<<"$ssh_listen"; then
+    ok "sshd listens on loopback only"
   else
-    ok "sshd is not listening on a honeypot-facing address"
+    judge_ssh_reach
   fi
 else
-  unmeasured 0 "could not read the sshd listen address at all (sudo -n ss -tlnp failed -- it needs the isolation-audit sudoers grant, or ss is not on this host's PATH). This check has not run; it is not a pass"
+  unmeasured 0 "could not read the sshd listen address at all (ss -tln failed). This check has not run; it is not a pass"
 fi
 
 sock_path=/var/run/libvirt/libvirt-sock
