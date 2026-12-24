@@ -1,0 +1,29 @@
+#!/bin/busybox sh
+# First program of the emulator VM: loads the few modules it needs, mounts the
+# read-only root image and hands over to guest/start.
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs dev /dev
+exec >/dev/ttyS0 2>&1 </dev/null
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+echo 10 >/proc/sys/kernel/panic
+echo 1 >/proc/sys/kernel/panic_on_oops
+while read -r module; do insmod "/modules/$module" || echo "module $module failed"; done </modules/order
+echo 1 >/proc/sys/kernel/modules_disabled
+# The policy of the host, permissive.
+if [ -s /policy ] && mount -t selinuxfs selinuxfs /sys/fs/selinux; then
+  dd if=/policy of=/sys/fs/selinux/load bs=64M count=1 || echo "policy not loaded"
+  echo 0 >/sys/fs/selinux/enforce
+fi
+tries=0
+until [ -b /dev/vda ]; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 50 ] || reboot -f
+  sleep 0.1
+done
+mount -t erofs -o ro /dev/vda /root || reboot -f
+mount -o move /dev /root/dev
+mount -o move /proc /root/proc
+mount -o move /sys /root/sys
+exec switch_root /root /usr/local/bin/tanner-sandbox-guest

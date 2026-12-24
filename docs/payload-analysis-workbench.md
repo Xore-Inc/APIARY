@@ -28,6 +28,12 @@ rejects zero selections, more than 5, an unknown ID, or a duplicate.
 | `revdeck` | code artifacts | independent spool (`REVDECK_REQUEST_DIR`/`REVDECK_RESULTS_DIR`), drained by `drain_revdeck()` -- no dependency on the Ghidra REST job (#78/#276) | `/revdeck/{sha256}` | shared GPU |
 | `cape` | dynamically supported Windows payload | independent CAPE-managed spool, its own guest/bridge/API worker and golden image | `/cape/{sha256}` | CAPE KVM |
 
+Applicability follows the payload's classification, which is made from its
+content. The first 1 MiB decides where it names something; where it does not
+(text, unknown binary, ZIP), a longer file is read in full, up to 32 MiB, past
+any filler at its start. A longer one is `unclear`: it gets the static analyzers
+and no detonation route.
+
 **`windows-ghosts` is loud on purpose, not just another sandbox row.**
 Every other dynamic route (`linux-sandbox`, `windows-sandbox`, `cape`) is
 air-gapped — FakeNet/INetSim or an equivalent answers everything, so C2
@@ -219,7 +225,21 @@ spool carries the normalized options (`{"version":1,"route":"windows-sandbox",
 
 ## Archived runs
 
-An owner holds at most 100 runs that count (`MAX_RUNS_PER_OWNER`, apiary-dashboard#607). Archiving a run sets `archived`, `archived_at` and `archived_by` on its document. An archived run no longer counts toward the limit, and the run list leaves it out unless it is asked for (`archived=include|only`). Nothing of it is deleted: its document, children, results, artifacts and share links stay. It still opens by id and in the payload's run view, and restoring it makes it count again. The whole-store cap (`MAX_RUNS`) still counts every run, archived or not.
+An owner holds at most 100 runs that count (`MAX_RUNS_PER_OWNER`, apiary-dashboard#607). Archiving a run sets `archived`, `archived_at` and `archived_by` on its document. An archived run no longer counts toward the limit, and the run list leaves it out unless it is asked for (`archived=include|only`). Nothing of it is deleted: its document, children, results, artifacts and share links stay. It still opens by id and in the payload's run view, and restoring it makes it count again. The whole-store cap (`MAX_RUNS`) still counts every run, archived or not. So that one account cannot take the whole store, it may hold at most `MAX_RETAINED_PER_OWNER` (400) stored runs, archived ones included; a run leaves the store when its auto-delete date passes.
+
+## Limits per account
+
+The backend counts these in memory, per account, over a sliding window of 10 minutes (`caller_limits.rs`). A restart starts counting afresh; the queues' global caps stay in force.
+
+| What | Limit |
+|---|---|
+| Runs started (`POST /api/v1/workbench/runs` and `.../again`) | 30 in 10 minutes |
+| `POST /api/v1/sandbox/submit`, `/ghidra/submit`, `/github-analysis/submit` | 30 in 10 minutes each |
+| Ghidra analyses waiting in the queue (direct submits and runs) | 20 at once |
+
+A request that is refused for another reason, or that answers with a run already going, is not counted. An answer at a window limit is `429` with `Retry-After` and `retry_after_seconds`. At the Ghidra share a direct submit answers `429`, and a run shows the reason on its Ghidra child.
+
+A GHOSTS request marker names its run, as the other sandbox routes' markers do: a second run of the same target on that route is refused while the first still waits.
 
 ## Share links
 

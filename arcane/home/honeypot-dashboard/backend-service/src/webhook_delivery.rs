@@ -344,7 +344,10 @@ pub async fn summary(es: &Es) -> DeliveryHealth {
             // stated reason is better than a blank operations page.
             return DeliveryHealth {
                 available: false,
-                reason: error.to_string(),
+                reason: {
+                    tracing::warn!(error = %error, "webhook delivery record read failed");
+                    "the delivery record could not be read".to_string()
+                },
                 state: "unknown".to_string(),
                 target: String::new(),
                 messages: 0,

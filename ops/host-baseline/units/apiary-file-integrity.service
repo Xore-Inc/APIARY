@@ -1,0 +1,12 @@
+[Unit]
+Description=Compare the system files with their baseline (reports only)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/apiary-host-guard integrity
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=10
+CPUQuota=200%
+MemoryHigh=768M
+TimeoutStartSec=3h

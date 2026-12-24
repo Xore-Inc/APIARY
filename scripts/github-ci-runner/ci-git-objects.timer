@@ -1,0 +1,10 @@
+[Unit]
+Description=Update the runners' local copy of main's git objects every hour (#5184)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1h
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

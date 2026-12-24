@@ -1,0 +1,5 @@
+#!/bin/sh
+# One connection to the engine. Only root and the relay on the host may use a
+# port below 1024; everybody else is turned away.
+[ "${SOCAT_PEERPORT:-65535}" -lt 1024 ] || exit 1
+exec socat STDIO UNIX-CONNECT:/var/run/docker.sock

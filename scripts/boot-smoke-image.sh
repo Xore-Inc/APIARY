@@ -316,6 +316,14 @@ start_stub_es() {
   write_stub_es
   local gateway
   gateway=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)
+  # A rootless engine keeps its bridge in a network namespace of its own. Its
+  # containers reach the host's docker0 address instead, like the registry
+  # mirror there.
+  case "$(docker info --format '{{.SecurityOptions}}' 2>/dev/null)" in
+    *name=rootless*)
+      gateway=$(ip -4 -o addr show dev docker0 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4; exit}')
+      ;;
+  esac
   if [ -z "$gateway" ]; then
     die "cannot read the docker bridge gateway; the stub Elasticsearch has to bind something the container can reach. Check that the default 'bridge' network exists on this executor."
   fi

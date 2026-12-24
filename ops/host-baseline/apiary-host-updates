@@ -1,0 +1,68 @@
+#!/usr/bin/python3
+"""What the nightly security updates left open on this host, as JSON.
+
+  apiary-host-updates [--days 14]
+
+Reads the package database only and installs nothing. "waiting" counts the
+security updates, planned packages included, whose advisory is older than
+--days. "restart" is true when an installed update (kernel, libc, systemd ...)
+only takes effect after a reboot. Package names go to stderr, for the operator
+on the host: the alarm that reads this is public.
+
+System Python (3.9 on the VPS), dnf module, root.
+"""
+
+import argparse
+import datetime
+import json
+import subprocess
+import sys
+
+import dnf
+import hawkey
+
+
+def waiting(days):
+    limit = datetime.datetime.now() - datetime.timedelta(days=days)
+    names = {}
+    with dnf.Base() as base:
+        base.conf.read()
+        base.conf.substitutions.update_from_etc(base.conf.installroot)
+        base.conf.disable_excludes = ["all"]
+        base.read_all_repos()
+        base.fill_sack()
+        # Every newer version counts, not only the newest: with a release each
+        # week the newest one is never old, however long the host has waited.
+        for pkg in base.sack.query().upgrades():
+            for advisory in pkg.get_advisories(hawkey.EQ):
+                if advisory.type == hawkey.ADVISORY_SECURITY and advisory.updated <= limit:
+                    issued = str(advisory.updated.date())
+                    names[pkg.name] = min(issued, names.get(pkg.name, issued))
+    return names
+
+
+def restart_needed():
+    out = subprocess.run(["dnf", "-q", "needs-restarting", "-r"], capture_output=True, text=True)
+    if out.returncode not in (0, 1):
+        raise SystemExit("needs-restarting failed: " + out.stderr.strip()[:200])
+    return out.returncode == 1
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--days", type=int, default=14)
+    names = waiting(parser.parse_args().days)
+    for name, issued in sorted(names.items()):
+        print(name, issued, file=sys.stderr)
+    timer = subprocess.run(
+        ["systemctl", "is-active", "dnf-automatic.timer"], capture_output=True, text=True
+    ).stdout.strip()
+    print(
+        json.dumps(
+            {"restart": restart_needed(), "waiting": len(names), "automatic": timer == "active"}
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

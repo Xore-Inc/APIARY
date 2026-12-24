@@ -1,9 +1,7 @@
-"""Swarm phase 9 leg A (#3596): the Kibana stack and its Compose rollback.
+"""Swarm phase 9 leg A (#3596): the Kibana stack.
 
-Pins what the cutover and the rollback rely on: the same image digest on both
-sides, the homeserver pin, the guarded host-mode port with a non-internal
-network, the file-based encryption key, the legacy profile on the Compose
-twin, and the consumers that now reach Kibana on 10.8.0.2:19601.
+Pins what a redeploy and a rollback rely on: a pinned image digest, the homeserver pin, the guarded host-mode port with a non-internal
+network, the file-based encryption key, and the consumers that reach Kibana on 10.8.0.2:19601.
 """
 
 from __future__ import annotations
@@ -31,15 +29,9 @@ class KibanaStackTest(unittest.TestCase):
     def setUp(self) -> None:
         self.stack = load("swarm/stacks/kibana/stack.yml")
         self.svc = self.stack["services"]["kibana"]
-        self.compose = load("arcane/home/honeypot-elk/compose.yml")["services"]["kibana"]
 
-    def test_same_image_digest_as_the_compose_rollback(self) -> None:
-        self.assertEqual(self.svc["image"], self.compose["image"])
+    def test_pinned_image_digest(self) -> None:
         self.assertRegex(self.svc["image"], r"@sha256:[0-9a-f]{64}$")
-
-    def test_compose_twin_is_legacy_only(self) -> None:
-        self.assertEqual(self.compose.get("profiles"), ["legacy"])
-        self.assertEqual(self.compose["container_name"], "hp-kibana")
 
     def test_pinned_to_the_homeserver_stop_first(self) -> None:
         deploy = self.svc["deploy"]

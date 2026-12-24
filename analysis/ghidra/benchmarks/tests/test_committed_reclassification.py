@@ -312,7 +312,7 @@ def _row(outcome, done_reason, *, case="checksum_rotate", slot="revdeck"):
 
 
 class EnforcingGateTest(unittest.TestCase):
-    """`assert_committed_runs_are_reclassified()` is the gate Niklas's decision
+    """`assert_committed_runs_are_reclassified()` is the gate the maintainer's decision
     needs, and until now nothing exercised it.
 
     It is the only thing in the tree that can fail when a reclassified record
@@ -418,7 +418,7 @@ class CommittedRunsAwaitingReclassificationTest(unittest.TestCase):
     """Pins the outstanding set so it cannot grow, and cannot be quietly
     re-pinned to match new drift.
 
-    These are the numbers Niklas's decision is scoped to. If this test fails,
+    These are the numbers the maintainer's decision is scoped to. If this test fails,
     either a reclassification landed (good -- promote
     `assert_committed_runs_are_reclassified` into the suite and delete this
     class) or the committed data changed underneath the decision (investigate

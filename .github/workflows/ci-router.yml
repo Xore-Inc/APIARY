@@ -9,15 +9,16 @@ name: CI executor router
 #   1. Trust gate. Fork PRs are attacker-controlled input and must never
 #      become process execution on home-network infrastructure, so they are
 #      never routed to the homeserver (the caller passes CI_HOMESERVER_PRS
-#      through, and empty means pull_request is never trusted). push to
-#      main and workflow_dispatch are trusted by construction.
+#      through, and empty means pull_request is never trusted). push,
+#      schedule and workflow_dispatch are trusted on main and on a release
+#      tag (v*); a run started by hand on any other branch goes to
+#      GitHub-hosted runners. job-started-hook.sh applies the same rule on
+#      the runner hosts.
 #   2. Liveness is measured, not read. GET /actions/runners answers HTTP
 #      403 to GITHUB_TOKEN under every permission shape (live-verified
 #      2026-08-27), so availability is proven by dispatching the ci-heartbeat
-#      canary at a real ref -- the triggering branch, or a same-repo PR's
-#      head branch (the "<n>/merge" merge ref GITHUB_REF_NAME holds for
-#      pull_request runs backs no branch and dispatches refuse with 422) --
-#      and requiring a fresh run to complete inside the decision windows.
+#      canary on main and requiring a fresh run to complete inside the
+#      decision windows.
 #      Anything else -- box off, paused, unregistered, service wedged --
 #      times out and the caller's jobs fall back to GitHub-hosted.
 #   3. Manual override. force_github_hosted="true" forces the fallback
@@ -115,14 +116,12 @@ jobs:
           online=false
 
           case "$GITHUB_EVENT_NAME" in
-            push)
-              # Callers' push triggers are branch/tag scoped to
-              # already-reviewed commits (main, v* tags).
-              trusted=true ;;
-            workflow_dispatch)
-              trusted=true ;;
-            schedule)
-              trusted=true ;;
+            push | workflow_dispatch | schedule)
+              # Only what main or a release tag holds: a run started by
+              # hand on another branch is executed by GitHub-hosted runners.
+              case "${GITHUB_REF:-}" in
+                refs/heads/main | refs/tags/v*) trusted=true ;;
+              esac ;;
             pull_request)
               # A pull request is never trusted for the persistent
               # self-hosted runner. Same-repository identity proves only
@@ -180,38 +179,15 @@ jobs:
 
           if [[ "$trusted" == "true" && "${FORCE_GITHUB_HOSTED}" != "true" ]]; then
             api="repos/$GITHUB_REPOSITORY/actions/workflows/ci-heartbeat.yml"
-            # The dispatch API needs a real ref. For pull_request runs
-            # GITHUB_REF_NAME is the ephemeral "<n>/merge" merge ref that no
-            # branch backs, so dispatching there is refused with 422 "No ref
-            # found for" -- seen live on #2568, and it would have routed
-            # every same-repo PR to the fallback forever. Same-repo PRs
-            # therefore dispatch at the PR's head branch (whose
-            # ci-heartbeat.yml is the branch's own; fork PRs never get this
-            # far, trusted=false). push/workflow_dispatch/schedule carry a
-            # real branch in GITHUB_REF_NAME already.
-            # Never dispatch at a pull request's head ref: that would let
-            # the PR supply the workflow definition run on the persistent
-            # runner. Only trusted (reviewed) events reach this block, and
-            # for those GITHUB_REF_NAME is a real branch or tag.
-            dispatch_ref="$GITHUB_REF_NAME"
-            if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-              dispatch_ref=""
-            fi
+            # Always main's own copy of ci-heartbeat.yml: the canary measures
+            # the box, so the ref of this run does not matter for it.
+            dispatch_ref=main
 
             # #2849 phase 0: before dispatching anything, look for a canary
             # that already answers the question. Two shapes count, and the
             # ref they ran on deliberately does not matter -- ci-heartbeat
             # is a no-op job whose only output is "a honeypot-ci runner
             # picked this up", which is a fact about the box.
-            #
-            # Cross-ref reuse does widen one thing worth naming: a
-            # same-repo branch that edits ci-heartbeat.yml can now vouch
-            # for other refs' routers, not just its own. That is bounded by
-            # the trust gate above -- fork PRs never reach this code, and a
-            # same-repo author could already self-vouch by editing the
-            # canary on their own branch, which the router has always
-            # dispatched at the PR head. So this changes who a bad canary
-            # can mislead, not whether one can exist.
             # Both initialised here, not just on the paths that assign
             # them: under `set -u` a later read of an unbound name kills
             # the step, and #2568 was exactly that failure mode in this
@@ -253,16 +229,14 @@ jobs:
                 echo "heartbeat: canary $adopted already in flight (started within ${fresh_window}s); waiting on it instead of dispatching"
               else
                 # (c) Nothing usable: dispatch our own.
-                echo "heartbeat: dispatching ci-heartbeat on ${dispatch_ref:-<none>}"
-                if [[ -n "$dispatch_ref" ]]; then
-                  # No -f: a refused dispatch must land its HTTP code in $http,
-                  # not abort the capture (with -f a 422 printed as "422X").
-                  http="$(curl -sS -o "${RUNNER_TEMP:-/tmp}/hb-disp.out" -w '%{http_code}' -X POST \
-                    -H "Authorization: Bearer $GH_TOKEN" \
-                    -H 'Accept: application/vnd.github+json' \
-                    "$GITHUB_API_URL/$api/dispatches" \
-                    -d "{\"ref\":\"${dispatch_ref}\"}" || true)"
-                fi
+                echo "heartbeat: dispatching ci-heartbeat on $dispatch_ref"
+                # No -f: a refused dispatch must land its HTTP code in $http,
+                # not abort the capture (with -f a 422 printed as "422X").
+                http="$(curl -sS -o "${RUNNER_TEMP:-/tmp}/hb-disp.out" -w '%{http_code}' -X POST \
+                  -H "Authorization: Bearer $GH_TOKEN" \
+                  -H 'Accept: application/vnd.github+json' \
+                  "$GITHUB_API_URL/$api/dispatches" \
+                  -d "{\"ref\":\"${dispatch_ref}\"}" || true)"
                 [[ "$http" == "204" ]] \
                   && echo "heartbeat: dispatch accepted" \
                   || { echo "::warning::heartbeat dispatch refused (HTTP ${http:-none}); routing fallback"; http=""; }

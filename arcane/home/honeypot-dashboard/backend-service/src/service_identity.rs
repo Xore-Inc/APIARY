@@ -18,7 +18,8 @@
 //!    they change ([`RELOAD_INTERVAL`]).
 //! 3. **Replay.** A `jti` is accepted once per signing key until its expiry
 //!    ([`ReplayCache`]).
-//! 4. **A rollout switch.** `IDENTITY_MODE=observe` (default) logs what
+//! 4. **The mode.** `IDENTITY_MODE` is `strict` unless set, wherever
+//!    assertions are enforced. `observe` logs what
 //!    `enforce` would refuse for the callers that predate this (an assertion
 //!    without `iss`/`nbf`/`jti`, a replayed one, an admin-only read with no
 //!    verified identity, an unsigned scoped bearer) and lets them through;
@@ -44,7 +45,7 @@ use base64::Engine;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::trust::{Caller, AUDIENCE, CLOCK_SKEW_SECS, MAX_LIFETIME_SECS};
+use crate::trust::{query_binding, split_target, Caller, QueryBinding, AUDIENCE, CLOCK_SKEW_SECS, MAX_LIFETIME_SECS};
 
 /// The header a machine caller sends its own signed assertion in.
 pub const SERVICE_ASSERTION_HEADER: &str = "x-service-assertion";
@@ -65,7 +66,9 @@ const MAX_SERVICE_ASSERTION_LEN: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IdentityMode {
-    /// Log what `enforce` would refuse; refuse nothing new.
+    /// Log what `enforce` would refuse; refuse nothing new. The `Default`
+    /// of the type (tests, the local dev instance); a configured backend that
+    /// names no mode is `strict` (`trust::from_env`).
     #[default]
     Observe,
     /// Refuse the #4422 failures; log what `strict` would refuse.
@@ -84,9 +87,11 @@ impl IdentityMode {
         }
     }
 
-    pub fn parse(raw: Option<&str>) -> Result<Self, String> {
+    /// `unset` is the mode of an instance that names none.
+    pub fn parse(raw: Option<&str>, unset: IdentityMode) -> Result<Self, String> {
         match raw.map(str::trim) {
-            None | Some("") | Some("observe") => Ok(IdentityMode::Observe),
+            None | Some("") => Ok(unset),
+            Some("observe") => Ok(IdentityMode::Observe),
             Some("enforce") => Ok(IdentityMode::Enforce),
             Some("strict") => Ok(IdentityMode::Strict),
             Some(_) => Err("IDENTITY_MODE must be observe, enforce or strict".into()),
@@ -468,16 +473,17 @@ impl Identity {
     /// does not parse refuses to boot; at runtime a broken registry empties
     /// and a broken denylist keeps its last good copy. `strict` needs an
     /// instance audience: without one there is no replay across instances to
-    /// close, and the generic audience would have to stay accepted.
-    pub fn from_env(env: &dyn Fn(&str) -> Option<String>, read: &dyn Fn(&str) -> std::io::Result<String>) -> Result<Self, String> {
-        let mode = IdentityMode::parse(env("IDENTITY_MODE").as_deref())?;
+    /// close, and the generic audience would have to stay accepted. `unset`
+    /// is the mode when `IDENTITY_MODE` names none.
+    pub fn from_env(env: &dyn Fn(&str) -> Option<String>, read: &dyn Fn(&str) -> std::io::Result<String>, unset: IdentityMode) -> Result<Self, String> {
+        let mode = IdentityMode::parse(env("IDENTITY_MODE").as_deref(), unset)?;
         let audience = match env("IDENTITY_AUDIENCE").map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
             None => None,
             Some(aud) if valid_audience(&aud) => Some(aud),
             Some(_) => return Err("IDENTITY_AUDIENCE must be 1..64 of [A-Za-z0-9._:-] and not the generic apiary-backend".into()),
         };
         if mode.strict() && audience.is_none() {
-            return Err("IDENTITY_MODE=strict needs IDENTITY_AUDIENCE (this instance's own audience, e.g. apiary-backend:api)".into());
+            return Err("IDENTITY_MODE=strict (what it is when not set) needs IDENTITY_AUDIENCE (this instance's own audience, e.g. apiary-backend:api)".into());
         }
         let file = |name: &str| env(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         let registry = match file("SERVICE_IDENTITIES_FILE") {
@@ -509,9 +515,11 @@ impl Identity {
 
     /// Verify one service assertion for one request. The order matters: the
     /// header and key id are checked first, the signature against that one
-    /// key, and only then is a claim read.
-    pub fn verify_service(&self, token: &str, method: &Method, path: &str, now: i64) -> Result<ServiceIdentity, ServiceRefusal> {
+    /// key, and only then is a claim read. `target` is the request's path
+    /// with its query, as received.
+    pub fn verify_service(&self, token: &str, method: &Method, target: &str, now: i64) -> Result<ServiceIdentity, ServiceRefusal> {
         use ServiceRefusal::*;
+        let (path, query) = split_target(target);
         if token.len() > MAX_SERVICE_ASSERTION_LEN {
             return Err(Malformed);
         }
@@ -560,6 +568,10 @@ impl Identity {
         if claims.htm != method.as_str() || claims.htu != path {
             return Err(OtherRequest);
         }
+        let binding = query_binding(claims.htq.as_deref(), query);
+        if binding == QueryBinding::Other {
+            return Err(OtherRequest);
+        }
         if !valid_jti(&claims.jti) {
             return Err(Claims);
         }
@@ -568,7 +580,7 @@ impl Identity {
             Err(ReplayRefusal::Replayed) => return Err(Replayed),
             Err(ReplayRefusal::Full) => return Err(ReplayFull),
         }
-        Ok(ServiceIdentity { caller, kid, generic_audience: audience == AudienceMatch::Generic })
+        Ok(ServiceIdentity { caller, kid, generic_audience: audience == AudienceMatch::Generic, query_unbound: binding == QueryBinding::Unbound })
     }
 }
 
@@ -584,6 +596,9 @@ pub struct ServiceIdentity {
     /// It named the generic audience on an instance with its own (#4424):
     /// logged below `strict`, refused under it by `lib.rs::service_gate`.
     pub generic_audience: bool,
+    /// The request has a query and the assertion does not name it (`htq`):
+    /// accepted for one release, and counted.
+    pub query_unbound: bool,
 }
 
 /// Why a service assertion was refused. Fixed classes only, so a log line
@@ -649,6 +664,11 @@ pub enum UserSoftFailure {
     /// #4424: the generic audience on an instance with its own. Refused only
     /// under `strict`; every other failure here is refused under `enforce`.
     GenericAudience,
+    /// The request has a query and the assertion does not name it (`htq`).
+    /// No mode refuses it yet: the dashboard starts to send the claim once
+    /// this release runs, and the release after that refuses it under
+    /// `strict`.
+    QueryUnbound,
 }
 
 impl UserSoftFailure {
@@ -656,6 +676,7 @@ impl UserSoftFailure {
     pub fn refused_under(self, mode: IdentityMode) -> bool {
         match self {
             UserSoftFailure::GenericAudience => mode.strict(),
+            UserSoftFailure::QueryUnbound => false,
             _ => mode.enforces(),
         }
     }
@@ -663,7 +684,7 @@ impl UserSoftFailure {
     /// The level that refuses it, for the log line: `enforce` or `strict`.
     pub fn level(self) -> &'static str {
         match self {
-            UserSoftFailure::GenericAudience => "strict",
+            UserSoftFailure::GenericAudience | UserSoftFailure::QueryUnbound => "strict",
             _ => "enforce",
         }
     }
@@ -679,6 +700,7 @@ impl UserSoftFailure {
             UserSoftFailure::Replayed => "actor assertion jti was already used",
             UserSoftFailure::ReplayFull => "replay cache is full",
             UserSoftFailure::GenericAudience => GENERIC_AUDIENCE_REASON,
+            UserSoftFailure::QueryUnbound => "actor assertion does not name the query (htq)",
         }
     }
 }
@@ -749,6 +771,9 @@ struct ServiceClaims {
     jti: String,
     htm: String,
     htu: String,
+    /// [`query_digest`](crate::trust::query_digest) of the request's query.
+    #[serde(default)]
+    htq: Option<String>,
 }
 
 fn b64url(part: &str) -> Option<Vec<u8>> {
@@ -843,7 +868,7 @@ mod tests {
         let signer = ServiceSigner::generate("diag-1", Caller::Diagnostics);
         let id = identity(&[&signer], &[]);
         let ok = verify(&id, &signer.mint("GET", PATH, NOW, JTI)).unwrap();
-        assert_eq!(ok, ServiceIdentity { caller: Caller::Diagnostics, kid: "diag-1".into(), generic_audience: false });
+        assert_eq!(ok, ServiceIdentity { caller: Caller::Diagnostics, kid: "diag-1".into(), generic_audience: false, query_unbound: false });
     }
 
     #[test]
@@ -916,6 +941,27 @@ mod tests {
         assert_eq!(verify(&id, &other), Err(ServiceRefusal::OtherRequest));
         let post = signer.mint("POST", PATH, NOW, "htm-jti-000000000001");
         assert_eq!(verify(&id, &post), Err(ServiceRefusal::OtherRequest));
+    }
+
+    #[test]
+    fn a_service_assertion_names_its_query_too() {
+        let signer = ServiceSigner::generate("diag-1", Caller::Diagnostics);
+        let id = identity(&[&signer], &[]);
+        let target = format!("{PATH}?window=1h");
+        let mint = |jti: &str, htq: Option<&str>| {
+            let mut claims = signer.claims("GET", PATH, NOW, jti);
+            if let Some(query) = htq {
+                claims["htq"] = crate::trust::query_digest(query).into();
+            }
+            signer.sign_raw(&signer.header(), &claims)
+        };
+        let check = |token: String, target: &str| id.verify_service(&token, &Method::GET, target, NOW).map(|ok| ok.query_unbound);
+        assert_eq!(check(mint("htq-jti-000000000001", Some("window=1h")), &target), Ok(false));
+        assert_eq!(check(mint("htq-jti-000000000002", Some("window=9h")), &target), Err(ServiceRefusal::OtherRequest));
+        assert_eq!(check(mint("htq-jti-000000000003", Some("window=1h")), PATH), Err(ServiceRefusal::OtherRequest));
+        // Today's minters name no query: accepted, and reported to be counted.
+        assert_eq!(check(mint("htq-jti-000000000004", None), &target), Ok(true));
+        assert_eq!(check(mint("htq-jti-000000000005", None), PATH), Ok(false));
     }
 
     #[test]
@@ -1120,11 +1166,14 @@ mod tests {
     }
 
     #[test]
-    fn modes_parse_strictly_and_default_to_observe() {
-        assert_eq!(IdentityMode::parse(None), Ok(IdentityMode::Observe));
-        assert_eq!(IdentityMode::parse(Some(" ")), Ok(IdentityMode::Observe));
-        assert_eq!(IdentityMode::parse(Some("enforce")), Ok(IdentityMode::Enforce));
-        assert!(IdentityMode::parse(Some("on")).is_err());
+    fn modes_parse_strictly_and_a_blank_one_is_the_callers_default() {
+        for unset in [IdentityMode::Observe, IdentityMode::Strict] {
+            assert_eq!(IdentityMode::parse(None, unset), Ok(unset));
+            assert_eq!(IdentityMode::parse(Some(" "), unset), Ok(unset));
+            assert_eq!(IdentityMode::parse(Some("observe"), unset), Ok(IdentityMode::Observe));
+            assert_eq!(IdentityMode::parse(Some("enforce"), unset), Ok(IdentityMode::Enforce));
+            assert!(IdentityMode::parse(Some("on"), unset).is_err());
+        }
     }
 
     #[test]

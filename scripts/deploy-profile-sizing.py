@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Sum the CPU/memory limits the compose files already declare, per profile.
+"""Sum the CPU/memory limits the stack files already declare, per profile.
 
 #3328 asks for resource sizing per host role in docs/deploy-profiles/README.md.
 Hand-writing that table means it is wrong the first time somebody edits a
-`cpus:` or a `mem_limit:` line, so derive it from the compose files instead and
-let a test compare the published table against this.
+`cpus:` or a `memory:` line, so derive it from swarm/stacks/ instead and let a
+test compare the published table against this.
 
 A limit is a ceiling, not a reservation, so the total is an upper bound on what
 that profile can ask the host for -- not a prediction of steady-state use. A
@@ -21,12 +21,35 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parent.parent
-HOME = ROOT / "arcane" / "home"
+STACKS = ROOT / "swarm" / "stacks"
 PROFILES = ROOT / "deploy-profiles"
 
 MEM_UNITS = {"K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
-COMPOSE = re.compile(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$")
+
+# Profile entries that run as more than one stack, or under another name. Every
+# other entry is sensor-<entry> or <entry>.
+SEVERAL = {
+    "canarytokens": ["canarytokens", "canarytokens-redis"],
+    "cisco-asa-honeypot": ["sensor-cisco-asa"],
+    "citrix-honeypot": ["sensor-citrix"],
+    "conpot": [
+        "sensor-conpot",
+        "sensor-conpot-guardian",
+        "sensor-conpot-iec104",
+        "sensor-conpot-kamstrup",
+        "sensor-conpot-s7-1200",
+        "sensor-conpot-s7-1500",
+    ],
+    "dashboard": ["backend-api", "dashboard", "dashboard-sessions"],
+    "elk": ["elasticsearch", "elk", "kibana"],
+    "galah": ["galah-broker", "sensor-galah"],
+    "http": ["sensor-api-honeypot", "sensor-http"],
+    "rdp-honeypot": ["sensor-rdp"],
+    "tanner": ["sensor-snare", "tanner", "tanner-redis"],
+}
 
 
 def to_bytes(value: str) -> int:
@@ -37,21 +60,38 @@ def to_bytes(value: str) -> int:
 
 
 def declared_limits(text: str) -> tuple[float, int]:
-    """Sum every cpus/mem_limit/memory value declared in one compose file."""
-    cpus = sum(float(x) for x in re.findall(r"cpus:\s*\"?([0-9.]+)", text))
-    mem = sum(
-        to_bytes(x)
-        for x in re.findall(r"(?:mem_limit|memory):\s*\"?([0-9.]+\s*[KMGT]?)", text, re.I)
-    )
+    """Sum deploy.resources.limits over the services of one stack file."""
+    cpus, mem = 0.0, 0
+    for service in yaml.safe_load(text)["services"].values():
+        deploy = service.get("deploy") or {}
+        limits = (deploy.get("resources") or {}).get("limits") or {}
+        replicas = deploy.get("replicas", 1)
+        cpus += float(limits.get("cpus", 0)) * replicas
+        mem += to_bytes(limits.get("memory", "0")) * replicas
     return cpus, mem
 
 
-def stack_for(entry: str) -> Path | None:
-    """Map one profile line to its compose file, or None if it has none."""
-    stack = HOME / f"honeypot-{entry}"
-    for cand in sorted(stack.glob("compose.y*ml")) if stack.is_dir() else []:
-        return cand
-    return None
+def stacks_for(entry: str) -> list[Path]:
+    """The stack files one profile line stands for; an unknown name is an error."""
+    names = SEVERAL.get(entry) or [
+        n for n in (f"sensor-{entry}", entry) if (STACKS / n / "stack.yml").is_file()
+    ]
+    if not names:
+        raise SystemExit(f"{entry}: no stack under {STACKS.relative_to(ROOT)}")
+    return [STACKS / n / "stack.yml" for n in names]
+
+
+def profile_totals(path: Path) -> tuple[int, float, int, list[str]]:
+    """(entries, cpus, memory bytes, entries without any limit)"""
+    cpus, mem, undeclared = 0.0, 0, []
+    entries = profile_entries(path)
+    for entry in entries:
+        limits = [declared_limits(p.read_text(encoding="utf-8")) for p in stacks_for(entry)]
+        cpus += sum(c for c, _ in limits)
+        mem += sum(m for _, m in limits)
+        if not any(c or m for c, m in limits):
+            undeclared.append(entry)
+    return len(entries), cpus, mem, undeclared
 
 
 def profile_entries(path: Path) -> list[str]:
@@ -65,22 +105,8 @@ def profile_entries(path: Path) -> list[str]:
 
 def main() -> int:
     for profile in sorted(PROFILES.glob("*.txt")):
-        entries = profile_entries(profile)
-        cpus: float = 0.0
-        mem = 0
-        undeclared = []
-        for entry in entries:
-            compose = stack_for(entry)
-            if compose is None:
-                undeclared.append(entry)
-                continue
-            c, m = declared_limits(compose.read_text(encoding="utf-8", errors="replace"))
-            cpus += c
-            mem += m
-            if not c and not m:
-                undeclared.append(entry)
-        gib = mem / 1024**3
-        print(f"{profile.stem}: {len(entries)} stacks, {cpus:g} cpus, {gib:.1f} GiB")
+        entries, cpus, mem, undeclared = profile_totals(profile)
+        print(f"{profile.stem}: {entries} stacks, {cpus:.1f} cpus, {mem / 1024**3:.1f} GiB")
         if undeclared:
             print(f"  no declared limit: {', '.join(undeclared)}")
     return 0

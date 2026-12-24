@@ -62,6 +62,7 @@ import pytest
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "vps/portbridge-manual-blackhole-refresh.sh"
 COMPOSE = REPO_ROOT / "vps/docker-compose.yml"
+PORTBRIDGE_STACK = REPO_ROOT / "swarm/stacks/vps-portbridge/stack.yml"
 VPS_ENV_EXAMPLE = REPO_ROOT / "vps/.env.example"
 DESIGN_DOC = REPO_ROOT / "docs/dashboard-manual-ip-block-design.md"
 BACKEND_IP_BLOCK = REPO_ROOT / "arcane/home/honeypot-dashboard/backend-service/src/ip_block.rs"
@@ -651,25 +652,22 @@ def test_the_default_url_is_the_dashboards_export_route():
     )
 
 
-def test_compose_no_longer_runs_the_bearer_sidecar_and_portbridge_still_reads_the_list():
+def test_portbridge_reads_the_list_and_holds_no_bearer():
     """#4432 retired the sidecar that held the unsigned export bearer: the pull
     runs on the host, signed (apiary-manual-blackhole-pull.timer). portbridge
-    still reads the same manual.txt from the same volume, and the VPS compose
-    file holds neither the export bearer nor the backend-wide token."""
-    text = COMPOSE.read_text(encoding="utf-8")
-    code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
-    assert "portbridge-manual-blackhole-refresh:" not in code, (
-        "the bearer sidecar is still a compose service"
-    )
-    assert TOKEN_ENV not in code, f"compose still passes {TOKEN_ENV}"
-    assert SERVICE_TOKEN_ENV not in code
-    assert "BLACKHOLE_MANUAL_LIST=/blackhole/manual.txt" in code, (
+    reads the same manual.txt, and neither the stack nor the VPS compose file
+    holds the export bearer or the backend-wide token."""
+    stack = PORTBRIDGE_STACK.read_text(encoding="utf-8")
+    for text in (stack, COMPOSE.read_text(encoding="utf-8")):
+        code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+        assert "manual-blackhole-refresh:" not in code, "the bearer sidecar is still a service"
+        assert TOKEN_ENV not in code, f"{TOKEN_ENV} is still passed"
+        assert SERVICE_TOKEN_ENV not in code
+        assert OLD_BFF_PATH not in text, "the old /bff export URL is still configured"
+    assert "BLACKHOLE_MANUAL_LIST=/blackhole/manual.txt" in stack, (
         "portbridge must keep reading the manual list"
     )
-    assert "portbridge-blackhole:/blackhole:ro" in code
-    assert OLD_BFF_PATH not in text, (
-        "the old /bff export URL is still configured in vps/docker-compose.yml"
-    )
+    assert "vps_portbridge-blackhole" in stack
 
 
 def _script_code() -> str:

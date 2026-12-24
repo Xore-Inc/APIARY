@@ -438,6 +438,17 @@ def test_suricata_keeps_the_full_retention_window():
         assert ages["suricata-7d"] == retention == ages["honeypot-30d"], (retention, ages)
 
 
+def test_small_suricata_types_are_monthly_and_keep_a_whole_month():
+    """#4336: only the large types are daily, on the policy with the plain window."""
+    sh = SETUP.read_text(encoding="utf-8")
+    tpls, ages = templates(sh), policy_ages(sh, 30)
+    rules = [p for p, _ in routing_rules(FILEBEAT.read_text(encoding="utf-8")) if "suricata" in p]
+    assert [cadence(p) for p in rules] == ["daily"] * 3 + ["monthly"], rules
+    for pattern in rules:
+        expected = ("suricata-7d", 30) if cadence(pattern) == "daily" else ("suricata-60d", 60)
+        assert resolve(_family(pattern), tpls, ages) == expected, pattern
+
+
 def test_every_routing_family_resolves_to_a_policy_that_deletes():
     """A family with no delete phase is the arkime_sessions3-* bug (#3283).
 
@@ -475,11 +486,10 @@ def test_the_steady_state_fits_under_the_default_shard_ceiling():
     does not raise it (test_3283_fix.py asserts the raised 1500 is absent), so
     this is the test that makes leaving the default at 1000 safe.
     """
-    # The retention the Elasticsearch stack ships. It was 30 (the setup script's
-    # fallback) until #4321 gave Suricata the full window: at 30 the projection
-    # is ~920 shards, so the fallback no longer fits and a deployment that runs
-    # with the knob unset must set it (see shipped_retention_values()).
-    budget = project(max(shipped_retention_values()))
+    # Both the values the stacks ship and the setup script's fallback of 30, which
+    # a deployment with the knob unset gets. Since #4336 the small families are
+    # monthly, so 30 fits; it projected 926 before.
+    budget = project(max(*shipped_retention_values(), 30))
     assert not budget["unbounded"], f"unbudgeted routing rules: {budget['unbounded']}"
     assert not budget["unresolved"], (
         f"routing families with no deletable policy: {budget['unresolved']}"

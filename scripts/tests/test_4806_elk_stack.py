@@ -1,4 +1,4 @@
-"""#4806 (#3587 phase D step 4): the elk stack does what honeypot-elk did."""
+"""#4806 (#3587 phase D step 4): the collectors and capture tools as the elk stack."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ class ElkStackTest(unittest.TestCase):
         self.compose = yaml.safe_load((COMPOSE / "compose.yml").read_text())
         self.cs = self.compose["services"]
 
-    def test_config_copies_match_compose(self) -> None:
+    def test_config_copies_match_their_sources(self) -> None:
         for name, source in COPIES.items():
             self.assertEqual(
                 (STACK / "configs" / name).read_bytes(),
@@ -49,23 +49,10 @@ class ElkStackTest(unittest.TestCase):
                 f"{name}: bump its elk_*_vN config and copy it again",
             )
 
-    def test_same_services_and_compose_copies_are_legacy(self) -> None:
+    def test_services_and_the_compose_one_shot(self) -> None:
         self.assertEqual(sorted(self.ss), sorted(MOVED))
-        for name in MOVED:
-            self.assertEqual(self.cs[name].get("profiles"), ["legacy"], name)
-        # The filebeat relay and the ES shim are legacy rollback copies since
-        # their consumers became stacks or joined apiary-es (#3592, #4892).
-        self.assertEqual(self.cs["elasticsearch-shim"].get("profiles"), ["legacy"])
-        self.assertEqual(self.cs["filebeat-relay"].get("profiles"), ["legacy"])
-
-    def test_inline_scripts_are_the_compose_ones(self) -> None:
-        self.assertEqual(self.ss["pcap-sync"]["command"], self.cs["pcap-sync"]["command"])
-        self.assertEqual(
-            self.ss["pcap-sync"]["healthcheck"]["test"], self.cs["pcap-sync"]["healthcheck"]["test"]
-        )
-        self.assertEqual(self.ss["zeek-proxy"]["entrypoint"], self.cs["zeek-proxy"]["entrypoint"])
-        # #4910: the pcap chown stays a default Compose one-shot.
-        self.assertNotIn("arkime-pcap-init", self.ss)
+        # #4910: the pcap chown stays a Compose one-shot, nothing else does.
+        self.assertEqual(sorted(self.cs), ["arkime-pcap-init", "elk-init-complete"])
         self.assertNotIn("profiles", self.cs["arkime-pcap-init"])
 
     def test_one_registry_reader(self) -> None:
@@ -75,18 +62,12 @@ class ElkStackTest(unittest.TestCase):
         sources = [v["source"] for v in fb["volumes"] if isinstance(v, dict)]
         self.assertIn("/opt/stacks/apiary/state/filebeat", sources)
 
-    def test_filebeat_metrics_reach_the_compose_consumers(self) -> None:
+    def test_filebeat_metrics_network(self) -> None:
         fb = self.ss["filebeat"]
         self.assertEqual(fb["networks"]["metrics"]["aliases"], ["filebeat"])
         metrics = self.stack["networks"]["metrics"]
         self.assertTrue(metrics["attachable"])
         self.assertTrue(metrics["internal"])
-        relay = self.cs["filebeat-relay"]
-        self.assertEqual(relay["networks"]["honeynet"]["aliases"], ["filebeat"])
-        self.assertIn("TCP4:elk_filebeat:5066,connect-timeout=5", relay["command"])
-        self.assertEqual(self.compose["networks"]["metrics"]["name"], "elk_metrics")
-        attach = (ROOT / "ops/swarm/hosts/homeserver-overlay-attach.txt").read_text()
-        self.assertIn("start hp-filebeat-relay elk_metrics\n", attach)
 
     def test_viewer_keeps_its_node_alias_and_ports_are_guarded(self) -> None:
         self.assertEqual(self.ss["arkime-viewer"]["networks"]["front"]["aliases"], ["honeypot-vps"])
@@ -114,7 +95,7 @@ class ElkStackTest(unittest.TestCase):
             self.stack["secrets"]["arkime_password_secret"]["name"], "arkime_password_secret_v1"
         )
 
-    def test_volumes_are_the_compose_projects(self) -> None:
+    def test_volumes_are_the_existing_ones(self) -> None:
         for vol in self.stack["volumes"].values():
             self.assertIs(vol["external"], True)
             self.assertTrue(vol["name"].startswith("honeypot-elk_"))

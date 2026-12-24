@@ -129,8 +129,8 @@ else
   echo "    hp-snare-clone) has not completed successfully."
   echo "    Fix: on home server run:"
   echo "      docker logs hp-snare-clone"
-  echo "      cd /opt/stacks/honeypot-init && docker compose up -d snare-clone"
-  echo "      cd /opt/stacks/honeypot-tanner && docker compose up -d snare"
+  echo "      cd /var/dockge/stacks/honeypot-init && docker compose up -d snare-clone"
+  echo "      docker service ps sensor-snare_snare"
 fi
 
 # RevDeck is not probed: it is loopback-only on the analysis host since #4078

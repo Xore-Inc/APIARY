@@ -28,6 +28,10 @@ Code: `backend-service/src/backend_tls.rs`. Scripts:
   co-located dashboard on the homeserver's `honeynet` bridge. It is never
   published. It remains the default for that dashboard until Xore decides to
   switch it to mTLS.
+  - Once every dashboard dials the TLS listener, `LISTEN_ADDR: 127.0.0.1:<port>`
+    takes the plain one off the networks. The callers that run inside the
+    container keep it: the healthcheck, `dashboard-source-health.sh`,
+    `analysis/verify-stack.py` and `task-forward.py`.
 - **TLS listener.** It is off unless `TLS_LISTEN_ADDR` is set. It accepts
   TLS 1.3 only, and every connection must present a client certificate that
   chains to our CA and carries the clientAuth EKU. There is no server-only

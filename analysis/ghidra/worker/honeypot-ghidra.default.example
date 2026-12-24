@@ -32,7 +32,7 @@ GHIDRA_SAMPLES_DIR=/var/lib/honeypot-sandbox/inbox/samples
 #GHIDRA_SAMPLE_STORE_REQUIRED=true
 
 # ── Ghidra REST service ──────────────────────────────────────────────────────
-# Published on loopback by docker-compose.ghidra.yml.
+# Published on loopback by swarm/stacks/ghidra/stack.yml.
 GHIDRA_API_BASE=http://127.0.0.1:9090
 # This worker's token for it (#3974), root 0600. How to create it:
 # swarm/stacks/ghidra/README.md, "Service tokens".
@@ -63,7 +63,7 @@ GHIDRA_TRIAGE_OUTPUT_TOKENS=512
 GHIDRA_TRIAGE_SEED=144
 
 # #2646: the seed above does not buy reproducibility on its own. Ollama keeps
-# the model resident (OLLAMA_KEEP_ALIVE=30m in docker-compose.ghidra.yml) and a
+# the model resident (OLLAMA_KEEP_ALIVE in swarm/stacks/llm/stack.yml) and a
 # warm slot answers the same prompt differently run to run, so every result
 # records which resident instance produced it in ai_triage.slot_generation.
 # That comes from Ollama's native API, not the /v1 dialect above; leave this
@@ -96,7 +96,7 @@ GHIDRA_TRIAGE_MAX_FUNCTIONS=100
 
 # ── Static tools: fuzzy hashing and structural parsing (#85, #138) ──────────
 # ssdeep/tlsh (family clustering) and lief (structural parsing) via their own
-# sidecar container, published on loopback by docker-compose.ghidra.yml — see
+# sidecar container, published on loopback by swarm/stacks/ghidra/stack.yml — see
 # that file and analysis/ghidra/statictools/server.py for why this is not a
 # host pip install.
 #
@@ -202,12 +202,10 @@ REVDECK_RESULTS_DIR=/var/lib/honeypot-revdeck/results
 
 # ── Prompt-injection regression suite (#3334) ────────────────────────────────
 # Read by honeypot-llm-injection-suite@.service (weekly timer + pin-change
-# .path). The suite builds the worker image from a checkout and asks the pinned
-# local model the same synthetic sessions, so it needs the repository itself,
-# not the deployed /opt copy. Point this at the trusted checkout on this host --
-# a wrong path would qualify a tree that is not the one being deployed, and the
-# runner refuses to run rather than guessing.
-APIARY_REPO_DIR=/opt/apiary
+# .path). The suite builds the worker image and asks the pinned local model the
+# same synthetic sessions. It builds from the copy install-analysis-host.sh
+# keeps in /opt/honeypot-ghidra/suite; set this only to measure another checkout.
+#APIARY_REPO_DIR=/path/to/APIARY
 
 # Where its JSON reports land. Must be writable by the unit, which grants
 # exactly this path in ReadWritePaths= -- moving it means editing the unit too,

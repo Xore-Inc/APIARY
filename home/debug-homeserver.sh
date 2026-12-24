@@ -3,7 +3,7 @@
 # that are tunnelled to the VPS via WireGuard socat containers.
 #
 # Checks:
-#   1. Docker containers running (and healthy)
+#   1. Swarm services at their target number of tasks
 #   2. Port actually bound on host (netstat/ss)
 #   3. HTTP layer-7 response direct to the app
 #   4. Whether the port is reachable FROM the VPS side (requires ssh)
@@ -14,13 +14,6 @@
 VPS_SSH="${2:-}"
 VPS_SSH_PORT="${VPS_SSH_PORT:-2222}"
 HOME_WG_IP="${HOME_WG_IP:-10.8.0.2}"
-# Since #258 split the single stack into one Dockge project per
-# /opt/stacks/honeypot-<name>, there is no longer one authoritative compose
-# file to check -- COMPOSE_FILE (if set) still checks a single file for
-# testing/override, otherwise every /opt/stacks/honeypot-*/compose.yml is
-# checked in turn.
-COMPOSE_FILE="${COMPOSE_FILE:-}"
-STACKS_GLOB="${STACKS_GLOB:-/opt/stacks/honeypot-*}"
 PASS=0
 FAIL=0
 WARN=0
@@ -88,63 +81,23 @@ else
 fi
 
 # ============================================================
-info "[2] Dockge Compose projects"
+info "[2] Swarm services"
 # ============================================================
 
-# These are deliberately one-shot initialization jobs or an optional profile.
-# Every other service in a stack's compose file is expected to remain running.
-ONE_SHOT_RE='^(log-init|elasticsearch-setup|honeypot-kibana-setup|arkime-init|snare_clone|geoipupdate)$'
-
-check_compose_file() {
-  local compose_file="$1"
-  if [[ ! -f "$compose_file" ]]; then
-    fail "Compose file missing: $compose_file"
-    return
-  fi
-  if docker compose -f "$compose_file" config -q; then
-    pass "Compose configuration valid: $compose_file"
-  else
-    fail "Compose configuration invalid: $compose_file"
-    return
-  fi
-  while IFS= read -r service; do
-    [[ -n "$service" ]] || continue
-    if [[ "$service" =~ $ONE_SHOT_RE ]]; then
-      info "Compose service $service is one-shot/optional"
-      continue
-    fi
-    cid=$(docker compose -f "$compose_file" ps -q "$service" 2>/dev/null)
-    if [[ -z "$cid" ]]; then
-      fail "Compose service $service has no container"
-      continue
-    fi
-    state=$(docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null)
-    health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null)
-    if [[ "$state" != "running" ]]; then
-      fail "Compose service $service is $state"
-    elif [[ "$health" == "unhealthy" ]]; then
-      fail "Compose service $service is running but unhealthy"
-    else
-      pass "Compose service $service running (health: $health)"
-    fi
-  done < <(docker compose -f "$compose_file" config --services)
-}
-
-if [[ -n "$COMPOSE_FILE" ]]; then
-  check_compose_file "$COMPOSE_FILE"
+# This host is a swarm manager. A task counts as running once its health check
+# passes; `ops/swarm/stackctl.py status STACK` on the admin workstation shows why
+# one does not.
+services=$(docker service ls --format '{{.Name}} {{.Replicas}}' 2>/dev/null)
+if [[ -z "$services" ]]; then
+  fail "docker service ls printed nothing — is this node still a swarm manager?"
 else
-  shopt -s nullglob
-  # shellcheck disable=SC2206 # STACKS_GLOB is meant to expand as a glob here
-  stack_dirs=(${STACKS_GLOB}/)
-  shopt -u nullglob
-  if [[ ${#stack_dirs[@]} -eq 0 ]]; then
-    fail "No stacks found matching $STACKS_GLOB"
-  else
-    for stack_dir in "${stack_dirs[@]}"; do
-      info "Stack: $(basename "${stack_dir%/}")"
-      check_compose_file "${stack_dir}compose.yml"
-    done
-  fi
+  while read -r name replicas _; do
+    if [[ "${replicas%%/*}" == "${replicas##*/}" ]]; then
+      pass "$name $replicas"
+    else
+      fail "$name $replicas"
+    fi
+  done <<<"$services"
 fi
 
 # ============================================================
@@ -168,7 +121,7 @@ echo
 if ss -lntup 2>/dev/null | grep -F "$HOME_WG_IP"; then
   pass "Services are listening on the home WireGuard address"
 else
-  warn "No listeners found on $HOME_WG_IP; check HP_BIND and deployed Dockge stacks"
+  warn "No listeners found on $HOME_WG_IP; check the services above"
 fi
 
 # ============================================================

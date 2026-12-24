@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install the failure recorder on this host and give every service in the list an
 # OnFailure= drop-in (#4999, ops/alarms/README.md). Re-run after a change: it
-# replaces the list and removes the drop-in of a service that left it.
+# replaces its own entries and removes the drop-in of a service that left the list.
+# An entry without our drop-in was added by another installer and stays.
 #
 #   sudo ops/alarms/install-unit-alarm.sh ops/alarms/hosts/<host>.txt
 set -euo pipefail
@@ -16,18 +17,38 @@ set -euo pipefail
 }
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 systemd=/etc/systemd/system
+list=/etc/apiary/alarm-units.txt
 dropin=10-apiary-alarm.conf
+
+services() { awk '{sub(/#.*/, "")} NF {print $1}' "$1"; }
+
+# The entries another installer added to the list on this host.
+others() {
+  local line unit
+  [[ -e $list ]] || return 0
+  while read -r line || [[ -n $line ]]; do
+    unit=${line%%[[:space:]#]*}
+    if [[ -n $unit && ! -e $systemd/$unit.d/$dropin ]] && ! services "$1" | grep -Fx -- "$unit" >/dev/null; then
+      printf '%s\n' "$line"
+    fi
+  done <"$list"
+}
 
 # systemd may not run a script under /home (SELinux), hence /usr/local/libexec.
 install -d -m 0755 /usr/local/libexec /etc/apiary /var/lib/apiary-alarm
 install -m 0755 "$here/apiary-unit-alarm" /usr/local/libexec/apiary-unit-alarm
 install -m 0644 "$here/units/apiary-unit-alarm@.service" "$systemd/"
-install -m 0644 "$1" /etc/apiary/alarm-units.txt
+kept=$(others "$1")
+{
+  cat "$1"
+  [[ -z $kept ]] || printf '%s\n' "$kept"
+} | install -m 0644 /dev/stdin "$list.new"
+mv "$list.new" "$list"
 if command -v restorecon >/dev/null; then
   restorecon /usr/local/libexec/apiary-unit-alarm "$systemd/apiary-unit-alarm@.service"
 fi
 
-mapfile -t units < <(awk '{sub(/#.*/, "")} NF {print $1}' /etc/apiary/alarm-units.txt)
+mapfile -t units < <(services "$1")
 for old in "$systemd"/*.service.d/"$dropin"; do
   [[ -e $old ]] || continue
   unit=$(basename "$(dirname "$old")" .d)
@@ -55,4 +76,4 @@ for unit in "${units[@]}"; do
     echo "already failed: $unit"
   fi
 done
-echo "${#units[@]} service(s) watched"
+echo "${#units[@]} service(s) watched${kept:+, kept from other installers: $(wc -l <<<"$kept")}"

@@ -191,17 +191,15 @@ curl_check "Kibana" "http://$HOST:5601/"
 curl_check "Tanner" "http://$HOST:8091/"
 curl_check "EveBox" "http://$HOST:5636/"
 
-# ── Suricata (no port — just check the container is running) ──────────────────
+# ── Suricata (no port — just check the task is running) ───────────────────────
 info "[Suricata (local only)]"
-if docker inspect hp-suricata &>/dev/null 2>&1; then
-  STATUS=$(docker inspect -f '{{.State.Status}}' hp-suricata 2>/dev/null)
-  if [[ "$STATUS" == "running" ]]; then
-    pass "hp-suricata container running"
-    RULES=$(docker exec hp-suricata grep -c '' /var/lib/suricata/rules/suricata.rules 2>/dev/null || echo 0)
-    pass "Suricata rules loaded: $RULES lines in suricata.rules"
-  else
-    fail "hp-suricata container status: $STATUS"
-  fi
+SURICATA=$(docker ps -q --filter label=com.docker.swarm.service.name=vps-suricata_suricata 2>/dev/null | head -1)
+if [[ -n "$SURICATA" ]]; then
+  pass "vps-suricata_suricata task running"
+  RULES=$(docker exec "$SURICATA" grep -c '' /var/lib/suricata/rules/suricata.rules 2>/dev/null || echo 0)
+  pass "Suricata rules loaded: $RULES lines in suricata.rules"
+elif docker service inspect vps-suricata_suricata &>/dev/null; then
+  fail "vps-suricata_suricata has no running task on this host"
 else
   skip "Suricata check (docker not available or not local)"
 fi

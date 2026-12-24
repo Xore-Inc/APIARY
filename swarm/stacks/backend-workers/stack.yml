@@ -1,8 +1,6 @@
 # #3592 (#3587 phase E, group 4): the Compose project honeypot-backend-workers
 # as a stack pinned to the homeserver. Same six services, settings, spools and
-# volumes as arcane/home/honeypot-backend-workers/compose.yml, whose services
-# stay there as the rollback under the legacy profile (README.md next to this
-# file).
+# volumes as under Compose before.
 #
 # Differences a stack forces, and what covers them:
 # - The image is the CI build from GHCR pinned by digest only (Compose took
@@ -72,7 +70,7 @@ x-es-ca: &es-ca
 services:
   # hp-apiary-worker: the ES write loops (#1610).
   worker:
-    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:938d8bb199f80f6b7b09537f0e0e589a44f76627745506e1b64258389dbf459f
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:f5b7b168728aae73646ed34f3b57de840272abfb7e44088a363ed39c6824627f
     environment:
       LISTEN_ADDR: 127.0.0.1:8099
       ELASTICSEARCH_URL: https://elasticsearch:9200
@@ -221,7 +219,7 @@ services:
 
   # hp-apiary-worker-importer: result spools and capture side files into ES.
   importer:
-    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:938d8bb199f80f6b7b09537f0e0e589a44f76627745506e1b64258389dbf459f
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:f5b7b168728aae73646ed34f3b57de840272abfb7e44088a363ed39c6824627f
     environment:
       LISTEN_ADDR: 127.0.0.1:8098
       ELASTICSEARCH_URL: https://elasticsearch:9200
@@ -324,7 +322,7 @@ services:
   # hp-apiary-worker-enrichment: sensor logs in, enriched copies out; no
   # network at all.
   enrichment:
-    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:938d8bb199f80f6b7b09537f0e0e589a44f76627745506e1b64258389dbf459f
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:f5b7b168728aae73646ed34f3b57de840272abfb7e44088a363ed39c6824627f
     environment:
       # Loopback only, as under network_mode: none (the image default is
       # 0.0.0.0:8081).
@@ -368,7 +366,7 @@ services:
 
   # hp-apiary-worker-payload-inventory: the payload stores into ES.
   payload-inventory:
-    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:938d8bb199f80f6b7b09537f0e0e589a44f76627745506e1b64258389dbf459f
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:f5b7b168728aae73646ed34f3b57de840272abfb7e44088a363ed39c6824627f
     environment:
       LISTEN_ADDR: 127.0.0.1:8097
       ELASTICSEARCH_URL: https://elasticsearch:9200
@@ -433,7 +431,7 @@ services:
   # hp-apiary-cowrie-download-readable: makes Cowrie's tmp* downloads
   # world-readable for the readers above.
   cowrie-download-readable:
-    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:938d8bb199f80f6b7b09537f0e0e589a44f76627745506e1b64258389dbf459f
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:f5b7b168728aae73646ed34f3b57de840272abfb7e44088a363ed39c6824627f
     user: "2000:2000"
     entrypoint: ["/bin/sh", "-c"]
     command:
@@ -466,7 +464,7 @@ services:
   # hp-services-adapter: the services page's only path to this host's Docker
   # daemon, through a unix socket in the shared volume the backend mounts.
   services-adapter:
-    image: ghcr.io/xore-inc/honeypot-services-adapter@sha256:4c83cdf89c6db0671a7cb5a128f21ade5389a4809372e2af392ab9165c2db3bb
+    image: ghcr.io/xore-inc/honeypot-services-adapter@sha256:edf235863e47d527ffefbd86ff7b3c23c251b661284a7d11e41649542a707822
     volumes:
       - type: bind
         source: /var/run/docker.sock

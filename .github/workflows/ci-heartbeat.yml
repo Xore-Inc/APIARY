@@ -5,8 +5,8 @@ name: CI heartbeat
 # proof. The runners-listing REST endpoint answers
 # 403 "Resource not accessible by integration" for GITHUB_TOKEN no matter
 # what permissions a workflow requests -- the registry cannot be asked,
-# so availability is MEASURED instead: router dispatches this workflow at
-# its own commit (needs actions: write, which GITHUB_TOKEN can carry),
+# so availability is MEASURED instead: router dispatches this workflow on
+# main (needs actions: write, which GITHUB_TOKEN can carry),
 # and homeserver-first routing proceeds only if a honeypot-ci runner
 # picks it up and finishes inside the router's decision window. Anything
 # else (box off, paused, unregistered, network stalled, service wedged)

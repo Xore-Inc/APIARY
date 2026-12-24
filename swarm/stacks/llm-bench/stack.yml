@@ -1,9 +1,8 @@
 # #3587: the LLM benchmark Ollama (#4245) as a stack pinned to the homeserver,
 # in place of the Compose project `llm-bench` (analysis/llm-bench/compose.yml,
-# container llm-bench-ollama). Xore 2026-12-21: scaled to 0; a benchmark
-# pauses the `llm` and `ghidra` stacks, scales this one to 1, runs, and
-# restores everything (README.md). The Compose service stays as the rollback
-# under the legacy profile.
+# container llm-bench-ollama). Xore 2026-12-21: scaled to 0; a benchmark pauses
+# the `llm` and `ghidra` stacks, scales this one to 1, runs, and restores
+# everything (README.md).
 #
 # - bench-ollama: its own Ollama and model store, on the internal overlay
 #   `isolated` only, so it has no route out (no pulls, no telemetry) while it
@@ -140,7 +139,6 @@ services:
       labels: *labels
 
 networks:
-  # Not `bench`: the legacy Compose project keeps its bridge llm-bench_bench.
   isolated:
     # internal: no default route for the benchmark Ollama.
     driver: overlay

@@ -68,6 +68,35 @@ ELASTICSEARCH_URL="$es_url" ES_HOME_NET="198.51.100.1" PUBLIC_IP="198.51.100.1" 
   }
 pass "elasticsearch-setup.sh installs knowledge indices, enrich policies and both pipelines"
 
+# #4336: the small Suricata types share one monthly index on the longer policy;
+# alert, dns and tls stay daily. Both keep the declared mappings. The index of
+# the 1st, daily before the change, moves to the longer policy on the next run.
+index_facts() {
+  curl -fsS "$es_url/$1?flat_settings=true" | python3 -c '
+import json, sys
+body = next(iter(json.load(sys.stdin).values()))
+props = body["mappings"]["properties"]
+alert = props["suricata"]["properties"]["eve"]["properties"]["alert"]["properties"]
+print(body["settings"]["index.lifecycle.name"], body["settings"]["index.default_pipeline"],
+      props["source"]["properties"]["ip"]["type"], alert["signature"]["fields"]["keyword"]["type"],
+      "session" in props)'
+}
+for want in "suricata-v2-http-2026.12.01 suricata-60d" "suricata-v2-newtype-2026.12.01 suricata-60d" \
+  "suricata-v2-alert-2026.12.01 suricata-7d" "suricata-v2-tls-2026.12.02 suricata-7d"; do
+  index="${want% *}"
+  curl -fsS -X PUT "$es_url/$index" >/dev/null
+  got="$(index_facts "$index")"
+  [ "$got" = "${want#* } geoip-honeypot ip keyword True" ] || fail "$index: got $got"
+done
+pass "small Suricata types are kept as whole months, large ones by the day"
+curl -fsS -X PUT "$es_url/suricata-v2-http-2026.12.01/_settings" \
+  -H 'Content-Type: application/json' -d '{"index.lifecycle.name":"suricata-7d"}' >/dev/null
+ELASTICSEARCH_URL="$es_url" ES_HOME_NET="198.51.100.1" PUBLIC_IP="198.51.100.1" HONEYPOT_RETENTION_DAYS=21 \
+  sh "$src_root/arcane/home/honeypot-init/analysis/elasticsearch-setup.sh" >"$tmp/setup2.log" 2>&1 || fail "second setup run failed"
+[ "$(index_facts suricata-v2-http-2026.12.01 | cut -d' ' -f1)" = "suricata-60d" ] || fail "the index of the 1st kept the daily policy"
+[ "$(index_facts suricata-v2-alert-2026.12.01 | cut -d' ' -f1)" = "suricata-7d" ] || fail "a daily alert index moved to the monthly policy"
+pass "a second setup run moves only the monthly indices to the longer policy"
+
 # A minimal knowledge set, shaped like upstream-knowledge-sync.py's rows.
 cat >"$tmp/knowledge.ndjson" <<'JSON'
 {"index":{"_index":"apiary-knowledge-attack-v1","_id":"technique:T1059"}}

@@ -1,8 +1,8 @@
 """#4974 (epic #3587): the Ghidra tooling as the swarm stack `ghidra`.
 
-Pins what the cutover relies on: the four services, the Compose volumes by
+Pins what the cutover relies on: the four services, the existing volumes by
 name, every host port on the guard's loopback-only list, the llm stack's
-overlay for the model, and the Compose file as a legacy-only rollback.
+overlay for the model.
 """
 
 import unittest
@@ -12,7 +12,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 STACK = ROOT / "swarm/stacks/ghidra/stack.yml"
-COMPOSE = ROOT / "analysis/ghidra/docker-compose.ghidra.yml"
 LOOPBACK = ROOT / "ops/firewall/hosts/homeserver-swarm-loopback-ports.txt"
 HUB = ROOT / "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
 
@@ -73,7 +72,7 @@ class GhidraStackTest(unittest.TestCase):
         self.assertEqual(service["secrets"][0]["uid"], "65532")
         self.assertEqual(revdeck["secrets"][0]["uid"], "10001")
 
-    def test_compose_volumes_kept_by_name(self) -> None:
+    def test_existing_volumes_kept_by_name(self) -> None:
         vols = self.doc["volumes"]
         self.assertEqual(
             {v["name"] for v in vols.values()},
@@ -99,11 +98,6 @@ class GhidraStackTest(unittest.TestCase):
                 "node.hostname == supermicro", svc["deploy"]["placement"]["constraints"], name
             )
             self.assertEqual(svc["deploy"]["labels"]["apiary.pause"], "unit", name)
-
-    def test_compose_services_are_legacy_only(self) -> None:
-        compose = yaml.safe_load(COMPOSE.read_text())["services"]
-        for name in ("ghidra", "statictools", "revdeck", "ollama-loopback", "ollama"):
-            self.assertEqual(compose[name].get("profiles"), ["legacy"], name)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,177 @@
+{
+ "configs": {
+  "payload-analysis_dedupe_script_v2": "813d61a471aca16897082b6564c55b9336f157d9bdb08ee23a5eda2f2e743c96"
+ },
+ "images": [
+  {
+   "digest": "sha256:27f6633f95b087846d642e5bf717a65ad51d26b0c91ce4afa2f49c7498193ecd",
+   "name": "ghcr.io/xore-inc/base-ollama:0.40.24",
+   "stacks": [
+    "llm",
+    "llm-bench"
+   ]
+  },
+  {
+   "digest": "sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165",
+   "name": "ghcr.io/xore-inc/base-python:3.15-alpine",
+   "stacks": [
+    "payload-analysis"
+   ]
+  },
+  {
+   "digest": "sha256:11c9b42d8b6007baef59d18f06f337bf87e4a7bc1b5765d4cabf0610052ab68a",
+   "name": "ghcr.io/xore-inc/honeypot-auth-events-worker",
+   "stacks": [
+    "auth-events-worker"
+   ]
+  },
+  {
+   "digest": "sha256:5c92e0ff617dc3bb020675a96a9e3132ae0d2e5b12ea6a1014c4e3434a2df672",
+   "name": "ghcr.io/xore-inc/honeypot-ghidra-statictools",
+   "stacks": [
+    "ghidra"
+   ]
+  },
+  {
+   "digest": "sha256:d71294d6617a762958ba683a6cb95d4370fbfe258a56a82086d790b18376f4f7",
+   "name": "ghcr.io/xore-inc/honeypot-ghidra",
+   "stacks": [
+    "ghidra"
+   ]
+  },
+  {
+   "digest": "sha256:78586d2308c11031724004c9c0f198cbdfb26b8a29587f842b1e7c045f44354f",
+   "name": "ghcr.io/xore-inc/honeypot-llm-worker",
+   "stacks": [
+    "llm-worker"
+   ]
+  },
+  {
+   "digest": "sha256:cafacaf3379b821707948c96d9b2f8ea073411c18963a51daacd7e85e40064c8",
+   "name": "ghcr.io/xore-inc/honeypot-ml-worker",
+   "stacks": [
+    "ml-worker"
+   ]
+  },
+  {
+   "digest": "sha256:706170c5253f49b7f02398e2e4f8570ce8d2db96ac703e60d9990c4ebef72ce2",
+   "name": "ghcr.io/xore-inc/honeypot-revdeck",
+   "stacks": [
+    "ghidra"
+   ]
+  },
+  {
+   "digest": "sha256:0d97d92f26b1fcb9e1edc831287595f6ef14e027eacee61485478c5a94174640",
+   "name": "ghcr.io/xore-inc/honeypot-socat",
+   "stacks": [
+    "ghidra",
+    "llm-bench"
+   ]
+  },
+  {
+   "digest": "sha256:5248aa23b5ae9305ecee8b1db103731d2d8a55ffd794926c65d9f47be311d028",
+   "name": "ghcr.io/xore-inc/honeypot-yara-scanner",
+   "stacks": [
+    "payload-analysis"
+   ]
+  }
+ ],
+ "loopback_only": [
+  "tcp 9090",
+  "tcp 9091",
+  "tcp 11434",
+  "tcp 11436",
+  "tcp 19500"
+ ],
+ "ports": [
+  {
+   "node": "supermicro",
+   "port": 9090,
+   "proto": "tcp",
+   "stack": "ghidra"
+  },
+  {
+   "node": "supermicro",
+   "port": 9091,
+   "proto": "tcp",
+   "stack": "ghidra"
+  },
+  {
+   "node": "supermicro",
+   "port": 19500,
+   "proto": "tcp",
+   "stack": "ghidra"
+  },
+  {
+   "node": "supermicro",
+   "port": 11434,
+   "proto": "tcp",
+   "stack": "ghidra"
+  },
+  {
+   "node": "supermicro",
+   "port": 11436,
+   "proto": "tcp",
+   "stack": "llm-bench"
+  }
+ ],
+ "repo": "apiary-analysis",
+ "schema": 1,
+ "stacks": [
+  {
+   "name": "auth-events-worker",
+   "path": "stacks/auth-events-worker/stack.yml"
+  },
+  {
+   "name": "ghidra",
+   "path": "stacks/ghidra/stack.yml"
+  },
+  {
+   "name": "llm-bench",
+   "path": "stacks/llm-bench/stack.yml"
+  },
+  {
+   "name": "llm-worker",
+   "path": "stacks/llm-worker/stack.yml"
+  },
+  {
+   "name": "llm",
+   "path": "stacks/llm/stack.yml"
+  },
+  {
+   "name": "ml-worker",
+   "path": "stacks/ml-worker/stack.yml"
+  },
+  {
+   "name": "payload-analysis",
+   "path": "stacks/payload-analysis/stack.yml"
+  }
+ ],
+ "subnets": [
+  {
+   "cidr": "10.200.71.0/24",
+   "network": "analysis",
+   "stack": "ghidra"
+  },
+  {
+   "cidr": "10.200.73.0/24",
+   "network": "isolated",
+   "stack": "llm-bench"
+  },
+  {
+   "cidr": "10.200.74.0/24",
+   "network": "front",
+   "stack": "llm-bench"
+  },
+  {
+   "cidr": "10.200.30.0/24",
+   "network": "ollama",
+   "stack": "llm"
+  },
+  {
+   "cidr": "10.200.48.0/24",
+   "network": "isolated",
+   "stack": "payload-analysis"
+  }
+ ]
+}

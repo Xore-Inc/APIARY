@@ -19,6 +19,7 @@ mod attck;
 mod canonical;
 mod pending;
 mod rotate;
+mod severity;
 pub(crate) mod sensors;
 mod tail;
 mod tftp;

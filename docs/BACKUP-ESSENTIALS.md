@@ -23,7 +23,10 @@ example is #3708).
 | `homeserver/env/*.env` | one file per Arcane/Dockge stack (40 under `/var/dockge/stacks/` as of 2026-09-27) |
 | `homeserver/secrets/` | secret files kept beside a stack rather than in its `.env` |
 | `homeserver/wireguard/` | `wg0.conf` including the private key |
-| `homeserver/admin-tls/` | the domain and the DNS token for HTTPS on the private admin UIs; both go back to `/etc/apiary/`, root-only (`ops/lan-access/README.md`) |
+| `homeserver/etc-apiary/` | everything in `/etc/apiary` except old `.bak` copies: service identities, Elasticsearch users and CA, feed keys, sandbox keys, firewall lists (since 2026-12-22, #5105). To put it back, set the owners from `owners.txt` first (next row), then `tar -C homeserver/etc-apiary -cf - . \| tar -C /etc/apiary -xpf -`, as root |
+| `homeserver/owners.txt`, `vps/owners.txt` | mode, owner and path of every file, because the archive itself doesn't keep owners. As root: `. repo/scripts/lib/backup-collect.sh; restore_owners homeserver` |
+| `homeserver/backend-tls/` | the backend's certificate authority and certificates, for `/etc/apiary/backend-tls` and `backend-tls-ca` |
+| `homeserver/swarm-secrets/`, `vps/swarm-secrets/` | the values of the Swarm secrets, one file each, named like the secret. `MANIFEST.txt` lists those no running service used, which aren't in it |
 | `homeserver/installer/` | the installer's answers file(s), which exist only on the root filesystem a reinstall wipes. Collected from every place it lives (`/etc/apiary/install-home.conf`, `/root/apiary-install/`, `/home/*/install/`, and the older `/root/`, `/home/*/`), named after the full source path with `_` for `/`, mtimes kept — restore the newest |
 | `homeserver/technitium/` | hand-maintained Technitium DNS config (not the `blocklists/` download cache or `cache.bin`, which Technitium rebuilds) |
 | `homeserver/keycloak/keycloak.sql.gz` | `pg_dump` of the identity DB — realm, clients, client secrets, users |
@@ -87,7 +90,7 @@ into `homeserver/es-operator-state/` (and, from the on-host copy,
 |---|---|---|
 | `dashboard-config-v1` | an admin save | the configuration singleton |
 | `dashboard-users-v1` | a user | user projections + per-user preferences |
-| `dashboard-alert-state-v1` | the alert-notifier, on an operator's ack | ack/cooldown bookkeeping, no ILM, so nothing prunes it |
+| `dashboard-alert-state-v1` | an operator's ack | only the acknowledged alerts; the pipeline writes the others (#5105) |
 | `dashboard-canarytokens-v1` | the canarytokens page | deployed decoy token definitions |
 | `dashboard-credentials-v1` | the credentials page | bait credentials provisioned into honeypot filesystems, with the ids needed to manage them |
 | `dashboard-ip-block-v1` | the manual block list | the list the VPS firewall puller consumes every 5 minutes |
@@ -112,8 +115,8 @@ anything it did not capture — so a truncated or unreachable cluster is visible
 in the archive rather than looking like a clean run. Sizes are kilobytes per
 index; `ES_MAX_INDEX_BYTES` (32 MiB by default) caps any single index, and an
 index that hits the cap is truncated *between documents* and flagged
-`truncated` in the manifest. `dashboard-alert-state-v1` is the largest of the
-ten — thousands of small records, a few megabytes.
+`truncated` in the manifest. A cut-off or failed index makes the
+run exit 1 (#5105).
 
 **An SLM policy into `honeypot-fs` would not have been a backup.** That
 repository is `state/elasticsearch-snapshots` on the same host as `es-data`,
@@ -216,8 +219,8 @@ stores it at `/etc/apiary-backup.pass` (0600, owned by the run user) and prints
 it once. **Save it somewhere other than the machine being backed up** — a
 passphrase that only exists on the dead host is not a passphrase.
 
-`BACKUP_ENCRYPT=0` writes plaintext archives. Only reasonable if the
-destination is trusted, which today it is not.
+Nothing unencrypted touches a disk (#5105). All three hosts collect in a folder in
+memory that can't be swapped out, and the archive goes straight into `gpg`.
 
 If the passphrase file is missing but archives from a previous passphrase
 already exist on **the homeserver's USB disk**, the installer refuses to mint a new one — that would
@@ -226,6 +229,21 @@ as "unknown, refuse" rather than "none found", since failing closed is the
 point of the guard. Confirm the old passphrase is saved in the password
 manager, then either write it back to `/etc/apiary-backup.pass` yourself or
 re-run with `CONFIRM_NEW_PASSPHRASE=1` to accept minting a fresh one.
+
+## Restore test
+
+`apiary-backup-restore-test.timer` on the backup host runs
+[`scripts/backup-restore-test.sh`](../scripts/backup-restore-test.sh) every
+quarter; a failure opens an alarm. On the homeserver it decrypts the newest
+archive into a private folder in memory, checks every part (checksum, required
+folders, keys, certificates, volume archives, operator documents), loads the
+identity database into a throwaway server without a network, and removes both.
+Nothing leaves the server; the output is counts and names of checks. Run it by
+hand after a change to the backup:
+
+```bash
+scripts/backup-restore-test.sh
+```
 
 ## Running it
 
@@ -245,6 +263,8 @@ and what was missing.
 | Keycloak dump | `homeserver/keycloak/keycloak.sql.gz` | the realm, client secrets and users |
 | stack `.env` files | `homeserver/env/*.env` (at least one) | the generated secrets that exist nowhere in git |
 | WireGuard keys | `homeserver/wireguard/` | the homeserver's peer record on the VPS is valid only with this key |
+| host keys and identities | `homeserver/etc-apiary/` | made on the host, exist nowhere else |
+| Swarm secrets | `homeserver/swarm-secrets/` | Docker never gives a secret's value back |
 
 The checks run on the collected tree, not on the remote side's own messages, so
 a collector that logs and carries on cannot produce a "successful" archive
@@ -564,7 +584,7 @@ the 153 MB went (2026-12-11, compressed sizes inside the outer archive):
 |---|---|---|
 | `homeserver/volumes/honeypot-arcane_arcane-data.tar.gz` | 108 MB | Arcane's SQLite database (435 MB raw). The project and gitops-sync definitions are a small part of it; 129 MB is `vulnerability_reports`, 38 MB `activity_messages`, 33 MB `vulnerability_scan_items`, 27 MB `vulnerability_scans`, 20 MB `events` |
 | `homeserver/technitium/` | ~119 MB raw | 107 MB `blocklists/` downloads and 8 MB `cache.bin`; no longer collected (this change) |
-| `homeserver/es-operator-state/` | 33 MB raw | `dashboard-alert-state-v1` alone is 33 MB (the section above says a few megabytes; it grew with the alert history) |
+| `homeserver/es-operator-state/` | under 1 MB raw since only acknowledged alerts are exported (#5105); it was 33 MB | |
 | canarytokens redis data | 8 MB | the token definitions |
 | everything else (env, keycloak, repo, vps) | ~15 MB | |
 

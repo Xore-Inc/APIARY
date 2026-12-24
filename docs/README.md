@@ -30,6 +30,7 @@ kind of truth it holds.
 | [elasticsearch-security.md](elasticsearch-security.md) | Elasticsearch security and TLS: the CA, per-consumer users and roles, how consumers connect, rollback and rotation (#3981) |
 | [aikido-local-scans.md](aikido-local-scans.md) | local Aikido scans on every commit and push: the hooks, tooling and credentials, fail-open choice, bypass log, PR-body line (#4190) |
 | [BACKEND-TRUST-BOUNDARY.md](BACKEND-TRUST-BOUNDARY.md) | backend credentials, actor assertions, enforcement modes; install/rotate/revoke/rollback |
+| [READINGS.md](READINGS.md) | readings: the plain sentence beside a recorded line, made by fixed rules in the backend; how to add a rule, coverage |
 | [vps/SSH-ACCESS.md](vps/SSH-ACCESS.md) | signing in to the public server: two ways in, how to check them, and what to do after a reinstall |
 | [CI-CD.md](CI-CD.md) | how CI validates and ships changes |
 | [TESTING.md](TESTING.md) | test surfaces per tier |
@@ -43,6 +44,7 @@ kind of truth it holds.
 Point-in-time records kept because the decisions in them still bind:
 [CGNAT-DEPLOYMENT.md](CGNAT-DEPLOYMENT.md) (the deployment pattern itself),
 [ARCANE-GIT-SYNC.md](ARCANE-GIT-SYNC.md) (how commits reach the live host),
+[MODULES.md](MODULES.md) (the other repositories and what is pinned from them),
 [DASHBOARD-CUTOVER.md](DASHBOARD-CUTOVER.md) (the Go→TanStack/Rust cutover,
 completed 2026-08-22), [KEYCLOAK-CUTOVER.md](KEYCLOAK-CUTOVER.md),
 [HOMESERVER-DISK-LAYOUT.md](HOMESERVER-DISK-LAYOUT.md) (physical disks +
@@ -52,7 +54,7 @@ homeserver — how it runs, its config shape, and a host-side inotify finding).
 
 ## Design references — component deep-dives
 
-[Sensors](SENSORS.md) · [sensor add-ons: example (#4112)](addons/EXAMPLE.md) ·
+[Sensors](SENSORS.md) · [severity and category of an event](EVENT-SEVERITY.md) · [sensor add-ons: example (#4112)](addons/EXAMPLE.md) ·
 [sensor wiring inventory (#4112)](addons/INVENTORY.md) · [persona design](persona-design.md) ·
 [deception extensions](DECEPTION-EXTENSIONS.md) ·
 [FMC management-audit contract (#3215: specified, not built)](FMC-MANAGEMENT-AUDIT-CONTRACT.md) ·

@@ -1,7 +1,5 @@
 # #3593 (phase 6, #3587 phase B): hp-honeyfs-implant as a stack pinned to the
-# homeserver. Same container as the honeyfs-implant service in
-# arcane/home/honeypot-cowrie/compose.yml, which stays defined as the rollback
-# under the legacy profile (see README.md next to this file).
+# homeserver. Same container as under Compose before.
 #
 # The implant plants dashboard-created credentials into cowrie's live honeyfs
 # and sets the implant-pending marker that fails cowrie's healthcheck, so the

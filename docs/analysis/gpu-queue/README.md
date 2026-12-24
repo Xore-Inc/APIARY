@@ -163,7 +163,7 @@ jobs a page, newest first, filtered by status, with the status counts over the
 whole queue and every cell (job name, times in the operator's zone, run time,
 VRAM, result link or note) formatted by the backend (apiary-dashboard#578). It
 offers an Abort button on anything still `queued`. `/api/v1/gpu-queue` still
-answers the whole queue raw for other readers.
+answers the whole queue raw, results included, for an administrator.
 Abort only has an effect before a drainer has committed to running a job
 — once `running`, the Ollama call is already in flight, matching
 `is_abort_requested()`'s own contract. Setting the flag on a

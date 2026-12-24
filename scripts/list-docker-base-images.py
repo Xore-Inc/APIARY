@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""List every external base image this repo pulls -- from Dockerfiles and
-from compose files -- for #2316's scheduled trivy scan
+"""List every external base image this repo pulls -- from Dockerfiles,
+Compose files and Swarm stacks -- for #2316's scheduled trivy scan
 (image-security-scan.yml).
 
 Dependabot's docker updater only proposes an update when the *tag* in a
@@ -32,6 +32,13 @@ that service has no `build:` of its own and no `pull_policy: never`/`build`
 produces, not something to pull and scan externally. Parsed with PyYAML,
 not a regex: a regex over compose (anchors, multi-line values) would rot
 the same way the coverage gap it closes did.
+
+Swarm stack files (`swarm/stacks/<name>/stack.yml`) are read since #3956
+removed the Compose copies, which had been the only consumers of many derived
+bases this script knew. Counted there: the derived `base-*` images and
+STACK_UPSTREAM, the upstream images the copies had covered. The other upstream
+images in the stacks follow with #5121. Images this repository builds itself
+are scanned by the workflow that builds them.
 
 One directory is excluded from the compose walk: `**/honeyfs/**`. That is
 cowrie's fake filesystem, served to attackers as bait -- its
@@ -169,6 +176,10 @@ def tracked_compose_files(paths: list[str]) -> list[str]:
     ]
 
 
+def tracked_stack_files(paths: list[str]) -> list[str]:
+    return [p for p in paths if re.fullmatch(r"swarm/stacks/[^/]+/stack\.yml", p)]
+
+
 def images_in(text: str) -> set[str]:
     stage_names: set[str] = set()
     images: set[str] = set()
@@ -213,6 +224,10 @@ def compose_pulled_images(text: str) -> set[str]:
         if isinstance(image, str) and image.strip() and is_scannable(image.strip()):
             images.add(image.strip())
     return images
+
+
+# Upstream images in stack files that are measured; see the module docstring.
+STACK_UPSTREAM = ("busybox:", "willfarrell/autoheal")
 
 
 DERIVED_MANIFEST = "base-images/images.yml"
@@ -262,6 +277,11 @@ def collect_images(rev: str | None = None) -> set[str]:
         text = read_tracked(rel, rev)
         if text is not None:
             all_images |= compose_pulled_images(text)
+    for rel in tracked_stack_files(paths):
+        text = read_tracked(rel, rev)
+        if text is not None:
+            counted = (f"{DERIVED_REGISTRY}/base-", *STACK_UPSTREAM)
+            all_images |= {r for r in compose_pulled_images(text) if r.startswith(counted)}
     for rel, inputs in derived_inputs.items():
         output = derived[rel] + "@sha256:"
         if not any(ref.startswith(output) for ref in all_images):

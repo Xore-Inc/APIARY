@@ -15,9 +15,14 @@ use tower::ServiceExt;
 const BFF: &str = "bff-token-for-4192";
 
 fn app() -> axum::Router {
+    crate::router(state())
+}
+
+/// The service with Elasticsearch on a closed port.
+fn state() -> AppState {
     let dir = std::env::temp_dir();
     let signer = Signer::generate();
-    let state = AppState {
+    AppState {
         es: Arc::new(es::Es::connect("http://127.0.0.1:9").expect("client")),
         trust: Arc::new(Trust {
             bff: Some(Rotating::new(BFF.into())),
@@ -30,8 +35,7 @@ fn app() -> axum::Router {
         audit: Arc::new(audit::AuditLogger::new(dir.join(format!("apiary-4192-{}-audit.jsonl", std::process::id())))),
         config_history: Arc::new(config_history::ConfigHistory::new(dir.join(format!("apiary-4192-{}-history.jsonl", std::process::id())))),
         observability: Arc::new(obs::Obs::new(String::new())),
-    };
-    crate::router(state)
+    }
 }
 
 fn concrete(path: &str) -> String {
@@ -62,6 +66,7 @@ async fn no_route_returns_internal_detail_in_a_server_error_body() {
     let paths = document["paths"].as_object().expect("paths");
     let mut server_errors = 0;
     let mut timed_out: Vec<String> = Vec::new();
+    let mut quoted: Vec<String> = Vec::new();
     for (path, item) in paths {
         for method in ["get", "post", "put", "delete"] {
             if item.get(method).is_none() {
@@ -93,7 +98,20 @@ async fn no_route_returns_internal_detail_in_a_server_error_body() {
                 continue;
             };
             let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
-            if !status.is_server_error() || bytes.is_empty() {
+            if bytes.is_empty() {
+                continue;
+            }
+            // Whatever the status, a body never carries the store's address
+            // or the client's error text.
+            if path.as_str() != "/api/v1/openapi.json" {
+                for fragment in ["127.0.0.1:9", "error sending request"] {
+                    if text.contains(fragment) {
+                        quoted.push(format!("{method} {uri} -> {status}: {text}"));
+                        break;
+                    }
+                }
+            }
+            if !status.is_server_error() {
                 continue;
             }
             server_errors += 1;
@@ -108,8 +126,20 @@ async fn no_route_returns_internal_detail_in_a_server_error_body() {
             }
         }
     }
+    assert!(quoted.is_empty(), "bodies quoting the store's error: {quoted:#?}");
     assert!(server_errors >= 20, "only {server_errors} routes reached the store; the sweep proved little (timed out: {timed_out:?})");
     assert!(timed_out.len() <= 10, "too many routes did not answer: {timed_out:?}");
+}
+
+/// The handlers answer in their own words too, not only behind the scrubbing
+/// layer.
+#[tokio::test]
+async fn a_detail_read_does_not_quote_the_store() {
+    let (status, message) = crate::detail::ghidra_run(axum::extract::State(state()), axum::extract::Path("x1".to_string()))
+        .await
+        .expect_err("the store is down");
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(message, "analysis store unavailable");
 }
 
 #[tokio::test]

@@ -5,7 +5,8 @@ gateway, as a stack pinned to the edge node (`node.labels.edge == true`):
 
 | service | was (Compose) | network, alias | forwards to |
 |---|---|---|---|
-| `http`, `snare`, `canarytokens`, `hellpot`, `galah`, `keycloak` | `socat-hp-<name>` | `vps-edge_proxy`, `socat-hp-<name>` | `10.8.0.2`, the same ports as before |
+| `http`, `snare`, `canarytokens`, `hellpot`, `galah` | `socat-hp-<name>` | `vps-edge_proxy`, `socat-hp-<name>` | `10.8.0.2`, the same ports as before |
+| `keycloak` | `socat-hp-keycloak` | `vps-edge_proxy`, `socat-hp-keycloak` | `10.8.0.2:18080`, as an HTTP relay (below) |
 | `dashboard-next` | `socat-hp-dashboard-next` | `vps-edge_dashboard`, `socat-hp-dashboard-next` | `10.8.0.2:19092` |
 | `canarytokens-dns` | `socat-hp-canarytokens-dns` | host network, UDP6 `:53` | `10.8.0.2:19354` |
 | `oidc-traefik` | `oidc-traefik` | `vps-edge_traefik-gw`, `oidc-traefik` | `traefik:8081` |
@@ -17,6 +18,20 @@ load-balancer sandbox lost its link, the VIP 10.200.61.2 stopped answering, and
 the alias kept returning that VIP next to the task IP even after the switch to
 dnsrr (#4998). The trigger was a direct restart of Traefik's task container, see
 "Never restart a task's container" in `../vps-traefik/README.md`.
+
+Traefik reaches the Keycloak relay as `tasks.socat-hp-keycloak` for a related
+reason. After a reboot and a change of a service's networks, the containers can
+keep the service's old VIP while the cluster records a new one and hands the old
+address to the next container that starts on the overlay. The `tasks.` name is
+always the running task. To compare the two for a service:
+
+```bash
+docker service inspect <service> --format '{{json .Endpoint.VirtualIPs}}'   # on a manager
+docker exec "$(docker ps -qf name=vps-traefik_traefik)" nslookup <alias>     # on the VPS
+```
+
+After every start of a new service on `vps-edge_proxy`, open a sign-in page, not
+only the root of the sign-in name.
 
 To check for the same fault on any overlay of a node:
 
@@ -34,17 +49,9 @@ The gateways for Kibana, EveBox, Arkime and TANNER moved into their own
 `edge-*` stacks, next to their socats, as the service `oidc` on that stack's
 `front` overlay. They keep the alias `oidc-<app>`.
 
-Traefik is still Compose (until step 5), and it joins all seven overlays, so
-`traefik/dynamic.yml` keeps every service URL. The overlays are attached by
-`apiary-overlay-attach` (`connect` lines in
-`ops/swarm/hosts/vps-overlay-attach.txt`) rather than listed in its compose
-file. That way, when dockerd restores Traefik at boot, it comes up on its
-bridges without waiting for swarm, and the overlays follow once the stacks
-exist. On a VPS rebuild, run `vps/oidc-gateway-config.sh` before the stacks
+Traefik (the `vps-traefik` stack) joins all seven overlays as external
+networks, so `traefik/dynamic.yml` keeps every service URL. On a VPS rebuild, run `vps/oidc-gateway-config.sh` before the stacks
 start.
-
-The Compose services stay defined behind `profiles: [legacy]` as the
-rollback.
 
 ## OIDC gateway settings
 
@@ -58,53 +65,12 @@ is mounted read-only at `/run/secrets/oidc`:
   public domain and so are not in git.
 
 After a Keycloak import, `sync-client-secrets.sh` rewrites `client-secret`
-and runs `docker service update --force` on the gateway's swarm service. It
-falls back to recreating the Compose copy only when the swarm service does
-not exist.
-
-## Cutover
-
-The stack and Compose copies forward to the same place, and Traefik sits on
-both networks. Running both for a short while is harmless: a name resolves
-to either copy, and either one answers.
-
-1. Baseline: probe every public route (APIARY and non-APIARY) for its status
-   code.
-2. On the VPS, run `vps/oidc-gateway-config.sh`.
-3. Run `stackctl ensure vps-edge`, then `stackctl ensure edge-kibana` (and
-   the same for evebox, arkime and tanner). Wait until every task is
-   healthy.
-4. Install the merged `vps/docker-compose.yml` and
-   `ops/swarm/hosts/vps-overlay-attach.txt` as `/etc/apiary/overlay-attach.txt`
-   (timestamped backups first). Do not run a plain `up`. Then run
-   `systemctl restart apiary-overlay-attach`, which connects the running
-   Traefik to the seven overlays without restarting it.
-5. Prove each new copy directly before the old one goes. From a throwaway
-   container on the overlay:
-   - each socat alias connects;
-   - each gateway answers `/__apiary_ping` with 200;
-   - `/oauth2/start` redirects to the issuer with the app's `redirect_uri`.
-6. Stop the Compose copies, then run `docker update --restart=no` on them
-   (#4918).
-7. Probe every public route again. The results must match the baseline.
+and runs `docker service update --force` on the gateway's swarm service.
 
 ## Rollback
 
-```bash
-# on the VPS
-docker update --restart=unless-stopped <the Compose copies>
-docker start <the Compose copies>
-# from the workstation
-ops/swarm/stackctl.py pause vps-edge
-ops/swarm/stackctl.py pause edge-kibana   # and the other edge-* stacks
-```
-
-With the stacks paused, the old names resolve only to the Compose copies
-again. `tasks.dashboard-next` exists only in the stack: point the
-`honeypot-dashboard` URL in the live `dynamic.yml` back at
-`http://socat-hp-dashboard-next:8092`. `stackctl pause` on an `edge-*` stack
-also pauses its socat. Bring that socat's Compose copy back too, with
-`docker compose --profile legacy up -d socat-hp-<app>`.
+The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".
 
 ## The Keycloak relay's own way out
 
@@ -113,3 +79,11 @@ else uses. `vps/homeserver-admin-guard.sh` lets that bridge open Keycloak's port
 homeserver, lets Arcane's edge agent open Arcane's port, and drops every other flow
 from this host to the homeserver's admin ports. `vps/install-homeserver-admin-guard.sh`
 makes the network and has to run before this stack is deployed.
+
+It speaks HTTP, unlike the other bridges, because of one header. Keycloak
+records the first address of `X-Forwarded-For` as the client's, in the sign-in
+events and in the lockout record. The relay hands it exactly one address: the
+one the delivery network reports for its own connection, or the peer's on a
+direct connection. Host, path, cookies and `X-Forwarded-Proto` pass unchanged.
+The rules, and the reason for each, are in `vps/keycloak-relay/nginx.conf`; its
+image comes from CI like the other ones and is pinned by digest here.

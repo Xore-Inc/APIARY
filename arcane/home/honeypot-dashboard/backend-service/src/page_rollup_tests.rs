@@ -31,6 +31,7 @@ struct Seen {
     preference_reads: usize,
     searches: Vec<String>,
     writes: Vec<String>,
+    prunes: Vec<Value>,
 }
 
 struct Stub {
@@ -70,6 +71,11 @@ async fn answer(
             axum::Json(json!({"result": "created"})),
         )
             .into_response();
+    }
+    if path == format!("/{}/_delete_by_query", page_rollup::INDEX) {
+        let query = serde_json::from_slice(&body).unwrap();
+        stub.seen.lock().unwrap().prunes.push(query);
+        return axum::Json(json!({"deleted": 1})).into_response();
     }
     if path.ends_with("/_search") {
         stub.seen.lock().unwrap().searches.push(path);
@@ -112,7 +118,7 @@ pub(crate) fn offline_state() -> AppState {
     state_at("http://127.0.0.1:1")
 }
 
-fn state_at(url: &str) -> AppState {
+pub(crate) fn state_at(url: &str) -> AppState {
     AppState {
         es: Arc::new(es::Es::connect(url).expect("client")),
         trust: Arc::new(trust::Trust::bff_only(None)),
@@ -400,6 +406,26 @@ async fn the_worker_stores_complete_answers_and_skips_partial_ones() {
         stub.seen.lock().unwrap().writes.is_empty(),
         "a partial answer is never stored"
     );
+}
+
+/// #5132: a page that is renamed or removed leaves its document behind, which
+/// nothing renews again. The cycle removes it, and only it: a registered
+/// page whose refresh failed keeps its old snapshot for the freshness watch.
+#[tokio::test]
+async fn the_worker_removes_the_documents_of_pages_it_no_longer_has() {
+    let mut partial = es_answer(json!({"x": {"value": 1}}));
+    partial["_shards"]["failed"] = json!(1);
+    let (state, stub) = state_with(HashMap::new(), partial).await;
+    page_rollup::write_cycle(&state).await;
+
+    let seen = stub.seen.lock().unwrap();
+    assert!(seen.writes.is_empty(), "no page was refreshed");
+    assert_eq!(seen.prunes.len(), 1, "one sweep a cycle");
+    let must_not = &seen.prunes[0]["query"]["bool"]["must_not"];
+    let kept = must_not[0]["ids"]["values"].as_array().expect("kept ids");
+    assert_eq!(kept.len(), seen.searches.len(), "every page it has, refreshed or not");
+    assert!(kept.contains(&json!(page_rollup::SOURCE_HEALTH)));
+    assert!(!kept.contains(&json!("source-health-modbus")));
 }
 
 #[tokio::test]
