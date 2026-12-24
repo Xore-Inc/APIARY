@@ -1130,6 +1130,10 @@ def main():
     ids = ids_summary(result)
     if ids:
         payload["ids"] = ids
+    # #5273: what a size limit cut from this run's evidence.
+    cut = report.get("evidence_cut")
+    if isinstance(cut, list) and cut:
+        payload["evidence_cut"] = [str(item)[:200] for item in cut[:50]]
     target_url = text(result / "target-url.txt", 4096).strip()
     if target_url:
         payload["target"] = {

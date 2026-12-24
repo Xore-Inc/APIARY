@@ -350,7 +350,7 @@ class WorkflowContract(unittest.TestCase):
     def test_the_gate_accepts_a_skipped_build_only_when_nothing_was_planned(self) -> None:
         gate = self.workflow["jobs"]["containers-gate"]
         self.assertEqual(gate["name"], "Containers gate")
-        self.assertEqual(sorted(gate["needs"]), ["attest", "build", "sandbox", "scope"])
+        self.assertEqual(sorted(gate["needs"]), ["attest", "build", "publish", "sandbox", "scope"])
         script = gate["steps"][0]["run"]
         for scope, count, build, changed, sandbox, ok in (
             ("success", "3", "success", "false", "skipped", True),
@@ -391,7 +391,7 @@ class WorkflowContract(unittest.TestCase):
         # A full build only checks: it publishes nothing under the commit's name.
         self.assertIn("!inputs.full", self.workflow["jobs"]["digest-manifest"]["if"])
         manifest = self.workflow["jobs"]["digest-manifest"]
-        self.assertEqual(manifest["needs"], ["scope", "build", "attest", "sandbox"])
+        self.assertEqual(manifest["needs"], ["scope", "publish", "attest", "sandbox"])
         for result in ("failure", "cancelled"):
             self.assertIn(f"needs.sandbox.result != '{result}'", manifest["if"])
 

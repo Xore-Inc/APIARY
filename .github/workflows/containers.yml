@@ -19,7 +19,7 @@ on:
 run-name: ${{ inputs.full && 'Full image build' || '' }}
 
 # #3313: workflow level defaults to none; each job declares what it spends.
-# packages: write belongs to the build job alone -- it is what pushes the
+# packages: write belongs to the publish job (and the two jobs that tag) -- it is what pushes the
 # images to ghcr (the digest-manifest job tags them), and the gate below needs
 # no token at all.
 permissions: {}
@@ -82,25 +82,23 @@ jobs:
           uv run --no-project --python 3.15.2 --with pyyaml \
             python scripts/container-image-plan.py plan --pr-base "$PR_BASE" ${FULL:+"$FULL"}
 
+  # #5273: two jobs with the same steps. A pull request runs `build`, whose token
+  # cannot write packages; main, tags and dispatched runs run `publish`, the only
+  # one of the two that pushes.
   build:
-    name: ${{ matrix.image }}${{ needs.scope.outputs.build_on_own != 'true' && ' (GitHub-hosted)' || '' }}
-    needs: [scope]
-    if: needs.scope.outputs.count != '0'
-    runs-on: ${{ needs.scope.outputs.build_on_own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
-    timeout-minutes: ${{ needs.scope.outputs.build_on_own == 'true' && 120 || 360 }}
+    name: &build_name ${{ matrix.image }}${{ needs.scope.outputs.build_on_own != 'true' && ' (GitHub-hosted)' || '' }}
+    needs: &build_needs [scope]
+    if: needs.scope.outputs.count != '0' && github.event_name == 'pull_request'
+    runs-on: &build_runs_on ${{ needs.scope.outputs.build_on_own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: &build_timeout ${{ needs.scope.outputs.build_on_own == 'true' && 120 || 360 }}
     permissions:
       contents: read
-      # What docker/build-push-action spends on the ghcr push
-      # (push: ${{ github.event_name != 'pull_request' }}). Held here
-      # rather than workflow-wide so the router job and the gate below
-      # carry no package-write token; on a pull_request the rows do not
-      # push, and GitHub downgrades the grant to read for fork PRs anyway.
-      packages: write
-    strategy:
+      packages: read
+    strategy: &build_strategy
       fail-fast: false
       # The rows come from .github/container-images.yml.
       matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
-    steps:
+    steps: &build_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -742,16 +740,29 @@ jobs:
         if: always() && github.event_name != 'pull_request'
         run: scripts/registry-login.sh logout docker.io ghcr.io
 
+  publish:
+    name: *build_name
+    needs: *build_needs
+    if: needs.scope.outputs.count != '0' && github.event_name != 'pull_request'
+    runs-on: *build_runs_on
+    timeout-minutes: *build_timeout
+    permissions:
+      contents: read
+      # What docker/build-push-action spends on the ghcr push.
+      packages: write
+    strategy: *build_strategy
+    steps: *build_steps
+
   # #3512: signs the build provenance of every digest the rows published. A job
   # of its own, so that no job which builds holds the signing rights, and never
   # for a pull request. A row that failed uploaded nothing; the others are
   # signed. docs/CI-CD.md, "Build provenance".
   attest:
     name: Attest the published images
-    needs: [scope, build]
+    needs: [scope, publish]
     if: >-
       !cancelled() && github.event_name != 'pull_request' &&
-      needs.scope.result == 'success' && needs.build.result != 'skipped'
+      needs.scope.result == 'success' && needs.publish.result != 'skipped'
     permissions:
       id-token: write
       attestations: write
@@ -822,7 +833,7 @@ jobs:
   containers-gate:
     name: Containers gate
     if: always()
-    needs: [scope, build, attest, sandbox]
+    needs: [scope, build, publish, attest, sandbox]
     runs-on: ${{ needs.scope.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     # No permissions block on purpose (#3313): this job only reads the
@@ -836,7 +847,8 @@ jobs:
         env:
           SCOPE: ${{ needs.scope.result }}
           COUNT: ${{ needs.scope.outputs.count }}
-          BUILD: ${{ needs.build.result }}
+          # Exactly one of the two image jobs runs: `build` on a pull request.
+          BUILD: ${{ github.event_name == 'pull_request' && needs.build.result || needs.publish.result }}
           ATTEST: ${{ needs.attest.result }}
           SANDBOX_CHANGED: ${{ needs.scope.outputs.sandbox }}
           SANDBOX: ${{ needs.sandbox.result }}
@@ -860,13 +872,13 @@ jobs:
   # from, the last commit that has one.
   digest-manifest:
     name: Image digest manifest
-    needs: [scope, build, attest, sandbox]
+    needs: [scope, publish, attest, sandbox]
     # A digest whose attestation failed is not published (#3512).
     if: >-
       !cancelled() && github.event_name != 'pull_request' && !inputs.full && needs.scope.result == 'success' &&
       needs.attest.result != 'failure' &&
       needs.sandbox.result != 'failure' && needs.sandbox.result != 'cancelled' &&
-      (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.scope.outputs.count == '0'))
+      (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && needs.scope.outputs.count == '0'))
     runs-on: ${{ needs.scope.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
@@ -917,10 +929,10 @@ jobs:
   # backup host opens the pull request; nothing here merges or deploys.
   repin:
     name: Push the re-pin of the product images
-    needs: [scope, build]
+    needs: [scope, publish]
     if: >-
       !cancelled() && inputs.full && github.ref == 'refs/heads/main' &&
-      (needs.build.result == 'success' || needs.build.result == 'failure')
+      (needs.publish.result == 'success' || needs.publish.result == 'failure')
     runs-on: ${{ needs.scope.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
