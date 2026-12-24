@@ -181,7 +181,8 @@ jobs:
             echo "No package changed, the pin stays: $NEW" >>"$GITHUB_STEP_SUMMARY"
           fi
       # Without a recorded digest the re-pin job leaves the image alone: held back
-      # (HOLD in base-images.py), or an age rebuild without a changed package.
+      # (HOLD in base-images.py),
+      # or a rebuild for age or a medium finding that changed no package.
       - name: Record the digest
         if: github.event_name != 'pull_request' && !matrix.held && steps.compare.outputs.same != 'true'
         env:
