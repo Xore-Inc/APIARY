@@ -30,9 +30,9 @@ The VPS's public port forwarding as a stack pinned to the edge node
     (`vps/install-manual-blackhole-pull.sh`).
 
 `stack.yml` is the source of truth for the RULES string:
-`scripts/apiary_addon.py`, `vps/check-firewall-portbridge-sync.sh` and the
+`Xore-Inc/apiary-sensors:tools/apiary_addon.py`, `vps/check-firewall-portbridge-sync.sh` and the
 backend's topology test read it from there, and
-`scripts/apiary addon enable/disable` edits it. `configs/` holds byte-identical
+`Xore-Inc/apiary-sensors:tools/apiary addon enable/disable` edits it. `configs/` holds byte-identical
 copies of the two scripts. After changing one of them, copy it again and bump
 its `vps-portbridge_*_vN` name.
 

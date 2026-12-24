@@ -4,7 +4,7 @@ This is an isolated HTTP service for proving the Arcane GitOps Swarm path.
 It is **not** the existing-service migration required to close #3591. It has
 no public route, host mount, or application dependency.
 
-The real-service migration is in `swarm/stacks/galah-broker/`; its README
+The real-service migration is in `Xore-Inc/apiary-sensors:addons/galah/companions/galah-broker/`; its README
 records the live cutover, benchmark constraint, and remaining stability work.
 
 The stack has two replicas on nodes labelled `role=manager`, an encrypted

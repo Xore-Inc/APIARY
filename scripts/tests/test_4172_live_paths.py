@@ -185,7 +185,7 @@ class QualityJobs(unittest.TestCase):
             for name, job in jobs.items()
             if any(s.get("name", "").startswith("Install Python") for s in job.get("steps", []))
         }
-        self.assertGreaterEqual(len(with_python), 7)
+        self.assertGreaterEqual(len(with_python), 6)
         for name, steps in with_python.items():
             with self.subTest(name):
                 setup = next(s for s in steps if s.get("name", "").startswith("Install Python"))

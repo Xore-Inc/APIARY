@@ -1,3 +1,0 @@
-scanner_id,warehouse_id,event_time,event_type,sku,quantity
-HH-SCN-014,WH02,2026-07-20T22:14:09+02:00,PICK,SKU-104882,2
-HH-SCN-022,WH02,2026-07-20T22:14:11+02:00,PACK,SKU-772104,1

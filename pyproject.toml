@@ -82,9 +82,6 @@ ignore = [
 # Hex dumps inside string literals keep their trailing spaces; stripping them
 # would change the reference data.
 "analysis/ghidra/benchmarks/evaluate-models.py" = ["W291"]
-# Embedded C source (libemu) keeps its upstream tab indentation in strings.
-"arcane/home/honeypot-dionaea/dionaea/libemu_patch.py" = ["E101"]
-"arcane/home/honeypot-dionaea/dionaea/tests/test_libemu_patch.py" = ["E101"]
 
 [tool.ty.environment]
 # Same floor as ruff's target-version above.

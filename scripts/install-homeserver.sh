@@ -1692,6 +1692,8 @@ step_start_init() {
   # (geoipupdate, threat-cidrs-refresh) are the init stack (#4806); it needs
   # MaxMind credentials as secrets, see swarm/stacks/init/README.md.
   require_stack elasticsearch || return 1
+  # persona-apply reads the personas from this checkout and refuses any other commit.
+  step_module_checkout apiary-sensors || return 1
   if ! (cd /var/dockge/stacks/honeypot-init && with_retry 3 15 docker compose -f compose.yml up -d); then
     echo "honeypot-init: docker compose up -d failed" >&2
     return 1
@@ -2322,7 +2324,7 @@ step_ollama_model_pull() {
   #
   # The models: the ghidra slot of apiary-analysis' ghidra/models/approved-models.json
   # (triage), nomic-embed-text:latest (the dashboard's semantic search,
-  # #1236) and galah's LLM_MODEL (swarm/stacks/sensor-galah/stack.yml;
+  # #1236) and galah's LLM_MODEL (Xore-Inc/apiary-sensors:addons/galah/stack.yml;
   # without it galah answers HTTP 500 to every request).
   local tags model galah_model missing=0
   if ! tags=$(curl -sf -m 10 http://127.0.0.1:11434/api/tags); then
@@ -2331,7 +2333,7 @@ step_ollama_model_pull() {
   fi
   model=$(jq -r '.slots.ghidra.artifact.tag // empty' "$ANALYSIS_DIR/ghidra/models/approved-models.json" 2>/dev/null)
   galah_model=$(sed -n 's/^[[:space:]]*-\{0,1\}[[:space:]]*LLM_MODEL[=:][[:space:]]*\(.*\)$/\1/p' \
-    "$REPO_DIR/swarm/stacks/sensor-galah/stack.yml" 2>/dev/null | head -1)
+    "$(dirname "$REPO_DIR")/apiary-sensors/addons/galah/stack.yml" 2>/dev/null | head -1)
   for m in "$model" nomic-embed-text:latest "$galah_model"; do
     [[ -n "$m" ]] || continue
     if jq -e --arg m "$m" '.models[] | select(.name == $m)' <<<"$tags" >/dev/null; then
