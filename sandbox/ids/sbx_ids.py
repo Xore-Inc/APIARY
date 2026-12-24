@@ -134,7 +134,7 @@ def create_file(path: Path):
     something else created: the old name goes and O_EXCL makes ours."""
     path.unlink(missing_ok=True)
     flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-    return os.fdopen(os.open(path, flags, 0o644), "w+b")
+    return os.fdopen(os.open(path, flags, 0o600), "w+b")
 
 
 def open_regular(path: Path):
