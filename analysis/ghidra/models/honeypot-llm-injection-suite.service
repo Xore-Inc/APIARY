@@ -42,6 +42,9 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/honeypot-ghidra/injection-suite
+# #5125: ProtectHome hides /root, where the docker CLI keeps its build state by
+# default, so the image build failed before the first case.
+Environment=DOCKER_CONFIG=/var/lib/honeypot-ghidra/injection-suite/.docker
 
 [Install]
 WantedBy=multi-user.target
