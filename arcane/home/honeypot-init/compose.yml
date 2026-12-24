@@ -71,11 +71,13 @@ services:
     container_name: hp-persona-apply
     restart: no
     working_dir: /stack
-    command: ["python3", "/stack/personas/apply_personas.py"]
+    command: ["sh", "/usr/local/bin/persona-apply.sh"]
     volumes:
-      # apiary-sensors at the commit modules/lock.json pins; the installer and the
-      # deploy job put it there (#5342).
-      - /opt/stacks/apiary/.modules/apiary-sensors:/stack:ro
+      - ./persona-apply.sh:/usr/local/bin/persona-apply.sh:ro
+      # Written by scripts/apiary_modules.py from modules/lock.json.
+      - ./apiary-sensors.commit:/etc/apiary-sensors.commit:ro
+      # Made by scripts/install-homeserver.sh only (#5342).
+      - /opt/stacks/apiary-sensors:/stack:ro
       - dionaea-lib:/dionaea
       - /opt/stacks/apiary/state/personas:/state
     # #3045 (#2825 repointed here on closure): measured, not assumed.
@@ -541,11 +543,9 @@ services:
   # every other init-wait-* replacement does.
   snare-clone:
     <<: *runtime-defaults
-    build:
-      context: ./snare
-      args:
-        PAGE_URL: portal.meridian.example
-        TANNER: tanner
+    # The image of sensor-snare: its page is what this job copies. Pinned by
+    # scripts/apiary_modules.py from modules/apiary-sensors.json (#5342).
+    image: ghcr.io/xore-inc/honeypot-snare@sha256:2ac7129524b3e65a6aae0be3f4e32bd336110469afbb795eba7c58028597d2f9
     container_name: hp-snare-clone
     restart: no
     command:

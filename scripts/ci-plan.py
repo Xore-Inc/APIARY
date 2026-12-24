@@ -55,6 +55,12 @@ AREAS: dict[str, tuple[str, ...]] = {
         "swarm/stacks/keycloak/",
         "swarm/stacks/vps-edge/",
     ),
+    "sensor-golden": (
+        ES_SETUP,
+        "modules/apiary-sensors.json",
+        "modules/lock.json",
+        "swarm/stacks/elk/",
+    ),
     "benchmark-corpus": (
         "analysis/ghidra/benchmarks/corpus/",
         "analysis/ghidra/benchmarks/polarity.py",

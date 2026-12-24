@@ -90,7 +90,8 @@ def test_checker_script_exists():
 
 def test_every_allowlist_entry_carries_a_written_reason(checker):
     assert checker.ALLOWED_FILES, "ALLOWED_FILES must not be empty -- an empty "
-    for relative, reason in checker.ALLOWED_FILES.items():
+    reasons = {k: v[1] for k, v in checker.HISTORY_ONLY.items()}
+    for relative, reason in {**checker.ALLOWED_FILES, **reasons}.items():
         assert reason.strip(), f"{relative} is allowlisted with no stated reason"
 
 
@@ -107,15 +108,12 @@ def test_every_allowlist_entry_exists_now_or_in_history(checker):
 
 
 def test_allowlist_has_no_wildcards(checker):
-    """Every entry is one exact path or one documented subtree prefix. A '*'
+    """Every entry is one exact path. A '*'
     would exempt every future file under a directory, which is the opposite
     of fail-closed."""
     for relative in checker.ALLOWED_FILES:
         assert "*" not in relative, f"{relative} is a wildcard, not an exact path"
-        assert not relative.endswith("/"), (
-            f"{relative} names a directory; the only subtree exemption is "
-            f"checker.HONEYFS_PREFIX, which is a prefix match by design"
-        )
+        assert not relative.endswith("/"), f"{relative} names a directory, and no subtree is exempt"
 
 
 # --- shallow clones: degrade loudly, never guess ------------------------------
@@ -342,26 +340,28 @@ def test_gate_flags_a_planted_secret_in_a_non_allowlisted_file(
     assert "deploy/config.txt" in captured.err
 
 
-def test_gate_allows_the_cowrie_honeyfs_decoys(checker, gitleaks, scratch_repo, capsys):
-    """The honeypot's fake filesystem is its product, not a leak. A decoy
-    credential under honeyfs/ must not fail the gate -- that is the
-    asymmetry the real cowrie deployment depends on."""
-    decoy = scratch_repo / (checker.HONEYFS_PREFIX + "opt/inference/.env")
-    decoy.parent.mkdir(parents=True)
-    decoy.write_text(
-        "# decoy served to attackers\n"
-        "JWT_SECRET=DECOY_ONLY_example_value\n"
-        'API_KEY="' + "".join(["0a1b", "2c3d", "4e5f", "6a7b", "8c9d"]) + '"\n',
-        encoding="utf-8",
-    )
-    _commit(scratch_repo, "plant a honeyfs decoy")
+def test_a_history_only_entry_covers_its_commit_and_not_the_path(
+    checker, gitleaks, scratch_repo, capsys, monkeypatch
+):
+    """The file left for another repository (#5342). A new secret under its old name is a leak."""
+    relative = "moved/credentials_test.go"
+    fixture = scratch_repo / relative
+    fixture.parent.mkdir(parents=True)
 
-    rc = _run(checker, scratch_repo, gitleaks)
-    captured = capsys.readouterr()
-    assert rc == 0, (
-        "the gate flagged a decoy under cowrie's honeyfs -- that subtree is "
-        f"bait by construction (stdout={captured.out!r} stderr={captured.err!r})"
-    )
+    def plant(*parts):
+        fixture.write_text('api_key = "' + "".join(parts) + '"\n', encoding="utf-8")
+        _commit(scratch_repo)
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=scratch_repo, capture_output=True, text=True
+        ).stdout.strip()
+
+    reviewed = plant("0a1b", "2c3d", "4e5f", "6a7b", "8c9d")
+    monkeypatch.setattr(checker, "HISTORY_ONLY", {relative: (reviewed, "a test value")})
+    assert _run(checker, scratch_repo, gitleaks) == 0, capsys.readouterr().err
+
+    plant("9d8c", "7b6a", "5f4e", "3d2c", "1b0a")
+    assert _run(checker, scratch_repo, gitleaks) == 1
+    assert relative in capsys.readouterr().err
 
 
 def test_gate_fails_closed_on_a_stale_allowlist_entry(

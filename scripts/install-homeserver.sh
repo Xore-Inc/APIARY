@@ -927,16 +927,15 @@ step_clone_repo() {
 MODULE_ORG="https://github.com/Xore-Inc"
 ANALYSIS_DIR="$(dirname "$REPO_DIR")/apiary-analysis"
 
-# A module repository (docs/MODULES.md), checked out beside REPO_DIR or in the
-# folder given, at the commit modules/lock.json pins. Its installers run from
-# there as root, so the
+# A module repository (docs/MODULES.md), checked out beside REPO_DIR at the
+# commit modules/lock.json pins. Its installers run from there as root, so the
 # checkout is made new every time and is put in place only when it is exactly
 # the pinned commit. The old folder is moved away first, to <repo>.previous:
 # the installer goes on after a failed step, and must not find it then. Nothing
 # may keep its state in either folder.
 step_module_checkout() {
-  local repo="$1" dir="${2:-$(dirname "$REPO_DIR")/$1}" commit new
-  mkdir -p "$(dirname "$dir")" || return 1
+  local repo="$1" commit dir new
+  dir="$(dirname "$REPO_DIR")/$repo"
   if [[ -e "$dir" ]]; then
     rm -rf "$dir.previous" && mv -T "$dir" "$dir.previous" || return 1
   fi
@@ -1693,8 +1692,8 @@ step_start_init() {
   # (geoipupdate, threat-cidrs-refresh) are the init stack (#4806); it needs
   # MaxMind credentials as secrets, see swarm/stacks/init/README.md.
   require_stack elasticsearch || return 1
-  # persona-apply reads the personas from this checkout (its compose.yml).
-  step_module_checkout apiary-sensors "$REPO_DIR/.modules/apiary-sensors" || return 1
+  # persona-apply reads the personas from this checkout and refuses any other commit.
+  step_module_checkout apiary-sensors || return 1
   if ! (cd /var/dockge/stacks/honeypot-init && with_retry 3 15 docker compose -f compose.yml up -d); then
     echo "honeypot-init: docker compose up -d failed" >&2
     return 1
@@ -2334,7 +2333,7 @@ step_ollama_model_pull() {
   fi
   model=$(jq -r '.slots.ghidra.artifact.tag // empty' "$ANALYSIS_DIR/ghidra/models/approved-models.json" 2>/dev/null)
   galah_model=$(sed -n 's/^[[:space:]]*-\{0,1\}[[:space:]]*LLM_MODEL[=:][[:space:]]*\(.*\)$/\1/p' \
-    "$REPO_DIR/.modules/apiary-sensors/addons/galah/stack.yml" 2>/dev/null | head -1)
+    "$(dirname "$REPO_DIR")/apiary-sensors/addons/galah/stack.yml" 2>/dev/null | head -1)
   for m in "$model" nomic-embed-text:latest "$galah_model"; do
     [[ -n "$m" ]] || continue
     if jq -e --arg m "$m" '.models[] | select(.name == $m)' <<<"$tags" >/dev/null; then

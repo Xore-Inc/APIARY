@@ -138,7 +138,9 @@ class WhatAPullRequestRuns(unittest.TestCase):
         self.assertEqual(self.pick("vps/portbridge/go.sum"), {"go"})
         self.assertEqual(self.pick("vps/portbridge/testdata/x"), {"go"})
         self.assertEqual(self.pick(ci.BACKEND + "src/main.rs"), {"backend-service"})
-        self.assertEqual(self.pick(ci.ES_SETUP), {"backend-service", "elasticsearch-tests"})
+        self.assertEqual(
+            self.pick(ci.ES_SETUP), {"backend-service", "elasticsearch-tests", "sensor-golden"}
+        )
 
     def test_doubt_selects_everything(self) -> None:
         for path in (
