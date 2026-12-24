@@ -17,6 +17,7 @@
 //! already works with intel labels with no frontend or API change, and
 //! this loop runs standalone in `backend-worker` — no request-serving path
 //! calls into it.
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
@@ -183,14 +184,33 @@ async fn run_classification(state: &AppState, prefixes: &[IntelPrefix]) {
     if buckets.len() as u32 >= IP_TERMS_SIZE {
         tracing::warn!(cap = IP_TERMS_SIZE, "threat-intel: distinct source IPs hit the terms cap this cycle, some may be skipped");
     }
-    let mut tagged = 0u64;
-    for bucket in buckets {
+    // One update per label, not per address: how many addresses show up is up
+    // to the senders, how many labels there are is up to the feeds. At most
+    // IP_TERMS_SIZE addresses, far below Elasticsearch's terms limit.
+    let mut by_label: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for bucket in &buckets {
         let Some(ip_text) = bucket["key"].as_str() else { continue };
         let Ok(addr) = ip_text.parse::<IpAddr>() else { continue };
         let Some(label) = classify(prefixes, addr) else { continue };
-        match tag_ip(state, ip_text, label, &since).await {
+        by_label.entry(label).or_default().push(ip_text);
+    }
+    let mut tagged = 0u64;
+    for (label, ips) in by_label {
+        match tag_ips(state, &ips, label, &since).await {
             Ok(updated) => tagged += updated,
-            Err(error) => tracing::warn!(%error, ip = ip_text, "threat-intel: tagging failed"),
+            // One document that cannot be written stops the whole update, so
+            // the addresses are then done one by one. After any other failure
+            // the next cycle tries again: a busy cluster is not asked more.
+            Err(error) if error.downcast_ref::<crate::es::UpdateRefused>().is_some_and(crate::es::UpdateRefused::is_about_a_document) => {
+                tracing::warn!(%error, label, addresses = ips.len(), "threat-intel: tagging failed, trying each address");
+                for ip in ips {
+                    match tag_ips(state, &[ip], label, &since).await {
+                        Ok(updated) => tagged += updated,
+                        Err(error) => tracing::warn!(%error, label, address = ip, "threat-intel: tagging failed"),
+                    }
+                }
+            }
+            Err(error) => tracing::warn!(%error, label, addresses = ips.len(), "threat-intel: tagging failed, left to the next cycle"),
         }
     }
     if tagged > 0 {
@@ -198,15 +218,15 @@ async fn run_classification(state: &AppState, prefixes: &[IntelPrefix]) {
     }
 }
 
-/// Sets `source.as.type` = `label` on every doc from `ip` within the
+/// Sets `source.as.type` = `label` on every doc from `ips` within the
 /// lookback window that doesn't already carry it — scoped by IP and time
 /// rather than a full index rewrite, and idempotent (a repeat run over the
 /// same window updates nothing further).
-async fn tag_ip(state: &AppState, ip: &str, label: &str, since: &str) -> anyhow::Result<u64> {
+async fn tag_ips(state: &AppState, ips: &[&str], label: &str, since: &str) -> anyhow::Result<u64> {
     let query = json!({
         "bool": {
             "filter": [
-                {"term": {"source.ip": ip}},
+                {"terms": {"source.ip": ips}},
                 {"range": {"@timestamp": {"gte": since}}},
             ],
             "must_not": [{"term": {"source.as.type": label}}],
@@ -244,10 +264,103 @@ async fn tag_ip(state: &AppState, ip: &str, label: &str, since: &str) -> anyhow:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{body::Bytes, extract::State, http::Uri, Json, Router};
+    use serde_json::Value;
+    use std::sync::{Arc, Mutex};
 
     fn prefix(cidr: &str, label: &str) -> IntelPrefix {
         let (network, bits) = parse_cidr(cidr).unwrap();
         IntelPrefix { network, bits, label: label.to_string() }
+    }
+
+    /// Answers the address search with 300 addresses in two feeds and records
+    /// every update.
+    async fn answer(State(updates): State<Arc<Mutex<Vec<Value>>>>, uri: Uri, body: Bytes) -> Json<Value> {
+        if uri.path().ends_with("/_update_by_query") {
+            updates.lock().unwrap().push(serde_json::from_slice(&body).unwrap());
+            return Json(json!({"updated": 1}));
+        }
+        let ips = (0..150).flat_map(|n| [format!("198.51.100.{n}"), format!("203.0.113.{n}")]);
+        let buckets: Vec<Value> = ips.chain(["192.0.2.1".to_string()]).map(|ip| json!({"key": ip, "doc_count": 1})).collect();
+        Json(json!({"aggregations": {"ips": {"buckets": buckets}}}))
+    }
+
+    #[tokio::test]
+    async fn one_update_per_label_however_many_addresses() {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let app = Router::new().fallback(answer).with_state(updates.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let log = std::env::temp_dir().join(format!("threat-intel-{}-{}", std::process::id(), addr.port()));
+        let state = AppState {
+            es: Arc::new(crate::es::Es::connect(&format!("http://{addr}")).unwrap()),
+            trust: Arc::new(crate::trust::Trust::bff_only(None)),
+            audit: Arc::new(crate::audit::AuditLogger::new(&log)),
+            config_history: Arc::new(crate::config_history::ConfigHistory::new(log.with_extension("history"))),
+            observability: Arc::new(crate::obs::Obs::new(String::new())),
+        };
+        let prefixes = [prefix("198.51.100.0/24", "tor-exit"), prefix("203.0.113.0/24", "blocklist:x")];
+        run_classification(&state, &prefixes).await;
+        let mut seen: Vec<(String, usize)> = updates
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|update| {
+                let label = update["script"]["params"]["label"].as_str().unwrap().to_string();
+                (label, update["query"]["bool"]["filter"][0]["terms"]["source.ip"].as_array().map_or(1, Vec::len))
+            })
+            .collect();
+        seen.sort();
+        assert_eq!(seen, [("blocklist:x".to_string(), 150), ("tor-exit".to_string(), 150)]);
+    }
+
+    /// Runs one cycle over a store that refuses every update naming one
+    /// address with `status`; says how many updates it was sent and how many it
+    /// took.
+    async fn cycle_with_a_refusal(status: u16) -> (usize, usize) {
+        let (updates, sent) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(0)));
+        let counted = sent.clone();
+        let app = Router::new()
+            .fallback(move |state: State<Arc<Mutex<Vec<Value>>>>, uri: Uri, body: Bytes| {
+                let counted = counted.clone();
+                async move {
+                    let update = uri.path().ends_with("/_update_by_query");
+                    *counted.lock().unwrap() += usize::from(update);
+                    if update && String::from_utf8_lossy(&body).contains("\"198.51.100.7\"") {
+                        return (axum::http::StatusCode::from_u16(status).unwrap(), Json(json!({"error": "refused"})));
+                    }
+                    (axum::http::StatusCode::OK, answer(state, uri, body).await)
+                }
+            })
+            .with_state(updates.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let log = std::env::temp_dir().join(format!("threat-intel-{}-{}", std::process::id(), addr.port()));
+        let state = AppState {
+            es: Arc::new(crate::es::Es::connect(&format!("http://{addr}")).unwrap()),
+            trust: Arc::new(crate::trust::Trust::bff_only(None)),
+            audit: Arc::new(crate::audit::AuditLogger::new(&log)),
+            config_history: Arc::new(crate::config_history::ConfigHistory::new(log.with_extension("history"))),
+            observability: Arc::new(crate::obs::Obs::new(String::new())),
+        };
+        run_classification(&state, &[prefix("198.51.100.0/24", "tor-exit")]).await;
+        let taken = updates.lock().unwrap().len();
+        let sent = *sent.lock().unwrap();
+        (sent, taken)
+    }
+
+    #[tokio::test]
+    async fn a_document_that_cannot_be_written_holds_back_its_own_address_only() {
+        assert_eq!(cycle_with_a_refusal(400).await, (151, 149), "every address but the one whose document fails");
+    }
+
+    #[tokio::test]
+    async fn a_busy_or_failing_store_is_not_asked_once_per_address() {
+        for status in [429, 500, 503] {
+            assert_eq!(cycle_with_a_refusal(status).await, (1, 0), "{status}");
+        }
     }
 
     #[test]

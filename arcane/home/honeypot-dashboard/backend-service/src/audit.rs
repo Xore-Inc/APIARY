@@ -132,8 +132,11 @@ pub struct AuditQuery {
 pub async fn list(State(state): State<AppState>, Query(query): Query<AuditQuery>) -> Json<Value> {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let events = state.audit.read(500);
+    // What was done with the canarytokens is an administrator's to read.
+    let viewer = crate::credential_view::accounts_only();
     let filtered: Vec<Value> = events
         .into_iter()
+        .filter(|event| !viewer || !event["action"].as_str().is_some_and(|action| action.starts_with("canarytokens.")))
         .filter(|event| match query.action.as_deref() {
             Some(action) => event["action"].as_str() == Some(action),
             None => true,
