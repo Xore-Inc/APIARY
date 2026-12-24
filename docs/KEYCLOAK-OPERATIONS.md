@@ -69,6 +69,36 @@ sudo install -d -m 750 /var/dockge/stacks/honeypot-keycloak/secrets
 sudo install -d -m 755 /var/dockge/stacks/honeypot-keycloak/theme
 ```
 
+### Files on the homeserver
+
+Nothing copies `keycloak/` by itself: the Arcane sync `honeypot-keycloak` is gone,
+and `swarm-keycloak` deploys the stack file, which redeploys Keycloak and copies
+none of these files. After a merge that changes `arcane/home/honeypot-keycloak/keycloak/`,
+an operator copies the directory. That is also how `restore.sh` and
+`sync-client-secrets.sh` get up to date: a restore runs the copy on the host, so an
+old one shows only when it is needed. From a clone, first what differs:
+
+```bash
+git fetch origin main
+git archive origin/main arcane/home/honeypot-keycloak/keycloak | ssh homeserver '
+  new=$(mktemp -d) && tar -x -C "$new" --strip-components=3 &&
+  sudo diff -r "$new/keycloak" /var/dockge/stacks/honeypot-keycloak/keycloak; rm -rf "$new"'
+```
+
+Then the copy, after a backup of the old files:
+
+```bash
+git archive origin/main arcane/home/honeypot-keycloak/keycloak | ssh homeserver '
+  sudo cp -a /var/dockge/stacks/honeypot-keycloak/keycloak "/var/backups/keycloak-files-$(date -u +%Y%m%dT%H%M%SZ)" &&
+  sudo tar -x -C /var/dockge/stacks/honeypot-keycloak --strip-components=3 --no-same-owner --no-same-permissions'
+```
+
+Compare again: only files that exist on the host alone may be left. The copy
+restarts nothing and changes no setting of a running realm; the scripts do that
+when an operator runs them. `.env`, `secrets/` and `theme/` are not touched.
+
+### Host settings
+
 Copy `arcane/home/honeypot-keycloak/.env.example` to `.env` and set host-local values:
 
 ```dotenv
