@@ -192,7 +192,10 @@ mod credential_view_tests {
         let full = render_rows(&hits).join("\n");
         let accounts = crate::credential_view::scope(true, async { render_rows(&hits) }).await.join("\n");
         assert!(full.contains("Live-Pa55"));
-        assert!(!accounts.contains("Live-Pa55"), "{accounts}");
+        assert!(
+            !accounts.contains("Live-Pa55"),
+            "the viewer rows hold the password"
+        );
         assert!(accounts.contains("root"));
     }
 
