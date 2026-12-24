@@ -1855,11 +1855,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           uv pip install -q pyyaml jsonschema==4.26.0
+          commit=$(jq -er '."apiary-sensors".commit' modules/lock.json)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::apiary-sensors is not pinned at a full commit"; exit 1; }
           sensors="$RUNNER_TEMP/apiary-sensors"
           rm -rf "$sensors"
           git init -q "$sensors"
-          git -C "$sensors" fetch -q --depth 1 https://github.com/Xore-Inc/apiary-sensors.git \
-            "$(jq -er '."apiary-sensors".commit' modules/lock.json)"
+          git -C "$sensors" fetch -q --depth 1 https://github.com/Xore-Inc/apiary-sensors.git "$commit"
           git -C "$sensors" checkout -q --detach FETCH_HEAD
           python "$sensors/tools/contracts.py" pin "$GITHUB_SHA"
           "$sensors/tools/golden/test_golden.sh"
