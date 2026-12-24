@@ -75,10 +75,10 @@ exit 1
 """
 
 # #3312: a real `ss` that answers, so the sshd check has something to judge.
-# FAKE_SS_22 is the port-22 line; unset means nothing is listening on :22.
+# Nothing listens on :22 here; who reaches a listener is tested in
+# scripts/tests/test_5118_audit_ssh_reach.py.
 FAKE_SS = """#!/usr/bin/env bash
 [ -n "${FAKE_SS_BROKEN:-}" ] && exit 1
-[ -n "${FAKE_SS_22:-}" ] && echo "LISTEN 0 128 $FAKE_SS_22 0.0.0.0:*"
 exit 0
 """
 
@@ -420,14 +420,6 @@ def test_sshd_check_says_so_when_ss_cannot_run(fake_bin, tmp_path):
     assert "not a pass" in result.stdout
     assert "0 unmeasured" not in result.stdout
     assert "check(s) could not be measured at all" in result.stdout
-
-
-@pytest.mark.skipif(not SANDBOX_OK, reason="needs a user+mount namespace to stage /var/run/libvirt")
-def test_sshd_on_a_honeypot_facing_address_is_still_a_fault(fake_bin, tmp_path):
-    """Splitting the stages must not weaken the finding that matters."""
-    result = _run(fake_bin, tmp_path, state="healthy", extra_env={"FAKE_SS_22": "10.8.0.2:22"})
-    assert "sshd appears to be listening on a honeypot-facing address" in result.stdout
-    assert result.returncode == 1, result.stdout
 
 
 @pytest.mark.skipif(not SANDBOX_OK, reason="needs a user+mount namespace to stage /var/run/libvirt")

@@ -128,6 +128,7 @@ class HostFileManifestTest(unittest.TestCase):
             "# c\n\nhomeserver\t/opt/x/a.py\tanalysis/a.py\nvps\t/etc/b.service\tvps/b.service\n",
             "Xore-Inc/APIARY",
         )
+        self.assertEqual({w.repo for w in got}, {"Xore-Inc/APIARY"})
         self.assertEqual(
             [(w.host, w.name, w.repo_path, w.required) for w in got],
             [
@@ -135,6 +136,10 @@ class HostFileManifestTest(unittest.TestCase):
                 (ldc.VPS_HOST, "/etc/b.service", "vps/b.service", True),
             ],
         )
+
+    def test_a_row_can_name_a_file_of_another_repository(self) -> None:
+        (w,) = ldc.parse_manifest("homeserver\t/opt/a.py\to/n:feeds/a.py\n", "Xore-Inc/APIARY")
+        self.assertEqual((w.repo, w.repo_path), ("o/n", "feeds/a.py"))
 
     def test_a_malformed_row_is_refused_not_skipped(self) -> None:
         for bad in (
@@ -152,7 +157,8 @@ class HostFileManifestTest(unittest.TestCase):
         self.assertGreater(len(rows), 100)
         self.assertEqual(len({(w.host, w.live_path) for w in rows}), len(rows))
         for w in rows:
-            self.assertTrue((ROOT / w.repo_path).is_file(), w.repo_path)
+            if w.repo == "Xore-Inc/APIARY":
+                self.assertTrue((ROOT / w.repo_path).is_file(), w.repo_path)
 
 
 class ClassifyTest(unittest.TestCase):

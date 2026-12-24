@@ -421,8 +421,8 @@ freshness alarm are in "Upstream feeds" below.
 ## Upstream feeds: schedule, YARA, Sigma, freshness (#4339)
 
 Fresh upstream rules and knowledge first; custom rules only for gaps.
-`scripts/install-upstream-feeds.sh` (homeserver, re-run after a `git pull`,
-replaced files kept as `*.bak-feeds-<ts>`) installs the scripts under
+`feeds/install-upstream-feeds.sh` of `Xore-Inc/apiary-analysis` (homeserver, re-run after a `git pull`;
+the copies in this repository are older and are not installed any more; replaced files kept as `*.bak-feeds-<ts>`) installs the scripts under
 `/usr/local/libexec/apiary-feeds`, builds the `apiary-sigma` image (pySigma +
 Elasticsearch backend, hash-pinned wheels, `analysis/sigma/`) and four timers (the fourth,
 `apiary-reputation-lookup`, is described under "Reputation feeds and lookup services"):
@@ -665,7 +665,8 @@ scripts/live-file-drift-check.py --vps-only          # no Arcane key needed
 ```
 
 Installed host files (#4418) are watched the same way: every row of
-`scripts/host-files.manifest` (host, live path, repo path on `main`) is compared
+`scripts/host-files.manifest` (host, live path, repo path on `main`, or `owner/name:path` for a file
+of another repository) is compared
 by sha256, so a worker, libexec script, sandbox host file or systemd unit that was
 installed from an older commit (or edited in place) shows as drift after the 24 h
 grace. Add a row when an installer starts putting a new file on a host; files that

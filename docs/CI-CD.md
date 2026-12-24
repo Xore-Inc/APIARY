@@ -333,9 +333,9 @@ the list yet (#5121).
 
 | step | what happens |
 |---|---|
-| plan (daily 02:20 UTC, push to `main` under `base-images/`, manual) | a definition is rebuilt when no consumer pins it yet, its pinned output was built from another Dockerfile (label `apiary.base-image.definition`), its upstream tag moved to a new digest, its pinned output has fixable CRITICAL/HIGH findings now, or fixable MEDIUM ones in the distribution's packages (or cannot be measured), or its newest build is older than 14 days (at most the four oldest per run). A manual run with `force` rebuilds all. A MEDIUM finding in a part the vendor bundles starts no rebuild, because a rebuild does not change that part. |
+| plan (daily 02:20 UTC, push to `main` under `base-images/`, manual) | a definition is rebuilt when no consumer pins it yet, its pinned output was built from another Dockerfile (label `apiary.base-image.definition`), its upstream tag moved to a new digest, its pinned output has fixable CRITICAL/HIGH findings now, or cannot be measured, or has fixable MEDIUM ones in the distribution's packages and was not rebuilt in the last three days, or its newest build is older than 14 days (at most the four oldest per run). A manual run with `force` rebuilds all. A MEDIUM finding in a part the vendor bundles starts no rebuild, because a rebuild does not change that part. |
 | build | `--pull --no-cache`, pushed as `<tag>` and `<tag>-<run id>`, scanned with the gate's flags (a dirty image fails its row and is not re-pinned), digest-bound SBOM uploaded with the digest. On a pull request only the definitions it changes are built and scanned, without pushing (one small one when it changes the loop itself); all of them take two hours. |
-| re-pin | an age rebuild that changed no package moves no pin. The other clean digests replace every digest-pinned consumer ref of the upstream `repo:tag` (any spelling) and of the derived image, in Dockerfiles, compose/stack files, shell, units and Python outside `base-images/`, docs and tests. In a vendored tree only a ref that is already ours moves. `base-golang` also moves in the definitions that compile with it (arkime, oauth2-proxy), because a Go program carries the standard library it was built with; the next run rebuilds them. A moved upstream digest is written into the definition. The PR (label `base-image-repin`) supersedes any older open one and names rows that were rebuilt but not clean. |
+| re-pin | a rebuild for age or a medium finding that changed no package moves no pin. The other clean digests replace every digest-pinned consumer ref of the upstream `repo:tag` (any spelling) and of the derived image, in Dockerfiles, compose/stack files, shell, units and Python outside `base-images/`, docs and tests. In a vendored tree only a ref that is already ours moves. `base-golang` also moves in the definitions that compile with it (arkime, oauth2-proxy), because a Go program carries the standard library it was built with; the next run rebuilds them. A moved upstream digest is written into the definition. The PR (label `base-image-repin`) supersedes any older open one and names rows that were rebuilt but not clean. |
 
 Keycloak is held back (`HOLD` in `scripts/base-images.py`): a restart signs people
 out, so its owner decides when. The run reports what its pin misses, but moves
@@ -744,6 +744,11 @@ run on `main` every image has the tag `:sha-<short>` of that commit, and `:main`
 and `:latest` point at the same digests. A release tag builds everything and
 adds `:<tag>`.
 
+Some images come from another repository since #4111: `PUBLISHED_ELSEWHERE` in
+`scripts/check-swarm-images.py` names them, and a row for one of them here fails the
+check. The four sandbox images come from
+[apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox).
+
 ### Only changed images are built (#4995)
 
 The `scope` job (`scripts/container-image-plan.py plan`) decides which images a
@@ -871,7 +876,7 @@ reads it from the `Containers` run for the commit it pins, for example:
 ```sh
 gh run list --workflow containers.yml --branch main --status success -L 1
 gh run download <run-id> -n image-digests
-jq -r '.images["ghosts-api"].ref' image-digests.json
+jq -r '.images["cowrie"].ref' image-digests.json
 ```
 
 Sensor add-ons (#4112) that are cut over (`status: enabled` in `addons/<name>/addon.yaml`)
