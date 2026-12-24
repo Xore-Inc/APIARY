@@ -1,0 +1,6 @@
+[default]
+locale = "en-gb"
+
+[default.extend-words]
+# Names of tools and protocols
+hashi = "hashi"

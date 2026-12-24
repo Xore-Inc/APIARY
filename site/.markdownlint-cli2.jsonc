@@ -1,0 +1,14 @@
+{
+  // Only the pages on the site. The rest of docs/ is being rewritten (#5071).
+  "globs": ["../docs/index.md", "../docs/{start,use,operate,understand,reference,contribute}/**/*.md"],
+  "config": {
+    "default": true,
+    "line-length": false,
+    "table-column-style": false,
+    // The title comes from the first lines of the page, so text starts at ##.
+    "first-line-heading": false,
+    "no-inline-html": { "allowed_elements": ["kbd", "br", "details", "summary"] },
+    "no-duplicate-heading": { "siblings_only": true },
+    "descriptive-link-text": true
+  }
+}

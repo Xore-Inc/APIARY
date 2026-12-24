@@ -1,0 +1,61 @@
+name: Documentation report
+
+# Once a week: links to other sites that no longer work, and pages that
+# describe a file which changed after them (#5071). Both are hints, so they
+# go to one issue instead of failing a pull request.
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: docs-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Links to other sites
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --no-progress --scheme https --max-concurrency 8 --timeout 30 --accept 200..=299,403,429 README.md docs/index.md "docs/{start,use,operate,understand,reference,contribute}/**/*.md"
+          output: links.md
+          fail: false
+
+      - name: Put the report into one issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          title="Documentation report"
+          {
+            python3 site/scripts/freshness.py
+            echo
+            echo "### Links to other sites"
+            echo
+            grep -v '^# ' links.md || echo "All of them work."
+            echo
+            echo "Written by \`docs-report.yml\` on $(date -u +%F)."
+          } | head -c 60000 > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          number=$(gh issue list --state open --author "app/github-actions" --search "in:title \"$title\"" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file report.md
+          else
+            gh issue create --title "$title" --label documentation --body-file report.md
+          fi

@@ -114,6 +114,11 @@ contract_schema!(
 );
 
 contract_schema!(
+    /// The SHA-256 of a signing certificate.
+    CertificateFingerprint = json!({"type": "string", "pattern": "^[0-9a-fA-F]{64}$"})
+);
+
+contract_schema!(
     /// The `{sha}` segment on the Ghidra, RevDeck, CAPE and GitHub-analysis
     /// routes: 8 to 64 hex characters.
     AnalysisSha = json!({"type": "string", "pattern": "^[0-9a-fA-F]{8,64}$"})

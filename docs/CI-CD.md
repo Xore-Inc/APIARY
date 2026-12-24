@@ -2611,3 +2611,12 @@ and a review trigger; when the trigger fires, move it or write down why not.
 | conpot (`arcane/home/honeypot-conpot/conpot/Dockerfile`) | Already installs with `uv pip install --override`, but unhashed: two of conpot's own dependencies are git URLs, which a `--require-hashes` install rejects. pip only bootstraps the pinned uv. | Every `CONPOT_REF` bump: if the dependencies are PyPI releases at that ref, compile a lock and switch to `--require-hashes`. |
 | ghidra-statictools (`analysis/ghidra/statictools/Dockerfile`) | ssdeep is sdist-only and needs libfuzzy at metadata time, so a lock cannot be compiled on a plain runner. The tool pins (lief, capa, floss) are exact; the rest resolve at build time. Python is held below 3.15 by #4007. | ssdeep (or its replacement) publishes a wheel, or #4007 moves statictools to 3.15; compile the lock then, in a build stage that has libfuzzy. |
 | sandbox `install-worker.sh` scripts (`sandbox/windows`, `sandbox/ghosts`) | They install pywinrm, paramiko and python-evtx system-wide on the host; a hash-locked system install would replace RPM-owned requests and urllib3. | The installers move the worker into its own venv (then lock it with `uv pip compile --generate-hashes`), or the host Python changes. |
+
+## Documentation checks (pages.yml)
+
+The documentation site in `site/` is checked by the `docs` job of `pages.yml`
+on pull requests that touch `docs/`, `site/` or `scripts/check-doc-links.py`.
+That job always runs on GitHub's machines: it installs the site's packages and
+a browser, which have no place on a home-network runner. It is not put into the
+published artifact, so merging this workflow does not put the documentation
+online; publishing it is a separate step.
