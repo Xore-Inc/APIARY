@@ -840,6 +840,7 @@ impl Es {
     async fn search_with_policy(&self, indices: &[&str], mut body: Value, strict: bool) -> anyhow::Result<Value> {
         absolute_time(&mut body, chrono::Utc::now());
         crate::viewer_search::define(&mut body);
+        crate::canary_values::narrow(&mut body);
         let aggregation_only = body.get("size").and_then(Value::as_u64) == Some(0);
         let aggregations = aggregation_names(&body);
         let request_cache = if aggregation_only { "true" } else { "false" };
@@ -901,6 +902,7 @@ impl Es {
             }
         };
         crate::viewer_search::define(&mut body);
+        crate::canary_values::narrow(&mut body);
         body["size"] = Value::from(size);
         body["pit"] = json!({"id": pit, "keep_alive": crate::store_window::CURSOR_KEEP_ALIVE});
         if let Some(sort) = search_after {

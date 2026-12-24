@@ -26,6 +26,43 @@ use crate::{audit, config_history, es, obs, AppState};
 
 const BFF: &str = "bff-token-for-tests-0123456789abcdef";
 const TOKEN_ID: &str = "hushtoken0123456789abcdef";
+/// A minted token that has not fired: only other sources name it.
+const VEILED: &str = "veiledtoken0123456789abcd";
+/// Under the zone of the DNS tokens, without being a minted one.
+const ZONE: &str = "dns.canary.test";
+
+/// The documents of sources other than a firing that name a token.
+fn elsewhere() -> Vec<Value> {
+    let (path, host) = (format!("/x/{VEILED}/a.gif"), format!("{VEILED}.{ZONE}"));
+    let url = format!("https://canary.test{path}");
+    let document = |index: &str, id: &str, sensor: &str, fields: Value| {
+        let mut source = json!({"@timestamp": "2026-12-01T10:00:00.000Z", "event": {"sensor": sensor, "kind": "event", "id": id},
+            "source": {"ip": "192.0.2.7"}, "note": "marigold"});
+        source.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        json!({"_index": index, "_id": id, "_source": source, "sort": [1, id]})
+    };
+    vec![
+        document("traefik-v1-2026.12.01", "proxy", "traefik", json!({
+            "url": {"path": path, "domain": host, "original": url}, "http": {"request": {"referrer": url}}, "user_agent": {"original": format!("marigold {VEILED}")},
+        })),
+        document("suricata-v2-2026.12.01", "wire", "suricata", json!({
+            "dns": {"question": {"name": host.to_ascii_uppercase()}},
+            "suricata": {"http": {"url": path, "hostname": "canary.test"}, "alert": {"signature": format!("marigold {VEILED}")}},
+        })),
+        document("zeek-v1-2026.12.01", "names", "zeek", json!({"zeek": {"query": format!("ab12.g12.{host}"), "uri": path}})),
+        document("honeypot-v2-2026.12.01", "typed", "cowrie", json!({"honeypot": {
+            "sensor": "cowrie", "src_ip": "192.0.2.7", "session": "s-typed", "eventid": "cowrie.command.input",
+            "input": format!("wget {url}; ping never-minted.{ZONE}"), "payload_printable": format!("GET {path} HTTP/1.1\r\nHost: {host}"),
+            "path": path, "message": format!("CMD: curl {url}"),
+        }, "process": {"command_line": format!("curl {url}")}})),
+    ]
+}
+
+/// What a viewer's answer names a token with, if it does.
+fn names_a_token(text: &str) -> Option<usize> {
+    let lower = text.to_ascii_lowercase();
+    ["hush", "veiledtoken", "never-minted."].iter().filter_map(|secret| lower.find(secret)).min()
+}
 
 fn planted() -> Vec<Value> {
     let event = |id: &str, sensor: &str, honeypot: Value| {
@@ -68,6 +105,9 @@ fn planted() -> Vec<Value> {
             "indicators": [{"kind": "password", "value": "hush-m"}, {"kind": "ip", "value": "192.0.2.7"}],
         }}),
     ]
+    .into_iter()
+    .chain(elsewhere())
+    .collect()
 }
 
 /// The values a document holds in an indexed field.
@@ -182,17 +222,47 @@ fn aggregations(asked: &Value, docs: &[Value]) -> Value {
     Value::Object(out)
 }
 
-async fn stub() -> String {
-    let app = Router::new().fallback(|uri: axum::http::Uri, body: String| async move {
+/// Every request the stub was sent: its path and body.
+type Asked = Arc<std::sync::Mutex<Vec<(String, String)>>>;
+
+async fn stub(asked: Asked) -> String {
+    let app = Router::new().fallback(move |uri: axum::http::Uri, body: String| async move {
+        asked.lock().unwrap().push((uri.path().to_string(), body.clone()));
         let planted = planted();
         let search = |asked: &Value| {
             let docs = narrowed(&planted, &asked["query"]);
             let hits = json!({"total": {"value": docs.len(), "relation": "eq"}, "max_score": 1, "hits": docs});
-            json!({"took": 1, "timed_out": false, "_shards": {"total": 1, "successful": 1, "failed": 0}, "pit_id": "pit", "status": 200,
+            json!({"took": 1, "_scroll_id": "scroll", "timed_out": false, "_shards": {"total": 1, "successful": 1, "failed": 0}, "pit_id": "pit", "status": 200,
                 "hits": hits, "aggregations": aggregations(asked.get("aggs").unwrap_or(&asked["aggregations"]), &docs)})
         };
         let path = uri.path();
-        let answer = if path.ends_with("/_msearch") {
+        let one = |source: Value| json!({"_index": "stub", "_id": "stored", "found": true, "_seq_no": 1, "_primary_term": 1, "_source": source});
+        let answer = if path.starts_with("/dashboard-canarytokens-v1/") {
+            let record = one(json!({"id": VEILED, "hostname": format!("{VEILED}.{ZONE}"), "token_url": format!("https://canary.test/x/{VEILED}/a.gif")}));
+            json!({"hits": {"total": {"value": 1, "relation": "eq"}, "hits": [record]}})
+        } else if path.starts_with("/dashboard-payload-bytes-v1/") {
+            let bytes = format!("GET /x/{VEILED}/a.gif HTTP/1.1\r\nHost: {VEILED}.{ZONE}\r\n");
+            one(json!({"data_base64": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)}))
+        } else if path.starts_with("/dashboard-reports-definitions-v1/_doc/") {
+            one(json!({"payload": {"definitions": [{"id": "events", "name": "marigold", "template": "executive", "theme": "dark",
+                "scope": {"text": format!("marigold {VEILED}")}}]}}))
+        } else if path.starts_with("/reporter-metrics-v1/") {
+            let record = one(json!({"updated_at": "2026-12-01T10:00:00.000Z", "reporter_metrics": {"sent": {"marigold": 1}, "last": format!("https://canary.test/x/{VEILED}/a.gif")}}));
+            json!({"hits": {"total": {"value": 1, "relation": "eq"}, "hits": [record]}})
+        } else if path.starts_with("/dashboard-generated-reports-v1/") {
+            let title = format!("marigold https://canary.test/x/{VEILED}/a.gif");
+            let record = one(json!({"id": "events", "name": title, "template": "executive", "theme": "dark", "title": title, "size_bytes": 3,
+                "created_at": "2026-12-01T10:00:00.000Z", "origin": "manual", "pdf_base64": "cGRm"}));
+            json!({"hits": {"total": {"value": 1, "relation": "eq"}, "hits": [record]}})
+        } else if path.starts_with("/dashboard-ml-anomaly-ack-v1/") {
+            json!({"_scroll_id": "scroll", "timed_out": false, "_shards": {"total": 1, "successful": 1, "failed": 0},
+                "hits": {"total": {"value": 0, "relation": "eq"}, "hits": []}, "aggregations": {"visible": {"doc_count": 0, "rows": {"hits": {"hits": []}}}}})
+        } else if path.starts_with("/cape-analysis-v1/_doc/") {
+            one(json!({"target_url": format!("marigold https://canary.test/x/{VEILED}/a.gif"), "file": {"name": format!("{VEILED}.{ZONE}")}}))
+        } else if path.starts_with("/attackers-v1/") && body.contains(r#""term":{"id":"identity"}"#) {
+            let entity = planted.iter().find(|doc| doc["_id"] == "identity").cloned().unwrap_or_default();
+            json!({"hits": {"total": {"value": 1, "relation": "eq"}, "hits": [entity]}})
+        } else if path.ends_with("/_msearch") {
             let bodies = body.lines().skip(1).step_by(2).map(|line| search(&serde_json::from_str(line).unwrap_or(Value::Null)));
             json!({"took": 1, "responses": bodies.collect::<Vec<_>>()})
         } else if path.contains("/_doc/") || path.contains("/_source/") {
@@ -227,7 +297,7 @@ fn values(parameter: &str) -> Vec<String> {
     let mut values: Vec<String> = ["192.0.2.7", "login", "request", "declared", "firing", "identity", "events", "ip"].map(String::from).to_vec();
     values.push("a".repeat(64));
     if parameter == "kind" {
-        values.extend(["username", "password", "credential", "command", "domain", "url", "fingerprint"].map(String::from));
+        values.extend(["username", "password", "credential", "command", "domain", "url", "fingerprint", "sandbox", "cape"].map(String::from));
     }
     if parameter == "id" {
         values.extend(["ip:192.0.2.7", "sensor:cowrie", "ioc:username:marigold", "cluster:username:marigold", "session:s-login"].map(String::from));
@@ -236,7 +306,7 @@ fn values(parameter: &str) -> Vec<String> {
         values = planted().iter().filter_map(|doc| doc["_source"]["event"]["sensor"].as_str().map(String::from)).collect();
     }
     if parameter == "name" {
-        values = ["ml-anomalies", "llm-analysis", "agent-campaigns", "yara", "sandbox-runs", "ghidra-runs", "static-analysis", "revdeck", "cape",
+        values = ["report.txt", "summary.json", "iocs.csv", "ml-anomalies", "llm-analysis", "agent-campaigns", "yara", "sandbox-runs", "ghidra-runs", "static-analysis", "revdeck", "cape",
             "github-analysis", "workbench-runs", "generated-reports", "report-definitions", "intelligence", "canarytokens", "dead-letters", "problem-reports"]
             .map(String::from)
             .to_vec();
@@ -272,7 +342,13 @@ fn addresses(path: &str, operation: &Value) -> BTreeSet<String> {
         .flat_map(|parameter| {
             let name = parameter["name"].as_str().unwrap();
             let listed = parameter["schema"]["enum"].as_array().into_iter().flatten().filter_map(move |value| value.as_str().map(|value| format!("{name}={value}")));
-            listed.chain((name == "q").then(|| "q=marigold".to_string()))
+            let example = match name {
+                "q" => Some("q=marigold"),
+                "id" => Some("id=identity"),
+                "sensor" => Some("sensor=cowrie"),
+                _ => None,
+            };
+            listed.chain(example.map(String::from))
         })
         .collect();
     let mut out = BTreeSet::from([path.to_string()]);
@@ -293,14 +369,21 @@ fn addresses(path: &str, operation: &Value) -> BTreeSet<String> {
 struct Walk {
     app: Router,
     signer: Signer,
+    state: AppState,
+    asked: Asked,
 }
 
 impl Walk {
     async fn new() -> Self {
+        let asked = Asked::default();
+        Walk::over(stub(asked.clone()).await, asked)
+    }
+
+    fn over(elasticsearch: String, asked: Asked) -> Self {
         let signer = Signer::generate();
         let file = |name: &str| std::env::temp_dir().join(format!("apiary-stored-documents-{}-{name}.jsonl", std::process::id()));
         let state = AppState {
-            es: Arc::new(es::Es::connect(&stub().await).expect("client")),
+            es: Arc::new(es::Es::connect(&elasticsearch).expect("client")),
             trust: Arc::new(Trust {
                 bff: Some(Rotating::new(BFF.into())),
                 mode: AssertionMode::Enforce,
@@ -313,7 +396,7 @@ impl Walk {
             config_history: Arc::new(config_history::ConfigHistory::new(file("history"))),
             observability: Arc::new(obs::Obs::new(String::new())),
         };
-        Walk { app: crate::router(state), signer }
+        Walk { app: crate::router(state.clone()), signer, state, asked }
     }
 
     /// Status and text of one read. A stream is read for as long as it takes to
@@ -351,18 +434,25 @@ impl Walk {
 async fn no_read_route_hands_a_viewer_what_a_stored_document_withholds() {
     let walk = Walk::new().await;
     let document = crate::openapi::document();
-    let (mut leaks, mut carried) = (Vec::new(), BTreeSet::new());
+    let (mut leaks, mut carried, mut answered) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
     for (path, item) in document["paths"].as_object().expect("paths") {
         let Some(operation) = item.get("get") else { continue };
         for address in addresses(path, operation) {
             let (status, text) = walk.get("viewer", &address).await;
             // Anywhere in the answer, in any case, whatever the field is called.
-            if let Some(at) = text.to_ascii_lowercase().find("hush") {
+            if let Some(at) = names_a_token(&text) {
                 let from = (0..=at.saturating_sub(90)).rev().find(|from| text.is_char_boundary(*from)).unwrap_or(0);
                 leaks.push(format!("{address} ({status}): ...{}", text[from..].chars().take(130).collect::<String>()));
             }
+            if status == StatusCode::OK {
+                answered.insert(path.as_str());
+            }
             if status == StatusCode::OK && text.contains("marigold") {
                 carried.insert(path.as_str());
+            }
+            if std::env::var_os("WALK").is_some() {
+                let (status, text) = if status == StatusCode::OK { (status, text) } else { walk.get("admin", &address).await };
+                eprintln!("WALK {status} {address} {}", text.chars().take(300).collect::<String>().replace('\n', " "));
             }
         }
     }
@@ -371,6 +461,14 @@ async fn no_read_route_hands_a_viewer_what_a_stored_document_withholds() {
     // cluster may be behind it. Its rows have their own test (live.rs).
     for path in ["/api/v1/events", "/api/v1/event/{id}", "/api/v1/sources/{ip}/events", "/api/v1/sources/{ip}/timeline", "/api/v1/payloads/{id}/delivery"] {
         assert!(carried.contains(path), "{path} carries no document: {carried:?}");
+    }
+    // The reads that need documents of their own shape.
+    for path in [
+        "/api/v1/attackers/{id}/events", "/api/v1/attackers-graph", "/api/v1/charts/attacker-fusion", "/api/v1/ml-anomalies/page", "/api/v1/ml-anomalies/stats", "/api/v1/reporter-stats", "/api/v1/reports/definitions",
+        "/api/v1/reports/definitions/{id}", "/api/v1/reports/history", "/api/v1/reports/page", "/api/v1/run-reports/{kind}/{id}/export/{name}",
+        "/api/v1/payloads/{hash}/raw", "/api/v1/export/events.csv",
+    ] {
+        assert!(answered.contains(path), "{path} did not answer 200: {answered:?}");
     }
     assert!(carried.len() >= 40, "only {} routes carried a document: {carried:?}", carried.len());
     // The grouped answers are read too: their rows are what the buckets hold.
@@ -397,7 +495,8 @@ async fn a_raw_document_says_where_something_is_hidden() {
                 assert_eq!(status, StatusCode::OK, "{role} {address}: {text}");
                 let answer: Value = serde_json::from_str(&text).unwrap();
                 let find = |sensor: &str| {
-                    let row = answer[rows].as_array().unwrap().iter().find(|row| row["event"]["sensor"] == sensor);
+                    let id = if sensor == "cowrie" { "login" } else { "request" };
+                    let row = answer[rows].as_array().unwrap().iter().find(|row| row["event"]["id"] == id);
                     row.unwrap_or_else(|| panic!("{role} {address}: no {sensor} in {answer}")).clone()
                 };
                 (find("http-honeypot"), find("cowrie"))
@@ -442,4 +541,90 @@ async fn a_sensor_overview_names_the_list_it_leaves_out() {
     assert_eq!(lists, ["commands run", "usernames tried", "passwords tried"]);
     assert_eq!(held_back, None);
     assert!(text.contains(r#"{"label":"passwords tried","rows":[{"key":"hush-a","count":1}]}"#), "{text}");
+}
+
+/// The boundary is the viewer's: an administrator reads the names as stored.
+#[tokio::test]
+async fn an_administrator_still_reads_the_token_names() {
+    let walk = Walk::new().await;
+    let hash = "a".repeat(64);
+    for address in [
+        "/api/v1/events".to_string(), "/api/v1/event/proxy".to_string(), "/api/v1/export/events.csv".to_string(), format!("/api/v1/payloads/{hash}/raw"),
+        "/api/v1/reports/definitions".to_string(), "/api/v1/reporter-stats".to_string(), "/api/v1/reports/events/pdf".to_string(),
+    ] {
+        let (status, text) = walk.get("admin", &address).await;
+        assert_eq!(status, StatusCode::OK, "{address}: {text}");
+        assert!(address.ends_with("/pdf") || text.contains(VEILED), "{address}: {text}");
+    }
+    // A report rendered before reports were marked is not a viewer's.
+    let (status, text) = walk.get("viewer", "/api/v1/reports/events/pdf").await;
+    assert_eq!((status, text.as_str()), (StatusCode::FORBIDDEN, "this report is for administrators"));
+}
+
+/// A viewer's pattern that fits a token's id leaves the documents naming it out
+/// of the search itself, on every route that searches; the same answer would
+/// otherwise spell the id out letter by letter.
+#[tokio::test]
+async fn a_viewer_s_pattern_cannot_ask_about_a_token_id() {
+    let walk = Walk::new().await;
+    for address in [
+        "/api/v1/events?q=url.path:*edtoken01*", "/api/v1/events?q=%2F.*edtoken01.*%2F", "/api/v1/export/events.csv?q=*edtoken01*",
+        "/api/v1/search?q=edtoken01", "/api/v1/store/yara?q=*edtoken01*",
+    ] {
+        for (role, narrowed) in [("viewer", true), ("admin", false)] {
+            walk.asked.lock().unwrap().clear();
+            let (status, text) = walk.get(role, address).await;
+            assert_eq!(status, StatusCode::OK, "{role} {address}: {text}");
+            let asked = walk.asked.lock().unwrap().clone();
+            let patterns: Vec<Value> = asked
+                .iter()
+                .flat_map(|(_, body)| body.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()))
+                .filter(|body| body["query"].to_string().contains("edtoken01") || body["aggs"].to_string().contains("edtoken01"))
+                .collect();
+            assert!(!patterns.is_empty(), "{role} {address}: no search carried the pattern: {asked:?}");
+            for body in patterns {
+                let left_out = body["query"]["bool"]["must_not"][0]["query_string"]["query"].as_str().unwrap_or("");
+                assert_eq!(left_out.contains(&format!("*{VEILED}*")), narrowed, "{role} {address}: {body}");
+            }
+        }
+    }
+    // A word no id holds costs nothing.
+    walk.asked.lock().unwrap().clear();
+    walk.get("viewer", "/api/v1/events?q=*marigold*").await;
+    assert!(walk.asked.lock().unwrap().iter().all(|(_, body)| !body.contains(VEILED)));
+}
+
+/// Without the token records nothing can be left out, so a viewer is not
+/// answered; an administrator's read does not depend on them.
+#[tokio::test]
+async fn a_viewer_is_not_answered_while_the_token_records_are_unread() {
+    let walk = Walk::over("http://127.0.0.1:9/no-token-records".to_string(), Asked::default());
+    let (status, text) = walk.get("viewer", "/api/v1/canarytokens/types").await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{text}");
+    let (status, text) = walk.get("admin", "/api/v1/canarytokens/types").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+}
+
+/// A generated report says at its making whether it names a token: its file
+/// cannot be redacted afterwards.
+#[tokio::test]
+async fn a_report_is_marked_by_what_it_is_drawn_from() {
+    let definition = |title: &str| {
+        serde_json::from_value::<crate::reports_store::ReportDefinition>(json!({"id": "d", "name": "weekly", "template": "executive", "theme": "dark",
+            "branding": {"title": title}}))
+        .unwrap()
+    };
+    let empty = Router::new().fallback(|| async {
+        axum::Json(json!({"_shards": {"total": 1, "successful": 1, "failed": 0}, "hits": {"total": {"value": 0, "relation": "eq"}, "hits": []}, "found": false, "result": "created"}))
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind stub");
+    let url = format!("http://{}", listener.local_addr().expect("stub addr"));
+    tokio::spawn(async move { axum::serve(listener, empty).await.ok() });
+    let quiet = Walk::over(url, Asked::default());
+    let plain = crate::reports_api::render_definition_to_stored(&quiet.state, &definition("Weekly"), "manual", None).await.expect("renders");
+    assert!(plain.viewer_readable);
+
+    let walk = Walk::new().await;
+    let naming = crate::reports_api::render_definition_to_stored(&walk.state, &definition("Weekly"), "manual", None).await.expect("renders");
+    assert!(!naming.viewer_readable);
 }

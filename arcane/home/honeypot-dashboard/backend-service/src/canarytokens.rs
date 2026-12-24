@@ -222,7 +222,7 @@ const SEALED_PREFIX: &str = "v1:";
 /// Binds a sealed value to its use, so a ciphertext cannot be moved into
 /// another field and still open.
 const SEAL_AAD: &[u8] = b"apiary-canary-auth-v1";
-const CANARY_INDEX: &str = "dashboard-canarytokens-v1";
+pub(crate) const CANARY_INDEX: &str = "dashboard-canarytokens-v1";
 
 /// The at-rest key for canary management credentials, from `CANARY_SECRET_KEY`
 /// (32 random bytes, base64). Unset or malformed is `None`, and then nothing

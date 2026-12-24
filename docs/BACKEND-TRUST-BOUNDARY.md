@@ -669,6 +669,33 @@ Under `enforce`, for requests on the BFF credential:
   stays readable (its kind, memo, time and source) without the token's id and
   management link (`strip_canary_ids`). A share-link open gets
   the same treatment. Usernames stay: they are the analytics.
+- **A viewer reads nothing that names a canarytoken** (`canary_values.rs`),
+  whatever source holds it: the reverse proxy log, the network sensors, DNS,
+  command lines, payload text. The values are the ids of the minted and of the
+  fired tokens, and every name under the zone of the DNS tokens. They are read
+  from the backend's own records, at most a minute old.
+  - On the way out they are blanked in every JSON and Server-Sent Event
+    answer (`[redacted]`), and overwritten with `x` in text and byte
+    downloads (CSV, IOC lists, recordings, payload bytes), which keep their
+    length. Blanking costs about 2.5 ms per MB of answer. A value the request itself carries stays, so that the answer to a
+    guess does not say whether the guess is a token.
+  - On the way in, a viewer's pattern search (wildcard, prefix, regular
+    expression, range of text) leaves out the documents that name a token
+    whose letters the pattern could match inside (`must_not` in the search
+    itself). A search without such a pattern is unchanged. Measured on the
+    live indices with one or two ids left out: 0.1 to 0.8 s more over 7 days.
+  - A pattern that fits more than 16 ids is refused (400), because
+    Elasticsearch drops shards when asked to leave out much more. With the
+    85 tokens of today that is: a regular expression or a range of text, and
+    a single letter between two wildcards beside other letters (`*a*b*`).
+  - A generated report says when it is made whether it names a token. One
+    that does, or that was made before reports were marked, is for
+    administrators (403 on its PDF).
+  - While the records were never read (Elasticsearch failing since the
+    backend started), a viewer gets 502.
+  - Not covered: an id written in another encoding (base64, hex dump), split
+    over two events (typed key by key in a recording), inside a compressed or
+    pictured file, or of a token that neither has a record nor has fired.
 - **A list counted by Elasticsearch follows the role where it is built.** A
   list over a password field is part of an administrator's answer only:
   `GET /api/v1/sensors/{sensor}/overview` (and the sensor page) asks for it

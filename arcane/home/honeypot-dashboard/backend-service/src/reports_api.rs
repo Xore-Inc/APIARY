@@ -775,6 +775,11 @@ pub async fn render_definition_to_stored(
     let theme = crate::report_pdf::pdf_theme_named(&def.theme);
     let branding = def.branding.to_pdf_branding();
     let generated = chrono::Utc::now();
+    let hidden = crate::canary_values::current(state).await.map_err(|e| e.to_string())?;
+    // What the report is drawn from, asked before it becomes a PDF, whose
+    // text cannot be read back.
+    let mut names_canary = hidden.mentioned(&format!("{def:?}"));
+    let mut drawn_from = |input: &dyn std::fmt::Debug| names_canary |= hidden.mentioned(&format!("{input:?}"));
 
     let pdf = match template.kind {
         ReportTemplateKind::Sandbox => {
@@ -786,6 +791,7 @@ pub async fn render_definition_to_stored(
                 .await
                 .map_err(|_| "scope.job does not resolve to a completed sandbox result".to_string())?
                 .0;
+            drawn_from(&doc);
             crate::report_pdf::render_sandbox_pdf(&doc, generated, theme, branding)
         }
         ReportTemplateKind::Ghidra => {
@@ -797,6 +803,7 @@ pub async fn render_definition_to_stored(
                 .await
                 .map_err(|_| "scope.hash does not resolve to a completed ghidra result".to_string())?
                 .0;
+            drawn_from(&doc);
             crate::report_pdf::render_ghidra_pdf(&doc, generated, theme, branding)
         }
         ReportTemplateKind::Payload => {
@@ -815,6 +822,7 @@ pub async fn render_definition_to_stored(
                 .await
                 .map(|json| json.0)
                 .unwrap_or(Value::Null);
+            drawn_from(&(hash, &inventory, &analysis, &detail.yara, &sandbox_runs, &github_analysis));
             crate::report_pdf::render_payload_pdf(
                 hash,
                 &inventory,
@@ -833,6 +841,7 @@ pub async fn render_definition_to_stored(
                 .await
                 .map_err(|e| e.to_string())?;
             data.title = title.clone();
+            drawn_from(&data);
             crate::report_pdf::render_report_pdf(&data, theme, branding, &def.elements, appendix_limit)
         }
     };
@@ -849,6 +858,7 @@ pub async fn render_definition_to_stored(
             size_bytes: 0,
             created_at: String::new(),
             origin: origin.to_string(),
+            viewer_readable: !names_canary,
         },
         pdf,
         occurrence,

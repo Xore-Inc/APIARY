@@ -40,6 +40,7 @@ pub mod attacker_identity;
 pub mod backend_tls;
 pub mod caller_limits;
 pub mod audit;
+pub mod canary_values;
 pub mod canarytokens;
 pub mod charts;
 pub mod config;
@@ -741,8 +742,7 @@ async fn service_gate(
         .extensions_mut()
         .insert(trust::ActorBinding::new(trust::AssertionMode::Enforce, None, false, format!("{method} {route}")));
     request.extensions_mut().insert(identity);
-    let response = credential_view::scope(true, next.run(request)).await;
-    credential_view::redact_response(response).await
+    credential_view::viewer_answer(state, request, next).await
 }
 
 /// Steps 2 to 4 above, for a request whose credential is already known.
@@ -769,7 +769,7 @@ async fn gate(
             return refuse(StatusCode::UNAUTHORIZED, reason.into(), caller.name(), &method, &route);
         }
         would_refuse(identity_mode, "enforce", reason, caller.name(), &method, &route);
-        return caller_gate(caller, matched.as_deref(), request, next).await;
+        return caller_gate(state, caller, matched.as_deref(), request, next).await;
     }
     if trust.mode == trust::AssertionMode::Off {
         request.extensions_mut().insert(trust::ActorBinding::off());
@@ -895,8 +895,7 @@ async fn gate(
     if !accounts_only {
         return next.run(request).await;
     }
-    let response = credential_view::scope(true, next.run(request)).await;
-    credential_view::redact_response(response).await
+    credential_view::viewer_answer(state, request, next).await
 }
 
 
@@ -908,6 +907,7 @@ async fn gate(
 /// is redacted exactly as a viewer's (`credential_view`). It is never an
 /// operator and never an admin read.
 async fn caller_gate(
+    state: &AppState,
     caller: trust::Caller,
     matched: Option<&str>,
     mut request: axum::extract::Request,
@@ -935,8 +935,7 @@ async fn caller_gate(
     request
         .extensions_mut()
         .insert(trust::ActorBinding::new(trust::AssertionMode::Enforce, None, false, route));
-    let response = credential_view::scope(true, next.run(request)).await;
-    credential_view::redact_response(response).await
+    credential_view::viewer_answer(state, request, next).await
 }
 
 /// Which part of this binary a process runs (#4235). `api` (the default)

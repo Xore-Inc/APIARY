@@ -60,8 +60,14 @@ pub async fn text_clause(state: &AppState, indices: &[&str], text: &str, languag
         return Ok(as_typed(text, language));
     }
     let fields = shown_fields(state, indices).await?;
-    viewer_clause(text, language, &fields)
+    let clause = viewer_clause(text, language, &fields)?;
+    if crate::canary_values::too_broad(&clause) {
+        return Err((StatusCode::BAD_REQUEST, TOO_BROAD.to_string()));
+    }
+    Ok(clause)
 }
+
+const TOO_BROAD: &str = "this pattern is too broad for this role: search for whole words, or put more letters beside each `*`";
 
 /// The text as `query_string` reads it, over every field.
 pub fn as_typed(text: &str, language: Language) -> Value {

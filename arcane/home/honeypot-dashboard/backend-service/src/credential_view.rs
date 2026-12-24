@@ -39,12 +39,15 @@ use std::future::Future;
 
 use axum::{
     body::{Body, Bytes},
+    extract::Request,
+    middleware::Next,
     http::{header, HeaderValue},
     response::{IntoResponse, Response},
 };
 use futures::StreamExt;
 use serde_json::{Map, Value};
 
+use crate::{canary_values, trust::percent_decode, AppState};
 use crate::secrets_boundary::REDACT_MARKER;
 
 tokio::task_local! {
@@ -329,10 +332,26 @@ pub fn redact_login_message(text: &str) -> Option<String> {
     Some(format!("{}{user}/{REDACT_MARKER}{}", &text[..start], &rest[close..]))
 }
 
+/// Runs a request whose answer is read without credentials and without
+/// canarytokens: the handler knows ([`accounts_only`]), its searches are
+/// narrowed ([`canary_values::narrow`]) and its answer is redacted.
+pub async fn viewer_answer(state: &AppState, request: Request, next: Next) -> Response {
+    let hidden = match canary_values::current(state).await {
+        Ok(hidden) => hidden,
+        Err(error) => {
+            tracing::warn!(%error, "credential view: the canarytoken records could not be read");
+            return (axum::http::StatusCode::BAD_GATEWAY, UPSTREAM_ERROR).into_response();
+        }
+    };
+    let asked = percent_decode(&request.uri().to_string().replace('+', " ")).to_ascii_lowercase();
+    let own = canary_values::Request { hidden, asked: asked.into() };
+    canary_values::scope(own, async { redact_response(scope(true, next.run(request)).await).await }).await
+}
+
 /// Layer 2 for a whole response: JSON bodies are parsed, stripped and
 /// re-serialized; a Server-Sent Events stream is redacted event by event as
-/// it is sent. Anything else (CSV, PDF, binary) is returned as it is: those
-/// are built from layer-1 data.
+/// it is sent. Anything else (CSV, PDF, binary) is built from layer-1 data;
+/// text and plain bytes among it lose the canarytoken names all the same.
 pub async fn redact_response(response: Response) -> Response {
     let content_type = response
         .headers()
@@ -340,9 +359,10 @@ pub async fn redact_response(response: Response) -> Response {
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
+    let canary = canary_values::request();
     if content_type.starts_with("text/event-stream") {
         let (parts, body) = response.into_parts();
-        let stream = body.into_data_stream().map(|chunk| chunk.map(|bytes| redact_sse_chunk(&bytes)));
+        let stream = body.into_data_stream().map(move |chunk| chunk.map(|bytes| redact_sse_chunk(&bytes, canary.as_ref())));
         return Response::from_parts(parts, Body::from_stream(stream));
     }
     if response.status().is_server_error() && !content_type.starts_with("application/json") {
@@ -353,7 +373,9 @@ pub async fn redact_response(response: Response) -> Response {
         parts.headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
         return Response::from_parts(parts, Body::from(UPSTREAM_ERROR));
     }
-    if !content_type.starts_with("application/json") {
+    let json = content_type.starts_with("application/json");
+    let plain = content_type.starts_with("text/") || content_type.starts_with("application/octet-stream");
+    if !json && !(plain && canary.is_some()) {
         return response;
     }
     let (mut parts, body) = response.into_parts();
@@ -361,12 +383,21 @@ pub async fn redact_response(response: Response) -> Response {
         tracing::warn!("credential view: response too large to redact; refused to a viewer");
         return (axum::http::StatusCode::BAD_GATEWAY, "response too large to redact for this role").into_response();
     };
-    let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
-        // Labelled JSON but not JSON (an error text): nothing structured to
-        // strip, and a plain string cannot carry a password field.
+    let parsed = if json { serde_json::from_slice::<Value>(&bytes).ok() } else { None };
+    let Some(mut value) = parsed else {
+        // A download, or labelled JSON but not JSON (an error text): nothing
+        // structured to strip, and a plain string cannot carry a password field.
+        let Some(own) = canary else {
+            return Response::from_parts(parts, Body::from(bytes));
+        };
+        let mut bytes = bytes.to_vec();
+        own.hidden.blank_bytes(&mut bytes, &own.asked);
         return Response::from_parts(parts, Body::from(bytes));
     };
     strip_secrets(&mut value);
+    if let Some(own) = &canary {
+        own.hidden.blank_value(&mut value, &own.asked);
+    }
     let body = serde_json::to_vec(&value).unwrap_or_default();
     parts.headers.remove(header::CONTENT_LENGTH);
     if let Ok(length) = HeaderValue::from_str(&body.len().to_string()) {
@@ -377,7 +408,7 @@ pub async fn redact_response(response: Response) -> Response {
 
 /// One SSE frame: each `data:` line that holds JSON is stripped; other lines
 /// (event names, ids, keep-alive comments) pass through.
-fn redact_sse_chunk(bytes: &Bytes) -> Bytes {
+fn redact_sse_chunk(bytes: &Bytes, canary: Option<&canary_values::Request>) -> Bytes {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return bytes.clone();
     };
@@ -394,6 +425,9 @@ fn redact_sse_chunk(bytes: &Bytes) -> Bytes {
             let data = data.strip_prefix(' ').unwrap_or(data);
             if let Ok(mut value) = serde_json::from_str::<Value>(data) {
                 strip_secrets(&mut value);
+                if let Some(own) = canary {
+                    own.hidden.blank_value(&mut value, &own.asked);
+                }
                 out.push_str("data: ");
                 out.push_str(&value.to_string());
                 out.push_str(newline);
@@ -529,7 +563,7 @@ mod tests {
     #[test]
     fn live_feed_frames_are_redacted_line_by_line() {
         let frame = format!("event: events\ndata: {}\n\n: keep-alive\n", json!([cowrie_event()]));
-        let out = redact_sse_chunk(&Bytes::from(frame));
+        let out = redact_sse_chunk(&Bytes::from(frame), None);
         let text = std::str::from_utf8(&out).unwrap();
         assert!(!text.contains(SECRET), "{text}");
         assert!(text.starts_with("event: events\ndata: [") && text.ends_with("\n\n: keep-alive\n"), "{text}");

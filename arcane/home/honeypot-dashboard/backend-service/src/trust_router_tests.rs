@@ -29,8 +29,10 @@ fn audit_path(test: &str) -> PathBuf {
 }
 
 fn state(trust: Trust, audit_file: PathBuf) -> AppState {
+    let es = es::Es::connect("http://127.0.0.1:9").expect("client");
+    crate::canary_values::seed(&es);
     AppState {
-        es: Arc::new(es::Es::connect("http://127.0.0.1:9").expect("client")),
+        es: Arc::new(es),
         trust: Arc::new(trust),
         audit: Arc::new(audit::AuditLogger::new(audit_file)),
         config_history: Arc::new(config_history::ConfigHistory::new(std::env::temp_dir().join("apiary-3577-history.jsonl"))),
