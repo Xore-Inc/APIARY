@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::payload_kind::{classify_payload, elf_truncated, HEAD_BYTES};
+use crate::payload_kind::{classify_file, elf_truncated, HEAD_BYTES};
 use crate::payload_paths::{is_valid_hash, payload_dirs};
 use crate::AppState;
 use sha2::{Digest, Sha256};
@@ -339,7 +339,7 @@ fn read_unnamed_verdict(path: &Path, roots: &[PathBuf]) -> std::io::Result<Optio
     let mut file = std::fs::File::open(&real)?;
     let mut head = Vec::new();
     file.by_ref().take(HEAD_BYTES as u64).read_to_end(&mut head)?;
-    if classify_payload(&head).category == "text" {
+    if classify_file(&head, file.metadata()?.len(), &real)?.category == "text" {
         return Ok(None);
     }
     let mut hasher = Sha256::new();
@@ -454,7 +454,7 @@ fn scan_dirs(dirs: &[String]) -> Scan {
                 use std::io::Read;
                 let mut head = Vec::new();
                 std::fs::File::open(path)?.take(HEAD_BYTES as u64).read_to_end(&mut head)?;
-                let classification = classify_payload(&head);
+                let classification = classify_file(&head, size, path)?;
                 let preview = hex_dump(&head[..head.len().min(PREVIEW_CAP)]);
                 Ok::<_, std::io::Error>((
                     mime_for(&classification.category, &head),
