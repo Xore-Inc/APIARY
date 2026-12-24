@@ -51,6 +51,7 @@ Usage: python scripts/check-json-sink-retention-parity.py
 
 from __future__ import annotations
 
+import functools
 import re
 import subprocess
 import sys
@@ -58,6 +59,9 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "ops/swarm"))
+import module_pins  # noqa: E402
+
 MAINTENANCE = ROOT / "arcane" / "home" / "honeypot-utilities" / "analysis" / "log-maintenance.sh"
 STACKS = ROOT / "arcane" / "home"
 SKIP_DIRS = {"vendor", "node_modules", "__pycache__"}
@@ -136,7 +140,8 @@ LOGS_HOST_ROOT = "/opt/stacks/apiary/logs"
 LOGS_CONTAINER_ROOT = "/logs"
 
 # One row per self-rotating JSON directory under /logs.
-# "writer" is (subtree to search, proof tokens); tokens are strings the
+# "writer" is (subtree to search, proof tokens); a subtree "repository:path" is read from
+# that module at the commit modules/lock.json pins; tokens are strings the
 # rotation implementation cannot sensibly drop without stopping being one.
 # http-honeypot's single binary serves both http.json and api.json (#120:
 # see its persona_test.go) -- hence two rows sharing one writer.
@@ -144,13 +149,13 @@ ROWS: list[dict[str, Any]] = [
     {
         "dir": "/logs/cowrie",
         "globs": ["'cowrie.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-cowrie", ["CowrieDailyLogFile"]),
+        "writer": ("apiary-sensors:addons/cowrie/images", ["CowrieDailyLogFile"]),
     },
     {
         "dir": "/logs/multipot",
         "globs": ["'multipot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-multipot/multipot",
+            "apiary-sensors:addons/multipot/images",
             ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
         ),
     },
@@ -158,7 +163,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/http-honeypot",
         "globs": ["'http.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-http/http-honeypot",
+            "apiary-sensors:addons/http-honeypot/images",
             ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
         ),
     },
@@ -166,7 +171,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/api-honeypot",
         "globs": ["'api.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-http/http-honeypot",
+            "apiary-sensors:addons/http-honeypot/images",
             ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
         ),
     },
@@ -181,12 +186,12 @@ ROWS: list[dict[str, Any]] = [
     {
         "dir": "/logs/dionaea",
         "globs": ["'dionaea.json.[0-9]*'", "'dionaea_incident.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-dionaea/dionaea", ["DIONAEA_LOG_MAX_BYTES"]),
+        "writer": ("apiary-sensors:addons/dionaea/images/dionaea", ["DIONAEA_LOG_MAX_BYTES"]),
     },
     {
         "dir": "/logs/mailoney",
         "globs": ["'mailoney.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-mailoney/mailoney", ["MAILONEY_JSON_MAX_BYTES"]),
+        "writer": ("apiary-sensors:addons/mailoney/images", ["MAILONEY_JSON_MAX_BYTES"]),
     },
     # #2323: the two zeek-proxy directories prune on the same two-sided
     # contract, but their writer half is Zeek's own rotation/extraction
@@ -210,7 +215,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/rdp-honeypot",
         "globs": ["'rdp-honeypot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-rdp-honeypot/rdp-honeypot",
+            "apiary-sensors:addons/rdp-honeypot/images",
             ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
         ),
     },
@@ -218,7 +223,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/citrix-honeypot",
         "globs": ["'citrix-honeypot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-citrix-honeypot/citrix-honeypot",
+            "apiary-sensors:addons/citrix-honeypot/images",
             ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
         ),
     },
@@ -226,7 +231,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/sonicwall-sma-honeypot",
         "globs": ["'sonicwall-sma-honeypot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-sonicwall-sma/sonicwall-sma-honeypot",
+            "apiary-sensors:addons/sonicwall-sma-honeypot/images",
             ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
         ),
     },
@@ -234,7 +239,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/dns-honeypot",
         "globs": ["'dns-honeypot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-dns-honeypot/dns-honeypot",
+            "apiary-sensors:addons/dns-honeypot/images",
             ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
         ),
     },
@@ -242,7 +247,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/cisco-asa-honeypot",
         "globs": ["'cisco-asa-honeypot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot",
+            "apiary-sensors:addons/cisco-asa-honeypot/images",
             ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
         ),
     },
@@ -250,7 +255,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/dicompot",
         "globs": ["'dicompot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-dicompot/dicompot",
+            "apiary-sensors:addons/dicompot/images",
             ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
         ),
     },
@@ -258,7 +263,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/dnp3",
         "globs": ["'dnp3.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-dnp3/dnp3-honeypot",
+            "apiary-sensors:addons/dnp3/images",
             ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
         ),
     },
@@ -266,7 +271,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/endlessh",
         "globs": ["'endlessh.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-endlessh/endlessh-honeypot",
+            "apiary-sensors:addons/endlessh/images",
             ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
         ),
     },
@@ -274,7 +279,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/canarytokens",
         "globs": ["'canarytokens.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-canarytokens/canarytokens-adapter",
+            "apiary-sensors:addons/canarytokens/images/canarytokens-adapter",
             ["LOG_MAX_BYTES", "func rotateLog()"],
         ),
     },
@@ -282,7 +287,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/tftp-relay",
         "globs": ["'sessions.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-dionaea/tftp-relay",
+            "apiary-sensors:addons/dionaea/images/tftp-relay",
             ["LOG_MAX_BYTES", "func (r *relay) rotateSessionLog()"],
         ),
     },
@@ -298,7 +303,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/conpot",
         "globs": ["'conpot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-conpot/conpot",
+            "apiary-sensors:addons/conpot/images",
             ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"],
         ),
     },
@@ -306,7 +311,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/conpot-s7-1200",
         "globs": ["'conpot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-conpot/conpot",
+            "apiary-sensors:addons/conpot/images",
             ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"],
         ),
     },
@@ -314,7 +319,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/conpot-s7-1500",
         "globs": ["'conpot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-conpot/conpot",
+            "apiary-sensors:addons/conpot/images",
             ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"],
         ),
     },
@@ -322,7 +327,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/conpot-iec104",
         "globs": ["'conpot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-conpot/conpot",
+            "apiary-sensors:addons/conpot/images",
             ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"],
         ),
     },
@@ -330,7 +335,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/conpot-guardian",
         "globs": ["'conpot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-conpot/conpot",
+            "apiary-sensors:addons/conpot/images",
             ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"],
         ),
     },
@@ -338,7 +343,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/conpot-kamstrup",
         "globs": ["'conpot.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-conpot/conpot",
+            "apiary-sensors:addons/conpot/images",
             ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"],
         ),
     },
@@ -374,7 +379,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/galah",
         "globs": ["'event_log.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-galah/galah",
+            "apiary-sensors:addons/galah/images/galah",
             ["GALAH_JSON_LOG_MAX_BYTES", "func (w *rotatingWriter) rotate()"],
         ),
     },
@@ -393,7 +398,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/beelzebub",
         "globs": ["'beelzebub.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-beelzebub/beelzebub",
+            "apiary-sensors:addons/beelzebub/images",
             ["BEELZEBUB_JSON_LOG_MAX_BYTES", "func (w *rotatingWriter) rotate()"],
         ),
     },
@@ -415,7 +420,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/sentrypeer",
         "globs": ["'sentrypeer.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-sentrypeer/sentrypeer",
+            "apiary-sensors:addons/sentrypeer/images",
             ["SENTRYPEER_JSON_LOG_MAX_BYTES", "fn rotate_json_log_if_needed("],
         ),
     },
@@ -614,7 +619,7 @@ def exemption_reason(value: str | dict) -> str:
 
 def mounted_log_dirs() -> dict[str, list[str]]:
     """Every `/opt/stacks/apiary/logs/<dir>` bind mount in the swarm stacks
-    (`source: ...`) and the remaining Compose files (`- host:container`), keyed
+    (`source: ...`), those of the module repositories included, and the remaining Compose files (`- host:container`), keyed
     by the container-side path the pruner would use, valued by where the
     mount is declared.
 
@@ -625,9 +630,13 @@ def mounted_log_dirs() -> dict[str, list[str]]:
     path = rf"({re.escape(LOGS_HOST_ROOT)}(?:/[^:\"'\s,}}]+)?)"
     mount = re.compile(rf"^\s*-\s*[\"']?{path}\s*:|\bsource:\s*[\"']?{path}")
     mounts: dict[str, list[str]] = {}
-    files = [*STACKS.glob("*/compose.yml"), *(ROOT / "swarm" / "stacks").glob("*/stack.yml")]
-    for compose in sorted(files):
-        for number, line in enumerate(compose.read_text().splitlines(), 1):
+    here = [*STACKS.glob("*/compose.yml"), *(ROOT / "swarm" / "stacks").glob("*/stack.yml")]
+    files = {str(path.relative_to(ROOT)): path.read_text() for path in sorted(here)}
+    for name, (repo, path) in sorted(module_pins.stacks(ROOT).items()):
+        if f"swarm/stacks/{name}/stack.yml" not in files:
+            files[f"{repo}:{path}"] = module_pins.stack_text(ROOT, name) or ""
+    for origin, text in files.items():
+        for number, line in enumerate(text.splitlines(), 1):
             match = None if line.lstrip().startswith("#") else mount.search(line)
             if not match:
                 continue
@@ -635,8 +644,13 @@ def mounted_log_dirs() -> dict[str, list[str]]:
             if host == LOGS_HOST_ROOT:
                 continue
             container = LOGS_CONTAINER_ROOT + host[len(LOGS_HOST_ROOT) :]
-            mounts.setdefault(container, []).append(f"{compose.relative_to(ROOT)}:{number}")
+            mounts.setdefault(container, []).append(f"{origin}:{number}")
     return mounts
+
+
+@functools.cache
+def module_files(repo: str, folder: str) -> dict[str, str]:
+    return module_pins.files(repo, module_pins.lock(ROOT)[repo]["commit"], folder)
 
 
 def tree_contains(rel_root: str, needle: str) -> bool:
@@ -652,6 +666,13 @@ def tree_contains(rel_root: str, needle: str) -> bool:
     not a checkout to ask (see _tracked_files), only files SKIP_DIRS does
     not exclude.
     """
+    repo, _, folder = rel_root.rpartition(":")
+    if repo:
+        return any(
+            needle in text
+            for path, text in module_files(repo, folder).items()
+            if not _is_test_path(path)
+        )
     base = ROOT / rel_root
     tracked = _tracked_files()
     if base.is_file():

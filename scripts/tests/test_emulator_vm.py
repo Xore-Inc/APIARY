@@ -15,7 +15,6 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = ROOT / "ops/emulator-vm"
-GUEST = ROOT / "arcane/home/honeypot-tanner/tanner/sandbox/guest"
 
 spec = importlib.util.spec_from_file_location("emulator_vm", HERE / "emulator-vm.py")
 vm = importlib.util.module_from_spec(spec)
@@ -44,26 +43,6 @@ class DomainTests(unittest.TestCase):
             self.domain.find("memtune/hard_limit").text,
         )
         self.assertEqual(int(self.domain.find("cputune/global_quota").text), 800000)
-
-
-class GuestTests(unittest.TestCase):
-    def test_the_engine_has_no_tcp_listener(self) -> None:
-        start = (GUEST / "start").read_text()
-        self.assertNotIn("tcp://", start)
-        self.assertIn("--host=unix:///var/run/docker.sock", start)
-        self.assertIn("VSOCK-LISTEN:%d," % vm.VSOCK_PORT, start)
-        self.assertIn("EXEC:/usr/local/bin/tanner-sandbox-accept,nofork", start)
-
-    def test_the_guest_turns_an_ordinary_port_away(self) -> None:
-        script = (GUEST / "accept").read_text().replace("exec socat", "echo reached #")
-        for port, code in (("700", 0), ("1023", 0), ("1024", 1), ("60000", 1)):
-            result = subprocess.run(
-                ["sh", "-c", script], env={"SOCAT_PEERPORT": port}, capture_output=True
-            )
-            self.assertEqual(result.returncode, code, port)
-        self.assertEqual(
-            subprocess.run(["/bin/sh", "-c", script], env={}, capture_output=True).returncode, 1
-        )
 
 
 class PinTests(unittest.TestCase):
