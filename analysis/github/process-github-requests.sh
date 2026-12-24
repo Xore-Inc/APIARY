@@ -44,6 +44,17 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 pending="$GITHUB_ANALYSIS_REQUEST_DIR"
 rejected="$(dirname "$pending")/rejected"
 results="$GITHUB_ANALYSIS_RESULTS_DIR"
+# #4172: a worker started by CI (CI=true) never works on a live path.
+if [[ ${CI:-} == true && ${APIARY_ALLOW_LIVE_PATHS:-} != 1 ]]; then
+  live='^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))'
+  for path in "$pending" "$results" "$GITHUB_ANALYSIS_PENDING_DIR" "$GITHUB_ANALYSIS_LOCK" "${GH_ANALYSIS_WORK_ROOT:-/run/honeypot-github-work}"; do
+    if [[ $path =~ $live ]]; then
+      echo "refusing live path under CI=true (#4172): $path" >&2
+      exit 78
+    fi
+  done
+fi
+
 # -o/-g root only when actually root: the installed systemd unit always is,
 # but a test run as an ordinary user needs to create these under a temp dir
 # it owns rather than fail outright chown'ing to a user it isn't.
