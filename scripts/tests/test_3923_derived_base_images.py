@@ -401,4 +401,5 @@ def test_the_workflow_records_no_digest_of_a_held_image():
     workflow = (SCRIPTS.parent / ".github/workflows/base-images.yml").read_text()
     step = workflow.split("- name: Record the digest", 1)[1].split("env:", 1)[0]
     assert "!matrix.held" in step
-    assert "keycloak" in {row["name"] for row in base_images().load()}
+    module = base_images()
+    assert {"keycloak", "ollama"} <= set(module.HOLD) <= {row["name"] for row in module.load()}

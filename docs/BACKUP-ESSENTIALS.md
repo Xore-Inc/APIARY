@@ -552,7 +552,7 @@ while a sweep is live, which does not suit a daily archive
 cycle.
 
 **Mirror of record**: `~/apiary-bench-snapshots/homeserver-workarea/` on
-this workstation (`hermes`, `192.168.42.253`) — not `xps13` / `192.168.42.15`,
+this workstation (`hermes`) — not `xps13`,
 which is retired and unroutable. Kept current by
 `scripts/mirror-benchmark-workarea.sh`, pulled (never pushed — homeserver has
 no SSH key back to hermes) every 2 hours by the

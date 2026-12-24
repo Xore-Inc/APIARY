@@ -364,6 +364,7 @@ python3 "$target/worker/ghidra-worker.py" --selftest || die "selftest failed - s
 # Advisory by design: model unavailability or drift warns but must not stop
 # deterministic Ghidra output, the session worker, or event ingestion.
 python3 "$target/models/model-governance.py" check-runtime \
+  --service llm_ollama \
   --manifest "$target/models/approved-models.json" \
   --status-file /var/lib/honeypot-ghidra/model-status.json \
   --warn-only || true
