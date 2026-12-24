@@ -14,6 +14,9 @@ pub const MAX_RUNS: usize = 500;
 /// Most retained runs one account may hold, so one operator cannot take the
 /// whole of `MAX_RUNS` (#3977).
 pub const MAX_RUNS_PER_OWNER: usize = 100;
+/// Most stored runs one account may hold, archived ones included: the rest of
+/// `MAX_RUNS` stays free for other accounts.
+pub const MAX_RETAINED_PER_OWNER: usize = MAX_RUNS / 5 * 4;
 pub const MAX_RECIPES: usize = 100;
 pub const MAX_QUEUE_DEPTH: usize = 200;
 
