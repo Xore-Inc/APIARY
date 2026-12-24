@@ -686,6 +686,26 @@ jobs:
           # than being clamped.
           retention-days: 90
 
+      # #5240: what the nightly build would bring to the digests that run.
+      - name: Install trivy
+        if: inputs.full
+        run: scripts/install-trivy.sh
+      - name: Compare the packages with the pinned images
+        if: inputs.full
+        env:
+          IMAGE: ${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          scripts/ci-retry.sh -- python3 scripts/container-image-repin.py
+          compare "$IMAGE" "$DIGEST" --out "$RUNNER_TEMP/repin/$IMAGE.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.full
+        with:
+          name: repin-${{ matrix.image }}
+          path: ${{ runner.temp }}/repin/
+          retention-days: 14
+
       - name: Log out of the registries
         if: always() && github.event_name != 'pull_request'
         run: scripts/registry-login.sh logout docker.io ghcr.io
@@ -840,3 +860,75 @@ jobs:
           # Rollback needs the PREVIOUS manifest; 90 is the longest GitHub
           # allows, the same choice the SBOM artifacts make.
           retention-days: 90
+
+  # #5240: one branch per nightly build with the pins of every image that got
+  # newer packages. A row that failed uploads nothing and keeps its pin. The
+  # backup host opens the pull request; nothing here merges or deploys.
+  repin:
+    name: Push the re-pin of the product images
+    needs: [scope, build]
+    if: >-
+      !cancelled() && inputs.full && github.ref == 'refs/heads/main' &&
+      (needs.build.result == 'success' || needs.build.result == 'failure')
+    runs-on: ${{ needs.scope.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The text names the commits between the pinned image and this build.
+          fetch-depth: 0
+          # The last step pushes the branch.
+          persist-credentials: true
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+          python-version: "3.15.2"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: repin-*
+          path: ${{ runner.temp }}/repin
+          merge-multiple: true
+      - name: Move the pins
+        id: apply
+        run: |
+          set -euo pipefail
+          moved=$(uv run --no-project --python 3.15.2 --with pyyaml \
+            python scripts/container-image-repin.py apply --in "$RUNNER_TEMP/repin" --body "$RUNNER_TEMP/body.md")
+          echo "moved=$moved" >>"$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/body.md" >>"$GITHUB_STEP_SUMMARY"
+      - name: Log in to GHCR
+        if: steps.apply.outputs.moved != '[]'
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/registry-login.sh login ghcr.io
+      # `nightly` moves on tomorrow; a digest that is pinned keeps a tag.
+      - name: Tag the pinned digests
+        if: steps.apply.outputs.moved != '[]'
+        env:
+          MOVED: ${{ steps.apply.outputs.moved }}
+        run: |
+          set -euo pipefail
+          jq -r '.[] | "\(.image) \(.digest)"' <<<"$MOVED" | while read -r image digest; do
+            repository="ghcr.io/xore-inc/honeypot-$image"
+            scripts/ci-retry.sh -- docker buildx imagetools create --prefer-index=false \
+              --tag "$repository:nightly-$GITHUB_RUN_ID" "$repository@$digest"
+          done
+      - name: Push the branch
+        if: steps.apply.outputs.moved != '[]'
+        run: |
+          set -euo pipefail
+          branch="ci/image-repin-$GITHUB_RUN_ID"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898296+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          { echo "chore(images): pin the nightly build's package updates"; echo; cat "$RUNNER_TEMP/body.md"; } >"$RUNNER_TEMP/message.txt"
+          git commit -qa --cleanup=verbatim -F "$RUNNER_TEMP/message.txt"
+          git push -q origin "$branch"
+      - name: Log out of the registries
+        if: always()
+        run: scripts/registry-login.sh logout docker.io ghcr.io

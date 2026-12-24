@@ -14,7 +14,7 @@ import (
 
 // scriptedConn is a fully concrete net.Conn the tests drive without a
 // network: it serves one scripted read payload, detonates on the chosen leg
-// (read = the decodeProxy path, write = the negFailure response inside
+// (read = the decodeProxy path, write = the connection confirm inside
 // serve), and reports a fixed remote address so handler_panic attribution is
 // assertable. Nothing is left to promoted nil methods -- serve's deferred
 // Close and the deadline calls all run for real.
@@ -116,12 +116,12 @@ func TestHandleConnDecodeLegPanicContainedAndAttributed(t *testing.T) {
 }
 
 // A connection that decodes cleanly but detonates while serve writes the
-// negFailure response must come out as connect-then-handler_panic in order,
+// connection confirm must come out as connect-then-handler_panic in order,
 // proving the boundary covers the serve body too rather than only the
 // PROXY stage in front of it.
 func TestHandleConnServeLegPanicContainedAfterCleanDecode(t *testing.T) {
 	log, path := newFileLogger(t)
-	payload := append([]byte("Cookie: mstshash=jdoe\r\n"), 0x01, 0x00, 0x08, 0x00, 0x03, 0x00, 0x00, 0x00)
+	payload := connectionRequest("Cookie: mstshash=jdoe\r\n", true, 3)
 	c := &scriptedConn{remote: testRemote(), readPayload: payload, panicOn: "write"}
 
 	handleConn(c, false, log, 3389)
