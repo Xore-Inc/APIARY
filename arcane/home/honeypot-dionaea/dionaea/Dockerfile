@@ -6,7 +6,7 @@
 # so the ABI is the one emu.so was linked against. The stage's last step runs
 # tests/libemu_sigfpe_repro.c against the new library and fails the build if
 # any of the crashing inputs still kills the process.
-FROM ghcr.io/xore-inc/base-dionaea:0.11.0@sha256:32fb077af2bc76ad1cfa2e9663f0d68d04eb54014f8a8db22baa35b171f3d1c4 AS libemu-build
+FROM ghcr.io/xore-inc/base-dionaea:0.11.0@sha256:252f6037e168d79e2daeb73d9de3e90a1c950e988c09408626fdb7c7257f8fdc AS libemu-build
 # libemu2 is in bionic/universe; deb-src lines are added from the image's own
 # deb lines, so the source comes from the same mirrors (retried like the
 # runtime stage's apt step below). Pinned to the exact package version the
@@ -42,7 +42,7 @@ RUN set -eux; \
     LD_LIBRARY_PATH=/build/libemu-src/src/.libs /build/repro-new; \
     mkdir -p /out; cp src/.libs/libemu.so.2.0.0 /out/libemu.so.2.0.0
 
-FROM ghcr.io/xore-inc/base-dionaea:0.11.0@sha256:32fb077af2bc76ad1cfa2e9663f0d68d04eb54014f8a8db22baa35b171f3d1c4
+FROM ghcr.io/xore-inc/base-dionaea:0.11.0@sha256:252f6037e168d79e2daeb73d9de3e90a1c950e988c09408626fdb7c7257f8fdc
 
 # getfacl/setfacl, for store_acl_patch.py. A captured payload is hardlinked
 # into download.dir, and a hardlink carries the inode's permissions rather than
