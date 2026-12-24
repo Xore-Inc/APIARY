@@ -37,6 +37,8 @@ flowchart LR
 - **Files, not connections.** A sensor writes log lines to a folder. The pipeline reads them from the other side.
 - **Few rights.** Every sensor runs without Linux capabilities, except where a service can't work without a specific one, and with a read-only root file system. None gets the Docker socket.
 - **Closed host.** A host guard drops connections from sensors to the home server and to our other machines, except for the endpoints on [one list](../../ops/firewall/hosts/homeserver-swarm-task-hosts.txt). The sensor that asks a language model for its answers reaches it only through a broker that limits the size and number of requests.
+- **Web emulators run in a small VM.** Their containers start inside a virtual machine with no network card and a read-only root file system, not on the host itself. See [`ops/emulator-vm`](../../ops/emulator-vm/README.md).
+- **No privileged container.** No service in the stacks runs in privileged mode.
 
 ## Captured files never run on a server
 
@@ -63,11 +65,12 @@ User names, commands, file names and answers from a language model can all conta
 ## Where the admin tools live
 
 - **Keycloak's admin console, its admin API and the `master` realm** are not public. They answer only on the home server's WireGuard address; the public server's Traefik forwards the public realm only. See [Keycloak operations](../KEYCLOAK-OPERATIONS.md).
-- **Admin SSH** accepts keys only, and root never signs in with a password. X11 and agent forwarding are off, and port forwarding is open to named accounts only. One account may use a password from one address range, set in the host's policy. The admin service does not listen on port 22, which belongs to the decoy. Details: [SSH on our hosts](../../ops/ssh/README.md) and [signing in to the public server](../vps/SSH-ACCESS.md).
+- **Admin SSH** accepts keys only. Where a host allows it, one account may also sign in with a password, and only from the home network. Root never signs in with a password. X11 and agent forwarding are off, and port forwarding is open to named accounts only. The admin service does not listen on port 22, which belongs to the decoy. Details: [SSH on our hosts](../../ops/ssh/README.md) and [signing in to the public server](../vps/SSH-ACCESS.md).
 
 ## Secrets and supply chain
 
 - Swarm services read their secrets from files, not from the stack definition.
+- CI jobs run as a system user with no sudo and no docker group. They use rootless Docker.
 - CI scans the whole git history for secrets, and a second check looks for private data in the current files. The decoys contain fake passwords on purpose, so those files are on a reviewed list.
 - Base images are pinned by digest. Our own images are deployed by digest too.
 
