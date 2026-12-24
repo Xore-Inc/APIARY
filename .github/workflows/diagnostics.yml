@@ -241,7 +241,7 @@ jobs:
                 report "findings above: the running revision is not verifiably the expected one"
               fi
             fi
-            report 'PASS means the running binary was built from the backend sources on apiary-backend's main.'
+            report 'PASS means the running binary was built from the sources on main of apiary-backend.'
             report 'A finding means it was not; "not stamped" means the image was built'
             report 'without --build-arg GIT_SHA. Neither reddens this run.'
           fi
