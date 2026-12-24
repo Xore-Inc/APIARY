@@ -1689,12 +1689,12 @@ func simUnescape(s string) string {
 			b.WriteByte(byte(v))
 			i = n - 1
 		case '0', '1', '2', '3':
-			n := i
+			n, v := i, byte(0) // more than 0377 wraps, as in the shell
 			for n < len(s) && n < i+4 && s[n] >= '0' && s[n] <= '7' {
+				v = v*8 + s[n] - '0'
 				n++
 			}
-			v, _ := strconv.ParseUint(s[i:n], 8, 16)
-			b.WriteByte(byte(v))
+			b.WriteByte(v)
 			i = n - 1
 		default:
 			b.WriteByte('\\')

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"sort"
 	"strconv"
@@ -540,15 +541,16 @@ func (c *redisConn) run(name string, cmd *redisCommand, a []string) (quit bool) 
 		c.raw("*0\r\n")
 	case "select":
 		n, isInt := redisInt(a[1])
-		switch {
-		case !isInt:
+		if !isInt {
 			c.err("ERR invalid DB index")
-		case n < 0 || n > 15:
-			c.err("ERR DB index is out of range")
-		default:
-			c.db = int(n)
-			c.ok()
+			return false
 		}
+		if n < 0 || n > 15 {
+			c.err("ERR DB index is out of range")
+			return false
+		}
+		c.db = int(n)
+		c.ok()
 	case "info":
 		if len(a) > 2 {
 			c.err("ERR syntax error")
@@ -1371,7 +1373,7 @@ func redisRange(from, to int64, n int) (int, int) {
 		to += l
 	}
 	to = min(to, l-1)
-	if from > to || from >= l {
+	if from > to || from >= math.MaxInt32 || to >= math.MaxInt32 {
 		return 0, 0
 	}
 	return int(from), int(to) + 1

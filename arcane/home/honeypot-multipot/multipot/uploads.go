@@ -4,11 +4,11 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +19,7 @@ import (
 // never opened again by this program.
 type uploadStore struct {
 	dir     string
+	root    *os.Root // nothing outside dir can be reached through it; nil: keep nothing
 	maxFile int64
 	maxAll  int64
 	mu      sync.Mutex
@@ -53,13 +54,17 @@ func newUploadStore(dir string, maxFile, maxAll int64) *uploadStore {
 		return u
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		u.dir = ""
 		return u
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return u
+	}
+	u.root = root
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), uploadTemp) {
-			_ = os.Remove(filepath.Join(dir, e.Name())) // left over from a stop in the middle
+			_ = root.Remove(e.Name()) // left over from a stop in the middle
 			continue
 		}
 		if i, err := e.Info(); err == nil && i.Mode().IsRegular() {
@@ -96,6 +101,7 @@ type uploadFile struct {
 	u   *uploadStore
 	key string
 	f   *os.File
+	tmp string // its name until it is complete
 	n   int64
 }
 
@@ -125,7 +131,7 @@ func (w *uploadFile) drop() {
 		return
 	}
 	w.f.Close()
-	_ = os.Remove(w.f.Name())
+	_ = w.u.root.Remove(w.tmp)
 	w.f = nil
 	w.u.mu.Lock()
 	defer w.u.mu.Unlock()
@@ -138,8 +144,10 @@ func (w *uploadFile) drop() {
 
 // finish gives the file its name. A file that is there already stays as it is.
 func (w *uploadFile) finish(sum string) bool {
-	dst := filepath.Join(w.u.dir, sum)
-	if _, err := os.Stat(dst); err == nil && w.u.dir != "" {
+	if w.u.root == nil {
+		return false
+	}
+	if _, err := w.u.root.Stat(sum); err == nil {
 		w.drop()
 		return true
 	}
@@ -147,7 +155,7 @@ func (w *uploadFile) finish(sum string) bool {
 		w.drop()
 		return false
 	}
-	if w.f.Chmod(0o440) != nil || os.Rename(w.f.Name(), dst) != nil {
+	if w.f.Chmod(0o440) != nil || w.u.root.Rename(w.tmp, sum) != nil {
 		w.drop()
 		return false
 	}
@@ -167,8 +175,9 @@ func (u *uploadStore) save(ip string, r io.Reader, most int64) (sum string, size
 	most = min(most, u.maxFile)
 	file := &uploadFile{u: u, key: sourceKey(ip)}
 	defer file.drop() // does nothing after finish
-	if u.dir != "" {
-		file.f, _ = os.CreateTemp(u.dir, uploadTemp+"*")
+	if u.root != nil {
+		file.tmp = uploadTemp + rand.Text()
+		file.f, _ = u.root.OpenFile(file.tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	}
 	size, err := io.Copy(io.MultiWriter(h, &headWriter{&first}, file), io.LimitReader(r, most+1))
 	sum = hex.EncodeToString(h.Sum(nil))
