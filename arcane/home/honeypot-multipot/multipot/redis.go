@@ -264,16 +264,31 @@ func (c *redisConn) array(items []string) {
 	}
 }
 
+// answerFirst sends what is ready before it waits for more input, so a client
+// that pipelines gets its answers together and one that pauses gets them now.
+type answerFirst struct {
+	net.Conn
+	w *bufio.Writer
+}
+
+func (a answerFirst) Read(b []byte) (int, error) {
+	if err := a.w.Flush(); err != nil {
+		return 0, err
+	}
+	return a.Conn.Read(b)
+}
+
 var errRedisProtocol = errors.New("protocol")
 
 func (s *redisServer) handle(conn net.Conn, log *sessionLogger, port int) {
 	ip := srcIP(conn)
-	r := bufio.NewReader(conn)
+	w := bufio.NewWriter(&cappedWriter{conn, redisMaxOutput})
+	r := bufio.NewReader(answerFirst{conn, w})
 	v, id := s.view(ip)
 	defer s.views.leave(v)
 	hold := &lease{b: s.mem, src: sourceKey(ip)}
 	defer hold.release()
-	c := &redisConn{s: s, v: v, w: bufio.NewWriter(&cappedWriter{conn, redisMaxOutput}), hold: hold, id: id, addr: conn.RemoteAddr().String(), since: s.now(), proto: 2}
+	c := &redisConn{s: s, v: v, w: w, hold: hold, id: id, addr: conn.RemoteAddr().String(), since: s.now(), proto: 2}
 	defer c.w.Flush()
 	conn.SetDeadline(time.Now().Add(redisIdle))
 	for {
@@ -317,13 +332,7 @@ func (s *redisServer) handle(conn net.Conn, log *sessionLogger, port int) {
 		default:
 			log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "command", Command: full})
 		}
-		quit := c.locked(name, args)
-		if r.Buffered() == 0 || quit {
-			if c.w.Flush() != nil {
-				return
-			}
-		}
-		if quit {
+		if c.locked(name, args) {
 			return
 		}
 	}

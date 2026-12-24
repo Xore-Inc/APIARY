@@ -282,6 +282,24 @@ func TestDockerBuildNamesItsImages(t *testing.T) {
 	d.want("GET", "/images/x1/json", "", 200, `"Id":"sha256:`+ids[3][1])
 }
 
+func TestRedisAnswersBeforeItWaits(t *testing.T) {
+	addr, _ := listen(t, testSensors(t).redis.handle)
+	for _, sent := range []string{"GET / HTTP/1.0\r\n\r\n", "GET\r\nPI"} {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		_, _ = c.Write([]byte(sent))
+		want := "-ERR wrong number of arguments for 'get' command\r\n"
+		b := make([]byte, len(want))
+		if _, err := io.ReadFull(c, b); err != nil || string(b) != want {
+			t.Errorf("%q: %q %v", sent, b, err)
+		}
+		c.Close()
+	}
+}
+
 func TestDockerLogsWhatIsNotHTTP(t *testing.T) {
 	addr, out := listen(t, testSensors(t).docker.handle)
 	c, _ := net.Dial("tcp", addr)
