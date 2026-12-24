@@ -202,12 +202,10 @@ REVDECK_RESULTS_DIR=/var/lib/honeypot-revdeck/results
 
 # ── Prompt-injection regression suite (#3334) ────────────────────────────────
 # Read by honeypot-llm-injection-suite@.service (weekly timer + pin-change
-# .path). The suite builds the worker image from a checkout and asks the pinned
-# local model the same synthetic sessions, so it needs the repository itself,
-# not the deployed /opt copy. Point this at the trusted checkout on this host --
-# a wrong path would qualify a tree that is not the one being deployed, and the
-# runner refuses to run rather than guessing.
-APIARY_REPO_DIR=/opt/apiary
+# .path). The suite builds the worker image and asks the pinned local model the
+# same synthetic sessions. It builds from the copy install-analysis-host.sh
+# keeps in /opt/honeypot-ghidra/suite; set this only to measure another checkout.
+#APIARY_REPO_DIR=/path/to/APIARY
 
 # Where its JSON reports land. Must be writable by the unit, which grants
 # exactly this path in ReadWritePaths= -- moving it means editing the unit too,
