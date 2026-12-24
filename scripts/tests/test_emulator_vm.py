@@ -54,6 +54,10 @@ class GuestTests(unittest.TestCase):
 
 
 class PinTests(unittest.TestCase):
+    def test_the_pin_in_the_repo_is_a_digest(self) -> None:
+        with mock.patch.object(vm, "IMAGE_FILE", HERE / "image.txt"):
+            self.assertRegex(vm.image_reference(), r"tanner-sandbox@sha256:[0-9a-f]{64}$")
+
     def test_a_reference_without_a_digest_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pin = Path(tmp) / "image.txt"
