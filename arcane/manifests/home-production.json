@@ -28,8 +28,8 @@
   },
   {
     "syncName": "ghosts",
-    "gitRepo": "apiary",
-    "branch": "production",
+    "gitRepo": "apiary-sandbox",
+    "branch": "main",
     "dockerComposePath": "sandbox/ghosts/compose.yml",
     "autoSync": false,
     "syncDirectory": true,

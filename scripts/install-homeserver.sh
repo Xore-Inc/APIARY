@@ -924,6 +924,26 @@ step_clone_repo() {
   fi
 }
 
+SANDBOX_DIR="$(dirname "$REPO_DIR")/apiary-sandbox"
+
+# A module repository (docs/MODULES.md), checked out beside REPO_DIR at the
+# commit modules/lock.json pins. Its installers run from there.
+step_module_checkout() {
+  local repo="$1" commit dir
+  dir="$(dirname "$REPO_DIR")/$repo"
+  commit=$(jq -er --arg repo "$repo" '.[$repo].commit' "$REPO_DIR/modules/lock.json") || {
+    echo "modules/lock.json does not pin $repo" >&2; return 1
+  }
+  if [[ ! -d "$dir/.git" ]]; then
+    mkdir -p "$dir"
+    git -C "$dir" init -q
+    git -C "$dir" remote add origin "https://github.com/Xore-Inc/$repo.git"
+  fi
+  with_retry 3 10 git -C "$dir" fetch -q origin "$commit"
+  git -C "$dir" checkout -q --detach "$commit"
+  echo "$repo at $(git -C "$dir" rev-parse HEAD) in $dir"
+}
+
 step_host_guards() {
   # The port guards must exist before the first stack publishes a port: a
   # swarm `mode: host` port and docker-proxy's IPv6 listener bind every
@@ -1215,6 +1235,7 @@ arcane_repo_id() {
   case "$repo" in
     apiary) url="$GIT_REPO_URL" ;;
     apiary-dashboard) url="https://github.com/Xore/apiary-dashboard.git" ;;
+    apiary-sandbox) url="https://github.com/Xore-Inc/apiary-sandbox.git" ;;
     *)
       echo "unknown gitRepo '$repo' in $ARCANE_STACK_MANIFEST" >&2; return 1
       ;;
@@ -2670,12 +2691,12 @@ ensure_nvram_vars() {
   # uses, so the installer and a hand-run kvm_manage.sh cannot disagree about
   # which firmware a domain got.
   # shellcheck source=/dev/null
-  . "$REPO_DIR/sandbox/windows/setup/host-paths.sh"
+  . "$SANDBOX_DIR/sandbox/windows/setup/host-paths.sh"
   sandbox_ensure_nvram "$(sandbox_nvram_raw_path "$target")"
 }
 
 step_ghosts_network_setup() {
-  bash "$REPO_DIR/sandbox/ghosts/install-network.sh" net-setup
+  bash "$SANDBOX_DIR/sandbox/ghosts/install-network.sh" net-setup
 }
 
 step_ghosts_host_install() {
@@ -2685,7 +2706,7 @@ step_ghosts_host_install() {
   # step already follows a `dotnet publish`-from-source container build --
   # run the enrollment test manually after a restore, not on every
   # unattended run.
-  bash "$REPO_DIR/sandbox/ghosts/install-host.sh" --skip-enroll-test
+  bash "$SANDBOX_DIR/sandbox/ghosts/install-host.sh" --skip-enroll-test
 }
 
 step_ghosts_vm_start() {
@@ -2717,15 +2738,15 @@ step_ghosts_vm_start() {
   # at define, then "conversion of the nvram template to another target format
   # is not supported" at start.
   # shellcheck source=/dev/null
-  . "$REPO_DIR/sandbox/windows/setup/host-paths.sh"
+  . "$SANDBOX_DIR/sandbox/windows/setup/host-paths.sh"
   virsh list --all --name | grep -qx win11-ghosts ||
-    sandbox_define_domain "$REPO_DIR/sandbox/ghosts/win11-ghosts-kvm.xml" ||
+    sandbox_define_domain "$SANDBOX_DIR/sandbox/ghosts/win11-ghosts-kvm.xml" ||
     return 1
   virsh domstate win11-ghosts | grep -q running || virsh start win11-ghosts
 }
 
 step_windows_sandbox_network_setup() {
-  bash "$REPO_DIR/sandbox/windows/setup/kvm_manage.sh" net-setup
+  bash "$SANDBOX_DIR/sandbox/windows/setup/kvm_manage.sh" net-setup
 }
 
 step_windows_sandbox_vm_create() {
@@ -2740,7 +2761,7 @@ step_windows_sandbox_vm_create() {
   # detonation. Confirmed live (#518): safe to clear before a first-time
   # restore create, since the domain isn't defined yet at that point.
   rm -f /var/dockge/sandbox/vms/win11-sandbox.qcow2
-  bash "$REPO_DIR/sandbox/windows/setup/kvm_manage.sh" create
+  bash "$SANDBOX_DIR/sandbox/windows/setup/kvm_manage.sh" create
 }
 
 step_windows_sandbox_vm_start() {
@@ -2767,12 +2788,12 @@ step_cape_network_setup() {
   # and resolver) and its host isolation are set up by sandbox/cape/install-host.sh
   # in step_cape_vm_create; defining it here first keeps the order of the
   # Windows steps above. redefine_idle_network never restarts a busy bridge.
-  local net_xml="$REPO_DIR/sandbox/cape/network.xml"
+  local net_xml="$SANDBOX_DIR/sandbox/cape/network.xml"
   [[ -f "$net_xml" ]] || {
     echo "missing $net_xml"; return 1
   }
-  # shellcheck source=../sandbox/isolation-lib.sh
-  . "$REPO_DIR/sandbox/isolation-lib.sh"
+  # shellcheck source=/dev/null
+  . "$SANDBOX_DIR/sandbox/isolation-lib.sh"
   redefine_idle_network cape "$net_xml" virbr-cape
 }
 
@@ -2787,7 +2808,7 @@ step_cape_vm_create() {
   # #4049: CAPE itself (EL10, uv + CPython 3.14), its INetSim and MongoDB,
   # the read-only golden image, the win11-cape domain and the spool worker.
   # Needs sandbox/install-worker.sh's bridge isolation (step linux-sandbox-worker).
-  bash "$REPO_DIR/sandbox/cape/install-host.sh"
+  bash "$SANDBOX_DIR/sandbox/cape/install-host.sh"
 }
 
 step_cape_vm_start() {
@@ -2798,7 +2819,7 @@ step_cape_vm_start() {
     echo "win11-cape not defined (golden image absent?) -- nothing to prove"
     return 0
   }
-  python3 -I "$REPO_DIR/sandbox/cape/verify-cape-isolation.py" --guest \
+  python3 -I "$SANDBOX_DIR/sandbox/cape/verify-cape-isolation.py" --guest \
     --evidence "/var/tmp/cape-isolation-$(date -u +%Y%m%dT%H%M%SZ)"
 }
 
@@ -2865,7 +2886,7 @@ step_sandbox_host_foundation() {
   # network as unnecessary and dangerous for malware VMs -- confirmed safe
   # to run after win11-ghosts/win11-sandbox already exist, since it only
   # touches the `default` and `honeypot-sandbox` networks, not theirs.
-  bash "$REPO_DIR/sandbox/install-host.sh"
+  bash "$SANDBOX_DIR/sandbox/install-host.sh"
 }
 
 step_linux_sandbox_base() {
@@ -2876,7 +2897,7 @@ step_linux_sandbox_base() {
   [[ -f /var/lib/honeypot-sandbox/base/ubuntu-noble.qcow2 ]] && {
     echo "base image already present"; return 0
   }
-  bash "$REPO_DIR/sandbox/prepare-linux-base.sh"
+  bash "$SANDBOX_DIR/sandbox/prepare-linux-base.sh"
 }
 
 step_linux_sandbox_isolation() {
@@ -2884,24 +2905,24 @@ step_linux_sandbox_isolation() {
   # prove the isolation with a root-capable probe namespace and a benign probe
   # guest. Any FAIL stops the install here, before the queue is armed.
   if ! docker image inspect honeypot-sandbox-inetsim:local >/dev/null 2>&1; then
-    docker build -t honeypot-sandbox-inetsim:local "$REPO_DIR/sandbox/windows/gateway/inetsim"
+    docker build -t honeypot-sandbox-inetsim:local "$SANDBOX_DIR/sandbox/windows/gateway/inetsim"
   fi
   # #4047: the gate also checks the bridge sysctls (from this drop-in) and
   # firewalld's drop zone, which `apply` sets at runtime.
-  install -m 0644 -o root -g root "$REPO_DIR/sandbox/90-apiary-sandbox-bridges.conf" /etc/sysctl.d/90-apiary-sandbox-bridges.conf
-  bash "$REPO_DIR/sandbox/linux-isolation.sh" apply
-  bash "$REPO_DIR/sandbox/verify-linux-isolation.sh" --guest \
+  install -m 0644 -o root -g root "$SANDBOX_DIR/sandbox/90-apiary-sandbox-bridges.conf" /etc/sysctl.d/90-apiary-sandbox-bridges.conf
+  bash "$SANDBOX_DIR/sandbox/linux-isolation.sh" apply
+  bash "$SANDBOX_DIR/sandbox/verify-linux-isolation.sh" --guest \
     --evidence "/var/tmp/linux-isolation-$(date -u +%Y%m%dT%H%M%SZ)"
 }
 
 step_linux_sandbox_worker() {
   # Installs the queue worker, the dashboard handoff and the isolation unit
   # (docs/sandbox/README.md, "Linux sandbox: install, isolation, re-verification").
-  bash "$REPO_DIR/sandbox/install-worker.sh"
+  bash "$SANDBOX_DIR/sandbox/install-worker.sh"
 }
 
 step_linux_sandbox_verify() {
-  bash "$REPO_DIR/sandbox/verify-linux-sandbox.sh"
+  bash "$SANDBOX_DIR/sandbox/verify-linux-sandbox.sh"
 }
 
 # ---------------------------------------------------------------------------
@@ -2999,6 +3020,7 @@ run_step verify-exited "Check for non-zero-exit containers" step_verify_exited
 run_step verify-es-events "Check Elasticsearch is reachable" step_verify_elasticsearch_events
 
 if [[ "$ENABLE_SANDBOX_RESTORE" == "true" ]]; then
+  run_step sandbox-checkout "Check out apiary-sandbox beside $REPO_DIR" step_module_checkout apiary-sandbox
   run_step libvirt-install "Install libvirt/KVM/QEMU" step_libvirt_install
   run_step vfio-gpu-passthrough "Bind the sandbox GPU to vfio-pci (#1609 Phase 7)" step_vfio_gpu_passthrough
   run_step sandbox-restore "Pull sandbox backup from LAN host" step_sandbox_backup_restore
@@ -3022,6 +3044,7 @@ if [[ "$ENABLE_SANDBOX_RESTORE" == "true" ]]; then
   run_step cape-vm-create "Install CAPE host stack + win11-cape (#4049)" step_cape_vm_create
   run_step cape-vm-start "Prove CAPE isolation from inside win11-cape (#4049)" step_cape_vm_start
 else
+  skip_step sandbox-checkout "Check out apiary-sandbox beside $REPO_DIR" "ENABLE_SANDBOX_RESTORE=false"
   skip_step libvirt-install "Install libvirt/KVM/QEMU" "ENABLE_SANDBOX_RESTORE=false"
   skip_step vfio-gpu-passthrough "Bind the sandbox GPU to vfio-pci (#1609 Phase 7)" "ENABLE_SANDBOX_RESTORE=false"
   skip_step sandbox-restore "Pull sandbox backup from LAN host" "ENABLE_SANDBOX_RESTORE=false"

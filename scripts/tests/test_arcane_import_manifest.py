@@ -24,6 +24,7 @@ INSTALLER = ROOT / "scripts" / "install-homeserver.sh"
 MANIFEST = ROOT / "arcane" / "manifests" / "home-production.json"
 APIARY_URL = "https://github.com/Xore/APIARY.git"
 DASHBOARD_URL = "https://github.com/Xore/apiary-dashboard.git"
+SANDBOX_URL = "https://github.com/Xore-Inc/apiary-sandbox.git"
 
 OTHER_ENTRY = {
     "syncName": "honeypot-other",
@@ -105,7 +106,8 @@ def syncs(calls: list[dict]) -> dict[str, dict]:
 
 class ArcaneImportManifestTest(unittest.TestCase):
     def test_manifest_holds_only_what_stays_on_compose(self) -> None:
-        for entry in json.loads(MANIFEST.read_text()):
+        own = [e for e in json.loads(MANIFEST.read_text()) if e["gitRepo"] == "apiary"]
+        for entry in own:
             with self.subTest(entry["syncName"]):
                 self.assertTrue((ROOT / entry["dockerComposePath"]).is_file())
 
@@ -133,10 +135,11 @@ class ArcaneImportManifestTest(unittest.TestCase):
         existing = [
             {"id": "a", "name": "apiary", "url": APIARY_URL},
             {"id": "d", "name": "apiary-dashboard", "url": DASHBOARD_URL},
+            {"id": "s", "name": "apiary-sandbox", "url": SANDBOX_URL},
         ]
         proc, calls, repos = run_import(existing)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(len(repos), 2)
+        self.assertEqual(len(repos), 3)
         self.assertFalse(
             [c for c in calls if c["method"] == "POST" and c["path"] == "/gitops/repositories"]
         )
