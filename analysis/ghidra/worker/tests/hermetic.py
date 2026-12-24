@@ -24,12 +24,17 @@ for name in (
 ):
     os.environ[name] = CLOSED
 
+# Sample roots that are Docker volumes are found by name: names nobody has.
+os.environ["GHIDRA_DIONAEA_VOLUME"] = "apiary-test-no-such-volume-dionaea"
+os.environ["GHIDRA_DASHBOARD_STATE_VOLUME"] = "apiary-test-no-such-volume-state"
+
 # The queue lives in Elasticsearch: never through the host's docker network.
 os.environ["GPU_QUEUE_TRANSPORT"] = "direct"
 os.environ["GPU_QUEUE_ES_HOST"] = CLOSED
 
 ROOT = tempfile.mkdtemp(prefix="ghidra-test-root-")
 for name, leaf in {
+    "APIARY_RULE_FEEDS": "upstream-rule-feeds.py",
     "APIARY_RULES_ROOT": "rules",
     "ES_CA_CERT": "es-ca.crt",
     "GHIDRA_COWRIE_DOWNLOADS_DIR": "cowrie-downloads",
@@ -38,6 +43,7 @@ for name, leaf in {
     "GHIDRA_REQUEST_DIR": "requests",
     "GHIDRA_RESULTS_DIR": "results",
     "GHIDRA_SAMPLES_DIR": "samples",
+    "GHIDRA_SAMPLE_STORE_DIR": "sample-store",
     "GHIDRA_UPLOAD_DIR": "uploads",
     "GHIDRA_YARA_RULES": "rules.yarc",
     "GPU_QUEUE_ES_CURL_CONFIG": "es.curlrc",

@@ -26,6 +26,10 @@ probe.WINDOWS_IMAGES = {
     image: (domain, "/nonexistent/" + Path(p).name)
     for image, (domain, p) in probe.WINDOWS_IMAGES.items()
 }
+probe.ANDROID_DIR = "/nonexistent/android"
+probe.LINUX_BASE = "/nonexistent/linux-base"
+probe.ARM_QEMU = "/nonexistent/qemu-system-aarch64"
+probe.ARM_FIRMWARE = tuple("/nonexistent/" + Path(f).name for f in probe.ARM_FIRMWARE)
 probe.ANDROID_UNAVAILABLE = "/nonexistent/android/UNAVAILABLE"
 
 
