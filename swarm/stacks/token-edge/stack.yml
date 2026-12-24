@@ -1,0 +1,76 @@
+# #4861: the public web address of the DNS token names (<token>.<zone>) on the
+# edge node. The image is the token router's, in its -edge mode (edge.go).
+#
+# - Ports 80 and 443 on the public IPv4 address belong to Traefik and are for
+#   Cloudflare only. vps/cloudflare-origin-guard.sh hands every other visitor's
+#   connection to the 18480 and 18443 listeners here. On IPv6 nothing else
+#   listens on 80 and 443, so those are taken directly.
+# - The external `host` network shows the visitor's own address. An overlay
+#   would hide it behind the node's.
+# - user 0:0 with one capability: 80 and 443 are below 1024 on the host network,
+#   and the certificate's key is readable by root alone. Read-only, one
+#   read-only folder mounted, no other capability.
+# - /root/vps/secrets/token-edge is filled by apiary-token-tls.timer on the
+#   homeserver (ops/lan-access/README.md) and must exist before the first deploy.
+
+services:
+  edge:
+    image: ghcr.io/xore-inc/honeypot-canarytokens-http-router@sha256:@@DIGEST@@
+    command: [-edge]
+    networks: [hostnet]
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    environment:
+      TZ: Europe/Berlin
+      HEALTH_ADDR: 127.0.0.1:18480
+    volumes:
+      - type: bind
+        source: /root/vps/secrets/token-edge
+        target: /run/secrets/edge
+        read_only: true
+    healthcheck:
+      test: ["CMD", "/canarytokens-http-router", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          # The public address and wg0 are the VPS's.
+          - node.labels.edge == true
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # One owner of the ports at a time.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: stop-first
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "stateless listener: a pause only leaves the token names without a web answer"
+
+networks:
+  hostnet:
+    external: true
+    name: host
