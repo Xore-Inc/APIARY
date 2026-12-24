@@ -332,7 +332,7 @@ def child_summary(child: dict, depth: int = 0) -> list[str]:
     """Compact, bounded lines describing one embedded payload (and its own children)."""
     pad = "  " * depth
     head = (
-        f"{pad}- {child.get('kind', '?').upper()} {child.get('sha256', '')[:16]} "
+        f"{pad}- {child.get('kind', '?').upper()} {(child.get('sha256') or 'not stored')[:16]} "
         f"({child.get('size', 0)} bytes, {child.get('source', 'carved')}, offset {child.get('offset', 0)})"
     )
     lines = [head]

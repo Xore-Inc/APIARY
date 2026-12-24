@@ -1167,6 +1167,8 @@ jobs:
           python analysis/ghidra/statictools/tests/test_lief_parse.py
           # Embedded payload carving (#4338 C): pure Python, no lief needed.
           python analysis/ghidra/statictools/tests/test_embedded.py
+          # The comparison the Containers workflow runs in the built image (#4740).
+          python analysis/ghidra/statictools/tests/test_evidence_check.py
 
       - name: Guarded LLM worker contracts
         if: ${{ !cancelled() }}
@@ -1523,6 +1525,8 @@ jobs:
           # next_steps block, the read-only guardrail, the follow-up budget
           # and the transcript artifact, against a stateful Rev·Deck stub.
           python analysis/ghidra/worker/tests/test_revdeck_followup.py
+          # Static stage records, refresh planning, nested files (#4667, #4672).
+          python analysis/ghidra/worker/tests/test_static_stages.py
           # Local-LLM YARA rule generation (#4245 phase 3): extraction, the
           # retry on a compile error, what is offered; yara checks skip
           # when the CLI is missing.
