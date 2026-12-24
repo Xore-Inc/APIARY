@@ -13,6 +13,8 @@
 #     user managers of these accounts, and those start at boot (linger);
 #   - the engine's data under /var/lib/github-runner-data/<account>/docker, on
 #     the same volume as the account's other caches;
+#   - a range of published ports of its own (ci-dockerd.sh), because the engines
+#     of one host cannot see which ports the others use;
 #   - with --unit NAME: DOCKER_HOST for the runner service, which waits for the
 #     engine before it takes a job. The service has to be restarted to use it.
 #
@@ -50,8 +52,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ "$account" =~ ^github-ci-runner(-[0-9]+)?$ ]] || {
-  echo "$account is not a CI runner account" >&2
+[[ "$account" =~ ^github-ci-runner(-[2-9])?$ ]] || {
+  echo "$account is not a CI runner account (github-ci-runner, -2 to -9)" >&2
   exit 1
 }
 [[ -z "$unit" || "$unit" =~ ^actions\.runner\.[A-Za-z0-9._-]+\.service$ ]] || {
@@ -63,6 +65,7 @@ done
   exit 1
 }
 
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 uid="$(id -u "$account")"
 data=/var/lib/github-runner-data/$account/docker
 socket=/run/user/$uid/docker.sock
@@ -131,6 +134,8 @@ Environment=PATH=/usr/bin:/usr/sbin
 # pasta's implicit driver opens it on every address of the host.
 Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=gvisor-tap-vsock
 Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=builtin
+Environment=DOCKERD=/opt/github-ci-runner-helpers/ci-dockerd.sh
+EnvironmentFile=/etc/apiary-ci/docker-%u.env
 ExecStart=/usr/bin/dockerd-rootless.sh --config-file /etc/apiary-ci/docker-%u.json
 ExecReload=/bin/kill -s HUP $MAINPID
 TimeoutStartSec=120
@@ -148,7 +153,18 @@ WantedBy=default.target
 EOF
 
 install -d -m 0755 /etc/systemd/user/ci-docker.service.d /etc/systemd/user/default.target.wants
-printf '[Unit]\nConditionUser=|%s\n' "$account" >"/etc/systemd/user/ci-docker.service.d/$account.conf"
+install -d -m 0755 -o root -g root /opt/github-ci-runner-helpers
+install -m 0755 -o root -g root "$here/ci-dockerd.sh" /opt/github-ci-runner-helpers/ci-dockerd.sh
+# Published ports: 500 per account, below the host's own range (32768 up) and
+# above the ports the tests choose themselves.
+number="${account#github-ci-runner}"
+number="${number#-}"
+first=$((27500 + 500 * ${number:-1}))
+echo "CI_DOCKER_PORTS=$first $((first + 499))" >"/etc/apiary-ci/docker-$account.env"
+cat >"/etc/systemd/user/ci-docker.service.d/$account.conf" <<EOF
+[Unit]
+ConditionUser=|$account
+EOF
 ln -sfn /etc/systemd/user/ci-docker.service /etc/systemd/user/default.target.wants/ci-docker.service
 
 # Resource limits of containers (--memory, --cpus, --pids-limit) need the
