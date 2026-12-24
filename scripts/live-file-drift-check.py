@@ -511,8 +511,9 @@ def render(results: list[Result], grace_hours: float, host: str) -> str:
         [
             "",
             "To clear: decide per file which side is right. Repo behind live: port the live change through a PR. Live behind repo: "
-            "deploy surgically with a timestamped backup (VPS: copy the file; homeserver: Arcane sync then redeploy). "
-            "The next run closes this issue when nothing drifts.",
+            "a merge installs nothing on a host, so deploy it, with a timestamped backup. An installed script or unit: run, from an "
+            "up-to-date checkout, the installer that names it (`git grep -l <file name> -- '*install*.sh'`), then start its unit once. "
+            "A stack file: Arcane git sync. The VPS file: copy it. The next run closes this issue when nothing drifts.",
             "",
             f"<!-- {MARKER}{drift_set(results)} -->",
         ]

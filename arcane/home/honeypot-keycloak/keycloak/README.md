@@ -14,6 +14,10 @@ PostgreSQL and port 9000 are never published.
 `KEYCLOAK_THEME_DIR`. Realm policy, runtime deployment, and database durability
 belong here in APIARY.
 
+The homeserver runs a copy of this directory. An operator renews it after a merge,
+`restore.sh` and `sync-client-secrets.sh` included:
+[`Files on the homeserver`](../../../../docs/KEYCLOAK-OPERATIONS.md#files-on-the-homeserver).
+
 ## Bootstrap
 
 Before the first Dockge start:

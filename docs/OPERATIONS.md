@@ -469,7 +469,7 @@ python3 -I scripts/upstream-rule-feeds.py yara-coverage --root /var/lib/apiary/r
 
 **Sigma** (`scripts/sigma_feeds.py`): SigmaHQ `core+` and the emerging-threats
 add-on (DRL 1.1), converted with pySigma's Lucene backend to the event fields we
-have: webserver/proxy to Zeek http (`zeek.*`, flattened) and Traefik, dns to
+have: webserver/proxy to Zeek http and Traefik, dns to
 Zeek dns, `product: zeek` rules to their Zeek log, firewall to Zeek conn, Linux
 process_creation to cowrie's `process.command_line`. A rule whose field has no
 counterpart, or that pySigma cannot convert, is quarantined with the reason; a
@@ -479,6 +479,30 @@ only) stores one document per rule and event (`rule.*` incl. ATT&CK ids and
 licence, `event.index/id`, `session.id`, `source.ip`, an excerpt); detections
 older than 90 days are removed. Wildcard matches are case-sensitive on keyword
 fields (Lucene), unlike Sigma's default.
+
+Zeek's own fields lie in one `flattened` field. It finds exact values, but a
+wildcard on one of its keys searches every value of the event, a regular
+expression matches nothing and an address range is compared as text, all without
+an error (#5128). The ingest step `apiary-zeek-fields` therefore copies the
+fields the rules search into `zeek_kw.*` (`zeek_kw.schema` is 2 or more on such
+an event), and the queries read those. A rule that would need a pattern, range
+or network in a flattened field is quarantined. To let a rule search another
+Zeek field, add it to `zeek_copy_properties` and to the step's `fields` in
+`elasticsearch-setup.sh` and to `ZEEK_COPY` in `sigma_feeds.py`, then deploy in
+this order, so that no event is missed:
+
+1. Run `elasticsearch-setup.sh`: mapping and ingest step.
+2. Give the stored events the copies. This runs only that one step:
+   `POST zeek-v1-*/_update_by_query?pipeline=apiary-zeek-fields&conflicts=proceed&wait_for_completion=false`
+   with a query for events of the logs the rules read and `zeek_kw.schema` below
+   the new number. Follow it with `GET _tasks/<id>`.
+3. Install and activate the new rule release.
+4. Count, then mark: `upstream-rule-feeds.py sigma-recheck --root
+   /var/lib/apiary/rules --days 60`, then again with `--apply --account NAME`,
+   which writes who, what, how many and the result to
+   `/var/lib/apiary/rules/sigma/actions.log`. A stored detection whose event no longer matches gets `detection.withdrawn_at` and a
+   reason; it stays stored, and the API leaves it out. The newest missed ones are
+   added, up to 500 per rule.
 
 **Custom rules only for gaps.** Before `analysis/github/collect-artifacts.py`
 (#4141) or the local-LLM `rules-yara` job (`analysis/ghidra/worker/llm_rules.py`,
@@ -649,6 +673,8 @@ are rendered or host-local (the WireGuard mount drop-ins, `honeypot-log-mounts`,
 the unsloth unit) stay out. `--no-host-files` skips them. To clear one: diff it,
 bring a correct live edit into `main` through a PR, otherwise back the live file up
 (`.bak-<issue>-<UTC timestamp>`) and install the repo file with its installer.
+A merge runs no installer, which is why these files fall behind:
+`git grep -l <file name> -- '*install*.sh'` names the one to run.
 
 Clearing drift: decide per file which side is right. Repo behind live: port the
 live change through a PR. Live behind repo: VPS, back the file up with a
