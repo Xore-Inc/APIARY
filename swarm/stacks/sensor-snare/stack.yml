@@ -11,8 +11,8 @@
 # sensor-snare_decoy. Compose aliases hp-tanner by its service name
 # (`tanner`) on every network it joins, so snare reaches it by the same name
 # as before; aiohttp resolves per connection, so a recreated hp-tanner is
-# found again. Tanner never calls snare. hp-tanner-docker and the other
-# tanner services do not join.
+# found again. Tanner never calls snare. The other tanner services do
+# not join.
 #
 # Differences a stack forces, and what covers them:
 # - The port publishes in `mode: host` on every node address (Compose bound

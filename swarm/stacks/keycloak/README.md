@@ -26,7 +26,9 @@ what lets swarm publish the host-mode port at all (phase 9 gate G1).
 ## Files (no secret or domain in git)
 
 Read-only binds from `/var/dockge/stacks/honeypot-keycloak`, which stays the
-source of these files (the `honeypot-keycloak` Arcane sync writes `keycloak/`):
+source of these files. No Arcane sync writes there: `swarm-keycloak` only knows
+the stack file. An operator copies `keycloak/` after a merge that changes it
+([how](../../../docs/KEYCLOAK-OPERATIONS.md#files-on-the-homeserver)):
 
 - `secrets/` at `/run/secrets/keycloak`: `postgres-password`, and the
   **`public-domain`** file. The entrypoint reads the first line, refuses to

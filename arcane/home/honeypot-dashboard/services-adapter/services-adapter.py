@@ -98,8 +98,8 @@ SWARM_SERVICES = {
     "hp-canarytokens-http-router": "canarytokens_http-router",
     "hp-canarytokens-adapter": "canarytokens_adapter",
 }
-# Still plain Compose containers (ops/swarm/README.md, "What stays Compose").
-COMPOSE_CONTAINERS = frozenset({"hp-tanner-docker"})
+# Plain Compose containers. None today; the code path stays for one that needs it.
+COMPOSE_CONTAINERS: frozenset[str] = frozenset()
 ALLOWED_CONTAINERS = COMPOSE_CONTAINERS | SWARM_SERVICES.keys()
 
 ALLOWED_ACTIONS = frozenset({"start", "stop", "restart"})

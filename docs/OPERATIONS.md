@@ -266,6 +266,12 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
   `systemctl status sensor-freshness-watch` on the homeserver. The unit fails
   when a `page-rollup-v1` document was not renewed for 30 minutes; the reason
   is a `page rollup` warning in the `backend-workers_worker` log.
+- **"Has one log of a sensor stopped while the rest keeps coming?"** → the same
+  unit (#5222). It judges every kind of Zeek, Suricata, Huginn and honeypot
+  event against a limit learned from the 14 days before its last event, and
+  reports at once when Zeek says that a log writer ended. A new index family or
+  kind field belongs in `KIND_SOURCES` in `scripts/sensor-freshness-watch.py`,
+  and in the `apiary_freshness` role in `ops/elasticsearch/security.json`.
 - **"Which commit is actually deployed?"** → `revision` on `/livez`, plus
   the image label. See below.
 

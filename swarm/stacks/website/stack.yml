@@ -11,7 +11,7 @@
 
 services:
   web:
-    image: ghcr.io/xore-inc/apiary-website:sha-263b88e@sha256:61b86c3fb8f8681587dcf22325e4fc70df3a2c78963cdc7ab920e0afd7a2d8eb
+    image: ghcr.io/xore-inc/apiary-website:sha-b863926@sha256:2e2d39a2f6519e1e9c5eca4006c745d1c819c3f48e95d4098c3457df6bd2ce02
     read_only: true
     cap_drop: [ALL]
     volumes:

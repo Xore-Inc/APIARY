@@ -69,9 +69,11 @@ PATCH_SCRIPTS = [
     "cli_patch.py",
     "persona_patch.py",
     "proxy_patch.py",
+    "conn_limit_patch.py",
     "s7comm_patch.py",
     "guardian_ast_patch.py",
     "json_log_rotation_patch.py",
+    "ipmi_patch.py",
 ]
 RETIRED_PATCH_SCRIPTS = ["modbus_patch.py", "iec104_patch.py"]
 
