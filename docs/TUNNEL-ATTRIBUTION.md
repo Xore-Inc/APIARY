@@ -78,8 +78,8 @@ mirrored constant for constant in `scripts/backfill-tunnel-attribution.py`.
 | Input | Source |
 |---|---|
 | via_port | the sensor's source port (`src_port`, hellpot `REMOTE_ADDR`, sentrypeer `source_ip`, galah `srcPort`, beelzebub `event.SourcePort`, dionaea incident `remote_port`) |
-| connection start | the earliest line of the session for cowrie (`session`), conpot (`id`), mailoney (`src_port` + `session_id`, trusted for 15 minutes because the counter restarts with the container; its `mail-body` line is written seconds after the envelope lines) and dionaea incidents (connection `id`); otherwise the line's own time |
-| target port | where the sensor's port equals portbridge's target: dionaea, mailoney, dns-honeypot, cisco-asa, hellpot (8080), galah (8888), conpot TCP; cowrie mapped 2222→19022, 2223→19023; elasticpot mapped 9200→9201 (Compose publishes `9201:9200`) |
+| connection start | the earliest line of the session for cowrie (`session`), conpot TCP (`session_id`), mailoney (`src_port` + `session_id`, trusted for 15 minutes because the counter restarts with the container; its `mail-body` line is written seconds after the envelope lines) and dionaea incidents (connection `id`); otherwise the line's own time |
+| target port | where the sensor's port equals portbridge's target: dionaea, mailoney, dns-honeypot, cisco-asa, hellpot (8080), galah (8888), conpot (SNMP mapped 161→19161); cowrie mapped 2222→19022, 2223→19023; elasticpot mapped 9200→9201 (Compose publishes `9201:9200`) |
 | transport | the sensor's own field, or known per sensor; TCP and UDP ports are separate namespaces |
 
 A dial matches when it was stamped from `DIAL_LEAD_SECONDS` (4) before the
@@ -113,6 +113,26 @@ Live only: an attribution is held back until the map has read past the end of
 its window, so a rival dial that is still in flight can't be missed. Backfill
 only: a window that overlaps a gap in `portbridge-v2` (no dial at all for more
 than 300 s) is `no_coverage` and never attributed.
+
+### conpot's UDP services (#5101)
+
+From 2026-12-02 no SNMP, BACnet or IPMI event had a client address, for two
+reasons:
+
+- The newer conpot writes `event_time`, `protocol` and `session_id` where the
+  worker read `timestamp`, `data_type` and `id`, so a line had no usable time.
+- conpot looks a session up by protocol and address, and behind the relay every
+  client has the same address. A second client got the first one's session, and
+  its events the first one's port: for five seconds with SNMP and BACnet, for as
+  long as the process ran with IPMI. `udp_session_patch.py` in the conpot image
+  compares the port too, for UDP only.
+
+Lines written before that image carry the port of the client that *opened* the
+session. The backfill therefore joins them at `session_time`, and a line that did
+not open its session is `ambiguous` when another client dialled the same service
+between 120 s before the session (how long portbridge keeps a silent client) and
+the line. The worker joins a conpot UDP line on its own time, never on the
+session's.
 
 ## Doors only the proxy chain can reach
 
@@ -172,6 +192,7 @@ reconstructed from `connect` lines alone without guessing between clients.
 | `source.ip` | the client, promoted by `geoip-honeypot` from the rewritten sensor field |
 | `honeypot.fleet_peer` | the tunnel address the sensor saw (`10.8.0.1`). Same field #3560's promotion writes |
 | `honeypot.tunnel_attribution` | `portbridge`, `ambiguous` or `unmatched`. Absent on events that never went through the tunnel |
+| `honeypot.tunnel_attribution_by` | `backfill` when `scripts/backfill-tunnel-attribution.py` named the client later. Absent when the worker did it at ingest |
 | `honeypot.wire_community_id` | #4075: portbridge's `community_id` for the attributed connection (client address and port to the public address and port), the flow key every other family carries. Written only for an attributed join, and for a sensor that logs the client's real address and source port when exactly one portbridge dial from that address and port fits (6 h window, no rival flow). `geoip-honeypot` copies it to `network.community_id` |
 | `honeypot.wire_src_port` | #4075: the client's real source port (the sensor saw the relay's) |
 
@@ -230,15 +251,24 @@ in the Traefik log).
 
 ### Backfill of Zeek records
 
+The backfills run in a throwaway container on the `apiary-es` network, with the
+admin login (`scripts/es_login.py`). As root on the homeserver, in a checkout:
+
+```sh
+es=(--network apiary-es -v "$PWD/scripts:/s:ro"
+  -v /etc/apiary/es-clients/apiary-admin.curlrc:/rc:ro -v /etc/apiary/es-ca.crt:/ca.crt:ro
+  -e ES_URL=https://elasticsearch:9200 -e ES_CURL_CONFIG=/rc -e ES_CA_CERT=/ca.crt)
+```
+
 `scripts/backfill-zeek-tunnel-attribution.py`, same rule, window by window
 (one hour at a time), `_bulk` updates with a rate limit. `portbridge-v2` begins
 2026-11-10, so nothing earlier has a dial to join.
 
 ```sh
-docker run --rm --network honeynet -v "$PWD/scripts:/s:ro" python:3-alpine \
-  python /s/backfill-zeek-tunnel-attribution.py --since 2026-11-10            # dry run
-docker run --rm --network honeynet -v "$PWD/scripts:/s:ro" python:3-alpine \
-  python /s/backfill-zeek-tunnel-attribution.py --since 2026-11-10 --apply --rps 1500
+docker run --rm "${es[@]}" python:3-alpine \
+  python /s/backfill-zeek-tunnel-attribution.py --es https://elasticsearch:9200 --since 2026-11-10            # dry run
+docker run --rm "${es[@]}" python:3-alpine \
+  python /s/backfill-zeek-tunnel-attribution.py --es https://elasticsearch:9200 --since 2026-11-10 --apply --rps 1500
 ```
 
 It only touches records with no `source.ip`, `network.relay_ip` or
@@ -318,15 +348,19 @@ covers them.
 
 ### 3. Backfill (after step 2 is verified)
 
-Elasticsearch is reachable only from the `honeynet` network:
+With the `es` options of "Backfill of Zeek records" above:
 
 ```sh
 cd /opt/stacks/apiary   # repo checkout on the homeserver
-docker run --rm --network honeynet -v "$PWD/scripts:/s:ro" python:3-alpine \
+docker run --rm "${es[@]}" python:3-alpine \
   python /s/backfill-tunnel-attribution.py                # dry run, read-only
-docker run --rm --network honeynet -v "$PWD/scripts:/s:ro" python:3-alpine \
-  python /s/backfill-tunnel-attribution.py --apply --mark-unattributed
+docker run --rm "${es[@]}" python:3-alpine \
+  python /s/backfill-tunnel-attribution.py --apply --mark-unattributed --save-before /out/before.ndjson
 ```
+
+`/out` is a directory you mount for it (`-v <dir>:/out`): the file holds every
+changed document as it was, visitor addresses included, so keep it at 0600 and
+delete it when the result is checked.
 
 The dry run prints one row per sensor with every outcome. `--apply` writes in
 batches of 500 through `_update_by_query` on each document's backing index,
@@ -358,9 +392,9 @@ documents get `source.ip` but no geo, the same as at ingest today.
 
 The worker change is additive. Redeploying the previous image restores the old
 join, and the fstab backup restores the mount options. The backfill only adds
-fields and fills `source.ip`. To find what it wrote, query
-`honeypot.tunnel_attribution: portbridge` on documents indexed before the
-deploy.
+fields and fills `source.ip`. What it wrote carries
+`honeypot.tunnel_attribution_by: backfill`, and `--restore <file>` puts the
+documents of a `--save-before` file back as they were.
 
 ## What cannot be recovered
 

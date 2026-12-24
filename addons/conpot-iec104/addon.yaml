@@ -102,7 +102,7 @@ dashboard:
   protocols: [iec104]
   ingress: [portbridge]
   columns:
-    - {header: protocol, field: [data_type, protocol], badge: info}
+    - {header: protocol, field: protocol, badge: info}
     - {header: event, field: event_type, mono: true}
   # This engine logs that a client connected, not the frames it sent.
   artefacts: []

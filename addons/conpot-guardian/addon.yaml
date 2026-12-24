@@ -102,13 +102,13 @@ dashboard:
   protocols: [guardian_ast]
   ingress: [portbridge]
   columns:
-    - {header: protocol, field: data_type, badge: info}
+    - {header: protocol, field: protocol, badge: info}
     - {header: event, field: event_type, mono: true}
   artefacts:
     - {label: Request, field: request}
     - {label: Response served, field: response}
   tops:
-    - {label: protocols, field: data_type}
+    - {label: protocols, field: protocol}
     - {label: requests, field: event_type}
   measures:
     - {label: connections, match: {eq: {field: event_type, values: [NEW_CONNECTION]}}}

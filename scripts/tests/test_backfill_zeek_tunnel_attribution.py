@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))  # es_login
 _spec = importlib.util.spec_from_file_location(
     "backfill_zeek", ROOT / "scripts" / "backfill-zeek-tunnel-attribution.py"
 )

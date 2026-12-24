@@ -73,6 +73,9 @@ RUN python3 /tmp/guardian_ast_patch.py && rm /tmp/guardian_ast_patch.py
 COPY ipmi_patch.py /tmp/ipmi_patch.py
 RUN python3 /tmp/ipmi_patch.py && rm /tmp/ipmi_patch.py
 
+COPY udp_session_patch.py /tmp/udp_session_patch.py
+RUN python3 /tmp/udp_session_patch.py && rm /tmp/udp_session_patch.py
+
 COPY json_log_rotation_patch.py /tmp/json_log_rotation_patch.py
 RUN python3 /tmp/json_log_rotation_patch.py && rm /tmp/json_log_rotation_patch.py
 

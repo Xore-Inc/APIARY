@@ -74,6 +74,7 @@ PATCH_SCRIPTS = [
     "guardian_ast_patch.py",
     "json_log_rotation_patch.py",
     "ipmi_patch.py",
+    "udp_session_patch.py",
 ]
 RETIRED_PATCH_SCRIPTS = ["modbus_patch.py", "iec104_patch.py"]
 

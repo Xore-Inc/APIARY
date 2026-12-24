@@ -102,16 +102,16 @@ fn extract_src_port(e: &Value) -> i64 {
 /// #1771 needs this to tell a via_port entry that could have produced the
 /// line from one dialled afterwards for a different connection. Every key
 /// and shape below was read off the live enriched logs rather than guessed:
-/// `timestamp` (conpot's six personas, cowrie, dionaea, elasticpot, mailoney,
-/// tanner), `time` (cisco-asa, citrix, dns-honeypot, hellpot, http-honeypot,
-/// multipot, rdp-honeypot), `event_timestamp` (sentrypeer) and
-/// `eventTime` (galah). beelzebub carries none, and gets the pre-#1771
-/// behaviour.
+/// `timestamp` (cowrie, dionaea, elasticpot, mailoney, tanner, and conpot's
+/// six personas until 2026-12-02), `event_time` (conpot since, #5101), `time`
+/// (cisco-asa, citrix, dns-honeypot, hellpot, http-honeypot, multipot,
+/// rdp-honeypot), `event_timestamp` (sentrypeer) and `eventTime` (galah).
+/// beelzebub carries none, and gets the pre-#1771 behaviour.
 ///
 /// Naive stamps are treated as UTC, which is what the sensors emit --
 /// confirmed against wall clock on the live host.
 fn extract_line_time(e: &Value) -> i64 {
-    for key in ["timestamp", "time", "event_timestamp", "eventTime"] {
+    for key in ["timestamp", "time", "event_timestamp", "eventTime", "event_time"] {
         let Some(raw) = e.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
         if let Some(seconds) = parse_sensor_time(raw) {
             return seconds;
@@ -337,14 +337,15 @@ fn session_key(persona: &str, e: &Value) -> Option<String> {
         }
         return Some(format!("{port}/{}", text("session_id")?));
     }
-    let field = if persona == "cowrie" {
-        "session"
-    } else if persona == "conpot" || persona.starts_with("conpot-") {
-        "id"
+    if persona == "cowrie" {
+        text("session")
+    } else if (persona == "conpot" || persona.starts_with("conpot-")) && line_transport(persona, e) != Transport::Udp {
+        // #5101: never for UDP. conpot shared a UDP session between every
+        // client behind the relay, so its start may be somebody else's.
+        text("session_id").or_else(|| text("id"))
     } else {
-        return None;
-    };
-    text(field)
+        None
+    }
 }
 
 /// The transport a generic sensor line was carried over, where the line says.
@@ -362,7 +363,7 @@ fn line_transport(persona: &str, e: &Value) -> Transport {
         "cowrie" | "elasticpot" | "mailoney" => Transport::Tcp,
         p if p == "conpot" || p.starts_with("conpot-") => {
             let udp_kind = matches!(
-                e.get("data_type").and_then(Value::as_str),
+                e.get("protocol").or_else(|| e.get("data_type")).and_then(Value::as_str),
                 Some("snmp") | Some("bacnet") | Some("ipmi") | Some("tftp")
             );
             let udp_port = matches!(e.get("dst_port").and_then(Value::as_i64), Some(161 | 623 | 47808 | 69));
@@ -385,8 +386,8 @@ fn line_transport(persona: &str, e: &Value) -> Transport {
 /// two TCP connections to the same target cannot share a source port at the
 /// same time, so filtering on the target can remove the right dial but never
 /// promote an unrelated one. cowrie's ports are shifted by its own compose
-/// file (19022 -> 2222, 19023 -> 2223) and mapped back here; conpot's UDP
-/// services are shifted too (19161 -> 161), so only its TCP lines say.
+/// file (19022 -> 2222, 19023 -> 2223) and mapped back here; conpot's SNMP
+/// is shifted too (19161 -> 161), the other UDP services are not (#5101).
 fn want_port(persona: &str, e: &Value) -> i64 {
     let number = |field: &str| match e.get(field) {
         Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
@@ -412,6 +413,10 @@ fn want_port(persona: &str, e: &Value) -> i64 {
             _ => 0,
         },
         p if (p == "conpot" || p.starts_with("conpot-")) && line_transport(p, e) == Transport::Tcp => number("dst_port"),
+        p if p == "conpot" || p.starts_with("conpot-") => {
+            let logged = number("dst_port");
+            crate::topology::portbridge_host_port(p, logged).unwrap_or(0)
+        }
         _ => 0,
     }
 }
@@ -2611,6 +2616,47 @@ mod tests {
         }))
         .unwrap();
         let (out, resolved) = enrich_line(&line, &vm, &ViaMap::new(), "conpot");
+        assert!(resolved);
+        assert_eq!(field(&out, "src_ip").as_deref(), Some("203.0.113.44"));
+    }
+
+    /// #5101: the names conpot writes since 2026-12-02.
+    #[test]
+    fn a_conpot_udp_line_in_the_newer_form_resolves() {
+        let mut vm = ViaMap::new();
+        pb(&mut vm, "203.0.113.44", 57405, "2026-12-22T15:26:26Z", "10.8.0.2:623", "udp");
+        read_past(&mut vm, "2026-12-22T15:30:00Z");
+        let line = |port: u16, protocol: &str| {
+            json!({
+                "src_ip": TUNNEL_PEER_IP, "src_port": 57405, "dst_ip": "0.0.0.0", "dst_port": port, "protocol": protocol,
+                "event_type": "GET_CHANNEL_AUTH_CAPABILITIES", "session_id": "5101-ipmi",
+                "event_time": "2026-12-22T15:26:31.458327+00:00", "session_time": "2026-12-22T15:26:26.454628+00:00",
+            })
+        };
+        let (out, resolved) = enrich_line(&serde_json::to_vec(&line(623, "ipmi")).unwrap(), &vm, &ViaMap::new(), "conpot");
+        assert!(resolved);
+        assert_eq!(field(&out, "src_ip").as_deref(), Some("203.0.113.44"));
+        assert_eq!(field(&out, "tunnel_attribution").as_deref(), Some("portbridge"));
+        assert_eq!(line_transport("conpot", &line(1161, "snmp")), Transport::Udp, "by its protocol, whatever the port");
+        assert_eq!(line_transport("conpot", &line(502, "modbus")), Transport::Tcp);
+        assert_eq!(session_key("conpot", &line(623, "ipmi")), None, "a UDP session may span several clients");
+        assert_eq!(session_key("conpot", &line(502, "modbus")).as_deref(), Some("5101-ipmi"));
+    }
+
+    /// #5101: the same relay port dialled for another service a moment later
+    /// is not this line's client, and SNMP's port is a shifted one.
+    #[test]
+    fn a_conpot_udp_line_only_joins_a_dial_to_its_own_service() {
+        let mut vm = ViaMap::new();
+        pb(&mut vm, "203.0.113.44", 57405, "2026-12-22T15:26:25Z", "10.8.0.2:19161", "udp");
+        pb(&mut vm, "198.51.100.7", 57405, "2026-12-22T15:26:26Z", "10.8.0.2:5060", "udp");
+        read_past(&mut vm, "2026-12-22T15:30:00Z");
+        let line = json!({
+            "src_ip": TUNNEL_PEER_IP, "src_port": 57405, "dst_port": 161, "protocol": "snmp",
+            "session_id": "5101-snmp", "event_time": "2026-12-22T15:26:26.6+00:00",
+        });
+        assert_eq!(want_port("conpot", &line), 19161);
+        let (out, resolved) = enrich_line(&serde_json::to_vec(&line).unwrap(), &vm, &ViaMap::new(), "conpot");
         assert!(resolved);
         assert_eq!(field(&out, "src_ip").as_deref(), Some("203.0.113.44"));
     }

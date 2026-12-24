@@ -766,7 +766,7 @@ fn top_fields_for(sensor: &str) -> Vec<(&'static str, &'static str)> {
         ],
         s if s.starts_with("conpot") => vec![
             ("honeypot.event_type", "what happened"),
-            ("honeypot.data_type", "protocols"),
+            ("honeypot.protocol", "protocols"),
         ],
         "hellpot" | "http-honeypot" | "tanner" | "galah" | "wordpot" | "api-honeypot"
         | "citrix-honeypot" | "cisco-asa-honeypot" | "snare" | "elasticpot" => http,

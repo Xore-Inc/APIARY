@@ -467,7 +467,7 @@
       "columns": [
         {
           "header": "protocol",
-          "field": "data_type",
+          "field": "protocol",
           "badge": "info"
         },
         {
@@ -489,7 +489,7 @@
       "tops": [
         {
           "label": "protocols",
-          "field": "data_type"
+          "field": "protocol"
         },
         {
           "label": "requests",
@@ -544,7 +544,7 @@
       "columns": [
         {
           "header": "protocol",
-          "field": "data_type",
+          "field": "protocol",
           "badge": "info"
         },
         {
@@ -566,7 +566,7 @@
       "tops": [
         {
           "label": "protocols",
-          "field": "data_type"
+          "field": "protocol"
         },
         {
           "label": "requests",
@@ -621,10 +621,7 @@
       "columns": [
         {
           "header": "protocol",
-          "field": [
-            "data_type",
-            "protocol"
-          ],
+          "field": "protocol",
           "badge": "info"
         },
         {
@@ -691,7 +688,7 @@
       "columns": [
         {
           "header": "protocol",
-          "field": "data_type",
+          "field": "protocol",
           "badge": "info"
         },
         {
@@ -713,7 +710,7 @@
       "tops": [
         {
           "label": "protocols",
-          "field": "data_type"
+          "field": "protocol"
         },
         {
           "label": "requests",
@@ -773,7 +770,7 @@
       "columns": [
         {
           "header": "protocol",
-          "field": "data_type",
+          "field": "protocol",
           "badge": "info"
         },
         {
@@ -795,7 +792,7 @@
       "tops": [
         {
           "label": "protocols",
-          "field": "data_type"
+          "field": "protocol"
         },
         {
           "label": "requests",
@@ -855,7 +852,7 @@
       "columns": [
         {
           "header": "protocol",
-          "field": "data_type",
+          "field": "protocol",
           "badge": "info"
         },
         {
@@ -877,7 +874,7 @@
       "tops": [
         {
           "label": "protocols",
-          "field": "data_type"
+          "field": "protocol"
         },
         {
           "label": "requests",
