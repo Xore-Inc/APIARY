@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -65,9 +66,19 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
         int(report_hash, 16)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects: the endpoint is the one the operator named, nothing else."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
 def request_json(url: str, timeout: int = 10) -> dict[str, Any]:
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError("the runtime endpoint must be an http or https URL")
     request = urllib.request.Request(url, method="GET")
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    opener = urllib.request.build_opener(_NoRedirect)
+    with opener.open(request, timeout=timeout) as response:
         value = json.loads(response.read())
     if not isinstance(value, dict):
         raise ValueError("endpoint did not return an object")
