@@ -28,10 +28,10 @@ set -uo pipefail
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-EXCLUDE_RE='^(sandbox/ghosts/vendor/|arcane/home/honeypot-cowrie/cowrie/honeyfs/|arcane/home/honeypot-cowrie/cowrie/fakefs/)'
+EXCLUDE_RE='^(sandbox/ghosts/vendor/)'
 
 mapfile -t scripts < <(git ls-files '*.sh' | grep -vE "$EXCLUDE_RE")
-echo "scanned ${#scripts[@]} tracked .sh files (vendored + honeyfs decoys excluded)"
+echo "scanned ${#scripts[@]} tracked .sh files (vendored code excluded)"
 
 orphans=()
 for f in "${scripts[@]}"; do

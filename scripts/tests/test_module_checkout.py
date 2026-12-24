@@ -124,6 +124,13 @@ class ModuleCheckoutTest(unittest.TestCase):
                 kept = self.dir.with_name("apiary-analysis.previous") / "install.sh"
                 self.assertEqual(kept.read_text(), "pinned")
 
+    def test_the_init_step_checks_out_what_its_container_reads(self) -> None:
+        body = function("step_start_init")
+        checkout = body.index("step_module_checkout apiary-sensors || return 1")
+        self.assertLess(checkout, body.index("docker compose -f compose.yml up"))
+        compose = (ROOT / "arcane/home/honeypot-init/compose.yml").read_text()
+        self.assertIn("source: /opt/stacks/apiary-sensors\n", compose)
+
     def test_the_worker_step_checks_out_before_it_installs(self) -> None:
         body = function("step_ghidra_worker_install")
         checkout = body.index("step_module_checkout apiary-analysis || return 1")

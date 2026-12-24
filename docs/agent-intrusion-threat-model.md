@@ -766,7 +766,7 @@ do. Entries 12.1–12.5.
   can resolve or reach it at all; the file states this as an invariant
   ("sensors must never be able to submit prompts or observe model traffic").
   Membership is a short, enumerable list: the Ghidra analysis stack,
-  `hp-galah-llm-broker` (`arcane/home/honeypot-galah/compose.yml`),
+  `hp-galah-llm-broker` (`Xore-Inc/apiary-sensors:addons/galah/stack.yml`),
   `llm-worker` under its captured-data overlay
   (`llm-worker/docker-compose.captured-data.yml`), `vault-worker`, and
   `backend-service` (for `/api/v1/llm-search`'s embedding call only —
@@ -795,11 +795,11 @@ do. Entries 12.1–12.5.
   — no sanitising step between attacker and model, as both the broker's and
   `injection.go`'s own module comments state in full. **Mitigation:** the
   broker caps the body at 65 536 bytes
-  (`MAX_BODY_BYTES`, `arcane/home/honeypot-galah/compose.yml`), bounds the
+  (`MAX_BODY_BYTES`, `Xore-Inc/apiary-sensors:addons/galah/stack.yml`), bounds the
   upstream call with an 8→90s timeout (raised from 8s after a measured cold
   load, #1513), and forwards the body byte-for-byte unmodified. The prompt
   injection is **detected and logged, not blocked** —
-  `arcane/home/honeypot-galah/galah-llm-broker/injection.go` runs five
+  `Xore-Inc/apiary-sensors:addons/galah/images/galah-llm-broker/injection.go` runs five
   precedence-ordered shapes over the attacker-controlled fields only, gated
   structurally on `role == "user"` (the decoy's own system prompt is out of
   scope by construction rather than by pattern luck), and `main.go`'s handler
@@ -878,7 +878,7 @@ do. Entries 12.1–12.5.
   `hp-galah`. **Path:** each request occupies the single
   `OLLAMA_NUM_PARALLEL: 1` slot for up to 90 seconds. **Mitigation:** the
   broker's body cap, timeout, and `cpus: "0.5"` / `memory: 128M` limits
-  (`arcane/home/honeypot-galah/compose.yml`), and Ollama's own serialisation
+  (`Xore-Inc/apiary-sensors:addons/galah/stack.yml`), and Ollama's own serialisation
   settings. **Residual risk:** there is no per-source rate limit or
   concurrency control at the broker, and `injection.go` explains why a rate
   gate was deliberately *not* added — but that reasoning is about the
@@ -1036,20 +1036,20 @@ stated first.
 - **14.1 — Asset:** the decoy-credential surface — the fake files
   attackers are meant to find. **Attacker:** nobody internal; the "attacker"
   here is the CI gate, which must distinguish bait from a leak without being
-  told the difference each time. **Path:** `arcane/home/honeypot-cowrie/cowrie/honeyfs/**`
+  told the difference each time. **Path:** `Xore-Inc/apiary-sensors:addons/cowrie/images/cowrie/honeyfs/**`
   ships 54 tracked files that are *supposed* to look like a
   credential-bearing filesystem — `etc/shadow` with sha512crypt hashes,
   `etc/passwd`, `home/*/.ssh/authorized_keys`, NTFS policy scripts under
   `mnt/ad/SysVol/`. Cowrie serves these to whoever logs in; that is the
   product. **Mitigation:** `scripts/check-public-leaks.py`'s
   `ALLOWED_DOTENV` set carries exactly one honeyfs entry
-  (`arcane/home/honeypot-cowrie/cowrie/honeyfs/opt/nexusai-inference/.env`),
+  (`Xore-Inc/apiary-sensors:addons/cowrie/images/cowrie/honeyfs/opt/nexusai-inference/.env`),
   with a comment stating why it is there — it "is still a decoy honeyfs file
   for attackers to find, not a real credential." Everything else in that tree
   is caught by the generic rules without exemption, because the gate's
   literal-credential-assignment pattern exempts `DECOY_ONLY` as a value
   alongside `change-me` variants. Separately,
-  `scripts/check-cowrie-honeyfs-realism.py` guards the *quality* of the bait
+  `Xore-Inc/apiary-sensors:addons/cowrie/tests/check_honeyfs.py` guards the *quality* of the bait
   in the opposite direction — it fails if a tracked SSH key does not parse,
   if a `$6$` shadow hash is not exactly 86 characters, if a passwd primary
   GID has no matching group entry, if an account has no shadow row, or if

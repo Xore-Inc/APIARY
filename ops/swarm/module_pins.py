@@ -7,10 +7,12 @@ so git reads them without credentials through a bare clone in the user's cache.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import subprocess
+import tarfile
 from pathlib import Path
 
 ORG = "https://github.com/Xore-Inc"
@@ -73,11 +75,25 @@ def on_main(repo: str, commit: str) -> bool:
     return subprocess.run(known, capture_output=True).returncode == 0
 
 
-def show(repo: str, commit: str, path: str) -> bytes:
-    """A file at a commit, fetched only when the clone doesn't have the commit yet."""
+def fetched(repo: str, commit: str) -> Path:
+    """The bare clone, with the commit in it: fetched only when it isn't there yet."""
     root = clone(repo)
     have = ["git", "-C", str(root), "cat-file", "-e", f"{commit}^{{commit}}"]
     if subprocess.run(have, capture_output=True).returncode:
         subprocess.run(["git", "-C", str(root), "fetch", "-q", "origin", commit], check=True)
-    command = ["git", "-C", str(root), "show", f"{commit}:{path}"]
+    return root
+
+
+def show(repo: str, commit: str, path: str) -> bytes:
+    """A file at a commit."""
+    command = ["git", "-C", str(fetched(repo, commit)), "show", f"{commit}:{path}"]
     return subprocess.run(command, check=True, capture_output=True).stdout
+
+
+def files(repo: str, commit: str, folder: str) -> dict[str, str]:
+    """{path: text} of every tracked file at or below a path, at a commit."""
+    command = ["git", "-C", str(fetched(repo, commit)), "archive", commit, folder]
+    packed = subprocess.run(command, check=True, capture_output=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(packed)) as tar:
+        found = ((m.name, tar.extractfile(m)) for m in tar if m.isfile())
+        return {name: f.read().decode("utf-8", "replace") for name, f in found if f}

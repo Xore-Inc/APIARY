@@ -293,14 +293,15 @@ class SelfHealTest(unittest.TestCase):
         ]
         self.assertEqual(len(denied), 2)
         tracked = subprocess.run(
-            ["git", "ls-files", "*.yml", "*.yaml", "*.xml", "*.conf.example"],
+            ["git", "ls-files", "*.yml", "*.yaml", "*.xml", "*.conf.example", "modules/*.json"],
             cwd=ROOT,
             capture_output=True,
             text=True,
             check=True,
         ).stdout.split()
         pattern = re.compile(
-            r"subnet: *[\"']?([0-9.]+/[0-9]+)|<ip address=[\"']([0-9.]+)[\"']|^Address *= *([0-9.]+/[0-9]+)",
+            r"subnet: *[\"']?([0-9.]+/[0-9]+)|<ip address=[\"']([0-9.]+)[\"']|^Address *= *([0-9.]+/[0-9]+)"
+            r"|\"cidr\": \"([0-9.]+/[0-9]+)\"",
             re.MULTILINE,
         )
         seen = 0

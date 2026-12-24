@@ -30,18 +30,9 @@ cd "$(git rev-parse --show-toplevel)"
 # python:3.15-slim unless the entry passes its own --python-version (the
 # Debian-based images run trixie's python3, 3.13).
 locks=(
-  # #4460 batch 2: the sensor and analysis images. Upstream projects cloned
+  # #4460 batch 2: images of upstream projects cloned
   # at a pinned ref get their runtime requirements from a file here (see its
   # header for the upstream source); the project itself installs --no-deps.
-  "arcane/home/honeypot-cowrie/cowrie/requirements.cowrie.txt --python-version 3.13"
-  "arcane/home/honeypot-elasticpot/elasticpot/requirements.elasticpot.txt"
-  "arcane/home/honeypot-tanner/tanner/tanner/requirements.tanner.txt"
-  # snare's two build contexts must stay byte-identical
-  # (scripts/check-swarm-images.py also_contexts), so their locks carry no
-  # path annotations.
-  "arcane/home/honeypot-tanner/snare/requirements.snare.txt --no-annotate"
-  "arcane/home/honeypot-init/snare/requirements.snare.txt --no-annotate"
-  "arcane/home/honeypot-mailoney/mailoney/requirements.mailoney.txt"
   "sandbox/netgw/requirements.txt --python-version 3.13 --override sandbox/netgw/overrides.txt"
 )
 

@@ -71,9 +71,6 @@ ignore = [
 # The Linux sandbox guest agents run inside the disposable guest VM and watch
 # /tmp, /var/tmp and /dev/shm on purpose: that is where droppers write.
 "sandbox/guest-*.py" = ["S108"]
-# Embedded C source (libemu) keeps its upstream tab indentation in strings.
-"arcane/home/honeypot-dionaea/dionaea/libemu_patch.py" = ["E101"]
-"arcane/home/honeypot-dionaea/dionaea/tests/test_libemu_patch.py" = ["E101"]
 
 [tool.ty.environment]
 # Same floor as ruff's target-version above.

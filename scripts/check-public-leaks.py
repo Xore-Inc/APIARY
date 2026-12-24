@@ -12,10 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_DOTENV = {
     Path(".env.example"),
     Path("vps/.env.example"),
-    # #1502: moved under arcane/home/honeypot-cowrie/ along with the rest
-    # of cowrie/'s build context -- still a decoy honeyfs file for
-    # attackers to find, not a real credential.
-    Path("arcane/home/honeypot-cowrie/cowrie/honeyfs/opt/nexusai-inference/.env"),
 }
 # #2285 follow-up: a regression test for the no-self-harbor fix has to
 # assemble the forbidden literals somewhere to assert the runtime

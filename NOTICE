@@ -44,11 +44,11 @@ kept next to that file. Their licences apply to those images; they are
 separate programs and do not change the licence of this repository.
 
   SentryPeer           GPL-2.0-only OR GPL-3.0-only
-                       arcane/home/honeypot-sentrypeer/sentrypeer/Dockerfile
+                       Xore-Inc/apiary-sensors: addons/sentrypeer/images/sentrypeer/Dockerfile
   Dionaea              GPL-2.0-or-later (dinotools/dionaea base image)
-                       arcane/home/honeypot-dionaea/dionaea/Dockerfile
+                       Xore-Inc/apiary-sensors: addons/dionaea/images/dionaea/Dockerfile
   nsmfoo/dicompot      Apache-2.0 (Go module, pinned in go.mod)
-                       arcane/home/honeypot-dicompot/dicompot/go.mod
+                       Xore-Inc/apiary-sensors: addons/dicompot/images/dicompot/go.mod
 
 Other dependencies (Go modules, Cargo crates, Python and npm packages,
 container base images) are used under their own licences as published by

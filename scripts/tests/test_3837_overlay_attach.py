@@ -25,6 +25,9 @@ VPS_CONFIG = ROOT / "ops/swarm/hosts/vps-overlay-attach.txt"
 UNIT = ROOT / "ops/swarm/apiary-overlay-attach.service"
 README = ROOT / "ops/swarm/README.md"
 
+sys.path.insert(0, str(ROOT / "ops/swarm"))
+import module_pins  # noqa: E402
+
 spec = importlib.util.spec_from_file_location("overlay_attach", SCRIPT)
 oa = importlib.util.module_from_spec(spec)
 sys.modules["overlay_attach"] = oa  # dataclasses look the module up
@@ -295,12 +298,13 @@ class ReconcileTest(unittest.TestCase):
 def swarm_overlays() -> set[str]:
     """Every network a swarm stack defines, by its deployed name."""
     names = set()
-    for stack in sorted((ROOT / "swarm/stacks").glob("*/stack.yml")):
-        doc = yaml.safe_load(stack.read_text()) or {}
+    here = {path.parent.name for path in (ROOT / "swarm/stacks").glob("*/stack.yml")}
+    for stack in sorted(here | set(module_pins.stacks(ROOT))):
+        doc = yaml.safe_load(module_pins.stack_text(ROOT, stack)) or {}
         for key, net in (doc.get("networks") or {}).items():
             net = net or {}
             if not net.get("external"):
-                names.add(net.get("name") or f"{stack.parent.name}_{key}")
+                names.add(net.get("name") or f"{stack}_{key}")
     return names
 
 

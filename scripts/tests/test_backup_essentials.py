@@ -253,9 +253,11 @@ class BackupEssentialsTest(unittest.TestCase):
         module = self.tmp / "org" / "apiary-analysis.git"
         (module / "docs").mkdir(parents=True)
         (module / "ghidra").mkdir()
+        (module / "feeds").mkdir()
         (module / "README.md").write_text("module\n")
         (module / "docs" / "models.md").write_text("pinned\n")
         (module / "ghidra" / "install.sh").write_text("true\n")
+        (module / "feeds" / "install-feeds.sh").write_text("true\n")
         (module / "ghidra" / "weights.bin").write_text("not a runbook\n")
         self._git(module, "init", "-q")
         self._git(module, "add", "-A")
@@ -291,6 +293,8 @@ class BackupEssentialsTest(unittest.TestCase):
                 module = "./repo/modules/apiary-analysis"
                 self.assertEqual(self._read(f"{module}/docs/models.md"), "pinned\n")
                 self.assertEqual(self._read(f"{module}/ghidra/install.sh"), "true\n")
+                # Host installers live beside docs/ and ghidra/; the whole module is taken.
+                self.assertEqual(self._read(f"{module}/feeds/install-feeds.sh"), "true\n")
                 with self.assertRaises(KeyError):
                     self._read(f"{module}/ghidra/weights.bin")
 

@@ -8,7 +8,7 @@ read the data once it's flowing.
 ## Persona inventory
 
 Every sensor belongs to a stable fictional organization/site/asset identity in
-[personas/personas.json](../personas/personas.json). Native sensors include these
+[Xore-Inc/apiary-sensors:personas/personas.json](https://github.com/Xore-Inc/apiary-sensors/blob/main/personas/personas.json). Native sensors include these
 fields in JSON; Filebeat enriches upstream logs that cannot. The dashboard makes
 persona, site, and asset labels clickable so investigations can span protocols
 without confusing defender-side identity with the attacker's ASN organization.
@@ -19,7 +19,7 @@ See [personas/README.md](personas/README.md) for the complete matrix and validat
 The fake shell is a believable in-use NexusAI GPU inference node, not an empty
 box — realistic `/etc/passwd`, inference services, a credential-laden `.env`,
 `.bash_history`, nginx/cron configs and logs (all fictional). Baked at build time; details in
-[cowrie/README-fs.md](../arcane/home/honeypot-cowrie/cowrie/README-fs.md).
+[cowrie/README-fs.md](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/cowrie/images/cowrie/README-fs.md).
 
 ## GeoIP
 
@@ -819,7 +819,7 @@ broker's `UPSTREAM_TIMEOUT_SECONDS` cannot help for the same reason.
 
 Two limits keep honeypot traffic from queueing behind a benchmark:
 
-- **Broker, `MAX_INFLIGHT` (`swarm/stacks/galah-broker/stack.yml`; 0 disables).**
+- **Broker, `MAX_INFLIGHT` (`Xore-Inc/apiary-sensors:addons/galah/companions/galah-broker/stack.yml`; 0 disables).**
   When every slot is taken the broker answers `503` immediately and logs
   `saturated, refusing with 503`. A cancelled client releases its slot and cancels
   the upstream call. Galah turns the 503 into a `failedResponse`, which is indexed

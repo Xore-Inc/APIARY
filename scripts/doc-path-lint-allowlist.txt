@@ -122,3 +122,4 @@ llm-worker/docker-compose.captured-data.yml # removed in #3956; cited in era rec
 ml-worker/docker-compose.yml # removed in #3956; cited in era records
 sandbox/cape/compose.yml # removed in #3956; cited in era records
 scripts/honeypot-pause.sh # removed in #3956; cited in era records
+addons/http-honeypot/images/http-honeypot # folder in apiary-sensors, part of a docker build URL
