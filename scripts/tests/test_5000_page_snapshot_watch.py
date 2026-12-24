@@ -39,6 +39,8 @@ def test_the_watch_fails_on_an_old_snapshot_alone():
             watch, "newest_per_sensor", return_value=dict.fromkeys(watch.STEADY_SENSORS, fresh)
         ),
         mock.patch.object(watch, "page_snapshots", return_value={"sources": fresh}) as pages,
+        mock.patch.object(watch, "kind_hours", return_value={("zeek", "conn"): [0]}),
+        mock.patch.object(watch, "zeek_errors", return_value=[]),
     ):
         assert watch.main() == 0
         pages.return_value = {"sources": "2026-12-19T14:20:39Z"}

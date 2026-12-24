@@ -4,17 +4,20 @@
     emulator-vm.py build    build the boot files if the image or the kernel changed
     emulator-vm.py start    build, start the VM, wait until the engine answers
     emulator-vm.py stop     stop the VM
-    emulator-vm.py check    run one container through the socket; restart after 3 failures
+    emulator-vm.py check    run one container through the socket; restart the VM after 3 failures,
+                            at once if it is gone
     emulator-vm.py relay    socket-activated: unix socket -> vsock (unprivileged)
 
 EMULATOR_VM_NAME, _CID, _SOCKET and _IMAGE override the defaults for a second
 instance next to the running one.
 """
 
+import errno
 import http.client
 import json
 import os
 import pathlib
+import random
 import shutil
 import socket
 import subprocess
@@ -26,7 +29,7 @@ from xml.sax.saxutils import escape
 
 NAME = os.environ.get("EMULATOR_VM_NAME", "emulator-vm")
 CID = int(os.environ.get("EMULATOR_VM_CID", "4242"))
-SOCKET = os.environ.get("EMULATOR_VM_SOCKET", "/run/apiary-emulator/docker.sock")
+SOCKET = os.environ.get("EMULATOR_VM_SOCKET", "/run/apiary-emulator/engine/docker.sock")
 IMAGE_FILE = pathlib.Path("/etc/apiary/emulator-vm-image.txt")
 ROOT = pathlib.Path("/var/lib/apiary-emulator-vm") / NAME
 VSOCK_PORT = 2375
@@ -317,7 +320,16 @@ def container_runs() -> bool:
         api("DELETE", f"/containers/{container}?force=1")
 
 
+def starting() -> bool:
+    """A start or rebuild is under way; if it fails, the next check does too."""
+    state = output("systemctl", "show", "-P", "SubState", "apiary-emulator-vm.service")
+    return state in {"start", "stop"}
+
+
 def check() -> None:
+    if starting():
+        log("the VM is starting, no check")
+        return
     counter = pathlib.Path(os.environ.get("STATE_DIRECTORY", ROOT)) / "failures"
     try:
         if container_runs():
@@ -330,7 +342,7 @@ def check() -> None:
         problem = str(error)
     failures = int(counter.read_text() or 0) + 1 if counter.exists() else 1
     log(f"check failed ({failures} in a row): {problem}")
-    if failures >= FAILURES_BEFORE_RESTART:
+    if failures >= FAILURES_BEFORE_RESTART or not domain_running():
         counter.write_text("0")
         log("restarting the VM")
         run("systemctl", "restart", "apiary-emulator-vm.service")
@@ -342,10 +354,25 @@ def check() -> None:
 # --- relay ------------------------------------------------------------------
 
 
+def bind_low_port(connection: socket.socket) -> None:
+    """The guest answers only a port below 1024, which takes a capability."""
+    ports = list(range(512, 1024))
+    random.shuffle(ports)
+    for port in ports:
+        try:
+            connection.bind((socket.VMADDR_CID_ANY, port))
+            return
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+    raise OSError(errno.EADDRINUSE, "no free port below 1024")
+
+
 def vsock() -> socket.socket:
     connection = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     connection.settimeout(10)
     try:
+        bind_low_port(connection)
         connection.connect((CID, VSOCK_PORT))
     except OSError:
         connection.close()

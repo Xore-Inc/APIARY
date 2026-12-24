@@ -93,7 +93,7 @@ endpoint drops out of the set at the next refresh. Put an address that must alwa
 into `SBX_DENY_EXTRA`.
 
 The gateway container image is `honeypot-sandbox-netgw:local` (`sandbox/netgw/Dockerfile`: Debian
-trixie, Tor with its geoip database, dnsmasq, mitmproxy 12.3.1 from PyPI in its own venv with the
+trixie, Tor with its geoip database, dnsmasq, mitmproxy 12.3.2 from PyPI in its own venv with the
 vulnerable dependencies lifted). mitmproxy is not the upstream image: that one carried fixable
 HIGH findings the Base-image scan gate refuses.
 
@@ -276,6 +276,9 @@ sudo sandbox/install-netgw.sh --files-only                 # the scripts only, w
 sudo sandbox/rebuild-netgw-images.sh                       # candidates -> image-smoke -> every route and mode -> :local
 sudo sandbox/rebuild-netgw-images.sh --no-build --routes "linux cape"   # re-prove what is :local now, in stages
 ```
+
+The gate refuses to start while another gateway or guest runs. A guest whose definition has no
+network card (`emulator-vm`, which is always on) does not count.
 
 `rebuild-netgw-images.sh` holds the KVM detonation lock and takes about two hours (Windows in
 win11 and win10, Linux, CAPE, each mode with the guest probe, then the isolated gates). Any

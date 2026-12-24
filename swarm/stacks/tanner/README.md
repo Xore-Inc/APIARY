@@ -15,7 +15,6 @@ from the `image-digests` manifest of a `main` Containers run.
 |---|---|---|
 | `tanner_local` | `10.200.45.0/24` | tanner, tanner_api, tanner_web (outbound for the rfi emulator, #540) |
 | `tanner_phpox` | `10.200.46.0/24`, internal | tanner, tanner_phpox (#4629) |
-| `tanner_sandbox` | `10.200.47.0/24`, internal, attachable | tanner and the Compose `hp-tanner-docker` (alias `tanner_docker`) |
 | `sensor-snare_decoy` (external) | `10.200.29.0/24` | snare, tanner (answers as `tanner`) |
 | `tanner-redis_store` (external) | `10.200.36.0/24` | the tanner-redis stack (alias `tanner_redis`), tanner, tanner_api, tanner_web |
 
@@ -23,14 +22,9 @@ from the `image-digests` manifest of a `main` Containers run.
 `configs/config.yaml`. Keep it equal to
 `arcane/home/honeypot-tanner/tanner/tanner/config.yaml` (the image build's copy), and bump `N` when it changes.
 
-**What stays Compose:** `tanner_docker` (`hp-tanner-docker`), the disposable
-nested Docker daemon the Docker-backed emulators use. It is `privileged`,
-which Swarm can't express. It stays the one running service of the Arcane
-project `honeypot-tanner`, whose sync is files-only (`redeployPolicy: never`,
-#3891), and is deployed with an explicit Arcane deploy of that project. It
-joins `tanner_sandbox` from its compose file;
-`apiary-overlay-attach` starts it if dockerd's own start fails before the swarm
-is up (#3837, #4892).
+The containers of the Docker-backed emulators run in a small VM on the same host
+([`ops/emulator-vm`](../../../ops/emulator-vm/README.md)); `tanner` mounts the
+directory with its engine socket. Install the VM before the stack.
 
 ## Rollback
 

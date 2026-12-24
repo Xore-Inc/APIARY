@@ -310,6 +310,58 @@ class SummaryTests(Base):
         )
 
 
+class ContainerFolderTests(Base):
+    """The container owns its output folder: whatever name it leaves there, the
+    host side (root) neither writes through it nor reads what it points at."""
+
+    def setUp(self):
+        super().setUp()
+        self.out = self.tmp / "ids"
+        self.out.mkdir()
+        self.outside = self.tmp / "outside.txt"
+        self.outside.write_text("untouched")
+        self.pcap = self.tmp / "network.pcap"
+        write_pcap_header(self.pcap)
+
+    def test_the_offline_log_replaces_a_link(self):
+        (self.out / "docker-offline.log").symlink_to(self.outside)
+        release = sbx_ids.active_release(self.root)
+        code, _ = sbx_ids.offline(self.pcap, self.out, "10.10.10.2", "job-1", release)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.outside.read_text(), "untouched")
+        self.assertFalse((self.out / "docker-offline.log").is_symlink())
+
+    def test_the_live_log_replaces_a_link(self):
+        (self.out / "docker.log").symlink_to(self.outside)
+        release = sbx_ids.active_release(self.root)
+        follower = sbx_ids.Follower(self.pcap, self.out, "10.10.10.2", "job-1", release)
+        follower.start()
+        self.assertEqual(follower.stop(timeout=20), 0)
+        self.assertEqual(self.outside.read_text(), "untouched")
+
+    def test_linked_records_are_not_read(self):
+        alert = {"event_type": "alert", "alert": {"signature_id": 1, "signature": "s"}}
+        self.outside.write_text(json.dumps(alert) + "\n")
+        (self.out / "eve.json").symlink_to(self.outside)
+        (self.out / "facts.json").symlink_to(self.outside)
+        record = sbx_ids.summary(self.out)
+        self.assertEqual((record["alerts_total"], record["eve_file"]), (0, ""))
+        self.assertEqual(record["status"], "failed")
+
+    def test_a_pipe_does_not_block(self):
+        os.mkfifo(self.out / "suricata.log")
+        os.mkfifo(self.out / "eve.json")
+        release = sbx_ids.active_release(self.root)
+        follower = sbx_ids.Follower(self.pcap, self.out, "10.10.10.2", "job-1", release)
+        done = threading.Thread(
+            target=lambda: (follower.poll_ready(), sbx_ids.summary(self.out)), daemon=True
+        )
+        done.start()
+        done.join(5)
+        self.assertFalse(done.is_alive())
+        self.assertEqual(follower.ready_at, 0.0)
+
+
 class RulesTests(Base):
     def test_update_activates_a_tested_release_and_records_its_version(self):
         fake = Path(sbx_ids.DOCKER)

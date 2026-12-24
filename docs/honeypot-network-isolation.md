@@ -110,16 +110,11 @@ store. That store is the swarm stack `dashboard-sessions` on its own internal
 overlay; the dashboard reaches it as `oidc-sessions` through a relay on its
 private `oidc-session` bridge (#3596), and neither joins `honeynet`.
 
-SNARE/TANNER and its dependencies keep their own separate `tanner_local`,
-unchanged — all seven services of `honeypot-tanner`, including `snare`, are on
-it.
+SNARE/TANNER and its dependencies keep their own separate networks. The
+containers TANNER's emulators start run in a small VM ([`ops/emulator-vm`](../ops/emulator-vm/README.md)),
+which has no network card.
 
-- `tanner_docker` is `privileged: true`. This is deliberate and should stay:
-  TANNER's Docker-backed emulators need a daemon, and the design gives them a
-  disposable nested one on `tanner_local` with `/var/lib/docker` on tmpfs
-  rather than a bind mount of the host socket. The comment above the service
-  says so; do not "simplify" it into a socket mount.
-- No other container is privileged, and no honeypot-facing container mounts
+- No container is privileged, and no honeypot-facing container mounts
   `/var/run/docker.sock`.
 - `cap_drop: [ALL]` and `no-new-privileges` are on every honeypot now
   (`cowrie`, `multipot`, `http-honeypot`, `api-honeypot`, `dionaea`, `conpot`

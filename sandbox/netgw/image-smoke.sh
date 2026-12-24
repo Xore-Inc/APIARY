@@ -9,7 +9,7 @@
 #            of memory), answers again afterwards, and leaves no defunct processes (the trixie Net::DNS
 #            patch once left one per query, so the resolver died after ~220 queries);
 #   netgw    the Tor client, dnsmasq (the logged resolver) and mitmproxy start, dnsmasq answers, the
-#            unprivileged accounts exist.
+#            unprivileged accounts exist, and the addon reads a malformed server certificate.
 #
 # Needs only docker (the containers have no network). It is the check the Containers workflow and
 # sandbox-gateway-images.yml run on every change to either Dockerfile, including the base-image loop's
@@ -135,6 +135,41 @@ if docker run --rm --network none --read-only --tmpfs /tmp --user 65534:65534 --
 else
   fail "netgw-tools-run"
   cat "$work/netgw-tools.txt"
+fi
+# A server writes its own certificate: one cryptography cannot parse (here an empty
+# subjectAltName) must not end the handshake with the guest (mitm-addon.py).
+cat >"$work/bad-cert-probe.py" <<'PY'
+import runpy
+from mitmproxy import certs
+runpy.run_path("/opt/netgw/mitm-addon.py")
+cert = certs.Cert.from_pem(b"""-----BEGIN CERTIFICATE-----
+MIICxTCCAa2gAwIBAgIUMNtt9shJ/c23kbmMAmyQkBQvZL8wDQYJKoZIhvcNAQEL
+BQAwFTETMBEGA1UEAwwKYzIuZXhhbXBsZTAeFw0yNjEyMjMwNDM0MjBaFw0yNzAx
+MjMwNDM0MjBaMBUxEzARBgNVBAMMCmMyLmV4YW1wbGUwggEiMA0GCSqGSIb3DQEB
+AQUAA4IBDwAwggEKAoIBAQCmot8ExvLM/muPVa/0iB2OCpmquFQVEXnV5qsYWEn6
+rASGepqzLGb51AwEM7KgXethx1D4d9NVLkIyxaUd39TNiav4IMZd+nfE1uxJ01ov
+hYk3FX84RqJ7o66oPuNzvqyHcLBL2mBPvKv0TlvPqT0CI7PevYkj9wxDLN8xhcsV
+FirlKFlhTnVXBMq/DcAEMMLq2Z5rBoZrsDlF5OOZ7gA4GeAjPm+OZefsvTUXnMxl
+ic9FBQkOAPyUkAawnokIsbtJjXosRMJleLYxNbyuxluEPvXCzqcmQCeBm+B/W35e
+vLgWTw06bigXOM+e2qJ+A7tE5tJimw5VgjALAl+L6J11AgMBAAGjDTALMAkGA1Ud
+EQQCMAAwDQYJKoZIhvcNAQELBQADggEBAJZKmD2QGSmW/yfCq28NFsHedfeu/f5d
+csm7IEz5Pi0ovLLPSV6Bx/4XpxmgMxudGWckHDlkGzmB2avZf/QWrhX3Krfqhkrk
+Pi+9VY6mBg1PtMsU/TxvqgmbsDROEY840bUg/9SFGHrBD7Mi3x7V5JtxMdJbIK7N
+CMbicDkWy1PyliZmQ6i+AuwXtrykwwWjBcWqXUThYgk/iLlN2DGv9BY4Ohdc1Hl5
+0sBCs+5k3bOk94IxoJbkO9GD48zKNLeD+E+c5N73f/lRnnt1Prg8TWTEAlKdTWHi
+Hy8orQ13iwOc9D5ZhlU5DFK3Z/6b3ICZ/m/0zDbSmXgIYcDyt1rIZzg=
+-----END CERTIFICATE-----
+""")
+assert cert.cn == "c2.example"
+assert list(cert.altnames) == []
+assert cert.crl_distribution_points == []
+PY
+if docker run --rm --network none --read-only --tmpfs /tmp --user 65534:65534 --pids-limit 64 --memory 256m \
+  -v "$work/bad-cert-probe.py:/probe.py:ro" --entrypoint /opt/mitm/bin/python "$netgw" -I /probe.py >"$work/bad-cert.txt" 2>&1; then
+  pass "netgw-mitm-reads-a-malformed-server-certificate"
+else
+  fail "netgw-mitm-reads-a-malformed-server-certificate"
+  cat "$work/bad-cert.txt"
 fi
 cat >"$work/dnsmasq-probe.py" <<'PY'
 import socket, struct, sys

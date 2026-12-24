@@ -168,7 +168,7 @@ malware, and is reached by the scoring loops — never by a browser.
 | `honeypot-v2-*` (data stream), ILM `honeypot-30d` | Filebeat + `geoip-honeypot` | all workers, dashboard, Kibana |
 | `suricata-*`: `alert`, `dns` and `tls` daily with ILM `suricata-7d`, every other type monthly with `suricata-60d` | Filebeat | dashboard, workers, EveBox |
 | `portbridge-v2-*`, ILM `portbridge-30d` | Filebeat | dashboard, zeek-proxy-attribution |
-| `zeek-v1-*` / `zeek-proxy-v1-*`, ILM `zeek-60d` / `zeek-proxy-60d` (`zeek` is `flattened`; the charted sub-fields are also copied to keyword `zeek_kw.*` in indices created since #3911) | Filebeat + `geoip-honeypot` | dashboard, attribution loop |
+| `zeek-v1-*` / `zeek-proxy-v1-*`, ILM `zeek-60d` / `zeek-proxy-60d` (`zeek` is `flattened`; the charted sub-fields are also copied to keyword `zeek_kw.*` in indices created since #3911, and the fields the Sigma rules search to `zeek_kw.*` too, #5128) | Filebeat + `geoip-honeypot` | dashboard, attribution loop |
 | `traefik-v1-*` (monthly), ILM `traefik-30d` | Filebeat | dashboard |
 | `dead-letter-honeypot*`, ILM `dead-letter-60d` | Elasticsearch itself (rejected docs) | dead-letters page, source-health |
 | `*-analysis-v1` (ghidra/sandbox/cape/revdeck/github), ILM `analysis-results-180d` | `backend-worker-importer` (read-only mirror) | identity worker, workbench |
@@ -237,7 +237,7 @@ got wrong in an earlier draft:
   stack joins the shared `honeynet` network** — each keeps its own
   (`cowrie_net`, `dionaea_net`, six `conpot_*_net`, `tanner_local`, …). A
   sensor stack is not single-member: cowrie runs 2 services on
-  `cowrie_net`, tanner 7 on `tanner_local`.
+  `cowrie_net`, tanner 6 on `tanner_local`.
 
 ### Deployment modes
 
@@ -282,7 +282,7 @@ flowchart LR
     kc["honeypot-keycloak<br/>Keycloak + private PostgreSQL"]
     init["honeypot-init<br/>bootstrap jobs → *.done markers"]
     sensors["Sensor stacks ×20<br/>each its own single-member network"]
-    tanner["honeypot-tanner<br/>SNARE+TANNER+nested Docker"]
+    tanner["honeypot-tanner<br/>SNARE+TANNER, emulator VM"]
     elk["honeypot-elk<br/>Filebeat · Elasticsearch · Kibana<br/>EveBox · Arkime · zeek-proxy"]
     dash["apiary-dashboard + honeypot-dashboard(-backend)<br/>dashboard · backend-service ×2<br/>honeypot-backend-workers"]
     payloads["honeypot-payload-analysis<br/>dedupe · YARA · ML/LLM scoring"]
@@ -481,7 +481,7 @@ Division of labor:
   (cadences and outputs in [PIPELINES.md](PIPELINES.md#2-derived-intelligence-the-worker-loops)).
 - **services-adapter** remains the Services pane's only path to Docker:
   fixed allowlist checked before any Engine call, three actions plus logs,
-  demuxed frames. Every name but `hp-tanner-docker` maps to one Swarm service:
+  demuxed frames. Every name maps to one Swarm service:
   state and logs come from its tasks, start and stop scale it, restart is a
   forced update. It never falls back to a stopped Compose container (#3886).
 

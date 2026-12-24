@@ -11,9 +11,6 @@
 #   anchor-image IMAGE                   local image for the throwaway attachment
 anchor-image busybox:1.38.0
 
-# arcane/home/honeypot-tanner: the privileged nested daemon the tanner stack
-# reaches as `tanner_docker` (#4838)
-start hp-tanner-docker tanner_sandbox
 # arcane/home/honeypot-dionaea: the previous copy of sensor-dionaea's tftp-relay,
 # kept stopped until the fix for its hang is proven (#4800), so it stays down
 # unless dockerd itself was starting it

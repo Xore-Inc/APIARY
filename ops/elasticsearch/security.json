@@ -321,7 +321,11 @@
         {
           "names": [
             "honeypot-v2-*",
-            "page-rollup-v1"
+            "huginn-v1-*",
+            "page-rollup-v1",
+            "suricata-v2-*",
+            "zeek-proxy-v1-*",
+            "zeek-v1-*"
           ],
           "privileges": [
             "read",

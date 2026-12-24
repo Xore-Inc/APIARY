@@ -21,12 +21,7 @@ run-name: ${{ inputs.full && 'Full image build' || '' }}
 # #3313: workflow level defaults to none; each job declares what it spends.
 # packages: write belongs to the build job alone -- it is what pushes the
 # images to ghcr (the digest-manifest job tags them), and the gate below needs
-# no token at all. The ci-target
-# router dispatches the ci-heartbeat canary with GITHUB_TOKEN, and a called
-# reusable workflow can never exceed the caller's envelope -- under-granting
-# it startup-fails the whole run as "Invalid workflow file" (quality.yml's
-# inline router instead elevates at its own job level), so that grant stays
-# on ci-target and reaches no other job.
+# no token at all.
 permissions: {}
 
 # #4995: a new push to a pull request cancels that PR's older run. Every other
@@ -38,36 +33,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Executor routing ("homeserver first, GitHub-hosted fallback") -- the
-  # same ci-target decision quality.yml documents in full: runs on main
-  # and on a release tag may run on the homeserver, and only if a fresh
-  # ci-heartbeat canary proves a honeypot-ci runner actually executable
-  # right now. Other branches and pull requests land on GitHub-hosted.
-  #
-  # Unlike quality.yml there is a single matrix job rather than PAIR twins:
-  # every row is executor-agnostic (buildx builds and -- on non-PR events
-  # -- ghcr pushes work identically under either runner), so the one job
-  # just picks its runs-on off the router output. The matrix name carries
-  # the "(GitHub-hosted)" suffix on fallback days per quality.yml's pair-
-  # naming rule, so a degraded day reads honestly in the checks list.
-  # Matrix rows serialize behind the single registered runner instance;
-  # the 120-min per-row ceiling only fires on a wedged pickup, mirroring
-  # the timeout-minutes-on-homeserver-only convention.
-  ci-target:
-    name: Pick CI executor
-    uses: ./.github/workflows/ci-router.yml
-    permissions:
-      contents: read
-      actions: write
-    with:
-      ci_homeserver_prs: ${{ vars.CI_HOMESERVER_PRS || '' }}
-      # #5184: images are built on GitHub-hosted runners, on main as on pull
-      # requests. The CI accounts' own engines run the tests' containers;
-      # package installs inside an image build do not work there, because the
-      # hosts' endpoint protection answers them with a certificate the build
-      # does not know. Way back: remove this line.
-      force_github_hosted: ${{ 'true' }}
-
   # #4995: which images this run builds. Only those whose build context, list
   # entry or CI scripts changed since the PR's base or, on main, since the last
   # commit whose digest manifest was published. The digest-manifest job gives
@@ -76,7 +41,9 @@ jobs:
   # Rules and reasons: scripts/container-image-plan.py, docs/CI-CD.md.
   scope:
     name: Scope image builds
-    runs-on: ubuntu-latest
+    # Where jobs run: see the plan job in quality.yml.
+    runs-on: ${{ vars.CI_OWN_RUNNERS != 'off' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
     permissions:
       contents: read
       # Reads the last digest manifest, a workflow artifact.
@@ -85,15 +52,25 @@ jobs:
       count: ${{ steps.plan.outputs.count }}
       matrix: ${{ steps.plan.outputs.matrix }}
       copies: ${{ steps.plan.outputs.copies }}
+      sandbox: ${{ steps.plan.outputs.sandbox }}
+      own: ${{ runner.environment == 'self-hosted' }}
+      # #5184: images are built on GitHub-hosted machines, on main as on pull
+      # requests. The CI accounts' own engines run the tests' containers;
+      # package installs inside an image build do not work there, because the
+      # hosts' endpoint protection answers them with a certificate the build
+      # does not know. Way back: the value of `own` above.
+      build_on_own: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The diff needs the commit it compares with.
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.15"
+          version: "0.13.10"
+          python-version: "3.15.2"
       - name: Select the images to build
         id: plan
         env:
@@ -102,15 +79,15 @@ jobs:
           FULL: ${{ (github.ref_type == 'tag' || inputs.full) && '--full' || '' }}
         run: |
           set -euo pipefail
-          scripts/ci-retry.sh -- python3 -m pip install -q pyyaml
-          python3 scripts/container-image-plan.py plan --pr-base "$PR_BASE" ${FULL:+"$FULL"}
+          uv run --no-project --python 3.15.2 --with pyyaml \
+            python scripts/container-image-plan.py plan --pr-base "$PR_BASE" ${FULL:+"$FULL"}
 
   build:
-    name: ${{ matrix.image }}${{ needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
-    needs: [ci-target, scope]
+    name: ${{ matrix.image }}${{ needs.scope.outputs.build_on_own != 'true' && ' (GitHub-hosted)' || '' }}
+    needs: [scope]
     if: needs.scope.outputs.count != '0'
-    runs-on: ${{ needs.ci-target.outputs.homeserver == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
-    timeout-minutes: ${{ needs.ci-target.outputs.homeserver == 'true' && 120 || 360 }}
+    runs-on: ${{ needs.scope.outputs.build_on_own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: ${{ needs.scope.outputs.build_on_own == 'true' && 120 || 360 }}
     permissions:
       contents: read
       # What docker/build-push-action spends on the ghcr push
@@ -133,7 +110,7 @@ jobs:
       # and never reads the host daemon's /etc/docker/daemon.json, so a
       # mirror configured there would be silently ignored. The address
       # comes from repo variable CI_REGISTRY_MIRROR (host:port) and is
-      # applied ONLY when ci-target actually routed us to the homeserver:
+      # applied ONLY when the job runs on one of our own hosts:
       # a GitHub-hosted fallback runner cannot reach that address, and a
       # mirror it cannot dial turns every base-image resolve into a
       # timeout instead of a pull. Written as a file rather than an
@@ -152,7 +129,7 @@ jobs:
       - name: Compose the buildkit registry config
         id: buildkit
         env:
-          MIRROR: ${{ needs.ci-target.outputs.homeserver == 'true' && vars.CI_REGISTRY_MIRROR || '' }}
+          MIRROR: ${{ needs.scope.outputs.build_on_own == 'true' && vars.CI_REGISTRY_MIRROR || '' }}
         run: |
           set -euo pipefail
           cfg="$RUNNER_TEMP/buildkitd.toml"
@@ -300,7 +277,7 @@ jobs:
       # 10 GB per-repository ceiling -- over quota means GitHub is
       # continuously LRU-evicting while the cache is in use, so it was not
       # occasionally missing, it was being actively deleted between runs.
-      # On the homeserver executor (the common case -- see ci-target above)
+      # On the homeserver executor (the common case -- see the scope job)
       # there is a persistent local disk right there, so export to
       # type=local under /var/buildx-cache/<runner>/<image> instead: it never
       # touches the GHA quota, never crosses the network, and that box has
@@ -314,7 +291,7 @@ jobs:
         id: cache
         env:
           IMAGE: ${{ matrix.image }}
-          SELF_HOSTED: ${{ needs.ci-target.outputs.homeserver }}
+          SELF_HOSTED: ${{ needs.scope.outputs.build_on_own }}
         run: |
           # scripts/github-ci-runner/provision-buildx-cache.sh (#3606) owns
           # creating /var/buildx-cache for the runner users (/var itself
@@ -648,7 +625,7 @@ jobs:
           # Empty on the GitHub-hosted fallback, where there is no
           # homeserver copy to make -- an ephemeral runner's /var dies with
           # the job, so publishing there would only write a file nobody reads.
-          PUBLISH_DIR: ${{ needs.ci-target.outputs.homeserver == 'true' && '/var/image-sbom' || '' }}
+          PUBLISH_DIR: ${{ needs.scope.outputs.build_on_own == 'true' && '/var/image-sbom' || '' }}
         run: |
           set -euo pipefail
           # Everything interpolated arrives through env: rather than being
@@ -702,7 +679,7 @@ jobs:
         run: scripts/scan-image-sbom.sh --sbom "$SBOM_DIR/$IMAGE.sbom.json" --name "$IMAGE" --report "$SBOM_DIR/$IMAGE.trivy.json"
 
       - name: "Bound the homeserver SBOM store (#3321)"
-        if: always() && matrix.sbom == true && github.event_name != 'pull_request' && needs.ci-target.outputs.homeserver == 'true'
+        if: always() && matrix.sbom == true && github.event_name != 'pull_request' && needs.scope.outputs.build_on_own == 'true'
         run: scripts/prune-image-sbom.sh /var/image-sbom
 
       - name: "Upload the digest-bound SBOM as a CI artifact (#3321)"
@@ -724,6 +701,26 @@ jobs:
           # than being clamped.
           retention-days: 90
 
+      # #5240: what the nightly build would bring to the digests that run.
+      - name: Install trivy
+        if: inputs.full
+        run: scripts/install-trivy.sh
+      - name: Compare the packages with the pinned images
+        if: inputs.full
+        env:
+          IMAGE: ${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          scripts/ci-retry.sh -- python3 scripts/container-image-repin.py
+          compare "$IMAGE" "$DIGEST" --out "$RUNNER_TEMP/repin/$IMAGE.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.full
+        with:
+          name: repin-${{ matrix.image }}
+          path: ${{ runner.temp }}/repin/
+          retention-days: 14
+
       - name: Log out of the registries
         if: always() && github.event_name != 'pull_request'
         run: scripts/registry-login.sh logout docker.io ghcr.io
@@ -732,28 +729,91 @@ jobs:
   # carry a "(GitHub-hosted)" suffix on fallback days, so no row is a stable
   # context for main's ruleset; this job is. always() so a failed router or
   # row still reports a red gate instead of leaving the check pending.
+  # Two checks of the sandbox that need a disposable machine: the gateway images
+  # are built and tried under load, and the shell tests drive guest-runner.sh's
+  # `systemctl poweroff` (through a stub) and the shared KVM lock. On main the
+  # comparison starts at the last published commit and a failure here publishes
+  # nothing, so a red result is not forgotten by the next push.
+  sandbox:
+    name: Sandbox gateway images and shell tests
+    needs: [scope]
+    if: needs.scope.outputs.sandbox == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # #4363: the two gateway images are rebuilt on the host after every base-image re-pin,
+      # and the per-mode proofs are tied to their IDs. A rebuild that changes behaviour (the
+      # INetSim DNS patch left a zombie per query and the resolver died after ~220 queries,
+      # which only a Windows guest's PTR burst showed) must fail here, on the PR that moves
+      # the pin, not days later in a gate. Builds both images exactly as the host does and
+      # runs them with the gateway's own limits (sandbox/netgw/image-smoke.sh). The guest
+      # probes of the mode gates need KVM and run in sandbox/rebuild-netgw-images.sh.
+      # Not `home`: an image build with package installs, see containers.yml.
+      - name: Sandbox gateway images behave under load (#4363)
+        if: ${{ !cancelled() }}
+        run: |
+          tag="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rmi -f "apiary-ci/sandbox-inetsim:$tag" "apiary-ci/sandbox-netgw:$tag" >/dev/null 2>&1 || true' EXIT
+          docker build -q -t "apiary-ci/sandbox-inetsim:$tag" sandbox/windows/gateway/inetsim
+          docker build -q -t "apiary-ci/sandbox-netgw:$tag" sandbox/netgw
+          sandbox/netgw/image-smoke.sh --inetsim "apiary-ci/sandbox-inetsim:$tag" --netgw "apiary-ci/sandbox-netgw:$tag"
+
+      # #2962: the orphaned-script sweep (#1609 Phase 6) found these two
+      # regression tests describe real coverage in their own headers
+      # (guest-runner.sh's post-detonation poweroff-on-artifact-failure
+      # path, #2268; run_pending.sh's stale-claim reconciliation, #2253)
+      # but were never referenced by name, glob, or doc anywhere in the
+      # tree -- unlike analysis/github/tests/*.sh, nothing ran them.
+      # Neither needs a hypervisor or network (both stub the
+      # orchestrator/guest side per their own headers), so plain
+      # ubuntu-latest is enough -- not the self-hosted KVM host
+      # guest-runner.sh and run_pending.sh actually run on in
+      # production. Fixed here as part of wiring them in:
+      # run_pending.sh's ${VAR:-default} treated the stale-claims test's
+      # explicit `export WINDOWS_SANDBOX_KVM_SHARED_LOCK=""` (meant to
+      # disable the shared lock, per the script's own "Empty disables
+      # it" comment) the same as unset, so the never-run test would
+      # have flocked the real production lock path the first time it
+      # ran anywhere with permission to.
+      - name: "Sandbox shell tests (#2268, #2253)"
+        if: ${{ !cancelled() }}
+        run: |
+          for t in sandbox/windows/tests/*.sh; do
+            echo "=== $t ==="; bash "$t" || exit 1
+          done
+
   containers-gate:
     name: Containers gate
     if: always()
-    needs: [ci-target, scope, build]
-    runs-on: ubuntu-latest
+    needs: [scope, build, sandbox]
+    runs-on: ${{ needs.scope.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
     # No permissions block on purpose (#3313): this job only reads the
     # `needs:` results above, which is job metadata rather than an API
     # call, so it inherits the workflow's empty envelope and runs with no
     # token at all.
     steps:
-      # `build` is skipped, not successful, when no image had to be built.
-      - name: Fail unless the router, the plan and every image row succeeded
+      # `build` and `sandbox` are skipped, not successful, when nothing they
+      # depend on changed.
+      - name: Fail unless the plan, every image row and the sandbox checks succeeded
         env:
-          ROUTER: ${{ needs.ci-target.result }}
           SCOPE: ${{ needs.scope.result }}
           COUNT: ${{ needs.scope.outputs.count }}
           BUILD: ${{ needs.build.result }}
+          SANDBOX_CHANGED: ${{ needs.scope.outputs.sandbox }}
+          SANDBOX: ${{ needs.sandbox.result }}
         run: |
           want=success
           [ "$COUNT" != "0" ] || want=skipped
-          if [ "$ROUTER" != "success" ] || [ "$SCOPE" != "success" ] || [ "$BUILD" != "$want" ]; then
-            echo "::error::ci-target=$ROUTER scope=$SCOPE images=$COUNT build=$BUILD (expected $want)"
+          want_sandbox=success
+          [ "$SANDBOX_CHANGED" != "false" ] || want_sandbox=skipped
+          if [ "$SCOPE" != "success" ] || [ "$BUILD" != "$want" ] || [ "$SANDBOX" != "$want_sandbox" ]; then
+            echo "::error::scope=$SCOPE images=$COUNT build=$BUILD (expected $want) sandbox=$SANDBOX (expected $want_sandbox)"
             exit 1
           fi
 
@@ -766,11 +826,13 @@ jobs:
   # from, the last commit that has one.
   digest-manifest:
     name: Image digest manifest
-    needs: [scope, build]
+    needs: [scope, build, sandbox]
     if: >-
       !cancelled() && github.event_name != 'pull_request' && !inputs.full && needs.scope.result == 'success' &&
+      needs.sandbox.result != 'failure' && needs.sandbox.result != 'cancelled' &&
       (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.scope.outputs.count == '0'))
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 30
     permissions:
       contents: read
       # Asks whether a newer commit has published already.
@@ -781,9 +843,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.15"
+          version: "0.13.10"
+          python-version: "3.15.2"
       - name: Log in to GHCR
         env:
           REGISTRY_USER: ${{ github.actor }}
@@ -797,9 +861,9 @@ jobs:
           COPIES: ${{ needs.scope.outputs.copies }}
         run: |
           set -euo pipefail
-          scripts/ci-retry.sh -- python3 -m pip install -q pyyaml
           mkdir -p "$RUNNER_TEMP/digests"
-          python3 scripts/container-image-plan.py publish \
+          uv run --no-project --python 3.15.2 --with pyyaml \
+            python scripts/container-image-plan.py publish \
             --owner "$OWNER" --sha "$COMMIT" \
             --out "$RUNNER_TEMP/digests/image-digests.json"
       - name: Upload the digest manifest
@@ -811,3 +875,75 @@ jobs:
           # Rollback needs the PREVIOUS manifest; 90 is the longest GitHub
           # allows, the same choice the SBOM artifacts make.
           retention-days: 90
+
+  # #5240: one branch per nightly build with the pins of every image that got
+  # newer packages. A row that failed uploads nothing and keeps its pin. The
+  # backup host opens the pull request; nothing here merges or deploys.
+  repin:
+    name: Push the re-pin of the product images
+    needs: [scope, build]
+    if: >-
+      !cancelled() && inputs.full && github.ref == 'refs/heads/main' &&
+      (needs.build.result == 'success' || needs.build.result == 'failure')
+    runs-on: ${{ needs.scope.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The text names the commits between the pinned image and this build.
+          fetch-depth: 0
+          # The last step pushes the branch.
+          persist-credentials: true
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+          python-version: "3.15.2"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: repin-*
+          path: ${{ runner.temp }}/repin
+          merge-multiple: true
+      - name: Move the pins
+        id: apply
+        run: |
+          set -euo pipefail
+          moved=$(uv run --no-project --python 3.15.2 --with pyyaml \
+            python scripts/container-image-repin.py apply --in "$RUNNER_TEMP/repin" --body "$RUNNER_TEMP/body.md")
+          echo "moved=$moved" >>"$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/body.md" >>"$GITHUB_STEP_SUMMARY"
+      - name: Log in to GHCR
+        if: steps.apply.outputs.moved != '[]'
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/registry-login.sh login ghcr.io
+      # `nightly` moves on tomorrow; a digest that is pinned keeps a tag.
+      - name: Tag the pinned digests
+        if: steps.apply.outputs.moved != '[]'
+        env:
+          MOVED: ${{ steps.apply.outputs.moved }}
+        run: |
+          set -euo pipefail
+          jq -r '.[] | "\(.image) \(.digest)"' <<<"$MOVED" | while read -r image digest; do
+            repository="ghcr.io/xore-inc/honeypot-$image"
+            scripts/ci-retry.sh -- docker buildx imagetools create --prefer-index=false \
+              --tag "$repository:nightly-$GITHUB_RUN_ID" "$repository@$digest"
+          done
+      - name: Push the branch
+        if: steps.apply.outputs.moved != '[]'
+        run: |
+          set -euo pipefail
+          branch="ci/image-repin-$GITHUB_RUN_ID"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898296+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          { echo "chore(images): pin the nightly build's package updates"; echo; cat "$RUNNER_TEMP/body.md"; } >"$RUNNER_TEMP/message.txt"
+          git commit -qa --cleanup=verbatim -F "$RUNNER_TEMP/message.txt"
+          git push -q origin "$branch"
+      - name: Log out of the registries
+        if: always()
+        run: scripts/registry-login.sh logout docker.io ghcr.io
