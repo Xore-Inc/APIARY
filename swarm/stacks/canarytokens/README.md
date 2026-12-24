@@ -47,6 +47,21 @@ sudo grep -E '^CANARY_(WG_PRIVATE_KEY_SEED|PUBLIC_HOSTNAME|DNS_TOKEN_(ZONE|NS|A|
 Rotate by creating `_v(N+1)` and changing the stack file. Changing the seed
 invalidates every WireGuard token already issued.
 
+## Users and file owners
+
+`frontend` and `switchboard` run as 65534 without capabilities
+(apiary-sensors#8). The log folders already belong to 65534 (the `init` stack).
+The uploads volume was written as root and changes its owner once, after the new
+image digest is pinned and before the stack is deployed:
+
+```bash
+docker run --rm -v honeypot-canarytokens_canarytokens-uploads:/u busybox:1.38.0 chown -R 65534:65534 /u
+```
+
+Way back: the same command with `0:0`, then the previous revision (old image
+and old stack file together: the older image keeps its Python in root's home
+and does not start as 65534).
+
 ## Rollback
 
 The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),

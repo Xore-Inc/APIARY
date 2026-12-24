@@ -22,7 +22,7 @@
 # - autoheal is replaced by swarm's own unhealthy-task replacement.
 services:
   frontend:
-    image: ghcr.io/xore-inc/honeypot-canarytokens@sha256:b5b510ee43b3510a3521785be4c0fef9e15c892f2892c24d922b9bab9fd8d320
+    image: ghcr.io/xore-inc/honeypot-canarytokens@sha256:d03f9513ba36f94e9ad62f6caffa7c85b972baf3563b0583f6dda09c20b8560a
     entrypoint:
     - /bin/bash
     - -ec
@@ -41,10 +41,13 @@ services:
       CANARY_SWITCHBOARD_HOSTNAME: canarytokens-switchboard
       CANARY_FORCE_HTTPS: 'true'
       CANARY_USING_NGINX: 'true'
+      HOME: /tmp
     secrets:
     - source: settings
       target: canarytokens_settings
       mode: 256
+      uid: '65534'
+      gid: '65534'
     ports:
     - target: 8082
       published: 19426
@@ -62,10 +65,9 @@ services:
     - redis_store
     security_opt:
     - no-new-privileges:true
+    user: 65534:65534
     cap_drop:
     - ALL
-    cap_add:
-    - DAC_OVERRIDE
     healthcheck:
       test:
       - CMD
@@ -107,7 +109,7 @@ services:
         apiary.pause: unit
         apiary.pause.reason: 'UNIT honeypot-canarytokens in scripts/honeypot-pause.sh: router->adapter->switchboard->redis'
   switchboard:
-    image: ghcr.io/xore-inc/honeypot-canarytokens@sha256:b5b510ee43b3510a3521785be4c0fef9e15c892f2892c24d922b9bab9fd8d320
+    image: ghcr.io/xore-inc/honeypot-canarytokens@sha256:d03f9513ba36f94e9ad62f6caffa7c85b972baf3563b0583f6dda09c20b8560a
     entrypoint:
     - /bin/bash
     - -ec
@@ -117,7 +119,7 @@ services:
     command:
     - bash
     - -c
-    - cd switchboard && rm -f switchboard.pid && exec uv run --no-sync twistd -noy switchboard.tac --pidfile=switchboard.pid
+    - cd switchboard && rm -f /tmp/switchboard.pid && exec uv run --no-sync twistd -noy switchboard.tac --pidfile=/tmp/switchboard.pid
     environment:
       TZ: Europe/Berlin
       CANARY_PUBLIC_IP: 10.8.0.2
@@ -125,10 +127,13 @@ services:
       CANARY_REDIS_HOST: canarytokens-redis_redis
       CANARY_CHANNEL_HTTP_PORT: '8083'
       CANARY_REAL_IP_HEADER: cf-connecting-ip
+      HOME: /tmp
     secrets:
     - source: settings
       target: canarytokens_settings
       mode: 256
+      uid: '65534'
+      gid: '65534'
     ports:
     - target: 5354
       published: 19354
@@ -148,10 +153,9 @@ services:
       redis_store: {}
     security_opt:
     - no-new-privileges:true
+    user: 65534:65534
     cap_drop:
     - ALL
-    cap_add:
-    - DAC_OVERRIDE
     healthcheck:
       test:
       - CMD
