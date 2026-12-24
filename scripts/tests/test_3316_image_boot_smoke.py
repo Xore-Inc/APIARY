@@ -765,7 +765,7 @@ class ParityWithTheDockerfiles(unittest.TestCase):
             ]
         return rows
 
-    def test_the_static_tools_row_is_the_one_that_gets_smoked(self) -> None:
+    def test_no_row_gets_smoked(self) -> None:
         """Named rows, not a count of them, so this cannot rot into a
         vacuous pass the way a substring check would -- and the count stays
         as a tripwire, because a *new* long-lived service image is exactly
@@ -798,11 +798,10 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # #5272 added the threat-cidrs-refresh row: a script loop, whose stack
         # healthcheck covers boot as well.
         # 29 fewer: apiary-sensors publishes the sensors.
-        self.assertEqual(len(rows), 19, "the build matrix changed size")
+        # Eight fewer: apiary-analysis publishes its images, and smokes them itself.
+        self.assertEqual(len(rows), 11, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
-        # ghidra-statictools since #4740: no long-lived HTTP contract to probe,
-        # but its evidence is compared with a baseline in the built image.
-        self.assertEqual(smoked, {"ghidra-statictools"})
+        self.assertEqual(smoked, set())
 
     def test_every_other_row_still_builds_exactly_as_before(self) -> None:
         """`push` unchanged, and `load` inert without the flag -- so the
@@ -850,7 +849,7 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         covering it is the same failure with a nicer-looking trace."""
         head, _, gate = self.containers.partition("\n  containers-gate:")
         self.assertTrue(gate, "containers-gate job is gone")
-        self.assertIn("matrix.image == 'ghidra-statictools'", head)
+        self.assertIn("matrix.boot_smoke == true", head)
         # The gate has to depend on the job the smokes run in, or it can
         # never observe their failure. needs: is a flow sequence, so match
         # the build entry itself rather than the word.
@@ -880,12 +879,7 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         """zizmor's template-injection audit cannot tell an image name from
         attacker input from the outside, so every `${{ }}` reaches a run:
         block through env: (same rule #3321's SBOM step follows)."""
-        for title in (
-            "Resolve the image ID to boot-smoke (#3316)",
-            "Compare the static tools' evidence with the baseline (#4740)",
-        ):
-            with self.subTest(step=title):
-                self.assertNotIn("${{", self.step(title))
+        self.assertNotIn("${{", self.step("Resolve the image ID to boot-smoke (#3316)"))
 
 
 if __name__ == "__main__":
