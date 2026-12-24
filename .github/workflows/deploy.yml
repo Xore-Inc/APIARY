@@ -61,9 +61,9 @@ jobs:
         shell: bash
         run: |
           destination=/opt/stacks/apiary
-          # analysis/ghidra/revdeck/ and sandbox/windows/packer/pxe/ipxe*
+          # analysis/ghidra/revdeck/ (an old build folder) and sandbox/windows/packer/pxe/ipxe*
           # are hand-vendored/build-generated on the host, not tracked in
-          # this repo (see analysis/ghidra/revdeck-proxyfix/'s own doc
+          # this repo (see Xore-Inc/apiary-analysis:ghidra/revdeck-proxyfix/'s own doc
           # comment and prepare-pxe.sh respectively) -- without excluding
           # them, --delete-delay either fails outright (a populated
           # directory rsync can't recursively delete under this call) or,

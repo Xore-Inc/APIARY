@@ -764,7 +764,7 @@ jobs:
       # (guest-runner.sh's post-detonation poweroff-on-artifact-failure
       # path, #2268; run_pending.sh's stale-claim reconciliation, #2253)
       # but were never referenced by name, glob, or doc anywhere in the
-      # tree -- unlike analysis/github/tests/*.sh, nothing ran them.
+      # tree -- nothing ran them.
       # Neither needs a hypervisor or network (both stub the
       # orchestrator/guest side per their own headers), so plain
       # ubuntu-latest is enough -- not the self-hosted KVM host

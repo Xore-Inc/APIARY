@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 RETIRED_PATHS = {
-    "analysis/yara/": "arcane/home/honeypot-payload-analysis/analysis/yara/",
+    "analysis/yara/": "Xore-Inc/apiary-analysis:payload-analysis/yara/",
 }
 WAIVER = "stale-path-ok:"
 
@@ -52,7 +52,7 @@ def main() -> int:
             for retired, current in RETIRED_PATHS.items():
                 if current in line or WAIVER in line:
                     continue
-                if re.search(r"(?<![\w/.])" + re.escape(retired), line):
+                if re.search(r"(?<![\w/.-])" + re.escape(retired), line):
                     findings.append(
                         f"{rel}:{lineno}: cites '{retired}' at its pre-move "
                         f"location; name '{current}' on the same line (or add "

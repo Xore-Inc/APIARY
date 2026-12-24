@@ -253,9 +253,11 @@ class BackupEssentialsTest(unittest.TestCase):
         module = self.tmp / "org" / "apiary-analysis.git"
         (module / "docs").mkdir(parents=True)
         (module / "ghidra").mkdir()
+        (module / "feeds").mkdir()
         (module / "README.md").write_text("module\n")
         (module / "docs" / "models.md").write_text("pinned\n")
         (module / "ghidra" / "install.sh").write_text("true\n")
+        (module / "feeds" / "install-feeds.sh").write_text("true\n")
         (module / "ghidra" / "weights.bin").write_text("not a runbook\n")
         self._git(module, "init", "-q")
         self._git(module, "add", "-A")
@@ -298,6 +300,8 @@ class BackupEssentialsTest(unittest.TestCase):
                 sandbox = "./repo/modules/apiary-sandbox/docs/models.md"
                 self.assertEqual(self._read(sandbox), "pinned\n")
                 self.assertEqual(self._read(f"{module}/ghidra/install.sh"), "true\n")
+                # Host installers live beside docs/ and ghidra/; the whole module is taken.
+                self.assertEqual(self._read(f"{module}/feeds/install-feeds.sh"), "true\n")
                 with self.assertRaises(KeyError):
                     self._read(f"{module}/ghidra/weights.bin")
 
@@ -308,6 +312,16 @@ class BackupEssentialsTest(unittest.TestCase):
         for name in ("apiary-analysis", "apiary-sandbox"):
             self.assertIn(f"REQUIRED item missing: runbooks of {name}", r.stderr)
             self.assertIn(f"runbooks of {name}", self._read("./MANIFEST.txt"))
+
+    def test_working_tree_fallback_names_the_missing_modules(self) -> None:
+        checkout = self._checkout(self._module())
+        self._git(checkout, "update-ref", "-d", "refs/remotes/origin/main")
+        r = self._run(env_extra={"MODULE_ORG": str(self.tmp / "org")})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("runbooks taken from its working tree", r.stderr)
+        for name in ("apiary-analysis", "apiary-sandbox"):
+            self.assertIn(f"REQUIRED item missing: runbooks of {name}", r.stderr)
+        self.assertEqual(self._read("./repo/docs/BACKUP-ESSENTIALS.md"), "from main\n")
 
     def test_runbooks_come_from_origin_main_not_the_working_tree(self) -> None:
         checkout = self._checkout(self._module())

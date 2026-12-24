@@ -28,9 +28,7 @@ analysis/geoip # geoipupdate owns this dir on the runner; nothing under it is tr
 analysis/geoip/ # geoipupdate owns this dir on the runner; nothing under it is tracked (#1258)
 analysis/threat-intel/threat-cidrs.csv # generated on the host from the tracked .csv.example
 analysis/ghidra/revdeck/ # hand-vendored/build-generated on the host, untracked (CI-CD says so itself)
-analysis/ghidra/revdeck/ai-reverse-engineering # upstream clone target inside that host-side tree
 docs/sandbox/windows/vm-detection-results/ # written by verify_vm_detection.py and ignored by git on purpose: the reports are private
-docs/benchmarks/runs/ # host-side and historical transcript directory; committed August runs now live in runs-archive-20261005
 ../.env # untracked local env file; the tracked template is vps/.env.example
 
 # --- removed components kept deliberately in era records ---
@@ -42,19 +40,14 @@ sandbox/reset-vm.sh # orphaned and slated for deletion (#90); both docs blockquo
 docs/vm-detection-verification.md # retired by #2367; era plan citation
 sandbox/windows_kimi/RESEARCH.md # deleted; era plan cites it for provenance
 sandbox/cape/install-analysis-host.sh # planned mirror of ghidra's installer never landed; era plan
-docs/MODALS.md # retired by #2367; era plan citation
 analysis/scan_samples.py # removed; security-fixes narrates the deletion
 vps/forward-auth/ # moved to Xore-Inc/auth-backend; security-fixes narrates the move
-ml-worker/models/embedder.py # #67-era module no longer in the tree; acceleration record kept as era doc
 .github/workflows/analyze.yml # superseded section (#107); the workflow lived in a different repo
-.claude/settings.local.json # untracked local settings / content inside upstream release assets
 
 # --- prose phrases that merely look like paths ---
 analysis/management # prose shorthand ("analysis/management plane"), not a path
 
 # --- untracked local config files named by setup instructions ---
-llm-worker/.env # cp target in the README; .env.example is the tracked template
-ml-worker/docker-compose.override.yml # local-only compose override, untracked by design
 sandbox/windows/config/sysmon_config.xml # operator-provided during provisioning; not tracked
 
 # --- retired path convention (#2352): old name plus today's home on the
@@ -74,21 +67,9 @@ analysis/yara/ # both mentions name arcane/home/honeypot-payload-analysis/analys
 # full path). Listed per-token so each citation stays individually
 # accountable rather than blanket-allowed.
 tests/test_es_consume.py # root-relative test path; the consuming doc predates the per-component split
-tests/test_claims.py # root-relative test path in docs/benchmarks/claim-pools; actual at analysis/ghidra/benchmarks/tests/test_claims.py
-tests/test_claims.py::ReviewQueueFreshnessTest # era class reference; same source as above
 
 # --- CAPEv2's own source tree, on the host only ---
 modules/machinery/capekvm.py # path inside CAPEv2, not this repository's modules/
-
-# --- upstream JustVugg/colibri clone, pinned at ce370e8 in
-#     docs/local-llm-model-evaluation.md (#3199) ---
-# These name files in the colibri clone this repo reads as an oracle, not
-# paths here. The sibling citations in the same table (c/family_registry.py,
-# tools/convert_*.py) are upstream too and pass only because `c` and `tools`
-# are not tracked top-level dirs; `docs` is tracked, so these two are the only
-# upstream spans the first-segment screen cannot discard on its own.
-docs/kimi_k3.md # upstream colibri doc the `kimi` family guard points at; not a path in this repo
-docs/deepseek-v4.md # upstream colibri doc the `deepseek_v4` family guard points at; not a path in this repo
 
 # --- graphify knowledge-graph output (#3497): the index page deliberately
 #     names the excluded artifacts so a reader knows what is NOT published.
@@ -104,8 +85,6 @@ graphify-out/.graphify_labels.json # graphify cluster-label sidecar, untracked (
 arcane/home/honeypot-dashboard/frontend-next/src/lib/oidc.server.ts # removed in #3749; threat-model §10 analysis of the legacy BFF, re-assessment is #3751
 arcane/home/honeypot-dashboard/frontend-next/src/lib/backend.server.ts # removed in #3749; threat-model §10 analysis of the legacy BFF, re-assessment is #3751
 arcane/home/honeypot-dashboard/frontend-next/src/lib/cspNonce.server.ts # removed in #3749; threat-model §11 analysis of the legacy renderer, re-assessment is #3751
-arcane/home/honeypot-dashboard/frontend-next/src/routes/llm-analysis.tsx # removed in #3749; dated roadmap entry
-arcane/home/honeypot-dashboard/frontend-next/src/routes/ml-anomalies.tsx # removed in #3749; dated plan entry
 
 # --- vendored GHOSTS example compose, trimmed from the vendored copy in #3923;
 #     docs/ARCANE-GIT-SYNC.md's restart-policy audit table cites it as it was ---
@@ -124,7 +103,6 @@ arcane/home/honeypot-utilities/compose.yml # removed in #3956; cited in era reco
 auth-events-worker/docker-compose.yml # removed in #3956; cited in era records
 llm-worker/docker-compose.captured-data-deploy.yml # removed in #3956; cited in era records
 llm-worker/docker-compose.captured-data.yml # removed in #3956; cited in era records
-llm-worker/docker-compose.production-session-canary.yml # removed in #3956; cited in era records
 ml-worker/docker-compose.yml # removed in #3956; cited in era records
 sandbox/cape/compose.yml # removed in #3956; cited in era records
 scripts/honeypot-pause.sh # removed in #3956; cited in era records

@@ -643,6 +643,6 @@ capekvm`, `resultserver.ip = 10.40.50.1`) and the `reporting.conf`/
 `processing.conf` toggles noted under "What's verified" above. No
 install script wraps this yet — the same follow-up
 `sandbox/cape/install-analysis-host.sh` (mirroring
-`analysis/ghidra/install-analysis-host.sh`) noted here before is still
+`Xore-Inc/apiary-analysis:ghidra/install-analysis-host.sh`) noted here before is still
 worth adding, now with a concrete, tested list of steps to encode
 instead of a guess.

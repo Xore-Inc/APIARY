@@ -193,13 +193,6 @@ class WhatAPullRequestRuns(unittest.TestCase):
                         gaps[f"{job}: {path}"] = user
         self.assertEqual(gaps, {})
 
-    def test_the_search_for_used_files_finds_an_import_of_the_parent_folder(self) -> None:
-        folder = "analysis/ghidra/benchmarks/"
-        script, corpus = folder + "corpus/ci_verify.sh", folder + "corpus/validate_manifest.py"
-        polarity = folder + "polarity.py"
-        self.assertEqual(used_files(script, {corpus, polarity}), {corpus})
-        self.assertEqual(used_files(corpus, {corpus, polarity}), {polarity})
-
     def test_every_file_a_slow_test_names_selects_it(self) -> None:
         tests = {
             "elasticsearch-tests": sorted((ROOT / "analysis/tests").glob("test_*.sh")),

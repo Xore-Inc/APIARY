@@ -98,7 +98,7 @@ flowchart TD
 ## Wiring Pattern — mirrors Ghidra dashboard integration
 
 The sandbox follows the **exact same spool-file pattern** as the Ghidra
-integration (`docs/analysis/ghidra/DASHBOARD_INTEGRATION_PLAN.md`):
+integration (`Xore-Inc/apiary-analysis:docs/ghidra/DASHBOARD_INTEGRATION_PLAN.md`):
 
 | Concern | Sandbox (this plan) | Ghidra (reference) |
 |---|---|---|
@@ -209,7 +209,7 @@ func determineSandboxTarget(data []byte) (target sandboxTarget, dynamic bool) {
    watches this directory; no changes needed on that side at all).
 6. If the submit form's new **Ghidra** field (below) was checked, also
    write `{hash}.request` (well, `{sha256}.request`) to `GHIDRA_REQUEST_DIR`
-   per `docs/analysis/ghidra/DASHBOARD_INTEGRATION_PLAN.md` — independent of
+   per `Xore-Inc/apiary-analysis:docs/ghidra/DASHBOARD_INTEGRATION_PLAN.md` — independent of
    which VM was chosen, since Ghidra is static analysis and applies to any
    binary/DLL regardless of which detonation backend runs it.
 7. Redirect to `/payloads?analysis=queued&hash=…&target={target}` so the
@@ -230,7 +230,7 @@ analysis only, no VM at all" case:
    static libraries — Ghidra is often the *only* applicable analysis).
 
 This is the same standalone button described in
-`docs/analysis/ghidra/DASHBOARD_INTEGRATION_PLAN.md` Phase 3 — shown here
+`Xore-Inc/apiary-analysis:docs/ghidra/DASHBOARD_INTEGRATION_PLAN.md` Phase 3 — shown here
 alongside the sandbox form so the two entry points are visibly distinct
 on the page rather than one being buried inside the other:
 
@@ -256,7 +256,7 @@ on the page rather than one being buried inside the other:
 Both paths converge on the same spool and worker — there is exactly one
 way Ghidra analysis gets queued under the hood
 (`GHIDRA_REQUEST_DIR`/`serveGhidraSubmit` from
-`docs/analysis/ghidra/DASHBOARD_INTEGRATION_PLAN.md` Phase 2), just two UI
+`Xore-Inc/apiary-analysis:docs/ghidra/DASHBOARD_INTEGRATION_PLAN.md` Phase 2), just two UI
 entry points into it:
 
 - `serveSandboxSubmit` reads `r.FormValue("ghidra") == "1"` and, if set,
@@ -767,7 +767,7 @@ Plus the top-level result summary the dashboard reads:
 The sandbox is triggered **from the dashboard's payload-analysis page**
 (`/payload-analysis/{hash}`; the retired Go payloads list page carried the
 form) — the same one-click pattern used by Ghidra
-(`docs/analysis/ghidra/DASHBOARD_INTEGRATION_PLAN.md`). There is no CI/CD
+(`Xore-Inc/apiary-analysis:docs/ghidra/DASHBOARD_INTEGRATION_PLAN.md`). There is no CI/CD
 involvement and no outbound network connection.
 
 ### 7.1 Trigger flow

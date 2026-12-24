@@ -49,7 +49,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # an exemption for a file nobody is reading any more -- and the next real
 # secret committed under that name sails through.
 
-# Files that left for apiary-sensors (#5342) and stay in history: the exemption
+# Files that left for the module repositories (#5342) and stay in history: the exemption
 # covers the one commit whose finding was reviewed, not the path. A finding
 # under the same name in any other commit is reported.
 HISTORY_ONLY: dict[str, tuple[str, str]] = {
@@ -68,6 +68,14 @@ HISTORY_ONLY: dict[str, tuple[str, str]] = {
     "arcane/home/honeypot-citrix-honeypot/citrix-honeypot/cve_2026_88771_test.go": (
         "50972edcf35cf2842a98330d1531f242d59b689c",
         "structurally valid but unsigned JWT, request-body fixture for CVE-2026-88771",
+    ),
+    "auth-events-worker/requirements.txt": (
+        "1d0dde0aaa0eca168b12412244b10451344a16de",
+        "pinned dependency version line; no credential in this file",
+    ),
+    "analysis/ghidra/benchmarks/evaluate-models.py": (
+        "a9b7fad58b340a9d0cdcc576782e7dbf1fbf5556",
+        "benchmark prose mentioning a model name after the token= keyword",
     ),
 }
 
@@ -90,11 +98,9 @@ ALLOWED_FILES: dict[str, str] = {
     "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_criticality_rules.py": "captured attacker command line used as a scoring fixture for the criticality rules",
     # Dependency pins and prose. `uec_key_fpr` is a CloudFormation instance
     # fingerprint (a 40-hex public key id), not a secret; the others are
-    # a requirements line and a docker image tag that gitleaks'
+    # prose and a docker image tag that gitleaks'
     # keyword+entropy heuristic reads as a key.
     "sandbox/prepare-linux-base.sh": "uec_key_fpr is a CloudFormation EC2 instance key FINGERPRINT (public half), not a credential",
-    "auth-events-worker/requirements.txt": "pinned dependency version line; no credential in this file",
-    "analysis/ghidra/benchmarks/evaluate-models.py": "benchmark prose mentioning a model name after the token= keyword",
     "docs/canarytoken-live-fire-checklist.md": "operator checklist documenting the CANARYTOKENS_REF variable by name",
     "tests/docs/test_2314_fix.py": "docs regression test fixture asserting on a compose image tag",
     "tests/docs/test_2433_fix.py": "docs regression test fixture asserting on an HP_BIND address",

@@ -25,7 +25,6 @@ spec.loader.exec_module(guard)
 TARGET = "/var/lib/honeypot-sandbox/test-4172-no-such-dir/x.request"
 
 PYTHON_WORKERS = (
-    "analysis/ghidra/worker/ghidra-worker.py",
     "sandbox/cape/worker/cape-worker.py",
     "sandbox/honeypot-sandbox-purge.py",
     "sandbox/live/recordings_purge.py",
@@ -38,7 +37,6 @@ SHELL_WORKERS = {
     "sandbox/windows/process-windows-web-requests.sh": "/var/lib/honeypot-windows-sandbox",
     "sandbox/ghosts/run_pending.sh": "/var/lib/honeypot-ghosts-sandbox",
     "sandbox/ghosts/process-ghosts-web-requests.sh": "/var/lib/honeypot-ghosts-sandbox",
-    "analysis/github/process-github-requests.sh": "/etc/honeypot-github.env",
 }
 
 
@@ -220,25 +218,6 @@ class WorkersRefuseUnderCI(unittest.TestCase):
                 self.assertEqual(result.returncode, 78, result.stderr)
                 self.assertIn(f"(#4172): {path}", result.stderr)
 
-    def test_the_github_handler_also_refuses_a_live_spool(self):
-        # Its settings file is judged first; with that one elsewhere, the spool is.
-        with tempfile.TemporaryDirectory() as folder:
-            env = {
-                "PATH": os.environ["PATH"],
-                "CI": "true",
-                "GITHUB_ANALYSIS_ENV_FILE": os.path.join(folder, "none.env"),
-            }
-            result = subprocess.run(
-                ["bash", str(ROOT / "analysis/github/process-github-requests.sh")],
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-            )
-        self.assertEqual(result.returncode, 78, result.stderr)
-        self.assertIn("(#4172): /var/lib/honeypot-github", result.stderr)
-
     @unittest.skipIf(os.geteuid() == 0, "without the refusal this would run as root")
     def test_python_workers_refuse_their_default_paths(self):
         for name in PYTHON_WORKERS:
@@ -255,16 +234,6 @@ class WorkersRefuseUnderCI(unittest.TestCase):
                 result = self.run_worker([sys.executable, "-c", code])
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("refusing live paths under CI=true (#4172)", result.stderr)
-
-    def test_the_queue_client_refuses_anything_but_a_local_stand_in(self):
-        code = (
-            "import sys; sys.path.insert(0, sys.argv[1]); import gpu_queue\n"
-            "gpu_queue._raw_request('https://elasticsearch:9200', 'GET', '/x', None)"
-        )
-        for copy in ("analysis/gpu-queue", "analysis/ghidra/worker", "llm-worker"):
-            with self.subTest(copy):
-                result = self.run_worker([sys.executable, "-c", code, str(ROOT / copy)])
-                self.assertIn("refusing the live job queue under CI=true", result.stderr)
 
 
 if __name__ == "__main__":

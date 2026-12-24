@@ -9,10 +9,14 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "ops/swarm"))
+import module_pins  # noqa: E402
+
 TEXT = (ROOT / "scripts/install-homeserver.sh").read_text(encoding="utf-8")
 
 
@@ -67,8 +71,8 @@ class InstallerTest(unittest.TestCase):
         names = set(re.findall(r"require_stack ([a-z][a-z0-9-]+)", TEXT))
         self.assertIn("elasticsearch", names)
         self.assertIn("keycloak", names)
-        for name in names:
-            self.assertTrue((ROOT / f"swarm/stacks/{name}/stack.yml").is_file(), name)
+        here = {p.parent.name for p in (ROOT / "swarm/stacks").glob("*/stack.yml")}
+        self.assertEqual(names - here - set(module_pins.stacks(ROOT)), set())
 
     def test_every_step_function_is_defined_and_used(self) -> None:
         used = set(re.findall(r'^\s*run_step \S+ "(?:[^"\\]|\\.)*" (step_\w+)', TEXT, re.M))

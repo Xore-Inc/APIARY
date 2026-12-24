@@ -3,7 +3,7 @@
 # (#1413; since that removal story the script backs up config, secrets,
 # the Keycloak dump and small volumes only -- no Elasticsearch snapshot).
 # Modelled on sandbox/install-worker.sh and
-# analysis/github/install-github-publisher.sh's own unit-install shape.
+# Xore-Inc/apiary-analysis:github/install-github-publisher.sh's own unit-install shape.
 #
 # backup-honeypot.sh and its two helpers (the operator-state exporter and the
 # container resolver) are copied to /usr/local/libexec (#4250), like

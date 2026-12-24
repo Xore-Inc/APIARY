@@ -61,10 +61,6 @@ AREAS: dict[str, tuple[str, ...]] = {
         "modules/lock.json",
         "swarm/stacks/elk/",
     ),
-    "benchmark-corpus": (
-        "analysis/ghidra/benchmarks/corpus/",
-        "analysis/ghidra/benchmarks/polarity.py",
-    ),
 }
 
 # The CI itself: everything runs.
@@ -72,10 +68,10 @@ CI = (".github/", "scripts/ci-", "scripts/github-ci-runner/")
 
 # Places whose changes the quick jobs cover, apart from what AREAS lists.
 KNOWN = (
-    *("analysis/", "arcane/", "auth-events-worker/", "base-images/", "branding/"),
-    *("deploy-profiles/", "dev/", "docs/", "llm-worker/", "ml-worker/", "modules/", "ops/"),
+    *("analysis/", "arcane/", "base-images/", "branding/"),
+    *("deploy-profiles/", "dev/", "docs/", "modules/", "ops/"),
     *("portbridge/", "sandbox/", "scripts/", "swarm/", "technitium/", "tests/"),
-    *("vault-worker/", "vps/"),
+    "vps/",
 )
 
 

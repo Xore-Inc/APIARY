@@ -380,7 +380,7 @@ reported as **could not tell**, not as a pass.
 
 `vulnerability.id` and `threat.*` are written only for ids found in the
 knowledge indices (`apiary-knowledge-attack-v1`, `apiary-knowledge-cve-v1`),
-which `scripts/upstream-knowledge-sync.py` fills from the official sources:
+which `Xore-Inc/apiary-analysis:feeds/upstream-knowledge-sync.py` fills from the official sources:
 
 | Source | Upstream | Pinned by | Licence |
 |---|---|---|---|
@@ -401,16 +401,16 @@ policies. The Exploits view shows the loaded versions; every enriched document
 records the versions that validated it (`apiary.enrichment.*_version`).
 
 ```sh
-# homeserver, as xore (internet, no ES)
-python3 -I scripts/upstream-knowledge-sync.py fetch --root /var/lib/apiary/knowledge
+# homeserver, as xore, in a checkout of apiary-analysis (internet, no ES)
+python3 -I feeds/upstream-knowledge-sync.py fetch --root /var/lib/apiary/knowledge
 # on the ES client network, as apiary-knowledge-sync (no internet)
 sudo docker run --rm --network apiary-es -v /etc/apiary/es-ca/ca.crt:/ca.crt:ro \
   -v /etc/apiary/es-clients/apiary-knowledge-sync.curlrc:/rc:ro -e ES_CURLRC=/rc -e ES_CA=/ca.crt \
-  -v /var/lib/apiary/knowledge:/k:ro -v "$PWD/scripts":/s:ro python:3.12-alpine \
+  -v /var/lib/apiary/knowledge:/k:ro -v "$PWD/feeds":/s:ro python:3.12-alpine \
   python -I /s/upstream-knowledge-sync.py load --root /k
 # NVD CVSS for the CVEs seen: list them (ES), fetch (internet), load again
 ... observed --root /k --out /k/observed-cves.txt
-python3 -I scripts/upstream-knowledge-sync.py fetch --root /var/lib/apiary/knowledge --sources nvd --nvd-ids /var/lib/apiary/knowledge/observed-cves.txt
+python3 -I feeds/upstream-knowledge-sync.py fetch --root /var/lib/apiary/knowledge --sources nvd --nvd-ids /var/lib/apiary/knowledge/observed-cves.txt
 ```
 
 A knowledge update changes nothing already indexed: re-run the documents
@@ -421,10 +421,10 @@ freshness alarm are in "Upstream feeds" below.
 ## Upstream feeds: schedule, YARA, Sigma, freshness (#4339)
 
 Fresh upstream rules and knowledge first; custom rules only for gaps.
-`feeds/install-upstream-feeds.sh` of `Xore-Inc/apiary-analysis` (homeserver, re-run after a `git pull`;
+`Xore-Inc/apiary-analysis:feeds/install-upstream-feeds.sh` of `Xore-Inc/apiary-analysis` (homeserver, re-run after a `git pull`;
 the copies in this repository are older and are not installed any more; replaced files kept as `*.bak-feeds-<ts>`) installs the scripts under
 `/usr/local/libexec/apiary-feeds`, builds the `apiary-sigma` image (pySigma +
-Elasticsearch backend, hash-pinned wheels, `analysis/sigma/`) and four timers (the fourth,
+Elasticsearch backend, hash-pinned wheels, `Xore-Inc/apiary-analysis:sigma-image/`) and four timers (the fourth,
 `apiary-reputation-lookup`, is described under "Reputation feeds and lookup services"):
 
 | Timer | When | Does |
@@ -441,7 +441,7 @@ and abuse.ch publish no checksum; their SHA-256 is recorded and the content
 parsed and range-checked before `current` moves. Hosts are allowlisted, HTTPS
 only. Nothing is pulled from any other host.
 
-**YARA** (`scripts/upstream-rule-feeds.py`, `/var/lib/apiary/rules`): YARA-Forge
+**YARA** (`Xore-Inc/apiary-analysis:feeds/upstream-rule-feeds.py`, `/var/lib/apiary/rules`): YARA-Forge
 (`extended` package), Elastic protections-artifacts (Elastic License 2.0),
 signature-base (DRL 1.1, only rules YARA-Forge does not already ship and none
 its QA marks broken), ReversingLabs (MIT, same rule), the scanner image's own
@@ -464,10 +464,10 @@ carries `match_details` (namespace, source, author, licence, version).
 
 ```sh
 sudo python3 -I /usr/local/libexec/apiary-feeds/upstream-rule-feeds.py yara-rollback --root /var/lib/apiary/rules
-python3 -I scripts/upstream-rule-feeds.py yara-coverage --root /var/lib/apiary/rules --sample <file>
+python3 -I feeds/upstream-rule-feeds.py yara-coverage --root /var/lib/apiary/rules --sample <file>
 ```
 
-**Sigma** (`scripts/sigma_feeds.py`): SigmaHQ `core+` and the emerging-threats
+**Sigma** (`Xore-Inc/apiary-analysis:feeds/sigma_feeds.py`): SigmaHQ `core+` and the emerging-threats
 add-on (DRL 1.1), converted with pySigma's Lucene backend to the event fields we
 have: webserver/proxy to Zeek http and Traefik, dns to
 Zeek dns, `product: zeek` rules to their Zeek log, firewall to Zeek conn, Linux
@@ -504,8 +504,8 @@ this order, so that no event is missed:
    reason; it stays stored, and the API leaves it out. The newest missed ones are
    added, up to 500 per rule.
 
-**Custom rules only for gaps.** Before `analysis/github/collect-artifacts.py`
-(#4141) or the local-LLM `rules-yara` job (`analysis/ghidra/worker/llm_rules.py`,
+**Custom rules only for gaps.** Before `Xore-Inc/apiary-analysis:github/collect-artifacts.py`
+(#4141) or the local-LLM `rules-yara` job (`Xore-Inc/apiary-analysis:ghidra/worker/llm_rules.py`,
 model from `GPU_QUEUE_RULES_MODEL`) creates a rule, the sample is checked
 against the active set (`yara_coverage`). A match is linked in the result and
 nothing is generated. Otherwise the rule must compile, match its sample, hit no
@@ -530,7 +530,7 @@ only with an Auth-Key since 2026-10-21. Put it in `/etc/apiary/abusech-auth-key`
 (root, 0600); without it the three sources are recorded as `disabled` (listed,
 not alarmed). Rows land in `apiary-knowledge-ioc-v1`.
 
-**Reputation feeds and lookup services (feeds-2, #4339).** `scripts/upstream-reputation-feeds.py`
+**Reputation feeds and lookup services (feeds-2, #4339).** `Xore-Inc/apiary-analysis:feeds/upstream-reputation-feeds.py`
 (installed beside the others; units `apiary-reputation-lookup.{service,timer}`, every 15 min).
 
 *Feeds* (downloaded by the daily run into `upstream/<source>/<version>/`, each with a
@@ -559,7 +559,7 @@ payload SHA-256, JA3 or TLS certificate is listed carries ECS `threat.enrichment
 Hybrid Analysis, MalShare, Pulsedive, URLScan, Shodan InternetDB). Each turns on when its
 key file exists (`/etc/apiary/{abuseipdb,alienvault,crowdsec,greynoise,hybrid,malshare,pulsedrive,urlscan,virustotal}-api-key`,
 root 0600; InternetDB needs none; PhishTank is not used, it no longer takes registrations).
-Rules the code enforces (`scripts/tests/test_upstream_reputation_feeds.py`):
+Rules the code enforces (`Xore-Inc/apiary-analysis:feeds/tests/test_upstream_reputation_feeds.py`):
 
 * only IP addresses, SHA-256 hashes and (for OTX, VirusTotal, Pulsedive, URLScan) domains
   are sent; there is no code path that uploads a sample or submits a URL: only the read
@@ -808,7 +808,7 @@ ops/swarm/stackctl.py resume                     # reverse order, verified, gate
 - **Interlock:** `pause` refuses while a cold-run pattern (`sweep_extra.sh`,
   `record_baseline.py`, `coldrun.sh`, ...) runs on the homeserver. The workers of
   a cold run stay governed by `STOP_WORKERS=1` and the restore trap in
-  `analysis/ghidra/benchmarks/corpus/sweep_extra.sh`.
+  `Xore-Inc/apiary-analysis:ghidra/benchmarks/corpus/sweep_extra.sh`.
 
 ### The Galah broker and a saturated Ollama (#3666)
 
