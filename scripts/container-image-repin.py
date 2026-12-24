@@ -106,6 +106,9 @@ def summarize(doc: dict) -> dict:
             version = package.get("Version") or ""
             if package.get("Release"):
                 version += f"-{package['Release']}"
+            # A Python program built from a git tree carries the day of the build in its
+            # version (cowrie 0.1.dev1+g<commit>.d20261223). That is no update.
+            version = re.sub(r"\.d\d{8}$", "", version)
             # The program built in the image is a package too: its own module has
             # no version, or a pseudo version that names the commit.
             if version and package.get("Relationship") != "root":

@@ -169,3 +169,12 @@ def test_the_workflow_compares_in_full_builds_only_and_never_merges():
     assert "inputs.full" in job["if"] and "refs/heads/main" in job["if"]
     text = json.dumps(job)
     assert "gh pr merge" not in text and "stackctl" not in text
+
+
+def test_the_day_of_the_build_is_no_update():
+    def packages(day):
+        version = f"0.1.dev1+gce7cbcb4f.d{day}"
+        found = [{"Name": "cowrie", "Version": version}]
+        return repin.summarize({"Results": [{"Type": "python-pkg", "Packages": found}]})["packages"]
+
+    assert packages("20261222") == packages("20261223")

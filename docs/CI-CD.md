@@ -822,7 +822,24 @@ the emulator VM's image).
 The repositories split from APIARY build all their images without a cache every
 Sunday and push the new pins themselves (`reuse-images.yml` in `apiary-build`).
 
-@@TABLE@@
+Some findings no rebuild can remove. What holds each of them:
+
+| image | what stays old | what it waits for |
+|---|---|---|
+| galah | `langchaingo` 0.1.10 in its `go.mod` | upstream; a newer one changes what galah sends to the model, so it is a source change |
+| zeek, vps-zeek | `websockets` 15 from Debian | a Debian update |
+| snare, tanner, ml-worker, canarytokens, ghidra-statictools | `wheel` and `platformdirs` inside setuptools, `setuptools` 70.3.0 inside pip | the next setuptools and pip releases |
+| tanner-sandbox, `base-docker` | Go modules in the Docker CLI plugins, containerd and runc | the next Docker release |
+| ghidra | `jline` 2.14.6 inside Ghidra's Jython library | a Jython or Ghidra release |
+| `base-arkime` | `geoipupdate`, npm and the flagged node modules are replaced in the definition; everything else is upstream's | an edit of the definition, or an Arkime release |
+| `base-kibana`, `base-elasticsearch`, `base-filebeat`, `base-keycloak` | the vendor's own libraries (Node.js, jars) | the vendor's next release, or a replacement in the definition as in `kibana` |
+| `base-dionaea` | Ubuntu 18.04 and Python 3.6, both out of support | a build of dionaea on a supported base |
+| Python images | findings whose only fix is Python 3.16 | that release |
+| Debian images | `coreutils` 9.7 | a Debian update; 9.12 is not packaged for trixie |
+
+A new release tag of an upstream image (`29.10.2` to the next one) is not taken
+by the loop either: the tag is part of the definition's name. Moving it is an edit
+of `base-images/images.yml`.
 `scripts/check-swarm-images.py` is the CI job "GHCR image coverage and
 swarm stack pinning" in `quality.yml`. It fails when:
 
