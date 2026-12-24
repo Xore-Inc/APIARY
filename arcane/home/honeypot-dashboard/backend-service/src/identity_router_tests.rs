@@ -20,8 +20,10 @@ const DIAGNOSTICS: &str = "diagnostics-token-for-identity-tests-0123456789";
 
 fn state(trust: Trust) -> AppState {
     let tmp = std::env::temp_dir();
+    let es = es::Es::connect("http://127.0.0.1:9").expect("client");
+    crate::canary_values::seed(&es);
     AppState {
-        es: Arc::new(es::Es::connect("http://127.0.0.1:9").expect("client")),
+        es: Arc::new(es),
         trust: Arc::new(trust),
         audit: Arc::new(audit::AuditLogger::new(tmp.join(format!("apiary-4422-audit-{}.jsonl", std::process::id())))),
         config_history: Arc::new(config_history::ConfigHistory::new(tmp.join("apiary-4422-history.jsonl"))),

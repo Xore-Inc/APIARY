@@ -38,12 +38,15 @@ use std::future::Future;
 
 use axum::{
     body::{Body, Bytes},
+    extract::Request,
+    middleware::Next,
     http::{header, HeaderValue},
     response::{IntoResponse, Response},
 };
 use futures::StreamExt;
 use serde_json::{Map, Value};
 
+use crate::{canary_values, trust::percent_decode, AppState};
 use crate::secrets_boundary::REDACT_MARKER;
 
 tokio::task_local! {
@@ -335,10 +338,32 @@ pub fn redact_login_message(text: &str) -> Option<String> {
     Some(format!("{}{user}/{REDACT_MARKER}{}", &text[..start], &rest[close..]))
 }
 
+/// Runs a request whose answer is read without credentials and without
+/// canarytokens: the handler knows ([`accounts_only`]), its searches match
+/// whole words and values only (`viewer_search`) and its answer is redacted.
+pub async fn viewer_answer(state: &AppState, request: Request, next: Next) -> Response {
+    let hidden = match canary_values::current(state).await {
+        Ok(hidden) => hidden,
+        Err(error) => {
+            tracing::warn!(%error, "credential view: the canarytoken records could not be read");
+            return (axum::http::StatusCode::BAD_GATEWAY, UPSTREAM_ERROR).into_response();
+        }
+    };
+    let asked = canary_values::Asked::new(&percent_decode(&request.uri().to_string().replace('+', " ")));
+    let account = request.extensions().get::<crate::trust::VerifiedActor>().map_or("", |actor| actor.subject.as_str()).into();
+    let own = canary_values::Request { hidden, asked: asked.into(), account, reason: Default::default() };
+    let reason = own.reason.clone();
+    let answer = canary_values::scope(own, async { redact_response(scope(true, next.run(request)).await).await }).await;
+    match reason.get() {
+        Some(reason) if answer.status().is_server_error() => (axum::http::StatusCode::SERVICE_UNAVAILABLE, *reason).into_response(),
+        _ => answer,
+    }
+}
+
 /// Layer 2 for a whole response: JSON bodies are parsed, stripped and
 /// re-serialized; a Server-Sent Events stream is redacted event by event as
-/// it is sent. Anything else (CSV, PDF, binary) is returned as it is: those
-/// are built from layer-1 data.
+/// it is sent. Anything else (CSV, PDF, binary) is built from layer-1 data;
+/// text and plain bytes among it lose the canarytoken names all the same.
 pub async fn redact_response(response: Response) -> Response {
     let content_type = response
         .headers()
@@ -346,9 +371,16 @@ pub async fn redact_response(response: Response) -> Response {
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
+    let canary = canary_values::request();
     if content_type.starts_with("text/event-stream") {
         let (parts, body) = response.into_parts();
-        let stream = body.into_data_stream().map(|chunk| chunk.map(|bytes| redact_sse_chunk(&bytes)));
+        let stream = body.into_data_stream().then(move |chunk| {
+            let canary = canary.clone();
+            async move {
+                let bytes = chunk.map_err(anyhow::Error::from)?;
+                canary_values::aside(canary.clone().as_ref(), bytes.len(), move || redact_sse_chunk(&bytes, canary.as_ref())).await
+            }
+        });
         return Response::from_parts(parts, Body::from_stream(stream));
     }
     if response.status().is_server_error() && !content_type.starts_with("application/json") {
@@ -359,21 +391,24 @@ pub async fn redact_response(response: Response) -> Response {
         parts.headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
         return Response::from_parts(parts, Body::from(UPSTREAM_ERROR));
     }
-    if !content_type.starts_with("application/json") {
+    let json = content_type.starts_with("application/json");
+    if !json && (canary.is_none() || sent_as_it_is(&content_type)) {
         return response;
+    }
+    if !json && !is_read_as_text(&content_type) {
+        tracing::warn!(%content_type, "credential view: a content type that cannot be redacted; refused to a viewer");
+        return (axum::http::StatusCode::BAD_GATEWAY, "this content type is not available to this role").into_response();
     }
     let (mut parts, body) = response.into_parts();
     let Ok(bytes) = axum::body::to_bytes(body, MAX_REDACT_BYTES).await else {
         tracing::warn!("credential view: response too large to redact; refused to a viewer");
         return (axum::http::StatusCode::BAD_GATEWAY, "response too large to redact for this role").into_response();
     };
-    let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
-        // Labelled JSON but not JSON (an error text): nothing structured to
-        // strip, and a plain string cannot carry a password field.
-        return Response::from_parts(parts, Body::from(bytes));
+    let read = canary_values::aside(canary.clone().as_ref(), bytes.len(), move || redact_bytes(bytes, json, canary.as_ref())).await;
+    let Ok(body) = read else {
+        tracing::error!("credential view: an answer could not be redacted; refused to a viewer");
+        return (axum::http::StatusCode::BAD_GATEWAY, UPSTREAM_ERROR).into_response();
     };
-    strip_secrets(&mut value);
-    let body = serde_json::to_vec(&value).unwrap_or_default();
     parts.headers.remove(header::CONTENT_LENGTH);
     if let Ok(length) = HeaderValue::from_str(&body.len().to_string()) {
         parts.headers.insert(header::CONTENT_LENGTH, length);
@@ -381,9 +416,43 @@ pub async fn redact_response(response: Response) -> Response {
     Response::from_parts(parts, Body::from(body))
 }
 
+fn redact_bytes(bytes: Bytes, json: bool, canary: Option<&canary_values::Request>) -> Bytes {
+    let parsed = if json { serde_json::from_slice::<Value>(&bytes).ok() } else { None };
+    let Some(mut value) = parsed else {
+        // A download, or labelled JSON but not JSON (an error text): nothing
+        // structured to strip, and a plain string cannot carry a password field.
+        let Some(own) = canary else { return bytes };
+        let mut bytes = bytes.to_vec();
+        own.hidden.blank_bytes(&mut bytes, &own.asked);
+        return bytes.into();
+    };
+    strip_secrets(&mut value);
+    if let Some(own) = canary {
+        own.hidden.blank_value(&mut value, &own.asked);
+    }
+    serde_json::to_vec(&value).unwrap_or_default().into()
+}
+
+/// Pictures, video and packed files are sent on as they are.
+fn sent_as_it_is(content_type: &str) -> bool {
+    const PACKED: &[&str] = &[
+        "image/png", "image/jpeg", "image/gif", "image/webp", "video/", "application/pdf", "application/zip", "application/gzip", "application/x-7z-compressed",
+        "application/x-rar-compressed", "application/x-ole-storage", "application/vnd.openxmlformats-", "application/vnd.oasis.opendocument.",
+    ];
+    PACKED.iter().any(|kind| content_type.starts_with(kind))
+}
+
+/// Types whose bytes name a thing where they hold its name, so that blanking
+/// the bytes hides it. An answer without a type is taken for one of them.
+fn is_read_as_text(content_type: &str) -> bool {
+    const READ: &[&str] = &["application/octet-stream", "application/x-sh", "application/x-executable", "application/x-msdownload", "application/vnd.tcpdump.pcap"];
+    let essence = content_type.split(';').next().unwrap_or("").trim();
+    essence.is_empty() || essence.starts_with("text/") || essence.ends_with("json") || essence.ends_with("xml") || READ.contains(&essence)
+}
+
 /// One SSE frame: each `data:` line that holds JSON is stripped; other lines
 /// (event names, ids, keep-alive comments) pass through.
-fn redact_sse_chunk(bytes: &Bytes) -> Bytes {
+fn redact_sse_chunk(bytes: &Bytes, canary: Option<&canary_values::Request>) -> Bytes {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return bytes.clone();
     };
@@ -400,6 +469,9 @@ fn redact_sse_chunk(bytes: &Bytes) -> Bytes {
             let data = data.strip_prefix(' ').unwrap_or(data);
             if let Ok(mut value) = serde_json::from_str::<Value>(data) {
                 strip_secrets(&mut value);
+                if let Some(own) = canary {
+                    own.hidden.blank_value(&mut value, &own.asked);
+                }
                 out.push_str("data: ");
                 out.push_str(&value.to_string());
                 out.push_str(newline);
@@ -531,7 +603,7 @@ mod tests {
     #[test]
     fn live_feed_frames_are_redacted_line_by_line() {
         let frame = format!("event: events\ndata: {}\n\n: keep-alive\n", json!([cowrie_event()]));
-        let out = redact_sse_chunk(&Bytes::from(frame));
+        let out = redact_sse_chunk(&Bytes::from(frame), None);
         let text = std::str::from_utf8(&out).unwrap();
         assert!(!text.contains(SECRET), "{text}");
         assert!(text.starts_with("event: events\ndata: [") && text.ends_with("\n\n: keep-alive\n"), "{text}");
@@ -561,6 +633,28 @@ mod tests {
         let response = ([(header::CONTENT_TYPE, "text/csv")], "a,b\n1,2\n").into_response();
         let body = axum::body::to_bytes(redact_response(response).await.into_body(), usize::MAX).await.unwrap();
         assert_eq!(&body[..], b"a,b\n1,2\n");
+    }
+
+    /// Any type that can be read as text is blanked, whatever it is called, and
+    /// one that is not known is not sent to a viewer.
+    #[tokio::test]
+    async fn a_viewer_is_sent_no_text_under_another_type() {
+        const ID: &str = "exampletoken0123456789abc";
+        let hidden = crate::canary_values::Hidden::new([ID.to_string()].into(), Default::default());
+        let own = crate::canary_values::Request { hidden: std::sync::Arc::new(hidden), asked: Default::default(), account: "".into(), reason: Default::default() };
+        for (kind, sent) in [
+            ("application/x-asciicast+json", true), ("application/x-ndjson", true), ("image/svg+xml", true), ("application/x-sh", true), ("", true),
+            ("application/x-something-new", false),
+        ] {
+            let response = ([(header::CONTENT_TYPE, kind)], format!("see /x/{ID}\n")).into_response();
+            let answer = crate::canary_values::scope(own.clone(), redact_response(response)).await;
+            assert_eq!(answer.status().is_success(), sent, "{kind}");
+            let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+            assert!(!String::from_utf8_lossy(&body).contains(ID), "{kind}: {body:?}");
+        }
+        let picture = ([(header::CONTENT_TYPE, "image/png")], ID).into_response();
+        let answer = crate::canary_values::scope(own, redact_response(picture)).await;
+        assert_eq!(axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap(), ID.as_bytes(), "a picture is sent as it is");
     }
 
     #[test]

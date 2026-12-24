@@ -269,7 +269,11 @@ pub async fn search(State(state): State<AppState>, Query(query): Query<SearchQue
                 .flatten()
                 .map(|hit| {
                     let mut doc = hit["_source"].clone();
-                    doc["score"] = hit["_score"].clone();
+                    // How near a summary is to the question depends on all of
+                    // its text, also on what a viewer reads replaced.
+                    if !crate::credential_view::accounts_only() {
+                        doc["score"] = hit["_score"].clone();
+                    }
                     doc
                 })
                 .collect();

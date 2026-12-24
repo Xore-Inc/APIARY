@@ -968,7 +968,7 @@ pub fn unverified_admin_read(method: &Method, matched: Option<&str>, path: &str,
         && (admin_only_read(method, matched, path) || secret_pivot_read(method, matched, path, query))
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -1531,8 +1531,13 @@ pub(crate) mod testkit {
 
         /// A well-formed assertion for `method path` issued at `iat`.
         pub fn mint(&self, role: &str, method: &str, path: &str, iat: i64) -> String {
+            self.mint_as("alice", role, method, path, iat)
+        }
+
+        /// [`Signer::mint`] for one account.
+        pub fn mint_as(&self, name: &str, role: &str, method: &str, path: &str, iat: i64) -> String {
             self.sign_claims(&serde_json::json!({
-                "sub": "sub-alice", "username": "alice", "role": role, "aud": AUDIENCE,
+                "sub": format!("sub-{name}"), "username": name, "role": role, "aud": AUDIENCE,
                 "iat": iat, "exp": iat + 60, "htm": method, "htu": path,
             }))
         }

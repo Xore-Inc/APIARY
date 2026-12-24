@@ -985,7 +985,7 @@ pub async fn filters_for(state: &AppState, q: &EventsQuery) -> Result<Vec<Value>
         ("kind" = inline(Option<String>), Query, description = "honeypot.event kind (command, login, ...), or a comma list."),
         ("shasum" = inline(Option<String>), Query, description = "Captured-payload hash."),
         ("community_id" = inline(Option<String>), Query, description = "One flow across every sensor that saw it."),
-        ("q" = inline(Option<String>), Query, description = "Free-text query_string, passed to Elasticsearch as-is."),
+        ("q" = inline(Option<String>), Query, description = "Free-text query_string. A viewer's text finds whole words and values; parts of words need administrator rights."),
         ("since" = inline(Option<String>), Query, description = "Go-style relative window (24h, 7d), `all` for every event on record, or a span `<start>..<end>` of two UTC instants (RFC 3339 or 2026-11-01T00:00Z)."),
         ("from" = inline(Option<String>), Query, description = "Absolute window start, RFC 3339. Replaces since."),
         ("to" = inline(Option<String>), Query, description = "Absolute window end, RFC 3339. Replaces since."),
@@ -1007,7 +1007,8 @@ pub async fn filters_for(state: &AppState, q: &EventsQuery) -> Result<Vec<Value>
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
-        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads, or asks for a part of a word (`*`, `?`, a regular expression, a fuzzy word, a comparison of texts); the text says which.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]

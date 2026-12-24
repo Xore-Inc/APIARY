@@ -86,9 +86,9 @@ pub fn fleet_internal_filter() -> serde_json::Value {
     json!({"bool": {"minimum_should_match": 1, "should": [
         {"terms": {"zeek.id.orig_h": ours}},
         {"terms": {"honeypot.fleet_peer": ours}},
-        {"prefix": {"zeek.id.orig_h": "fe80:"}},
-        {"prefix": {"zeek.id.orig_h": "127."}},
-        {"prefix": {"zeek.id.orig_h": "169.254."}},
+        crate::viewer_search::decides_nothing(json!({"prefix": {"zeek.id.orig_h": "fe80:"}})),
+        crate::viewer_search::decides_nothing(json!({"prefix": {"zeek.id.orig_h": "127."}})),
+        crate::viewer_search::decides_nothing(json!({"prefix": {"zeek.id.orig_h": "169.254."}})),
         {"term": {"zeek.id.orig_h": "::1"}},
         {"bool": {"filter": [
             {"term": {"zeek.id.orig_h": peer}},

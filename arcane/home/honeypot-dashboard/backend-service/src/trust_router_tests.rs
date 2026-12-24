@@ -29,8 +29,10 @@ fn audit_path(test: &str) -> PathBuf {
 }
 
 fn state(trust: Trust, audit_file: PathBuf) -> AppState {
+    let es = es::Es::connect("http://127.0.0.1:9").expect("client");
+    crate::canary_values::seed(&es);
     AppState {
-        es: Arc::new(es::Es::connect("http://127.0.0.1:9").expect("client")),
+        es: Arc::new(es),
         trust: Arc::new(trust),
         audit: Arc::new(audit::AuditLogger::new(audit_file)),
         config_history: Arc::new(config_history::ConfigHistory::new(std::env::temp_dir().join("apiary-3577-history.jsonl"))),
@@ -1223,7 +1225,8 @@ async fn the_alert_list_is_filtered_and_counted_by_the_store() {
     let clauses = list["query"]["bool"]["filter"].as_array().unwrap();
     assert!(clauses[0]["range"]["LastSeen"]["gte"].is_string(), "{list}");
     assert_eq!(clauses[1]["bool"]["must_not"][0]["term"]["Acknowledged"], true);
-    assert_eq!(clauses[2]["bool"]["should"][0]["wildcard"]["Key"]["value"], "*ghidra flagged*");
+    assert_eq!(clauses[2]["bool"]["should"][0]["term"]["Key"]["value"], "ghidra flagged", "a viewer's text is whole");
+    assert_eq!(clauses[2]["bool"]["should"][1]["match_phrase"]["Message"], "ghidra flagged");
     assert!(list["runtime_mappings"].is_object());
     let counts = bodies.iter().find(|body| body.get("aggs").is_some()).expect("the counts");
     assert_eq!(counts["query"]["bool"]["filter"].as_array().map(Vec::len), Some(1), "the window alone");

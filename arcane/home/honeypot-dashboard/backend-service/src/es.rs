@@ -202,6 +202,8 @@ pub struct Es {
     http: reqwest::Client,
     base: reqwest::Url,
     basic: Option<(String, String)>,
+    /// The places for searches with a viewer's text.
+    texts: crate::viewer_search::Places,
 }
 
 /// A document write that can lose an optimistic-concurrency race. Distinct
@@ -319,6 +321,7 @@ impl Es {
             http: builder.build()?,
             base,
             basic: access.basic.clone(),
+            texts: Default::default(),
         })
     }
 
@@ -391,7 +394,8 @@ impl Es {
 
     /// Name and type of every field a query over `indices` can search. A
     /// field mapped differently between them has the type of the strictest
-    /// reading: `flattened` before any other.
+    /// reading: `flattened` before any other, and a type that holds text before
+    /// numbers, dates and addresses.
     pub(crate) async fn searchable_fields(&self, indices: &[&str]) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
         let options = [("fields", "*"), ("filters", "-metadata,-parent"), ("ignore_unavailable", "true"), ("allow_no_indices", "true")];
         let response = self.send(Method::GET, &[&indices.join(","), "_field_caps"], &options, None).await?;
@@ -408,7 +412,9 @@ impl Es {
                 let kind = if types.contains_key("flattened") {
                     "flattened"
                 } else {
-                    types.iter().find(|(_, caps)| caps["searchable"] == true).map(|(kind, _)| kind.as_str())?
+                    let searchable = || types.iter().filter(|(_, caps)| caps["searchable"] == true).map(|(kind, _)| kind.as_str());
+                    let holds_text = |kind: &&str| !crate::viewer_search::ORDERED_TYPES.contains(kind);
+                    searchable().find(holds_text).or_else(|| searchable().next())?
                 };
                 Some((name.clone(), kind.to_string()))
             })
@@ -857,13 +863,24 @@ impl Es {
         self.search_with_policy(indices, body, false).await
     }
 
+    /// `search_index` that fails rather than answer in part: an index that is
+    /// not there or a shard that failed is an error.
+    pub(crate) async fn search_complete(&self, indices: &[&str], body: Value) -> anyhow::Result<Value> {
+        self.search_with_policy(indices, body, true).await
+    }
+
     pub(crate) async fn complete_aggregation(&self, body: Value) -> anyhow::Result<Value> {
         self.search_with_policy(EVENT_INDICES, body, true).await
     }
 
+    async fn searched(&self, path: &[&str], params: &[(&str, &str)], body: &Value) -> anyhow::Result<(reqwest::StatusCode, Value)> {
+        let response = self.send(Method::POST, path, params, Some(body)).await?;
+        Ok((response.status(), response.json::<Value>().await?))
+    }
+
     async fn search_with_policy(&self, indices: &[&str], mut body: Value, strict: bool) -> anyhow::Result<Value> {
         absolute_time(&mut body, chrono::Utc::now());
-        crate::viewer_search::define(&mut body);
+        let turn = self.texts.ready(&mut body).await?;
         let aggregation_only = body.get("size").and_then(Value::as_u64) == Some(0);
         let aggregations = aggregation_names(&body);
         let request_cache = if aggregation_only { "true" } else { "false" };
@@ -871,16 +888,8 @@ impl Es {
         if strict {
             params.push(("allow_partial_search_results", "false"));
         }
-        let response = self
-            .send(
-                Method::POST,
-                &[&indices.join(","), "_search"],
-                &params,
-                Some(&body),
-            )
-            .await?;
-        let status = response.status();
-        let json = response.json::<Value>().await?;
+        params.extend(turn.params());
+        let (status, json) = turn.answer(self.searched(&[&indices.join(","), "_search"], &params, &body)).await?;
         if !status.is_success() {
             anyhow::bail!("elasticsearch {}: {}", status, json);
         }
@@ -924,7 +933,7 @@ impl Es {
                 (id.to_string(), None)
             }
         };
-        crate::viewer_search::define(&mut body);
+        let turn = self.texts.ready(&mut body).await?;
         body["size"] = Value::from(size);
         body["pit"] = json!({"id": pit, "keep_alive": crate::store_window::CURSOR_KEEP_ALIVE});
         if let Some(sort) = search_after {
@@ -933,9 +942,7 @@ impl Es {
         if let Some(object) = body.as_object_mut() {
             object.remove("from");
         }
-        let response = self.send(Method::POST, &["_search"], &[], Some(&body)).await?;
-        let status = response.status();
-        let json = response.json::<Value>().await?;
+        let (status, json) = turn.answer(self.searched(&["_search"], turn.params(), &body)).await?;
         if !status.is_success() {
             if json.to_string().contains("search_context_missing") {
                 anyhow::bail!(crate::store_window::CURSOR_EXPIRED);
@@ -1173,9 +1180,8 @@ impl Es {
                 let mut body = body_fn(search_after.as_ref());
                 body["size"] = Value::from(page_size);
                 body["pit"] = serde_json::json!({"id": pit_id, "keep_alive": "2m"});
-                let response = self.send(Method::POST, &["_search"], &[], Some(&body)).await?;
-                let status = response.status();
-                let mut json = response.json::<Value>().await?;
+                let turn = self.texts.ready(&mut body).await?;
+                let (status, mut json) = turn.answer(self.searched(&["_search"], turn.params(), &body)).await?;
                 if !status.is_success() {
                     anyhow::bail!("elasticsearch pit search {status}: {json}");
                 }

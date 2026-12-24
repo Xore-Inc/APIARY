@@ -670,6 +670,39 @@ Under `enforce`, for requests on the BFF credential:
   stays readable as an event (its time, source and sensor) and nothing of the
   token (`strip_canary_ids`). A share-link open gets
   the same treatment. Usernames stay: they are the analytics.
+- **A viewer reads nothing that names a canarytoken** (`canary_values.rs`),
+  whatever source holds it: the reverse proxy log, the network sensors, DNS,
+  command lines, payload text, recordings. The canarytokens page answers a
+  viewer with the token types and that the rest is for administrators. A hit
+  on a decoy stays an event with its time, source and sensor, without its
+  note, type, names or links.
+  - The values are the ids of the minted and of the fired tokens, and every
+    name under the zone of the DNS tokens. The minted tokens are read for
+    every viewer request (requests that wait together share a read), the
+    firings once a minute. A read that is not whole (a missing index, a
+    failed or slow shard, more records than one read takes) is not used, and
+    what was known stays. With nothing known a viewer gets 502.
+  - On the way out they are blanked in every answer that can be read as
+    text: JSON and Server-Sent Events (`[redacted]`, base64 fields
+    included), and text and byte downloads (overwritten with `x`, so they
+    keep their length). The whole run of letters and digits around a value
+    goes, also where only a part of it stands there or where it is written
+    in base64 or hex. Pictures, video and packed files are sent as they
+    are; a content type the backend does not know is not sent to a viewer.
+    A value the request itself carries whole stays, so that the answer to a
+    guess does not say whether the guess is a token.
+    Answers over 32 KiB are read outside the threads that answer requests,
+    two at once in each backend process and one for each account. An
+    account that has more than 32 MiB of them waiting gets a 503 that says
+    so.
+  - The read of the tokens has its own limit of 3 seconds; after that the
+    values already known are used.
+  - A generated report says when it is made whether it names a token. One
+    that does, or that was made before reports were marked, is for
+    administrators (403 on its PDF).
+  - What is done with the tokens is in the audit log with the account, and
+    is shown to administrators only. A token's id is not written into the
+    request log.
 - **A list counted by Elasticsearch follows the role where it is built.** A
   list over a password field is part of an administrator's answer only:
   `GET /api/v1/sensors/{sensor}/overview` (and the sensor page) asks for it
@@ -692,6 +725,27 @@ Under `enforce`, for requests on the BFF credential:
   lists runs over the fields and values that a viewer's answers carry; the
   query language is the same. An administrator's text goes to Elasticsearch
   as typed.
+  - **It is for whole words and whole values.** What matches a part of a word
+    (`*`, `?`, a regular expression, a fuzzy word, a comparison of texts) is
+    a 403 that says so, on every route that takes a search text. Lists and
+    the search box, which look for parts of a value for an administrator,
+    look for the whole value or its whole words for a viewer. Numbers, dates
+    and addresses can be compared (`destination.port:[1 TO 1024]`,
+    `source.ip:"192.0.2.0/24"`), and `_exists_` works.
+  - One check stands before every search that is sent
+    (`viewer_search::Places::ready`): for a viewer, a clause that matches a part of
+    a value is an error, not a search. A clause with a pattern of the
+    backend's own is marked with `decides_nothing`, which that check takes
+    off. A new route that forgets the rule therefore fails for viewers
+    instead of answering. The rule rests on the standard analyser, which
+    keeps a run of letters and digits in one piece: a field with an n-gram,
+    edge n-gram or path analyser must not be searchable for viewers.
+  - **It cannot fill Elasticsearch.** A search with a viewer's text has 10
+    seconds and then is ended in Elasticsearch too; two of them run at once
+    in each backend process, one for each account, each on two shards at a
+    time. Whoever gets no answer reads why (503: "this search takes too long
+    ..." or "too many searches are running ..."). Administrators' searches
+    and searches without a typed text do not count and do not wait.
   - A field that only an administrator reads is refused by name: 403
     `administrator role required to search in <field>`. A field pattern
     (`user.\*:x`) covers the fields a viewer is shown.
@@ -704,13 +758,12 @@ Under `enforce`, for requests on the BFF credential:
     Elasticsearch. A match in them counts when the document holds only shown
     values, when a key that is always shown matches, or when one of the
     document's shown values matches, read from its source at search time.
-    That last check costs about 40 microseconds per document that matched, so
-    a new sensor works without being listed; listing it in
-    `FIXED_KEY_SENSORS` makes its documents faster, and is right only when no
-    key name in its records is the visitor's and every password key it writes
-    is in `TELLING_KEYS`.
-  - A pattern with a `*` that is not at its end, or a `?`, is never sent on a
-    single key of such a record: Elasticsearch matches it on every key.
+    Which kind of document it is, is asked once for a search; the parts of a
+    text share one search-time field for each record or key. The check costs
+    about 40 microseconds per document that matched, so a new sensor works
+    without being listed; listing it in `FIXED_KEY_SENSORS` makes its
+    documents faster, and is right only when no key name in its records is
+    the visitor's and every password key it writes is in `TELLING_KEYS`.
   - After a change to `credential_view.rs`, `secrets_boundary.rs` or
     `viewer_search.rs`, and before an Elasticsearch upgrade, run the
     rehearsal. It plants documents in an empty cluster of its own and checks

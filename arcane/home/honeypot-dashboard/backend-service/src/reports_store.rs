@@ -421,6 +421,9 @@ pub struct GeneratedReportMeta {
     pub size_bytes: i64,
     pub created_at: String,
     pub origin: String,
+    /// The report names no canarytoken, so it is every signed-in reader's.
+    #[serde(default)]
+    pub viewer_readable: bool,
 }
 
 /// Validates a definition against Go's validateDefinitionFields, field for
