@@ -87,7 +87,7 @@ services:
 
   statictools:
     # ssdeep/tlsh, lief, capa and floss for the worker (analysis/ghidra/statictools).
-    image: ghcr.io/xore-inc/honeypot-ghidra-statictools@sha256:0a4879c84cf5a24825fca0018851999547cf13995f40b4c8cf83189892542d02
+    image: ghcr.io/xore-inc/honeypot-ghidra-statictools@sha256:e87f24e27aabfaca940c43eda54a9549f38c7c512ae14d8ece90603df0e53280
     labels:
       apiary.swarm.migration: ghidra
     read_only: true
