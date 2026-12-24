@@ -13,6 +13,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import winsbx  # noqa: E402
 
+# The repository's live view, never the one installed on a sandbox host (#4172).
+winsbx.LIBEXEC = Path("/nonexistent/libexec")
+
 spec = importlib.util.spec_from_file_location(
     "render_domain", HERE.parent / "setup" / "render-domain.py"
 )

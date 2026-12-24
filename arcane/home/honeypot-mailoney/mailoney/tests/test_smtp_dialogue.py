@@ -208,5 +208,79 @@ class AccountDecision(unittest.TestCase):
         self.assertFalse(dialogue.Accounts(self.path, 0).accept("a", "b"))
 
 
+class UnknownLines(unittest.TestCase):
+    """#3489: lines that are no command are logged, with secrets in their own fields."""
+
+    def setUp(self):
+        self.conversation = dialogue.Conversation()
+
+    def fields(self, line):
+        return self.conversation.unknown(line)
+
+    def test_a_plain_line_and_whether_a_message_came_first(self):
+        self.assertEqual(
+            self.fields("HELLO there"),
+            {"command": "hello there", "after_message": False, "truncated": False},
+        )
+        for line in ("MAIL FROM:<a@b.example>", "RCPT TO:<c@d.example>", "DATA"):
+            self.assertIsNone(self.conversation.refuse(line))
+        self.conversation.refuse("RSET")
+        self.assertTrue(self.fields("GET /x HTTP/1.1")["after_message"])
+
+    def test_a_refused_data_is_no_message(self):
+        self.assertIsNotNone(self.conversation.refuse("DATA"))
+        self.assertFalse(self.fields("hello")["after_message"])
+
+    def test_length_and_number_are_limited(self):
+        long = self.fields("x" * 5000)
+        self.assertEqual((len(long["command"]), long["truncated"]), (512, True))
+        kept = [self.fields(f"line {n}") for n in range(40)]
+        self.assertEqual(sum(f is not None for f in kept), dialogue.MAX_RECORDED_LINES - 1)
+
+    def test_a_password_never_stays_in_the_line(self):
+        cases = (
+            ("PASS Secret 1", "pass", None, "Secret 1"),
+            ("a1 LOGIN bob Secret", "a1 login", "bob", "Secret"),
+            ("AUTHINFO PASS Secret", "authinfo pass", None, "Secret"),
+            ("Authorization: Basic U2VjcmV0", "authorization:", None, "Basic U2VjcmV0"),
+            (
+                "a2 AUTHENTICATE PLAIN AGJvYgBTZWNyZXQ=",
+                "a2 authenticate plain",
+                None,
+                "AGJvYgBTZWNyZXQ=",
+            ),
+            (
+                "GET http://bob:Secret@host.test/ HTTP/1.1",
+                "get http://host.test/ http/1.1",
+                "bob",
+                "Secret",
+            ),
+            (
+                "POST /l?user=bob&Password=Secret HTTP/1.1",
+                "post /l?user=bob&password= http/1.1",
+                None,
+                "Secret",
+            ),
+        )
+        for line, command, username, password in cases:
+            fields = dialogue.Conversation().unknown(line)
+            self.assertEqual(fields["command"], command, line)
+            self.assertEqual(fields.get("username"), username, line)
+            self.assertEqual(fields.get("password"), password, line)
+
+    def test_what_follows_a_refused_auth_is_a_secret(self):
+        for line in ("MAIL FROM:<a@b.example>", "AUTH LOGIN"):
+            self.conversation.refuse(line)
+        fields = self.fields("U2VjcmV0")
+        self.assertEqual((fields["command"], fields["password"]), ("", "U2VjcmV0"))
+
+    def test_the_same_line_without_an_auth_is_kept_as_it_is(self):
+        self.assertEqual(self.fields("U2VjcmV0")["command"], "u2vjcmv0")
+
+    def test_a_user_name_is_no_secret(self):
+        fields = self.fields("USER bob")
+        self.assertEqual((fields["command"], fields["username"]), ("user bob", "bob"))
+
+
 if __name__ == "__main__":
     unittest.main()

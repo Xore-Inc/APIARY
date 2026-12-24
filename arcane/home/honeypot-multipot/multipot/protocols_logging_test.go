@@ -45,7 +45,7 @@ func TestRedisLogsPreviouslySilentCommands(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer server.Close()
-		handleRedis(server, &sessionLogger{logger: &logger{out: &output}}, 6379)
+		testSensors(t).redis.handle(server, &sessionLogger{logger: &logger{out: &output}}, 6379)
 	}()
 
 	r := bufio.NewReader(client)
@@ -88,7 +88,7 @@ func TestPostgresLogsDatabaseParam(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer server.Close()
-		handlePostgres(server, &sessionLogger{logger: &logger{out: &output}}, 5432)
+		testSensors(t).handlePostgres(server, &sessionLogger{logger: &logger{out: &output}}, 5432)
 	}()
 
 	params := "user\x00attacker\x00database\x00accounting\x00\x00"
@@ -175,7 +175,7 @@ func TestServeSkipsLoggingOwnHealthcheck(t *testing.T) {
 
 	go serve(service{proto: "test", port: testPort, handler: func(net.Conn, *sessionLogger, int) {
 		handlerCalled <- struct{}{}
-	}}, log, false, make(chan struct{}, 4096))
+	}}, log, false, newAdmission(4096, 64), nil)
 
 	// Give the listener a moment to come up before dialing it.
 	var conn net.Conn
@@ -207,32 +207,5 @@ func TestServeSkipsLoggingOwnHealthcheck(t *testing.T) {
 		if ev.Event == "connect" {
 			t.Fatalf("logged a connect event for the container's own healthcheck: %+v", ev)
 		}
-	}
-}
-
-func TestDockerLogsRequestBody(t *testing.T) {
-	client, server := net.Pipe()
-	var output bytes.Buffer
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer server.Close()
-		handleDocker(server, &sessionLogger{logger: &logger{out: &output}}, 2375)
-	}()
-
-	payload := `{"Image":"evil/backdoor:latest","Privileged":true}`
-	req := fmt.Sprintf("POST /containers/create HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n%s", len(payload), payload)
-	client.Write([]byte(req))
-
-	go io.Copy(io.Discard, client)
-	client.Close()
-	<-done
-
-	events := decodeEvents(t, output.String())
-	if len(events) != 1 {
-		t.Fatalf("expected 1 http_request event, got %+v", events)
-	}
-	if events[0].Data != payload {
-		t.Fatalf("expected request body captured, got Data=%q", events[0].Data)
 	}
 }

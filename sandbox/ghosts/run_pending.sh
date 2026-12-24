@@ -23,6 +23,17 @@ samples_dir=${GHOSTS_SANDBOX_SAMPLES_DIR:-/var/lib/honeypot-sandbox/inbox/sample
 orchestrator=${GHOSTS_SANDBOX_ORCHESTRATOR:-/usr/local/libexec/honeypot-sandbox/ghosts/orchestrate/run_sample.py}
 lock_file=${GHOSTS_SANDBOX_LOCK:-/run/lock/honeypot-ghosts-sandbox-worker.lock}
 
+# #4172: a worker started by CI (CI=true) never works on a live path.
+if [[ ${CI:-} == true && ${APIARY_ALLOW_LIVE_PATHS:-} != 1 ]]; then
+  live='^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))'
+  for path in "$request_dir" "$results_dir" "$samples_dir" "$lock_file"; do
+    if [[ $path =~ $live ]]; then
+      echo "refusing live path under CI=true (#4172): $path" >&2
+      exit 78
+    fi
+  done
+fi
+
 mkdir -p "$(dirname "$lock_file")"
 exec 9>"$lock_file"
 # #4459: wait a bounded time instead of giving up at once, so a trigger that

@@ -101,6 +101,9 @@ images:
     context: analysis/ghidra/service
   - image: ghidra-statictools
     context: analysis/ghidra/statictools
+    # #4740: the built image is run once, offline, to compare its evidence with
+    # the committed baseline.
+    boot_smoke: true
   # ghosts-api, ghosts-client, inetsim and sandbox-tcpdump are published by
   # Xore-Inc/apiary-sandbox (#4111), never by both.
   - image: hellpot

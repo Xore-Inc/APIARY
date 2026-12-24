@@ -18,7 +18,7 @@ tcp 19428
 tcp 19636
 tcp 19080
 # #3592 (#3587 phase E group 6): the dashboard (swarm/stacks/dashboard), reached by
-# the VPS vps-edge dashboard-next socat over the hub; the same host port as Compose
+# the VPS vps-edge dashboard relay over the hub; the same host port as Compose
 tcp 19092
 # BEGIN GENERATED apiary-addon:guard-rows (scripts/apiary_modules.py, from modules/)
 # sensor-api-honeypot

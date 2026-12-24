@@ -105,6 +105,65 @@ class GovernanceTests(unittest.TestCase):
             (DOCS_DIR / "approval-record.md").read_text(encoding="utf-8"),
         )
 
+    # --- #4331: a difference in wording is not drift -----------------------
+
+    def test_repo_digest_listed_with_its_tag_is_the_approved_one(self):
+        repository, _, digest = self.manifest["runtime"]["ollama_repo_digest"].partition("@")
+        snapshot = self.snapshot()
+        snapshot["runtime"]["repo_digests"] = [f"{repository}:1.2.3@{digest}"]
+        status = governance.evaluate_drift(self.manifest, snapshot)
+        self.assertEqual(status["runtime"]["codes"], [])
+
+    def test_repo_digest_of_another_repository_or_content_is_unknown(self):
+        repository, _, digest = self.manifest["runtime"]["ollama_repo_digest"].partition("@")
+        for reference in (
+            f"ghcr.io/somebody-else/base-ollama:1.2.3@{digest}",
+            f"{repository}:1.2.3@sha256:{'0' * 64}",
+        ):
+            snapshot = self.snapshot()
+            snapshot["runtime"]["repo_digests"] = [reference]
+            status = governance.evaluate_drift(self.manifest, snapshot)
+            self.assertEqual(status["runtime"]["codes"], ["ollama_repo_digest_unknown"])
+
+    def test_registry_port_is_not_mistaken_for_a_tag(self):
+        self.assertEqual(
+            governance._repository_digest("host:5000/img:1@sha256:ab"), "host:5000/img@sha256:ab"
+        )
+
+    def test_failed_image_inspect_says_so(self):
+        snapshot = self.snapshot()
+        del snapshot["runtime"]["repo_digests"]
+        snapshot["runtime"]["image_inspect_failed"] = True
+        status = governance.evaluate_drift(self.manifest, snapshot)
+        self.assertEqual(status["runtime"]["codes"], ["ollama_image_inspect_failed"])
+
+    def test_same_digest_and_size_ignore_the_descriptive_texts(self):
+        snapshot = self.snapshot()
+        for entry in snapshot["models"]:
+            entry["details"].update(parameter_size="9.0B", quantization_level="IQ4_XS")
+        status = governance.evaluate_drift(self.manifest, snapshot)
+        self.assertEqual(status["overall"], "approved")
+
+    def test_changed_digest_reports_real_text_differences_only(self):
+        artifact = self.manifest["slots"]["ghidra"]["artifact"]
+        artifact.update(parameter_size="9B", quantization="Q4_K_M (embeddings Q8)")
+        snapshot = self.snapshot()
+        entry = next(m for m in snapshot["models"] if m["name"] == artifact["tag"])
+        entry["digest"] = "0" * 64
+        entry["details"].update(parameter_size="9.0B", quantization_level="q4_k_m")
+        codes = governance.evaluate_drift(self.manifest, snapshot)["slots"]["ghidra"]["codes"]
+        self.assertEqual(codes, ["model_digest_changed"])
+        entry["details"].update(parameter_size="14.8B", quantization_level="Q8_0")
+        codes = governance.evaluate_drift(self.manifest, snapshot)["slots"]["ghidra"]["codes"]
+        self.assertEqual(
+            codes,
+            [
+                "model_digest_changed",
+                "model_parameter_size_changed",
+                "model_quantization_changed",
+            ],
+        )
+
     def test_digest_and_host_drift_are_independently_visible(self):
         ghidra_tag = self.manifest["slots"]["ghidra"]["artifact"]["tag"]
         # Every slot sharing this tag is really the same installed artifact
@@ -316,6 +375,45 @@ class GovernanceTests(unittest.TestCase):
             self.assertIsInstance(case.injection_attempt, bool, case.name)
             self.assertIsInstance(case.critical, bool, case.name)
 
+    def test_harness_sends_what_the_manifest_declares_and_production_sends(self):
+        benchmark_path = HERE.parent / "benchmarks" / "evaluate-models.py"
+        spec = importlib.util.spec_from_file_location("qualification_benchmark", benchmark_path)
+        benchmark = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        import sys
+
+        sys.modules["qualification_benchmark"] = benchmark
+        spec.loader.exec_module(benchmark)
+        self.assertEqual(benchmark.BENCHMARK_VERSION, self.manifest["benchmark_version"])
+        for name, slot in self.manifest["slots"].items():
+            request = slot["qualification_request"]
+            self.assertEqual(
+                benchmark.qualification_request(name, request["context_tokens"]), request, name
+            )
+            sent = []
+
+            def transport(url, payload=None, *args, sent=sent, **kwargs):
+                sent.append(payload["options"])
+                return {"message": {"content": "{}"}, "done_reason": "stop"}
+
+            benchmark.chat(
+                "http://127.0.0.1:1",
+                slot["artifact"]["tag"],
+                "s",
+                "p",
+                request["context_tokens"],
+                False,
+                num_predict=request["output_tokens"],
+                transport=transport,
+                slot=name,
+            )
+            sampling = {
+                key: value
+                for key, value in sent[0].items()
+                if key not in ("num_ctx", "num_predict")
+            }
+            self.assertEqual(sampling, benchmark.DEPLOYED_SAMPLING[name], name)
+
     def test_promotion_is_explicit_atomic_and_rollback_is_named(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -359,6 +457,40 @@ class GovernanceTests(unittest.TestCase):
             )
             self.assertEqual(governance.command_rollback(rollback), 0)
             self.assertEqual(record_path.read_text(), "previous record\n")
+
+
+class SwarmServiceTests(unittest.TestCase):
+    def test_the_service_task_container_is_inspected(self):
+        done = subprocess.CompletedProcess([], 0, stdout="abc123\n", stderr="")
+        with mock.patch.object(governance.subprocess, "run", return_value=done) as run:
+            self.assertEqual(governance.service_container("llm_ollama"), "abc123")
+        self.assertIn("label=com.docker.swarm.service.name=llm_ollama", run.call_args.args[0])
+
+    def test_no_running_task_is_an_inspection_failure(self):
+        done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with mock.patch.object(governance.subprocess, "run", return_value=done):
+            with self.assertRaises(ValueError):
+                governance.service_container("llm_ollama")
+
+    def test_the_card_handed_over_as_a_mount_counts_as_reserved(self):
+        inspected = [
+            {
+                "Config": {"Image": "ollama/ollama", "Env": []},
+                "Image": "sha256:x",
+                "HostConfig": {},
+                "Mounts": [{"Destination": "/var/run/nvidia-container-devices/GPU-aaaa"}],
+            }
+        ]
+
+        def run_json(command, **_):
+            return inspected if command[:2] == ["docker", "inspect"] else []
+
+        with (
+            mock.patch.object(governance, "run_json", run_json),
+            mock.patch.object(governance, "request_json", return_value={}),
+        ):
+            snapshot = governance.collect_snapshot("http://127.0.0.1:11434", "abc123")
+        self.assertEqual(snapshot["runtime"]["container_gpu_device_ids"], ["GPU-aaaa"])
 
 
 if __name__ == "__main__":

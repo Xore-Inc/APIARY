@@ -237,7 +237,7 @@ async fn a_revoked_service_key_and_the_unsigned_bearer_are_refused_under_enforce
 
 /// A `MakeWriter` into a shared buffer, to read what the gate logged.
 #[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
+pub(crate) struct Captured(pub(crate) Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Captured {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -260,7 +260,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
 /// subscriber misses events whose callsite interest another test thread
 /// cached first, so the capture is global and each probe is found by its own
 /// request id instead.
-fn captured() -> &'static Captured {
+pub(crate) fn captured() -> &'static Captured {
     static CAPTURED: std::sync::OnceLock<Captured> = std::sync::OnceLock::new();
     CAPTURED.get_or_init(|| {
         let captured = Captured::default();
@@ -308,6 +308,25 @@ async fn every_refusal_is_logged_without_the_token() {
     for secret in [forged.as_str(), parts[2], off_list.as_str(), off_list.rsplit('.').next().unwrap(), BFF, DIAGNOSTICS, "wrong-bearer-value-123"] {
         assert!(!log.contains(secret), "a token value reached the log");
     }
+}
+
+/// A refused request says whose it was, and a canarytoken's id is not written
+/// into the log with it.
+#[tokio::test]
+async fn a_refusal_names_the_account_and_no_token() {
+    const ID: &str = "exampletoken0123456789abc";
+    let captured = captured();
+    let user = Signer::generate();
+    let app = crate::router(state(trust(&user, IdentityMode::Enforce, &[], &[])));
+    let path = format!("/api/v1/canarytokens/{ID}/download");
+    let viewer = user.mint_full("viewer", "GET", &path, now());
+    let request = format!("test-5291-account-{}", std::process::id());
+    let (status, _) = call(app, "GET", &path, &[("x-service-token", BFF), ("x-actor-assertion", &viewer), ("x-request-id", &request)]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let log = String::from_utf8_lossy(&captured.0.lock().unwrap()).into_owned();
+    let lines: Vec<&str> = log.lines().filter(|line| line.contains(&request)).collect();
+    assert!(lines.iter().any(|line| line.contains("refused") && line.contains("alice")), "{lines:?}");
+    assert!(lines.iter().all(|line| !line.contains(ID)), "{lines:?}");
 }
 
 // ---- #4424: strict mode, the dashboard identity, per-instance audience -------

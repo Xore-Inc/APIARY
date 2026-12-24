@@ -215,6 +215,7 @@ install -m 0644 -o root -g root "$here/worker/llm_rules.py" "$target/worker/llm_
 # #4146: the run report's summary and Sigma jobs (gpu-queue-drain.py imports
 # report_llm.py); sigma_lint.py runs inside the apiary-sigma image.
 install -m 0644 -o root -g root "$here/worker/report_llm.py" "$target/worker/report_llm.py"
+install -m 0644 -o root -g root "$here/worker/static_stages.py" "$target/worker/static_stages.py"
 install -m 0644 -o root -g root "$here/worker/sigma_lint.py" "$target/worker/sigma_lint.py"
 install -m 0644 -o root -g root "$here/worker/sigma_events.py" "$target/worker/sigma_events.py"
 # #4417: apiary/custom for Sigma. A rule that passes the gate is written to custom-sigma/ by
@@ -364,6 +365,7 @@ python3 "$target/worker/ghidra-worker.py" --selftest || die "selftest failed - s
 # Advisory by design: model unavailability or drift warns but must not stop
 # deterministic Ghidra output, the session worker, or event ingestion.
 python3 "$target/models/model-governance.py" check-runtime \
+  --service llm_ollama \
   --manifest "$target/models/approved-models.json" \
   --status-file /var/lib/honeypot-ghidra/model-status.json \
   --warn-only || true

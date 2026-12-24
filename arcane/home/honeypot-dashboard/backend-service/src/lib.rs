@@ -98,6 +98,7 @@ pub mod payload_bytes;
 pub mod payload_analysis;
 pub mod payload_detail;
 mod payload_sandbox;
+pub mod payload_signers;
 pub mod payload_static;
 pub mod payload_inventory;
 pub mod payload_kind;
@@ -782,6 +783,10 @@ async fn gate(
     let query = request.uri().query().unwrap_or("").to_string();
     let trust::Evaluation { verdict, would_refuse: soft, query_unbound } =
         trust.evaluate_full(principal, &method, request_target(request.uri()), request.headers(), now);
+    // Every line of this request, a refusal's included, names the account.
+    if let trust::Verdict::Actor(actor) = &verdict {
+        tracing::Span::current().record("account", actor.username.as_str());
+    }
     if query_unbound {
         state.observability.metrics.assertions_without_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -1304,6 +1309,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(payload_detail::raw))
         // apiary-dashboard#596: the Static tab's whole static analysis, one read.
         .routes(utoipa_axum::routes!(payload_static::static_analysis))
+        // #4668: payloads signed with one certificate.
+        .routes(utoipa_axum::routes!(payload_signers::by_signer))
         // apiary-dashboard#596/#580: the payload's run view, its runs and the selected one.
         .routes(utoipa_axum::routes!(payload_runs::runs))
         // apiary-dashboard#579: the payload analysis page's sub-pages, one read each.
