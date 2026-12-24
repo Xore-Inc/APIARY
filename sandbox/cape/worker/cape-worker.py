@@ -1722,9 +1722,26 @@ def drain_until_quiet() -> int:
     return code
 
 
+# #4172: under CI (CI=true) a worker never runs on a live path: a test or a job
+# that left a default in place would work against production.
+LIVE_PATH = re.compile(
+    r"^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))"
+)
+
+
+def refuse_live_paths(*paths: object) -> None:
+    if os.environ.get("CI") != "true" or os.environ.get("APIARY_ALLOW_LIVE_PATHS") == "1":
+        return
+    live = [str(p) for p in paths if p and LIVE_PATH.match(os.path.normpath(str(p)))]
+    if live:
+        raise SystemExit(f"refusing live paths under CI=true (#4172): {', '.join(live)}")
+
+
 def main() -> int:
     if "--selftest" in sys.argv:
         return selftest()
+
+    refuse_live_paths(REQUEST_DIR, RESULTS_DIR, SAMPLES_DIR, LOCK_FILE)
 
     LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
     lock = open(LOCK_FILE, "w")

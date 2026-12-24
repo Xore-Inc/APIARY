@@ -922,7 +922,7 @@ jobs:
         if: steps.apply.outputs.moved != '[]'
         run: |
           set -euo pipefail
-          branch="ci/image-repin-$GITHUB_RUN_ID"
+          branch="bump/images-$GITHUB_RUN_ID"
           git config user.name "github-actions[bot]"
           git config user.email "41898296+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"

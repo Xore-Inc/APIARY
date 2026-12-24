@@ -582,6 +582,10 @@ jobs:
           python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
           python --version
           uv --version
+          # #4172: from here on every Python process of this job reports a live
+          # path or the live job queue; the job's last step warns in the summary.
+          # Report only until every kind of runner has run these jobs clean.
+          python scripts/live_path_guard.py install --report-only
       # The Galah and Beelzebub patch tests compile their patched Go sources.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -771,8 +775,10 @@ jobs:
           # of recording it. Offline and deterministic -- no network, so it
           # cannot flake. Dependabot rewrites both halves of a pin on a
           # bump, so this stays satisfied as versions move.
+          # apiary-build is ours and has no releases, so its commit is all there is.
           if grep -nEo 'uses: +[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}( *# *[^ ]+)?' \
                .github/workflows/*.yml \
+             | grep -vE 'uses: +Xore-Inc/apiary-build/' \
              | grep -vE '@[0-9a-f]{40} *# *v[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error::action pin without a full '# vX.Y.Z' comment -- SHA is pinned but its version is not stated, or is stated as a bare major"
             exit 1
@@ -1308,6 +1314,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: No test of Scripts and Compose touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
+
   # #4460 runner pilot: runs in a throwaway Firecracker VM (label apiary-fc) on a
   # push to main while the repository variable CI_FIRECRACKER is true.
   python-checks:
@@ -1431,6 +1441,10 @@ jobs:
           uv pip install -q pytest pyyaml
           python3 scripts/apiary_modules.py check
           python3 -m pytest scripts/tests/test_4111_modules.py -v
+
+      - name: No test of Python checks touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
 
   repository-tests:
     name: Repository tests
@@ -1873,6 +1887,10 @@ jobs:
           uv pip install pytest
           python -m pytest tests/docs/test_3501_secret_scan_allowlist.py -q
 
+      - name: No test of Repository tests touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
+
   elasticsearch-tests:
     name: Elasticsearch pipelines and indices
     needs: [plan]
@@ -1909,6 +1927,10 @@ jobs:
       - name: "session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)"
         if: ${{ !cancelled() }}
         run: analysis/tests/test_correlation_pipeline.sh
+
+      - name: No test of Elasticsearch tests touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
 
   keycloak-tests:
     name: Keycloak and sign-in gateway
@@ -1952,6 +1974,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: ./scripts/test-oauth2-proxy-gateway-resilience.sh
 
+      - name: No test of Keycloak tests touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
+
   sensor-golden:
     name: Sensor add-ons, golden ingest parity
     needs: [plan]
@@ -1977,6 +2003,10 @@ jobs:
         run: |
           uv pip install -q pyyaml jsonschema==4.26.0
           addons/tests/test_golden.sh
+
+      - name: No test of Sensor golden touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
 
   benchmark-corpus:
     name: Benchmark corpus is reproducible and safe
@@ -2042,6 +2072,10 @@ jobs:
           DOCKERFILE
           docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w \
             apiary-ci/corpus-toolchain "$corpus/ci_verify.sh" --toolchain-installed
+
+      - name: No test of Benchmark corpus touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
 
   # #3311: the required check that stands for all jobs of this workflow. "Go
   # formatting and tests" and "Scripts and Compose" are required by name as

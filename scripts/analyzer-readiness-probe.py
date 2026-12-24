@@ -129,6 +129,12 @@ VMS_DEFINED = {
     "cape": "win11-cape",
 }
 
+# #4057: containers a route cannot work without. Their unit stays "active" when
+# the container has died or stopped answering, so the container is asked.
+ROUTE_CONTAINERS = {
+    "cape": {"sbx-cape-inetsim": "INetSim (the guest's DNS)"},
+}
+
 # #4227: the Windows sandbox runs one of several guest images; each is its own
 # libvirt domain (booted per run from a fresh overlay, "shut off" when idle)
 # and golden image. The route is ready when at least one image is.
@@ -355,6 +361,26 @@ def vm_state(domain):
     return state.strip()
 
 
+def container_problem(name, what):
+    """Why the container cannot serve, or "". "starting" counts as serving: the
+    CAPE worker restarts INetSim before every analysis."""
+    code, out = _run(
+        [
+            "docker",
+            "inspect",
+            "-f",
+            "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}",
+            name,
+        ]
+    )
+    status, _, health = out.partition(" ")
+    if code != 0 or status != "running":
+        return f"{what} is not running"
+    if health.strip() == "unhealthy":
+        return f"{what} does not answer"
+    return ""
+
+
 def parse_counters(text):
     """{"inet": {"input": n, ...}, "arp": {"input": n}} from `counters` output
     ("<family> <chain> <packets>" per counted drop rule; a chain with two drop
@@ -481,6 +507,11 @@ def route_probe(route, defaults_path, isolation=None, now=None):
                 + "; ".join(f"{k}: {v['reason']}" for k, v in images.items())
                 + ")"
             )
+
+    for name, what in ROUTE_CONTAINERS.get(route, {}).items():
+        problem = container_problem(name, what)
+        if problem:
+            problems.append(problem)
 
     for path in REQUIRED_FILES.get(route, []):
         if not os.path.isfile(path):

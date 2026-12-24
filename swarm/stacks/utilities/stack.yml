@@ -107,7 +107,7 @@ services:
         apiary.pause.reason: "host watchdog, NEVER in scripts/honeypot-pause.sh"
 
   docker-socket-proxy:
-    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:14628306cfcb898c0222e8ef82d6f99ecf5cfe9e5b9c57d47df0f5a11531cab3
+    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:4fed15b3963b18ca6de37bcb11da20608341d8238da0ed6af4398111c8538816
     environment:
       CONTAINERS: "1"
       IMAGES: "1"
