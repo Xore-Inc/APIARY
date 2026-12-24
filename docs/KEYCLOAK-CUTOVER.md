@@ -23,7 +23,7 @@ Status: accepted Phase 0 decision record for #976 and epic #986.
 >   live configuration. `auth-portal`, `strip-auth-identity`, `xore_sso`,
 >   `AUTH_INTROSPECTION_URL` and `AUTH_TARGET_HOST` now appear only in
 >   documentation (this file, `docs/TESTING.md` and the dated
->   `docs/research/518-smoke-test-research.md` record), never in `vps/` or
+>   #518 record), never in `vps/` or
 >   `arcane/`. No `forward-auth`/`forwardAuth` middleware reference remains
 >   under `vps/` or `arcane/`.
 > - The `Xore-Inc/auth-backend` line below is accurate as written and should not be

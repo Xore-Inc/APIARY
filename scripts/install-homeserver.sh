@@ -2,7 +2,7 @@
 # Unattended homeserver provisioning for APIARY — the Linux-side
 # equivalent of a Windows autounattend.xml. This is the single entry point
 # described in issue #518; it covers everything smoke-test-verified so far
-# (see docs/research/518-smoke-test-research.md) and is expected to grow.
+# (see #518) and is expected to grow.
 #
 # Scope: this script provisions a MANUALLY installed base Ubuntu Server or
 # Rocky Linux 10 system into a running APIARY homeserver (Docker, NVIDIA/GPU

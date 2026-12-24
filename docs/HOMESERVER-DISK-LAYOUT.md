@@ -161,7 +161,7 @@ likely needs deleting and recreating at the controller's own config
 utility first. Document the RAID config separately if/when a bare-metal
 rebuild is actually planned (out of scope for this pass — see open
 question in
-[`docs/research/518-smoke-test-research.md`](research/518-smoke-test-research.md)).
+[#518](https://github.com/Xore-Inc/APIARY/issues/518)).
 
 **What's intentionally not templated:** GPU driver install, Docker/
 Arcane install, NVIDIA container toolkit, WireGuard, and all the honeypot
