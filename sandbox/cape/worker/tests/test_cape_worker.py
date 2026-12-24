@@ -16,10 +16,35 @@ Usage: sandbox/cape/worker/tests/test_cape_worker.py
 
 import importlib.util
 import json
+import os
 import tempfile
 from pathlib import Path
 
 WORKER = str(Path(__file__).resolve().parent.parent / "cape-worker.py")
+
+# The worker's defaults are the sandbox host's own spools, run data, helpers and
+# services (#4172). Each is replaced before the module reads them: a helper that
+# happens to be installed must not change what a test does.
+ROOT = tempfile.mkdtemp(prefix="cape-test-root-")
+for name, leaf in {
+    "CAPE_REQUEST_DIR": "requests",
+    "CAPE_RESULTS_DIR": "results",
+    "CAPE_SAMPLES_DIR": "samples",
+    "CAPE_COWRIE_DOWNLOADS_DIR": "cowrie-downloads",
+    "CAPE_UPLOAD_DIR": "uploads",
+    "CAPE_LOCK": "cape-worker.lock",
+    "CAPE_KVM_SHARED_LOCK": "kvm.lock",
+    "CAPE_NETGW": "netgw.py",
+    "CAPE_NETGW_RUNS": "netgw-runs",
+    "CAPE_LIVE_SESSION": "live_session.py",
+    "CAPE_ANALYSES_DIR": "analyses",
+    "CAPE_IDS_PY": "sbx_ids.py",
+    "CAPE_ISOLATION_GATE": "bridge-isolation.sh",
+}.items():
+    os.environ[name] = os.path.join(ROOT, leaf)
+os.environ["CAPE_DIONAEA_VOLUME"] = "apiary-test-no-such-volume-dionaea"
+os.environ["CAPE_DASHBOARD_STATE_VOLUME"] = "apiary-test-no-such-volume-state"
+os.environ["CAPE_API_BASE"] = "http://127.0.0.1:1"
 
 fails = []
 

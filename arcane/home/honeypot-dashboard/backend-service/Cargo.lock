@@ -103,6 +103,7 @@ dependencies = [
  "data-encoding",
  "flate2",
  "futures",
+ "libc",
  "mail-parser",
  "md-5",
  "printpdf",

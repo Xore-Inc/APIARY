@@ -10,6 +10,15 @@ pass() { echo "pass: $*"; }
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+
+# No default of the scripts under test may name a live path (#4172).
+export PAYLOAD_STORE_DEST="$work/store"
+export GH_ANALYSIS_WORK_ROOT="$work/run"
+export GH_ANALYSIS_REPO_LOCK="$work/repo.lock"
+export GITHUB_ANALYSIS_ENV_FILE="$work/no-env-file"
+export GITHUB_ANALYSIS_PENDING_DIR="$work/pending"
+export GITHUB_ANALYSIS_RESULTS_DIR="$work/results"
+export GITHUB_CLONE="$work/clone"
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 
 # --- String denylist: a sample embedding a denylisted identifier is blocked. ---

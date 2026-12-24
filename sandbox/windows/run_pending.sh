@@ -35,6 +35,17 @@ lock_file=${WINDOWS_SANDBOX_LOCK:-/run/lock/honeypot-windows-sandbox-worker.lock
 # ${VAR-default} (no colon) only substitutes when VAR is truly unset.
 kvm_lock_file=${WINDOWS_SANDBOX_KVM_SHARED_LOCK-/run/lock/honeypot-kvm-detonation.lock}
 
+# #4172: a worker started by CI (CI=true) never works on a live path.
+if [[ ${CI:-} == true && ${APIARY_ALLOW_LIVE_PATHS:-} != 1 ]]; then
+  live='^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))'
+  for path in "$request_dir" "$results_dir" "$samples_dir" "$lock_file" "$kvm_lock_file"; do
+    if [[ $path =~ $live ]]; then
+      echo "refusing live path under CI=true (#4172): $path" >&2
+      exit 78
+    fi
+  done
+fi
+
 # The path unit fires on every spool change, so several invocations can race
 # during a burst. Only one may talk to the guest: a second concurrent
 # detonation would revert the snapshot out from under the first.

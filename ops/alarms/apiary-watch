@@ -61,13 +61,10 @@ case ${1:-} in
   # Starts the nightly full image build and the full scan, alarms when they fail.
   nightly-images) exec python3 scripts/nightly-image-build.py ;;
   host-updates) exec python3 scripts/host-updates-watch.py ;;
-  # GitHub Actions may not open pull requests here, so this host does it.
-  base-image-repin)
-    rc=0
-    bash scripts/open-base-image-repin-pr.sh --auto || rc=$?
-    # The same for the product images of the nightly build (#5240).
-    bash scripts/open-base-image-repin-pr.sh --auto --images || rc=$?
-    exit "$rc"
+  # GitHub Actions may not open pull requests here, so this host does it, for every
+  # repository whose workflows push digest bumps (apiary-build, tools/bump-pr.sh).
+  digest-bumps)
+    exec bash scripts/bump-pr.sh Xore-Inc/APIARY Xore-Inc/apiary-{build,sensors,analysis,backend,sandbox}
     ;;
   *)
     echo "usage: apiary-watch NAME (a row of watches.txt)" >&2
