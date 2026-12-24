@@ -82,6 +82,7 @@ dashboard:
   tops:
     - { label: names, field: query }
     - { label: record types, field: qtype }
+    - { label: EDNS profiles, field: edns_profile }
   measures:
     - { label: queries, match: { eq: { field: event, values: [query] } } }
     - { label: ANY queries (amplification), match: { equals: { field: qtype, value: 255 } } }

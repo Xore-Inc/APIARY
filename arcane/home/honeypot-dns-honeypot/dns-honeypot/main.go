@@ -29,7 +29,8 @@ type event struct {
 	Recursion bool   `json:"rd,omitempty"`
 	ReqBytes  int    `json:"req_bytes,omitempty"`
 	RespBytes int    `json:"resp_bytes,omitempty"`
-	Data      string `json:"data,omitempty"`
+	ednsFields
+	Data string `json:"data,omitempty"`
 }
 
 type logger struct {
@@ -179,7 +180,12 @@ func handlePacket(conn udpReplyWriter, addr *net.UDPAddr, req []byte, log *logge
 		e.Opcode = int(opcode)
 		e.Recursion = rd
 	}
-	if q, ok := parseQuestion(req); ok {
+	_, end, readable := readQuestions(req)
+	if readable {
+		e.ednsFields = parseEDNS(req, end).fields()
+	}
+	// A datagram with the response bit set is not a query.
+	if q, ok := parseQuestion(req); ok && req[2]&0x80 == 0 {
 		e.Query = q.name
 		e.QType = int(q.qtype)
 	} else {
