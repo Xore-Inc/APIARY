@@ -111,12 +111,20 @@ def build_initramfs(tree: pathlib.Path, kernel: str, target: pathlib.Path) -> No
             )
 
 
-def build() -> None:
-    kernel = os.uname().release
-    stamp = {"image": image_reference(), "kernel": kernel}
+def wanted() -> dict[str, str]:
+    return {"image": image_reference(), "kernel": os.uname().release}
+
+
+def up_to_date() -> bool:
     stamp_file = ROOT / "built.json"
-    if stamp_file.exists() and json.loads(stamp_file.read_text()) == stamp:
+    return stamp_file.exists() and json.loads(stamp_file.read_text()) == wanted()
+
+
+def build() -> None:
+    if up_to_date():
         return
+    stamp = wanted()
+    kernel = stamp["kernel"]
     log(f"building the boot files for {stamp}")
     ROOT.mkdir(parents=True, exist_ok=True)
     if (
@@ -152,7 +160,7 @@ def build() -> None:
             os.chmod(work / name, 0o600)
             os.replace(work / name, ROOT / name)
     subprocess.run(["restorecon", "-R", str(ROOT)], check=False)
-    stamp_file.write_text(json.dumps(stamp))
+    (ROOT / "built.json").write_text(json.dumps(stamp))
 
 
 # --- the VM -----------------------------------------------------------------
@@ -230,7 +238,13 @@ def domain_running() -> bool:
 
 
 def start() -> None:
-    build()
+    try:
+        build()
+    except (OSError, subprocess.CalledProcessError) as error:
+        if not (ROOT / "built.json").exists():
+            raise
+        # The previous boot files still work; `check` fails until they are new.
+        log(f"could not build the boot files, using the previous ones: {error}")
     if not domain_running():
         with tempfile.NamedTemporaryFile("w", suffix=".xml") as xml:
             xml.write(domain_xml())
@@ -308,6 +322,8 @@ def check() -> None:
     try:
         if container_runs():
             counter.write_text("0")
+            if not up_to_date():
+                raise SystemExit("the boot files are older than the kernel or the pin")
             return
         problem = "a container gave no output"
     except (OSError, http.client.HTTPException, ValueError, KeyError) as error:
