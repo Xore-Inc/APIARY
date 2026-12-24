@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -64,6 +65,9 @@ NOT_CONSUMER_RE = re.compile(
 )
 # Definitions whose output other definitions compile into their own image.
 COMPILERS = ("golang",)
+# Images whose pin only a person moves, and why (#5240). The run reports what they
+# miss and never moves their pin or definition.
+HOLD = {"keycloak": "a restart signs people out: the owner decides when (swarm/stacks/keycloak)"}
 FROM_RE = re.compile(r"^(FROM\s+(?:--platform=\S+\s+)?)(\S+)", re.M)
 
 
@@ -240,6 +244,14 @@ def changed_since(rows: list[dict], rev: str) -> list[dict]:
     return changed or [r for r in rows if r["dir"] == SAMPLE]
 
 
+def report_held(entry: dict, why: str) -> None:
+    text = f"{entry['dir']} is held back: {why}. Behind on: {entry['reasons'] or 'nothing'}"
+    print(f"::notice::{text}", file=sys.stderr)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write(f"{text}\n")
+
+
 def cmd_plan(rows: list[dict], args) -> int:
     """A definition is rebuilt when any of these holds (reason on stderr):
 
@@ -254,6 +266,9 @@ def cmd_plan(rows: list[dict], args) -> int:
     not-measured    the pinned output could not be scanned or inspected
     age             the newest build is older than MAX_AGE (the AGED_PER_RUN
                     oldest per run). Its pin moves only when a package changed.
+
+    An image on HOLD is built only when its definition changed (or by force), and
+    no digest of it goes to the re-pin. Every other reason is only reported.
     """
     if args.changed_since:
         rows = changed_since(rows, args.changed_since)
@@ -292,7 +307,12 @@ def cmd_plan(rows: list[dict], args) -> int:
             "upstream_digest": current if current != pinned else "",
             "reasons": ", ".join(reasons),
             "compare_with": "",
+            "held": row["name"] in HOLD,
         }
+        if entry["held"] and not args.changed_since:
+            report_held(entry, HOLD[row["name"]])
+            if not {"forced", "definition"} & set(reasons):
+                continue
         if reasons:
             plan.append(entry)
         elif (old := age(row, now)) > MAX_AGE:
@@ -370,6 +390,9 @@ def cmd_repin(rows: list[dict], args) -> int:
         row = by_dir(rows, d)
         if not re.fullmatch(DIGEST, digest):
             sys.exit(f"base-images: {d}: not a digest: {digest!r}")
+        if row["name"] in HOLD:
+            print(f"{d} is held back, its pin stays: {HOLD[row['name']]}", file=sys.stderr)
+            continue
         derived = rf"{re.escape(row['image'])}:{re.escape(row['tag'])}@{DIGEST}"
         either = rf"{upstream_pattern(row['upstream'])}|{derived}"
         subs.append(

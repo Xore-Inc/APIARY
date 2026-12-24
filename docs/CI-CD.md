@@ -337,6 +337,11 @@ the list yet (#5121).
 | build | `--pull --no-cache`, pushed as `<tag>` and `<tag>-<run id>`, scanned with the gate's flags (a dirty image fails its row and is not re-pinned), digest-bound SBOM uploaded with the digest. On a pull request only the definitions it changes are built and scanned, without pushing (one small one when it changes the loop itself); all of them take two hours. |
 | re-pin | an age rebuild that changed no package moves no pin. The other clean digests replace every digest-pinned consumer ref of the upstream `repo:tag` (any spelling) and of the derived image, in Dockerfiles, compose/stack files, shell, units and Python outside `base-images/`, docs and tests. In a vendored tree only a ref that is already ours moves. `base-golang` also moves in the definitions that compile with it (arkime, oauth2-proxy), because a Go program carries the standard library it was built with; the next run rebuilds them. A moved upstream digest is written into the definition. The PR (label `base-image-repin`) supersedes any older open one and names rows that were rebuilt but not clean. |
 
+Keycloak is held back (`HOLD` in `scripts/base-images.py`): a restart signs people
+out, so its owner decides when. The run reports what its pin misses, but moves
+neither the pin nor the definition, and builds the image only when the definition
+changed or with `force`. Its pin is moved by hand.
+
 The Xore-Inc organization does not allow GitHub Actions to create pull
 requests (an organization setting; it is not changed for this), so the job
 pushes `ci/base-image-repin-<run id>` and comments on #3923 with the branch,

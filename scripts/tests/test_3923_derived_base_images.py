@@ -280,7 +280,9 @@ def test_a_medium_finding_counts_only_where_a_rebuild_installs_the_fix(monkeypat
 def test_plan_reasons_and_the_daily_limit_of_age_rebuilds(monkeypatch, capsys):
     module = base_images()
     names = [f"old{n}" for n in range(module.AGED_PER_RUN + 2)] + ["fresh", "medium", "gated"]
-    rows = [{"dir": n, "image": f"r/base-{n}", "tag": "1", "upstream": "x:1"} for n in names]
+    rows = [
+        {"dir": n, "name": n, "image": f"r/base-{n}", "tag": "1", "upstream": "x:1"} for n in names
+    ]
     days = {f"old{n}": 20 + n for n in range(module.AGED_PER_RUN + 2)}
     found = {"medium": (0, 3), "gated": (1, 0)}
     monkeypatch.setattr(module, "pinned_from", lambda row: "x:1@d")
@@ -326,3 +328,53 @@ def test_the_age_is_that_of_the_newest_build_not_of_the_pin(monkeypatch):
     assert asked == ["r/base-x:1"]
     monkeypatch.setattr(module, "inspect_image", lambda ref: None)
     assert module.age({"image": "r/base-x", "tag": "1"}, now).days == 0
+
+
+KEYCLOAK_PIN = f"ghcr.io/xore-inc/base-keycloak:1@sha256:{D_OLD}"
+
+
+def test_keycloak_is_never_repinned_beside_an_image_that_is(repo):
+    manifest = MANIFEST + "  - {dir: keycloak-1, name: keycloak, tag: '1', upstream: 'kc/kc:1'}\n"
+    write(repo, "base-images/images.yml", manifest)
+    write(repo, "base-images/keycloak-1/Dockerfile", f"FROM kc/kc:1@sha256:{D_OLD}\n")
+    stack = f"image: {KEYCLOAK_PIN}\nother: kc/kc:1@sha256:{D_OLD}\n"
+    write(repo, "swarm/stacks/keycloak/stack.yml", stack)
+    commit(repo)
+    digests = {"keycloak-1": f"sha256:{D_NEW}", "golang-1.27-alpine": f"sha256:{D_NEW}"}
+    (repo / "d.json").write_text(json.dumps(digests))
+    run(repo, "scripts/base-images.py", "repin", "d.json")
+    assert (repo / "swarm/stacks/keycloak/stack.yml").read_text() == stack
+    assert DERIVED in (repo / "svc-a/Dockerfile").read_text()
+
+
+def test_keycloak_is_reported_but_built_only_for_a_new_definition(monkeypatch, capsys, tmp_path):
+    module = base_images()
+    rows = [{"dir": "k", "name": "keycloak", "image": "r/k", "tag": "1", "upstream": "x:1"}]
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(module, "pinned_from", lambda row: "x:1@d")
+    monkeypatch.setattr(module, "resolve_digest", lambda ref: "sha256:moved")
+    monkeypatch.setattr(module, "pinned_outputs", lambda row: {"r/k:1@p"})
+    monkeypatch.setattr(module, "definition_hash", lambda row: "hash")
+    monkeypatch.setattr(module, "fixable_findings", lambda ref: (2, 1))
+
+    class Args:
+        changed_since = None
+        force = False
+
+    def plan(label: str) -> list[dict]:
+        monkeypatch.setattr(module, "image_label", lambda ref, key: label)
+        module.cmd_plan(rows, Args)
+        return json.loads(capsys.readouterr().out)
+
+    assert plan("hash") == []
+    assert "k is held back" in summary.read_text() and "findings (2)" in summary.read_text()
+    built = plan("another")
+    assert [entry["held"] for entry in built] == [True]
+
+
+def test_the_workflow_records_no_digest_of_a_held_image():
+    workflow = (SCRIPTS.parent / ".github/workflows/base-images.yml").read_text()
+    step = workflow.split("- name: Record the digest", 1)[1].split("env:", 1)[0]
+    assert "!matrix.held" in step
+    assert "keycloak" in {row["name"] for row in base_images().load()}

@@ -180,8 +180,10 @@ jobs:
             echo "same=true" >>"$GITHUB_OUTPUT"
             echo "No package changed, the pin stays: $NEW" >>"$GITHUB_STEP_SUMMARY"
           fi
+      # Without a recorded digest the re-pin job leaves the image alone: held back
+      # (HOLD in base-images.py), or an age rebuild without a changed package.
       - name: Record the digest
-        if: github.event_name != 'pull_request' && steps.compare.outputs.same != 'true'
+        if: github.event_name != 'pull_request' && !matrix.held && steps.compare.outputs.same != 'true'
         env:
           DIR: ${{ matrix.dir }}
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -260,7 +262,7 @@ jobs:
             python3 -c 'import json,sys; [print(f"| {k} | `{v}` |") for k,v in sorted(json.load(open(sys.argv[1])).items())]' "$RUNNER_TEMP/digests.json"
             echo
             echo "Every image above was scanned clean (fixable CRITICAL/HIGH) in that run."
-            python3 -c 'import json,sys; done=json.load(open(sys.argv[1])); left=[r["dir"] for r in json.loads(sys.argv[2]) if r["dir"] not in done]; print("Rebuilt, not re-pinned (not clean, or no package changed; see the run): " + ", ".join(left) + "." if left else "")' "$RUNNER_TEMP/digests.json" "$PLAN"
+            python3 -c 'import json,sys; done=json.load(open(sys.argv[1])); left=[r["dir"] for r in json.loads(sys.argv[2]) if r["dir"] not in done]; print("Rebuilt, not re-pinned (not clean, held back, or no package changed; see the run): " + ", ".join(left) + "." if left else "")' "$RUNNER_TEMP/digests.json" "$PLAN"
             echo "Files re-pinned: $(grep -c '^re-pinned' "$RUNNER_TEMP/repinned.txt")."
             echo
             echo "Merge under the normal rule, then deploy each re-pinned consumer through its"
