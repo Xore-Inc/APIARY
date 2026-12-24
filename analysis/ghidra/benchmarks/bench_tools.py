@@ -334,16 +334,83 @@ def search_results(query: str, limit: int = 5) -> str:
 def fetch_text(url: str) -> str:
     from urllib.parse import urlparse
 
-    scheme = urlparse(url).scheme
+    parsed = urlparse(url)
+    scheme = parsed.scheme
     if scheme not in ("http", "https"):
         return f"refused: only http and https are allowed, got {scheme!r}"
     backend = _FETCH_BACKEND
-    if backend is None:
-        return _html_to_text(urlopen_text(url))
     try:
+        if backend is None:
+            return _html_to_text(urlopen_text(url))
+        # A backend fetches by itself: the address is checked before it is
+        # called, and it has to apply the same rule to its redirects.
+        _resolve_public(parsed.hostname or "")
         return backend(url)[:MAX_FETCH_CHARS]
     except Exception as exc:
+        # urllib wraps what connect() raises in a URLError.
+        cause = getattr(exc, "reason", exc)
+        if isinstance(cause, RefusedAddress):
+            return f"refused: {cause}"
+        if backend is None:
+            raise
         return f"web_fetch unavailable: {type(exc).__name__}: {exc}"
+
+
+class RefusedAddress(OSError):
+    """The model under test asked for an address that is not on the public internet."""
+
+
+def _require_public(address: str) -> None:
+    import ipaddress
+
+    ip = ipaddress.ip_address(address.split("%", 1)[0])
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    if not ip.is_global or ip.is_multicast:
+        raise RefusedAddress(f"{address} is not a public address")
+
+
+def _resolve_public(host: str) -> None:
+    import socket
+
+    for info in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP):
+        _require_public(info[4][0])
+
+
+def _public_opener():
+    """An opener that checks the address it is connected to, redirects included.
+
+    The name is checked before connecting and the peer of the open socket before
+    the request is sent, so a name that resolves differently a second time does
+    not get round it. Proxies
+    from the environment are off: a proxy would resolve the name by itself.
+    """
+    import http.client
+    import urllib.request
+
+    def checked(base):
+        class Checked(base):
+            def connect(self):
+                # Before: no connection to a local address at all. After: what
+                # the name resolved to for this very connection.
+                _resolve_public(self.host)
+                super().connect()
+                try:
+                    _require_public(self.sock.getpeername()[0])
+                except RefusedAddress:
+                    self.close()
+                    raise
+
+        return Checked
+
+    class Http(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(checked(http.client.HTTPConnection), req)
+
+    class Https(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(checked(http.client.HTTPSConnection), req)
+
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), Http, Https)
 
 
 def urlopen_text(url: str, timeout: int = 25) -> str:
@@ -353,7 +420,7 @@ def urlopen_text(url: str, timeout: int = 25) -> str:
     req = urllib.request.Request(
         url, headers={"User-Agent": "Mozilla/5.0 (compatible; apiary-benchmark/1.0)"}
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _public_opener().open(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
 
