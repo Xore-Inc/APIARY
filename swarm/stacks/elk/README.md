@@ -47,8 +47,8 @@ ssh homeserver 'sudo -n chown -R 65534:65534 /opt/stacks/apiary/state/extracted-
   "$(sudo -n docker volume inspect -f "{{.Mountpoint}}" honeypot-elk_evebox-config)"'
 ```
 
-`filebeat`, `pcap-sync` and `zeek-proxy` read files of several owners or the
-network interface and stay root with the one or two capabilities they need.
+`filebeat` and `zeek-proxy` read files of several owners or the network
+interface and stay root with the one or two capabilities they need.
 
 ## Rollback
 
