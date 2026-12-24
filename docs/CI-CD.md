@@ -341,6 +341,32 @@ just for tests to reach them. `go test` never ships in a built binary, so
 without a directory move. Go stays co-located; only Python and shell use
 `tests/`.
 
+### Tests never touch live paths (#4172)
+
+Some self-hosted runners share a machine with the stack. Two safeguards:
+
+- **CI guard.** `scripts/live_path_guard.py install` runs with the Python setup of
+  every job of `quality.yml` that sets up Python. It puts an audit
+  hook into that interpreter: a Python process (a test, a script it starts, `-I`
+  too) that opens, lists or changes a live spool, queue, result or state path, or
+  joins the store's docker network, is logged, and the job's last step shows it
+  as a warning in the job summary. The stack's installed programs, units and
+  settings count as live too. It does not see what a shell, Go or Rust test does
+  in its own process.
+- **Report only, for now.** `quality.yml` installs the guard with
+  `--report-only`: it never fails a job. It goes back to strict (a touch raises
+  and fails the job, the default without the flag) once the guarded jobs have run
+  on every kind of runner and reported nothing (#4172).
+- **Workers refuse.** With `CI=true`, the spool and queue workers (Ghidra, CAPE,
+  the sandbox runners and web-request handlers, the GitHub analysis handler, the
+  purge jobs) refuse to start on a live path, and the GPU queue client talks only
+  to a local stand-in. `APIARY_ALLOW_LIVE_PATHS=1` overrides it for a CI job that
+  is meant to work on a host.
+
+A test therefore sets every spool, queue, result and state path to a temporary
+root; `analysis/ghidra/worker/tests/hermetic.py` does that for the Ghidra worker.
+To run the guard by hand, use a throwaway venv.
+
 ## Dependabot
 
 Dependabot checks GitHub Actions, Go modules, Cargo, npm, pip, and Docker base
@@ -855,6 +881,29 @@ multi-platform push).
   `docker buildx imagetools inspect ghcr.io/<owner>/honeypot-<image>:sha-<short> --format '{{.Manifest.Digest}}'`.
 - In the GitHub UI: the package page under the repository's Packages lists
   each tag with its digest.
+
+### Build provenance (#3512)
+
+Every digest a run on `main` or a release tag publishes gets a signed build
+provenance attestation that names the repository, commit and workflow it was
+built from. Signing is keyless, so there is no key to keep. It happens in a job
+of its own, `attest`, which calls `reuse-attest.yml` of
+`Xore-Inc/apiary-build`; the jobs that build hold no signing rights, and pull
+requests are never signed. A failed attestation fails the `Containers gate`.
+Anyone can check an image:
+
+```bash
+gh attestation verify oci://ghcr.io/xore-inc/honeypot-<image>@sha256:<digest> \
+  --repo Xore-Inc/APIARY --signer-repo Xore-Inc/apiary-build
+```
+
+For an image a module repository publishes, name that repository after `--repo`.
+The command exits non-zero for a digest that repository's workflows did not
+publish. The attestation covers the digest the push reported, which is the image
+index; the manifests under it have none of their own. An unchanged image keeps
+its digest when a later commit copies it, so the attestation names the commit
+that built it. Images published before #3512 have none until they are built
+again.
 
 ### Pinning and rolling back
 
@@ -1866,10 +1915,9 @@ Honest limitations:
   generate SBOMs itself. The issue specifies `trivy sbom` over a CycloneDX
   inventory, so that is what this does; the warning is Trivy's, not a
   finding.
-- **Provenance attestation is out of scope.** Cosign or
-  `buildx --provenance` is tracked as a follow-up. An SBOM is an inventory,
-  not a signature: nothing here proves the SBOM was produced by the build it
-  describes.
+- **The SBOM itself is not attested.** An SBOM is an inventory, not a signature.
+  What binds an image to its build is the provenance attestation
+  ("Build provenance" above).
 - **CVE findings do not fail the build.** Same posture, and same re-arm note,
   as `image-security-scan.yml`'s base-image backlog.
 
@@ -2563,3 +2611,12 @@ and a review trigger; when the trigger fires, move it or write down why not.
 | conpot (`arcane/home/honeypot-conpot/conpot/Dockerfile`) | Already installs with `uv pip install --override`, but unhashed: two of conpot's own dependencies are git URLs, which a `--require-hashes` install rejects. pip only bootstraps the pinned uv. | Every `CONPOT_REF` bump: if the dependencies are PyPI releases at that ref, compile a lock and switch to `--require-hashes`. |
 | ghidra-statictools (`analysis/ghidra/statictools/Dockerfile`) | ssdeep is sdist-only and needs libfuzzy at metadata time, so a lock cannot be compiled on a plain runner. The tool pins (lief, capa, floss) are exact; the rest resolve at build time. Python is held below 3.15 by #4007. | ssdeep (or its replacement) publishes a wheel, or #4007 moves statictools to 3.15; compile the lock then, in a build stage that has libfuzzy. |
 | sandbox `install-worker.sh` scripts (`sandbox/windows`, `sandbox/ghosts`) | They install pywinrm, paramiko and python-evtx system-wide on the host; a hash-locked system install would replace RPM-owned requests and urllib3. | The installers move the worker into its own venv (then lock it with `uv pip compile --generate-hashes`), or the host Python changes. |
+
+## Documentation checks (pages.yml)
+
+The documentation site in `site/` is checked by the `docs` job of `pages.yml`
+on pull requests that touch `docs/`, `site/` or `scripts/check-doc-links.py`.
+That job always runs on GitHub's machines: it installs the site's packages and
+a browser, which have no place on a home-network runner. It is not put into the
+published artifact, so merging this workflow does not put the documentation
+online; publishing it is a separate step.

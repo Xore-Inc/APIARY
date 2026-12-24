@@ -1,0 +1,1183 @@
+{
+ "pins": {
+  "capa-rules": "6b46c92c64f39db55ac1c23eb485347a6ea1b58382df5e68e0cf23ab2c81a756",
+  "capa-sigs": "2669facf67270571ca2b0609850b67bc3fbc329a2c502f572b85fb52219ae20f",
+  "package annotated-types": "0.8.0",
+  "package anyio": "4.16.0",
+  "package binary2strings": "0.1.13",
+  "package certifi": "2026.11.20",
+  "package cffi": "2.1.1",
+  "package click": "8.5.1",
+  "package colorama": "0.4.6",
+  "package cxxfilt": "0.3.0",
+  "package dncil": "1.0.2",
+  "package dnfile": "0.18.0",
+  "package flare-capa": "9.4.0",
+  "package flare-floss": "3.1.1",
+  "package funcy": "2.1",
+  "package h11": "0.16.0",
+  "package halo": "0.0.31",
+  "package httpcore": "1.0.9",
+  "package httpx": "0.29.0",
+  "package humanize": "4.17.0",
+  "package ida-hcli": "0.30.0",
+  "package ida-netnode": "3.0",
+  "package ida-packs": "0.1.0",
+  "package ida-settings": "3.5.2",
+  "package idapro": "0.0.12",
+  "package idna": "3.22",
+  "package intervaltree": "3.2.1",
+  "package lief": "1.0.0",
+  "package log-symbols": "0.0.14",
+  "package markdown-it-py": "4.4.0",
+  "package mdurl": "0.1.2",
+  "package msgpack": "1.2.4",
+  "package msgspec": "0.23.0",
+  "package networkx": "3.1",
+  "package packaging": "26.4",
+  "package pefile": "2024.8.26",
+  "package pip": "26.3.1",
+  "package platformdirs": "4.16.0",
+  "package prompt_toolkit": "3.0.53",
+  "package protobuf": "7.37.1",
+  "package py-tlsh": "5.0.0",
+  "package pyasn1": "0.6.5",
+  "package pyasn1_modules": "0.4.2",
+  "package pycparser": "3.12",
+  "package pydantic": "2.14.4",
+  "package pydantic_core": "2.50.5",
+  "package pyelftools": "0.33",
+  "package pygments": "2.21.0",
+  "package python-flirt": "0.11.1",
+  "package pyyaml": "6.0.5",
+  "package questionary": "2.1.1",
+  "package rich": "15.0.0",
+  "package rich-click": "1.9.9",
+  "package ruamel.yaml": "0.19.1",
+  "package semantic-version": "2.10.0",
+  "package setuptools": "80.10.2",
+  "package six": "1.17.0",
+  "package sortedcontainers": "2.4.0",
+  "package spinners": "0.0.24",
+  "package ssdeep": "3.4",
+  "package tabulate": "0.10.0",
+  "package tenacity": "9.2.1",
+  "package termcolor": "3.4.0",
+  "package tqdm": "4.70.2",
+  "package truststore": "0.10.5",
+  "package typing-inspection": "0.4.5",
+  "package typing_extensions": "4.16.0",
+  "package viv_utils": "0.8.1",
+  "package vivisect": "1.3.2",
+  "package wcwidth": "0.9.6",
+  "package wheel": "0.48.0",
+  "package xmltodict": "1.1.1",
+  "package zstandard": "0.26.0",
+  "python": "3.14.11",
+  "server.py": "e28f136df5e7b8742ac879576362149f798ab20ba4ede5d52c2d519c73acfc44"
+ },
+ "reason": "lief reports embedded Authenticode signatures (#4668)",
+ "results": {
+  "capa elf-mips": {
+   "state": "unsupported",
+   "summary": {
+    "unsupported": "unsupported architecture -- capa's default backend covers only x86/amd64/arm64"
+   }
+  },
+  "capa elf-x86_64": {
+   "state": "unsupported",
+   "summary": {
+    "unsupported": "unsupported OS"
+   }
+  },
+  "capa pe-x86_64": {
+   "engine": {
+    "arch": "amd64",
+    "format": "pe",
+    "os": "windows",
+    "rules": {
+     "create or open mutex on Windows": {
+      "attack": [],
+      "helper": false,
+      "matched_at": [
+       "{\"type\": \"absolute\", \"value\": 5368713226}"
+      ],
+      "mbc": [
+       "C0042"
+      ],
+      "namespace": "host-interaction/mutex"
+     },
+     "create or open registry key": {
+      "attack": [],
+      "helper": true,
+      "matched_at": [
+       "{\"type\": \"absolute\", \"value\": 5368713264}"
+      ],
+      "mbc": [
+       "C0036.003",
+       "C0036.004"
+      ],
+      "namespace": null
+     },
+     "get hostname": {
+      "attack": [
+       "T1082"
+      ],
+      "helper": false,
+      "matched_at": [
+       "{\"type\": \"absolute\", \"value\": 5368713312}",
+       "{\"type\": \"absolute\", \"value\": 5368713360}"
+      ],
+      "mbc": [
+       "E1082"
+      ],
+      "namespace": "host-interaction/os/hostname"
+     },
+     "get session user name": {
+      "attack": [
+       "T1033",
+       "T1087"
+      ],
+      "helper": false,
+      "matched_at": [
+       "{\"type\": \"absolute\", \"value\": 5368713312}"
+      ],
+      "mbc": [],
+      "namespace": "host-interaction/session"
+     },
+     "set registry value": {
+      "attack": [],
+      "helper": false,
+      "matched_at": [
+       "{\"type\": \"absolute\", \"value\": 5368713264}"
+      ],
+      "mbc": [
+       "C0036.001"
+      ],
+      "namespace": "host-interaction/registry/create"
+     },
+     "write file on Windows": {
+      "attack": [],
+      "helper": false,
+      "matched_at": [
+       "{\"type\": \"absolute\", \"value\": 5368713360}"
+      ],
+      "mbc": [
+       "C0052"
+      ],
+      "namespace": "host-interaction/file-system/write"
+     }
+    }
+   },
+   "mismatches": [],
+   "state": "evidence",
+   "summary": {
+    "arch": "amd64",
+    "attack": [
+     {
+      "id": "T1033",
+      "parts": [
+       "Discovery",
+       "System Owner/User Discovery"
+      ],
+      "subtechnique": "",
+      "tactic": "Discovery",
+      "technique": "System Owner/User Discovery"
+     },
+     {
+      "id": "T1082",
+      "parts": [
+       "Discovery",
+       "System Information Discovery"
+      ],
+      "subtechnique": "",
+      "tactic": "Discovery",
+      "technique": "System Information Discovery"
+     },
+     {
+      "id": "T1087",
+      "parts": [
+       "Discovery",
+       "Account Discovery"
+      ],
+      "subtechnique": "",
+      "tactic": "Discovery",
+      "technique": "Account Discovery"
+     }
+    ],
+    "capabilities": [
+     {
+      "matches": 1,
+      "name": "create or open mutex on Windows",
+      "namespace": "host-interaction/mutex"
+     },
+     {
+      "matches": 2,
+      "name": "get hostname",
+      "namespace": "host-interaction/os/hostname"
+     },
+     {
+      "matches": 1,
+      "name": "get session user name",
+      "namespace": "host-interaction/session"
+     },
+     {
+      "matches": 1,
+      "name": "set registry value",
+      "namespace": "host-interaction/registry/create"
+     },
+     {
+      "matches": 1,
+      "name": "write file on Windows",
+      "namespace": "host-interaction/file-system/write"
+     }
+    ],
+    "capabilities_truncated": false,
+    "format": "pe",
+    "mbc": [
+     {
+      "behavior": "Registry",
+      "id": "C0036.001",
+      "method": "Set Registry Key",
+      "objective": "Operating System",
+      "parts": [
+       "Operating System",
+       "Registry",
+       "Set Registry Key"
+      ]
+     },
+     {
+      "behavior": "Create Mutex",
+      "id": "C0042",
+      "method": "",
+      "objective": "Process",
+      "parts": [
+       "Process",
+       "Create Mutex"
+      ]
+     },
+     {
+      "behavior": "Writes File",
+      "id": "C0052",
+      "method": "",
+      "objective": "File System",
+      "parts": [
+       "File System",
+       "Writes File"
+      ]
+     },
+     {
+      "behavior": "System Information Discovery",
+      "id": "E1082",
+      "method": "",
+      "objective": "Discovery",
+      "parts": [
+       "Discovery",
+       "System Information Discovery"
+      ]
+     }
+    ],
+    "os": "windows"
+   }
+  },
+  "capa text": {
+   "state": "unsupported",
+   "summary": {
+    "unsupported": "unsupported file format"
+   }
+  },
+  "floss elf-mips": {
+   "state": "unsupported",
+   "summary": {
+    "unsupported": "no printable strings in the file -- floss stops before decoding"
+   }
+  },
+  "floss elf-x86_64": {
+   "state": "unsupported",
+   "summary": {
+    "unsupported": "unsupported format for string decoding -- floss's decoding/stack-string analysis covers PE and raw shellcode only"
+   }
+  },
+  "floss pe-x86_64": {
+   "engine": {
+    "decoded_strings": [],
+    "stack_strings": [],
+    "static_strings": [
+     ".text",
+     "ADVAPI32.dll",
+     "APIARY fixture string 000",
+     "APIARY fixture string 001",
+     "APIARY fixture string 002",
+     "APIARY fixture string 003",
+     "APIARY fixture string 004",
+     "APIARY fixture string 005",
+     "APIARY fixture string 006",
+     "APIARY fixture string 007",
+     "APIARY fixture string 008",
+     "APIARY fixture string 009",
+     "APIARY fixture string 010",
+     "APIARY fixture string 011",
+     "APIARY fixture string 012",
+     "APIARY fixture string 013",
+     "APIARY fixture string 014",
+     "APIARY fixture string 015",
+     "APIARY fixture string 016",
+     "APIARY fixture string 017",
+     "APIARY fixture string 018",
+     "APIARY fixture string 019",
+     "APIARY fixture string 020",
+     "APIARY fixture string 021",
+     "APIARY fixture string 022",
+     "APIARY fixture string 023",
+     "APIARY fixture string 024",
+     "APIARY fixture string 025",
+     "APIARY fixture string 026",
+     "APIARY fixture string 027",
+     "APIARY fixture string 028",
+     "APIARY fixture string 029",
+     "APIARY fixture string 030",
+     "APIARY fixture string 031",
+     "APIARY fixture string 032",
+     "APIARY fixture string 033",
+     "APIARY fixture string 034",
+     "APIARY fixture string 035",
+     "APIARY fixture string 036",
+     "APIARY fixture string 037",
+     "APIARY fixture string 038",
+     "APIARY fixture string 039",
+     "APIARY fixture string 040",
+     "APIARY fixture string 041",
+     "APIARY fixture string 042",
+     "APIARY fixture string 043",
+     "APIARY fixture string 044",
+     "APIARY fixture string 045",
+     "APIARY fixture string 046",
+     "APIARY fixture string 047",
+     "APIARY fixture string 048",
+     "APIARY fixture string 049",
+     "APIARY fixture string 050",
+     "APIARY fixture string 051",
+     "APIARY fixture string 052",
+     "APIARY fixture string 053",
+     "APIARY fixture string 054",
+     "APIARY fixture string 055",
+     "APIARY fixture string 056",
+     "APIARY fixture string 057",
+     "APIARY fixture string 058",
+     "APIARY fixture string 059",
+     "APIARY fixture string 060",
+     "APIARY fixture string 061",
+     "APIARY fixture string 062",
+     "APIARY fixture string 063",
+     "APIARY fixture string 064",
+     "APIARY fixture string 065",
+     "APIARY fixture string 066",
+     "APIARY fixture string 067",
+     "APIARY fixture string 068",
+     "APIARY fixture string 069",
+     "APIARY fixture string 070",
+     "APIARY fixture string 071",
+     "APIARY fixture string 072",
+     "APIARY fixture string 073",
+     "APIARY fixture string 074",
+     "APIARY fixture string 075",
+     "APIARY fixture string 076",
+     "APIARY fixture string 077",
+     "APIARY fixture string 078",
+     "APIARY fixture string 079",
+     "APIARY fixture string 080",
+     "APIARY fixture string 081",
+     "APIARY fixture string 082",
+     "APIARY fixture string 083",
+     "APIARY fixture string 084",
+     "APIARY fixture string 085",
+     "APIARY fixture string 086",
+     "APIARY fixture string 087",
+     "APIARY fixture string 088",
+     "APIARY fixture string 089",
+     "APIARY fixture string 090",
+     "APIARY fixture string 091",
+     "APIARY fixture string 092",
+     "APIARY fixture string 093",
+     "APIARY fixture string 094",
+     "APIARY fixture string 095",
+     "APIARY fixture string 096",
+     "APIARY fixture string 097",
+     "APIARY fixture string 098",
+     "APIARY fixture string 099",
+     "APIARY fixture string 100",
+     "APIARY fixture string 101",
+     "APIARY fixture string 102",
+     "APIARY fixture string 103",
+     "APIARY fixture string 104",
+     "APIARY fixture string 105",
+     "APIARY fixture string 106",
+     "APIARY fixture string 107",
+     "APIARY fixture string 108",
+     "APIARY fixture string 109",
+     "APIARY fixture string 110",
+     "APIARY fixture string 111",
+     "APIARY fixture string 112",
+     "APIARY fixture string 113",
+     "APIARY fixture string 114",
+     "APIARY fixture string 115",
+     "APIARY fixture string 116",
+     "APIARY fixture string 117",
+     "APIARY fixture string 118",
+     "APIARY fixture string 119",
+     "APIARY fixture string 120",
+     "APIARY fixture string 121",
+     "APIARY fixture string 122",
+     "APIARY fixture string 123",
+     "APIARY fixture string 124",
+     "APIARY fixture string 125",
+     "APIARY fixture string 126",
+     "APIARY fixture string 127",
+     "APIARY fixture string 128",
+     "APIARY fixture string 129",
+     "APIARY fixture string 130",
+     "APIARY fixture string 131",
+     "APIARY fixture string 132",
+     "APIARY fixture string 133",
+     "APIARY fixture string 134",
+     "APIARY fixture string 135",
+     "APIARY fixture string 136",
+     "APIARY fixture string 137",
+     "APIARY fixture string 138",
+     "APIARY fixture string 139",
+     "APIARY fixture string 140",
+     "APIARY fixture string 141",
+     "APIARY fixture string 142",
+     "APIARY fixture string 143",
+     "APIARY fixture string 144",
+     "APIARY fixture string 145",
+     "APIARY fixture string 146",
+     "APIARY fixture string 147",
+     "APIARY fixture string 148",
+     "APIARY fixture string 149",
+     "APIARY fixture string 150",
+     "APIARY fixture string 151",
+     "APIARY fixture string 152",
+     "APIARY fixture string 153",
+     "APIARY fixture string 154",
+     "APIARY fixture string 155",
+     "APIARY fixture string 156",
+     "APIARY fixture string 157",
+     "APIARY fixture string 158",
+     "APIARY fixture string 159",
+     "APIARY fixture string 160",
+     "APIARY fixture string 161",
+     "APIARY fixture string 162",
+     "APIARY fixture string 163",
+     "APIARY fixture string 164",
+     "APIARY fixture string 165",
+     "APIARY fixture string 166",
+     "APIARY fixture string 167",
+     "APIARY fixture string 168",
+     "APIARY fixture string 169",
+     "APIARY fixture string 170",
+     "APIARY fixture string 171",
+     "APIARY fixture string 172",
+     "APIARY fixture string 173",
+     "APIARY fixture string 174",
+     "APIARY fixture string 175",
+     "APIARY fixture string 176",
+     "APIARY fixture string 177",
+     "APIARY fixture string 178",
+     "APIARY fixture string 179",
+     "APIARY fixture string 180",
+     "APIARY fixture string 181",
+     "APIARY fixture string 182",
+     "APIARY fixture string 183",
+     "APIARY fixture string 184",
+     "APIARY fixture string 185",
+     "APIARY fixture string 186",
+     "APIARY fixture string 187",
+     "APIARY fixture string 188",
+     "APIARY fixture string 189",
+     "APIARY fixture string 190",
+     "APIARY fixture string 191",
+     "APIARY fixture string 192",
+     "APIARY fixture string 193",
+     "APIARY fixture string 194",
+     "APIARY fixture string 195",
+     "APIARY fixture string 196",
+     "APIARY fixture string 197",
+     "APIARY fixture string 198",
+     "APIARY fixture string 199",
+     "APIARY fixture string 200",
+     "APIARY fixture string 201",
+     "APIARY fixture string 202",
+     "APIARY fixture string 203",
+     "APIARY fixture string 204",
+     "APIARY fixture string 205",
+     "APIARY fixture string 206",
+     "APIARY fixture string 207",
+     "APIARY fixture string 208",
+     "APIARY fixture string 209",
+     "APIARY fixture string 210",
+     "APIARY fixture string 211",
+     "APIARY fixture string 212",
+     "APIARY fixture string 213",
+     "APIARY fixture string 214",
+     "APIARY fixture string 215",
+     "APIARY fixture string 216",
+     "APIARY fixture string 217",
+     "APIARY fixture string 218",
+     "APIARY fixture string 219",
+     "APIARY fixture string 220",
+     "APIARY fixture string 221",
+     "APIARY fixture string 222",
+     "APIARY fixture string 223",
+     "APIARY fixture string 224",
+     "APIARY fixture string 225",
+     "APIARY fixture string 226",
+     "APIARY fixture string 227",
+     "APIARY fixture string 228",
+     "APIARY fixture string 229",
+     "APIARY fixture string 230",
+     "APIARY fixture string 231",
+     "APIARY fixture string 232",
+     "APIARY fixture string 233",
+     "APIARY fixture string 234",
+     "APIARY fixture string 235",
+     "APIARY fixture string 236",
+     "APIARY fixture string 237",
+     "APIARY fixture string 238",
+     "APIARY fixture string 239",
+     "APIARY fixture string 240",
+     "APIARY fixture string 241",
+     "APIARY fixture string 242",
+     "APIARY fixture string 243",
+     "APIARY fixture string 244",
+     "APIARY fixture string 245",
+     "APIARY fixture string 246",
+     "APIARY fixture string 247",
+     "APIARY fixture string 248",
+     "APIARY fixture string 249",
+     "APIARY fixture string 250",
+     "APIARY fixture string 251",
+     "APIARY fixture string 252",
+     "APIARY fixture string 253",
+     "APIARY fixture string 254",
+     "APIARY fixture string 255",
+     "APIARY fixture string 256",
+     "APIARY fixture string 257",
+     "APIARY fixture string 258",
+     "APIARY fixture string 259",
+     "CreateMutexA",
+     "GetComputerNameA",
+     "GetTickCount",
+     "GetUserNameA",
+     "KERNEL32.dll",
+     "RegOpenKeyExA",
+     "RegSetValueExA",
+     "WriteFile",
+     "`.data"
+    ],
+    "tight_strings": []
+   },
+   "mismatches": [],
+   "state": "evidence",
+   "summary": {
+    "decoded_strings": [],
+    "decoded_strings_total": 0,
+    "stack_strings": [],
+    "stack_strings_total": 0,
+    "static_strings": [
+     ".text",
+     "`.data",
+     "CreateMutexA",
+     "GetTickCount",
+     "GetComputerNameA",
+     "WriteFile",
+     "KERNEL32.dll",
+     "RegOpenKeyExA",
+     "RegSetValueExA",
+     "GetUserNameA",
+     "ADVAPI32.dll",
+     "APIARY fixture string 000",
+     "APIARY fixture string 001",
+     "APIARY fixture string 002",
+     "APIARY fixture string 003",
+     "APIARY fixture string 004",
+     "APIARY fixture string 005",
+     "APIARY fixture string 006",
+     "APIARY fixture string 007",
+     "APIARY fixture string 008",
+     "APIARY fixture string 009",
+     "APIARY fixture string 010",
+     "APIARY fixture string 011",
+     "APIARY fixture string 012",
+     "APIARY fixture string 013",
+     "APIARY fixture string 014",
+     "APIARY fixture string 015",
+     "APIARY fixture string 016",
+     "APIARY fixture string 017",
+     "APIARY fixture string 018",
+     "APIARY fixture string 019",
+     "APIARY fixture string 020",
+     "APIARY fixture string 021",
+     "APIARY fixture string 022",
+     "APIARY fixture string 023",
+     "APIARY fixture string 024",
+     "APIARY fixture string 025",
+     "APIARY fixture string 026",
+     "APIARY fixture string 027",
+     "APIARY fixture string 028",
+     "APIARY fixture string 029",
+     "APIARY fixture string 030",
+     "APIARY fixture string 031",
+     "APIARY fixture string 032",
+     "APIARY fixture string 033",
+     "APIARY fixture string 034",
+     "APIARY fixture string 035",
+     "APIARY fixture string 036",
+     "APIARY fixture string 037",
+     "APIARY fixture string 038",
+     "APIARY fixture string 039",
+     "APIARY fixture string 040",
+     "APIARY fixture string 041",
+     "APIARY fixture string 042",
+     "APIARY fixture string 043",
+     "APIARY fixture string 044",
+     "APIARY fixture string 045",
+     "APIARY fixture string 046",
+     "APIARY fixture string 047",
+     "APIARY fixture string 048",
+     "APIARY fixture string 049",
+     "APIARY fixture string 050",
+     "APIARY fixture string 051",
+     "APIARY fixture string 052",
+     "APIARY fixture string 053",
+     "APIARY fixture string 054",
+     "APIARY fixture string 055",
+     "APIARY fixture string 056",
+     "APIARY fixture string 057",
+     "APIARY fixture string 058",
+     "APIARY fixture string 059",
+     "APIARY fixture string 060",
+     "APIARY fixture string 061",
+     "APIARY fixture string 062",
+     "APIARY fixture string 063",
+     "APIARY fixture string 064",
+     "APIARY fixture string 065",
+     "APIARY fixture string 066",
+     "APIARY fixture string 067",
+     "APIARY fixture string 068",
+     "APIARY fixture string 069",
+     "APIARY fixture string 070",
+     "APIARY fixture string 071",
+     "APIARY fixture string 072",
+     "APIARY fixture string 073",
+     "APIARY fixture string 074",
+     "APIARY fixture string 075",
+     "APIARY fixture string 076",
+     "APIARY fixture string 077",
+     "APIARY fixture string 078",
+     "APIARY fixture string 079",
+     "APIARY fixture string 080",
+     "APIARY fixture string 081",
+     "APIARY fixture string 082",
+     "APIARY fixture string 083",
+     "APIARY fixture string 084",
+     "APIARY fixture string 085",
+     "APIARY fixture string 086",
+     "APIARY fixture string 087",
+     "APIARY fixture string 088",
+     "APIARY fixture string 089",
+     "APIARY fixture string 090",
+     "APIARY fixture string 091",
+     "APIARY fixture string 092",
+     "APIARY fixture string 093",
+     "APIARY fixture string 094",
+     "APIARY fixture string 095",
+     "APIARY fixture string 096",
+     "APIARY fixture string 097",
+     "APIARY fixture string 098",
+     "APIARY fixture string 099",
+     "APIARY fixture string 100",
+     "APIARY fixture string 101",
+     "APIARY fixture string 102",
+     "APIARY fixture string 103",
+     "APIARY fixture string 104",
+     "APIARY fixture string 105",
+     "APIARY fixture string 106",
+     "APIARY fixture string 107",
+     "APIARY fixture string 108",
+     "APIARY fixture string 109",
+     "APIARY fixture string 110",
+     "APIARY fixture string 111",
+     "APIARY fixture string 112",
+     "APIARY fixture string 113",
+     "APIARY fixture string 114",
+     "APIARY fixture string 115",
+     "APIARY fixture string 116",
+     "APIARY fixture string 117",
+     "APIARY fixture string 118",
+     "APIARY fixture string 119",
+     "APIARY fixture string 120",
+     "APIARY fixture string 121",
+     "APIARY fixture string 122",
+     "APIARY fixture string 123",
+     "APIARY fixture string 124",
+     "APIARY fixture string 125",
+     "APIARY fixture string 126",
+     "APIARY fixture string 127",
+     "APIARY fixture string 128",
+     "APIARY fixture string 129",
+     "APIARY fixture string 130",
+     "APIARY fixture string 131",
+     "APIARY fixture string 132",
+     "APIARY fixture string 133",
+     "APIARY fixture string 134",
+     "APIARY fixture string 135",
+     "APIARY fixture string 136",
+     "APIARY fixture string 137",
+     "APIARY fixture string 138",
+     "APIARY fixture string 139",
+     "APIARY fixture string 140",
+     "APIARY fixture string 141",
+     "APIARY fixture string 142",
+     "APIARY fixture string 143",
+     "APIARY fixture string 144",
+     "APIARY fixture string 145",
+     "APIARY fixture string 146",
+     "APIARY fixture string 147",
+     "APIARY fixture string 148",
+     "APIARY fixture string 149",
+     "APIARY fixture string 150",
+     "APIARY fixture string 151",
+     "APIARY fixture string 152",
+     "APIARY fixture string 153",
+     "APIARY fixture string 154",
+     "APIARY fixture string 155",
+     "APIARY fixture string 156",
+     "APIARY fixture string 157",
+     "APIARY fixture string 158",
+     "APIARY fixture string 159",
+     "APIARY fixture string 160",
+     "APIARY fixture string 161",
+     "APIARY fixture string 162",
+     "APIARY fixture string 163",
+     "APIARY fixture string 164",
+     "APIARY fixture string 165",
+     "APIARY fixture string 166",
+     "APIARY fixture string 167",
+     "APIARY fixture string 168",
+     "APIARY fixture string 169",
+     "APIARY fixture string 170",
+     "APIARY fixture string 171",
+     "APIARY fixture string 172",
+     "APIARY fixture string 173",
+     "APIARY fixture string 174",
+     "APIARY fixture string 175",
+     "APIARY fixture string 176",
+     "APIARY fixture string 177",
+     "APIARY fixture string 178",
+     "APIARY fixture string 179",
+     "APIARY fixture string 180",
+     "APIARY fixture string 181",
+     "APIARY fixture string 182",
+     "APIARY fixture string 183",
+     "APIARY fixture string 184",
+     "APIARY fixture string 185",
+     "APIARY fixture string 186",
+     "APIARY fixture string 187",
+     "APIARY fixture string 188"
+    ],
+    "static_strings_total": 271,
+    "tight_strings": [],
+    "tight_strings_total": 0,
+    "truncated": true
+   }
+  },
+  "floss text": {
+   "state": "unsupported",
+   "summary": {
+    "unsupported": "unsupported format for string decoding -- floss's decoding/stack-string analysis covers PE and raw shellcode only"
+   }
+  },
+  "fuzzy elf-mips": {
+   "state": "evidence",
+   "summary": {
+    "ssdeep": "3:Bknkl//9lMjlRXllm/0l1ltl5/lzwbqEtpn:BBT/cIbqspn",
+    "ssdeep_error": null,
+    "tlsh": "T116B00213871201D7D62062349C150771A313807401314B4A0C558D199E112000D4057D",
+    "tlsh_error": null
+   }
+  },
+  "fuzzy elf-x86_64": {
+   "state": "evidence",
+   "summary": {
+    "ssdeep": "3:Bnks//xlEldl1llXllS/plllt3llvlyX/o/Nllp2x38PNXbn:BnX//In8/ptSylL",
+    "ssdeep_error": null,
+    "tlsh": "T149C001076F4182D5EE9812B1DAA406A492EB607A8662A2928EA94A50AC0218A4D658A5",
+    "tlsh_error": null
+   }
+  },
+  "fuzzy pe-x86_64": {
+   "state": "evidence",
+   "summary": {
+    "ssdeep": "96:rZQ5zkBgUtdAD7AXsZMwl9WDoR/fA1DQe3UvS+lg:+kPtd+u8jA15z+",
+    "ssdeep_error": null,
+    "tlsh": "T1DBF1B95A3880C784EFC995F0C7A699F9F0CB757B1733E2B9DA93821176141DF943818A",
+    "tlsh_error": null
+   }
+  },
+  "fuzzy text": {
+   "state": "evidence",
+   "summary": {
+    "ssdeep": "6:9GqKkh63rqKkh63rqKkh63rqKkh63rqKkh63rqKkh63rqKkh63rqKkh63rqKkh62:9Gnnnnnnnnnnnnnnnnnnna",
+    "ssdeep_error": null,
+    "tlsh": "T13911041DFC44DFC01F414144D3D14457741D5705701DC514070703C7D4415D75C44540",
+    "tlsh_error": null
+   }
+  },
+  "lief elf-mips": {
+   "state": "evidence",
+   "summary": {
+    "architecture": "MIPS",
+    "entrypoint": "0x400054",
+    "format": "ELF",
+    "is_pie": false,
+    "libraries": [],
+    "section_count": 0,
+    "sections": [],
+    "sections_truncated": false,
+    "stripped": true
+   }
+  },
+  "lief elf-x86_64": {
+   "state": "evidence",
+   "summary": {
+    "architecture": "X86_64",
+    "entrypoint": "0x400078",
+    "format": "ELF",
+    "is_pie": false,
+    "libraries": [],
+    "section_count": 0,
+    "sections": [],
+    "sections_truncated": false,
+    "stripped": true
+   }
+  },
+  "lief pe-garbled-signature": {
+   "state": "evidence",
+   "summary": {
+    "architecture": "AMD64",
+    "authenticode": {
+     "not_checked": [
+      "catalog signature",
+      "chain trust",
+      "revocation",
+      "timestamp"
+     ],
+     "signatures": [],
+     "state": "malformed",
+     "truncated": false
+    },
+    "compile_timestamp": 1700000000,
+    "entrypoint": "0x1400010c0",
+    "format": "PE",
+    "is_dll": false,
+    "is_pie": false,
+    "libraries": [
+     "ADVAPI32.dll",
+     "KERNEL32.dll"
+    ],
+    "section_count": 2,
+    "sections": [
+     {
+      "entropy": 3.82,
+      "name": ".text",
+      "size": 512
+     },
+     {
+      "entropy": 4.471,
+      "name": ".data",
+      "size": 7168
+     }
+    ],
+    "sections_truncated": false,
+    "stripped": true
+   }
+  },
+  "lief pe-signed": {
+   "state": "evidence",
+   "summary": {
+    "architecture": "AMD64",
+    "authenticode": {
+     "not_checked": [
+      "catalog signature",
+      "chain trust",
+      "revocation",
+      "timestamp"
+     ],
+     "signatures": [
+      {
+       "certificates_total": 1,
+       "claimed_signing_time": "2026-12-22T12:50:11Z",
+       "digest_algorithm": "SHA_256",
+       "failed_checks": [],
+       "has_countersignature": false,
+       "integrity": "intact",
+       "signer": {
+        "issuer": "CN=APIARY fixture publisher, O=APIARY test",
+        "serial": "370b33f824b3c2c0ff6264df96f5d0dd8119cbb7",
+        "sha256": "843640f952580cf9ca561eedde4c7d85dd591ccf5ad03c614cd40a919fe25258",
+        "subject": "CN=APIARY fixture publisher, O=APIARY test",
+        "valid_from": "2026-12-22T12:50:11Z",
+        "valid_to": "2126-11-28T12:50:11Z"
+       },
+       "signers_total": 1
+      }
+     ],
+     "state": "present",
+     "truncated": false
+    },
+    "compile_timestamp": 1700000000,
+    "entrypoint": "0x1400010c0",
+    "format": "PE",
+    "is_dll": false,
+    "is_pie": false,
+    "libraries": [
+     "ADVAPI32.dll",
+     "KERNEL32.dll"
+    ],
+    "section_count": 2,
+    "sections": [
+     {
+      "entropy": 3.82,
+      "name": ".text",
+      "size": 512
+     },
+     {
+      "entropy": 4.471,
+      "name": ".data",
+      "size": 7168
+     }
+    ],
+    "sections_truncated": false,
+    "stripped": true
+   }
+  },
+  "lief pe-signed-twice": {
+   "state": "evidence",
+   "summary": {
+    "architecture": "AMD64",
+    "authenticode": {
+     "not_checked": [
+      "catalog signature",
+      "chain trust",
+      "revocation",
+      "timestamp"
+     ],
+     "signatures": [
+      {
+       "certificates_total": 1,
+       "claimed_signing_time": "2026-12-22T12:50:11Z",
+       "digest_algorithm": "SHA_256",
+       "failed_checks": [],
+       "has_countersignature": false,
+       "integrity": "intact",
+       "signer": {
+        "issuer": "CN=APIARY fixture publisher, O=APIARY test",
+        "serial": "370b33f824b3c2c0ff6264df96f5d0dd8119cbb7",
+        "sha256": "843640f952580cf9ca561eedde4c7d85dd591ccf5ad03c614cd40a919fe25258",
+        "subject": "CN=APIARY fixture publisher, O=APIARY test",
+        "valid_from": "2026-12-22T12:50:11Z",
+        "valid_to": "2126-11-28T12:50:11Z"
+       },
+       "signers_total": 1
+      },
+      {
+       "certificates_total": 1,
+       "claimed_signing_time": "2026-12-22T12:50:11Z",
+       "digest_algorithm": "SHA_256",
+       "failed_checks": [],
+       "has_countersignature": false,
+       "integrity": "intact",
+       "signer": {
+        "issuer": "CN=APIARY fixture publisher, O=APIARY test",
+        "serial": "4a4ced9f5550a34929e7efa8b58a43f0eeef9ee0",
+        "sha256": "aef93dcfad6b1d4a809f49059a5b90f0f47d43fe30cc3a20381e15021ca4971c",
+        "subject": "CN=APIARY fixture publisher, O=APIARY test",
+        "valid_from": "2026-12-22T12:50:11Z",
+        "valid_to": "2126-11-28T12:50:11Z"
+       },
+       "signers_total": 1
+      }
+     ],
+     "state": "present",
+     "truncated": false
+    },
+    "compile_timestamp": 1700000000,
+    "entrypoint": "0x1400010c0",
+    "format": "PE",
+    "is_dll": false,
+    "is_pie": false,
+    "libraries": [
+     "ADVAPI32.dll",
+     "KERNEL32.dll"
+    ],
+    "section_count": 2,
+    "sections": [
+     {
+      "entropy": 3.82,
+      "name": ".text",
+      "size": 512
+     },
+     {
+      "entropy": 4.471,
+      "name": ".data",
+      "size": 7168
+     }
+    ],
+    "sections_truncated": false,
+    "stripped": true
+   }
+  },
+  "lief pe-tampered": {
+   "state": "evidence",
+   "summary": {
+    "architecture": "AMD64",
+    "authenticode": {
+     "not_checked": [
+      "catalog signature",
+      "chain trust",
+      "revocation",
+      "timestamp"
+     ],
+     "signatures": [
+      {
+       "certificates_total": 1,
+       "claimed_signing_time": "2026-12-22T12:50:11Z",
+       "digest_algorithm": "SHA_256",
+       "failed_checks": [
+        "BAD_DIGEST",
+        "BAD_SIGNATURE"
+       ],
+       "has_countersignature": false,
+       "integrity": "digest_mismatch",
+       "signer": {
+        "issuer": "CN=APIARY fixture publisher, O=APIARY test",
+        "serial": "370b33f824b3c2c0ff6264df96f5d0dd8119cbb7",
+        "sha256": "843640f952580cf9ca561eedde4c7d85dd591ccf5ad03c614cd40a919fe25258",
+        "subject": "CN=APIARY fixture publisher, O=APIARY test",
+        "valid_from": "2026-12-22T12:50:11Z",
+        "valid_to": "2126-11-28T12:50:11Z"
+       },
+       "signers_total": 1
+      }
+     ],
+     "state": "present",
+     "truncated": false
+    },
+    "compile_timestamp": 1700000000,
+    "entrypoint": "0x1400010c0",
+    "format": "PE",
+    "is_dll": false,
+    "is_pie": false,
+    "libraries": [
+     "ADVAPI32.dll",
+     "KERNEL32.dll"
+    ],
+    "section_count": 2,
+    "sections": [
+     {
+      "entropy": 3.849,
+      "name": ".text",
+      "size": 512
+     },
+     {
+      "entropy": 4.471,
+      "name": ".data",
+      "size": 7168
+     }
+    ],
+    "sections_truncated": false,
+    "stripped": true
+   }
+  },
+  "lief pe-x86_64": {
+   "state": "evidence",
+   "summary": {
+    "architecture": "AMD64",
+    "authenticode": {
+     "not_checked": [
+      "catalog signature",
+      "chain trust",
+      "revocation",
+      "timestamp"
+     ],
+     "signatures": [],
+     "state": "none",
+     "truncated": false
+    },
+    "compile_timestamp": 1700000000,
+    "entrypoint": "0x1400010c0",
+    "format": "PE",
+    "is_dll": false,
+    "is_pie": false,
+    "libraries": [
+     "ADVAPI32.dll",
+     "KERNEL32.dll"
+    ],
+    "section_count": 2,
+    "sections": [
+     {
+      "entropy": 3.82,
+      "name": ".text",
+      "size": 512
+     },
+     {
+      "entropy": 4.471,
+      "name": ".data",
+      "size": 7168
+     }
+    ],
+    "sections_truncated": false,
+    "stripped": true
+   }
+  },
+  "lief text": {
+   "state": "absent",
+   "summary": null
+  }
+ },
+ "timing": {
+  "capa": {
+   "cold": 17.726,
+   "warm": [
+    5.852,
+    6.163,
+    6.995
+   ]
+  },
+  "floss": {
+   "cold": 7.484,
+   "warm": [
+    6.805,
+    7.024,
+    8.669
+   ]
+  },
+  "fuzzy": {
+   "cold": 0.004,
+   "warm": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "lief": {
+   "cold": 0.002,
+   "warm": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ }
+}

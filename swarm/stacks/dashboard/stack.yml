@@ -18,7 +18,7 @@
 #   10.8.0.2 only), so tcp 19092 is in
 #   ops/firewall/hosts/homeserver-swarm-host-ports.txt and
 #   home-swarm-host-guard drops every flow that is not the VPS on wg0 (the
-#   vps-edge dashboard-next socat) or a local container.
+#   vps-edge dashboard relay) or a local container.
 # - The public URLs name the production domain, which never goes into git
 #   and stacks get no .env interpolation (#3790): the entrypoint exports
 #   them from `stack.env` in the read-only secrets bind and refuses to start

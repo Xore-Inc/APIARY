@@ -1,9 +1,21 @@
 # Documentation map
 
+> [!NOTE]
+> The documentation is being rebuilt. The new pages start at
+> [index.md](index.md) and are published at
+> <https://xore-inc.github.io/APIARY/docs/>. This page lists the older ones
+> until they are replaced.
+
 Start here. The four pillar pages describe the system as it is deployed
 today (post dashboard-cutover #1628, 2026-08-22); everything below them is
 either a runbook, a design record, or a research note — labeled by what
 kind of truth it holds.
+
+## Start
+
+| Page | Covers |
+|---|---|
+| [start/quick-start.md](start/quick-start.md) | one decoy and its events on one empty test machine (data path only, no dashboard) |
 
 ## Pillars — what the system *is*
 

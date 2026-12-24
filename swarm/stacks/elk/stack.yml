@@ -432,9 +432,11 @@ services:
     environment:
       <<: *arkime-env
       ARKIME__pcapDir: /opt/arkime/raw
+    # The same user as capture (#5272); the files it reads are world readable.
+    user: nobody:daemon
     secrets:
-      - {source: arkime_viewer_es_basic_auth, target: arkime_es_basic_auth, mode: 0400}
-      - {source: arkime_password_secret, target: arkime_password_secret, mode: 0400}
+      - {source: arkime_viewer_es_basic_auth, target: arkime_es_basic_auth, uid: "65534", gid: "1", mode: 0400}
+      - {source: arkime_password_secret, target: arkime_password_secret, uid: "65534", gid: "1", mode: 0400}
     configs:
       - source: arkime_config
         target: /opt/arkime/etc/config.ini
@@ -448,7 +450,9 @@ services:
       - *es-ca
       - *geoip
       - *arkime-raw
-      - *arkime-pcap
+      # Read only: as root without capabilities the viewer could not write
+      # here either, and it must not start to delete recordings now.
+      - {type: volume, source: arkime-pcap, target: /opt/arkime/pcap, read_only: true}
       - *markers
     networks:
       es: {}
