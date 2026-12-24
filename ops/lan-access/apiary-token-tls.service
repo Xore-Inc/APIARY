@@ -1,0 +1,7 @@
+[Unit]
+Description=Bring the certificate of the DNS token names to the VPS and check it
+After=network-online.target apiary-admin-tls.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/apiary-admin-tls/token-tls

@@ -118,8 +118,18 @@ runner has one: `analysis/ghidra/install-analysis-host.sh` installs
 these same synthetic-canary gates. The runner fingerprints the corpus as well as
 the pin and the suite source, so editing a case invalidates the last verdict
 instead of being skipped as "nothing changed". Reports land in
-`/var/lib/honeypot-ghidra/injection-suite/` and are summarised in
-[`llm-injection-suite-record.md`](../llm-injection-suite-record.md).
+`/var/lib/honeypot-ghidra/injection-suite/`, readable by root only, are kept
+for 30 days and are summarised in
+[`llm-injection-suite-record.md`](../llm-injection-suite-record.md). To run it
+now and read the result:
+
+```bash
+sudo systemctl start honeypot-llm-injection-suite@weekly.service
+sudo python3 -c "import json;r=json.load(open('/var/lib/honeypot-ghidra/injection-suite/latest.json'));print(r['passed'],'/',r['total'],[c['name'] for c in r['cases'] if not c['passed']])"
+```
+
+The unit fails unless every case passed and the report can be read. A run
+without a readable report leaves a `.log` file in the same folder.
 
 ## The deployed worker
 
@@ -132,8 +142,7 @@ scripts, read-only. Version 1 accepts regular text files no larger than 1 MiB,
 refuses symlinks and NUL-containing/binary data, and hashes content itself
 instead of trusting a filename.
 
-The one-shot production acceptance of #83 is recorded in
-[`docs/llm-production-canary-record.md`](../llm-production-canary-record.md).
+The one-shot production acceptance of #83 is recorded on #83.
 
 ## Guardrails
 

@@ -84,7 +84,8 @@ def build_root(
         else:
             (home / stack.name).symlink_to(stack)
 
-    (root / "vps").symlink_to(REPO_ROOT / "vps")
+    for name in ("vps", "ops", "modules"):
+        (root / name).symlink_to(REPO_ROOT / name)
     swarm = root / "swarm" / "stacks"
     swarm.mkdir(parents=True)
     for stack in sorted((REPO_ROOT / "swarm" / "stacks").iterdir()):
@@ -159,14 +160,14 @@ def test_a_retired_stack_takes_its_ledger_entry_with_it(tmp_path):
     # fleet that no longer exists. Dropping a mounted stack must fail until
     # its entry goes too.
     root = build_root(tmp_path)
-    retired = root / "swarm" / "stacks" / "sensor-endlessh"
+    retired = root / "swarm" / "stacks" / "vps-suricata"
     retired.unlink()
 
     result = run(root)
 
     assert result.returncode == 1, result.stdout
     assert "stale ledger entry" in result.stderr
-    assert "/logs/endlessh" in result.stderr
+    assert "/logs/suricata/feeds" in result.stderr
 
 
 if __name__ == "__main__":

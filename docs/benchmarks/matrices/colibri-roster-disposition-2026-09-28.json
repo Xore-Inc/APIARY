@@ -2653,10 +2653,10 @@
    "upstream_gated": null,
    "colibri_family": null,
    "colibri_registry_error": null,
-   "probe_error": "HF 401 (gated: auto); a token exists on the benchmark host per docs/benchmarks/2026-09-27-sentinel-r3-pull-access.md but was not used here",
+   "probe_error": "HF 401 (gated: auto); a token exists on the benchmark host per #3163 but was not used here",
    "disposition": "UNVERIFIED",
    "needs": [
-    "architecture unresolved: HF 401 (gated: auto); a token exists on the benchmark host per docs/benchmarks/2026-09-27-sentinel-r3-pull-access.md but was not used here",
+    "architecture unresolved: HF 401 (gated: auto); a token exists on the benchmark host per #3163 but was not used here",
     "resolve with: read config.json model_type from the upstream repo, or the GGUF header general.architecture; then re-run this table"
    ],
    "qualification_state": "UNMEASURED"

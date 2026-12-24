@@ -82,7 +82,7 @@ mod tests {
     /// the dnp3 honeypot's decoder map at compile time. Map literal lines
     /// look like `0x13: "save_configuration",`.
     fn decoder_vocabulary() -> HashSet<&'static str> {
-        let go = include_str!("../../../honeypot-dnp3/dnp3-honeypot/main.go");
+        let go = include_str!("../contracts/sensors/dnp3-function-codes.txt");
         let map_entry =
             regex::Regex::new(r#"0x[0-9a-fA-F]+:\s*"([a-z0-9_]+)""#).unwrap();
         map_entry

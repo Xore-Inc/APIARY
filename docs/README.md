@@ -66,8 +66,8 @@ homeserver — how it runs, its config shape, and a host-side inotify finding).
 
 ## Design references — component deep-dives
 
-[Sensors](SENSORS.md) · [severity and category of an event](EVENT-SEVERITY.md) · [sensor add-ons: example (#4112)](addons/EXAMPLE.md) ·
-[sensor wiring inventory (#4112)](addons/INVENTORY.md) · [persona design](persona-design.md) ·
+[Sensors](SENSORS.md) · [severity and category of an event](EVENT-SEVERITY.md) · [sensor add-ons: example (#4112)](https://github.com/Xore-Inc/apiary-sensors/blob/main/docs/addons/EXAMPLE.md) ·
+[sensor wiring inventory (#4112)](https://github.com/Xore-Inc/apiary-sensors/blob/main/docs/addons/INVENTORY.md) · [persona design](persona-design.md) ·
 [deception extensions](DECEPTION-EXTENSIONS.md) ·
 [FMC management-audit contract (#3215: specified, not built)](FMC-MANAGEMENT-AUDIT-CONTRACT.md) ·
 [GeoIP/threat intel](GEOIP-THREAT-INTEL.md) ·
@@ -95,16 +95,12 @@ Analysis and sandbox components:
 
 ## Plans and evaluations — forward-looking or comparative
 
-[ROADMAP.md](ROADMAP.md) · [WORK-LEDGER.md](WORK-LEDGER.md) ·
+[Decisions](understand/decisions.md) · [WORK-LEDGER.md](WORK-LEDGER.md) ·
 [ml-worker plan](ml-worker-plan.md) / [evaluation](ml-worker-evaluation.md) /
 [GPU acceleration](gpu-ml-worker-acceleration.md) /
 [coordination roadmap](ml-gpu-coordinated-roadmap.md) ·
-[LLM backend comparison](llm-inference-backend-comparison.md) /
 [model evaluation](local-llm-model-evaluation.md) /
-[use-case LLM benchmark](llm-benchmark.md) /
-[production canary record](llm-production-canary-record.md) /
-[synthetic canary record](llm-synthetic-canary-record.md) ·
-[prompt-injection suite record](llm-injection-suite-record.md) ·
+[use-case LLM benchmark](llm-benchmark.md) ·
 [ip reporting plan](ip-reporting-plan.md) ·
 [generated report storage](generated-report-storage.md) ·
 [settings operations](settings-operations.md) ·
@@ -121,21 +117,17 @@ from `graphify update .`
 
 ## Records — audit trails
 
-[runtime compatibility record](runtime-compatibility-record.md) ·
-[claims audit (#3504: every broad capability claim in README/docs, and its
-disposition)](claims-audit-3504.md) ·
-[frontend mutation and property testing pilot (#3326)](frontend-mutation-pilot.md) ·
 [security fixes](security-fixes.md) ·
+[prompt-injection suite record](llm-injection-suite-record.md) ·
+[Cisco SD-WAN Manager coverage (#3488)](research/3488-cisco-sdwan-manager-kev.md) ·
 [approved local-model qualification](analysis/ghidra/models/approval-record.md) ·
-[container writable-layer audit, 2026-09-03](container-writable-layer-audit-2026-09-03.md) ·
 [manual ip-block design (#1662: kept for its still-binding decisions;
 era references inside are historical)](dashboard-manual-ip-block-design.md)
 
-Subdirectories (`analysis/`, `research/`, `vps/`, `autoinstall/`,
+Subdirectories (`analysis/`, `vps/`, `autoinstall/`,
 `deploy-profiles/`) hold the same kinds of documents scoped to
 their component. Every doc must be reachable from this page through links;
-dated record trees (`research/`, `benchmarks/`, the VM-detection results) are
-exempt. `scripts/check-docs-reachable.py` enforces this in CI (#3332).
+`benchmarks/` is exempt. `scripts/check-docs-reachable.py` enforces this in CI (#3332).
 
 The design lab is not a `docs/` subdirectory: it lives at
 [`branding/design-lab/`](../branding/design-lab/README.md), the single copy

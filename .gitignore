@@ -51,13 +51,6 @@ round7/
 # per-machine derived data, not something to review.
 .schemathesis/
 
-# The committed http-honeypot binary (#3463). The image builds its own from
-# *.go in the builder stage and never copies this blob, so nothing reads it --
-# but any in-tree `go build` silently rewrote the tracked file, which left a
-# phantom diff in unrelated work and was one `git add -A` away from committing
-# a machine-local artifact. Same failure mode as the Python bytecode above.
-arcane/home/honeypot-http/http-honeypot/http-honeypot
-
 # archify's working folder (#3497): the typed candidate, the rendered HTML and
 # its gate receipts. Intermediate -- the shipped artifact is docs/diagrams/.
 .archify/
@@ -101,3 +94,6 @@ oc-*-wt/
 /HANDOFF-*.md
 /DIFF.md
 /CONTAINER-SCAN-MEASUREMENT.md
+
+# Reports of verify_vm_detection.py list what still gives the sandbox away.
+docs/sandbox/windows/vm-detection-results/

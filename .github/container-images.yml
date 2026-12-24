@@ -20,87 +20,33 @@
 #   sbom           package list and scan by digest, kept on the homeserver (#3321)
 #   stamp          passes the commit as GIT_SHA, for a Dockerfile that declares it (#3315)
 #   boot_smoke     starts the image and waits for it; needs its own step in containers.yml (#3316)
-#                  No row uses sbom and stamp since the backend moved to its own repository.
+#                  No row uses these three since the backend and the static tools moved to
+#                  their own repositories (#4111).
 images:
   # backend-service and services-adapter are published by Xore-Inc/apiary-backend (#4111),
   # never by both.
-  - image: conpot
-    context: arcane/home/honeypot-conpot/conpot
-  - image: dicompot
-    context: arcane/home/honeypot-dicompot/dicompot
-  - image: dionaea
-    context: arcane/home/honeypot-dionaea/dionaea
-  - image: dns-honeypot
-    context: arcane/home/honeypot-dns-honeypot/dns-honeypot
   # The sensors PUBLISHED_ELSEWHERE names in scripts/check-swarm-images.py are published by
   # Xore-Inc/apiary-sensors (#4111), never by both.
   - image: keycloak-relay
     context: vps/keycloak-relay
-  - image: llm-worker
-    context: llm-worker
-  - image: multipot
-    context: arcane/home/honeypot-multipot/multipot
   - image: portbridge
     context: portbridge
-  - image: tftp-relay
-    context: arcane/home/honeypot-dionaea/tftp-relay
   - image: vps-portbridge
     context: vps/portbridge
-  - image: auth-events-worker
-    context: auth-events-worker
-  - image: canarytokens
-    context: arcane/home/honeypot-canarytokens/canarytokens
-  - image: canarytokens-adapter
-    context: arcane/home/honeypot-canarytokens/canarytokens-adapter
-  - image: canarytokens-http-router
-    context: arcane/home/honeypot-canarytokens/canarytokens-http-router
-  - image: cowrie
-    context: arcane/home/honeypot-cowrie/cowrie
-  - image: elasticpot
-    context: arcane/home/honeypot-elasticpot/elasticpot
-  - image: ghidra
-    context: analysis/ghidra/service
-  - image: ghidra-statictools
-    context: analysis/ghidra/statictools
-    # #4740: the built image is run once, offline, to compare its evidence with
-    # the committed baseline.
-    boot_smoke: true
+  # The images of the analysis (Ghidra and its tools, Rev-Deck, YARA, the LLM, ML, vault and
+  # sign-in workers) are published by Xore-Inc/apiary-analysis (#4111), never by both.
   # ghosts-api, ghosts-client, inetsim and sandbox-tcpdump are published by
   # Xore-Inc/apiary-sandbox (#4111), never by both.
   - image: geoipupdate
     context: arcane/home/honeypot-init/geoipupdate
   - image: threat-cidrs-refresh
     context: arcane/home/honeypot-init/threat-cidrs
-  - image: honeyfs-implant
-    context: arcane/home/honeypot-cowrie/honeyfs-implant
-  - image: mailoney
-    context: arcane/home/honeypot-mailoney/mailoney
-  - image: ml-worker
-    context: ml-worker
   - image: reporter
     context: arcane/home/honeypot-utilities/reporter
-  # #3587: Rev·Deck for the ghidra stack. The Dockerfile fetches the
-  # pinned upstream commit itself and bakes in the two APIARY files
-  # next to it (the Compose service built a hand-cloned checkout).
-  - image: revdeck
-    context: analysis/ghidra/revdeck-proxyfix
   - image: socat
     context: vps/socat
-  - image: snare
-    context: arcane/home/honeypot-tanner/snare
-    also_contexts: arcane/home/honeypot-init/snare
-  - image: tanner
-    context: arcane/home/honeypot-tanner/tanner/tanner
-  - image: tanner-phpox
-    context: arcane/home/honeypot-tanner/tanner/phpox
-  - image: tanner-redis
-    context: arcane/home/honeypot-tanner/tanner/redis
   - image: technitium
     context: technitium/image
-  - image: tanner-sandbox
-    context: arcane/home/honeypot-tanner/tanner/sandbox
-  - image: vault-worker
-    context: vault-worker
   - image: vps-huginn-sidecar
     context: vps/huginn-sidecar
   - image: vps-p0f
@@ -108,5 +54,3 @@ images:
   - image: vps-zeek
     context: vps/zeek
     dockerfile: Containerfile
-  - image: yara-scanner
-    context: arcane/home/honeypot-payload-analysis/analysis/yara

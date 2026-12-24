@@ -72,8 +72,8 @@ from inside the guest.
 
 ## 3. Container isolation
 
-Each honeypot's own stack file (`swarm/stacks/sensor-cowrie/stack.yml`,
-`swarm/stacks/sensor-dionaea/stack.yml`, `swarm/stacks/sensor-conpot/stack.yml`, etc. — split out
+Each honeypot's own stack file (`Xore-Inc/apiary-sensors:addons/cowrie/stack.yml`,
+`Xore-Inc/apiary-sensors:addons/dionaea/stack.yml`, `Xore-Inc/apiary-sensors:addons/conpot/stack.yml`, etc. — split out
 of `docker-compose.yml` under #258, which is now an empty stub) gives it its
 own single-member Docker network (`cowrie_net`, `dionaea_net`, `conpot_net`,
 `conpot_s7_1200_net`, and so on) —

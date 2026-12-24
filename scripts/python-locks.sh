@@ -36,18 +36,9 @@ locks=(
   # The PyTorch CPU index and PyPI both list some packages: pip's
   # resolution, best version across both, as Quality's install row does.
   "ml-worker --index-strategy unsafe-best-match"
-  # #4460 batch 2: the sensor and analysis images. Upstream projects cloned
+  # #4460 batch 2: the analysis images. Upstream projects cloned
   # at a pinned ref get their runtime requirements from a file here (see its
   # header for the upstream source); the project itself installs --no-deps.
-  "arcane/home/honeypot-cowrie/cowrie/requirements.cowrie.txt --python-version 3.13"
-  "arcane/home/honeypot-elasticpot/elasticpot/requirements.elasticpot.txt"
-  "arcane/home/honeypot-tanner/tanner/tanner/requirements.tanner.txt"
-  # snare's two build contexts must stay byte-identical
-  # (scripts/check-swarm-images.py also_contexts), so their locks carry no
-  # path annotations.
-  "arcane/home/honeypot-tanner/snare/requirements.snare.txt --no-annotate"
-  "arcane/home/honeypot-init/snare/requirements.snare.txt --no-annotate"
-  "arcane/home/honeypot-mailoney/mailoney/requirements.mailoney.txt"
 )
 
 mode=check

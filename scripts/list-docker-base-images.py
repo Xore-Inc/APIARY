@@ -43,7 +43,7 @@ are scanned by the workflow that builds them.
 One directory is excluded from the compose walk: `**/honeyfs/**`. That is
 cowrie's fake filesystem, served to attackers as bait -- its
 `docker-compose.yml` under
-`arcane/home/honeypot-cowrie/cowrie/honeyfs/opt/nexusai-inference/` names a
+`Xore-Inc/apiary-sensors:addons/cowrie/images/cowrie/honeyfs/opt/nexusai-inference/` names a
 fictional internal registry (`registry.nexusai.local`) that was never meant
 to resolve, on purpose. Nothing else in the repo is excluded by path:
 vendored upstream compose/Dockerfiles

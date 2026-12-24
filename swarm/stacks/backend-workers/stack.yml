@@ -116,11 +116,8 @@ services:
       GHIDRA_ALERT_ON_CRYPTO: "false"
       CAPE_RESULTS_DIR: /cape-results
       CAPE_REQUEST_DIR: /cape-requests
-      GITHUB_ANALYSIS_RESULTS_DIR: /github-analysis-results
-      GITHUB_ANALYSIS_REQUEST_DIR: /github-analysis-requests
       REVDECK_REQUEST_DIR: /revdeck-requests
       REVDECK_RESULTS_DIR: /revdeck-results
-      GITHUB_ANALYSIS_ALERT_POSITIVES: "10"
       FILEBEAT_URL: http://filebeat:5066
       TZ: Europe/Berlin
     secrets:
@@ -179,14 +176,6 @@ services:
         target: /cape-requests
         read_only: true
       - type: bind
-        source: /var/lib/honeypot-github/results
-        target: /github-analysis-results
-        read_only: true
-      - type: bind
-        source: /var/lib/honeypot-github/requests/pending
-        target: /github-analysis-requests
-        read_only: true
-      - type: bind
         source: /var/lib/honeypot-revdeck/requests/pending
         target: /revdeck-requests
         read_only: true
@@ -239,7 +228,6 @@ services:
       SANDBOX_RESULTS_DIR: /sandbox-results
       WINDOWS_SANDBOX_RESULTS_DIR: /windows-sandbox-results
       GHOSTS_SANDBOX_RESULTS_DIR: /ghosts-sandbox-results
-      GITHUB_ANALYSIS_RESULTS_DIR: /github-analysis-results
       REVDECK_RESULTS_DIR: /revdeck-results
       CAPE_RESULTS_DIR: /cape-results
       COWRIE_TTYLOG_DIR: /cowrie-tty
@@ -271,10 +259,6 @@ services:
       - type: bind
         source: /var/lib/honeypot-ghosts-sandbox/export
         target: /ghosts-sandbox-results
-        read_only: true
-      - type: bind
-        source: /var/lib/honeypot-github/results
-        target: /github-analysis-results
         read_only: true
       - type: bind
         source: /var/lib/honeypot-revdeck/results

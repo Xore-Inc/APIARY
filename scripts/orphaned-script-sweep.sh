@@ -17,10 +17,6 @@
 #   3. mention in any .md, which is how the operator-run diagnostics are
 #      "invoked" -- by a human following a runbook.
 #
-# Vendored trees and cowrie's honeyfs/fakefs are excluded: those are decoy
-# content for attackers to find, not code this repo calls, and every file in
-# them is unreferenced by design.
-#
 # Exit status is 0 regardless of findings. This reports; it does not judge.
 # Deleting a script because nothing greps it is how a working operator tool
 # disappears -- read what each one does first.
@@ -28,10 +24,8 @@ set -uo pipefail
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-EXCLUDE_RE='^(arcane/home/honeypot-cowrie/cowrie/honeyfs/|arcane/home/honeypot-cowrie/cowrie/fakefs/)'
-
-mapfile -t scripts < <(git ls-files '*.sh' | grep -vE "$EXCLUDE_RE")
-echo "scanned ${#scripts[@]} tracked .sh files (vendored + honeyfs decoys excluded)"
+mapfile -t scripts < <(git ls-files '*.sh')
+echo "scanned ${#scripts[@]} tracked .sh files"
 
 orphans=()
 for f in "${scripts[@]}"; do

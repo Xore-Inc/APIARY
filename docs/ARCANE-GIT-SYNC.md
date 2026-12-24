@@ -16,7 +16,6 @@ were synced this way.
 | `honeypot-init`, and the setup jobs of `honeypot-elk` and `vps/docker-compose.yml` | they run once per deploy. Swarm jobs repeat without end on this cluster (#4910): a manager that loses the leader role keeps its job scheduler running ([moby/moby#53632](https://github.com/moby/moby/issues/53632), open as of Docker 29.10.2) |
 | `sandbox/*` | one set of containers per run, started by the workers on the host |
 | `vps-apps` | bridges for services that aren't part of APIARY |
-| `honeypot-dionaea` | only until the Swarm service is proven (#4800) |
 
 A test rejects jobs in `swarm/stacks/`. Before moving a setup job there, run a bare
 `busybox` job on the cluster and check that it runs once.
@@ -32,9 +31,9 @@ is the single source of truth for which Compose projects exist, what branch/path
 each syncs from, and any per-stack sync limits — `scripts/install-homeserver.sh`,
 CI, and this doc all read from it rather than maintaining separate lists.
 
-- The 3 `honeypot-*` stacks live under `arcane/home/<name>/`: the ones that
+- The 2 `honeypot-*` stacks live under `arcane/home/<name>/`: the ones that
   stay on Compose (#3956). `honeypot-init` and
-  `honeypot-elk` hold one-time setup jobs; `honeypot-dionaea` goes once its Swarm service is proven (#4800).
+  `honeypot-elk` hold one-time setup jobs.
   Every other stack is a Swarm stack in `swarm/stacks/`.
 - The 2 other stacks ([`sandbox/ghosts`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/ghosts), `technitium`) stay at their own path.
 - `honeypot-arcane` itself is **not** in the manifest and never will be —
@@ -918,7 +917,7 @@ three-puller policy in this round either.** Reasoning:
   | `llm-worker/docker-compose.yml`, `llm-worker/docker-compose.synthetic-canary.yml` | one-shot canaries, not an Arcane project |
   | [`docker-compose.sandbox.yml:48`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml) | per-detonation sandbox lifecycle, not an Arcane manifest entry |
   | `vps/docker-compose.yml:966` | the VPS stack, deployed by a different mechanism entirely |
-  | `sandbox/ghosts/vendor/ghosts-src/Ghosts.Api/docker-compose.yml:85` | vendored upstream source, never deployed (trimmed from the vendored copy in #3923) |
+  | GHOSTS' own `docker-compose.yml:85` (vendored in apiary-sandbox) | vendored upstream source, never deployed (trimmed from the vendored copy in #3923) |
 
   All seven excluded files were checked against
   `arcane/manifests/home-production.json`'s 39 entries and their

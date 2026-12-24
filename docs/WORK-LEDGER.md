@@ -43,7 +43,9 @@ with a link to it.
 
 ## How to work an issue
 
-1. Read [`ROADMAP.md`](ROADMAP.md) for sequencing, then the issue.
+1. When several issues are ready, take them in this order: recovery of the
+   live system or its data, security and isolation, shared work that unblocks
+   others, everything else. Then read the issue.
 2. Assign yourself before starting. An unassigned issue is unclaimed; do not
    start one someone else holds.
 3. Keep changes inside the issue's scope. Materially different work gets a new

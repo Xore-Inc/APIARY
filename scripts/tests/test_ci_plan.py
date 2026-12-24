@@ -207,7 +207,6 @@ class WhatAPullRequestRuns(unittest.TestCase):
                 ROOT / "scripts/test-keycloak-realm-rules.py",
                 ROOT / "scripts/test-oauth2-proxy-gateway-resilience.sh",
             ],
-            "sensor-golden": [ROOT / "addons/tests/test_golden.sh"],
         }
         for job, files in tests.items():
             used = "\n".join(str(s.get("run", "")) for s in QUALITY[job]["steps"])
@@ -220,9 +219,7 @@ class WhatAPullRequestRuns(unittest.TestCase):
                     for line in file.read_text().split("\n")
                     if not line.strip().startswith("#")
                 )
-                named = set(
-                    re.findall(r"(?:arcane|swarm|addons|analysis|scripts)/[\w./-]+\w", code)
-                )
+                named = set(re.findall(r"(?:arcane|swarm|analysis|scripts)/[\w./-]+\w", code))
                 for path in {name, *named}:
                     if not (ROOT / path).is_file():
                         continue

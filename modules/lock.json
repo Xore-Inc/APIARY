@@ -1,7 +1,7 @@
 {
   "apiary-analysis": {
-    "commit": "6abdaadfb4d1baab063e5c5be8adb86c4781e340",
-    "sha256": "926731f7452950722058f4a880bd4a8127e9fb69c93e7d88bb5f3839d9087485"
+    "commit": "9f4bd266e02803bf7b03714671e815dadca56be2",
+    "sha256": "d2b3b444c7cbe21cab1c5d8c3ce115d0eb253093733603e300b5dbebc9e17b11"
   },
   "apiary-backend": {
     "commit": "aa65b5abf8b79087279e4f28eae29be26bd7f843",
@@ -11,11 +11,11 @@
     "commit": "5bac9aa74732953e7801da8c2abc3b3c819c7f91"
   },
   "apiary-sandbox": {
-    "commit": "9e5759e43df40dca02b1e1fe9b8ff338a50343fa",
-    "sha256": "6235ebaa27e968bb16ac46094827c470d865efab2569e2394900e2f1ede648cc"
+    "commit": "b96e513430d3f88e0050ee3d42916facb1793b0c",
+    "sha256": "6e181a35cea84cf6cf4df4c6953bfcd5859a969d3cf97a8bcc3c63366a8d8bec"
   },
   "apiary-sensors": {
-    "commit": "6aef2ff2cee191b54e764cc514615101d3e55ec2",
-    "sha256": "2eda9bdaeb3b1c34d1dba37df7b2056d05a4d85b545577906a1280bc48a3975a"
+    "commit": "a8b842879147a288e3c024929101f25b78f7123a",
+    "sha256": "390792a05b7724dec1910c40d659684b94954fd7ad707b1ab02d2327415aea82"
   }
 }

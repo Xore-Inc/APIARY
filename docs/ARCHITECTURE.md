@@ -19,8 +19,8 @@ Arcane project); the in-repo `frontend-next` was removed in #3749. Other compose
 profiles still exist for optional/on-demand jobs and deprecated services
 elsewhere in the repo — `grep -rn 'profiles:' --include='*.yml'` finds
 all of them rather than this sentence trying to enumerate them and
-rotting again; as of this writing that turns up three distinct groups
-(`canary`, `file-extract`, `legacy`). `geoip-update` and
+rotting again; as of this writing that turns up two distinct groups
+(`canary`, `file-extract`). `geoip-update` and
 `threat-intel` were two of them until #4806 moved honeypot-init to the swarm
 stack `init`. `revdeck` used to be one of them until #4078 made that service
 default-on, and `mitm` until #3923 removed the sandbox compose's mitmproxy.

@@ -50,8 +50,7 @@ a red job is the evidence for pinning the matching `quality.yml` job to
 retired in-repo frontend's pure logic) left with it in #3749,
 together with the four `frontend-next*` Quality jobs and the design-lab
 read-only job. The production dashboard, Xore-Inc/apiary-dashboard, runs its
-own suites in that repository's CI. The record of the pilot stays in
-[frontend-mutation-pilot.md](frontend-mutation-pilot.md).
+own suites in that repository's CI. The pilot's results are in #3326.
 
 Container images are built for pull requests. A push to `main` or a version tag
 publishes the custom images to the repository's GitHub Container Registry.
@@ -833,8 +832,8 @@ jq -r '.images["cowrie"].ref' image-digests.json
 
 Sensor add-ons (#4112) that are cut over (`status: enabled` in `addons/<name>/addon.yaml`)
 own their pin in the manifest and their `stack.yml` is generated, so they are re-pinned
-from this file with `scripts/apiary addon repin --digests image-digests.json`, not by
-editing the stack file ([addons/EXAMPLE.md](addons/EXAMPLE.md), "Re-pins").
+from this file with `Xore-Inc/apiary-sensors:tools/apiary addon repin --digests image-digests.json`, not by
+editing the stack file ([addons/EXAMPLE.md](https://github.com/Xore-Inc/apiary-sensors/blob/main/docs/addons/EXAMPLE.md), "Re-pins").
 
 Shape (`schema` is bumped on any breaking change):
 
@@ -1575,8 +1574,7 @@ measurement noise: identical work on the same model spread **62%** (78.2 vs
 **15-27** with seven instances live. #1947's whole premise is that scores
 separated by less than the error bar are not results, so a benchmark run
 taken against an unknown, CI-driven load is not a measurement -- see
-`docs/benchmarks/plans/2026-09-05-1947-resume-plan.md` step P5, which cannot
-be answered at all without this.
+#1947, whose last step cannot be answered at all without this.
 
 Seven was never a measured optimum; it was the ceiling #2572 allowed once
 one instance stopped serialising the matrix. The CPU swap (Xeon Silver 4110
@@ -2471,7 +2469,7 @@ covers the Jython post-scripts ruff skips).
 
 - **Config:** `[tool.ruff]` in the root `pyproject.toml`. Target `py311`
   (CAPE's Windows guest runs 3.11.9), line length 100, `.py`/`.pyi` only.
-  `arcane/home/honeypot-dionaea/dionaea/ruff.toml` targets py37 for the code
+  `Xore-Inc/apiary-sensors:addons/dionaea/images/dionaea/ruff.toml` targets py37 for the code
   that runs on the dionaea image's CPython 3.6.
 - **Excluded, never reformatted:** the two Jython Ghidra post-scripts.
 - **Rules:** pyflakes (`F`), pycodestyle (`E`, `W`), isort (`I`), bugbear
@@ -2594,7 +2592,7 @@ and a review trigger; when the trigger fires, move it or write down why not.
 
 | install | reason it stays | review trigger |
 |---|---|---|
-| conpot (`arcane/home/honeypot-conpot/conpot/Dockerfile`) | Already installs with `uv pip install --override`, but unhashed: two of conpot's own dependencies are git URLs, which a `--require-hashes` install rejects. pip only bootstraps the pinned uv. | Every `CONPOT_REF` bump: if the dependencies are PyPI releases at that ref, compile a lock and switch to `--require-hashes`. |
+| conpot (`Xore-Inc/apiary-sensors:addons/conpot/images/conpot/Dockerfile`) | Already installs with `uv pip install --override`, but unhashed: two of conpot's own dependencies are git URLs, which a `--require-hashes` install rejects. pip only bootstraps the pinned uv. | Every `CONPOT_REF` bump: if the dependencies are PyPI releases at that ref, compile a lock and switch to `--require-hashes`. |
 | ghidra-statictools (`analysis/ghidra/statictools/Dockerfile`) | ssdeep is sdist-only and needs libfuzzy at metadata time, so a lock cannot be compiled on a plain runner. The tool pins (lief, capa, floss) are exact; the rest resolve at build time. Python is held below 3.15 by #4007. | ssdeep (or its replacement) publishes a wheel, or #4007 moves statictools to 3.15; compile the lock then, in a build stage that has libfuzzy. |
 
 ## Documentation checks (pages.yml)

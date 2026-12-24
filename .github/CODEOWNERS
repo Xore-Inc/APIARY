@@ -17,7 +17,6 @@
 # Sandbox submission path into the sandbox runner.
 /arcane/home/honeypot-dashboard/backend-service/src/sandbox_submit.rs @Xore
 /scripts/sandbox-standdown.sh @Xore
-/arcane/home/honeypot-tanner/tanner/sandbox/ @Xore
 # OIDC client provisioning and the auth-tier and redirect checks.
 /arcane/home/honeypot-keycloak/keycloak/ @Xore
 /scripts/check-api-auth-tier.py @Xore

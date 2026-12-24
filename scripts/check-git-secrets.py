@@ -38,43 +38,42 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Paths whose gitleaks findings are known false positives.
 #
-# Two shapes, and the distinction matters:
-#
-#   1. Honeyfs bait. `arcane/home/honeypot-cowrie/cowrie/honeyfs/**` is
-#      cowrie's FAKE filesystem, served to a connecting attacker as
-#      `wget`/`ftp`/shell targets. Its decoy `.env`, `/etc/shadow` hashes and
-#      `authorized_keys` are the honeypot's product, not credentials --
-#      scripts/check-public-leaks.py already names the `.env` in
-#      ALLOWED_DOTENV for exactly this reason (#1502). Listed as a prefix
-#      because the whole subtree is bait by construction; a new file there is
-#      bait too, and adding it must not require a new entry.
-#
-#   2. Test fixtures and test-shaped strings. gitleaks' `generic-api-key`
-#      rule is entropy- and keyword-driven, so it fires on the canary tokens
-#      the honeypot's own tests assert on, on pinned Go/JS module hashes,
-#      and on prose that happens to contain `api key` followed by a
-#      high-entropy word. Each entry below names what the string actually is.
-#      No entry is a wildcard and none covers a production credential.
+# gitleaks' `generic-api-key` rule is entropy- and keyword-driven, so it fires
+# on the canary tokens the honeypot's own tests assert on, on pinned Go/JS
+# module hashes, and on prose that happens to contain `api key` followed by a
+# high-entropy word. Each entry below names what the string actually is.
+# No entry is a wildcard and none covers a production credential.
 #
 # Fail-closed by construction: an entry naming a path that does not exist at
 # scan time is a FAILURE (see `_verify_allowlist`), because a stale entry is
 # an exemption for a file nobody is reading any more -- and the next real
 # secret committed under that name sails through.
-HONEYFS_PREFIX = "arcane/home/honeypot-cowrie/cowrie/honeyfs/"
+
+# Files that left for apiary-sensors (#5342) and stay in history: the exemption
+# covers the one commit whose finding was reviewed, not the path. A finding
+# under the same name in any other commit is reported.
+HISTORY_ONLY: dict[str, tuple[str, str]] = {
+    "arcane/home/honeypot-http/http-honeypot/credentials_test.go": (
+        "3cc6509025732ec51f119d3d44f095e48b079004",
+        "honeypot canary token fixture, asserted on by the credentials_test.go suite",
+    ),
+    "arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot/credentials_test.go": (
+        "3cc6509025732ec51f119d3d44f095e48b079004",
+        "honeypot canary token fixture, asserted on by the credentials_test.go suite",
+    ),
+    "arcane/home/honeypot-canarytokens/canarytokens-http-router/main_test.go": (
+        "152f89c8db37d05a601559b32fbdc664b243bb73",
+        "canarytoken router fixture; a fixed test value, the real token is made per deployment",
+    ),
+    "arcane/home/honeypot-citrix-honeypot/citrix-honeypot/cve_2026_88771_test.go": (
+        "50972edcf35cf2842a98330d1531f242d59b689c",
+        "structurally valid but unsigned JWT, request-body fixture for CVE-2026-88771",
+    ),
+}
 
 ALLOWED_FILES: dict[str, str] = {
-    # Canary tokens the honeypot's own tests assert on: a fake credential
-    # whose entire purpose is to be emitted to the dashboard and detected.
-    # Committing the value is what makes the assertion possible at all.
-    "arcane/home/honeypot-http/http-honeypot/credentials_test.go": "honeypot canary token fixture, asserted on by the credentials_test.go suite",
-    "arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot/credentials_test.go": "honeypot canary token fixture, asserted on by the credentials_test.go suite",
-    "arcane/home/honeypot-canarytokens/canarytokens-http-router/main_test.go": "canarytoken router fixture; the token is generated per-deployment and this is a fixed test value",
-    # A syntactically valid, cryptographically meaningless JWT literal used as
-    # a request fixture. Payload decodes to {"sub":"1"}; no key exists for it
-    # anywhere in this repo or its history.
-    "arcane/home/honeypot-citrix-honeypot/citrix-honeypot/cve_2026_88771_test.go": "structurally valid but unsigned JWT used as a request-body fixture for CVE-2026-88771",
-    # Same canary literal as the http/cisco fixtures above, asserted on by the
-    # dashboard backend's own credential-redaction tests.
+    # Same canary literal as the http/cisco fixtures in HISTORY_ONLY, asserted on by
+    # the dashboard backend's own credential-redaction tests.
     # The file left with frontend-next (#3749) but stays in history, which the
     # full-history scan still reads.
     "arcane/home/honeypot-dashboard/frontend-next/src/lib/credentialState.test.ts": "credential-state unit-test constant; asserts redacted-vs-plain classification, not a live secret",
@@ -90,15 +89,13 @@ ALLOWED_FILES: dict[str, str] = {
     # high-entropy JWT-shaped run that follows it.
     "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_criticality_rules.py": "captured attacker command line used as a scoring fixture for the criticality rules",
     # Dependency pins and prose. `uec_key_fpr` is a CloudFormation instance
-    # fingerprint (a 40-hex public key id), not a secret; the other three are
-    # a requirements line, a docker image tag and a research-note sentence
-    # that gitleaks' keyword+entropy heuristic reads as a key.
+    # fingerprint (a 40-hex public key id), not a secret; the others are
+    # a requirements line and a docker image tag that gitleaks'
+    # keyword+entropy heuristic reads as a key.
     "sandbox/prepare-linux-base.sh": "uec_key_fpr is a CloudFormation EC2 instance key FINGERPRINT (public half), not a credential",
     "auth-events-worker/requirements.txt": "pinned dependency version line; no credential in this file",
-    "arcane/home/honeypot-canarytokens/canarytokens/Dockerfile": "build ARG default naming the canarytoken service; not a credential",
     "analysis/ghidra/benchmarks/evaluate-models.py": "benchmark prose mentioning a model name after the token= keyword",
     "docs/canarytoken-live-fire-checklist.md": "operator checklist documenting the CANARYTOKENS_REF variable by name",
-    "docs/research/2777-litellm-mcp-starlette.md": "research-note prose quoting a CANARYTOKENS_REF= assignment in an example",
     "tests/docs/test_2314_fix.py": "docs regression test fixture asserting on a compose image tag",
     "tests/docs/test_2433_fix.py": "docs regression test fixture asserting on an HP_BIND address",
     # Historical-only findings. These files were deleted from the tree but a
@@ -117,7 +114,8 @@ ALLOWED_FILES: dict[str, str] = {
     "dashboard/static/xterm.js": "vendored minified xterm.js bundle, superseded by the npm package (74005ba3); entropy heuristic on minified code",
     "dashboard/scanner_fingerprints_test.go": "deleted with the old dashboard tree; fixture asserting on scanner fingerprint constants",
     "dashboard/problem_reports_test.go": "deleted with the old dashboard tree; fixture asserting on problem-report field names",
-    "canarytokens/Dockerfile": "pre-migration copy of the canarytokens Dockerfile; same build ARG as the current one",
+    "canarytokens/Dockerfile": "pre-migration copy of the canarytokens Dockerfile; build ARG default naming the service, not a credential",
+    "docs/research/2777-litellm-mcp-starlette.md": "deleted research note; its prose quotes a CANARYTOKENS_REF= assignment as an example",
     "pihole/dnscrypt-proxy.toml": "deleted with the old pihole stack; a minisign PUBLIC verification key, which is public by definition",
     # ponytail: this is the ONE allowlist entry that is path-wide rather than
     # value-specific, and it is a real ceiling worth stating. The finding is
@@ -277,7 +275,8 @@ def main() -> int:
     allowed_hits = 0
     for finding in findings:
         path = finding.get("File", "")
-        if path.startswith(HONEYFS_PREFIX) or path in ALLOWED_FILES:
+        reviewed = HISTORY_ONLY.get(path)
+        if path in ALLOWED_FILES or (reviewed and finding.get("Commit") == reviewed[0]):
             allowed_hits += 1
             continue
         unallowed.append(
@@ -285,12 +284,10 @@ def main() -> int:
             f"(commit {finding.get('Commit', '')[:10]}, {finding.get('Author', '?')})"
         )
 
-    honeyfs_hits = sum(1 for f in findings if f.get("File", "").startswith(HONEYFS_PREFIX))
-
     if unallowed:
         print(
             f"Secret scan failed: {len(unallowed)} finding(s) outside the allowlist "
-            f"({allowed_hits} allowed, {honeyfs_hits} of them cowrie honeyfs bait):",
+            f"({allowed_hits} allowed):",
             file=sys.stderr,
         )
         for line in sorted(set(unallowed)):
@@ -308,7 +305,7 @@ def main() -> int:
 
     print(
         f"Secret scan passed: {len(findings)} finding(s) over full history, all "
-        f"covered by ALLOWED_FILES ({honeyfs_hits} cowrie honeyfs) or absent. "
+        f"covered by ALLOWED_FILES or HISTORY_ONLY. "
         f"Report: {report_path}"
     )
     return 0

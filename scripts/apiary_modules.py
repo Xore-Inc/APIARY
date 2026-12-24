@@ -8,7 +8,8 @@
 Each module repository publishes platform.json: its stacks, ports, subnets, images, Filebeat
 entries and sensors. modules/<repo>.json is a copy, modules/lock.json its commit and hash.
 From these come the homeserver guard's two port lists, portbridge's RULES, the VPS firewall's
-public ports, two regions of filebeat.yml and the backend's sensor catalog.
+public ports, two regions of filebeat.yml, the backend's sensor catalog and the commit
+whose files honeypot-init uses.
 The clash check is apiary-build's tools/platform_file.py at the commit in the lock.
 """
 
@@ -42,10 +43,8 @@ FILEBEAT = (
     "arcane/home/honeypot-elk/analysis/filebeat.yml",
 )
 ELK_STACK = "swarm/stacks/elk/stack.yml"
-CATALOGS = (
-    "addons/catalog.json",
-    "arcane/home/honeypot-dashboard/backend-service/src/generated/sensor-catalog.json",
-)
+INIT_COMMIT = "arcane/home/honeypot-init/apiary-sensors.commit"
+CATALOGS = ("arcane/home/honeypot-dashboard/backend-service/src/generated/sensor-catalog.json",)
 RULES = re.compile(r'^(\s*-\s*"RULES=)([^"]*)(")', re.M)
 CONFIG_VERSION = re.compile(r"^(\s*name: elk_filebeat_config_v)(\d+)\s*$", re.M)
 
@@ -201,6 +200,9 @@ def render(root: Path, old: dict[str, dict] | None = None) -> dict[str, str]:
         edit(ELK_STACK, lambda t: CONFIG_VERSION.sub(lambda m: f"{m[1]}{int(m[2]) + 1}", t))
     for path in CATALOGS:
         edit(path, lambda _: catalog(docs), must_exist=False)
+    if "apiary-sensors" in docs:
+        commit = module_pins.lock(root)["apiary-sensors"]["commit"]
+        edit(INIT_COMMIT, lambda _: commit + "\n", must_exist=False)
     return out
 
 

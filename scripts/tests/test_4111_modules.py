@@ -101,6 +101,10 @@ class Moving(unittest.TestCase):
         doc["ports"][0]["port"] = 8
         self.assertEqual(len(am.moved_differently(own, {"m": doc})), 1)
 
+    def test_the_init_stack_uses_the_locked_commit(self):
+        commit = am.module_pins.lock(ROOT)["apiary-sensors"]["commit"]
+        self.assertEqual((ROOT / am.INIT_COMMIT).read_text(), commit + "\n")
+
     def test_an_edited_copy_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "modules").mkdir()
