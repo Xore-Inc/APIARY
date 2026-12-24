@@ -1,7 +1,7 @@
 # Files installed on a host and the repo file each must equal, byte for byte
 # (read by scripts/live-file-drift-check.py, #4418).
 #
-# host <TAB> live path <TAB> repo path (on main)
+# host <TAB> live path <TAB> repo path (on main); owner/name:path for another repository
 #
 # Add a row when an installer starts putting a new file on a host. A file that
 # is generated on the host, holds host-local settings (the WireGuard mount
@@ -21,17 +21,17 @@ homeserver	/etc/systemd/system/apiary-emulator-check.timer	ops/emulator-vm/units
 homeserver	/etc/systemd/system/apiary-emulator-relay.service	ops/emulator-vm/units/apiary-emulator-relay.service
 homeserver	/etc/systemd/system/apiary-emulator-relay.socket	ops/emulator-vm/units/apiary-emulator-relay.socket
 homeserver	/etc/systemd/system/apiary-emulator-vm.service	ops/emulator-vm/units/apiary-emulator-vm.service
-homeserver	/etc/systemd/system/apiary-feeds-daily.service	scripts/apiary-feeds-daily.service
-homeserver	/etc/systemd/system/apiary-feeds-daily.timer	scripts/apiary-feeds-daily.timer
-homeserver	/etc/systemd/system/apiary-feeds-weekly.service	scripts/apiary-feeds-weekly.service
-homeserver	/etc/systemd/system/apiary-feeds-weekly.timer	scripts/apiary-feeds-weekly.timer
+homeserver	/etc/systemd/system/apiary-feeds-daily.service	Xore-Inc/apiary-analysis:feeds/apiary-feeds-daily.service
+homeserver	/etc/systemd/system/apiary-feeds-daily.timer	Xore-Inc/apiary-analysis:feeds/apiary-feeds-daily.timer
+homeserver	/etc/systemd/system/apiary-feeds-weekly.service	Xore-Inc/apiary-analysis:feeds/apiary-feeds-weekly.service
+homeserver	/etc/systemd/system/apiary-feeds-weekly.timer	Xore-Inc/apiary-analysis:feeds/apiary-feeds-weekly.timer
 homeserver	/etc/systemd/system/apiary-overlay-attach.service	ops/swarm/apiary-overlay-attach.service
 homeserver	/etc/systemd/system/apiary-pcap-sync-watchdog.service	scripts/apiary-pcap-sync-watchdog.service
 homeserver	/etc/systemd/system/apiary-pcap-sync-watchdog.timer	scripts/apiary-pcap-sync-watchdog.timer
-homeserver	/etc/systemd/system/apiary-reputation-lookup.service	scripts/apiary-reputation-lookup.service
-homeserver	/etc/systemd/system/apiary-reputation-lookup.timer	scripts/apiary-reputation-lookup.timer
-homeserver	/etc/systemd/system/apiary-sigma-run.service	scripts/apiary-sigma-run.service
-homeserver	/etc/systemd/system/apiary-sigma-run.timer	scripts/apiary-sigma-run.timer
+homeserver	/etc/systemd/system/apiary-reputation-lookup.service	Xore-Inc/apiary-analysis:feeds/apiary-reputation-lookup.service
+homeserver	/etc/systemd/system/apiary-reputation-lookup.timer	Xore-Inc/apiary-analysis:feeds/apiary-reputation-lookup.timer
+homeserver	/etc/systemd/system/apiary-sigma-run.service	Xore-Inc/apiary-analysis:feeds/apiary-sigma-run.service
+homeserver	/etc/systemd/system/apiary-sigma-run.timer	Xore-Inc/apiary-analysis:feeds/apiary-sigma-run.timer
 homeserver	/etc/systemd/system/apiary-unit-alarm@.service	ops/alarms/units/apiary-unit-alarm@.service
 homeserver	/etc/systemd/system/apiary-watch@.service	ops/alarms/units/apiary-watch@.service
 homeserver	/etc/systemd/system/honeypot-cape-inetsim.service	sandbox/cape/honeypot-cape-inetsim.service
@@ -89,16 +89,20 @@ homeserver	/opt/honeypot-ghidra/worker/revdeck_followup.py	analysis/ghidra/worke
 homeserver	/opt/honeypot-ghidra/worker/revdeck_profiles.py	analysis/ghidra/worker/revdeck_profiles.py
 homeserver	/opt/honeypot-ghidra/worker/sigma_events.py	analysis/ghidra/worker/sigma_events.py
 homeserver	/opt/honeypot-ghidra/worker/sigma_lint.py	analysis/ghidra/worker/sigma_lint.py
+homeserver	/opt/honeypot-ghidra/worker/static_stages.py	analysis/ghidra/worker/static_stages.py
 homeserver	/usr/local/libexec/apiary-admin-tls/check	ops/lan-access/apiary-admin-tls-check.sh
 homeserver	/usr/local/libexec/apiary-analyzer-readiness-probe.py	scripts/analyzer-readiness-probe.py
 homeserver	/usr/local/libexec/apiary-backup-honeypot.sh	analysis/backup-honeypot.sh
 homeserver	/usr/local/libexec/apiary-emulator-vm	ops/emulator-vm/emulator-vm.py
 homeserver	/usr/local/libexec/apiary-es-operator-state-backup.py	scripts/es-operator-state-backup.py
-homeserver	/usr/local/libexec/apiary-feeds/apiary-feeds-run.sh	scripts/apiary-feeds-run.sh
-homeserver	/usr/local/libexec/apiary-feeds/sigma_feeds.py	scripts/sigma_feeds.py
-homeserver	/usr/local/libexec/apiary-feeds/upstream-knowledge-sync.py	scripts/upstream-knowledge-sync.py
-homeserver	/usr/local/libexec/apiary-feeds/upstream-reputation-feeds.py	scripts/upstream-reputation-feeds.py
-homeserver	/usr/local/libexec/apiary-feeds/upstream-rule-feeds.py	scripts/upstream-rule-feeds.py
+homeserver	/usr/local/libexec/apiary-feeds/apiary-feeds-run.sh	Xore-Inc/apiary-analysis:feeds/apiary-feeds-run.sh
+homeserver	/usr/local/libexec/apiary-feeds/sigma_feeds.py	Xore-Inc/apiary-analysis:feeds/sigma_feeds.py
+homeserver	/usr/local/libexec/apiary-feeds/sigma-rules/mqtt_broad_subscription.yml	Xore-Inc/apiary-analysis:feeds/sigma-rules/mqtt_broad_subscription.yml
+homeserver	/usr/local/libexec/apiary-feeds/sigma-rules/smtp_address_command_substitution.yml	Xore-Inc/apiary-analysis:feeds/sigma-rules/smtp_address_command_substitution.yml
+homeserver	/usr/local/libexec/apiary-feeds/sigma-rules/smtp_line_after_message.yml	Xore-Inc/apiary-analysis:feeds/sigma-rules/smtp_line_after_message.yml
+homeserver	/usr/local/libexec/apiary-feeds/upstream-knowledge-sync.py	Xore-Inc/apiary-analysis:feeds/upstream-knowledge-sync.py
+homeserver	/usr/local/libexec/apiary-feeds/upstream-reputation-feeds.py	Xore-Inc/apiary-analysis:feeds/upstream-reputation-feeds.py
+homeserver	/usr/local/libexec/apiary-feeds/upstream-rule-feeds.py	Xore-Inc/apiary-analysis:feeds/upstream-rule-feeds.py
 homeserver	/usr/local/libexec/apiary-home-swarm-host-guard	ops/firewall/home-swarm-host-guard.sh
 homeserver	/usr/local/libexec/apiary-home-wg-forward	ops/firewall/home-wg-forward.sh
 homeserver	/usr/local/libexec/apiary-overlay-attach	ops/swarm/overlay-attach.py

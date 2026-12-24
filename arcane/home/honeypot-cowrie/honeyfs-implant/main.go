@@ -120,11 +120,12 @@ type implantResponse struct {
 	Error        string `json:"error,omitempty"`
 }
 
-// resolveHoneyfsPath rejects anything that would escape honeyfsDir --
-// absolute paths, ".." traversal, or a clean-but-still-outside result.
-// Mirrors the containment-check shape this repo already uses elsewhere for
-// user-influenced paths (see codeql-config.yml's server.py comment).
-func (s *server) resolveHoneyfsPath(reqPath string) (string, error) {
+// resolveHoneyfsPath returns reqPath as a clean path relative to the honeyfs
+// root, and rejects anything that would escape it: absolute paths, ".."
+// traversal and the root itself. This is the check on the name only; the
+// write goes through os.Root (see writeImplant), which also refuses a symbolic
+// link that leads out of the tree.
+func resolveHoneyfsPath(reqPath string) (string, error) {
 	if reqPath == "" {
 		return "", errors.New("path is required")
 	}
@@ -132,18 +133,29 @@ func (s *server) resolveHoneyfsPath(reqPath string) (string, error) {
 		return "", errors.New("path must be relative to the honeyfs root")
 	}
 	cleaned := filepath.Clean(reqPath)
-	if cleaned == "." || strings.HasPrefix(cleaned, "..") {
+	if cleaned == "." || strings.HasPrefix(cleaned, "..") || !filepath.IsLocal(cleaned) {
 		return "", errors.New("path escapes the honeyfs root")
 	}
-	root, err := filepath.Abs(s.honeyfsDir)
+	// Cleaning against "/" cannot yield a ".." element.
+	return strings.TrimPrefix(filepath.Clean("/"+cleaned), "/"), nil
+}
+
+// writeImplant creates rel and its parent directories inside the honeyfs root.
+// os.Root resolves every component below the root, so a symbolic link already
+// in the tree cannot redirect the write outside it.
+func (s *server) writeImplant(rel string, content []byte) error {
+	root, err := os.OpenRoot(s.honeyfsDir)
 	if err != nil {
-		return "", err
+		return fmt.Errorf("open: %w", err)
 	}
-	full := filepath.Join(root, cleaned)
-	if full != root && !strings.HasPrefix(full, root+string(filepath.Separator)) {
-		return "", errors.New("path escapes the honeyfs root")
+	defer root.Close()
+	if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+		return fmt.Errorf("mkdir: %w", err)
 	}
-	return full, nil
+	if err := root.WriteFile(rel, content, 0o644); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	return nil
 }
 
 func (s *server) handleImplant(w http.ResponseWriter, r *http.Request) {
@@ -166,7 +178,7 @@ func (s *server) handleImplant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid request: %v", err))
 		return
 	}
-	target, err := s.resolveHoneyfsPath(req.Path)
+	target, err := resolveHoneyfsPath(req.Path)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -188,12 +200,8 @@ func (s *server) handleImplant(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("mkdir: %v", err))
-		return
-	}
-	if err := os.WriteFile(target, content, 0o644); err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("write: %v", err))
+	if err := s.writeImplant(target, content); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 

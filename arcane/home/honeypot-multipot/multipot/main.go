@@ -42,6 +42,9 @@ type event struct {
 	Client   string `json:"client,omitempty"`
 	Bytes    int    `json:"bytes,omitempty"`
 	Session  string `json:"session,omitempty"`
+	Shasum   string `json:"shasum,omitempty"`
+	// Challenge is what the client's answer (in data) was computed from.
+	Challenge string `json:"challenge,omitempty"`
 }
 
 type logger struct {
@@ -125,6 +128,7 @@ func (l *logger) emit(e event) {
 	if e.Asset == "" {
 		e.Asset = assetForProto(e.Proto)
 	}
+	e.cut()
 	line, _ := json.Marshal(e)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -149,11 +153,14 @@ func (l *logger) emit(e event) {
 // id on every call site with zero changes to protocols.go itself.
 type sessionLogger struct {
 	*logger
-	id string
+	id   string
+	pace *pacer
+	turn *turn
 }
 
 func (s *sessionLogger) emit(e event) {
 	e.Session = s.id
+	s.pace.wait(&e, s.turn)
 	s.logger.emit(e)
 }
 
@@ -255,29 +262,37 @@ type service struct {
 // Protocols listed in MULTIPOT_DISABLE (comma-separated) are skipped — use this
 // to cede ports to a higher-interaction honeypot in the same stack, e.g.
 // MULTIPOT_DISABLE=ftp,mysql,mssql,mongodb when Dionaea owns 21/3306/1433/27017.
-func services() []service {
+//
+// A protocol that answers from the identity file is left out when its section
+// is missing or invalid; the caller logs why.
+func services(sn *sensors) []service {
 	all := []service{
 		{"ftp", 21, handleFTP},
 		{"smtp", 25, handleSMTP},
 		{"mysql", 3306, handleMySQL},
-		{"postgres", 5432, handlePostgres},
-		{"redis", 6379, handleRedis},
-		{"vnc", 5900, handleVNC},
+		{"postgres", 5432, sn.handlePostgres},
+		{"redis", 6379, nil},
+		{"vnc", 5900, sn.handleVNC},
 		{"elasticsearch", 9200, handleElastic},
 		// Binary/complex protocols we don't fully emulate still get logged raw:
 		{"mssql", 1433, handleGeneric},
 		{"mongodb", 27017, handleGeneric},
-		{"docker", 2375, handleDocker},
+		{"docker", 2375, nil},
 		// #238: T-Pot protocol coverage gaps, ported into multipot rather
-		// than vendoring heralding (pop3/imap/socks5) or medpot (hl7) --
-		// see that issue's research comments for why each of these is
-		// multipot's exact shape (accept, read, pattern-match, canned
-		// response, log) rather than a real reimplementation project.
-		{"pop3", 110, handlePOP3},
-		{"imap", 143, handleIMAP},
+		// than vendoring heralding (pop3/imap/socks5) or medpot (hl7).
+		{"pop3", 110, sn.handlePOP3},
+		{"imap", 143, sn.handleIMAP},
 		{"socks5", 1080, handleSOCKS5},
-		{"hl7", 2575, handleHL7},
-		{"adb", 5555, handleADB},
+		{"hl7", 2575, sn.handleHL7},
+		{"adb", 5555, sn.handleADB},
+	}
+	for i := range all {
+		switch {
+		case all[i].proto == "redis" && sn.redis != nil:
+			all[i].handler = sn.redis.handle
+		case all[i].proto == "docker" && sn.docker != nil:
+			all[i].handler = sn.docker.handle
+		}
 	}
 	disabled := map[string]bool{}
 	for _, p := range strings.Split(os.Getenv("MULTIPOT_DISABLE"), ",") {
@@ -287,18 +302,23 @@ func services() []service {
 	}
 	var out []service
 	for _, s := range all {
-		if !disabled[s.proto] {
-			out = append(out, s)
+		if disabled[s.proto] {
+			continue
 		}
+		if what := sn.missing[s.proto]; what != "" {
+			sn.log.emit(event{Proto: s.proto, Port: s.port, Event: "identity_missing", Data: what})
+			continue
+		}
+		out = append(out, s)
 	}
 	return out
 }
 
-// serve runs one protocol's accept loop. sem is shared across every
+// serve runs one protocol's accept loop. adm is shared across every
 // protocol's serve() goroutine (#2328): the fd ulimit and CPU quota it
 // guards against are process-wide, not per-listener, so one protocol under
 // scan pressure must draw down the same budget as the rest.
-func serve(s service, log *logger, proxy bool, sem chan struct{}) {
+func serve(s service, log *logger, proxy bool, adm *admission, pace *pacer) {
 	ln, err := net.Listen("tcp", ":"+strconv.Itoa(s.port))
 	if err != nil {
 		log.emit(event{Proto: s.proto, Port: s.port, Event: "listen_error", Data: err.Error()})
@@ -321,16 +341,14 @@ func serve(s service, log *logger, proxy bool, sem chan struct{}) {
 			continue
 		}
 		acceptBackoff = 0
-		select {
-		case sem <- struct{}{}:
-		default:
+		if !adm.enter(s.proto) {
 			// At capacity -- close immediately rather than queueing
 			// indefinitely, the same choice endlessh-honeypot makes.
 			conn.Close()
 			continue
 		}
 		go func() {
-			defer func() { <-sem }()
+			defer adm.leave(s.proto)
 			// #2186: protocol handlers parse attacker bytes directly on this
 			// goroutine with no recover underneath, and in Go one unrecovered
 			// panic kills the whole binary -- every listener with it, while
@@ -346,8 +364,12 @@ func serve(s service, log *logger, proxy bool, sem chan struct{}) {
 					log.emit(event{Proto: s.proto, Port: s.port, SrcIP: srcIP(conn), Event: "handler_panic", Data: fmt.Sprint(r)})
 				}
 			}()
+			if !reserved(s.proto) {
+				fixBuffers(conn)
+			}
 			// If fronted by portbridge with PROXY protocol, recover the real
 			// attacker address before anything reads/logs the connection.
+			raw := conn
 			conn = decodeProxy(conn, proxy)
 			defer conn.Close()
 			// #1677: main()'s -healthcheck dials 127.0.0.1:6379 directly,
@@ -360,9 +382,22 @@ func serve(s service, log *logger, proxy bool, sem chan struct{}) {
 			if ip := srcIP(conn); ip == "127.0.0.1" || ip == "::1" {
 				return
 			}
+			left := adm.join(s.proto, srcIP(conn))
+			if left == nil {
+				return
+			}
+			defer left()
+			sl := &sessionLogger{logger: log, id: newSessionID(), pace: pace}
+			if !reserved(s.proto) {
+				end := time.AfterFunc(connMaxLife, func() { raw.Close() })
+				defer end.Stop()
+				sl.turn = &turn{g: adm.turns, src: sourceKey(srcIP(conn)), conn: raw}
+				conn = &turnConn{conn, sl.turn}
+				sl.turn.enter()
+				defer sl.turn.leave()
+			}
 			// Hard cap on how long any single attacker can hold a connection.
 			conn.SetDeadline(time.Now().Add(45 * time.Second))
-			sl := &sessionLogger{logger: log, id: newSessionID()}
 			sl.emit(event{Proto: s.proto, Port: s.port, SrcIP: srcIP(conn), Event: "connect"})
 			s.handler(conn, sl, s.port)
 		}()
@@ -371,15 +406,19 @@ func serve(s service, log *logger, proxy bool, sem chan struct{}) {
 
 func main() {
 	// -healthcheck: succeeds if any one listener is up (used by the scratch
-	// image's Docker HEALTHCHECK). We probe the Redis port.
+	// image's Docker HEALTHCHECK). Elasticsearch needs no identity file, so a
+	// file that is missing or broken never restarts the sensor over and over;
+	// the identity_missing events say what is wrong.
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
-		c, err := net.DialTimeout("tcp", "127.0.0.1:6379", 2*time.Second)
-		if err != nil {
-			os.Exit(1)
+		for _, port := range []string{"6379", "9200"} {
+			if c, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 2*time.Second); err == nil {
+				c.Close()
+				os.Exit(0)
+			}
 		}
-		c.Close()
-		os.Exit(0)
+		os.Exit(1)
 	}
+	limitMemory()
 
 	// #128: same-project depends_on: condition: service_completed_successfully
 	// against a shim can't reach honeypot-init (different Compose project),
@@ -399,16 +438,24 @@ func main() {
 	// into a self-inflicted resource problem instead of the scanner's
 	// (#2328). Shared, not per-protocol, because the fd ulimit and CPU
 	// quota it guards are process-wide.
-	sem := make(chan struct{}, getenvInt("MAX_CLIENTS", 4096))
+	adm := newAdmission(getenvInt("MAX_CLIENTS", 4096), getenvInt("MAX_CLIENTS_PER_SOURCE", connsPerSource))
+	pace := newPacer(100, 2000)
+
+	id, err := loadIdentity(getenv("IDENTITY_FILE", ""))
+	if err != nil {
+		log.emit(event{Proto: "-", Event: "identity_missing", Data: err.Error()})
+	}
+	sn := newSensors(id, log, newUploadStore(getenv("UPLOAD_DIR", ""), getenvInt64("UPLOAD_MAX_FILE", 64<<20), getenvInt64("UPLOAD_MAX_TOTAL", 1<<30)))
+	fleet := services(sn)
 
 	var wg sync.WaitGroup
-	for _, s := range services() {
+	for _, s := range fleet {
 		wg.Add(1)
 		go func(s service) {
 			defer wg.Done()
-			serve(s, log, proxy, sem)
+			serve(s, log, proxy, adm, pace)
 		}(s)
 	}
-	log.emit(event{Proto: "-", Event: "multipot_started", Data: strconv.Itoa(len(services())) + " listeners"})
+	log.emit(event{Proto: "-", Event: "multipot_started", Data: strconv.Itoa(len(fleet)) + " listeners"})
 	wg.Wait()
 }

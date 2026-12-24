@@ -1,0 +1,48 @@
+---
+import Default from '@astrojs/starlight/components/Head.astro'
+---
+
+<Default />
+
+<script>
+  // A table or code block that is wider than the screen scrolls on its own. A
+  // keyboard needs to reach it, and a screen reader needs a name for it.
+  document.querySelectorAll<HTMLElement>('main pre').forEach((block, i) => {
+    if (!block.classList.contains('mermaid')) block.setAttribute('aria-label', `Code ${i + 1}`)
+  })
+  const reachable = () => {
+    for (const table of document.querySelectorAll<HTMLElement>('main table, main pre.mermaid')) {
+      if (table.scrollWidth > table.clientWidth) table.tabIndex = 0
+      else table.removeAttribute('tabindex')
+    }
+  }
+  reachable()
+  window.addEventListener('resize', reachable)
+</script>
+
+<script>
+  // Mermaid is large, so only pages with a diagram load it.
+  const diagrams = [...document.querySelectorAll<HTMLElement>('pre.mermaid')]
+  if (diagrams.length > 0) {
+    const sources = diagrams.map((diagram) => diagram.textContent ?? '')
+    const { default: mermaid } = await import('mermaid')
+    const draw = async () => {
+      const dark = document.documentElement.dataset.theme === 'dark'
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: dark ? 'dark' : 'neutral',
+        fontFamily: getComputedStyle(document.body).fontFamily,
+        // Keep the type readable: a wide diagram scrolls instead of shrinking.
+        flowchart: { useMaxWidth: false },
+        sequence: { useMaxWidth: false },
+      })
+      diagrams.forEach((diagram, i) => {
+        diagram.removeAttribute('data-processed')
+        diagram.textContent = sources[i]
+      })
+      await mermaid.run({ nodes: diagrams })
+    }
+    await draw()
+    new MutationObserver(draw).observe(document.documentElement, { attributeFilter: ['data-theme'] })
+  }
+</script>

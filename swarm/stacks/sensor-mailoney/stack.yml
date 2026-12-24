@@ -26,7 +26,7 @@
 # ip_enrichment tunnel join attributes by via_port, which host mode keeps).
 services:
   mailoney:
-    image: ghcr.io/xore-inc/honeypot-mailoney@sha256:f05e29e9ce9b969c644ba6954a7658ddc18fb3dd9edb63754a43f5facad52bcc
+    image: ghcr.io/xore-inc/honeypot-mailoney@sha256:ce92e88771fe97d2f0a7edb57c66d29dd138c757558d73d681b12bdedee6c154
     ports:
     - target: 25
       published: 25

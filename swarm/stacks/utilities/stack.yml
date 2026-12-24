@@ -79,6 +79,7 @@ services:
       HONEYPOT_RETENTION_DAYS: "21"
       JSON_RETENTION_MINUTES: ""
       MAILONEY_MAIL_RETENTION_DAYS: ""
+      MULTIPOT_UPLOAD_RETENTION_DAYS: ""
     configs:
       - source: log_maintenance_script
         target: /usr/local/bin/log-maintenance.sh
@@ -106,7 +107,7 @@ services:
         apiary.pause.reason: "host watchdog, NEVER in scripts/honeypot-pause.sh"
 
   docker-socket-proxy:
-    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:14628306cfcb898c0222e8ef82d6f99ecf5cfe9e5b9c57d47df0f5a11531cab3
+    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:4fed15b3963b18ca6de37bcb11da20608341d8238da0ed6af4398111c8538816
     environment:
       CONTAINERS: "1"
       IMAGES: "1"
@@ -293,7 +294,7 @@ services:
 configs:
   log_maintenance_script:
     external: true
-    name: utilities_log_maintenance_script_v1
+    name: utilities_log_maintenance_script_v2
     x-apiary-file: ./configs/log-maintenance.sh
   disk_space_script:
     external: true

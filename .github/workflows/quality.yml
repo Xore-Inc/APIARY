@@ -582,6 +582,10 @@ jobs:
           python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
           python --version
           uv --version
+          # #4172: from here on every Python process of this job reports a live
+          # path or the live job queue; the job's last step warns in the summary.
+          # Report only until every kind of runner has run these jobs clean.
+          python scripts/live_path_guard.py install --report-only
       # The Galah and Beelzebub patch tests compile their patched Go sources.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -771,8 +775,10 @@ jobs:
           # of recording it. Offline and deterministic -- no network, so it
           # cannot flake. Dependabot rewrites both halves of a pin on a
           # bump, so this stays satisfied as versions move.
+          # apiary-build is ours and has no releases, so its commit is all there is.
           if grep -nEo 'uses: +[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}( *# *[^ ]+)?' \
                .github/workflows/*.yml \
+             | grep -vE 'uses: +Xore-Inc/apiary-build/' \
              | grep -vE '@[0-9a-f]{40} *# *v[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error::action pin without a full '# vX.Y.Z' comment -- SHA is pinned but its version is not stated, or is stated as a bare major"
             exit 1
@@ -936,7 +942,7 @@ jobs:
           # the packaged and the patched library.
           python arcane/home/honeypot-dionaea/dionaea/tests/test_libemu_patch.py
 
-      - name: Conpot JSON log rotation patch (#2892)
+      - name: Conpot JSON log rotation patch (#2892) and IPMI sessions
         if: ${{ !cancelled() }}
         run: |
           # Same shape as the dionaea row above, plus a behavioural
@@ -945,6 +951,7 @@ jobs:
           # and run past CONPOT_JSON_LOG_MAX_BYTES to confirm the
           # close/rename/reopen rotation actually fires.
           python arcane/home/honeypot-conpot/conpot/tests/test_json_log_rotation_patch.py
+          python arcane/home/honeypot-conpot/conpot/tests/test_ipmi_patch.py
 
       - name: Conpot connection limits patch
         if: ${{ !cancelled() }}
@@ -969,6 +976,14 @@ jobs:
           # vendored Go sensor, patched in internal/builder/builder.go.
           python arcane/home/honeypot-beelzebub/beelzebub/tests/test_json_log_rotation_patch.py
 
+      - name: Beelzebub LDAP service answers (#1418)
+        if: ${{ !cancelled() }}
+        run: |
+          # Decodes every answer in ldap-389.yaml as BER and matches it to
+          # the request it belongs to.
+          uv pip install -q pyyaml
+          python arcane/home/honeypot-beelzebub/beelzebub/tests/test_ldap_service.py
+
       - name: HellPot X-Forwarded-For trust patch (#1876)
         if: ${{ !cancelled() }}
         run: |
@@ -991,6 +1006,7 @@ jobs:
           # that every match target still fits upstream verbatim, and
           # that AUTH PLAIN capture survives unpadded or hostile base64.
           python arcane/home/honeypot-mailoney/mailoney/tests/test_json_log_patch.py
+          python arcane/home/honeypot-mailoney/mailoney/tests/test_smtp_dialogue.py
 
       # #2926: the persona overlay's bare-name entries (free, uptime,
       # id, ...) were shadowed by cowrie's own builtins and silently
@@ -1151,6 +1167,8 @@ jobs:
           python analysis/ghidra/statictools/tests/test_lief_parse.py
           # Embedded payload carving (#4338 C): pure Python, no lief needed.
           python analysis/ghidra/statictools/tests/test_embedded.py
+          # The comparison the Containers workflow runs in the built image (#4740).
+          python analysis/ghidra/statictools/tests/test_evidence_check.py
 
       - name: Guarded LLM worker contracts
         if: ${{ !cancelled() }}
@@ -1298,6 +1316,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: No test of Scripts and Compose touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
+
   # #4460 runner pilot: runs in a throwaway Firecracker VM (label apiary-fc) on a
   # push to main while the repository variable CI_FIRECRACKER is true.
   python-checks:
@@ -1422,6 +1444,10 @@ jobs:
           python3 scripts/apiary_modules.py check
           python3 -m pytest scripts/tests/test_4111_modules.py -v
 
+      - name: No test of Python checks touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
+
   repository-tests:
     name: Repository tests
     needs: [plan]
@@ -1499,6 +1525,8 @@ jobs:
           # next_steps block, the read-only guardrail, the follow-up budget
           # and the transcript artifact, against a stateful Rev·Deck stub.
           python analysis/ghidra/worker/tests/test_revdeck_followup.py
+          # Static stage records, refresh planning, nested files (#4667, #4672).
+          python analysis/ghidra/worker/tests/test_static_stages.py
           # Local-LLM YARA rule generation (#4245 phase 3): extraction, the
           # retry on a compile error, what is offered; yara checks skip
           # when the CLI is missing.
@@ -1863,6 +1891,10 @@ jobs:
           uv pip install pytest
           python -m pytest tests/docs/test_3501_secret_scan_allowlist.py -q
 
+      - name: No test of Repository tests touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
+
   elasticsearch-tests:
     name: Elasticsearch pipelines and indices
     needs: [plan]
@@ -1899,6 +1931,10 @@ jobs:
       - name: "session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)"
         if: ${{ !cancelled() }}
         run: analysis/tests/test_correlation_pipeline.sh
+
+      - name: No test of Elasticsearch tests touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
 
   keycloak-tests:
     name: Keycloak and sign-in gateway
@@ -1942,6 +1978,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: ./scripts/test-oauth2-proxy-gateway-resilience.sh
 
+      - name: No test of Keycloak tests touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
+
   sensor-golden:
     name: Sensor add-ons, golden ingest parity
     needs: [plan]
@@ -1967,6 +2007,10 @@ jobs:
         run: |
           uv pip install -q pyyaml jsonschema==4.26.0
           addons/tests/test_golden.sh
+
+      - name: No test of Sensor golden touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
 
   benchmark-corpus:
     name: Benchmark corpus is reproducible and safe
@@ -2032,6 +2076,10 @@ jobs:
           DOCKERFILE
           docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w \
             apiary-ci/corpus-toolchain "$corpus/ci_verify.sh" --toolchain-installed
+
+      - name: No test of Benchmark corpus touched a live path (#4172)
+        if: ${{ !cancelled() }}
+        run: python scripts/live_path_guard.py check
 
   # #3311: the required check that stands for all jobs of this workflow. "Go
   # formatting and tests" and "Scripts and Compose" are required by name as

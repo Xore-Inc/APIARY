@@ -6,7 +6,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /opt/honeypot-ghidra/models/model-governance.py check-runtime --manifest /opt/honeypot-ghidra/models/approved-models.json --base-url http://127.0.0.1:11434 --container ghidra-ollama-1 --status-file /var/lib/honeypot-ghidra/model-status.json --warn-only
+ExecStart=/usr/bin/python3 /opt/honeypot-ghidra/models/model-governance.py check-runtime --manifest /opt/honeypot-ghidra/models/approved-models.json --base-url http://127.0.0.1:11434 --service llm_ollama --status-file /var/lib/honeypot-ghidra/model-status.json --warn-only
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

@@ -9,6 +9,30 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::time::Duration;
 
+/// An `_update_by_query` Elasticsearch answered with an error, as opposed to
+/// one that was not answered (a timeout, a connection that broke).
+#[derive(Debug)]
+pub struct UpdateRefused {
+    status: StatusCode,
+    body: String,
+}
+
+impl UpdateRefused {
+    /// Whether a document is at fault, so that the others can still be
+    /// updated without it. Not so for a cluster that is busy or down.
+    pub fn is_about_a_document(&self) -> bool {
+        self.status.is_client_error() && self.status != StatusCode::TOO_MANY_REQUESTS
+    }
+}
+
+impl std::fmt::Display for UpdateRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "elasticsearch update_by_query {}: {}", self.status, self.body)
+    }
+}
+
+impl std::error::Error for UpdateRefused {}
+
 /// Every index family that carries sensor events, keyed by `event.sensor`.
 ///
 /// This is what `Es::search` targets, so it decides what the whole dashboard
@@ -805,7 +829,7 @@ impl Es {
         let status = response.status();
         let body = response.json::<Value>().await.unwrap_or_default();
         if !status.is_success() {
-            anyhow::bail!("elasticsearch update_by_query {}: {}", status, body);
+            return Err(UpdateRefused { status, body: body.to_string() }.into());
         }
         Ok(body["updated"].as_u64().unwrap_or(0))
     }

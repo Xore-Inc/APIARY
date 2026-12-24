@@ -13,6 +13,8 @@ Stdlib only.
 
 import argparse
 import json
+import os
+import re
 import sys
 import time
 from datetime import UTC, datetime
@@ -63,11 +65,27 @@ def purge(dirs: list[Path], now: float, dry_run: bool = False) -> dict:
     }
 
 
+# #4172: under CI (CI=true) a worker never runs on a live path: a test or a job
+# that left a default in place would work against production.
+LIVE_PATH = re.compile(
+    r"^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))"
+)
+
+
+def refuse_live_paths(*paths: object) -> None:
+    if os.environ.get("CI") != "true" or os.environ.get("APIARY_ALLOW_LIVE_PATHS") == "1":
+        return
+    live = [str(p) for p in paths if p and LIVE_PATH.match(os.path.normpath(str(p)))]
+    if live:
+        raise SystemExit(f"refusing live paths under CI=true (#4172): {', '.join(live)}")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("dirs", nargs="+")
     args = parser.parse_args(argv)
+    refuse_live_paths(*args.dirs)
     result = purge([Path(d) for d in args.dirs], time.time(), args.dry_run)
     print(json.dumps(result))
     return 1 if result["errors"] else 0

@@ -38,7 +38,7 @@ BASE_IMAGE_SCAN = REPO_ROOT / ".github/workflows/image-security-scan.yml"
 INSTALLER = REPO_ROOT / "scripts/install-homeserver.sh"
 INSTALL_TRIVY = REPO_ROOT / "scripts/install-trivy.sh"
 
-SBOM_IMAGES = {"backend-service"}  # #3749: dashboard-next left with frontend-next
+SBOM_IMAGES: set[str] = set()  # #4111: apiary-backend builds the backend, SBOM included
 
 
 def _load(path: pathlib.Path) -> dict:
@@ -59,11 +59,11 @@ def _step_running(workflow: dict, needle: str) -> dict:
 # --------------------------------------------------------------- matrix ----
 
 
-def test_only_the_backend_row_opts_into_the_sbom():
+def test_no_row_opts_into_the_sbom_since_the_backend_moved():
     rows = _load(IMAGES)["images"]
     opted_in = {r["image"] for r in rows if r.get("sbom") is True}
     assert opted_in == SBOM_IMAGES, (
-        "exactly backend-service carries `sbom: true` (#3321, #3749); "
+        "no row carries `sbom: true` since the backend moved (#3321, #4111); "
         f"got {sorted(opted_in)}. Adding it to another row puts a syft run and a "
         "Trivy advisory-DB download in front of that image's build."
     )
@@ -84,6 +84,8 @@ def test_every_sbom_step_is_gated_on_the_matrix_opt_in():
                 "upload-artifact",
             )
         )
+        # #5240 and #3512: the nightly package comparison and the digest to attest, not SBOMs.
+        and not str((s.get("with") or {}).get("name", "")).startswith(("repin-", "attest-"))
     ]
     assert sbom_steps, "no SBOM steps found in containers.yml's build job (#3321)"
     for step in sbom_steps:
@@ -137,7 +139,12 @@ def test_the_key_is_the_pushed_digest_not_a_tag():
 def test_the_sbom_survives_the_run_as_an_artifact():
     workflow = _load(CONTAINERS)
     uploads = [
-        s for s in _steps(workflow) if s.get("uses", "").startswith("actions/upload-artifact@")
+        s
+        for s in _steps(workflow)
+        if s.get("uses", "").startswith("actions/upload-artifact@")
+        and not str((s.get("with") or {}).get("name", "")).startswith(
+            ("repin-", "attest-")
+        )  # #5240, #3512
     ]
     assert len(uploads) == 1, "expected exactly one upload-artifact step for the SBOM (#3321)"
     upload = uploads[0]

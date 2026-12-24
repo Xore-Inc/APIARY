@@ -4,6 +4,15 @@ set -euo pipefail
 root=/var/lib/honeypot-sandbox/requests
 pending="$root/pending"
 rejected="$root/rejected"
+# #4172: a worker started by CI (CI=true) never works on a live path.
+if [[ ${CI:-} == true && ${APIARY_ALLOW_LIVE_PATHS:-} != 1 ]]; then
+  live='^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))'
+  if [[ $root =~ $live ]]; then
+    echo "refusing live path under CI=true (#4172): $root" >&2
+    exit 78
+  fi
+fi
+
 install -d -m 0700 -o root -g root "$pending" "$rejected"
 # apiary-backend's backend-service-mounted (image USER nobody, uid 65534)
 # is what CREATES the *.request files here -- install -d resets the base

@@ -35,6 +35,9 @@ FROM --platform=linux/${ARCH} ghcr.io/xore-inc/base-python:3.15-slim@sha256:107d
 COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /uvx /usr/local/bin/
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 ENV UV_LINK_MODE=copy
+# #5272 / apiary-sensors#8: the services run as 65534, so the Python that uv
+# installs must not live in root's home folder.
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
 
 # #4575: `apt-get -y upgrade` takes the trixie-security fixes the pinned base
 # digest has not picked up yet (the #3923 stopgap, as in snare's Dockerfile).
@@ -94,12 +97,16 @@ WORKDIR /srv
 # scans clean) to their newest releases that fit
 # upstream's own constraints, as a recorded deviation until upstream moves;
 # `uv sync --locked` then installs that lock without re-resolving.
-# Left as they are (medium, recorded on #4575): pydantic at upstream's exact
-# `==2.13.4` pin, and cryptography 50.0.2, which the newest msal that resolves
-# here (1.39.0, needed by azure-identity) caps below 51.
+# #5247: cryptography with msal (1.40.0 is the first that takes 51), and pydantic,
+# whose exact `==2.13.4` in upstream's pyproject.toml is raised first. The build
+# fails if upstream has moved that line.
 # `uv cache clean` drops the copy of every wheel that UV_LINK_MODE=copy left in
 # /root/.cache/uv: it is not used at runtime and doubled every scanner finding.
-RUN uv lock \
+RUN grep -qF '"pydantic[email]==2.13.4"' pyproject.toml \
+ && sed -i 's/"pydantic\[email\]==2\.13\.4"/"pydantic[email]==2.14.4"/' pyproject.toml \
+ && uv lock \
+      --upgrade-package pydantic --upgrade-package pydantic-core \
+      --upgrade-package cryptography --upgrade-package msal \
       --upgrade-package starlette --upgrade-package fastapi \
       --upgrade-package dnspython --upgrade-package twisted \
       --upgrade-package pyopenssl --upgrade-package requests \
@@ -118,14 +125,15 @@ RUN uv lock \
 # not shipped to Elasticsearch, since the actual token-fired events arrive
 # via the webhook adapter, not these process logs).
 #
-# Runs as root (upstream's own default, unchanged here) -- switchboard's
-# privileged-looking ports (25/53/etc, see common-services.yml upstream)
-# are bound at non-privileged numbers inside the container and remapped by
-# Docker's own port-publish, so root isn't actually load-bearing for that;
-# left as-is rather than fighting upstream's own runtime assumptions for a
-# webapp that also writes to /uploads and manages its own log rotation.
+# Runs as 65534 (nobody) without capabilities (apiary-sensors#8). The listeners
+# use ports above 1023 inside the container; the only paths written are /uploads
+# (volume owned by 65534), /logs (bind mount owned by 65534) and /tmp (the stack
+# sets HOME=/tmp for uv's cache and puts switchboard.pid there). The program
+# folder stays root's, read-only for the service.
+RUN mkdir -p /uploads && chown 65534:65534 /uploads
 
 EXPOSE 8082 8083
 # docker-compose.canarytokens.yml overrides `command:` per-service (frontend
 # vs switchboard), matching upstream's own canarytokens-docker shape exactly.
+USER 65534:65534
 CMD ["echo", "specify a command: in docker-compose.canarytokens.yml (frontend or switchboard)"]

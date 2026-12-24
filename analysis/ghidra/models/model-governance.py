@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -65,9 +66,19 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
         int(report_hash, 16)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects: the endpoint is the one the operator named, nothing else."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
 def request_json(url: str, timeout: int = 10) -> dict[str, Any]:
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError("the runtime endpoint must be an http or https URL")
     request = urllib.request.Request(url, method="GET")
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    opener = urllib.request.build_opener(_NoRedirect)
+    with opener.open(request, timeout=timeout) as response:
         value = json.loads(response.read())
     if not isinstance(value, dict):
         raise ValueError("endpoint did not return an object")
@@ -77,6 +88,32 @@ def request_json(url: str, timeout: int = 10) -> dict[str, Any]:
 def run_json(command: list[str], timeout: int = 15) -> Any:
     completed = subprocess.run(command, check=True, capture_output=True, text=True, timeout=timeout)
     return json.loads(completed.stdout)
+
+
+# Where a swarm task's card shows up: the NVIDIA runtime is handed the UUID as a
+# mount (docs/SWARM-GPU.md), not as a docker DeviceRequest.
+VISIBLE_DEVICES_DIR = "/var/run/nvidia-container-devices/"
+
+
+def service_container(service: str) -> str:
+    """The running container of a swarm service on this host."""
+    completed = subprocess.run(
+        [
+            "docker",
+            "ps",
+            "--quiet",
+            "--filter",
+            f"label=com.docker.swarm.service.name={service}",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    ids = completed.stdout.split()
+    if not ids:
+        raise ValueError(f"docker inspect returned no container for service {service}")
+    return ids[0]
 
 
 def collect_snapshot(
@@ -116,7 +153,8 @@ def collect_snapshot(
         if isinstance(image, list) and image:
             snapshot["runtime"]["repo_digests"] = image[0].get("RepoDigests", [])
     except (OSError, subprocess.SubprocessError, ValueError, json.JSONDecodeError):
-        snapshot["runtime"]["repo_digests"] = []
+        # "could not look" is its own outcome, not "looked and found nothing".
+        snapshot["runtime"]["image_inspect_failed"] = True
 
     # Which card(s) the running container actually reserved (#2394): docker
     # records the GPU overlay's UUID pin here, so a broken reservation (the
@@ -131,6 +169,11 @@ def collect_snapshot(
                 for device_id in request.get("DeviceIDs") or []
                 if isinstance(device_id, str)
             )
+    reservation_ids.extend(
+        mount["Destination"].removeprefix(VISIBLE_DEVICES_DIR)
+        for mount in item.get("Mounts") or []
+        if str(mount.get("Destination", "")).startswith(VISIBLE_DEVICES_DIR)
+    )
     snapshot["runtime"]["container_gpu_device_ids"] = sorted(set(reservation_ids))
 
     if expected_gpu_uuid:
@@ -192,6 +235,32 @@ def _model_index(snapshot: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return result
 
 
+def _repository_digest(reference: str) -> str:
+    """``repo[:tag]@sha256:…`` without the tag.
+
+    Docker's containerd image store lists a by-digest pull that also named a
+    tag as ``repo:tag@sha256:…``; the tag adds nothing to a digest.
+    """
+    repository, at, digest = reference.partition("@")
+    head, slash, last = repository.rpartition("/")
+    return f"{head}{slash}{last.partition(':')[0]}{at}{digest}"
+
+
+def _parameter_count(value: Any) -> Any:
+    """``9B`` and ``9.0B`` are one number; anything else is left as it is."""
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([KMBT])\s*", str(value), re.IGNORECASE)
+    if not match:
+        return value
+    return (float(match.group(1)), match.group(2).upper())
+
+
+def _quantization_name(value: Any) -> Any:
+    """The level itself, without the manifest's remark: ``Q4_K_M (embeddings Q8)``."""
+    if not isinstance(value, str):
+        return value
+    return value.partition("(")[0].strip().upper()
+
+
 def evaluate_drift(manifest: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
     validate_manifest(manifest)
     models = _model_index(snapshot)
@@ -207,10 +276,20 @@ def evaluate_drift(manifest: dict[str, Any], snapshot: dict[str, Any]) -> dict[s
             comparisons = {
                 "digest": (found.get("digest"), artifact["digest"]),
                 "size": (found.get("size"), artifact["size_bytes"]),
-                "family": (details.get("family"), artifact["family"]),
-                "parameter_size": (details.get("parameter_size"), artifact["parameter_size"]),
-                "quantization": (details.get("quantization_level"), artifact["quantization"]),
             }
+            # The digest decides which model this is. Family, size class and
+            # quantization are Ollama's description of that same content, so
+            # they only say something once the digest differs.
+            if found.get("digest") != artifact["digest"]:
+                comparisons["family"] = (details.get("family"), artifact["family"])
+                comparisons["parameter_size"] = (
+                    _parameter_count(details.get("parameter_size")),
+                    _parameter_count(artifact["parameter_size"]),
+                )
+                comparisons["quantization"] = (
+                    _quantization_name(details.get("quantization_level")),
+                    _quantization_name(artifact["quantization"]),
+                )
             codes.extend(
                 f"model_{field}_changed"
                 for field, (actual, expected) in comparisons.items()
@@ -227,8 +306,11 @@ def evaluate_drift(manifest: dict[str, Any], snapshot: dict[str, Any]) -> dict[s
         runtime_codes.append("ollama_image_reference_changed")
     if runtime.get("image_id") != expected_runtime["ollama_image_id"]:
         runtime_codes.append("ollama_image_id_changed")
-    repo_digests = runtime.get("repo_digests", [])
-    if expected_runtime["ollama_repo_digest"] not in repo_digests:
+    if runtime.get("image_inspect_failed"):
+        runtime_codes.append("ollama_image_inspect_failed")
+    elif _repository_digest(expected_runtime["ollama_repo_digest"]) not in {
+        _repository_digest(str(reference)) for reference in runtime.get("repo_digests") or []
+    }:
         runtime_codes.append("ollama_repo_digest_unknown")
     actual_env = set(runtime.get("environment", []))
     for key, value in expected_runtime["environment"].items():
@@ -454,7 +536,13 @@ def command_check(args: argparse.Namespace) -> int:
         snapshot = (
             read_json(args.snapshot)
             if args.snapshot
-            else collect_snapshot(args.base_url, args.container, expected_gpu_uuid)
+            else collect_snapshot(
+                args.base_url,
+                service_container(args.service)
+                if getattr(args, "service", None)
+                else args.container,
+                expected_gpu_uuid,
+            )
         )
         status = evaluate_drift(manifest, snapshot)
     except Exception as exc:
@@ -538,6 +626,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--manifest", type=Path, required=True)
     check.add_argument("--base-url", default="http://127.0.0.1:11434")
     check.add_argument("--container", default="ghidra-ollama-1")
+    check.add_argument("--service", help="inspect this swarm service's container instead")
     check.add_argument(
         "--expected-gpu-uuid",
         help="verify this GPU UUID instead of the manifest's approved_host.gpu_uuid pin",

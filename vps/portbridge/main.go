@@ -1,3 +1,7 @@
+// Listen with plain TCP, as before: go 1.24 or newer in go.mod would otherwise
+// turn on Multipath TCP for net.Listen.
+//go:debug multipathtcp=0
+
 // portbridge — forward many TCP/UDP ports in a single container.
 //
 // It replaces a pile of one-per-port `socat` services. Rules are read from the
@@ -506,10 +510,37 @@ func pipeTCP(client net.Conn, r rule, cl *connLogger) {
 			}
 		}
 	}
-	done := make(chan struct{}, 2)
-	go func() { io.Copy(up, client); done <- struct{}{} }()
-	go func() { io.Copy(client, up); done <- struct{}{} }()
-	<-done
+	relayTCP(client, up, halfCloseDrain)
+}
+
+// halfCloseDrain is how long the upstream may still answer once the client has
+// finished sending.
+const halfCloseDrain = 30 * time.Second
+
+// relayTCP copies both ways until the upstream is done. A client that only
+// finishes sending still gets the reply: the end of its stream is passed on and
+// the upstream has drain left to answer. An error from the client ends the
+// connection at once. The caller closes both connections.
+func relayTCP(client, up net.Conn, drain time.Duration) {
+	sent := make(chan error, 1)
+	received := make(chan struct{})
+	go func() { _, err := io.Copy(up, client); sent <- err }()
+	go func() { io.Copy(client, up); close(received) }()
+	select {
+	case <-received:
+		return
+	case err := <-sent:
+		half, ok := up.(interface{ CloseWrite() error })
+		if err != nil || !ok || half.CloseWrite() != nil {
+			return
+		}
+	}
+	timer := time.NewTimer(drain)
+	defer timer.Stop()
+	select {
+	case <-received:
+	case <-timer.C:
+	}
 }
 
 // proxyV1Header builds a HAProxy PROXY-protocol v1 header line describing the

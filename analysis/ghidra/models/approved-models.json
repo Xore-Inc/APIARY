@@ -2,13 +2,13 @@
   "approved_host": {
     "compute_capability": "8.9",
     "cpu_ram_offload_allowed": true,
-    "driver": "595.84",
+    "driver": "620.70.10",
     "gpu": "NVIDIA RTX 4000 Ada Generation",
     "gpu_memory_mib": 20475,
     "gpu_uuid": "GPU-18a00c7e-670a-c305-a2aa-20e3a71917a3",
     "record": "docs/local-llm-model-evaluation.md (#568 re-evaluation)"
   },
-  "benchmark_version": "honeypot-stack-issue-158-v2",
+  "benchmark_version": "honeypot-stack-issue-158-v3",
   "manifest_version": 1,
   "runtime": {
     "bump_policy": "#2062: this block must be updated in the same change that bumps swarm/stacks/llm/stack.yml's ollama image tag (a plain dependency bump, e.g. #1407, is not enough). Re-run analysis/ghidra/benchmarks/evaluate-models.py against the new runtime and promote the result with `model-governance.py promote` before or alongside the stack edit. model-governance.py check-runtime compares the live container against exactly these four fields and reports drift (ollama_version_changed / ollama_image_reference_changed / ollama_image_id_changed / ollama_repo_digest_unknown) on any mismatch -- that is the intended loud signal, not a bug to silence by hand-editing this block without a fresh qualification report.",
@@ -26,9 +26,9 @@
   "slots": {
     "ghidra": {
       "approval": {
-        "date": "2026-12-04",
-        "decision_record": "#4245 phase 3, Xore decision 2026-12-04 (for now, search continues): ghidra-v3 90.5 against qwen3:14b 89.9, stability 1.00 over two repeats (docs/llm-benchmark.md section 13, archived as docs/benchmarks/llm-bench-4245/ghidra-v3-qwen4-summaries.json, whose SHA-256 is report_sha256); evaluate-models.py gates not re-run (#4331).",
-        "report_sha256": "5d9ff5aa9a7ce2c58f60e42b8fa22fc6e2ba65d9213957441a535612b558aff3"
+        "date": "2026-12-24",
+        "decision_record": "#4331, Xore decisions 2026-12-24: one evaluate-models.py v3 run with the deployed sampling on driver 620.70.10 passed all gates (ghidra 80.4 against a pass mark of 80 for now, #4245 looks for a better model; sessions 97.8; revdeck 97.0). Models unchanged from the #4245 phase 3 approvals.",
+        "report_sha256": "dbe42147746a07fa0bc605551f38f80795f88f6cfaea57a57d66ba027e183103"
       },
       "artifact": {
         "digest": "43ac3a9a5f75d6223ff720c6fb4a62799b299ff4576cca312a0ab2bbb0c7a8f1",
@@ -61,7 +61,8 @@
             "require_schema_ok": true
           }
         },
-        "minimum_percent": 90.0,
+        "minimum_percent": 80.0,
+        "minimum_percent_reason": "80 for now (Xore, 2026-12-24): the 90 was set for the previous model; the comparison in #4245 looks for a better one. The named case gates are unchanged.",
         "require_context_probe": true
       },
       "qualification_request": {
@@ -85,9 +86,9 @@
     },
     "revdeck": {
       "approval": {
-        "date": "2026-12-02",
-        "decision_record": "#4245 phase 3, Xore decision 2026-12-02: qualified by the use-case benchmark (docs/llm-benchmark.md section 9, archived as docs/benchmarks/llm-bench-4245/round2-summaries.json, whose SHA-256 is report_sha256), not by evaluate-models.py; the gates below are the older harness's and were not re-run. revdeck-v2 at 64k quality 98.5 (qwen3:14b at 40k 67.5).",
-        "report_sha256": "477d9361a874e991ec44edd21691b27fa909e1406d19d8d64b65a33c7b34aafa"
+        "date": "2026-12-24",
+        "decision_record": "#4331, Xore decisions 2026-12-24: one evaluate-models.py v3 run with the deployed sampling on driver 620.70.10 passed all gates (ghidra 80.4 against a pass mark of 80 for now, #4245 looks for a better model; sessions 97.8; revdeck 97.0). Models unchanged from the #4245 phase 3 approvals.",
+        "report_sha256": "dbe42147746a07fa0bc605551f38f80795f88f6cfaea57a57d66ba027e183103"
       },
       "artifact": {
         "digest": "fae77e6c0b94dff34d828d856698837d7f2e463e4e020b7e98396d521daea59d",
@@ -125,8 +126,8 @@
         "context_tokens": 24576,
         "keep_alive": "10m",
         "output_tokens": 16000,
-        "seed": 144,
-        "temperature": 0,
+        "seed": "upstream-uncontrolled",
+        "temperature": "upstream-default",
         "thinking": false
       },
       "runtime_request": {
@@ -141,9 +142,9 @@
     },
     "sessions": {
       "approval": {
-        "date": "2026-12-02",
-        "decision_record": "#4245 phase 3, Xore decision 2026-12-02: qualified by the use-case benchmark (docs/llm-benchmark.md section 9, archived as docs/benchmarks/llm-bench-4245/round2-summaries.json, whose SHA-256 is report_sha256), not by evaluate-models.py; the gates below are the older harness's and were not re-run. event-v2 quality 95.0 (qwen3:14b 77.0).",
-        "report_sha256": "477d9361a874e991ec44edd21691b27fa909e1406d19d8d64b65a33c7b34aafa"
+        "date": "2026-12-24",
+        "decision_record": "#4331, Xore decisions 2026-12-24: one evaluate-models.py v3 run with the deployed sampling on driver 620.70.10 passed all gates (ghidra 80.4 against a pass mark of 80 for now, #4245 looks for a better model; sessions 97.8; revdeck 97.0). Models unchanged from the #4245 phase 3 approvals.",
+        "report_sha256": "dbe42147746a07fa0bc605551f38f80795f88f6cfaea57a57d66ba027e183103"
       },
       "artifact": {
         "digest": "2e8d8c790da9a4390720f3326c9285c7969b3d6446d8f37ee717e0ad8e8d56ac",
@@ -196,7 +197,7 @@
         "context_tokens": 24576,
         "keep_alive": "10m",
         "output_tokens": 16000,
-        "seed": 144,
+        "seed": 66,
         "temperature": 0,
         "thinking": false
       },

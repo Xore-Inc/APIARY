@@ -20,7 +20,7 @@
 #   sbom           package list and scan by digest, kept on the homeserver (#3321)
 #   stamp          passes the commit as GIT_SHA, for a Dockerfile that declares it (#3315)
 #   boot_smoke     starts the image and waits for it; needs its own step in containers.yml (#3316)
-#                  No row uses these three since the backend moved to its own repository.
+#                  No row uses sbom and stamp since the backend moved to its own repository.
 images:
   # backend-service and services-adapter are published by Xore-Inc/apiary-backend (#4111),
   # never by both.
@@ -79,22 +79,19 @@ images:
     context: analysis/ghidra/service
   - image: ghidra-statictools
     context: analysis/ghidra/statictools
-  - image: ghosts-api
-    context: sandbox/ghosts
-    dockerfile: Dockerfile.api-prep
-  - image: ghosts-client
-    context: sandbox/ghosts
-    dockerfile: Dockerfile.client-prep
+    # #4740: the built image is run once, offline, to compare its evidence with
+    # the committed baseline.
+    boot_smoke: true
+  # ghosts-api, ghosts-client, inetsim and sandbox-tcpdump are published by
+  # Xore-Inc/apiary-sandbox (#4111), never by both.
   - image: hellpot
     context: arcane/home/honeypot-hellpot/hellpot
   - image: geoipupdate
     context: arcane/home/honeypot-init/geoipupdate
+  - image: threat-cidrs-refresh
+    context: arcane/home/honeypot-init/threat-cidrs
   - image: honeyfs-implant
     context: arcane/home/honeypot-cowrie/honeyfs-implant
-  - image: inetsim
-    context: sandbox/windows/gateway/inetsim
-  - image: sandbox-tcpdump
-    context: sandbox/windows/gateway/tcpdump
   - image: mailoney
     context: arcane/home/honeypot-mailoney/mailoney
   - image: ml-worker

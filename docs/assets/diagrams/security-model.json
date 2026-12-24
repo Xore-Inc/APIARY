@@ -1,0 +1,29 @@
+{
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {"title": "Who can reach what", "quality_profile": "showcase", "description": "Attackers reach the public server and the sensors, which hand over only log files. Analysts reach only the dashboard, which sends signed requests to the backend. The sandbox receives only the hash of a file."},
+ "components": [
+  {"id": "attackers", "type": "external", "label": "Attackers", "sublabel": "internet", "pos": [20, 30], "size": [190, 64], "narrow": [12, 20], "narrow_size": [152, 60]},
+  {"id": "relay", "type": "cloud", "label": "Public server", "sublabel": "relays, records", "pos": [20, 170], "size": [190, 64], "narrow": [12, 150], "narrow_size": [152, 60]},
+  {"id": "sensors", "type": "security", "label": "Sensors", "sublabel": "own network each", "pos": [20, 310], "size": [190, 64], "narrow": [12, 280], "narrow_size": [152, 60]},
+  {"id": "workers", "type": "backend", "label": "Workers", "sublabel": "read the log files", "pos": [300, 310], "size": [190, 64], "narrow": [12, 430], "narrow_size": [152, 60]},
+  {"id": "es", "type": "database", "label": "Elasticsearch", "sublabel": "one account per program", "pos": [300, 440], "size": [190, 64], "narrow": [12, 545], "narrow_size": [152, 60]},
+  {"id": "analyst", "type": "external", "label": "Analyst", "sublabel": "viewer or admin", "pos": [580, 30], "size": [190, 64], "narrow": [188, 20], "narrow_size": [152, 60]},
+  {"id": "dashboard", "type": "frontend", "label": "Dashboard", "sublabel": "holds no data", "pos": [580, 170], "size": [190, 64], "narrow": [188, 150], "narrow_size": [152, 60]},
+  {"id": "api", "type": "backend", "label": "Backend API", "sublabel": "checks every request", "pos": [580, 310], "size": [190, 64], "narrow": [188, 280], "narrow_size": [152, 60]},
+  {"id": "sandbox", "type": "security", "label": "Sandbox", "sublabel": "throwaway machine", "pos": [580, 470], "size": [190, 64], "narrow": [188, 430], "narrow_size": [152, 60]}
+ ],
+ "boundaries": [
+  {"kind": "region", "label": "Treated as hostile", "wraps": ["relay", "sensors"], "pad": 16}
+ ],
+ "connections": [
+  {"from": "attackers", "to": "relay", "label": "open ports", "variant": "emphasis"},
+  {"from": "relay", "to": "sensors", "label": "tunnel", "variant": "emphasis"},
+  {"from": "sensors", "to": "workers", "label": "log files", "variant": "emphasis"},
+  {"from": "workers", "to": "es", "label": "events", "variant": "emphasis"},
+  {"from": "analyst", "to": "dashboard", "label": "sign-in"},
+  {"from": "dashboard", "to": "api", "label": "signed request"},
+  {"from": "api", "to": "es", "label": "query"},
+  {"from": "api", "to": "sandbox", "label": "file hash only", "variant": "security"}
+ ]
+}

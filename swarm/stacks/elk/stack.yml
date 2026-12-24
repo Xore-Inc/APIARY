@@ -161,7 +161,8 @@ services:
       labels: *labels
 
   evebox:
-    image: ghcr.io/xore-inc/base-evebox:0.32.0@sha256:25b955f1ec416ec8845d1d0705655fabf3ab3d2d9243bb506c74d3fb6ad61e82
+    image: ghcr.io/xore-inc/base-evebox:0.32.0@sha256:af3f5233ce116d2c8badd15b5f1992254484f774f5cff25e0b692e15011baf15
+    user: "65534:65534"
     command:
       - sh
       - -c
@@ -173,8 +174,8 @@ services:
     environment:
       EVEBOX_ELASTICSEARCH_CACERT: /etc/apiary/es-ca/ca.crt
     secrets:
-      - {source: evebox_es_username, target: es_username, mode: 0400}
-      - {source: evebox_es_password, target: es_password, mode: 0400}
+      - {source: evebox_es_username, target: es_username, uid: "65534", gid: "65534", mode: 0400}
+      - {source: evebox_es_password, target: es_password, uid: "65534", gid: "65534", mode: 0400}
     ports:
       # Host mode binds every address of the node; home-swarm-host-guard
       # admits only the VPS hub (the edge-evebox stack).
@@ -216,12 +217,18 @@ services:
         # #3170: seed before the loop so a cold start against a large
         # backlog never reads as dead before the first pass can finish.
         touch /tmp/.pcap-sync-heartbeat
+        # #5272: the heartbeat stands still while a copy fails, so a folder
+        # this user cannot write turns the service unhealthy.
+        failed=0
+        beat() { [ "$$before$$failed" != 00 ] || touch /tmp/.pcap-sync-heartbeat; }
         while true; do
+          before=$$failed
+          failed=0
           newest=$$(ls -t /src 2>/dev/null | head -1)
           for f in /src/*.pcap.*; do
             # #3170: per-file, not per-pass -- a long in-flight pass must
             # never read as a wedged loop.
-            touch /tmp/.pcap-sync-heartbeat
+            beat
             [ -e "$$f" ] || continue
             n=$$(basename "$$f")
             [ "$$n" = "$$newest" ] && continue
@@ -252,7 +259,7 @@ services:
               # file that was never staged, every pass forever, since a
               # failed cp never creates /dst/$$n to mark the file done.
               # Nothing to stage for an empty file; write it directly.
-              : > "/dst/$$n"
+              : > "/dst/$$n" || { failed=1; continue; }
               touch -r "$$f" "/dst/$$n" 2>/dev/null
               continue
             fi
@@ -269,7 +276,11 @@ services:
             # dd exits without producing it; falls through to retry next
             # pass instead of cp failing against a path never created.
             if [ -e "$$stage" ] && [ "$$have" -ge "$$size" ]; then
-              cp -p "$$stage" "/dst/$$n" && touch -r "$$f" "/dst/$$n" 2>/dev/null
+              if cp -p "$$stage" "/dst/$$n"; then
+                touch -r "$$f" "/dst/$$n" 2>/dev/null
+              else
+                failed=1
+              fi
               rm -f "$$stage"
             fi
           done
@@ -299,7 +310,7 @@ services:
           # /src is fresh -- /src freshness alone can't tell a live sync
           # loop from one wedged mid-pass (e.g. on a stuck du/mount), so a
           # hang here previously read healthy forever.
-          touch /tmp/.pcap-sync-heartbeat
+          [ "$$failed" -ne 0 ] || touch /tmp/.pcap-sync-heartbeat
           sleep 30
         done
     environment:
@@ -324,8 +335,10 @@ services:
       timeout: 20s
       retries: 3
       start_period: 60s
+    # The owner of both folders (log-init chowns /dst to it), so no
+    # DAC_OVERRIDE (#5272).
+    user: "998:998"
     cap_drop: [ALL]
-    cap_add: [DAC_OVERRIDE]
     deploy:
       <<: *deploy
       update_config:
@@ -343,7 +356,7 @@ services:
       labels: *labels
 
   arkime-capture:
-    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:e9be09a20b6940a80c76b8e944e5255c859aeac12766af5cee9750339b5f1f2c
     user: "nobody:daemon"
     command:
       - sh
@@ -418,7 +431,7 @@ services:
       labels: *labels
 
   arkime-viewer:
-    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:500b086dfa4acda0211a0fdc58e4ea9fdd30053aeeda90703d4f8c96c0ef3003
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:e9be09a20b6940a80c76b8e944e5255c859aeac12766af5cee9750339b5f1f2c
     command:
       - sh
       - -c
@@ -431,9 +444,11 @@ services:
     environment:
       <<: *arkime-env
       ARKIME__pcapDir: /opt/arkime/raw
+    # The same user as capture (#5272); the files it reads are world readable.
+    user: nobody:daemon
     secrets:
-      - {source: arkime_viewer_es_basic_auth, target: arkime_es_basic_auth, mode: 0400}
-      - {source: arkime_password_secret, target: arkime_password_secret, mode: 0400}
+      - {source: arkime_viewer_es_basic_auth, target: arkime_es_basic_auth, uid: "65534", gid: "1", mode: 0400}
+      - {source: arkime_password_secret, target: arkime_password_secret, uid: "65534", gid: "1", mode: 0400}
     configs:
       - source: arkime_config
         target: /opt/arkime/etc/config.ini
@@ -447,7 +462,9 @@ services:
       - *es-ca
       - *geoip
       - *arkime-raw
-      - *arkime-pcap
+      # Read only: as root without capabilities the viewer could not write
+      # here either, and it must not start to delete recordings now.
+      - {type: volume, source: arkime-pcap, target: /opt/arkime/pcap, read_only: true}
       - *markers
     networks:
       es: {}
@@ -482,6 +499,7 @@ services:
 
   extracted-file-importer:
     image: ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165
+    user: "65534:65534"
     read_only: true
     command:
       - sh
@@ -500,8 +518,8 @@ services:
       STATE_PATH: /state/extracted-files.json
       IMPORT_INTERVAL: "60"
     secrets:
-      - {source: extracted_files_es_username, target: es_username, mode: 0400}
-      - {source: extracted_files_es_password, target: es_password, mode: 0400}
+      - {source: extracted_files_es_username, target: es_username, uid: "65534", gid: "65534", mode: 0400}
+      - {source: extracted_files_es_password, target: es_password, uid: "65534", gid: "65534", mode: 0400}
     configs:
       - source: importer_script
         target: /app/extracted-file-importer.py

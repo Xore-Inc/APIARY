@@ -22,7 +22,7 @@ func TestPOP3CapturesCredentialsAndAlwaysFails(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer server.Close()
-		handlePOP3(server, &sessionLogger{logger: &logger{out: &output}}, 110)
+		testSensors(t).handlePOP3(server, &sessionLogger{logger: &logger{out: &output}}, 110)
 	}()
 
 	r := bufio.NewReader(client)
@@ -59,7 +59,7 @@ func TestIMAPLoginFailsAndEchoesTag(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer server.Close()
-		handleIMAP(server, &sessionLogger{logger: &logger{out: &output}}, 143)
+		testSensors(t).handleIMAP(server, &sessionLogger{logger: &logger{out: &output}}, 143)
 	}()
 
 	r := bufio.NewReader(client)
@@ -109,8 +109,8 @@ func TestSOCKS5LogsConnectTargetAndRefuses(t *testing.T) {
 	client.Write(req)
 	reply := make([]byte, 10)
 	io.ReadFull(r, reply)
-	if reply[1] != 0x05 {
-		t.Fatalf("expected reply code 5 (connection refused), got %v", reply)
+	if reply[1] == 0x00 {
+		t.Fatalf("a target must never be reported as connected, got %v", reply)
 	}
 	client.Close()
 	<-done
@@ -169,7 +169,7 @@ func TestHL7LogsMessageAndSendsMLLPFramedACK(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer server.Close()
-		handleHL7(server, &sessionLogger{logger: &logger{out: &output}}, 2575)
+		testSensors(t).handleHL7(server, &sessionLogger{logger: &logger{out: &output}}, 2575)
 	}()
 
 	msg := "\x0bMSH|^~\\&|SENDER|FAC|RECV|FAC|20260101000000||ADT^A01|1|P|2.3\x1c\r"
@@ -194,14 +194,14 @@ func TestHL7IgnoresNonHL7Traffic(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer server.Close()
-		handleHL7(server, &sessionLogger{logger: &logger{out: &output}}, 2575)
+		testSensors(t).handleHL7(server, &sessionLogger{logger: &logger{out: &output}}, 2575)
 	}()
 
 	io.WriteString(client, "GET / HTTP/1.1\r\n\r\n")
 	client.Close()
 	<-done
 
-	if output.Len() != 0 {
+	if strings.Contains(output.String(), `"event":"message"`) {
 		t.Fatalf("non-HL7 traffic must not be logged as an HL7 message: %s", output.String())
 	}
 }

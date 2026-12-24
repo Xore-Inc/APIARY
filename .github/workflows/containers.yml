@@ -550,37 +550,20 @@ jobs:
           echo "boot-smoke target for $IMAGE: $image_id"
           echo "image_id=$image_id" >>"$GITHUB_OUTPUT"
 
-      - name: "Boot-smoke backend-service (#3316)"
-        if: matrix.boot_smoke == true && matrix.image == 'backend-service'
+      # #4740: an analyzer upgrade can lose evidence while the service stays
+      # healthy. Generated harmless files only, and no network.
+      - name: "Compare the static tools' evidence with the baseline (#4740)"
+        if: matrix.boot_smoke == true && matrix.image == 'ghidra-statictools'
         env:
           IMAGE_ID: ${{ steps.bootsmoke.outputs.image_id }}
         run: |
           set -euo pipefail
-          # A real token rather than APIARY_ALLOW_UNAUTH_DEV=1, so the smoke
-          # walks the production boot path -- the #2183 gate satisfied the
-          # way a deployment satisfies it -- and the log is not full of the
-          # override's warning. Throwaway and loopback-only; generated so
-          # the value is obviously not a credential in the tree.
-          token=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-          # The trust modes stay unset, so their defaults are what boots:
-          # they need the dashboard's public key and an audience. The private
-          # half is never written anywhere.
-          public_key=$(openssl genpkey -algorithm ed25519 -outform DER \
-            | openssl pkey -inform DER -pubout -outform DER | base64 -w0)
-          # #3700: run-scoped names (both smokes), so concurrent runs on one
-          # self-hosted runner never trip the script's refuse-to-reuse guard.
-          scripts/boot-smoke-image.sh \
-            --image-id "$IMAGE_ID" \
-            --name "ci-bootsmoke-backend-service-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            --container-port 8081 \
-            --health-timeout 120 \
-            --stub-es-env ELASTICSEARCH_URL \
-            --env "SERVICE_TOKEN=$token" \
-            --env "ACTOR_ASSERTION_PUBLIC_KEY=$public_key" \
-            --env "IDENTITY_AUDIENCE=apiary-backend:smoke" \
-            --expect-status 'backend liveness (/healthz)' /healthz 200 \
-            --expect-json 'backend readiness against the stub ES (/readyz)' /readyz \
-              'd["ready"] is True and d["cluster"] == "green"'
+          docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp \
+            --env PYTHONDONTWRITEBYTECODE=1 --cap-drop ALL \
+            --security-opt no-new-privileges --memory 4g \
+            --volume "$PWD/analysis/ghidra/statictools/regression:/regression:ro,z" \
+            --entrypoint python3 "$IMAGE_ID" /regression/evidence_check.py \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
       # ---------------------------------------------------------------------
       # #3321: digest-bound SBOM for the dashboard images (backend-service
@@ -686,9 +669,61 @@ jobs:
           # than being clamped.
           retention-days: 90
 
+      # #5240: what the nightly build would bring to the digests that run.
+      - name: Install trivy
+        if: inputs.full
+        run: scripts/install-trivy.sh
+      - name: Compare the packages with the pinned images
+        if: inputs.full
+        env:
+          IMAGE: ${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          scripts/ci-retry.sh -- python3 scripts/container-image-repin.py
+          compare "$IMAGE" "$DIGEST" --out "$RUNNER_TEMP/repin/$IMAGE.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.full
+        with:
+          name: repin-${{ matrix.image }}
+          path: ${{ runner.temp }}/repin/
+          retention-days: 14
+
+      # #3512: what the attest job signs. A pull_request row pushes nothing.
+      - name: Record the digest for the attestation
+        if: github.event_name != 'pull_request'
+        env:
+          OWNER: ${{ github.repository_owner }}
+          IMAGE: ${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/attest"
+          printf '%s  ghcr.io/%s/honeypot-%s\n' "${DIGEST#sha256:}" "${OWNER,,}" "$IMAGE" >"$RUNNER_TEMP/attest/$IMAGE.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: attest-${{ matrix.image }}
+          path: ${{ runner.temp }}/attest/
+          overwrite: true
+
       - name: Log out of the registries
         if: always() && github.event_name != 'pull_request'
         run: scripts/registry-login.sh logout docker.io ghcr.io
+
+  # #3512: signs the build provenance of every digest the rows published. A job
+  # of its own, so that no job which builds holds the signing rights, and never
+  # for a pull request. A row that failed uploaded nothing; the others are
+  # signed. docs/CI-CD.md, "Build provenance".
+  attest:
+    name: Attest the published images
+    needs: [scope, build]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      needs.scope.result == 'success' && needs.build.result != 'skipped'
+    permissions:
+      id-token: write
+      attestations: write
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-attest.yml@e337a56837af92cc956524cab020d849ec7d48fd
 
   # #3311: the one required status check for this workflow. Matrix row names
   # carry a "(GitHub-hosted)" suffix on fallback days, so no row is a stable
@@ -755,7 +790,7 @@ jobs:
   containers-gate:
     name: Containers gate
     if: always()
-    needs: [scope, build, sandbox]
+    needs: [scope, build, attest, sandbox]
     runs-on: ${{ needs.scope.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     # No permissions block on purpose (#3313): this job only reads the
@@ -770,6 +805,7 @@ jobs:
           SCOPE: ${{ needs.scope.result }}
           COUNT: ${{ needs.scope.outputs.count }}
           BUILD: ${{ needs.build.result }}
+          ATTEST: ${{ needs.attest.result }}
           SANDBOX_CHANGED: ${{ needs.scope.outputs.sandbox }}
           SANDBOX: ${{ needs.sandbox.result }}
         run: |
@@ -777,8 +813,9 @@ jobs:
           [ "$COUNT" != "0" ] || want=skipped
           want_sandbox=success
           [ "$SANDBOX_CHANGED" != "false" ] || want_sandbox=skipped
-          if [ "$SCOPE" != "success" ] || [ "$BUILD" != "$want" ] || [ "$SANDBOX" != "$want_sandbox" ]; then
-            echo "::error::scope=$SCOPE images=$COUNT build=$BUILD (expected $want) sandbox=$SANDBOX (expected $want_sandbox)"
+          if [ "$SCOPE" != "success" ] || [ "$BUILD" != "$want" ] || [ "$SANDBOX" != "$want_sandbox" ] ||
+            [ "$ATTEST" = failure ] || [ "$ATTEST" = cancelled ]; then
+            echo "::error::scope=$SCOPE images=$COUNT build=$BUILD (expected $want) attest=$ATTEST sandbox=$SANDBOX (expected $want_sandbox)"
             exit 1
           fi
 
@@ -791,9 +828,11 @@ jobs:
   # from, the last commit that has one.
   digest-manifest:
     name: Image digest manifest
-    needs: [scope, build, sandbox]
+    needs: [scope, build, attest, sandbox]
+    # A digest whose attestation failed is not published (#3512).
     if: >-
       !cancelled() && github.event_name != 'pull_request' && !inputs.full && needs.scope.result == 'success' &&
+      needs.attest.result != 'failure' &&
       needs.sandbox.result != 'failure' && needs.sandbox.result != 'cancelled' &&
       (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.scope.outputs.count == '0'))
     runs-on: ${{ needs.scope.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
@@ -840,3 +879,75 @@ jobs:
           # Rollback needs the PREVIOUS manifest; 90 is the longest GitHub
           # allows, the same choice the SBOM artifacts make.
           retention-days: 90
+
+  # #5240: one branch per nightly build with the pins of every image that got
+  # newer packages. A row that failed uploads nothing and keeps its pin. The
+  # backup host opens the pull request; nothing here merges or deploys.
+  repin:
+    name: Push the re-pin of the product images
+    needs: [scope, build]
+    if: >-
+      !cancelled() && inputs.full && github.ref == 'refs/heads/main' &&
+      (needs.build.result == 'success' || needs.build.result == 'failure')
+    runs-on: ${{ needs.scope.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The text names the commits between the pinned image and this build.
+          fetch-depth: 0
+          # The last step pushes the branch.
+          persist-credentials: true
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+          python-version: "3.15.2"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: repin-*
+          path: ${{ runner.temp }}/repin
+          merge-multiple: true
+      - name: Move the pins
+        id: apply
+        run: |
+          set -euo pipefail
+          moved=$(uv run --no-project --python 3.15.2 --with pyyaml \
+            python scripts/container-image-repin.py apply --in "$RUNNER_TEMP/repin" --body "$RUNNER_TEMP/body.md")
+          echo "moved=$moved" >>"$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/body.md" >>"$GITHUB_STEP_SUMMARY"
+      - name: Log in to GHCR
+        if: steps.apply.outputs.moved != '[]'
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/registry-login.sh login ghcr.io
+      # `nightly` moves on tomorrow; a digest that is pinned keeps a tag.
+      - name: Tag the pinned digests
+        if: steps.apply.outputs.moved != '[]'
+        env:
+          MOVED: ${{ steps.apply.outputs.moved }}
+        run: |
+          set -euo pipefail
+          jq -r '.[] | "\(.image) \(.digest)"' <<<"$MOVED" | while read -r image digest; do
+            repository="ghcr.io/xore-inc/honeypot-$image"
+            scripts/ci-retry.sh -- docker buildx imagetools create --prefer-index=false \
+              --tag "$repository:nightly-$GITHUB_RUN_ID" "$repository@$digest"
+          done
+      - name: Push the branch
+        if: steps.apply.outputs.moved != '[]'
+        run: |
+          set -euo pipefail
+          branch="bump/images-$GITHUB_RUN_ID"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898296+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          { echo "chore(images): pin the nightly build's package updates"; echo; cat "$RUNNER_TEMP/body.md"; } >"$RUNNER_TEMP/message.txt"
+          git commit -qa --cleanup=verbatim -F "$RUNNER_TEMP/message.txt"
+          git push -q origin "$branch"
+      - name: Log out of the registries
+        if: always()
+        run: scripts/registry-login.sh logout docker.io ghcr.io

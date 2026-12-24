@@ -163,7 +163,7 @@ class Stats:
 
     def add_multipot(self, e):
         # Skip the sensor's own lifecycle markers.
-        if e.get("event") in ("listening", "multipot_started", "listen_error"):
+        if e.get("event") in ("listening", "multipot_started", "listen_error", "identity_missing"):
             return
         self.total += 1
         ip = e.get("src_ip")
