@@ -54,3 +54,14 @@ network interface and stay root with the one or two capabilities they need.
 
 The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
 "Rollback".
+
+## The pcap-sync user
+
+`pcap-sync` runs as 998:998, the owner of its source and target folders
+(#5272). Files it wrote as root change their owner once:
+
+```bash
+sudo find /opt/stacks/apiary/logs/arkime-raw -user root -exec chown 998:998 {} +
+```
+
+Way back: the previous revision; the owner can stay 998.

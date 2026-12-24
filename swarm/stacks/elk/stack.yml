@@ -325,8 +325,10 @@ services:
       timeout: 20s
       retries: 3
       start_period: 60s
+    # The owner of both folders (log-init chowns /dst to it), so no
+    # DAC_OVERRIDE (#5272).
+    user: "998:998"
     cap_drop: [ALL]
-    cap_add: [DAC_OVERRIDE]
     deploy:
       <<: *deploy
       update_config:
