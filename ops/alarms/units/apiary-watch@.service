@@ -8,5 +8,7 @@ Type=oneshot
 # The user with a logged-in gh; on the homeserver also in the docker group.
 User=xore
 Group=xore
+# /var/lib/apiary-watch, for what a watch remembers between two runs.
+StateDirectory=apiary-watch
 ExecStart=/usr/local/libexec/apiary-watch/apiary-watch %i
 TimeoutStartSec=600
