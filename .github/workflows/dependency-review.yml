@@ -2,6 +2,30 @@ name: Dependency review
 
 on:
   pull_request:
+    # What GitHub reads dependencies from.
+    paths:
+      - "**/go.mod"
+      - "**/go.sum"
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "**/bun.lock"
+      - "**/pnpm-lock.yaml"
+      - "**/yarn.lock"
+      - "**/pyproject.toml"
+      - "**/uv.lock"
+      - "**/requirements*.txt"
+      - "**/requirements*.lock"
+      - "**/pom.xml"
+      - "**/*.csproj"
+      - "**/packages.lock.json"
+      - ".github/workflows/**"
+      - ".github/actions/**"
+
+concurrency:
+  group: dependency-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 # #3313: job-scoped, workflow level defaults to none.
 permissions: {}

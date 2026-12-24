@@ -14,7 +14,7 @@ name: CI queue watch
 # fires (runs stay queued), which is the point.
 #
 # Deliberately NOT part of quality.yml: an in-pipeline alarm would wait
-# behind the very router dependency that stalls. Runs the repo's own
+# in the very queue that stalls. Runs the repo's own
 # scripts/ci-queue-watch.py so the detection logic is inspectable and
 # dry-runnable outside Actions (--dry-run validated against live queue
 # state for #2499: 18 runs parked beyond 60m detected mid-stall).
