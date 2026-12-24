@@ -53,15 +53,11 @@ updates:
   # list above, never extended past it) -- every other Dockerfile in this
   # tree got zero automated base-image update coverage at all. Now every
   # directory with a real `FROM <image>:<tag>` this tree has (`FROM
-  # scratch` stages need nothing). /sandbox/ghosts is included for
-  # completeness but its Dockerfile is non-standard-named
-  # (Dockerfile.client-win, not Dockerfile) -- left in since including it
-  # costs nothing if Dependabot's docker ecosystem doesn't discover that
-  # filename, but pulled out here rather than silently assumed to work.
+  # scratch` stages need nothing).
   - package-ecosystem: docker
     # #1502: repointed at arcane/home/honeypot-<name>/ for every directory
     # whose stack migrated there. analysis/ghidra, auth-events-worker,
-    # llm-worker, ml-worker, sandbox/ghosts stayed at their existing path
+    # llm-worker and ml-worker stayed at their existing path
     # (already self-contained before #1502); portbridge/vps/p0f/
     # vps/portbridge are VPS-side, out of scope, unchanged.
     directories:
@@ -84,8 +80,6 @@ updates:
       - /arcane/home/honeypot-rdp-honeypot/rdp-honeypot
       - /arcane/home/honeypot-sonicwall-sma/sonicwall-sma-honeypot
       - /arcane/home/honeypot-utilities/reporter
-      - /sandbox/ghosts
-      - /sandbox/windows/gateway/inetsim
       - /arcane/home/honeypot-dashboard/services-adapter
       - /arcane/home/honeypot-tanner/tanner/phpox
       - /arcane/home/honeypot-tanner/tanner/redis

@@ -1,8 +1,0 @@
-[Unit]
-Description=Apply honeypot sandbox result retention
-
-[Service]
-Type=oneshot
-EnvironmentFile=-/etc/default/honeypot-sandbox
-ExecStart=/usr/local/libexec/honeypot-sandbox/cleanup.sh
-UMask=0077

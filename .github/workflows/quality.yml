@@ -599,9 +599,6 @@ jobs:
       - name: OIDC redirect targets
         if: ${{ !cancelled() }}
         run: python scripts/validate-oidc-redirects.py
-      - name: GHOSTS vendored egress
-        if: ${{ !cancelled() }}
-        run: bash scripts/check-ghosts-vendored-egress.sh
 
       # #2458: the pointer-rot family (#2352, #2353, #2356/#2453, #2455,
       # #2357, five docs' worth invalidated by #1659) kept being fixed by
@@ -624,7 +621,7 @@ jobs:
         run: python scripts/check-docs-reachable.py
 
       # #3395: #2458 scans only README.md and docs/**, so the component
-      # trees under arcane/**, analysis/**, sandbox/** and branding/** were
+      # trees under arcane/**, analysis/** and branding/** were
       # never link-checked -- the agent-intrusion-corpus README's dead
       # `../../docs/...` hop (two levels short of a five-deep path) lived
       # there unnoticed. Whole-tree relative-link resolution. Fenced blocks
@@ -860,11 +857,8 @@ jobs:
           # the binary pays apt. No privilege class is added anywhere;
           # the install path is unchanged where it was required.
           command -v shellcheck >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y shellcheck; }
-          # A couple of sandbox/windows/packer/pxe/*.sh files are actually
-          # Python (named .sh to match their sibling shell scripts' calling
-          # convention, e.g. `packer trigger-callback... .sh`) -- filter to
-          # files whose own shebang names a shell, rather than assuming
-          # every *.sh is one, so bash -n/shellcheck don't choke on them.
+          # Only files whose own shebang names a shell: a *.sh may be another
+          # language.
           shell_scripts=()
           while IFS= read -r -d '' f; do
             read -r shebang < "$f" || true
@@ -890,11 +884,6 @@ jobs:
           docker compose -f arcane/home/honeypot-init/compose.yml config --quiet
           docker compose -f vps/docker-compose.yml config --quiet
           docker compose -f vps/apps/compose.yml config --quiet
-          # The sandbox gateway is never started here — it answers live malware
-          # on an isolated bridge that does not exist on a CI runner. Validating
-          # it still matters: run_sample.py shells out to this file mid-detonation,
-          # and a syntax error would surface as a failed run on the analysis host.
-          docker compose -f docker-compose.sandbox.yml config --quiet
           # The synthetic checks of the llm-worker image (the worker itself is
           # the swarm stack llm-worker). Without the profile `config` drops
           # the service.
@@ -1195,42 +1184,6 @@ jobs:
       - name: services-adapter allowlist enforcement
         if: ${{ !cancelled() }}
         run: python -m unittest discover -s arcane/home/honeypot-dashboard/services-adapter/tests -v
-      - name: Sandbox guest string-cleaning filter (#530)
-        if: ${{ !cancelled() }}
-        run: python3 sandbox/test_guest_clean_strings.py -v
-      - name: Sandbox Linux worker keeps a queued job when its lock is busy (#4443)
-        if: ${{ !cancelled() }}
-        run: python3 sandbox/test_worker_lock.py -v
-      - name: Sandbox Linux worker queue (#4582) and egress-gateway wait (#4641)
-        if: ${{ !cancelled() }}
-        run: python3 sandbox/test_worker_queue.py -v
-      - name: Sandbox network modes, egress verdict and readiness (#4102 phase 3)
-        if: ${{ !cancelled() }}
-        run: python3 -m unittest discover -s sandbox/netgw -p 'test_*.py' -v
-      - name: Sandbox Suricata over the run capture, its container and ruleset (#4369)
-        if: ${{ !cancelled() }}
-        run: python3 -m unittest discover -s sandbox/ids -p 'test_*.py' -v
-      # #2878: these two rows used to name test_extract_iocs.py (#482) and
-      # test_run_sample_golden_check.py (#100, #2023) individually, so the
-      # two delivery-check suites #2252 added next to them (Windows and
-      # GHOSTS) ran nowhere at all -- a regression test nothing runs is a
-      # file, not a check. Discovery instead, the way the worker suites
-      # are already run, so the next test_*.py dropped in these
-      # directories is picked up without a workflow edit. #2775's
-      # legacy-WinRM result test is the first to arrive that way.
-      - name: "Windows sandbox orchestrator suites (#482, #2023, #2252, #2775)"
-        if: ${{ !cancelled() }}
-        run: python3 -m unittest discover -s sandbox/windows/orchestrate -p 'test_*.py' -v
-
-      - name: GHOSTS sandbox orchestrator suites (#2252)
-        if: ${{ !cancelled() }}
-        run: python3 -m unittest discover -s sandbox/ghosts/orchestrate -p 'test_*.py' -v
-      - name: Sandbox VNC bridge read-only enforcement (#805)
-        if: ${{ !cancelled() }}
-        run: python3 sandbox/windows/vnc-bridge/tests/test_server.py
-      - name: Sandbox live view bridge, recorder and purge (#4220)
-        if: ${{ !cancelled() }}
-        run: python3 -m unittest discover -s sandbox/live/tests -v
       # #982's PKCE+TOTP login and Keycloak chaos suites drove the legacy
       # frontend-next BFF build and left with it (#3749). Porting them to
       # the apiary-dashboard image is #3750.
@@ -1273,15 +1226,7 @@ jobs:
       - name: Payload/artifact dedupe (#481/#528)
         if: ${{ !cancelled() }}
         run: |
-          # test_dedupe_payloads.py and test_cdc_dedup_prototype.py had
-          # zero CI coverage before this -- no workflow referenced either
-          # by name. Closing that gap alongside #528's own new modules
-          # rather than leaving it, since it's the same area of the tree
-          # and cheap to fix now that it's been noticed.
           python3 analysis/tests/test_dedupe_payloads.py -v
-          python3 analysis/tests/test_cdc_dedup_prototype.py -v
-          python3 analysis/tests/test_procmon_cdc_store.py -v
-          python3 analysis/tests/test_archive_diagnostics.py -v
 
       # #1984: analyze.py prints attacker-controlled fields into an
       # analyst's terminal -- the one place honeypot content reaches a
@@ -1470,8 +1415,7 @@ jobs:
           cache-dependency-path: "**/go.sum"
           # Same rule as in the go job above.
           cache: ${{ needs.plan.outputs.own != 'true' }}
-      # #2981: these used to be named individually, the same shape #2878
-      # fixed for sandbox/windows/orchestrate and sandbox/ghosts/orchestrate
+      # #2981: these used to be named individually
       # -- test_install_ci_runner_instances.py sat unwired and red for days
       # because nothing ran it, and two more files in this directory
       # (test_arcane_retry_failed_sync.py, test_audit_sensor_event_coverage.py)
@@ -1723,15 +1667,6 @@ jobs:
           # the real pipeline source, so its own test runs against the real
           # tree rather than fixtures -- proving that stays true.
           python analysis/ghidra/tests/test_full_capabilities.py
-          # CAPE worker's status.json discipline (#319 follow-up). No live
-          # CAPE involved -- see the test file's own docstring for why that
-          # stays with --selftest --round-trip (#318) instead.
-          python sandbox/cape/worker/tests/test_cape_worker.py
-      - name: Sandbox Linux guest interaction module (#4227)
-        if: ${{ !cancelled() }}
-        run: |
-          uv pip install pytest
-          python3 -m pytest sandbox/test_guest_interact.py -q
       # ml-worker/, personas/, and
       # services-adapter/ are all deployed by deploy.yml but had zero test
       # coverage wired into any workflow -- 189 tests across 11 files
