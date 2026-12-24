@@ -11,6 +11,12 @@ today (post dashboard-cutover #1628, 2026-08-22); everything below them is
 either a runbook, a design record, or a research note — labeled by what
 kind of truth it holds.
 
+## Start
+
+| Page | Covers |
+|---|---|
+| [start/quick-start.md](start/quick-start.md) | one decoy and its events on one empty test machine (data path only, no dashboard) |
+
 ## Pillars — what the system *is*
 
 | Page | Covers |
