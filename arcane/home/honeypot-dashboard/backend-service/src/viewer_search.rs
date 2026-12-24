@@ -645,9 +645,12 @@ boolean unchanged(String raw, Map p) {
     coded.append(code ? '1' : '0'); word.append(asciiWord(c) ? '1' : '0');
   }
   String t = low.toString(); int n = t.length();
+  if (t.indexOf('\\u') >= 0) { return false; }
   for (def name : p.replaced) {
     for (int at = t.indexOf(name); at >= 0; at = t.indexOf(name, at + 1)) {
-      if (at > 0 && word.charAt(at - 1) == (char)'1' && mark.charAt(at) == (char)'0') { continue; }
+      boolean escaped = false;
+      if (at >= 2 && t.charAt(at - 2) == (char)'\\') { char e = t.charAt(at - 1); escaped = e == (char)'n' || e == (char)'r' || e == (char)'t' || e == (char)'b' || e == (char)'f'; }
+      if (at > 0 && word.charAt(at - 1) == (char)'1' && mark.charAt(at) == (char)'0' && !escaped) { continue; }
       int k = at + name.length(); while (k < n && nameChar(t.charAt(k))) { k++; }
       int q = quoteAt(t, k);
       if (q > 0) { int after = blanks(t, k + q); if (separatorAt(t, after) || quoteAt(t, after) > 0 || emptyLine(t, after)) { k += q; } }
@@ -1440,6 +1443,7 @@ mod tests {
         ];
         for body in [
             "user=rowan&password=[redacted]&next=%2F", "user=rowan&%70assword=hush18", "csrf_token\"[redacted]&:hush19", "%70asswordspin \"hush20\"", "compass=sorrel",
+            "{\"p\\u0061ssword\":\"hush27\"}", "x\\npassword=hush28", "user\\u003dbob\\u0026password\\u003dhush29",
             "pass\r\n\r\nhush21", "{\"token\":\"hush22\"}", "spin> [redacted]thyme", "%26compass=umber", "token\\\"[redacted]\nviolet", "password%3D%22hush23",
         ] {
             docs.push(record("http-honeypot", json!({"credential_status": "extracted", "auth_type": "form", "body": body})));
