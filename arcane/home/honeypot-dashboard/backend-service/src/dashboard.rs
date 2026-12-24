@@ -354,7 +354,7 @@ pub async fn credential_pairs(
 ) -> Result<Json<CredentialPairs>, (StatusCode, String)> {
     let result = state
         .es
-        .search_agg(credential_pairs_body())
+        .search(credential_pairs_body())
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
     Ok(Json(CredentialPairs {
@@ -736,7 +736,7 @@ pub async fn dashboard(
                 Some(snapshot) if main_allowed.contains("sensors") => {
                     let recent = state
                         .es
-                        .search_agg(recent_sensors_body())
+                        .search(recent_sensors_body())
                         .await
                         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
                     Ok(with_recent_sensors(snapshot, &recent))
@@ -746,7 +746,7 @@ pub async fn dashboard(
                     if main_allowed.contains("points") {
                         state.observability.metrics.geo_live_fallbacks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
-                    state.es.search_agg(limit_aggs(main_body(), &main_allowed)).await
+                    state.es.search(limit_aggs(main_body(), &main_allowed)).await
                         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))
                 }
             }
@@ -760,7 +760,7 @@ pub async fn dashboard(
                 Some(snapshot) => Ok(snapshot),
                 None => state
                     .es
-                    .search_agg(limit_aggs(behavior_body(), &behavior_allowed))
+                    .search(limit_aggs(behavior_body(), &behavior_allowed))
                     .await
                     .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string())),
             }

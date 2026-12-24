@@ -19,9 +19,12 @@
 #     builder cache older than 7 days beyond BUILDER_RESERVED_SPACE (default 60GB)
 #     dangling images older than 7 days
 #
-# The checkout under _work/<repo> and the per-user toolchains (~/.rustup,
-# ~/.cargo, _work/_tool) are the warm caches that make these runners fast; they
-# are deliberately left alone. DRY_RUN=1 prints what would be removed.
+#   the engine of each CI account (provision-rootless-docker.sh), which nothing
+#   but that runner's jobs uses: images and builder cache older than 7 days
+#
+# The per-user toolchains and package caches (~/.rustup, ~/.cargo,
+# _work/_tool) are the warm caches that make these runners fast; they are
+# deliberately left alone. DRY_RUN=1 prints what would be removed.
 set -euo pipefail
 
 [[ ${EUID} -eq 0 ]] || {
@@ -62,6 +65,12 @@ for dir in "$root"/github-*runner*; do
   fi
   if [[ -d $dir/_work/_temp ]]; then
     run find "$dir/_work/_temp" -mindepth 1 -mtime +"$temp_days" -delete 2>/dev/null || true
+  fi
+  socket=/run/user/$(id -u "$user")/docker.sock
+  if [[ -S $socket ]]; then
+    say "$(basename "$dir"): pruning its own engine"
+    run runuser -u "$user" -- env DOCKER_HOST="unix://$socket" docker image prune -af --filter "until=$until_h" | tail -1
+    run runuser -u "$user" -- env DOCKER_HOST="unix://$socket" docker builder prune -f --filter "until=$until_h" | tail -1
   fi
 done
 

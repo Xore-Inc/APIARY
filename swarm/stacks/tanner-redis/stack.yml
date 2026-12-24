@@ -19,9 +19,8 @@
 # never published: portbridge forwards that public port to 10.8.0.2 for the
 # decoys.
 #
-# The Compose tanner_redis stays as the rollback (profile legacy, container
-# hp-tanner-redis kept stopped). README.md has the cutover and the rollback,
-# and why the honeypot-tanner project is never synced by Arcane (#3878).
+# README.md has the way back, and why the honeypot-tanner project is never
+# synced by Arcane (#3878).
 services:
   redis:
     image: ghcr.io/xore-inc/base-redis:8.12.2-alpine3.23@sha256:e44f95c12d3f2456181748288a3f4481b619bbdb30bd86d08b9d5700313c3d67

@@ -1,0 +1,29 @@
+{
+  "realm": "apiary",
+  "saved": "the settings the realm file had before the sign-in rules",
+  "parts": {
+    "token-roles": {
+      "apiary-dashboard-rewrite": {"every role of the account": true, "roles of other clients": []},
+      "arcane": {"every role of the account": true, "roles of other clients": []},
+      "arkime": {"every role of the account": true, "roles of other clients": []},
+      "auth-events-poller": {"every role of the account": true, "roles of other clients": []},
+      "evebox": {"every role of the account": true, "roles of other clients": []},
+      "kibana": {"every role of the account": true, "roles of other clients": []},
+      "tanner": {"every role of the account": true, "roles of other clients": []},
+      "traefik-dashboard": {"every role of the account": true, "roles of other clients": []}
+    },
+    "admin-role": {
+      "apiary-admin": ["realm-management:manage-users", "realm-management:query-users", "realm-management:view-users"]
+    },
+    "password-grant": {"admin-cli": true},
+    "second-factor": {
+      "auth-otp-form": "ALTERNATIVE",
+      "Browser - Conditional 2FA": "CONDITIONAL",
+      "webauthn-authenticator": "ALTERNATIVE",
+      "conditional-user-configured": "REQUIRED",
+      "conditional-credential": "REQUIRED",
+      "new accounts set up a code": true
+    },
+    "password-reset": {"Forgot password": true}
+  }
+}

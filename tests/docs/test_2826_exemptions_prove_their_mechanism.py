@@ -62,9 +62,10 @@ def build_root(tmp_path: pathlib.Path, *, maintenance_text: str | None = None) -
             local = home / stack.name
             (local / "analysis").mkdir(parents=True)
             (local / "analysis" / "log-maintenance.sh").write_text(maintenance_text)
-            shutil.copy(stack / "compose.yml", local / "compose.yml")
         else:
             (home / stack.name).symlink_to(stack)
+    for name in ("swarm", "vps"):
+        (root / name).symlink_to(REPO_ROOT / name)
 
     return root
 

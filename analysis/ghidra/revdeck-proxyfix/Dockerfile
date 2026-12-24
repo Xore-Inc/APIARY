@@ -19,7 +19,7 @@
 FROM scratch AS upstream
 ADD https://github.com/biniamf/ai-reverse-engineering.git#741520f4756f0e0758eba0faa0cd12a58220deca /
 
-FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:107d2f8c1697ee3deb118cfffa6a5a1afb64ee93774d5c6aac1922939583c02b
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -82,9 +82,8 @@ flowchart TB
     pages["Pages build<br/>(branding page and documentation)"]
   end
 
-  subgraph ciSelfHosted["honeypot-ci — self-hosted, docker-capable,<br/>not wired to pull_request by default"]
+  subgraph ciSelfHosted["honeypot-ci — self-hosted, a container engine per account,<br/>not wired to pull_request"]
     qualityHome["quality.yml paired jobs + home-flagged<br/>scripts-and-compose rows"]
-    containersHome["containers.yml — all image builds"]
     securityHome["security.yml — all CodeQL languages"]
     imageScanHome["image-security-scan.yml"]
   end
@@ -100,7 +99,7 @@ flowchart TB
   mainPush -.->|"those four workflows' ci-target jobs —<br/>only after passing the ci-router<br/>trust gate + heartbeat; pull_request needs<br/>repo variable CI_HOMESERVER_PRS,<br/>and forks can never qualify"| ciSelfHosted
 ```
 
-**`honeypot-ci` does not see `pull_request` by default, by design.** A
+**`honeypot-ci` does not see `pull_request`, by design.** A
 GitHub-hosted runner is a disposable, sandboxed VM torn down after the
 job; a self-hosted runner's job runs as a real process on real
 home-network infrastructure. A malicious test file in an unreviewed PR
@@ -303,13 +302,42 @@ fixed x/net and go-jose, with upstream's build flags and version string, and
 replaces `/bin/oauth2-proxy` in the upstream image. Review trigger: a new
 oauth2-proxy release built with a fixed Go.
 
+**Changed module (#5156).** `kibana` replaces the node modules the gate flags
+with their fixed releases, in place (the list is in the Dockerfile header). One
+of them is not the released module byte for byte: `domutils` 4.1.2 gets two
+lines at the end of its `dist/index.js`,
+
+```js
+export { isTag, isText, isComment, isCDATA, isDocument, hasChildren } from "domhandler";
+export function findOneChild(test, nodes) { return nodes.find(test); }
+```
+
+domutils 3 has no fixed release, and version 4 stopped passing on these seven
+names. `css-select` 5 uses the whole domutils namespace as its adapter and calls
+`adapter.isTag`, and `cheerio-select` 2 takes `isTag` from it, so with the
+released module every cheerio select throws; Kibana's reporting request
+validator and the security solution's feed adapter use cheerio. No release of
+cheerio or cheerio-select takes domutils 4 yet. The six type checks come from
+the module's own domhandler and `findOneChild` is version 3's one line; the code
+that fixes the findings (`getFeed`, `removeSubsets`) is the released 4.1.2
+unchanged. The build fails if the released module already exports one of the
+names or if one is missing afterwards, and its last step calls the users of
+domutils and axios with Kibana's own node (cheerio, htmlparser2, css-select,
+Kibana's reporting validator), compares with the answers of the upstream image,
+and runs the two fixed cases (a feed of nested items, `find()` below deeply
+nested elements) against a time limit. Review trigger: a Kibana release that
+ships these modules fixed, or cheerio and cheerio-select on domutils 4; then the
+two lines go.
+
 **What the gate measures.** A definition's own upstream `FROM` is measured at
 its output: once a consumer pins `ghcr.io/xore-inc/base-<name>:<tag>@sha256:...`,
 the full scan lists and scans that derived ref instead of the definition's
 input (`list-docker-base-images.py`, `collect_images()`). A definition no
 consumer pins keeps its upstream ref in the list, and any other file that
 still pulls the upstream ref keeps it there too. Nothing is exempted: every
-reference the repository pulls is scanned with the same flags.
+reference in the list is scanned with the same flags. A Swarm stack counts as a
+consumer too. Of the upstream images that stacks pull directly, two are not in
+the list yet (#5121).
 
 **The loop** (`.github/workflows/base-images.yml`, `scripts/base-images.py`):
 
@@ -1105,273 +1133,12 @@ must be kept identical to the same two values in `APIARY`'s `.env`,
 and an automated sync has no safe way to verify that a value it did not set
 is still correct.
 
-### honeypot-conpot (#258 proof of concept)
+### The other stacks
 
-`arcane/home/honeypot-conpot/compose.yml` runs as a third, separate Arcane-managed stack at
-`/opt/stacks/honeypot-conpot`: the six Conpot personas (base S7-200,
-S7-1200, S7-1500, IEC104, Guardian AST, Kamstrup) split out of
-`APIARY`'s monolithic compose file, as a proof of concept for #258.
-It has no hard ordering requirement against anything else:
-each persona polls its own marker file rather than joining a compose
-`depends_on` chain, so bringing the stack up through its Arcane-managed
-sync never blocks on or gates another project either way. See `arcane/home/honeypot-conpot/compose.yml`'s own header for
-what this proved about #258's open questions (no external networks/volumes
-needed for a standalone honeypot persona; `autoheal`, which watches by Docker
-label rather than by compose project, needs no changes at all).
-
-Log directories (`logs/conpot*`) and the `state/init-markers` mount are
-pre-existing host paths the "Synchronize APIARY source" rsync step already
-preserves; this stack does not create or own them, and has no `.env` of its
-own.
-
-### honeypot-cowrie, honeypot-multipot, honeypot-http, honeypot-dnp3 (#258)
-
-Four more standalone honeypots, split the same way as `honeypot-conpot` and
-for the same reason: each has no `depends_on` on any other service and its
-own fully private network, so no external network/volume treatment is
-needed. `arcane/home/honeypot-http/compose.yml` covers two services (`http-honeypot` and
-`api-honeypot`) in one stack -- they already share one build context and are
-already treated as one logical unit elsewhere (`scripts/reset-logs.sh`'s
-`http` target covers both). Synced through Arcane the same way as
-`honeypot-conpot`; all four are otherwise identical in shape. Same
-log-directory/`.env` posture as
-`honeypot-conpot` above.
-
-### honeypot-dashboard (#258)
-
-`arcane/home/honeypot-dashboard/compose.yml` runs as its own Arcane-managed stack at
-`/opt/stacks/honeypot-dashboard`; its own header lists the current service
-inventory (the legacy Go `dashboard` it once led with is gone — #1659 —
-and #1622 has since moved the original `backend-service` out to its own
-stack below). What drove keeping this tier in one project originally was
-that its members could not take the "own fully private network"
-treatment: they resolve `elasticsearch` and `filebeat` by service name
-over the shared `honeynet` network, and read/write named Docker volumes
-other stacks also touch -- `dionaea-lib`/`yara-results`
-(`arcane/home/honeypot-dionaea/compose.yml`'s `dionaea` and
-`arcane/home/honeypot-payload-analysis/compose.yml`'s `yara-scanner` write there,
-these services only read) and `dashboard-state` (shared both ways:
-the payload-analysis workers read/write retained script payloads under
-`/payloads/scripts`, the same subtree these services'
-`SCRIPT_PAYLOAD_DIR=/state/script-payloads` writes). Those resources are
-declared with an explicit shared `name:` in every compose file that
-touches them, the same mechanism
-`honeynet`/`es-data`/`evebox-config` already use to stay shared between
-projects.
-
-There is no Compose-enforced ordering in any of this — none of the shared
-resources are `external: true`, so whichever project touches them first
-just creates them — but standing the analysis plane up before this stack's
-first start (its importer/worker tiers read the same Elasticsearch
-instance) means real data to show immediately instead of booting against
-empty indices. On today's topology that ordering lives in the operator's
-cutover sequence ([ARCANE-GIT-SYNC.md](ARCANE-GIT-SYNC.md), "Cutover
-procedure"), not in a workflow file. `services-adapter-socket` was
-originally left private/unnamed to this stack (grepped every compose file
-at the time to confirm nothing else referenced it); #1622 (below) added a
-second consumer in a different project, so it now carries an explicit
-shared `name:` too, same mechanism as the other three.
-
-Per explicit instruction, this split did not preserve `dashboard-state`
-across the cutover -- the new stack starts with a fresh volume, and any
-alert/intelligence history in the old one is gone.
-
-Everything else that was still monolithic as of the earlier revision of
-this section (`dionaea`, `payload-dedupe`, `yara-scanner`, and the Tanner
-group) has since split out too -- see the `honeypot-dionaea`,
-`honeypot-payload-analysis` and `honeypot-tanner` sections below. Nothing
-remains in `APIARY`: the root `docker-compose.yml` is `services: {}`.
-
-#### Dashboard redeploy (#3749)
-
-The dashboard is Xore-Inc/apiary-dashboard, its own Arcane project
-(`apiary-dashboard`), pinned by release tag and digest in that project's
-host-local `.env`. A redeploy is an Arcane redeploy of that project; nothing
-is built on the host. `honeypot-dashboard` carries only
-`backend-service-mounted`.
-
-### honeypot-dashboard-backend (#1622)
-
-`arcane/home/honeypot-dashboard-backend/compose.yml` runs as its own
-Arcane-managed stack at `/opt/stacks/honeypot-dashboard-backend`, carrying
-just the modernization-port `backend-service` (moved out of
-`honeypot-dashboard` above, #1608's Rust request/response tier) so it can be
-restarted/redeployed without touching the dashboard tier or anything else in
-the combined stack -- the deployment-layer counterpart to #1608's
-`SERVE_MODE`/`BFF_INTERNAL_URL` cross-host application-code work.
-Since then the workers moved to `honeypot-backend-workers` (#3575) and the
-in-repo dashboard was removed (#3749), so `honeypot-dashboard` carries only
-`backend-service-mounted`.
-
-The dashboard (apiary-dashboard) still resolves
-`BACKEND_URL=http://backend-service:8081` because both stacks attach to the same explicitly-named `honeynet` bridge -- the same
-cross-project DNS mechanism described above. It also still mounts
-`dashboard-state`, `dionaea-lib`, and (new as of this split)
-`services-adapter-socket` by explicit shared `name:`, so it reads/writes the
-same underlying volumes as before the move.
-
-The Rust crate source (`backend-service/`) was **not** moved -- only this
-compose service definition -- so the new stack's `build:` context reaches
-into the sibling `honeypot-dashboard` directory
-(`../honeypot-dashboard/backend-service`). This is a considered choice, not
-an established repo pattern (no other `arcane/home/` stack references a
-build context outside its own directory): it works because Arcane's
-directory-aware sync materializes every stack under the same parent
-(`/var/dockge/stacks/<name>/`, see [`ARCANE-GIT-SYNC.md`](ARCANE-GIT-SYNC.md)),
-so the relative path resolves correctly as long as both stacks stay synced
-to the same host -- true of the current single-host topology, but it
-reintroduces a build-time coupling to `honeypot-dashboard`'s own directory
-that genuine cross-host deployment (the motivating case for both #1608 and
-#1622) would need to resolve first, e.g. by relocating the crate source to
-a path both stacks can reach independently. Flagged as a follow-up, not
-resolved by this split.
-
-`arcane/manifests/home-production.json` carries this stack's own
-`honeypot-dashboard-backend` entry (`syncDirectory: true`,
-`arcane/home/honeypot-dashboard-backend/compose.yml`) so both
-`scripts/install-homeserver.sh`'s `step_arcane_import_stacks` and the `home`
-job's manifest-driven compose-validation loop pick it up the same way as
-every other stack -- see `ARCANE-GIT-SYNC.md` for what actually triggers
-Arcane to sync/deploy a manifest entry (creating the sync is a manual,
-operator-triggered API call; being listed in the manifest alone does not
-deploy anything).
-
-### honeypot-utilities (#258)
-
-`arcane/home/honeypot-utilities/compose.yml` runs as its own Arcane-managed stack at
-`/opt/stacks/honeypot-utilities`, bundling `log-maintenance`, `autoheal`,
-and `reporter` -- the first #258 split that isn't one honeypot family. All
-three watch or act across the whole host rather than belonging to a single
-sensor: `log-maintenance` rotates every sensor's logs, `autoheal` restarts
-any container across *any* Compose project carrying the `autoheal=true`
-label (it watches Docker directly via `docker.sock` by label, daemon-wide,
-so it needed no changes for this or any earlier #258 split), and `reporter`
-tails every sensor's JSON log to (eventually, once explicitly authorized)
-report attacker IPs to AbuseIPDB.
-
-None of the three share a named volume or network with anything outside
-this stack, so their Arcane-managed sync carries no ordering requirement
-against any other stack.
-
-### honeypot-dionaea and honeypot-payload-analysis (#258)
-
-`arcane/home/honeypot-dionaea/compose.yml` (`dionaea` and `tftp-relay`) and
-`arcane/home/honeypot-payload-analysis/compose.yml` (`payload-dedupe` and `yara-scanner`)
-split into two separate Arcane-managed stacks, per explicit instruction rather than
-bundled together the way `dashboard`+`services-adapter` were. `dionaea` and
-`tftp-relay` stay paired -- `tftp-relay` has `depends_on: dionaea` and
-actually forwards TFTP traffic to it over `dionaea_net`, the one exception
-#235 carved out of "one honeypot per network."
-
-The split resource is `dionaea-lib`: `dionaea` writes captured
-binaries/bistreams there, `payload-dedupe`/`yara-scanner` in the other
-stack only read. Explicit shared `name:` in both compose files, same
-mechanism as everywhere else in #258. `payload-dedupe`/`yara-scanner` also
-still touch `dashboard-state` and `yara-results` (shared with
-`arcane/home/honeypot-dashboard/compose.yml`, unchanged by this split) and cowrie's
-downloads directory (a host bind mount, unaffected by which Compose
-project owns the container that writes to it).
-
-Neither stack imposes an ordering constraint on deployment: each reaches
-the host through its own Arcane-managed sync, and `dionaea-lib` is a
-non-external shared-name volume Compose creates if absent — whichever
-project touches it first just creates it. They have no cross-dependency;
-any writer-before-reader sync order observed on the host is convention,
-not mechanism.
-
-`scripts/reset-logs.sh` treats `dionaea` as a `SPLIT_TARGETS` entry like
-the other split honeypots. `payload-dedupe`/`yara-scanner` don't get their
-own CLI target -- there wasn't one before this split either -- but the
-script still stops/starts them (now via a dedicated
-`payload_analysis_compose` helper pointed at their own stack directory)
-whenever `cowrie` is targeted, same reasoning as before the split: they
-hold reads/hardlinks into `cowrie/downloads` that would race a concurrent
-wipe of that directory.
-
-### honeypot-tanner (#258)
-
-`arcane/home/honeypot-tanner/compose.yml` bundles the whole SNARE + TANNER web-app
-honeypot group (`tanner_docker`, `tanner_redis`, `tanner_phpox`,
-`tanner_api`, `tanner_web`, `tanner`, `snare`) into one stack at
-`/opt/stacks/honeypot-tanner` -- all seven form a single `depends_on`
-chain, so unlike every other group in this document they were never a
-candidate for splitting further. `tanner_local`, the network carrying all
-of it, was already wholly private to this group (confirmed by grepping
-every compose file), so it moved with them unchanged.
-
-The one resource this stack shares with anything outside itself is
-`snare-pages`: written by `honeypot-init`'s `snare-clone` job, read only by
-`snare` here, `external: true` in both the old monolithic file and this one
--- unaffected by the split. `autoheal` (`arcane/home/honeypot-utilities/compose.yml`)
-still restarts `tanner_docker`/`tanner_redis` on unhealthy via the
-`autoheal=true` label, same as always -- it needs no changes for this or
-any #258 split.
-
-No ordering requirement against other stacks: `snare-pages` is created by
-`honeypot-init`'s `snare-clone` job as an external volume, so provided
-that initial deploy landed first (the cutover sequencing in
-[ARCANE-GIT-SYNC.md](ARCANE-GIT-SYNC.md)), this stack's sync never blocks
-on or gates anything else. `scripts/reset-logs.sh` treats `tanner` as
-a `SPLIT_TARGETS` entry, same as `dionaea`; only `tanner`, `tanner_api`,
-`tanner_web`, and `snare` are stopped/started on a wipe (unchanged from
-before the split) -- `tanner_docker`/`tanner_redis`/`tanner_phpox` hold no
-open handles into the log directories this script wipes for this target.
-
-### honeypot-elk (#258)
-
-`arcane/home/honeypot-elk/compose.yml` bundles the ELK/analysis plane (`elasticsearch`,
-`kibana`, `filebeat`, `evebox`, `pcap-sync`, `arkime-pcap-init`,
-`arkime-capture`, `arkime-viewer`, `extracted-file-importer`, `zeek-proxy`)
-into one stack at `/opt/stacks/honeypot-elk` -- the last group
-that was still in the monolithic file. Kept together, not split further:
-they share the one Elasticsearch instance, the `arkime-pcap` volume and the
-host's `logs/` bind-mount tree, so splitting them apart would turn every one
-of those relationships into a cross-stack shared resource for services that
-only ever make sense running together.
-
-The shared-network story is narrower than it looks, and the count above is
-not "ten on `honeynet`". Seven of the ten declare `honeynet` explicitly
-(`elasticsearch`, `kibana`, `filebeat`, `evebox`, `arkime-capture`,
-`arkime-viewer`, `extracted-file-importer`); `elasticsearch` is additionally
-on `llm-data`. `pcap-sync` and `arkime-pcap-init` declare no `networks:` at
-all and so ride the project's implicit default network -- `pcap-sync` moves
-rotated pcaps through host bind-mounts and a marker file, and
-`arkime-pcap-init` is a one-shot `chown` of the `arkime-pcap` volume, so
-neither needs the shared network. `zeek-proxy` sets `network_mode: host`
-outright and reaches the sensor plane through host-published ports, which is
-the point of it.
-
-`honeynet` and `llm-data` get the usual explicit shared `name:` treatment.
-`es-data` does **not**, despite appearances: `honeypot-init`'s
-`elasticsearch-setup`/`arkime-init`/`honeypot-kibana-setup` jobs all talk
-to Elasticsearch purely over HTTP (`http://elasticsearch:9200` via
-`honeynet`), never touching the `es-data` volume directly (confirmed by
-grep -- no `es-data` reference anywhere in `arcane/home/honeypot-init/compose.yml`).
-`honeynet` is the actual shared resource; `es-data`, `evebox-config`, and
-`arkime-pcap` all stay private/unnamed. Per explicit instruction (same as
-`dashboard-state` in the dashboard split), this means a fresh, empty
-`es-data` volume on cutover -- every honeypot's indexed Elasticsearch
-history is not preserved across the split.
-
-(#1502 closed out both loose ends this split left behind. First, the
-ordering bug it surfaced -- every split stack building from absolute paths
-under `/opt/stacks/apiary`, fed by an rsync step that had itself run
-*after* those builds for years, quietly one deploy stale (#1103, dating
-back to the original #336 proof-of-concept) -- died with the
-build-from-checkout model entirely: #1502 relocated every build context
-into its own stack directory under `arcane/home/<name>/`, so nothing
-builds from the rsync destination any more. Second, `up -d --build`
-against the now-permanently-zero-service root file failed outright with
-`no service selected` (confirmed locally at the time) rather than being a
-harmless no-op; that call no longer exists because nothing here brings
-anything up any more.)
-
-What remains after all of that: the root `docker-compose.yml` carries
-`services: {}` permanently -- see its header for what that means -- and
-the `deploy.yml` rsync step survives with exactly one direct consumer, the
-ghidra worker's host-level re-sync described earlier. Everything else
-that used to read or build from `/opt/stacks/apiary` reads its own
-Arcane-synced directory instead ([ARCANE-GIT-SYNC.md](ARCANE-GIT-SYNC.md)).
+Sensors, workers, the ELK plane, Keycloak and the dashboard are Swarm stacks in
+`swarm/stacks/<name>/`; each README says what the stack needs and how it is
+reached. Deploys and the way back: [`BACKEND-DEPLOY.md`](BACKEND-DEPLOY.md). What
+stays on Compose, and why: [`ARCANE-GIT-SYNC.md`](ARCANE-GIT-SYNC.md).
 
 ## GitHub CI runner
 
@@ -1399,11 +1166,13 @@ idle. The router's trust gate is unchanged: the same code that may run on
 the homeserver may run there, and nothing else.
 
 Four scheduled watches measure **the homeserver itself** rather than the
-checked-out code, and must never land elsewhere:
+checked-out code, and must never land elsewhere. The two that ask its Docker
+daemon run on `honeypot-home`, the deployment runner; the others on
+`honeypot-ci, honeypot-homeserver`:
 
 | Workflow | What it reads on the executing host |
 |---|---|
-| `compose-drift-watch.yml` | `/var/dockge/stacks` via the `compose-drift-ro` sudo helper |
+| `compose-drift-watch.yml` | `/var/dockge/stacks` via a root-owned read helper (`install-deploy-runner.sh`) |
 | `backup-staleness-watch.yml` | `/mnt/usb-recovery` via the `backup-staleness-ro` sudo helper |
 | `disk-usage-watch.yml` | `df` on its own `/var` |
 | `container-memory-watch.yml` | `docker inspect`/`docker stats` of the task containers of the `backend-api`, `backend-workers`, `dashboard` and `dashboard-sessions` stacks plus any `hp-apiary-*` container: an OOM kill (for a Swarm task: a retained task OOM-killed in the last 6 h), an in-place restart or 90% of the memory limit opens one `container-memory-alarm` issue (#4196, #4961). A stack with no running task fails the run |
@@ -1417,8 +1186,9 @@ compose service that moved to a Swarm service is listed in `SWARM_MIGRATED` with
 (`apiary-dashboard/oidc-sessions` -> `dashboard-sessions_valkey`): the sweep does not report it as missing while that Swarm
 service is at full replicas (or when the host cannot ask Swarm), and still reports it when the replacement is short of replicas.
 
-They therefore require an extra label, `honeypot-homeserver`, which only
-the homeserver's own `honeypot-ci` instances carry:
+`disk-usage-watch.yml` and `backup-staleness-watch.yml` therefore require an
+extra label, `honeypot-homeserver`, which only the homeserver's own
+`honeypot-ci` instances carry:
 
 ```text
 self-hosted, linux, x64, honeypot-ci, honeypot-homeserver
@@ -1443,15 +1213,9 @@ id=$(gh api repos/Xore/APIARY/actions/runners --paginate \
 gh api -X POST "repos/Xore/APIARY/actions/runners/$id/labels" -f 'labels[]=honeypot-homeserver'
 ```
 
-Precision-specific layout: its root LV is 70 GB, the same size that filled
-up on the homeserver, and `/home` is a separate 373 GB XFS volume (XFS
-cannot be shrunk to grow root). `/var/lib/docker`, `/var/lib/github-runners`
-and `/var/lib/github-runner-data` are bind mounts from `/home/ci/` (fstab),
-with `semanage fcontext -e` equivalence rules so a relabel of `/home` gives
-the files the same SELinux types as the `/var/lib` paths the installer
-labels. `/etc/docker/daemon.json` carries the homeserver's address-pool,
-log and buildkit-GC policy (minus the NVIDIA runtime; precision's GPU is
-not usable).
+Precision-specific layout: `/var/lib/docker`, `/var/lib/github-runners` and
+`/var/lib/github-runner-data` are bind mounts from its data volume
+`/var/lib/precision-storage` (fstab), not on the 70 GB root LV.
 
 ### Executor routing (homeserver first, GitHub-hosted fallback)
 
@@ -1496,19 +1260,14 @@ twin/suffix and the workflow looks exactly like a conventional run:
 degraded speed is the worst failure mode routing can produce. The
 `force_github_hosted` workflow_dispatch input on Quality (passed through
 to the shared router) forces the fallback direction manually (e.g. while
-servicing the machine); repository variable `CI_HOMESERVER_PRS=true` is
-what opts
-same-repo pull requests into homeserver execution -- it IS set
-deliberately (the operator's stated intent is that the homeserver carry
-all CI), and undoing it is the auditable way to push PR runs back to the
-cloud.
+servicing the machine).
 
 The old supplement `quality-homeserver.yml` (its own duplicate Go +
 shellcheck pass over pushes to main) was removed once these pairs
 superseded it: running both meant paying for the priciest checks twice on
 every merge.
 
-### Why this stays off pull_request by default
+### Why this stays off pull_request
 
 A public repository's pull requests can come from forks -- attacker-
 controlled input a maintainer has not reviewed yet. A GitHub-hosted runner
@@ -1521,14 +1280,15 @@ scenario GitHub's own self-hosted-runner security guidance warns against,
 and the same reasoning the deployment runner above already applies
 ("never accept pull-request code" on `production-home`).
 
-The router's trust gate allows push-to-main (reviewed on its own PR
-before merging) and `workflow_dispatch` (an operator's own choice).
-Same-repo pull_request branches are excluded even though they can only be
-pushed with write access -- defense in depth against a compromised
-contributor account, which no amount of repo-variable bookkeeping
-detects. The `CI_HOMESERVER_PRS` escape hatch exists for a deliberate,
-auditable decision to trade that margin away; fork PRs are excluded even
-from that.
+The router's trust gate allows `main` and release tags (`v*`): the push, the
+schedule, and a run started by hand there. A run started by hand on any other
+branch works as before, on GitHub-hosted runners, and its summary says
+`trusted=false`. Pull requests always run on GitHub-hosted runners, from a
+branch of this repository or from a fork; `CI_HOMESERVER_PRS` is still passed
+in but has no effect. The runner hosts apply the same rule themselves (the
+job-started hook below), so the workflows that name a self-hosted runner
+directly (the host-state watches, `diagnostics.yml`, `deploy.yml`) can only be
+started on `main` too.
 
 ### Runner fleet (#4372, re-read 2026-12-05)
 
@@ -1537,15 +1297,15 @@ organisation, so there is no runner group), runs a persistent service under its 
 non-root user with no sudo, and is on the runner release current at the time (2.338.2,
 the latest). All of them keep the runner's auto-update on.
 
-| runner(s) | host | repo | labels | docker group | what runs there |
+| runner(s) | host | repo | labels | container engine | what runs there |
 |---|---|---|---|---|---|
-| `precision-ci`, `-2`, `-3`, `-4` | precision | APIARY | `self-hosted, linux, x64, honeypot-ci` | yes | the same jobs as the homeserver pool: push to `main`, schedule, dispatch (never a pull request, see above) |
-| `supermicro`, `-ci-2`, `-ci-3`, `-ci-4` | homeserver | APIARY | `honeypot-ci, honeypot-homeserver, dependency-submission` | yes | as above, plus the host-state watches (disk, compose drift, backup staleness, container memory) |
-| `supermicro-home` | homeserver | APIARY | `honeypot-home` | yes | `deploy.yml` (`production-home`), `diagnostics.yml`, `es-doc-count-watch.yml`, `feed-freshness-watch.yml`: only dispatch and schedule |
+| `precision-ci`, `-2`, `-3`, `-4` | precision | APIARY | `self-hosted, linux, x64, honeypot-ci` | its own, rootless | the same jobs as the homeserver pool: push to `main`, schedule, dispatch (never a pull request, see above) |
+| `supermicro`, `-ci-2`, `-ci-3`, `-ci-4` | homeserver | APIARY | `honeypot-ci, honeypot-homeserver, dependency-submission` | its own, rootless | as above, plus the disk and backup watches |
+| `supermicro-home` | homeserver | APIARY | `honeypot-home` | the host's | `deploy.yml` (`production-home`), `diagnostics.yml`, `es-doc-count-watch.yml`, `feed-freshness-watch.yml`, `compose-drift-watch.yml`, `container-memory-watch.yml`: only dispatch and schedule |
 
-**supermicro-home is rarely busy on purpose.** Nothing but those four workflows
+**supermicro-home is rarely busy on purpose.** Nothing but those six workflows
 asks for `honeypot-home`, and GitHub throttles a schedule under load (the hourly crons
-fire about every 4 to 8 hours), so a handful of jobs a day is what the design produces.
+fire about every 4 to 8 hours), so a few dozen short jobs a day is what the design produces.
 It is not a mislabelled `honeypot-ci` runner and must not become one: it is the one
 runner attached to the protected deploy environment.
 
@@ -1569,9 +1329,8 @@ Controls that hold on every runner host:
   reviews. Neither repository uses `pull_request_target`.
 - **The job-started hook** (`job-started-hook.sh`, #3777) is installed root-owned and wired
   through a root-owned systemd drop-in on every runner unit, including
-  `supermicro-home`. It refuses a pull-request job whose head repository is not the base
-  repository before any step, so a pull request that rewrites the router or adds a direct
-  `runs-on: [self-hosted, ...]` job still never reaches the host. It was missing from every
+  `supermicro-home`. It ends a job before its first step unless the run and its workflow file
+  are both on `main` or a release tag (`v*`); pull requests never start. It was missing from every
   live unit until 2026-12-05; `install-ci-runner.sh` writes it, and the units are checked with
   `systemctl show <unit> -p Environment` (look for `ACTIONS_RUNNER_HOOK_JOB_STARTED`).
 - **Host secrets are out of reach of the runner users** (no sudo, no read on
@@ -1579,18 +1338,40 @@ Controls that hold on every runner host:
   which are root 0600). The operator's home is 0700 on both hosts and `/etc/apiary` is
   0700. Check with `sudo -u github-ci-runner test -r <path>`. The two homeserver
   sudoers grants are narrow, root-owned read helpers.
-- **The docker socket is the exception.** Membership of the `docker` group is
-  host-root-equivalent (the next subsection). It is granted to all nine runners because
-  each needs it: the CI runners build and compose-up in `containers.yml` and `quality.yml`,
-  and `supermicro-home` runs compose for the deploy. A runner that stops needing docker
-  loses the group; the retired dashboard runners had it and had no use for it, one more
-  reason they went.
-- **Jobs are persistent, not ephemeral.** The warm checkouts, `~/.rustup` and the shared
-  buildx cache are most of the speed advantage (#2565, #3405). `ci-runner-maintenance.timer`
-  (weekly, `runner-maintenance.sh`) removes what a runner re-creates (old `_diag` logs,
-  the update staging directory, stale `_temp`) and prunes docker builder cache older than a
-  week beyond 60 GB and dangling images older than a week. It never runs `image prune -a` or
-  `system prune`: the homeserver's daemon is shared with production stacks.
+- **A container engine per account** (`provision-rootless-docker.sh`, #5184). Each CI
+  account has a rootless Docker daemon of its own, a unit of its user manager
+  (`ci-docker.service`), and is not in the `docker` group. The runner service gets its
+  address as `DOCKER_HOST` and waits for it at the start; the workflows use `docker` as
+  before. Images, containers, networks and builders of one runner are invisible to the
+  others and to the host's daemon. Published ports open on exactly the address the test
+  names. Pulls go through the Docker Hub cache of the host. Look at one with
+  `sudo -u github-ci-runner-2 env DOCKER_HOST=unix:///run/user/$(id -u github-ci-runner-2)/docker.sock docker ps`,
+  restart it with `sudo systemctl --user -M github-ci-runner-2@ restart ci-docker`.
+  `supermicro-home` is the only runner that works with the host's daemon.
+- **Images are built on GitHub-hosted runners** (#5184), on `main` as on pull requests:
+  `containers.yml` sets `force_github_hosted` and the sandbox gateway row of `quality.yml`
+  is not `home`. The hosts' endpoint protection checks what an account downloads, also
+  inside the account's own engine, and a package install in an image build does not know
+  its certificate. The tests that only start containers are not affected. The layer cache
+  is `type=gha` there; `/var/buildx-cache` and `/var/image-sbom` get nothing new from CI
+  (the SBOM stays an artifact of the run, 90 days).
+- **Every job starts on an empty work folder** (`job-clean.sh`, called by the job-started
+  and the job-completed hook). Removed: the checkout with its `.git`, tool settings and
+  logins in the home directory, commands installed for the user, the account's files in
+  `/tmp`, and the containers, networks and volumes of the account's engine. A job whose work folder cannot be emptied
+  does not start; a leftover elsewhere (another account's file in the shared `/tmp`) is only
+  reported in the job's log. The hook then puts `main`'s git objects into the folder, from a copy the host
+  keeps (`git-objects-update.sh`, hourly, an account of its own; the runner accounts can
+  only read it), so the checkout fetches what is newer instead of the whole tree.
+- **The caches stay**, and they are most of the speed advantage (#2565, #3405): toolchains
+  (`_work/_tool`, `~/.rustup`, uv's Pythons), package caches (`~/.cargo/registry`, `~/go`,
+  `~/.cache`), the Rust target directory (one per ref and toolchain) and the engine's
+  images. Only runs on `main` and release
+  tags write them, and the same runs read them: a pull request or another branch has no
+  part in either. `ci-runner-maintenance.timer` (weekly, `runner-maintenance.sh`) removes
+  old `_diag` logs, the update staging directory, stale `_temp`, and what the accounts'
+  engines have not used for a week. On the host's daemon it only prunes builder cache older
+  than a week beyond 60 GB and dangling images: that one is shared with production stacks.
 - **Hermetic jobs, not identical hosts (#4308).** Toolchains come from `setup-*` actions
   or are bootstrapped in the job (rustup into the runner's HOME, trivy and zizmor by
   pinned download), and the test lanes take no host group, port or tool for granted
@@ -1650,87 +1431,16 @@ is stopped, or the rows wait for a runner that never comes.
 
 Setup, the controller's run mode and the removal procedure are on #4460.
 
-### Docker-group membership is an accepted trade-off, not an isolation gap (#2780)
-
-Earlier prose in this section (and in `install-ci-runner.sh`'s own header)
-described `github-ci-runner` as having "no production-directory/sensor-state
-access" and "no access to `/var/lib/honeypot-*`, `/opt/stacks`, or any
-sensor state." **That overstated the isolation.** #2780 measured, live on
-the homeserver:
-
-```
-$ id github-ci-runner
-uid=995(github-ci-runner) gid=981(github-ci-runner) groups=981(github-ci-runner),983(docker)
-$ sudo -u github-ci-runner test -r /opt/stacks/apiary/scripts/isolation-audit.sh && echo READABLE
-READABLE
-$ sudo -u github-ci-runner test -r /opt/stacks/honeypot-dashboard/.env && echo READABLE
-READABLE
-```
-
-Two separate findings, both real:
-
-1. **Docker-group membership is host-root-equivalent.** A member can
-   `docker run -v /:/host ...` and read, write, or chroot into anything on
-   the host, including other stacks' volumes and host binaries -- this is
-   the same grant `github-deploy-runner` (the *production* runner) carries,
-   for the same reason (#2565 added it here so `containers.yml`, the
-   frontend lockfile check, and the Keycloak/OIDC suites could run on this
-   pool at all).
-2. **`/opt/stacks/apiary` is plain world-readable throughout**, so
-   `github-ci-runner` can already read e.g. `honeypot-dashboard`'s live
-   `.env` directly, with no Docker involved.
-
-**Decision: this is an accepted trade-off, not a gap to close.** Reasoning:
-
-- The alternative considered was a scoped Docker socket proxy for exactly
-  the checks that need it (`containers.yml`'s build/push, the lockfile
-  check's `npm ci` inside a container, the Keycloak/OIDC suites' compose-up)
-  plus tightened permissions on `/opt/stacks/apiary`. That is real,
-  bounded engineering work across three separate workflow surfaces, each
-  with a different Docker access shape (build-and-push vs. compose-up vs.
-  read-only inspection) -- not a one-line permission change, and a partial
-  version (proxying one job, leaving the group membership on the others) is
-  strictly worse than doing nothing: it leaves the same actual capability in
-  place while adding a second mechanism to reason about and maintain.
-- The property that actually bounds this runner's blast radius was never
-  "it can't reach much" -- it's **which code gets to run on it at all**.
-  The ci-target router's trust gate (previous subsection) keeps
-  attacker-controlled fork-PR code off this pool entirely; only
-  push-to-main (already reviewed), `workflow_dispatch` (an operator's own
-  choice), and `CI_HOMESERVER_PRS`-opted same-repo PRs (a deliberate,
-  auditable trade against a compromised-contributor scenario) ever execute
-  here. That gate is real containment. Docker-group membership was never
-  a second, independent containment layer behind it -- treating it as one
-  in the header comments was the actual bug.
-- Net effect: **`github-ci-runner`'s practical host capability is not
-  meaningfully smaller than `github-deploy-runner`'s** (the production
-  runner). The two pools differ in *what triggers execute on them* and in
-  `github-deploy-runner`'s additional `deploy-runner` group and its role in
-  `deploy.yml`'s actual production-write jobs -- not in what a compromised
-  process on either one could reach on the host. Anyone reasoning about
-  compromise of one pool should reason about the other the same way.
-
-This is a decision, not a patch: no code changed as a result of it beyond
-correcting the header comments in `install-ci-runner.sh` and this doc to
-stop asserting an isolation boundary that measurement shows doesn't exist.
-If the trade-off is revisited later (e.g. because the socket-proxy work
-above becomes worth doing), do all three routed surfaces in one pass, not
-one at a time, per the reasoning above.
-
 ### Install
 
 ```bash
 sudo scripts/github-ci-runner/install-ci-runner.sh --repo Xore/APIARY
 ```
 
-Registers a dedicated `github-ci-runner` system user (sudo-less, with a
-docker-group membership and a preinstalled host provision for the routed
-checks -- redis-server, node 22, shellcheck, and playwright's chromium
-library set). This user carries no group grant scoped specifically to
-`/var/lib/honeypot-*`, `/opt/stacks`, or sensor state -- but see
-"Docker-group membership is an accepted trade-off" below: that phrasing
-used to appear here as "no access to `/opt/stacks`", which #2780 found is
-not true (the checkout there is world-readable) and has been corrected.
+Registers a dedicated `github-ci-runner` system user (no sudo, no `docker`
+group) with a container engine of its own and a preinstalled host provision for
+the routed checks: redis-server, node 22, shellcheck, and playwright's chromium
+library set.
 Downloads and
 checksum-verifies the pinned `actions/runner` release, registers it with
 the given repository using a registration token (fetched automatically via
@@ -1803,11 +1513,10 @@ ssh homeserver 'sudo lsattr -R /var/lib/github-runners/<user>/_work 2>/dev/null 
 ssh homeserver 'sudo systemctl start actions.runner.Xore-APIARY.<name>.service'
 ```
 
-The drop-in only runs on a unit (re)start, not before every job, so a root
-process that touches a checkout between restarts still blocks the *next*
-checkout until the service restarts. `ACTIONS_RUNNER_HOOK_JOB_STARTED`
-would close that window but runs as the unprivileged runner user, so it
-could not fix root-owned files at all.
+The drop-in only runs on a unit (re)start, not before every job. The jobs
+themselves no longer leave such files: root in a container of the account's own
+engine is the account, and other container users map to its subordinate ids,
+which `job-clean.sh` can remove.
 
 ### Scaling past one instance (#2572)
 
@@ -2123,7 +1832,9 @@ The artifact name is digest-keyed so an operator can paste it straight into
 `trivy sbom`; it uses the hex form because a colon is not a legal
 artifact-name character.
 
-`/var/image-sbom` is published **only when the row ran on the homeserver**.
+`/var/image-sbom` is published **only when the row ran on the homeserver**, which since
+#5184 no image row does: CI adds no new records there, and a record for a given image is
+written by running the generator by hand.
 The GitHub-hosted fallback has an ephemeral `/var` that dies with the job, so
 publishing there would only write a file nobody reads. Like
 `/var/buildx-cache`, the directory has to be provisioned first —

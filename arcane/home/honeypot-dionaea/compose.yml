@@ -158,6 +158,11 @@ services:
     # loop can still hold an open listening socket), but it catches a
     # crashed or never-bound process, which is strictly more than nothing.
     #
+    # #4800: reads the FTP greeting instead of only connecting. The kernel keeps
+    # accepting connections for a stuck process until the accept queue is full,
+    # so a connect stayed green for 11 minutes after the event loop had stopped.
+    # Every protocol runs on that one loop, so any greeting proves it.
+    #
     # #1386: the TCP check alone stayed green while live RSS sat at 97% of
     # the 1024M limit below with 84k+ cgroup memory.max hits already
     # recorded (confirmed live) -- a listening socket says nothing about
@@ -180,7 +185,9 @@ services:
         - -c
         - |
           import socket
-          socket.create_connection(('127.0.0.1', 445), 3).close()
+          s = socket.create_connection(('127.0.0.1', 21), 3)
+          assert s.recv(1)
+          s.close()
           import os, sys
           stat_path = '/sys/fs/cgroup/memory.stat'
           max_path = '/sys/fs/cgroup/memory.max'

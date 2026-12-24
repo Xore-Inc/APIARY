@@ -136,11 +136,15 @@ sha256sum "$script_dir/backup-essentials.sh" | cut -d' ' -f1 |
 # The container resolver the collector prepends to its homeserver script
 # (#3596); backup-essentials.sh looks for it beside itself.
 install -m 0644 -o root -g root "$script_dir/lib/task-container.sh" /usr/local/libexec/apiary-task-container.sh
+# #5105: memory-only folders and the Swarm secrets, used here and on both servers.
+install -m 0644 -o root -g root "$script_dir/lib/backup-collect.sh" /usr/local/libexec/apiary-backup-collect.sh
 # #4517: the pruning rule (newest 30 + the first archive of each of the last 12 months).
 install -m 0644 -o root -g root "$script_dir/lib/backup-retention.sh" /usr/local/libexec/apiary-backup-retention.sh
 # #4212: the operator-state exporter the run ships to the homeserver.
 install -m 0644 -o root -g root "$script_dir/es-operator-state-backup.py" /usr/local/libexec/apiary-es-operator-state-backup.py
-command -v restorecon >/dev/null && restorecon "$libexec" /usr/local/libexec/apiary-task-container.sh /usr/local/libexec/apiary-backup-retention.sh /usr/local/libexec/apiary-es-operator-state-backup.py 2>/dev/null || true
+# The quarterly restore test, as the same user (it needs the passphrase).
+install -m 0755 -o root -g root "$script_dir/backup-restore-test.sh" /usr/local/libexec/apiary-backup-restore-test.sh
+command -v restorecon >/dev/null && restorecon /usr/local/libexec/apiary-backup-restore-test.sh "$libexec" /usr/local/libexec/apiary-task-container.sh /usr/local/libexec/apiary-backup-collect.sh /usr/local/libexec/apiary-backup-retention.sh /usr/local/libexec/apiary-es-operator-state-backup.py 2>/dev/null || true
 
 sed -e "s|^User=.*|User=$run_as|" \
   -e "s|^Group=.*|Group=$run_group|" \
@@ -149,6 +153,12 @@ sed -e "s|^User=.*|User=$run_as|" \
 install -m 0644 -o root -g root "$tmp_unit" /etc/systemd/system/apiary-backup-essentials.service
 install -m 0644 -o root -g root "$script_dir/apiary-backup-essentials.timer" \
   /etc/systemd/system/apiary-backup-essentials.timer
+
+sed -e "s|^User=.*|User=$run_as|" -e "s|^Group=.*|Group=$run_group|" \
+  "$script_dir/apiary-backup-restore-test.service" >"$tmp_unit"
+install -m 0644 -o root -g root "$tmp_unit" /etc/systemd/system/apiary-backup-restore-test.service
+install -m 0644 -o root -g root "$script_dir/apiary-backup-restore-test.timer" \
+  /etc/systemd/system/apiary-backup-restore-test.timer
 
 # Pin the checkout the runbooks are collected from, so the unit does not have
 # to guess it from $HOME.
@@ -161,7 +171,7 @@ fi
 
 systemctl daemon-reload
 systemctl reset-failed apiary-backup-essentials.service 2>/dev/null || true
-systemctl enable --now apiary-backup-essentials.timer
+systemctl enable --now apiary-backup-essentials.timer apiary-backup-restore-test.timer
 
 echo
 echo "apiary-backup-essentials.timer installed and enabled — daily, +/-30m random delay."

@@ -9,8 +9,8 @@ command -v jq >/dev/null || {
 }
 
 # verifyEmail: false and no VERIFY_EMAIL default action -- no SMTP is
-# configured for this realm, and mandatory 2FA is TOTP/WebAuthn, not an
-# emailed code or link. Caught live: a real admin-created account had no
+# configured for this realm, and the second factor is a one-time code from
+# an app, not an emailed code or link. Caught live: a real admin-created account had no
 # email set, then got one added later -- Keycloak's realm-level
 # verifyEmail flag auto-queued VERIFY_EMAIL on the account regardless of
 # the required-action's own defaultAction setting, and login broke
@@ -27,9 +27,31 @@ jq -e '
   .ssoSessionMaxLifespan == 43200 and
   ([.requiredActions[] | select(.alias == "CONFIGURE_TOTP" and .enabled and .defaultAction)] | length == 1) and
   ([.requiredActions[] | select(.alias == "VERIFY_EMAIL" and .defaultAction)] | length == 0) and
+  # The one-time code is asked of every account: the step sits in the browser
+  # login as REQUIRED, with nothing in it that could skip it. An account without
+  # a code is sent to set one up. provision-apiary-realm.sh holds a live realm
+  # to the same rules (docs/KEYCLOAK-OPERATIONS.md, "Sign-in rules of the
+  # apiary realm").
+  .browserFlow == null and
+  ([.authenticationFlows[] | select(.alias == "browser") | .authenticationExecutions[] |
+    select(.requirement != "DISABLED") | (.authenticator // .flowAlias)] | sort ==
+    ["Organization", "auth-cookie", "forms", "identity-provider-redirector"]) and
+  ([.authenticationFlows[] | select(.alias == "forms") | .authenticationExecutions[] |
+    [(.authenticator // .flowAlias), .requirement]] == [
+      ["auth-username-password-form", "REQUIRED"],
+      ["Browser - Conditional 2FA", "REQUIRED"]]) and
   ([.authenticationFlows[] | select(.alias == "Browser - Conditional 2FA") |
-    .authenticationExecutions[] | select(.authenticator == "webauthn-authenticator") |
-    .requirement] == ["ALTERNATIVE"]) and
+    .authenticationExecutions[] | select(.requirement != "DISABLED") |
+    [.authenticator, .requirement]] == [["auth-otp-form", "REQUIRED"]]) and
+  .resetPasswordAllowed == false and
+  # A token carries the roles of the client it is for and nothing else (they are
+  # always in its scope). Only the events poller needs a role of another client.
+  (all(.clients[]; .fullScopeAllowed == false)) and
+  .clientScopeMappings == {"realm-management": [{"client": "auth-events-poller", "roles": ["view-events"]}]} and
+  ((.scopeMappings // []) == []) and
+  # No role or group of the platform hands out rights over the realm itself.
+  ([.roles.realm[], (.roles.client[][])] | all(.composites.client["realm-management"]? == null)) and
+  (all(.groups[]; .clientRoles["realm-management"]? == null)) and
   ([.clients[].clientId] | sort == ["apiary-dashboard-rewrite", "arcane", "arkime", "auth-events-poller", "evebox", "kibana", "tanner", "traefik-dashboard"]) and
   (all(.clients[] | select(.clientId != "auth-events-poller");
     .publicClient == false and

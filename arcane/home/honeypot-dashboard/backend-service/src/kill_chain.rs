@@ -139,7 +139,7 @@ async fn technique_counts(state: &AppState, hours: usize) -> anyhow::Result<Hash
             "techs": {"terms": {"field": "honeypot.canonical_attck_techniques", "size": 40}}
         }
     });
-    let result = state.es.search_agg(body).await?;
+    let result = state.es.search(body).await?;
     let aggs = &result["aggregations"];
     let mut counts: HashMap<String, u64> = HashMap::new();
     for bucket in aggs["techs"]["buckets"].as_array().into_iter().flatten() {
@@ -291,7 +291,7 @@ pub async fn sankey(
     // sums overcount it (#3929, #3937), so the rollup is not used here.
     let result = state
         .es
-        .search_agg(sankey_body_for(hours))
+        .search(sankey_body_for(hours))
         .await
         .map_err(bad_gateway)?;
     Ok(Json(sankey_from_groups(&result)))

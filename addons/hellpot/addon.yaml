@@ -17,9 +17,8 @@ stack:
   service: hellpot
   subnet: 10.200.21.0/24
   header: |
-    #3593 (phase 6): the HTTP tarpit hp-hellpot as a sensor stack, pinned to
-    the homeserver. Same container as arcane/home/honeypot-hellpot/compose.yml,
-    which stays defined as the rollback (see README.md next to this file).
+    #3593 (phase 6): the HTTP tarpit hp-hellpot as a sensor stack, pinned to the
+    homeserver. Same container as under Compose before.
 
     Differences a stack forces, and what covers them:
     - Both ports publish in `mode: host` on every node address (Compose bound

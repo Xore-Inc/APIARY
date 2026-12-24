@@ -2,7 +2,7 @@
 """Regression test for #2062: approved-models.json's ollama runtime entry
 was stale against the actually-deployed engine.
 
-#1407's "safe-batch image bump" moved docker-compose.ghidra.yml's ollama
+#1407's "safe-batch image bump" moved swarm/stacks/llm/stack.yml's ollama
 pin from 0.32.0 to 0.32.13 but never touched
 analysis/ghidra/models/approved-models.json's `runtime` block, and nobody
 re-ran the qualification benchmark (benchmarks/evaluate-models.py) against
@@ -14,7 +14,7 @@ never actually deployed -- and production triage answers were coming from
 an engine that was never qualified against the approved gates.
 
 The fix updates approved-models.json's runtime block to the 0.32.13 image
-docker-compose.ghidra.yml pins (version, image reference, image id, and
+swarm/stacks/llm/stack.yml pins (version, image reference, image id, and
 repo digest all follow the same single-digest convention the 0.32.0 entry
 already used), and documents -- in a `runtime.bump_policy` field, since
 JSON has no comment syntax, and in a comment on the compose `image:` line
@@ -48,7 +48,7 @@ GHIDRA_DIR = REPO_ROOT / "analysis" / "ghidra"
 MODELS_DIR = GHIDRA_DIR / "models"
 MANIFEST_PATH = MODELS_DIR / "approved-models.json"
 GOVERNANCE_SCRIPT = MODELS_DIR / "model-governance.py"
-COMPOSE_PATH = GHIDRA_DIR / "docker-compose.ghidra.yml"
+STACK_PATH = REPO_ROOT / "swarm" / "stacks" / "llm" / "stack.yml"
 
 _SPEC = importlib.util.spec_from_file_location("model_governance_2062", GOVERNANCE_SCRIPT)
 governance = importlib.util.module_from_spec(_SPEC)
@@ -65,7 +65,7 @@ def _ollama_service_block(text: str) -> str:
     exact block it belongs to instead of matching anywhere in the file."""
     lines = text.splitlines()
     start = next((i for i, line in enumerate(lines) if line == "  ollama:"), None)
-    assert start is not None, f"no top-level `  ollama:` service found in {COMPOSE_PATH}"
+    assert start is not None, f"no top-level `  ollama:` service found in {STACK_PATH}"
     block = [lines[start]]
     for line in lines[start + 1 :]:
         if line.strip() == "" or line.startswith(("    ", "\t")):
@@ -75,8 +75,8 @@ def _ollama_service_block(text: str) -> str:
     return "\n".join(block)
 
 
-def _compose_ollama_image_ref() -> str:
-    block = _ollama_service_block(COMPOSE_PATH.read_text(encoding="utf-8"))
+def _stack_ollama_image_ref() -> str:
+    block = _ollama_service_block(STACK_PATH.read_text(encoding="utf-8"))
     match = re.search(r"^\s*image:\s*(\S+)", block, re.MULTILINE)
     assert match, f"no `image:` line found in the ollama service block:\n{block}"
     return match.group(1)
@@ -98,7 +98,7 @@ def _split_image_ref(image_ref: str) -> tuple[str, str]:
 
 def _snapshot_for(manifest: dict, image_ref: str) -> dict:
     """A synthetic live-runtime snapshot for a host that pulled exactly the
-    digest-pinned image docker-compose.ghidra.yml specifies -- the same
+    digest-pinned image swarm/stacks/llm/stack.yml specifies -- the same
     shape collect_snapshot() builds from `docker inspect` + Ollama's
     /api/version, but constructed here so the test needs neither Docker
     nor a GPU."""
@@ -166,9 +166,9 @@ def _run_check_runtime_cli(tmp_path, manifest: dict, snapshot: dict) -> tuple[in
     return completed.returncode, status
 
 
-def test_manifest_and_compose_files_exist():
+def test_manifest_and_stack_files_exist():
     assert MANIFEST_PATH.exists(), f"missing {MANIFEST_PATH}"
-    assert COMPOSE_PATH.exists(), f"missing {COMPOSE_PATH}"
+    assert STACK_PATH.exists(), f"missing {STACK_PATH}"
 
 
 def test_manifest_still_validates():
@@ -177,18 +177,18 @@ def test_manifest_still_validates():
 
 def test_approved_models_ollama_entry_matches_compose_pin():
     manifest = _manifest()
-    image_ref = _compose_ollama_image_ref()
+    image_ref = _stack_ollama_image_ref()
     version, digest = _split_image_ref(image_ref)
 
     runtime = manifest["runtime"]
     assert runtime["ollama_version"] == version, (
         f"approved-models.json records ollama_version={runtime['ollama_version']!r} "
-        f"but docker-compose.ghidra.yml pins {image_ref!r} (version {version!r}) -- "
+        f"but swarm/stacks/llm/stack.yml pins {image_ref!r} (version {version!r}) -- "
         "the manifest was not re-qualified after the compose image bump (#2062)"
     )
     assert runtime["ollama_image"] == image_ref, (
         f"approved-models.json's ollama_image {runtime['ollama_image']!r} does not "
-        f"match docker-compose.ghidra.yml's pinned image {image_ref!r}"
+        f"match swarm/stacks/llm/stack.yml's pinned image {image_ref!r}"
     )
     assert runtime["ollama_image_id"] == digest
     assert runtime["ollama_repo_digest"] == f"{_image_repository(image_ref)}@{digest}"
@@ -196,14 +196,14 @@ def test_approved_models_ollama_entry_matches_compose_pin():
 
 def test_check_runtime_cli_is_clean_for_a_host_on_the_pinned_compose_image(tmp_path):
     manifest = _manifest()
-    image_ref = _compose_ollama_image_ref()
+    image_ref = _stack_ollama_image_ref()
     snapshot = _snapshot_for(manifest, image_ref)
 
     returncode, status = _run_check_runtime_cli(tmp_path, manifest, snapshot)
 
     assert status["runtime"]["status"] == "approved", (
         "model-governance.py reports runtime drift against a host running "
-        f"exactly the image docker-compose.ghidra.yml pins: "
+        f"exactly the image swarm/stacks/llm/stack.yml pins: "
         f"{status['runtime'].get('codes')} -- approved-models.json's runtime "
         "block is stale (#2062)"
     )
@@ -219,7 +219,7 @@ def test_check_runtime_cli_flags_drift_when_manifest_is_stale():
     it once the two genuinely diverge -- the checker itself was never
     broken, only its input data was stale."""
     manifest = _manifest()
-    image_ref = _compose_ollama_image_ref()
+    image_ref = _stack_ollama_image_ref()
     snapshot = _snapshot_for(manifest, image_ref)
 
     stale = copy.deepcopy(manifest)
@@ -258,7 +258,7 @@ def test_manifest_documents_the_bump_policy():
 
 
 def test_compose_documents_the_bump_policy_next_to_the_pin():
-    block = _ollama_service_block(COMPOSE_PATH.read_text(encoding="utf-8"))
+    block = _ollama_service_block(STACK_PATH.read_text(encoding="utf-8"))
     assert "2062" in block, (
         "the ollama service block has no #2062 note next to the image pin -- "
         "the next version bump should see this comment before it can repeat "

@@ -31,12 +31,17 @@ reported() {
 case ${1:-} in
   container-memory)
     # The same stacks as .github/workflows/container-memory-watch.yml.
-    exec python3 scripts/container-memory-watch.py --prefix hp-apiary- \
+    exec python3 scripts/container-memory-watch.py \
       --stack backend-api --stack backend-workers --stack dashboard \
       --stack dashboard-sessions --task-window-hours 6 --warn-percent 90
     ;;
   disk-usage) exec python3 scripts/disk-usage-watch.py --path /var --warn-percent 90 ;;
-  compose-drift) exec python3 scripts/compose-drift-watch.py ;;
+  compose-drift)
+    # The script's default directory belongs to the deployment runner's account,
+    # so this run could not remember since when a healthcheck has been failing.
+    export FAILING_STREAK_STATE_FILE=${STATE_DIRECTORY:-/var/lib/apiary-watch}/failing-streak-state.json
+    exec python3 scripts/compose-drift-watch.py
+    ;;
   es-doc-count)
     report=$(mktemp)
     trap 'rm -f "$report"' EXIT
@@ -55,6 +60,7 @@ case ${1:-} in
   main-health) exec python3 scripts/main-health-watch.py ;;
   # Starts the nightly full image build and the full scan, alarms when they fail.
   nightly-images) exec python3 scripts/nightly-image-build.py ;;
+  host-updates) exec python3 scripts/host-updates-watch.py ;;
   # GitHub Actions may not open pull requests here, so this host does it.
   base-image-repin) exec bash scripts/open-base-image-repin-pr.sh --auto ;;
   *)

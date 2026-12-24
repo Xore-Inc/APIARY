@@ -169,7 +169,7 @@ fn u(value: &Value) -> u64 {
 
 // ---- head --------------------------------------------------------------------
 
-/// The five tiles from the 24-hour KPIs, the windowed KPIs (a range other
+/// The six tiles from the 24-hour KPIs, the windowed KPIs (a range other
 /// than the default) and the payload count.
 fn tiles(kpis: Option<&Value>, span: Option<&Value>, payloads: Option<u64>, range: Option<&str>) -> Vec<Value> {
     let k = kpis;
@@ -179,6 +179,7 @@ fn tiles(kpis: Option<&Value>, span: Option<&Value>, payloads: Option<u64>, rang
     let mut sources = tile("sources", "Unique sources", "/ips", get("unique_ips_24h"), get("unique_ips_previous24h"), vec![], Some("Last 24h vs. previous 24h"));
     let mut sessions = tile("sessions", "Sessions", "/recordings", get("sessions_24h"), get("sessions_previous24h"), vec![], Some("Last 24h vs. previous 24h"));
     let mut logins = tile("logins", "Successful logins", "/events?kind=login-success", get("logins_24h"), get("logins_previous24h"), vec![], Some("Last 24h vs. previous 24h"));
+    let mut names = tile("claimed-names", "Claimed names", "/events?sensor=rdp-honeypot", get("claimed_names_24h"), get("claimed_names_previous24h"), vec![], Some("RDP, last 24h vs. previous 24h"));
     let payloads = tile("payloads", "Payloads captured", "/payloads", payloads, None, vec![], Some("All time"));
     if let (Some(span), Some(caption)) = (span, range) {
         let trend = span["buckets"].as_array().into_iter().flatten().map(|b| u(&b["count"])).collect();
@@ -186,11 +187,13 @@ fn tiles(kpis: Option<&Value>, span: Option<&Value>, payloads: Option<u64>, rang
         let capped = span["unique_ips_capped"].as_bool().unwrap_or(false);
         sources = tile("sources", "Unique sources", "/ips", Some(u(&span["unique_ips"])), None, vec![], Some(if capped { "Last 30 days (capped)" } else { caption }));
         logins = tile("logins", "Successful logins", "/events?kind=login-success", Some(u(&span["logins"])), span["previous_logins"].as_u64(), vec![], Some(caption));
+        let names_caption = format!("RDP: {caption}");
+        names = tile("claimed-names", "Claimed names", "/events?sensor=rdp-honeypot", Some(u(&span["claimed_names"])), span["previous_claimed_names"].as_u64(), vec![], Some(&names_caption));
         sessions["caption"] = json!("Last 24 hours");
     } else if span.is_none() && range.is_some() {
-        // The window's own read failed: its three tiles are not available,
+        // The window's own read failed: its four tiles are not available,
         // never the 24-hour figures under the range's caption.
-        for t in [&mut events, &mut sources, &mut logins] {
+        for t in [&mut events, &mut sources, &mut logins, &mut names] {
             for key in ["value", "value_display", "aria_label", "change"] {
                 t[key] = Value::Null;
             }
@@ -198,7 +201,7 @@ fn tiles(kpis: Option<&Value>, span: Option<&Value>, payloads: Option<u64>, rang
         }
         sessions["caption"] = json!("Last 24 hours");
     }
-    vec![events, sources, sessions, logins, payloads]
+    vec![events, sources, sessions, logins, names, payloads]
 }
 
 /// `hourly_by_protocol` as the protocol timeline draws it, oldest first.
@@ -578,7 +581,7 @@ mod tests {
             "last24h": 1200, "previous24h": 1000, "hourly": [1, 2, 3],
             "unique_ips_24h": 50, "unique_ips_previous24h": 50,
             "sessions_24h": 7, "sessions_previous24h": 0,
-            "logins_24h": 3, "logins_previous24h": 6,
+            "logins_24h": 3, "logins_previous24h": 6, "claimed_names_24h": 40, "claimed_names_previous24h": 20,
             "hourly_by_protocol": [{"hour": "2026-12-11T00:00:00Z", "total": 3, "counts": {"ssh": 2, "other": 1}}],
         })
     }
@@ -587,17 +590,19 @@ mod tests {
     fn the_tiles_come_in_order_written_out() {
         let t = tiles(Some(&kpis()), None, Some(3782), None);
         let ids: Vec<&str> = t.iter().map(|t| t["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["events", "sources", "sessions", "logins", "payloads"]);
+        assert_eq!(ids, ["events", "sources", "sessions", "logins", "claimed-names", "payloads"]);
         assert_eq!(t[0]["value_display"], "1.2K");
         assert_eq!(t[0]["aria_label"], "Events: 1,200");
         assert_eq!(t[0]["change"]["text"], "+20.0%");
         assert_eq!(t[0]["trend"], json!([1, 2, 3]));
         assert_eq!(t[1]["change"]["text"], "no change");
         assert_eq!(t[2]["change"]["text"], "new");
-        assert_eq!(t[4]["value_display"], "3.8K");
-        assert_eq!(t[4]["change"], Value::Null);
-        assert_eq!(t[4]["caption"], "All time");
-        assert_eq!(t[4]["href"], "/payloads");
+        assert_eq!(t[4]["value"], 40);
+        assert_eq!(t[4]["change"]["text"], "+100.0%");
+        assert_eq!(t[5]["value_display"], "3.8K");
+        assert_eq!(t[5]["change"], Value::Null);
+        assert_eq!(t[5]["caption"], "All time");
+        assert_eq!(t[5]["href"], "/payloads");
     }
 
     #[test]
@@ -613,14 +618,16 @@ mod tests {
     }
 
     #[test]
-    fn a_range_moves_three_tiles() {
-        let span = json!({"events": 9000, "previous_events": 9000, "buckets": [{"count": 4}], "unique_ips": 80, "unique_ips_capped": true, "logins": 2, "previous_logins": null});
+    fn a_range_moves_four_tiles() {
+        let span = json!({"events": 9000, "previous_events": 9000, "buckets": [{"count": 4}], "unique_ips": 80, "unique_ips_capped": true, "logins": 2, "previous_logins": null, "claimed_names": 30, "previous_claimed_names": 60});
         let t = tiles(Some(&kpis()), Some(&span), Some(1), Some("Last 7 days"));
         assert_eq!(t[0]["value"], 9000);
         assert_eq!(t[0]["caption"], "Last 7 days");
         assert_eq!(t[0]["trend"], json!([4]));
         assert_eq!(t[1]["caption"], "Last 30 days (capped)");
         assert_eq!(t[3]["change"], Value::Null);
+        assert_eq!((&t[4]["value"], &t[4]["caption"]), (&json!(30), &json!("RDP: Last 7 days")));
+        assert_eq!(t[4]["change"]["text"], "-50.0%");
         assert_eq!(t[2]["caption"], "Last 24 hours");
     }
 

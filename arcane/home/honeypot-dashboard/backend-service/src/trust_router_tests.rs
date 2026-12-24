@@ -362,6 +362,16 @@ fn upstream_answer(method: &str, path: &str) -> (StatusCode, serde_json::Value) 
         ),
         (_, "/ml-anomalies/_search") => (StatusCode::OK, json!({"hits": {"total": {"value": 1}, "hits": [{"_id": "anomaly-1"}]}})),
         (_, p) if p.ends_with("/_search") => (StatusCode::OK, json!({"hits": {"total": {"value": 0}, "hits": []}})),
+        ("GET", "/dashboard-alert-state-v1/_field_caps") => {
+            (StatusCode::OK, json!({"fields": {"Key": {"keyword": {"type": "keyword", "searchable": true}}}}))
+        }
+        (_, p) if p.ends_with("/_field_caps") => {
+            let field = |kind: &str| json!({kind: {"type": kind, "searchable": true}});
+            (StatusCode::OK, json!({"fields": {
+                "event.sensor": field("keyword"), "user.name": field("keyword"), "user.password": field("keyword"),
+                "honeypot": field("flattened"), "ip": field("keyword"), "credentials": field("text"),
+            }}))
+        }
         ("GET", _) => (StatusCode::NOT_FOUND, json!({"found": false})),
         _ => (StatusCode::OK, json!({"result": "created", "_seq_no": 2, "_primary_term": 1})),
     }
@@ -837,6 +847,7 @@ async fn enforce_keeps_the_admin_only_reads_from_a_viewer() {
         "/api/v1/sandbox/vnc",
         "/api/v1/credentials",
         "/api/v1/cred-reuse",
+        "/api/v1/gpu-queue",
         "/api/v1/mail/session-1",
         "/api/v1/artifacts/malware/run-1",
         "/api/v1/artifacts/malware/run-1/report.html",
@@ -846,6 +857,12 @@ async fn enforce_keeps_the_admin_only_reads_from_a_viewer() {
         "/api/v1/store/problem-reports",
         "/api/v1/store/dead%2Dletters",
         "/api/v1/store/problem%2dreports",
+        "/api/v1/canarytokens",
+        "/api/v1/canarytokens/none/download",
+        "/api/v1/canarytokens/self-tests",
+        "/api/v1/store/canarytokens",
+        "/api/v1/store/canarytokens/doc-1",
+        "/api/v1/store/canary%74okens",
     ] {
         let viewer = signer.mint("viewer", "GET", uri, now());
         let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &viewer)]).await;
@@ -856,7 +873,7 @@ async fn enforce_keeps_the_admin_only_reads_from_a_viewer() {
         let (status, body) = call(app.clone(), "GET", uri, &[bff]).await;
         assert!(let_in(status), "machine read refused {uri}: {status} {body}");
     }
-    for uri in ["/api/v1/events", "/api/v1/store/ml-anomalies", "/api/v1/overview/kpis", "/api/v1/store/agent-campaigns/doc-1"] {
+    for uri in ["/api/v1/events", "/api/v1/gpu-queue/page", "/api/v1/store/ml-anomalies", "/api/v1/overview/kpis", "/api/v1/store/agent-campaigns/doc-1", "/api/v1/canarytokens/types", "/api/v1/canarytokens/page"] {
         let viewer = signer.mint("viewer", "GET", uri, now());
         let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &viewer)]).await;
         assert!(let_in(status), "viewer refused analytics read {uri}: {status} {body}");
@@ -930,6 +947,78 @@ async fn a_viewer_reads_accounts_and_an_admin_reads_passwords() {
         let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &viewer)]).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "viewer pivot {uri}: {body}");
     }
+}
+
+/// A firing in the event reads: the viewer keeps the story (that a token
+/// fired, its kind and memo, when and from where), the administrator also gets
+/// the token's id and its management link.
+#[tokio::test]
+async fn a_viewer_reads_a_canarytoken_firing_without_the_token_s_id() {
+    use serde_json::json;
+    const TOKEN: &str = "exampletoken0123456789abc";
+    let hit = json!({"_index": "honeypot-v2", "_id": "fire-1", "sort": [1], "_source": {
+        "@timestamp": "2026-12-14T05:20:37.000Z",
+        "event": {"sensor": "canarytokens", "kind": "event"},
+        "source": {"ip": "192.0.2.7"},
+        "honeypot": {
+            "sensor": "canarytokens", "token": TOKEN, "token_type": "ms_word", "channel": "HTTP", "memo": "payroll share",
+            "src_ip": "192.0.2.7", "manage_url": format!("http://canary.example/manage?token={TOKEN}&auth=0a1b2c"),
+            "public_domain": "canary.example", "src_data": {"useragent": format!("ms-office {TOKEN}")},
+            "additional_data": {"location": format!("http://canary.example/{TOKEN}/x.gif")}
+        }
+    }});
+    let body = json!({
+        "took": 1, "timed_out": false, "_shards": {"total": 1, "successful": 1, "failed": 0},
+        "hits": {"total": {"value": 1, "relation": "eq"}, "hits": [hit]}, "aggregations": {}
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind stub");
+    let url = format!("http://{}", listener.local_addr().expect("stub addr"));
+    let stub = Router::new().fallback(move || {
+        let body = body.clone();
+        async move { axum::Json(body) }
+    });
+    tokio::spawn(async move { axum::serve(listener, stub).await.ok() });
+
+    let signer = Signer::generate();
+    let mut app_state = state(trust(&signer, AssertionMode::Enforce), audit_path("canary-view"));
+    app_state.es = Arc::new(es::Es::connect(&url).expect("client"));
+    let app = crate::router(app_state);
+    let bff = ("x-service-token", BFF);
+    for uri in ["/api/v1/events", "/api/v1/event/fire-1", "/api/v1/canarytokens/page"] {
+        let viewer = signer.mint("viewer", "GET", uri, now());
+        let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &viewer)]).await;
+        assert_eq!(status, StatusCode::OK, "viewer {uri}: {body}");
+        assert!(!body.contains(TOKEN) && !body.contains("0a1b2c"), "a viewer read a token id through {uri}: {body}");
+        assert!(body.contains("payroll share") && body.contains("ms_word"), "the firing itself stays: {body}");
+        let admin = signer.mint("admin", "GET", uri, now());
+        let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &admin)]).await;
+        assert_eq!(status, StatusCode::OK, "admin {uri}: {body}");
+        assert!(body.contains(TOKEN), "an admin reads the token's id through {uri}: {body}");
+    }
+
+    // The canarytokens page: the viewer's rows keep their shape.
+    let uri = "/api/v1/canarytokens/page";
+    let page = |role: &'static str| {
+        let (app, token) = (app.clone(), signer.mint(role, "GET", uri, now()));
+        async move {
+            let (_, body) = call(app, "GET", uri, &[bff, ("x-actor-assertion", &token)]).await;
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()
+        }
+    };
+    let (viewer, admin) = (page("viewer").await, page("admin").await);
+    assert_eq!((&viewer["tokens"], &viewer["tokensRestricted"]), (&json!([]), &json!(true)));
+    assert_eq!(viewer["types"], admin["types"]);
+    let fired = viewer["triggers"].as_array().unwrap();
+    assert_eq!(fired.len(), 2, "the firing and the self-test one: {viewer}");
+    for row in fired {
+        assert_eq!(row["tokenId"], "");
+        assert!(row.get("manageUrl").is_none());
+        assert_eq!(row["userAgent"], "ms-office [redacted]");
+        assert_eq!((row["memo"].as_str(), row["type"].as_str()), (Some("payroll share"), Some("ms_word")));
+    }
+    assert_eq!(admin["tokens"].as_array().map(Vec::len), Some(1));
+    assert!(admin.get("tokensRestricted").is_none());
+    assert_eq!(admin["triggers"][0]["tokenId"], TOKEN);
 }
 
 // ---- scoped machine callers and the worker role (#4235) ------------------
@@ -1088,4 +1177,119 @@ async fn acknowledging_every_alert_counts_first_and_then_takes_only_those() {
 
     let (status, _) = b.send(Some("admin"), "POST", path, Some(json!({"as_of": "yesterday"}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// apiary-dashboard#846: the alert list is narrowed by text and state before
+/// it is paged, and the counts are the store's, not the page's.
+#[tokio::test]
+async fn the_alert_list_is_filtered_and_counted_by_the_store() {
+    let b = bound(AssertionMode::Enforce, "alert-list").await;
+    let search = "/dashboard-alert-state-v1/_search";
+    let get = |query: &'static str| b.send(Some("viewer"), "GET", query, None);
+
+    let (status, text) = get("/api/v1/alerts?size=100&since=7d&text=ghidra%20flagged&state=new&aggs=counts").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for block in ["counts", "matching"] {
+        assert_eq!(answer[block], serde_json::json!({"all": 0, "new": 0, "acknowledged": 0}), "{block}");
+    }
+    let bodies = b.upstream.bodies("POST", search);
+    let list = bodies.iter().find(|body| body.get("aggs").is_none()).expect("the list");
+    let clauses = list["query"]["bool"]["filter"].as_array().unwrap();
+    assert!(clauses[0]["range"]["LastSeen"]["gte"].is_string(), "{list}");
+    assert_eq!(clauses[1]["bool"]["must_not"][0]["term"]["Acknowledged"], true);
+    assert_eq!(clauses[2]["bool"]["should"][0]["wildcard"]["Key"]["value"], "*ghidra flagged*");
+    assert!(list["runtime_mappings"].is_object());
+    let counts = bodies.iter().find(|body| body.get("aggs").is_some()).expect("the counts");
+    assert_eq!(counts["query"]["bool"]["filter"].as_array().map(Vec::len), Some(1), "the window alone");
+    assert!(counts["query"]["bool"]["filter"][0]["range"]["LastSeen"]["gte"].is_string());
+    assert!(counts["aggs"]["matching"]["filter"].is_object());
+
+    // The request today's dashboard sends is the search it always was.
+    let (status, text) = get("/api/v1/alerts?size=1&q=Key%3A%22cape%3Afailed%22").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(answer.get("counts").is_none() && answer.get("matching").is_none());
+    let list = b.upstream.last("POST", search);
+    assert_eq!(list["query"]["bool"]["filter"][0]["query_string"]["query"], "Key:\"cape:failed\"");
+    assert!(list.get("runtime_mappings").is_none() && list.get("aggs").is_none());
+
+    for refused in ["/api/v1/alerts?state=open", "/api/v1/alerts?since=soon", "/api/v1/alerts?paging=cursor&after=x"] {
+        let (status, text) = get(refused).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}: {text}");
+    }
+}
+
+/// An assertion that names its query opens that query and no other; one that
+/// names none still passes, and `/metrics` counts it.
+#[tokio::test]
+async fn an_assertion_opens_the_query_it_names() {
+    let signer = Signer::generate();
+    let app = crate::router(state(trust(&signer, AssertionMode::Enforce), audit_path("query-binding")));
+    let path = "/api/v1/events";
+    let query = "q=honeypot.session%3A%22a%20b%22&size=5";
+    let target = format!("{path}?{query}");
+    let get = |uri: String, assertion: String| {
+        let app = app.clone();
+        async move { call(app, "GET", &uri, &[("x-service-token", BFF), ("x-actor-assertion", &assertion)]).await }
+    };
+    let (status, body) = get(target.clone(), signer.mint_for_query("viewer", "GET", path, query, now())).await;
+    assert!(status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN, "{status} {body}");
+    for other in [format!("{path}?size=5"), path.to_string()] {
+        let (status, body) = get(other.clone(), signer.mint_for_query("viewer", "GET", path, query, now())).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{other}");
+        assert!(body.contains("different query"), "{body}");
+    }
+    let count = || {
+        let app = app.clone();
+        async move {
+            let (_, text) = call(app, "GET", "/metrics", &[]).await;
+            text.lines().find_map(|line| line.strip_prefix("apiary_backend_assertions_without_query_total ").map(str::to_string)).expect("the counter")
+        }
+    };
+    assert_eq!(count().await, "0");
+    let (status, _) = get(target, signer.mint("viewer", "GET", path, now())).await;
+    assert_ne!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(count().await, "1");
+}
+
+/// An operator's search text on every route that takes one: a viewer's runs
+/// over the fields a viewer is shown, an administrator's is sent as typed.
+#[tokio::test]
+async fn a_search_text_runs_over_what_the_role_is_shown() {
+    let b = bound(AssertionMode::Enforce, "search-by-role").await;
+    let routes = [
+        ("/api/v1/events?since=7d", false), ("/api/v1/events?since=7d&paging=cursor", false), ("/api/v1/facets/events?since=7d", false),
+        ("/api/v1/export/events.csv?since=7d", false), ("/api/v1/export/commands.csv?since=7d", false), ("/api/v1/export/history.json?since=7d", false),
+        ("/api/v1/attackers?size=5", true), ("/api/v1/store/cape?size=5", true),
+    ];
+    for (route, all_words) in routes {
+        b.upstream.seen.lock().unwrap().clear();
+        let (status, text) = b.send(Some("viewer"), "GET", &format!("{route}&q=amber"), None).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {text}");
+        let asked = |upstream: &Upstream| upstream.bodies("POST", "/").iter().map(|body| body.to_string()).collect::<String>();
+        let viewer = asked(&b.upstream);
+        assert!(viewer.contains(r#""query":"amber""#), "{route}: the text is searched: {viewer}");
+        assert!(viewer.contains("shown_values."), "{route}: over what is shown: {viewer}");
+        assert!(viewer.contains(r#""runtime_mappings""#), "{route}");
+        assert!(!viewer.contains(r#""user.password""#) && !viewer.contains(r#""user.*""#), "{route}: {viewer}");
+
+        // Named, a withheld field is refused before anything is searched.
+        b.upstream.seen.lock().unwrap().clear();
+        let (status, text) = b.send(Some("viewer"), "GET", &format!("{route}&q=honeypot.password:amber"), None).await;
+        assert_eq!((status, text.as_str()), (StatusCode::FORBIDDEN, "administrator role required to search in honeypot.password"), "{route}");
+        assert!(!asked(&b.upstream).contains("amber"), "{route}");
+
+        b.upstream.seen.lock().unwrap().clear();
+        let (status, text) = b.send(Some("admin"), "GET", &format!("{route}&q=honeypot.password:amber"), None).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {text}");
+        let admin = asked(&b.upstream);
+        let typed = if all_words {
+            r#"{"query_string":{"default_operator":"AND","query":"honeypot.password:amber"}}"#
+        } else {
+            r#"{"query_string":{"lenient":true,"query":"honeypot.password:amber"}}"#
+        };
+        assert!(admin.contains(typed), "{route}: as typed: {admin}");
+        assert!(!admin.contains("shown_values."), "{route}");
+    }
 }

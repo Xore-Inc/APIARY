@@ -15,7 +15,7 @@ APIARY invites attacks on purpose. Everything an attacker can touch is treated a
 | Captured files | No | Nothing: they are stored, read, and only run inside a sandbox |
 | Workers, database, backend | Yes | Each other, over internal networks |
 | Dashboard | Yes, but it holds no data | The backend API |
-| Signed-in people | By role: viewer or admin | The dashboard |
+| Signed-in people | By role: `access` to sign in, `admin` to change things | The dashboard |
 
 ![Diagram of who can reach what. Attackers reach the public server and the sensors, which hand over only log files. Analysts reach only the dashboard. The backend sends the sandbox only the hash of a file.](../assets/diagrams/security-model.svg)
 
@@ -44,10 +44,16 @@ User names, commands, file names and answers from a language model can all conta
 
 ## People and services prove who they are
 
-- **People** sign in through Keycloak. The dashboard asks Keycloak again about once a minute, so a removed role or a disabled account takes effect quickly.
-- **The dashboard** signs every request to the backend for one user, one route and one minute. The backend holds only the public key, so it can check a signature but not create one. Details: [backend trust boundary](../BACKEND-TRUST-BOUNDARY.md).
+- **People** sign in through Keycloak with a password and a one-time code. The code is set up at the first login and is mandatory for every account (`CONFIGURE_TOTP` is a default action; the browser login requires the second factor). Passkeys are offered as well. Details: [Keycloak operations](../KEYCLOAK-OPERATIONS.md).
+- **Roles decide what a person may do.** Signing in to the dashboard needs the `access` role. Changing things needs `admin`; a viewer can only read, and every write from a viewer is refused.
+- **The dashboard** asks Keycloak again about once a minute (`RECHECK_INTERVAL_MS`), so a removed role or a disabled account takes effect quickly. Its requests to the backend carry the signed-in user's identity, valid for 60 seconds. The backend holds only the public key, so it can check a signature but not create one. Details: [backend trust boundary](../BACKEND-TRUST-BOUNDARY.md).
 - **Machines** have their own keys with a fixed list of routes. Workers don't serve the API at all.
 - **Each program that uses Elasticsearch** has its own account, over TLS. Details: [Elasticsearch security](../elasticsearch-security.md).
+
+## Where the admin tools live
+
+- **Keycloak's admin console, its admin API and the `master` realm** are not public. They answer only on the home server's WireGuard address; the public server's Traefik forwards the public realm only. See [Keycloak operations](../KEYCLOAK-OPERATIONS.md).
+- **Admin SSH** accepts keys only, and root never signs in with a password. X11 and agent forwarding are off, and port forwarding is open to named accounts only. One account may use a password from one address range, set in the host's policy. The admin service does not listen on port 22, which belongs to the decoy. Details: [SSH on our hosts](../../ops/ssh/README.md) and [signing in to the public server](../vps/SSH-ACCESS.md).
 
 ## Secrets and supply chain
 
@@ -55,8 +61,6 @@ User names, commands, file names and answers from a language model can all conta
 - CI scans the whole git history for secrets, and a second check looks for private data in the current files. The decoys contain fake passwords on purpose, so those files are on a reviewed list.
 - Base images are pinned by digest. Our own images are deployed by digest too.
 
-## Limits
+## Reporting
 
-- **A honeypot can be recognised.** We work on making that harder, but don't count on it.
-- **Sensors can be taken over.** The design limits what an attacker gains from that. It doesn't rule it out.
 - **Found a weakness?** Please report it as described in the [security policy](../../SECURITY.md), not in a public issue.

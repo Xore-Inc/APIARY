@@ -17,28 +17,7 @@ cba48317). The base `hp-conpot` runs as the `sensor-conpot` stack (#3593, #3587 
 set is `NET_BIND_SERVICE` only, so exec cannot gain more than the service is
 granted.
 
-## Cutover
-
-1. `home-swarm-host-guard` is active with `tcp 2102 / tcp 2502` in
-   `/etc/apiary/homeserver-swarm-host-ports.txt`.
-2. Stop the Compose service (keep the container as the rollback):
-   `docker stop hp-conpot-s7-1500` on the homeserver.
-3. `ops/swarm/stackctl.py ensure sensor-conpot-s7-1500` (creation deploys).
-4. Prove:
-   - the task runs on `supermicro`, `healthy`;
-   - a Siemens S7-1500 request through the VPS (public 2102/2502, `portbridge`
-     `:pp`) appears in `honeypot-v2` with a public
-     `honeypot.src_ip`;
-   - from the LAN, `nmap -Pn -p 2102,2502 <homeserver LAN address>` is
-     `filtered`, and the guard's LOG/DROP counters for 2102/2502 increase.
-
 ## Rollback
 
-```bash
-ops/swarm/stackctl.py pause sensor-conpot-s7-1500   # scale to 0, GitOps gate closed
-# on the homeserver:
-docker start hp-conpot-s7-1500
-```
-
-`stackctl.py remove sensor-conpot-s7-1500 --yes` deletes the stack and its
-sync once the Compose service is serving again.
+The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".

@@ -2001,8 +2001,8 @@ def compose_route_preflight(config: Config) -> None:
     network call) and independent of whatever .env happens to contain,
     because it checks a fact set by the compose files themselves rather
     than by app config. ES_HOST is forced empty in the #66 base compose and
-    only overridden by the captured-data/canary overlays, alongside the
-    networks that make it reachable -- so an empty ES_HOST here is a
+    only set by the swarm stack, alongside the networks that make it
+    reachable -- so an empty ES_HOST here is a
     reliable, static signal that the base file was brought up alone, before
     es_preflight's live ES ping would even get a chance to time out.
     """
@@ -2015,9 +2015,9 @@ def compose_route_preflight(config: Config) -> None:
         "LLM_ALLOW_CAPTURED_DATA) but ES_HOST is not set: this looks like "
         "the #66 base compose (docker-compose.yml) brought up on its own. "
         "It attaches only the internal synthetic-only network and forces "
-        "ES_HOST empty. Start through docker-compose.captured-data-deploy.yml "
-        "instead, which supplies ES_HOST plus the llm-data/llm-backend "
-        "networks that make it reachable. See issue #2234."
+        "ES_HOST empty. Deploy the swarm stack swarm/stacks/llm-worker "
+        "instead, which supplies ES_HOST plus the networks that make it "
+        "reachable. See issue #2234."
     )
 
 
@@ -2030,7 +2030,7 @@ def es_preflight(config: Config) -> None:
     worker that crash-looped every POLL_INTERVAL on NameResolutionError,
     surfacing nothing but buried log lines and an empty-output unhealthy.
     One explicit probe before the first cycle turns that into a single named
-    startup failure that says which overlay supplies the missing route.
+    startup failure that says what supplies the missing route.
     """
     if config.dry_run:
         return
@@ -2044,10 +2044,9 @@ def es_preflight(config: Config) -> None:
     raise RuntimeError(
         f"Elasticsearch unreachable at {config.es_host}: captured-data mode is "
         "enabled but this deployment has no route to it. The #66 base compose "
-        "attaches only the internal synthetic-only network; start through the "
-        "captured-data/canary overlays that attach the production networks "
-        "(docker-compose.captured-data-deploy.yml), or clear the captured-data "
-        "flags in .env. See issue #2234."
+        "attaches only the internal synthetic-only network; deploy the swarm "
+        "stack swarm/stacks/llm-worker, which joins the Elasticsearch overlay, "
+        "or clear the captured-data flags in .env. See issue #2234."
     )
 
 

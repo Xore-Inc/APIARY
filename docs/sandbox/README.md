@@ -628,6 +628,13 @@ fixture:
 sudo bash sandbox/verify-windows-sandbox.sh
 ```
 
+### One export on its own (apiary-dashboard#727)
+
+`GET /api/v1/run-reports/{kind}/{id}/export/{name}` is one file of the zip's
+`report/` directory (`misp-event.json`, `stix-2.1.json`, ...), so the detection
+flags and tags are the same in both downloads. Any signed-in reader of the run;
+the dashboard's Results menu uses it for STIX 2.1 and MISP JSON.
+
 ### Download all data (zip) (#4560)
 
 `GET /api/v1/run-reports/{kind}/{id}/zip` builds a run's whole data as one zip
