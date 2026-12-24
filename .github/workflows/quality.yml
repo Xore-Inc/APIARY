@@ -952,6 +952,7 @@ jobs:
           # close/rename/reopen rotation actually fires.
           python arcane/home/honeypot-conpot/conpot/tests/test_json_log_rotation_patch.py
           python arcane/home/honeypot-conpot/conpot/tests/test_ipmi_patch.py
+          python arcane/home/honeypot-conpot/conpot/tests/test_udp_session_patch.py
 
       - name: Conpot connection limits patch
         if: ${{ !cancelled() }}

@@ -750,7 +750,7 @@ fn dionaea_detail(hp: &Value) -> String {
 }
 
 fn conpot_detail(hp: &Value) -> String {
-    let proto = s(&hp["data_type"]);
+    let proto = first_non_empty_strs(&[s(&hp["protocol"]), s(&hp["data_type"])]);
     let req = first_non_empty_strs(&[s(&hp["request"]), s(&hp["event_type"])]);
     let mut d = format!("{proto} {req}").trim().to_string();
     if d.is_empty() {
