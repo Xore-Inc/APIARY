@@ -25,7 +25,8 @@ Every module generates a `platform.json`. `modules/<repo>.json` is a copy of it,
   `loopback_only` ports, which only the host itself may,
 - portbridge's `RULES` and the public ports of the VPS firewall,
 - two marked regions of `filebeat.yml`, with a new config version when they change,
-- the sensor catalog of the backend.
+- the sensor catalog of the backend,
+- `honeypot-init`'s two pins: the commit whose personas it applies, and the snare image.
 
 Don't edit these by hand. A port that belongs to a stack in this repository goes outside the
 marked regions, as before.
@@ -42,6 +43,20 @@ means, because the same port is fine on two hosts.
 
 After the merge, deploy only what changed: the guard list, portbridge, the VPS firewall or
 Filebeat. A change of digests alone needs no new pin.
+
+`honeypot-init` reads the personas from `/opt/stacks/apiary-sensors` on the homeserver.
+`step_module_checkout` of `scripts/install-homeserver.sh` makes that checkout, as root, and
+nothing else writes there. `persona-apply` refuses to start when it is not at the pinned commit,
+so after a new pin make the checkout again before you deploy `honeypot-init`.
+
+## A change to Filebeat or the ingest pipelines
+
+CI runs the golden test of the pinned apiary-sensors with this repository's `filebeat.yml`,
+Filebeat image and `elasticsearch-setup.sh`. When a change alters the documents on purpose:
+
+1. In apiary-sensors, run `tools/contracts.py pin <head commit of the pull request here>` and
+   `tools/golden/test_golden.sh --update`, review the difference and merge it.
+2. Here, run `scripts/apiary_modules.py update apiary-sensors`.
 
 ## Moving a stack
 
