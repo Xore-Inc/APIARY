@@ -126,6 +126,13 @@ while true; do
   # -delete walks depth-first and mindepth 1 keeps mail/ itself.
   find /logs/mailoney/mail -mindepth 1 -type d -empty -delete 2>/dev/null || true
 
+  # Files visitors sent to multipot, named by their SHA-256. They are evidence,
+  # so they stay for the whole retention time; the sensor stops keeping new
+  # ones while its store is full, and looks again every ten minutes.
+  # Unfinished ones (.part-*) belong to the sensor, which removes them itself.
+  upload_retention_days="${MULTIPOT_UPLOAD_RETENTION_DAYS:-${HONEYPOT_RETENTION_DAYS:-30}}"
+  find /logs/multipot/uploads -maxdepth 1 -type f ! -name '.part-*' -mtime "+${upload_retention_days}" -print -delete 2>/dev/null || true
+
   # #2323: zeek-proxy rotates hourly by rename-and-reopen (conn.log stays
   # open and fresh; conn-2026-08-26-13-00-00.log style stamps pile up) --
   # nothing pruned them, ~400MB/day went unreclaimed. Same staging-only

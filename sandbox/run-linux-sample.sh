@@ -441,6 +441,48 @@ guest_tap=
 egress_cap=200000
 ids_pid=
 ids_spawn_ms=
+pcap_watch_pid=
+# #5273: the packet limit alone does not bound the files (frames can be 64 KiB
+# with segmentation offload). Generous on purpose: far above a real detonation.
+# The screen recording is not touched by either limit.
+pcap_max_packets=${SANDBOX_PCAP_MAX_PACKETS:-2000000}
+pcap_max_bytes=${SANDBOX_PCAP_MAX_BYTES:-8589934592} # 8 GiB
+zeek_max_bytes=${SANDBOX_ZEEK_MAX_BYTES:-2147483648} # 2 GiB per log
+
+# Stops tcpdump ($1) once the capture ($2) has reached the byte limit ($3) and
+# leaves the mark $2.cut.
+watch_capture_size() {
+  local pid=$1 file=$2 max=$3
+  while kill -0 "$pid" 2>/dev/null; do
+    if (($(stat -c %s "$file" 2>/dev/null || echo 0) >= max)); then
+      : >"$file.cut"
+      kill -INT "$pid" 2>/dev/null || true
+      return 0
+    fi
+    sleep 1
+  done
+}
+
+# The run's evidence that a limit cut, as a JSON list for report.json.
+evidence_cut() {
+  local cut=() f
+  if [[ -f $result/network.pcap.cut ]]; then
+    cut+=("network.pcap: byte limit")
+  elif grep -qx "$pcap_max_packets packets captured" "$result/tcpdump.log" 2>/dev/null; then
+    cut+=("network.pcap: packet limit")
+  fi
+  for f in "$result"/zeek_logs/*; do
+    [[ -f $f && ! -L $f ]] || continue
+    (($(stat -c %s "$f") >= zeek_max_bytes)) && cut+=("zeek_logs/${f##*/}: byte limit")
+  done
+  if [[ -f $result/ids/summary.json ]]; then
+    while IFS= read -r f; do cut+=("ids/$f: byte limit"); done < <(jq -r '.output_cut[]?' "$result/ids/summary.json" 2>/dev/null)
+  fi
+  ((${#cut[@]})) || {
+    echo '[]'; return 0
+  }
+  printf '%s\n' "${cut[@]}" | jq -Rnc '[inputs]'
+}
 
 stop_capture() {
   local pid
@@ -451,6 +493,11 @@ stop_capture() {
   done
   pcap_pid=
   egress_pid=
+  if [[ -n ${pcap_watch_pid:-} ]]; then
+    kill "$pcap_watch_pid" 2>/dev/null || true
+    wait "$pcap_watch_pid" 2>/dev/null || true
+    pcap_watch_pid=
+  fi
 }
 
 # #4369: Suricata over network.pcap (sandbox/ids/sbx_ids.py follow). Stopped
@@ -685,12 +732,14 @@ setfacl -m "u:${qemu_user}:rw" "$result/console.log"
 
 # Capture on the host bridge, filtered to this job's fixed MAC. The guest never
 # receives packet-capture access and cannot alter the root-owned PCAP.
-# #3985: bounded too -- 2,000,000 packets (about 3 GB at full frames, far above a real
-# detonation; override with SANDBOX_PCAP_MAX_PACKETS). tcpdump then exits cleanly and
-# the file keeps everything captured up to the cap.
-tcpdump -i virbr-hpsbx -U -n -s 0 -c "${SANDBOX_PCAP_MAX_PACKETS:-2000000}" -w "$result/network.pcap" "ether host $mac" \
+# #3985: bounded too -- 2,000,000 packets (override with SANDBOX_PCAP_MAX_PACKETS) and,
+# #5273, 8 GiB (SANDBOX_PCAP_MAX_BYTES). tcpdump then exits cleanly, the file keeps
+# everything captured up to the cap and report.json says that it was cut.
+tcpdump -i virbr-hpsbx -U -n -s 0 -c "$pcap_max_packets" -w "$result/network.pcap" "ether host $mac" \
   >"$result/tcpdump.log" 2>&1 &
 pcap_pid=$!
+watch_capture_size "$pcap_pid" "$result/network.pcap" "$pcap_max_bytes" &
+pcap_watch_pid=$!
 # #4047: a second, raw capture on every interface, filtered to the sandbox
 # subnet only, so "zero egress" is something the evidence shows rather than
 # something the absence of uplink rules implies. Bounded: 256-byte snaplen
@@ -933,7 +982,7 @@ fi
 # artifact -- report.json below has nothing that depends on this.
 mkdir -p "$result/zeek_logs"
 if command -v docker >/dev/null 2>&1 && [[ -s $result/network.pcap ]]; then
-  docker run --rm -v "$result:/data" zeek/zeek:9.0.1@sha256:524cb0ce29f26a6a954fb9c357a8f92b95812476d8240f0ece26617ace249dd0 \
+  docker run --rm --ulimit "fsize=$zeek_max_bytes" -v "$result:/data" zeek/zeek:9.0.1@sha256:524cb0ce29f26a6a954fb9c357a8f92b95812476d8240f0ece26617ace249dd0 \
     zeek -r /data/network.pcap \
     -e 'redef Log::default_logdir = "/data/zeek_logs"; redef LogAscii::use_json = T;' \
     local >"$result/zeek.log" 2>&1 || echo "zeek offline processing failed" >&2
@@ -966,7 +1015,8 @@ jq -n \
   --arg exit_status "$(if [[ -f $result/host-timeout.txt ]]; then printf host-timeout; else cat "$result/exit-status.txt" 2>/dev/null || printf guest-no-result; fi)" \
   --arg network "$network_mode" --arg fake_internet "$fake_internet" --arg run_net "$run_net" --arg guest_kind "$guest_kind" \
   --slurpfile egress "$result/egress-summary.json" \
-  '{version:1,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,network_mode:$run_net,fake_internet:$fake_internet,guest_image:(if $guest_kind == "desktop" then "ubuntu-desktop" elif $guest_kind == "arm64" then "debian-arm64" elif $guest_kind == "android" then "android14" else "ubuntu-noble" end),overlay_destroyed:true,egress:$egress[0]}' \
+  --argjson evidence_cut "$(evidence_cut)" \
+  '{version:1,evidence_cut:$evidence_cut,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,network_mode:$run_net,fake_internet:$fake_internet,guest_image:(if $guest_kind == "desktop" then "ubuntu-desktop" elif $guest_kind == "arm64" then "debian-arm64" elif $guest_kind == "android" then "android14" else "ubuntu-noble" end),overlay_destroyed:true,egress:$egress[0]}' \
   >"$result/report.json"
 setfacl -b "$result" "$result/console.log" 2>/dev/null || true
 chmod -R go-rwx "$result"

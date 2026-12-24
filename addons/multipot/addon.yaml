@@ -10,7 +10,7 @@ description: >-
   decoy on public 9200.
 issues: [403, 3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-multipot@sha256:5ef350c139e34e50df3a882476f8222a31d33e78a1e9a8b0a309568ec500323e
+  ref: ghcr.io/xore-inc/honeypot-multipot@sha256:97276a60378c1fcade3cb5b6b8f96684410b2fb8cd4d59300eb34fc4ff663939
   source: arcane/home/honeypot-multipot/multipot
 stack:
   name: sensor-multipot
@@ -42,6 +42,9 @@ stack:
     - autoheal does not act on swarm tasks; the restart policy and the healthcheck
       replace it.
 
+    /identity holds the settings of this installation. The directory must exist on
+    the homeserver before a deploy; see README.md next to this file.
+
     Reached from the VPS on the public ports (portbridge with a PROXY header on
     every TCP rule, PROXY_PROTOCOL=1 as in Compose).
   environment:
@@ -49,7 +52,11 @@ stack:
     MULTIPOT_DISABLE: ftp,mysql,mssql,mongodb,smtp
     PROXY_PROTOCOL: '1'
     MAX_CLIENTS: '4096'
+    IDENTITY_FILE: /identity/identity.json
+    UPLOAD_DIR: /var/log/honeypot/uploads
     TZ: Europe/Berlin
+  volumes:
+    - {type: bind, source: /opt/stacks/apiary/state/multipot, target: /identity, read_only: true}
   read_only: true
   cap_drop: [ALL]
   healthcheck:
@@ -60,7 +67,7 @@ stack:
     start_period: 5s
   resources:
     cpus: "1.0"
-    memory: 256M
+    memory: 640M
   pause_reason: standalone multi-protocol decoy, no dependents (scripts/honeypot-pause.sh)
 ports:
   - proto: tcp
@@ -132,6 +139,7 @@ dashboard:
     - {header: client, field: client}
   artefacts:
     - {label: Captured bytes, field: data}
+    - {label: Kept file (SHA-256), field: shasum}
   tops:
     - {label: protocols, field: proto}
     - {label: client banners, field: client}

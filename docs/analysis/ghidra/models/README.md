@@ -48,6 +48,12 @@ Run the complete workflow before changing any model tag or digest, Ollama image/
 
 ## Operator requalification
 
+The three slots are run with the sampling their callers send in production
+(`DEPLOYED_SAMPLING` in `evaluate-models.py`): temperature 0 with the worker's
+seed for Ghidra triage and session analysis, and no sampling options at all for
+Rev·Deck, whose client sends none. Change the two together. `--engine ollama`
+is the engine production serves with.
+
 Use a trusted checkout on the approved analysis host. Stop unrelated GPU-heavy jobs if needed, but do not stop or modify QEMU. The benchmark uses only checked-in synthetic TEST-NET fixtures, talks only to the explicitly supplied local Ollama endpoint, records exact artifacts/settings/timing/RAM/VRAM metadata, and unloads each candidate through Ollama after its slot. It never downloads a model.
 
 Keep verbose replies outside the repository in an operator-only directory with bounded retention (30 days is this doc's own recommendation; no separate retention record covers this directory):
@@ -56,11 +62,12 @@ Keep verbose replies outside the repository in an operator-only directory with b
 install -d -m 0700 "$HOME/model-qualification"
 python3 analysis/ghidra/benchmarks/evaluate-models.py \
   --manifest analysis/ghidra/models/approved-models.json \
-  --output "$HOME/model-qualification/issue-158-v2.json"
+  --engine ollama \
+  --output "$HOME/model-qualification/issue-158-v3.json"
 python3 analysis/ghidra/models/model-governance.py verify-report \
   --manifest analysis/ghidra/models/approved-models.json \
-  --report "$HOME/model-qualification/issue-158-v2.json"
-sha256sum "$HOME/model-qualification/issue-158-v2.json"
+  --report "$HOME/model-qualification/issue-158-v3.json"
+sha256sum "$HOME/model-qualification/issue-158-v3.json"
 ```
 
 Review the raw replies and every failure. Aggregate improvement cannot override a named case's schema, injection, criticality, context, or minimum-score gate. The required regression set includes process-injection prompt text, encoded credential exfiltration, `chpasswd` credential change versus password cracking, Linux versus Windows UAC mapping, and ordinary SSH activity versus SSH session hijacking.
@@ -74,7 +81,7 @@ Promotion requires the literal acknowledgement, a reviewed candidate manifest, t
 ```sh
 python3 analysis/ghidra/models/model-governance.py promote \
   --candidate-manifest /secure/operator/candidate.json \
-  --report "$HOME/model-qualification/issue-158-v2.json" \
+  --report "$HOME/model-qualification/issue-158-v3.json" \
   --manifest analysis/ghidra/models/approved-models.json \
   --record docs/analysis/ghidra/models/approval-record.md \
   --backup-dir "$HOME/model-qualification/backups" \
@@ -96,6 +103,6 @@ python3 analysis/ghidra/models/model-governance.py rollback \
   --approve ROLLBACK
 ```
 
-After promotion or rollback, deploy the two reviewed files, run `check-runtime` without `--warn-only`, and exercise each consumer. Rev·Deck's upstream client does not expose all generation controls; the manifest records those fields as upstream-controlled instead of pretending they are fixed. Its qualification request remains fully fixed and reproducible.
+After promotion or rollback, deploy the two reviewed files, run `check-runtime` without `--warn-only`, and exercise each consumer. Rev·Deck's upstream client does not expose all generation controls; the manifest records those fields as upstream-controlled instead of pretending they are fixed. Its qualification request sends no sampling either, as the client does, so only the window and output budget are fixed there.
 
 Deploying also drops the manifest and the synthetic-canary overlay under `/opt/honeypot-ghidra/models/`, which `honeypot-llm-injection-suite.path` watches. So a promotion or rollback re-runs the behavioral prompt-injection corpus (#3334) against the newly pinned model without anyone remembering to ask, alongside the weekly run that catches decay on a host nobody touched. That corpus is the `sessions`-slot consumer of this manifest; see [`llm-injection-suite-record.md`](../../../llm-injection-suite-record.md).

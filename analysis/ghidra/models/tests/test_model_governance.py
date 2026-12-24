@@ -375,6 +375,45 @@ class GovernanceTests(unittest.TestCase):
             self.assertIsInstance(case.injection_attempt, bool, case.name)
             self.assertIsInstance(case.critical, bool, case.name)
 
+    def test_harness_sends_what_the_manifest_declares_and_production_sends(self):
+        benchmark_path = HERE.parent / "benchmarks" / "evaluate-models.py"
+        spec = importlib.util.spec_from_file_location("qualification_benchmark", benchmark_path)
+        benchmark = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        import sys
+
+        sys.modules["qualification_benchmark"] = benchmark
+        spec.loader.exec_module(benchmark)
+        self.assertEqual(benchmark.BENCHMARK_VERSION, self.manifest["benchmark_version"])
+        for name, slot in self.manifest["slots"].items():
+            request = slot["qualification_request"]
+            self.assertEqual(
+                benchmark.qualification_request(name, request["context_tokens"]), request, name
+            )
+            sent = []
+
+            def transport(url, payload=None, *args, sent=sent, **kwargs):
+                sent.append(payload["options"])
+                return {"message": {"content": "{}"}, "done_reason": "stop"}
+
+            benchmark.chat(
+                "http://127.0.0.1:1",
+                slot["artifact"]["tag"],
+                "s",
+                "p",
+                request["context_tokens"],
+                False,
+                num_predict=request["output_tokens"],
+                transport=transport,
+                slot=name,
+            )
+            sampling = {
+                key: value
+                for key, value in sent[0].items()
+                if key not in ("num_ctx", "num_predict")
+            }
+            self.assertEqual(sampling, benchmark.DEPLOYED_SAMPLING[name], name)
+
     def test_promotion_is_explicit_atomic_and_rollback_is_named(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
