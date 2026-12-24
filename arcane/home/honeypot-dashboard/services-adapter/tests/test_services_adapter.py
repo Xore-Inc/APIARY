@@ -27,6 +27,9 @@ SPEC = importlib.util.spec_from_file_location("services_adapter", HERE / "servic
 adapter = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader
 SPEC.loader.exec_module(adapter)
+# No real name takes the Compose path today; the tests keep it covered.
+adapter.COMPOSE_CONTAINERS = frozenset({"hp-example"})
+adapter.ALLOWED_CONTAINERS = adapter.COMPOSE_CONTAINERS | adapter.SWARM_SERVICES.keys()
 
 
 def docker_log_frame(stream: int, payload: bytes) -> bytes:
@@ -44,51 +47,51 @@ class AllowlistEnforcementTests(unittest.TestCase):
 
     def test_perform_action_rejects_unsupported_action_for_an_allowed_name(self):
         with mock.patch.object(adapter, "docker_request") as mocked:
-            status, payload = adapter.perform_action("hp-tanner-docker", "delete")
+            status, payload = adapter.perform_action("hp-example", "delete")
         self.assertEqual(status, 400)
         mocked.assert_not_called()
 
     def test_perform_action_succeeds_for_an_allowed_name_and_action(self):
         with mock.patch.object(adapter, "docker_request", return_value=(204, None)) as mocked:
-            status, payload = adapter.perform_action("hp-tanner-docker", "restart")
+            status, payload = adapter.perform_action("hp-example", "restart")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
-        mocked.assert_called_once_with("POST", "/containers/hp-tanner-docker/restart")
+        mocked.assert_called_once_with("POST", "/containers/hp-example/restart")
 
     def test_perform_action_passes_through_a_missing_container(self):
         with mock.patch.object(adapter, "docker_request", return_value=(404, None)):
-            status, _ = adapter.perform_action("hp-tanner-docker", "start")
+            status, _ = adapter.perform_action("hp-example", "start")
         self.assertEqual(status, 404)
 
     def test_perform_action_reports_unexpected_docker_status_as_502(self):
         with mock.patch.object(adapter, "docker_request", return_value=(500, None)):
-            status, _ = adapter.perform_action("hp-tanner-docker", "stop")
+            status, _ = adapter.perform_action("hp-example", "stop")
         self.assertEqual(status, 502)
 
     # #2185: the Engine answers 304 Not Modified when the requested state
     # already holds -- these are idempotent successes, not failures.
     def test_perform_action_start_on_a_running_container_succeeds_with_noop_flag(self):
         with mock.patch.object(adapter, "docker_request", return_value=(304, None)) as mocked:
-            status, payload = adapter.perform_action("hp-tanner-docker", "start")
+            status, payload = adapter.perform_action("hp-example", "start")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["noop"])
         self.assertEqual(payload["action"], "start")
-        self.assertEqual(payload["name"], "hp-tanner-docker")
-        mocked.assert_called_once_with("POST", "/containers/hp-tanner-docker/start")
+        self.assertEqual(payload["name"], "hp-example")
+        mocked.assert_called_once_with("POST", "/containers/hp-example/start")
 
     def test_perform_action_stop_on_a_stopped_container_succeeds_with_noop_flag(self):
         with mock.patch.object(adapter, "docker_request", return_value=(304, None)) as mocked:
-            status, payload = adapter.perform_action("hp-tanner-docker", "stop")
+            status, payload = adapter.perform_action("hp-example", "stop")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["noop"])
         self.assertEqual(payload["action"], "stop")
-        mocked.assert_called_once_with("POST", "/containers/hp-tanner-docker/stop")
+        mocked.assert_called_once_with("POST", "/containers/hp-example/stop")
 
     def test_perform_action_restart_accepts_304_as_idempotent_success(self):
         with mock.patch.object(adapter, "docker_request", return_value=(304, None)):
-            status, payload = adapter.perform_action("hp-tanner-docker", "restart")
+            status, payload = adapter.perform_action("hp-example", "restart")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
 
@@ -98,7 +101,7 @@ class AllowlistEnforcementTests(unittest.TestCase):
         # numerals even for genuine anomalies.
         for upstream_status in (409, 500, 503):
             with mock.patch.object(adapter, "docker_request", return_value=(upstream_status, None)):
-                _, payload = adapter.perform_action("hp-tanner-docker", "start")
+                _, payload = adapter.perform_action("hp-example", "start")
             self.assertEqual(payload["error"], "docker engine returned an error")
 
     def test_fetch_logs_rejects_disallowed_name_without_calling_docker(self):
@@ -110,7 +113,7 @@ class AllowlistEnforcementTests(unittest.TestCase):
 
     def test_fetch_logs_caps_requested_lines(self):
         with mock.patch.object(adapter, "docker_request_raw", return_value=(200, b"")) as mocked:
-            adapter.fetch_logs("hp-tanner-docker", 999999)
+            adapter.fetch_logs("hp-example", 999999)
         called_path = mocked.call_args.args[1]
         self.assertIn(f"tail={adapter.MAX_LOG_LINES}", called_path)
 
@@ -426,13 +429,13 @@ class FullAdapterPathTests(unittest.TestCase):
             conn.close()
 
     def test_start_on_a_running_container_returns_success_through_the_handler(self):
-        status, payload = self._post_action("hp-tanner-docker", "start")
+        status, payload = self._post_action("hp-example", "start")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["noop"])
 
     def test_stop_on_a_stopped_container_returns_success_through_the_handler(self):
-        status, payload = self._post_action("hp-tanner-docker", "stop")
+        status, payload = self._post_action("hp-example", "stop")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["noop"])
@@ -440,7 +443,7 @@ class FullAdapterPathTests(unittest.TestCase):
     def test_a_genuine_engine_failure_still_surfaces_as_502_without_numerals(self):
         self.engine.status_line = b"HTTP/1.1 503 Service Unavailable"
         try:
-            status, payload = self._post_action("hp-tanner-docker", "start")
+            status, payload = self._post_action("hp-example", "start")
         finally:
             self.engine.status_line = b"HTTP/1.1 304 Not Modified"
         self.assertEqual(status, 502)

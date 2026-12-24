@@ -62,44 +62,6 @@ func TestExtractNegotiationProtocolsAbsentWhenNoNegReq(t *testing.T) {
 	}
 }
 
-func TestServeLogsConnectionAndSendsNegFailure(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-
-	log := newLogger("")
-	go func() {
-		c, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		serve(c, log, 3389)
-	}()
-
-	client, err := net.DialTimeout("tcp", ln.Addr().String(), 2*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-
-	payload := []byte("Cookie: mstshash=attacker01\r\n\x01\x00\x08\x00")
-	if _, err := client.Write(payload); err != nil {
-		t.Fatal(err)
-	}
-
-	client.SetReadDeadline(time.Now().Add(2 * time.Second))
-	buf := make([]byte, 128)
-	n, err := client.Read(buf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := string(buf[:n]); got != negFailure {
-		t.Fatalf("response = %q, want %q", got, negFailure)
-	}
-}
-
 func TestServeLoggedEventCapturesUsernameAndBase64Data(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

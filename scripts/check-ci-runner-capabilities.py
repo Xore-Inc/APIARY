@@ -29,10 +29,8 @@ trigger a false positive):
    future revert of that setup fails this check instead of failing silently
    on the next dispatched run.
 
-"Self-hosted-eligible" means: a plain job whose `runs-on:` is the literal
-`[self-hosted, linux, x64, honeypot-ci]` list, a `short-checks-*` job (its
-`runs-on:` is a ternary that resolves to the same list), or a
-scripts-and-compose matrix row carrying `home: true` (same ternary).
+"Self-hosted-eligible" means: a job whose `runs-on:` can resolve to the
+`honeypot-ci` label.
 
 Honest limitation, same shallow-parsing tradeoff as check-zeek-pin-parity.py:
 this is regex-based text scanning, not a YAML+shell parser. It is accurate
@@ -52,11 +50,7 @@ QUALITY = ROOT / ".github" / "workflows" / "quality.yml"
 INSTALL_CI_RUNNER = ROOT / "scripts" / "github-ci-runner" / "install-ci-runner.sh"
 
 JOB_HEADER_RE = re.compile(r"(?m)^  ([A-Za-z][\w-]*):[ \t]*$")
-ROW_HEADER_RE = re.compile(r"(?m)^          - name:")
-INCLUDE_END_RE = re.compile(r"(?m)^    steps:[ \t]*$")
-SELF_HOSTED_RUNS_ON_RE = re.compile(r"runs-on:\s*\[self-hosted,\s*linux,\s*x64,\s*honeypot-ci\]")
-HOME_TRUE_RE = re.compile(r"(?m)^            home:\s*true\s*$")
-ROW_NAME_RE = re.compile(r"- name:\s*(.+)")
+SELF_HOSTED_RUNS_ON_RE = re.compile(r"(?m)^    runs-on:.*honeypot-ci")
 
 BARE_SUDO_RE = re.compile(r"\bsudo\b")
 GUARDED_SUDO_RE = re.compile(r"command -v \S+[^\n]*\|\|\s*\{[^}]*\bsudo\b[^}]*\}", re.DOTALL)
@@ -86,30 +80,12 @@ def job_bodies(text: str) -> dict[str, str]:
     return out
 
 
-def matrix_rows(job_body: str) -> list[str]:
-    end_marker = INCLUDE_END_RE.search(job_body)
-    include_body = job_body[: end_marker.start()] if end_marker else job_body
-    headers = list(ROW_HEADER_RE.finditer(include_body))
-    rows = []
-    for i, m in enumerate(headers):
-        start = m.start()
-        end = headers[i + 1].start() if i + 1 < len(headers) else len(include_body)
-        rows.append(include_body[start:end])
-    return rows
-
-
 def eligible_blocks(quality_text: str) -> list[tuple[str, str]]:
-    blocks: list[tuple[str, str]] = []
-    for name, body in job_bodies(quality_text).items():
-        if name == "scripts-and-compose":
-            for row in matrix_rows(body):
-                if HOME_TRUE_RE.search(row):
-                    row_name_m = ROW_NAME_RE.search(row)
-                    row_name = row_name_m.group(1).strip() if row_name_m else "?"
-                    blocks.append((f"scripts-and-compose[{row_name}]", row))
-        elif name.startswith("short-checks-") or SELF_HOSTED_RUNS_ON_RE.search(body):
-            blocks.append((name, body))
-    return blocks
+    return [
+        (name, body)
+        for name, body in job_bodies(quality_text).items()
+        if SELF_HOSTED_RUNS_ON_RE.search(body)
+    ]
 
 
 def bare_sudo_violations(code: str) -> list[str]:
@@ -149,7 +125,7 @@ def main() -> int:
         for failure in failures:
             print(f"  - {failure}", file=sys.stderr)
         print(
-            "\nEvery job/matrix-row whose runs-on carries the self-hosted "
+            "\nEvery job whose runs-on carries the self-hosted "
             "opt-in must only require capabilities the runner actually has "
             f"(docker: {'own engine' if docker_granted else 'none'} via "
             f"{INSTALL_CI_RUNNER.relative_to(ROOT)}; sudo: never, by design). "
@@ -161,7 +137,7 @@ def main() -> int:
         return 1
 
     print(
-        f"{len(blocks)} self-hosted-eligible job(s)/row(s) checked -- no "
+        f"{len(blocks)} self-hosted-eligible job(s) checked -- no "
         f"capability mismatch (own engine={docker_granted}, no "
         "unconditional sudo)"
     )

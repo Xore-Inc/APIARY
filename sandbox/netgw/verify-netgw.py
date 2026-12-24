@@ -373,11 +373,23 @@ def shutil_rmtree(path):
     shutil.rmtree(path, ignore_errors=True)
 
 
+def guest_without_network(domain):
+    """True only when the running guest's definition shows no way onto a bridge: no network card, no
+    passed-through device, no raw QEMU arguments. Anything unreadable counts as having one."""
+    proc = run(["virsh", "dumpxml", domain])
+    if proc.returncode != 0 or "<devices>" not in proc.stdout:
+        return False
+    return not any(
+        tag in proc.stdout for tag in ("<interface", "<hostdev", "<qemu:commandline", "<redirdev")
+    )
+
+
 def gate_runs_alone():
     """What else is running that would taint the capture: the egress bridge, the host guard and
     the counters are shared by every route, so another route's gateway or guest during the gate
     shows up in its egress summary (2026-12-05: a dashboard Linux run overlapped a Windows gate and
-    its 73,086 packets on br-sbxegr failed it; the Linux runner does not take the KVM lock)."""
+    its 73,086 packets on br-sbxegr failed it; the Linux runner does not take the KVM lock).
+    A guest without a network (emulator-vm, always on) puts nothing on any bridge and is left out."""
     found = []
     gws = [
         n
@@ -386,7 +398,9 @@ def gate_runs_alone():
     ]
     if gws:
         found.append("gateway container(s) running: " + ", ".join(gws))
-    doms = [d for d in run(["virsh", "list", "--name"]).stdout.split() if d]
+    doms = [
+        d for d in run(["virsh", "list", "--name"]).stdout.split() if not guest_without_network(d)
+    ]
     if doms:
         found.append("guest(s) running: " + ", ".join(doms))
     return found

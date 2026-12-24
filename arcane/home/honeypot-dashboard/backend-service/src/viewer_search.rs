@@ -1305,7 +1305,7 @@ mod tests {
         // A pattern covers the shown fields only.
         for text in ["user.\\*:x", "\\*pass\\*:x", "\\*:x", "_exists_:user.*"] {
             let clause = viewer_clause(text, EVENTS, &events()).unwrap();
-            assert!(!searches(&clause).iter().flat_map(|(_, fields)| fields).any(|field| is_hidden(field) || field == "user.*"), "{text}: {clause}");
+            assert!(!searches(&clause).iter().flat_map(|(_, fields)| fields).any(|field| is_hidden(field) || field == "user.*"), "{text}: a hidden field is searched");
         }
         assert_eq!(viewer_clause("user.pass\\*:x", EVENTS, &events()).unwrap(), json!({"match_none": {}}));
     }
@@ -1315,7 +1315,7 @@ mod tests {
         for text in ["x", "x*", "\"x y\"", "/x.*/", "x~1", "[a TO b]", "*:x", "honeypot:x", "hon\\*:x"] {
             let clause = viewer_clause(text, EVENTS, &events()).unwrap();
             for (_, fields) in searches(&clause) {
-                assert!(!fields.is_empty(), "{text}: every search names its fields: {clause}");
+                assert!(!fields.is_empty(), "{text}: every search names its fields");
                 assert!(!fields.iter().any(|field| glob(field, "user.password")), "{text}: {fields:?}");
                 assert!(!fields.iter().any(|field| is_hidden(field)), "{text}: {fields:?}");
             }
@@ -1335,7 +1335,7 @@ mod tests {
             }
             let mut beside = Vec::new();
             find(&clause, &over_records, &mut beside);
-            assert_eq!(beside.len(), 2, "{text}: the search and its proof: {clause}");
+            assert_eq!(beside.len(), 2, "{text}: the search and its proof");
             assert!(beside[1]["bool"]["should"].as_array().is_some_and(|proof| proof.contains(&plain())), "{text}");
         }
         assert_eq!(viewer_clause("*", EVENTS, &events()).unwrap(), json!({"match_all": {}}));

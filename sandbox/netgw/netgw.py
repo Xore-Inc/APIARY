@@ -1890,6 +1890,50 @@ def capture_dir(profile: Profile, state: dict | None = None) -> Path | None:
     return None
 
 
+def read_role_text(path: Path) -> str:
+    """Text a gateway role wrote in its own folder; "" when there is no regular
+    file. The role owns the folder, so the name can be a link or a pipe."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return ""
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return ""
+    with os.fdopen(fd, "rb") as handle:
+        return handle.read().decode("utf-8", "replace")
+
+
+def reclaim(out: Path) -> list[str]:
+    """Gives everything below `out` back to root and returns what was removed.
+    The roles owned their folders, so only plain files and folders are kept and
+    each is changed through its own descriptor, folders before their content;
+    links, pipes and the like go, so no later reader follows them."""
+    removed = []
+    pending = [out]
+    while pending:
+        for path in sorted(pending.pop().iterdir()):
+            try:
+                mode = path.lstat().st_mode
+                if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+                    path.unlink()
+                    removed.append(str(path.relative_to(out)))
+                    continue
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                try:
+                    folder = stat.S_ISDIR(os.fstat(fd).st_mode)
+                    top = path.parent == out
+                    os.fchmod(fd, (0o755 if top else 0o700) if folder else 0o644)
+                    if folder:
+                        pending.append(path)
+                    os.fchown(fd, 0, 0)
+                finally:
+                    os.close(fd)
+            except OSError as error:
+                log(f"warning: {path.name}: not taken over: {error}")
+    return removed
+
+
 def bring_back_captures(profile: Profile, out: Path | None, state: dict | None = None) -> None:
     """Copies what the collector units wrote into the run's directory, then removes the scratch."""
     capdir = capture_dir(profile, state)
@@ -2147,9 +2191,7 @@ def _up(
             )
             tor_log = dirs["tor"] / "tor.log"
             wait_for(
-                lambda: (
-                    tor_log.exists() and "Bootstrapped 100%" in tor_log.read_text(errors="replace")
-                ),
+                lambda: "Bootstrapped 100%" in read_role_text(tor_log),
                 150,
                 "Tor to bootstrap",
             )
@@ -2282,12 +2324,9 @@ def collect(profile: Profile, state: dict, out: Path, cfg: dict[str, str]) -> di
         (out / "conntrack-end.txt").write_text(ct.stdout)
     if state.get("mode") == "tor":
         consensus = STATE_DIR / "tor-data" / "cached-microdesc-consensus"
-        if consensus.exists():
-            lines = [
-                line
-                for line in consensus.read_text(errors="replace").splitlines()
-                if line.startswith("r ")
-            ]
+        text = read_role_text(consensus)
+        if text:
+            lines = [line for line in text.splitlines() if line.startswith("r ")]
             (out / "tor-relays.txt").write_text("\n".join(lines) + "\n")
     try:
         import importlib.util
@@ -2352,18 +2391,10 @@ def down(profile_name: str, *, quiet: bool = False, result_dir: str | None = Non
     if state:
         state_path(profile_name).unlink(missing_ok=True)
     if out and out.exists():
-        for path in out.rglob("*"):
-            try:
-                if path.is_dir():
-                    path.chmod(0o700)
-                else:
-                    path.chmod(0o644)
-                os.chown(path, 0, 0)
-            except OSError:
-                pass
-        for sub in out.iterdir():
-            if sub.is_dir():
-                sub.chmod(0o755)
+        removed = reclaim(out)
+        if removed:
+            summary["removed_entries"] = removed[:50]
+            log(f"warning: {len(removed)} links or special files removed from {out}")
     if profile.restore and (state or not quiet):
         run(list(profile.restore), check=False, timeout=90)
     if not quiet:

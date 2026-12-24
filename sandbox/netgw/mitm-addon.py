@@ -20,9 +20,30 @@ import json
 import os
 import time
 
-from mitmproxy import ctx
+from cryptography import x509
+from mitmproxy import certs, ctx
 
 PREVIEW_BYTES = 4096
+
+
+def _tolerate_bad_extensions(name, empty):
+    """The server writes its own certificate. cryptography parses all extensions
+    at once and refuses a malformed one (51.0: also an empty subjectAltName);
+    mitmproxy lets that ValueError end the handshake with the guest, so the
+    connection would be lost. Read such a certificate as having no such field."""
+    original = getattr(certs.Cert, name).fget
+
+    def read(self):
+        try:
+            return original(self)
+        except ValueError:
+            return empty()
+
+    setattr(certs.Cert, name, property(read))
+
+
+_tolerate_bad_extensions("altnames", lambda: x509.GeneralNames([]))
+_tolerate_bad_extensions("crl_distribution_points", list)
 
 
 def _headers(message):

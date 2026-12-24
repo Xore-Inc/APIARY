@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runner-side job-started hook for the self-hosted runners.
 #
-# ci-router.yml decides where a job runs, but a workflow file always comes from
+# `runs-on` decides where a job runs, but a workflow file always comes from
 # the revision that triggered it. This hook applies the same rule on the runner
 # host, independent of the revision: it is installed root-owned and registered
 # through the systemd unit (ACTIONS_RUNNER_HOOK_JOB_STARTED, see
