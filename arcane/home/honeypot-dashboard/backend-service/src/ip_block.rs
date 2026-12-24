@@ -151,8 +151,9 @@ pub async fn get_block(
     ),
     security(("serviceToken" = [])),
 )]
-/// Plain text list of actively blocked IPs, sorted — byte-compatible
-/// with the legacy /export/portbridge-manual-blackhole.txt body.
+/// Plain text list of actively blocked IPs, sorted, one per line, after a
+/// comment line with their number (`# apiary manual blackhole: 0 active` when
+/// there are none).
 pub async fn export(State(state): State<AppState>) -> Result<impl IntoResponse, (StatusCode, String)> {
     let result = state
         .es
@@ -161,24 +162,71 @@ pub async fn export(State(state): State<AppState>) -> Result<impl IntoResponse, 
         .map_err(|error| {
             (StatusCode::BAD_GATEWAY, format!("manual blackhole export unavailable: {error}"))
         })?;
-    let mut ips: Vec<String> = result["hits"]["hits"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let body = export_body(&result).map_err(|error| {
+        (StatusCode::BAD_GATEWAY, format!("manual blackhole export unavailable: {error}"))
+    })?;
+    Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], body))
+}
+
+/// The list with a comment line in front that gives its length, so that a
+/// reader can tell "no block is active" from a broken fetch (#4930). The
+/// firewall clears its list on that answer, so only a complete search may give
+/// it: a partial one is an error, and without an index the body stays empty,
+/// which the firewall's pull refuses.
+fn export_body(result: &Value) -> Result<String, &'static str> {
+    let shards = &result["_shards"];
+    if result["timed_out"] != false || shards["failed"] != 0 {
+        return Err("the search was not complete");
+    }
+    if shards["total"] == 0 {
+        return Ok(String::new());
+    }
+    let hits = result["hits"]["hits"].as_array().ok_or("the search answer has no hits")?;
+    let mut ips: Vec<&str> = hits
+        .iter()
         .filter(|hit| active(&hit["_source"]))
-        .filter_map(|hit| hit["_source"]["IP"].as_str().map(String::from))
+        .filter_map(|hit| hit["_source"]["IP"].as_str())
         .collect();
-    ips.sort();
-    let mut body = ips.join("\n");
-    if !body.is_empty() {
+    ips.sort_unstable();
+    let mut body = format!("# apiary manual blackhole: {} active\n", ips.len());
+    for ip in ips {
+        body.push_str(ip);
         body.push('\n');
     }
-    Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], body))
+    Ok(body)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn search(failed: u64, total: u64, hits: Value) -> Value {
+        json!({"timed_out": false, "_shards": {"total": total, "failed": failed}, "hits": {"hits": hits}})
+    }
+
+    #[test]
+    fn export_says_how_many_blocks_are_active_and_goes_from_one_to_none() {
+        let hits = json!([
+            {"_source": {"IP": "198.51.100.7", "Blocked": true, "ExpiresAt": null}},
+            {"_source": {"IP": "192.0.2.10", "Blocked": true, "ExpiresAt": null}},
+            {"_source": {"IP": "192.0.2.11", "Blocked": true, "ExpiresAt": "2020-01-01T00:00:00Z"}},
+        ]);
+        assert_eq!(
+            export_body(&search(0, 1, hits)).unwrap(),
+            "# apiary manual blackhole: 2 active\n192.0.2.10\n198.51.100.7\n"
+        );
+        assert_eq!(export_body(&search(0, 1, json!([]))).unwrap(), "# apiary manual blackhole: 0 active\n");
+    }
+
+    #[test]
+    fn export_never_reports_none_from_an_incomplete_search() {
+        assert!(export_body(&search(1, 1, json!([]))).is_err());
+        let mut late = search(0, 1, json!([]));
+        late["timed_out"] = json!(true);
+        assert!(export_body(&late).is_err());
+        assert!(export_body(&json!({})).is_err());
+        assert_eq!(export_body(&search(0, 0, json!([]))).unwrap(), "");
+    }
 
     #[test]
     fn block_without_expires_days_is_422() {

@@ -204,6 +204,19 @@ def test_an_empty_export_keeps_the_list_without_failing_the_unit(tmp_path, serve
 
 
 @needs_tools
+def test_removing_the_last_block_clears_the_list(tmp_path, server):
+    """#4930: one block, then none. The comment line proves it is a list."""
+    header = "# apiary manual blackhole: {} active\n"
+    server.answer = (200, header.format(1) + "192.0.2.10\n")
+    _, contents = _run(tmp_path, server.server_address[1], signer=_signer(tmp_path))
+    assert contents == header.format(1) + "192.0.2.10\n"
+    server.answer = (200, header.format(0))
+    proc, contents = _run(tmp_path, server.server_address[1], signer=_signer(tmp_path))
+    assert proc.returncode == 0 and "(0 addresses)" in proc.stderr
+    assert contents == header.format(0)
+
+
+@needs_tools
 def test_no_signer_and_no_bearer_is_refused_without_a_request(tmp_path, server):
     proc, _ = _run(tmp_path, server.server_address[1])
     assert proc.returncode == 1 and server.requests == [] and "[E-NO-EXPORT-TOKEN]" in proc.stderr
