@@ -84,6 +84,7 @@ def make_tar(dest: pathlib.Path, root: pathlib.Path) -> None:
         for p in sorted(root.rglob("*")):
             tf.add(p, arcname=str(p.relative_to(root)), recursive=False)
 
+
 MODULES = ("apiary-analysis", "apiary-backend")
 
 
