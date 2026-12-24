@@ -79,35 +79,42 @@ services:
         apiary.pause.reason: "periodic updater: pausing mid-write can leave a truncated GeoIP database"
 
   threat-cidrs-refresh:
-    image: ghcr.io/xore-inc/base-alpine:3.25@sha256:83acee8b1bd9a26708d36049f5e762f10b5a9b83dcd8292453dd30a5ca151e74
+    image: ghcr.io/xore-inc/honeypot-threat-cidrs-refresh@sha256:4ff1313f6965526f1e6bbe75ccee0f4e22d8b2eb6ad78af7b4bb5b1c0e19ea3f
     environment:
       TZ: Europe/Berlin
       THREAT_INTEL_REFRESH_INTERVAL: "86400"
       THREAT_INTEL_START_DELAY: "300"
+      # A failed run is tried again after minutes, not after a day.
+      THREAT_INTEL_RETRY_INTERVAL: "900"
     command:
       - sh
       - -c
       - >
-        apk add --no-cache bash curl jq >/dev/null &&
         sleep "$$THREAT_INTEL_START_DELAY" &&
         while true; do
-          bash /geoip/refresh-threat-cidrs.sh ||
-            echo 'threat-cidrs-refresh: run failed, will retry next interval' >&2;
-          sleep "$$THREAT_INTEL_REFRESH_INTERVAL";
+          if bash /geoip/refresh-threat-cidrs.sh; then
+            sleep "$$THREAT_INTEL_REFRESH_INTERVAL";
+          else
+            echo 'threat-cidrs-refresh: run failed, will retry' >&2;
+            sleep "$$THREAT_INTEL_RETRY_INTERVAL";
+          fi;
         done
     volumes:
       - type: bind
         source: /opt/stacks/apiary/analysis/threat-intel
         target: /geoip
     networks: [egress]
+    # The owner of the mounted folder; bash, curl and jq are in the image (#5272).
+    user: "980:977"
     cap_drop: [ALL]
-    cap_add: [DAC_OVERRIDE]
     healthcheck:
-      test: ["CMD", "sh", "-c", "kill -0 1"]
+      # The list itself: younger than a day and two hours, else the runs fail.
+      # The start period covers the start delay and the first run.
+      test: ["CMD-SHELL", "test $$(($$(date +%s) - $$(stat -c %Y /geoip/threat-cidrs.csv))) -lt 93600"]
       interval: 60s
       timeout: 10s
       retries: 3
-      start_period: 60s
+      start_period: 600s
     deploy:
       <<: *deploy
       resources:
