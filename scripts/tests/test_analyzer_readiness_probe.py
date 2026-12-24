@@ -172,6 +172,11 @@ class IsolationTests(unittest.TestCase):
 
 
 class CapeAndWindowsRouteTests(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(probe, "container_problem", return_value="")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_cape_accepts_a_shut_off_vm_and_needs_its_services(self):
         self.assertIn("cape.service", probe.RUNNER_UNITS["cape"])
         self.assertIn("honeypot-cape-inetsim.service", probe.RUNNER_UNITS["cape"])
@@ -264,6 +269,49 @@ class CapeAndWindowsRouteTests(unittest.TestCase):
             mock.patch.object(probe, "golden_eval", return_value=None),
         ):
             self.assertEqual(probe.guest_image_probe("win11"), {"ready": True, "reason": ""})
+
+
+class CapeInetsimHealth(unittest.TestCase):
+    """#4057: the unit stays "active" while INetSim's DNS is dead."""
+
+    def route(self, inspect):
+        with (
+            mock.patch.object(probe, "unit_state", return_value=("active", "active")),
+            mock.patch.object(probe.os.path, "isfile", return_value=True),
+            mock.patch.object(probe, "vm_state", return_value="shut off"),
+            mock.patch.object(probe, "golden_eval", return_value=None),
+            mock.patch.object(probe, "_run", return_value=inspect),
+        ):
+            return probe.route_probe("cape", "/nonexistent", isolation())
+
+    def test_a_healthy_or_just_restarted_inetsim_is_ready(self):
+        for out in ("running healthy", "running starting", "running"):
+            with self.subTest(out):
+                self.assertEqual(self.route((0, out)), {"ready": True, "reason": ""})
+
+    def test_dns_that_does_not_answer_is_not_ready(self):
+        result = self.route((0, "running unhealthy"))
+        self.assertFalse(result["ready"])
+        self.assertIn("does not answer", result["reason"])
+
+    def test_a_stopped_or_missing_container_is_not_ready(self):
+        for inspect in ((0, "exited unhealthy"), (1, "")):
+            with self.subTest(inspect):
+                self.assertIn("is not running", self.route(inspect)["reason"])
+
+
+class CapeInetsimCompose(unittest.TestCase):
+    def setUp(self):
+        compose = SCRIPT.parent.parent / "sandbox" / "cape" / "cape-inetsim.compose.yml"
+        self.text = compose.read_text(encoding="utf-8").split("\n  dhcp:\n")[0]
+
+    def test_a_stale_pidfile_is_removed_before_inetsim_starts(self):
+        self.assertIn("rm -f /var/run/inetsim.pid && exec /usr/bin/inetsim ", self.text)
+
+    def test_the_healthcheck_resolves_a_name_over_udp_and_tcp(self):
+        self.assertIn("healthcheck:", self.text)
+        self.assertIn("for my $$tcp (0, 1)", self.text)
+        self.assertIn('send("healthcheck.invalid", "A")', self.text)
 
 
 class NetworkModeReadiness(unittest.TestCase):
