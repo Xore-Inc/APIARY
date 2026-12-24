@@ -68,6 +68,10 @@ set -eu
 # that is briefly down (or restarting) must cost one skipped refresh, not a
 # sidecar that never runs again.
 #
+# #4930: the export now starts with "# apiary manual blackhole: N active", so
+# "no block is active" has a body of its own: a list of comments only, which is
+# written and clears $dest. A 0-byte 200 is still refused.
+#
 # #4432: the unsigned bearer is retired. The pull now signs every request with
 # the VPS's own Ed25519 service identity (caller vps-export), and runs on the
 # HOST, from apiary-manual-blackhole-pull.timer every 5 minutes, because the
@@ -80,7 +84,7 @@ set -eu
 # assertion per request: the dashboard refuses a replayed jti. With a signer
 # set, BLACKHOLE_EXPORT_TOKEN is never sent (the dashboard refuses the two
 # together). MANUAL_REFRESH_ONCE=1 runs one pull and exits, for the timer:
-# exit 0 when the list was written or the export was empty, 1 on any other
+# exit 0 when the list was written or the body had 0 bytes, 1 on any other
 # refusal, so `systemctl status` shows a failed pull.
 
 url="${MANUAL_BLACKHOLE_URL:-http://10.8.0.2:19092/export/portbridge-manual-blackhole.txt}"
@@ -192,7 +196,7 @@ while true; do
     if [ "$code" != "200" ]; then
       refuse E-EXPORT-STATUS "$url answered HTTP $code, not 200. 401 or 307 means the credential was refused or missing (an assertion that did not verify, a revoked kid, a retired bearer, a login page, or SERVICE_TOKEN sent by mistake); 404 means the route is not served here any more. Neither is a blocklist."
     elif [ ! -s "$tmp" ]; then
-      refuse E-EMPTY-BODY "$url answered 200 with a 0-byte body. A genuinely empty export is 0 bytes too, which is exactly the ambiguity that hid #3403, so it is not written -- see this script's header."
+      refuse E-EMPTY-BODY "$url answered 200 with a 0-byte body. A list without active blocks still carries its comment line, so this is not a list (#3403, #4930) and it is not written."
     elif [ "${ctype%%;*}" != "text/plain" ]; then
       refuse E-NOT-TEXT-PLAIN "$url answered 200 with content type '${ctype:-<none>}', not text/plain. The export sets text/plain; charset=utf-8 (ip_block::export), so anything else is an intercepting page rather than a list."
     elif grep -qvE "$valid_line_re" "$tmp"; then

@@ -15,6 +15,8 @@ homeserver	/etc/systemd/system/analyzer-readiness.service	scripts/analyzer-readi
 homeserver	/etc/systemd/system/analyzer-readiness.timer	scripts/analyzer-readiness.timer
 homeserver	/etc/systemd/system/apiary-admin-tls-check.service	ops/lan-access/apiary-admin-tls-check.service
 homeserver	/etc/systemd/system/apiary-admin-tls-check.timer	ops/lan-access/apiary-admin-tls-check.timer
+homeserver	/etc/systemd/system/apiary-token-tls.service	ops/lan-access/apiary-token-tls.service
+homeserver	/etc/systemd/system/apiary-token-tls.timer	ops/lan-access/apiary-token-tls.timer
 homeserver	/etc/systemd/system/apiary-admin-tls.service	ops/lan-access/apiary-admin-tls.service
 homeserver	/etc/systemd/system/apiary-emulator-check.service	ops/emulator-vm/units/apiary-emulator-check.service
 homeserver	/etc/systemd/system/apiary-emulator-check.timer	ops/emulator-vm/units/apiary-emulator-check.timer
@@ -91,6 +93,7 @@ homeserver	/opt/honeypot-ghidra/worker/sigma_events.py	Xore-Inc/apiary-analysis:
 homeserver	/opt/honeypot-ghidra/worker/sigma_lint.py	Xore-Inc/apiary-analysis:ghidra/worker/sigma_lint.py
 homeserver	/opt/honeypot-ghidra/worker/static_stages.py	Xore-Inc/apiary-analysis:ghidra/worker/static_stages.py
 homeserver	/usr/local/libexec/apiary-admin-tls/check	ops/lan-access/apiary-admin-tls-check.sh
+homeserver	/usr/local/libexec/apiary-admin-tls/token-tls	ops/lan-access/apiary-token-tls.sh
 homeserver	/usr/local/libexec/apiary-analyzer-readiness-probe.py	scripts/analyzer-readiness-probe.py
 homeserver	/usr/local/libexec/apiary-backup-honeypot.sh	analysis/backup-honeypot.sh
 homeserver	/usr/local/libexec/apiary-emulator-vm	ops/emulator-vm/emulator-vm.py

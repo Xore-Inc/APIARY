@@ -4,6 +4,8 @@
 # (README.md). Root, idempotent. Needs these two root-only files (0600):
 #
 #   /etc/apiary/admin-tls.env          ADMIN_TLS_DOMAIN=int.example.org
+#                                      TOKEN_TLS_ZONE=t.example.org (optional: the
+#                                      zone of the DNS tokens, README.md)
 #   /etc/apiary/cloudflare-acme-token  a token that may edit that zone's DNS
 #
 # Then run install.sh, which opens the port.
@@ -39,16 +41,20 @@ mv -f "$libexec/.traefik.new" "$libexec/traefik"
 
 install -m 0644 "$here/admin-tls.yml" /etc/apiary/admin-tls.yml
 install -m 0755 "$here/apiary-admin-tls-check.sh" "$libexec/check"
-for unit in apiary-admin-tls.service apiary-admin-tls-check.service apiary-admin-tls-check.timer; do
+install -m 0755 "$here/apiary-token-tls.sh" "$libexec/token-tls"
+for unit in apiary-admin-tls.service apiary-admin-tls-check.{service,timer} apiary-token-tls.{service,timer}; do
   install -m 0644 "$here/$unit" "/etc/systemd/system/$unit"
 done
 if command -v restorecon >/dev/null; then
-  restorecon -R "$libexec" /etc/apiary/admin-tls.yml /etc/systemd/system/apiary-admin-tls*
+  restorecon -R "$libexec" /etc/apiary/admin-tls.yml /etc/systemd/system/apiary-{admin,token}-tls*
 fi
 systemctl daemon-reload
 systemctl enable apiary-admin-tls.service
 systemctl restart apiary-admin-tls.service
 systemctl enable --now apiary-admin-tls-check.timer
+if grep -q '^TOKEN_TLS_ZONE=.' /etc/apiary/admin-tls.env; then
+  systemctl enable --now apiary-token-tls.timer
+fi
 
 domain=$(sed -n 's/^ADMIN_TLS_DOMAIN=//p' /etc/apiary/admin-tls.env)
 for _ in $(seq 60); do

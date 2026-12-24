@@ -26,6 +26,18 @@ http:
       rule: "PathPrefix(`/`)"
       middlewares: [keycloak-https]
       service: noop@internal
+{{- with env "TOKEN_TLS_ZONE" }}
+    # No page behind it: this only makes Traefik hold the certificate of the DNS
+    # token names. apiary-token-tls.service brings it to the VPS (README.md).
+    token-zone:
+      entryPoints: [tls]
+      rule: "Host(`certificate-only.{{ . }}`)"
+      service: noop@internal
+      tls:
+        certResolver: le
+        domains:
+          - main: "*.{{ . }}"
+{{- end }}
   middlewares:
     # Not permanent: a browser would keep a 301 even after a way back.
     arcane-https:

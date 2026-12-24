@@ -184,6 +184,14 @@ status codes:
    missing file as "no blocklist yet", and the first non-empty export replaces
    the stale one.
 
+### #4930 (2026-12-22): "no block is active" has its own body
+
+Point 3 left a stale list on the VPS when the last block was removed or ran
+out. The export now starts with `# apiary manual blackhole: N active`, a comment
+`blackhole.go` skips. A body with only that line is a proven empty list, and the
+puller writes it. A 0-byte body is still refused. The backend sends the line only
+for a complete search; a partial one is a 502.
+
 ### #3578 (2026-10-17): the puller holds an export-only token, not the service token
 
 Correction to point 2 above and to the "no second auth mechanism" line: the
