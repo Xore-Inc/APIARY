@@ -29,6 +29,14 @@ e.g. `t.<apex>`).
    as upstream. CANARY_PUBLIC_IP keeps its other uses (WireGuard and
    kubeconfig token configs).
 
+4. canarytokens/channel_dns.py (#4861): the names have a publicly trusted
+   wildcard certificate, issued by a DNS challenge. `_acme-challenge.<zone>` is
+   a CNAME to `_acme-challenge.<first label>-acme.<parent zone>`, so the
+   challenge record is written at the public DNS provider and never here.
+   Any other type without data is answered with the zone's SOA. Without it
+   resolvers reported SERVFAIL, which also stops a certificate authority's
+   CAA check.
+
 Each is off when its variable is unset: upstream behaviour is unchanged.
 Exact-match replace + idempotency marker, as webhook_ssrf_allowlist_patch.py.
 """
@@ -99,6 +107,55 @@ PATCHES = [
         "            return defer.succeed(([answer], [], []))\n"
         "        if query.type != dns.A:\n"
         "            return defer.succeed(self._do_no_response(query=query))\n",
+    ),
+    (
+        pathlib.Path("/srv/canarytokens/channel_dns.py"),
+        "# apiary-patch: ACME challenge name",
+        "        if query.type == dns.SOA:\n"
+        "            return defer.succeed(self._do_soa_response(name=query.name.name))\n",
+        "        if query.type == dns.SOA:\n"
+        "            return defer.succeed(self._do_soa_response(name=query.name.name))\n"
+        "\n"
+        "        # apiary-patch: ACME challenge name (#4861)\n"
+        '        zone = __import__("os").environ.get("APIARY_CANARY_DNS_ZONE", "")\n'
+        '        if zone and query.name.name.lower().decode() == f"_acme-challenge.{zone}":\n'
+        '            label, _, parent = zone.partition(".")\n'
+        "            answer = dns.RRHeader(\n"
+        "                name=query.name.name,\n"
+        '                payload=dns.Record_CNAME(ttl=300, name=f"_acme-challenge.{label}-acme.{parent}"),\n'
+        "                type=dns.CNAME,\n"
+        "                auth=True,\n"
+        "                ttl=300,\n"
+        "            )\n"
+        "            return defer.succeed(([answer], [], []))\n",
+    ),
+    (
+        pathlib.Path("/srv/canarytokens/channel_dns.py"),
+        "# apiary-patch: SOA with no data",
+        "        answers: list[str] = []\n"
+        "        authority: list[str] = []\n"
+        "        additional: list[str] = []\n"
+        "        return answers, authority, additional\n",
+        "        answers: list[str] = []\n"
+        "        authority: list[str] = []\n"
+        "        additional: list[str] = []\n"
+        "        # apiary-patch: SOA with no data (#4861)\n"
+        '        zone = __import__("os").environ.get("APIARY_CANARY_DNS_ZONE", "")\n'
+        '        if zone and f".{query.name.name.lower().decode()}".endswith(f".{zone}"):\n'
+        "            authority = self._do_soa_response(name=zone.encode())[0]\n"
+        "        return answers, authority, additional\n",
+    ),
+    (
+        pathlib.Path("/srv/canarytokens/channel_dns.py"),
+        "# apiary-patch: authoritative with no data",
+        "    def gotResolverError(self, failure, protocol, message, address):\n",
+        "    def _responseFromMessage(self, *args, **kwargs):\n"
+        "        # apiary-patch: authoritative with no data (#4861)\n"
+        "        response = super()._responseFromMessage(*args, **kwargs)\n"
+        "        response.auth = response.auth or bool(response.authority)\n"
+        "        return response\n"
+        "\n"
+        "    def gotResolverError(self, failure, protocol, message, address):\n",
     ),
 ]
 
