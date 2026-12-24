@@ -66,8 +66,7 @@
 # allows there; every other NEW flow to it is logged and dropped. IPv4 only:
 # the Docker networks have no IPv6 and the host forwards none.
 #
-# TASK_IFS holds docker_gwbridge plus the bridge of the one decoy part that has
-# to stay in Compose (br-tanner, tanner's nested Docker daemon).
+# TASK_IFS holds the bridges the tasks leave through.
 #
 # IPv6 (#4977): docker-proxy also listens on [::] for every published port,
 # and IPv6 is never DNATed here (no IPv6 Docker networks), so an IPv6 client
@@ -103,7 +102,7 @@ hub_addr=${HUB_ADDR:-10.8.0.2}
 local_ifs=${LOCAL_IFS:-docker0 docker_gwbridge br-+}
 bridge_if=${BRIDGE_IF:-docker0}
 bridge_addr=${BRIDGE_ADDR:-172.16.0.1}
-task_ifs=${TASK_IFS:-docker_gwbridge br-tanner}
+task_ifs=${TASK_IFS:-docker_gwbridge}
 resolv_conf=${RESOLV_CONF:-/etc/resolv.conf}
 # Part of the applied-state checksum, so a changed rule shape with an
 # unchanged port list is not mistaken for the applied state.

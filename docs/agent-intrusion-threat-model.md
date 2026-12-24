@@ -270,12 +270,8 @@ gap is outbound-to-internet egress policy, tracked separately in #538.
   `POST=1` on a private network. What remains is that `CONTAINERS=1` is still
   daemon-wide rather than label-filtered — the label scoping is
   `AUTOHEAL_CONTAINER_LABEL` inside autoheal, not an API-side restriction.
-- `tanner_docker` (`arcane/home/honeypot-tanner/compose.yml`) is `privileged: true` with
-  its own `tmpfs /var/lib/docker` — explicitly isolated Docker-in-Docker on
-  the private `tanner_local` network, not a bind mount of the host socket.
-  This is a deliberate, already-documented exception (#88's own scope note
-  says the future isolation audit "should assert it stays that shape rather
-  than flag it").
+- The containers of TANNER's emulators run in a small VM of their own
+  (`ops/emulator-vm`); its engine socket is mounted only into `tanner`.
 - Credential *lifetime*: `AUTH_INTROSPECTION_TOKEN` is checked live on every
   privileged dashboard request (no long-lived session token cached
   server-side beyond the introspection call itself) — the closest thing this

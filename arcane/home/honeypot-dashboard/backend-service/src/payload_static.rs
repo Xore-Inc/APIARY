@@ -852,6 +852,7 @@ pub fn answer(src: &Sources, strings_page: usize, time: &TimeDisplay) -> Value {
         ghidra_region(ghidra, time),
         triage_region(ghidra),
     ];
+    let regions: Vec<Region> = regions.into_iter().map(Region::empty_in_a_line).collect();
     json!({"hash": src.hash, "sample_in_store": src.inventory.is_some() || src.bytes.is_some(), "regions": regions})
 }
 

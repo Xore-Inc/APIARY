@@ -194,10 +194,10 @@ XSS, command execution, PHP code/object injection, XXE, CRLF and template
 injection) and stores sessions in Redis. TANNER's emulation containers are
 isolated from the homeserver Docker socket and are not a malware detonation
 environment. Suspicious payload detonation belongs in the separate KVM/libvirt
-sandbox described in [`sandbox/README.md`](sandbox/README.md). Containers: `tanner_docker`
-(the nested disposable emulator daemon), `tanner_redis`, `tanner_phpox`, `tanner_api`,
+sandbox described in [`sandbox/README.md`](sandbox/README.md). The containers the emulators
+start run in a small VM ([`ops/emulator-vm`](../ops/emulator-vm/README.md)). Containers: `tanner_redis`, `tanner_phpox`, `tanner_api`,
 `tanner` (analyzer, `:8090`), `tanner_web` (dashboard, `:8091`), `snare` (`:8080`) --
-seven services on `tanner_local`, except `tanner_phpox`.
+six services on `tanner_local`, except `tanner_phpox`.
 
 `tanner_phpox` (#4629) evaluates the PHP that the php_code_injection,
 php_object_injection and rfi emulators hand it and returns the output, which tanner

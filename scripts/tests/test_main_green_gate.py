@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -29,12 +32,27 @@ def run(sha, conclusion, rid, event="push", created="2026-12-02T10:00:00Z"):
     }
 
 
+def ago(minutes):
+    return (datetime.now(UTC) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def job(minutes, status="queued", label="self-hosted"):
+    return {
+        "name": "Go",
+        "status": status,
+        "labels": [label],
+        "created_at": ago(minutes),
+        "html_url": "u",
+    }
+
+
 class FakeGh:
     """runs: workflow file -> list of run dicts (newest first). prs: open PRs."""
 
-    def __init__(self, runs, prs=(), labels=(), gate_runs=None):
+    def __init__(self, runs, prs=(), labels=(), gate_runs=None, waiting=()):
         self.runs, self.prs, self.labels = runs, list(prs), list(labels)
         self.gate_runs, self.calls = gate_runs or {}, []
+        self.waiting = list(waiting)  # jobs of one unfinished quality.yml run of main
 
     def __call__(self, *args):
         a = list(args)
@@ -42,7 +60,13 @@ class FakeGh:
             wf = a[a.index("--workflow") + 1]
             if wf == gate.GATE_WORKFLOW:
                 return json.dumps(self.gate_runs.get(a[a.index("--commit") + 1], []))
+            status = a[a.index("--status") + 1]
+            if status != "completed":
+                hit = self.waiting and wf == "quality.yml" and status == "in_progress"
+                return json.dumps([{"databaseId": 900, "startedAt": ago(300)}] if hit else [])
             return json.dumps(self.runs.get(wf, []))
+        if a[0] == "api" and "/runs/900/jobs?" in a[1]:
+            return json.dumps([{"jobs": self.waiting}])
         if a[0] == "api" and "/jobs?" in a[1]:
             assert "--paginate" in a and "--slurp" in a
             return json.dumps([{"jobs": [{"name": "Scan base images", "conclusion": "failure"}]}])
@@ -120,6 +144,28 @@ class GateTests(unittest.TestCase):
         self.assertEqual(
             self.go(FakeGh(quality_red(), labels=["fixes-main"]), "check", "--pr", "7"), 0
         )
+
+    def test_main_waiting_for_our_runners_blocks(self):
+        for waiting, code in (
+            (job(50), 1),
+            (job(40), 0),
+            (job(50, status="in_progress"), 0),
+            (job(50, label="ubuntu-latest"), 0),
+        ):
+            with self.subTest(waiting=waiting):
+                fake = FakeGh(all_green(), waiting=[waiting])
+                self.assertEqual(self.go(fake, "check", "--pr", "7"), code)
+
+    def test_the_message_says_what_to_do_when_main_waits(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.go(FakeGh(all_green(), waiting=[job(50)]), "check", "--pr", "7")
+        for part in ("::error::", "actions/runners", "CI_OWN_RUNNERS", "docs/CI-CD.md"):
+            self.assertIn(part, out.getvalue())
+
+    def test_the_repair_may_merge_while_main_waits(self):
+        fake = FakeGh(all_green(), labels=["fixes-main"], waiting=[job(50)])
+        self.assertEqual(self.go(fake, "check", "--pr", "7"), 0)
 
     def test_other_labels_do_not(self):
         self.assertEqual(

@@ -84,7 +84,7 @@ declare -A SPLIT_STACK_SERVICES=(
   ["cisco-asa"]="cisco-asa-honeypot"
   [rdp]="rdp-honeypot"
   [dionaea]="dionaea tftp-relay"
-  # tanner_docker/tanner_redis/tanner_phpox are deliberately excluded here,
+  # tanner_redis/tanner_phpox are deliberately excluded here,
   # same as before this split: they hold no open handles into logs/tanner
   # or logs/snare (the two directories this script wipes for this target),
   # so stopping/starting them on every wipe is unnecessary churn. Only the

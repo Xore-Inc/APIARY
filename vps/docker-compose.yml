@@ -49,7 +49,7 @@ services:
   # The rules volume (vps_suricata-rules) is the one the vps-suricata stack
   # reads; its rules-refresh service updates it every 6 hours.
   suricata-update:
-    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:770a6ae67dc0de1014c3d46adcd8a1f85ddcc766baa122f70dd3b21c4eb560ba
+    image: ghcr.io/xore-inc/base-suricata:8.0.9@sha256:66b59abbfc7cc2fc50098442bbe6cef72f21778169b9c0b63d5009cda2f4b309
     container_name: hp-suricata-update
     restart: "no"
     network_mode: host
