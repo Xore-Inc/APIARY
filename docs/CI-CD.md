@@ -455,9 +455,10 @@ the gate red.
 whole repository, and of the slow jobs those that a changed path can affect
 (`AREAS` in `scripts/ci-plan.py`). A change under `.github/` or to the CI
 scripts, a path the script does not know, a comparison that fails, and a base
-other than `main` select every job. Changing the base starts a new run, editing
-the title or the text does not. CodeQL analyses the languages that changed, `Dependency review` runs
-when a manifest or lock file changed. A new push cancels the older run of the
+other than `main` select every job. So a pull request that is pointed at `main`
+later has already run everything; neither that nor an edit of its text starts a
+run. CodeQL analyses the languages that changed, `Dependency review` runs when a
+manifest or lock file changed. A new push cancels the older run of the
 same pull request. A draft gets `Scripts and Compose` and `Python checks` and a
 red `Quality gate`; the full run starts with **Ready for review**. A normal pull
 request takes about 10 hosted jobs, one that changes the CI about 20; it was 70

@@ -299,9 +299,6 @@ class TheGate(unittest.TestCase):
             for job in load(file.name)["jobs"].values()
             if "name" in job
         }
-        # Its name changes for an edit of the text only, see the next test.
-        self.assertIn("&& 'Quality gate' ||", QUALITY["quality-gate"]["name"])
-        names.add("Quality gate")
         self.assertLessEqual(
             {
                 "Quality gate",
@@ -314,24 +311,14 @@ class TheGate(unittest.TestCase):
             names,
         )
 
-    def test_a_new_base_starts_a_run_and_a_text_edit_does_not(self) -> None:
-        self.assertIn("edited", load("quality.yml")[True]["pull_request"]["types"])
-        code = "github.event.action != 'edited' || github.event.changes.base"
-        self.assertEqual(QUALITY["plan"]["if"], code)
-        gate = QUALITY["quality-gate"]
-        self.assertEqual(gate["if"], f"always() && ({code})")
-        self.assertEqual(
-            gate["name"],
-            "${{ (" + code + ") && 'Quality gate' || 'Quality gate, not run for a text edit' }}",
-        )
-        # No other job overrides the skip that follows from the skipped plan.
+    def test_an_edit_of_the_text_starts_no_run(self) -> None:
+        """A newer run without a gate blocks the merge. A new base is covered by the plan."""
+        self.assertNotIn("edited", load("quality.yml")[True]["pull_request"]["types"])
+        self.assertEqual(ci.plan("pull_request", False, "topic"), ci.jobs())
+        self.assertEqual(QUALITY["quality-gate"]["if"], "always()")
+        # A skipped plan or a cancelled run skips the jobs, it does not start them.
         for name in ci.jobs():
             self.assertNotRegex(QUALITY[name]["if"], r"always\(|cancelled\(|failure\(")
-        # The run of a text edit does not cancel the run that tests the code.
-        self.assertIn(
-            "github.event.action == 'edited' && !github.event.changes.base && github.run_id ||",
-            load("quality.yml")["concurrency"]["group"],
-        )
 
     def test_green_only_if_the_plan_was_carried_out(self) -> None:
         planned = [*ci.QUICK, "go"]

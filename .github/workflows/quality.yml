@@ -4,10 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
-    # ready_for_review: a draft gets the quick checks only. edited: a new base
-    # changes what the pull request brings to main; an edit of the title or the
-    # text runs nothing (see `if` of the plan job and the name of the gate).
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    # ready_for_review: a draft gets the quick checks only.
+    # Not `edited`: a merge needs the gate in the newest run of this workflow, so
+    # every edit of the title or the text would need a full run or block the
+    # merge. A new base needs no run: scripts/ci-plan.py plans every job as long
+    # as the base is not main.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       force_github_hosted:
@@ -46,9 +48,7 @@ concurrency:
   # pull_request runs keep the previous shared-per-ref/cancel-on behavior
   # unchanged -- a superseded PR run is genuinely for a commit nobody cares
   # about anymore.
-  # An edit of a pull request's text gets a group of its own as well, so that it
-  # does not cancel the run that tests the code.
-  group: quality-${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || startsWith(github.ref, 'refs/heads/main') && github.sha || github.ref }}
+  group: quality-${{ startsWith(github.ref, 'refs/heads/main') && github.sha || github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/main') }}
 
 jobs:
@@ -71,7 +71,6 @@ jobs:
   # -------------------------------------------------------------------------
   plan:
     name: Plan
-    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ${{ vars.CI_OWN_RUNNERS != 'off' && inputs.force_github_hosted != true && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
@@ -2034,11 +2033,8 @@ jobs:
   # well. scripts/ci-plan.py knows every job: a job that is missing below or in
   # the script keeps the gate red.
   quality-gate:
-    # GitHub counts a skipped job as passed and takes the newest result of a name.
-    # After an edit of the title or the text the skipped gate therefore has
-    # another name, and the last real result stays.
-    name: ${{ (github.event.action != 'edited' || github.event.changes.base) && 'Quality gate' || 'Quality gate, not run for a text edit' }}
-    if: always() && (github.event.action != 'edited' || github.event.changes.base)
+    name: Quality gate
+    if: always()
     needs:
       - plan
       - go
