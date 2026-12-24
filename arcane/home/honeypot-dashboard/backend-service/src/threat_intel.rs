@@ -198,7 +198,17 @@ async fn run_classification(state: &AppState, prefixes: &[IntelPrefix]) {
     for (label, ips) in by_label {
         match tag_ips(state, &ips, label, &since).await {
             Ok(updated) => tagged += updated,
-            Err(error) => tracing::warn!(%error, label, addresses = ips.len(), "threat-intel: tagging failed"),
+            // One document that cannot be written stops the whole update, so
+            // the addresses are then done one by one.
+            Err(error) => {
+                tracing::warn!(%error, label, addresses = ips.len(), "threat-intel: tagging failed, trying each address");
+                for ip in ips {
+                    match tag_ips(state, &[ip], label, &since).await {
+                        Ok(updated) => tagged += updated,
+                        Err(error) => tracing::warn!(%error, label, address = ip, "threat-intel: tagging failed"),
+                    }
+                }
+            }
         }
     }
     if tagged > 0 {
@@ -301,6 +311,32 @@ mod tests {
             .collect();
         seen.sort();
         assert_eq!(seen, [("blocklist:x".to_string(), 150), ("tor-exit".to_string(), 150)]);
+    }
+
+    #[tokio::test]
+    async fn a_document_that_cannot_be_written_holds_back_its_own_address_only() {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let app = Router::new()
+            .fallback(|state: State<Arc<Mutex<Vec<Value>>>>, uri: Uri, body: Bytes| async move {
+                if uri.path().ends_with("/_update_by_query") && String::from_utf8_lossy(&body).contains("\"198.51.100.7\"") {
+                    return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "bad document"})));
+                }
+                (axum::http::StatusCode::OK, answer(state, uri, body).await)
+            })
+            .with_state(updates.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let log = std::env::temp_dir().join(format!("threat-intel-{}-{}", std::process::id(), addr.port()));
+        let state = AppState {
+            es: Arc::new(crate::es::Es::connect(&format!("http://{addr}")).unwrap()),
+            trust: Arc::new(crate::trust::Trust::bff_only(None)),
+            audit: Arc::new(crate::audit::AuditLogger::new(&log)),
+            config_history: Arc::new(crate::config_history::ConfigHistory::new(log.with_extension("history"))),
+            observability: Arc::new(crate::obs::Obs::new(String::new())),
+        };
+        run_classification(&state, &[prefix("198.51.100.0/24", "tor-exit")]).await;
+        assert_eq!(updates.lock().unwrap().len(), 149, "every address but the one whose document fails");
     }
 
     #[test]
