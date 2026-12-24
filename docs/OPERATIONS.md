@@ -492,8 +492,9 @@ this order, so that no event is missed:
    the new number. Follow it with `GET _tasks/<id>`.
 3. Install and activate the new rule release.
 4. Count, then mark: `upstream-rule-feeds.py sigma-recheck --root
-   /var/lib/apiary/rules --days 60`, then again with `--apply`. A stored
-   detection whose event no longer matches gets `detection.withdrawn_at` and a
+   /var/lib/apiary/rules --days 60`, then again with `--apply --account NAME`,
+   which writes who, what, how many and the result to
+   `/var/lib/apiary/rules/sigma/actions.log`. A stored detection whose event no longer matches gets `detection.withdrawn_at` and a
    reason; it stays stored, and the API leaves it out. The newest missed ones are
    added, up to 500 per rule.
 
