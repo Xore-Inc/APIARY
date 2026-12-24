@@ -1076,7 +1076,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-honeyfs-implant",
-      "digest": "sha256:62c39966817fc2d179618a804cfcde5aa2cda4693a470053c1628f8bdd9758ad",
+      "digest": "sha256:f5e63aee1bdb5c9962eddf971cfa132b4a041f9b9c7533a29b5bb1d7967144c3",
       "stacks": [
         "honeyfs-implant"
       ]
@@ -1091,14 +1091,14 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-mailoney",
-      "digest": "sha256:026200b6a084f2e8842947f82a11367058364aa78ef51abe60749d5101747aa8",
+      "digest": "sha256:ce92e88771fe97d2f0a7edb57c66d29dd138c757558d73d681b12bdedee6c154",
       "stacks": [
         "sensor-mailoney"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-multipot",
-      "digest": "sha256:5ef350c139e34e50df3a882476f8222a31d33e78a1e9a8b0a309568ec500323e",
+      "digest": "sha256:97276a60378c1fcade3cb5b6b8f96684410b2fb8cd4d59300eb34fc4ff663939",
       "stacks": [
         "sensor-multipot"
       ]
@@ -2896,6 +2896,10 @@
         {
           "label": "record types",
           "field": "qtype"
+        },
+        {
+          "label": "EDNS profiles",
+          "field": "edns_profile"
         }
       ],
       "measures": [
@@ -3545,6 +3549,10 @@
         {
           "label": "Captured bytes",
           "field": "data"
+        },
+        {
+          "label": "Kept file (SHA-256)",
+          "field": "shasum"
         }
       ],
       "tops": [

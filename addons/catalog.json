@@ -1400,6 +1400,10 @@
         {
           "label": "record types",
           "field": "qtype"
+        },
+        {
+          "label": "EDNS profiles",
+          "field": "edns_profile"
         }
       ],
       "measures": [
@@ -2049,6 +2053,10 @@
         {
           "label": "Captured bytes",
           "field": "data"
+        },
+        {
+          "label": "Kept file (SHA-256)",
+          "field": "shasum"
         }
       ],
       "tops": [
