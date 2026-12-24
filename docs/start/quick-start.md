@@ -12,7 +12,7 @@ It is the data path only. **The dashboard and sign-in are not part of it**: they
 cannot yet be set up on a new host from this repository. The same goes for the
 other decoys, GeoIP data and public access.
 
-```
+```text
 request -> web decoy -> enrichment worker -> Filebeat -> Elasticsearch
 ```
 
