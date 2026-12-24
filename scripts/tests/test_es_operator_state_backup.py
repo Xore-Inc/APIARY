@@ -367,6 +367,8 @@ class Harness(unittest.TestCase):
 
     def run_tool(self, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
         environment = dict(os.environ)
+        # Empty, not unset: unset makes the tool look for the host's own files (#4172).
+        environment.update({"ES_CURL_CONFIG": "", "ES_CA_CERT": ""})
         environment.update(
             {"ES_URL": self.base_url, "ES_CURL_BIN": "curl", "ES_CURL_TIMEOUT": "30"}
         )
@@ -599,7 +601,9 @@ class LedgerTests(unittest.TestCase):
 
     def test_an_index_off_the_ledger_is_refused_by_name(self):
         with tempfile.TemporaryDirectory() as tmp:
-            environment = dict(os.environ, ES_CURL_BIN="curl", ES_URL="http://127.0.0.1:1")
+            environment = dict(
+                os.environ, ES_CURL_BIN="curl", ES_CURL_CONFIG="", ES_URL="http://127.0.0.1:1"
+            )
             result = subprocess.run(
                 [
                     sys.executable,

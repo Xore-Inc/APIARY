@@ -36,6 +36,31 @@ services:
     container_name: sbx-cape-inetsim
     restart: "no"
     init: true
+    # #4057: INetSim leaves its pidfile behind, so a restarted container (docker
+    # restart, or after a kill) refused to start. Nothing else runs in here, so
+    # the file is stale by definition.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - rm -f /var/run/inetsim.pid && exec /usr/bin/inetsim --conf /etc/inetsim/inetsim.conf
+    # #4057: the resolver can die while the container keeps running. Ask it a
+    # name over UDP and over TCP; analyzer-readiness-probe.py reads the result.
+    healthcheck:
+      test:
+        - CMD
+        - perl
+        - -MNet::DNS
+        - -e
+        - >-
+          for my $$tcp (0, 1) {
+          my $$r = Net::DNS::Resolver->new(nameservers => ["127.0.0.1"], usevc => $$tcp,
+          udp_timeout => 3, tcp_timeout => 3, retry => 1);
+          my $$p = $$r->send("healthcheck.invalid", "A");
+          exit 1 unless $$p && grep { $$_->type eq "A" } $$p->answer }
+      interval: 20s
+      timeout: 15s
+      retries: 3
+      start_period: 15s
     networks:
       cape-sandbox:
         ipv4_address: 10.40.50.2

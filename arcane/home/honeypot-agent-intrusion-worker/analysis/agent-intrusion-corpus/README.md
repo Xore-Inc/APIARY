@@ -15,10 +15,9 @@ original consumer and is retired) that renders its output — all proven
 against that one corpus rather than hand-built fixtures alone. The
 prerequisite research (mapping the campaign to APIARY's actual trust
 boundaries) is
-[`docs/agent-intrusion-threat-model.md`](../../../../../docs/agent-intrusion-threat-model.md);
-phase 4's preventive-control audits (Dockerfile digest pinning, an
-assessed ARKIME secret-delivery finding) are documented there, not here,
-since they touch the wider repo rather than this directory. Phases 1-5
+the research for [#154](https://github.com/Xore-Inc/APIARY/issues/154);
+its result for the system as a whole is the
+[security model](../../../../../docs/understand/security-model.md). Phases 1-5
 are now all done, including deployment: `agent-intrusion-worker` is
 retired (#1649) in favor of `backend-service`'s Rust port, wired live as
 `WORKER_LOOPS=agent-intrusion` — same index, same poll shape, confirmed
@@ -81,7 +80,7 @@ file's `raw` values directly.
 
 ### The 8 required phases, and how each maps onto APIARY
 
-Per `docs/agent-intrusion-threat-model.md`, APIARY has no real Kubernetes,
+As the research for #154 found, APIARY has no real Kubernetes,
 cloud IAM, or metadata service — three of the campaign's own techniques
 (K8s service-account tokens, cloud metadata credential replay, forged
 workload-identity tokens) have nothing to escalate into *here*. Those
@@ -193,7 +192,5 @@ of the Rust port) -- `agent-intrusion-campaigns` gets real production
 verdicts, not just whatever this repo's own tests write to a fake ES
 client.
 
-Phase 4's preventive-control audits (ARKIME secret delivery, image digest
-pinning — see `docs/agent-intrusion-threat-model.md`'s own "Follow-up
-scope") are unrelated, separate work this directory's own files don't
+Phase 4's preventive-control audits (#154) are unrelated, separate work this directory's own files don't
 touch.

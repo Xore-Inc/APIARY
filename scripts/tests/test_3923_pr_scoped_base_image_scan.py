@@ -95,6 +95,18 @@ def test_full_listing_is_unscoped(repo):
     assert listing(repo) == sorted([ALPINE_OLD, DEBIAN])
 
 
+def test_a_swarm_stack_counts_as_a_consumer(repo):
+    # #3956: with the Compose copies gone, a stack is the only consumer left.
+    repo, _ = repo
+    base = f"ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:{D2}"
+    own = f"ghcr.io/xore-inc/honeypot-svc@sha256:{D1}"
+    images = {"a": base, "b": own, "c": "busybox:1.38.0"}
+    services = "".join(f"  {name}:\n    image: {ref}\n" for name, ref in images.items())
+    write(repo, "swarm/stacks/svc/stack.yml", f"services:\n{services}")
+    commit(repo, "stack")
+    assert listing(repo) == sorted([ALPINE_OLD, DEBIAN, base, "busybox:1.38.0"])
+
+
 def test_pr_that_changes_no_image_lists_nothing(repo):
     repo, base = repo
     write(repo, "README.md", "docs only\n")

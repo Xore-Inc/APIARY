@@ -109,10 +109,16 @@ class WhereJobsRun(unittest.TestCase):
                 "main-health-watch.yml",
             )
             for name, job in load(file)["jobs"].items()
-            if "honeypot-ci" not in str(job["runs-on"])
+            if "honeypot-ci" not in str(job.get("runs-on", job.get("uses")))
         ]
         self.assertEqual(
-            sorted(hosted), ["containers.yml:sandbox", "quality.yml:backend-service-cloud"]
+            sorted(hosted),
+            # attest: apiary-build's signing workflow, on a GitHub machine like the image builds (#3512).
+            [
+                "containers.yml:attest",
+                "containers.yml:sandbox",
+                "quality.yml:backend-service-cloud",
+            ],
         )
         self.assertIn("own != 'true'", QUALITY["backend-service-cloud"]["if"])
         self.assertEqual(

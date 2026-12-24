@@ -41,6 +41,7 @@ from contracts import (
     SanitizedText,
     SessionAnalysis,
     StrictAnnotation,
+    analyze_session,
     deterministic_flags,
     extract_iocs,
     payload_prompt,
@@ -1498,12 +1499,7 @@ class LLMWorker:
                 accumulator.commands,
                 self.config.max_content_chars,
             )
-            prompt = session_prompt(
-                transcript,
-                accumulator.duration_seconds,
-                accumulator.command_count,
-                accumulator.auth_success,
-            )
+            requoted = False
             started = time.monotonic()
             analysis_id = hashlib.sha256(f"session\0{accumulator.session_id}".encode()).hexdigest()
             try:
@@ -1524,8 +1520,16 @@ class LLMWorker:
                     self.session_cache_hits += 1
                 else:
                     cached = None
-                    raw_annotation, telemetry = self.model.analyze(prompt, SessionAnalysis)
+                    raw_annotation, telemetry, requoted = analyze_session(
+                        self.model.analyze,
+                        transcript,
+                        accumulator.duration_seconds,
+                        accumulator.command_count,
+                        accumulator.auth_success,
+                    )
                 annotation, flags = postprocess_annotation(raw_annotation, transcript.text)
+                if requoted:
+                    flags.append("answer_quoted_comment_text")
                 document = self.base_document(
                     analysis_id,
                     "session",

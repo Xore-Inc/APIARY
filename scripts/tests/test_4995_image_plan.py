@@ -350,7 +350,7 @@ class WorkflowContract(unittest.TestCase):
     def test_the_gate_accepts_a_skipped_build_only_when_nothing_was_planned(self) -> None:
         gate = self.workflow["jobs"]["containers-gate"]
         self.assertEqual(gate["name"], "Containers gate")
-        self.assertEqual(sorted(gate["needs"]), ["build", "sandbox", "scope"])
+        self.assertEqual(sorted(gate["needs"]), ["attest", "build", "sandbox", "scope"])
         script = gate["steps"][0]["run"]
         for scope, count, build, changed, sandbox, ok in (
             ("success", "3", "success", "false", "skipped", True),
@@ -365,9 +365,22 @@ class WorkflowContract(unittest.TestCase):
         ):
             with self.subTest(scope=scope, count=count, build=build, sandbox=sandbox):
                 env = {"SCOPE": scope, "COUNT": count, "BUILD": build}
-                env |= {"SANDBOX_CHANGED": changed, "SANDBOX": sandbox}
+                env |= {"SANDBOX_CHANGED": changed, "SANDBOX": sandbox, "ATTEST": "skipped"}
                 out = subprocess.run(["bash", "-c", script], env=env, capture_output=True)
                 self.assertEqual(out.returncode == 0, ok)
+        # #3512: a failed attestation fails the gate, whatever the rows did.
+        env = {
+            "SCOPE": "success",
+            "COUNT": "3",
+            "BUILD": "success",
+            "SANDBOX_CHANGED": "false",
+            "SANDBOX": "skipped",
+        }
+        for attest, ok in (("success", True), ("failure", False), ("cancelled", False)):
+            out = subprocess.run(
+                ["bash", "-c", script], env=env | {"ATTEST": attest}, capture_output=True
+            )
+            self.assertEqual(out.returncode == 0, ok, attest)
 
     def test_only_the_last_job_moves_the_shared_tags(self) -> None:
         metadata = next(s for s in self.steps if s.get("id") == "metadata")
@@ -378,7 +391,7 @@ class WorkflowContract(unittest.TestCase):
         # A full build only checks: it publishes nothing under the commit's name.
         self.assertIn("!inputs.full", self.workflow["jobs"]["digest-manifest"]["if"])
         manifest = self.workflow["jobs"]["digest-manifest"]
-        self.assertEqual(manifest["needs"], ["scope", "build", "sandbox"])
+        self.assertEqual(manifest["needs"], ["scope", "build", "attest", "sandbox"])
         for result in ("failure", "cancelled"):
             self.assertIn(f"needs.sandbox.result != '{result}'", manifest["if"])
 

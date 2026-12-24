@@ -30,6 +30,8 @@ def load(name):
 
 live_common = load("live_common")
 live_feed = load("live_feed")
+# The host's country database is a live path: these tests run without one (#4172).
+live_feed._GEO[:] = [None]
 live_control = load("live_control")
 bridge = load("live_bridge")
 

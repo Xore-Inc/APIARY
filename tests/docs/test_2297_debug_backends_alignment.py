@@ -48,7 +48,7 @@ EXEMPT_BRIDGES = {"socat-hp-hellpot", "socat-hp-galah", "socat-hp-http"}
 # Retired rows are parenthesized by the file itself, e.g.
 # "# (socat-hp-wordpot :8086 -> 10.8.0.2:8091 went with ... #2381.)" --
 # excluded by requiring the line start with "# socat-hp-", not "# (".
-SOCAT_HP_ROW_RE = re.compile(r"^# (socat-hp-[\w-]+)\s+:\d+\s+.*?10\.8\.0\.2:(\d+)")
+SOCAT_HP_ROW_RE = re.compile(r"^# (socat-hp-[\w-]+|dashboard)\s+:\d+\s+.*?10\.8\.0\.2:(\d+)")
 
 # The fictional targets #2297 reported: none of these ever existed in this
 # deployment, yet the old script hard-probed them, guaranteeing a permanent
@@ -91,7 +91,7 @@ def _socat_hp_home_ports():
     table -- the actual 10.8.0.2 inventory this script must track."""
     pairs = []
     for line in DYNAMIC_YML.read_text(encoding="utf-8").splitlines():
-        if not line.startswith("# socat-hp-"):
+        if not line.startswith(("# socat-hp-", "# dashboard ")):
             continue
         m = SOCAT_HP_ROW_RE.match(line)
         if m:
@@ -107,7 +107,7 @@ def test_dynamic_yml_socat_hp_table_still_parses():
     names = {name for name, _ in _socat_hp_home_ports()}
     # Sanity check that the table format hasn't changed out from under the
     # regex above -- if this starts failing, re-check SOCAT_HP_ROW_RE first.
-    assert "socat-hp-dashboard-next" in names  # the dashboard bridge since #3749
+    assert "dashboard" in names  # the dashboard relay (#3749, #3869)
     assert "socat-hp-arcane" not in names, "Arcane has no public route"
     assert "socat-hp-wordpot" not in names, "retired row should be skipped"
 

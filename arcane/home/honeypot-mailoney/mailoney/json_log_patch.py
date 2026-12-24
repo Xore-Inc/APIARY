@@ -10,8 +10,9 @@ equivalent.
 
 Rather than dump the whole session as one line at the end (which would
 need a bespoke nested-event enrich function, like beelzebub.go's), this
-emits one flat JSON line per meaningful event -- login/envelope/mail-body
--- at the same three points core.py already logs them, mirroring
+emits one flat JSON line per meaningful event -- login/envelope/mail-body,
+and unknown-command for a line that is no command (#3489) --
+at the points where core.py already logs them, mirroring
 multipot's own now-retired SMTP handler's inline emit-per-event style
 (multipot/protocols.go's handleSMTP, removed in this same change since
 Mailoney now owns port 25). Flat "src_ip"/"src_port"/"sensor" fields mean
@@ -199,6 +200,12 @@ COMMANDS_NEW = """                    refusal = conversation.refuse(request_raw)
                                 session_id=str(session_record.id), command=request,
                             )
                         if refusal == smtp_dialogue.FORBIDDEN:
+                            fields = conversation.unknown(request_raw)
+                            if fields is not None:
+                                _emit_json_event(
+                                    "unknown-command", addr, self.bind_ip, self.bind_port, self.server_name,
+                                    session_id=str(session_record.id), **fields,
+                                )
                             break
                         error_count += 1
 
@@ -255,6 +262,27 @@ ENVELOPE_NEW = """                    elif request.startswith(('mail from:', 'rc
                             session_id=str(session_record.id), command=request,
                         )
                         error_count = 0"""
+
+# A line that is no command is answered as before and then logged (#3489).
+UNKNOWN_OLD = """                    else:
+                        response = "502 5.5.2 Error: command not recognized\\n"
+                        client_socket.send(response.encode())
+                        session_log.append({"timestamp": strftime("%Y-%m-%d %H:%M:%S"), "direction": "out", "data": response})
+                        error_count += 1
+"""
+
+UNKNOWN_NEW = """                    else:
+                        response = "502 5.5.2 Error: command not recognized\\n"
+                        client_socket.send(response.encode())
+                        session_log.append({"timestamp": strftime("%Y-%m-%d %H:%M:%S"), "direction": "out", "data": response})
+                        error_count += 1
+                        fields = conversation.unknown(request_raw)
+                        if fields is not None:
+                            _emit_json_event(
+                                "unknown-command", addr, self.bind_ip, self.bind_port, self.server_name,
+                                session_id=str(session_record.id), **fields,
+                            )
+"""
 
 BODY_OLD = """                        # If self.mail_dir is unset, only metadata (size,
                         # truncated) is retained. Operators opt in to body
@@ -332,6 +360,7 @@ def main():
     text = _apply(text, AUTH_OLD, AUTH_NEW, "AUTH PLAIN credential capture")
     text = _apply(text, ENVELOPE_OLD, ENVELOPE_NEW, "MAIL FROM/RCPT TO envelope")
     text = _apply(text, BODY_OLD, BODY_NEW, "DATA body capture")
+    text = _apply(text, UNKNOWN_OLD, UNKNOWN_NEW, "unknown command")
     TARGET.write_text(apply_replies(text))
 
 
