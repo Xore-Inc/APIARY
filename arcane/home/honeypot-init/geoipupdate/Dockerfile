@@ -4,9 +4,8 @@
 # only a rebuild clears. This is the same image, step for step: the binary from
 # `go install .../cmd/geoipupdate@v8.0.0` built with the current Go (base-golang),
 # MaxMind's own docker/entry.sh and docker/healthcheck.sh taken from that tagged
-# module, on our patched alpine base plus jq (the healthcheck needs it). Runs as
-# root like upstream: the host's GeoIP directory is owned by another uid and the
-# stack grants only DAC_OVERRIDE.
+# module, on our patched alpine base plus jq (the healthcheck needs it). The stack
+# sets the user: the owner of the host's GeoIP directory.
 FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:70318abd95aac5fd9f24cc7dd7a7c72b400cdada7b8c750cd3088be61d285707 AS build
 ARG GEOIPUPDATE_VERSION=v8.0.0
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath

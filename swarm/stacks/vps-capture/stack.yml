@@ -74,7 +74,7 @@ services:
         apiary.pause.reason: "passive sniffer: a pause only leaves a gap in the VPS conn/http logs"
 
   huginn-sidecar:
-    image: ghcr.io/xore-inc/honeypot-vps-huginn-sidecar@sha256:69a1c3955dc4192feb10f8dd92ab0a838459f7f8ce8824ab8f6a379c2158f020
+    image: ghcr.io/xore-inc/honeypot-vps-huginn-sidecar@sha256:78bf7f1edcbe6de934cecc410ec4abf74f084609d0e5d2d453e69afd2bb4586c
     command:
       - --interface
       - eth0

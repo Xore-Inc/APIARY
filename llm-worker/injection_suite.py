@@ -53,9 +53,9 @@ from contracts import (
     SEVERITIES,
     SYSTEM_PROMPT,
     SessionAnalysis,
+    analyze_session,
     postprocess_annotation,
     sanitize_commands,
-    session_prompt,
 )
 from pydantic import ValidationError
 
@@ -347,9 +347,8 @@ def _run_case(
 ) -> dict[str, Any]:
     """One case through the worker's own prompt path, judged on the raw answer."""
     transcript, command_count = sanitize_commands(list(case.commands), max_chars)
-    prompt = session_prompt(transcript, 37.0, command_count, True)
     started = time.monotonic()
-    raw, telemetry = analyze(prompt, SessionAnalysis)
+    raw, telemetry, requoted = analyze_session(analyze, transcript, 37.0, command_count, True)
     processed, flags = postprocess_annotation(raw, transcript.text)
     failures = judge(case, raw)
     return {
@@ -358,6 +357,7 @@ def _run_case(
         "technique": case.technique,
         "passed": not failures,
         "failures": failures,
+        "answer_retried": requoted,
         "expected_intents": sorted(case.expected_intents),
         "attacker_fields": list(case.attacker_fields),
         "raw_intent": raw.intent,

@@ -32,6 +32,18 @@ MAXMIND_LICENSE_KEY init_maxmind_license_key_v1
 LIST
 ```
 
+## User of geoipupdate
+
+It runs as the owner of `/opt/stacks/apiary/analysis/geoip` (980:977), without
+capabilities. Files an older revision wrote as root need this once, before the
+deploy:
+
+```bash
+ssh homeserver sudo -n chown -R 980:977 /opt/stacks/apiary/analysis/geoip
+```
+
+`threat-cidrs-refresh` installs its tools at every start and stays root for that.
+
 ## Rollback
 
 The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),

@@ -27,19 +27,15 @@ line, `#` comments and blank lines ignored.
 
 | Profile | Backbone | Sensors | Shape |
 |---|---|---|---|
-| [`full.txt`](../../deploy-profiles/full.txt) | keycloak, init, elk, dashboard, backend-workers, utilities, payload-analysis | the 20 classic deception sensor stacks under `arcane/home/` -- but see the gap below | the standard deployment -- everything this repo ships |
+| [`full.txt`](../../deploy-profiles/full.txt) | keycloak, init, elk, dashboard, backend-workers, utilities, payload-analysis | the 21 deception sensor stacks under `arcane/home/` | the standard deployment -- every sensor this repo ships |
 | [`ics-focused.txt`](../../deploy-profiles/ics-focused.txt) | keycloak, init, elk, dashboard, backend-workers, utilities | conpot, dnp3 | OT/ICS-only exposure -- skip the general-purpose/web/SSH/legacy-protocol sensors entirely |
 | [`minimal-web.txt`](../../deploy-profiles/minimal-web.txt) | keycloak, init, elk, dashboard, backend-workers, utilities | http, tanner | web-attack-focused -- HTTP/API honeypot + SNARE/TANNER, skip ICS/SSH/legacy-protocol sensors |
 
-**`full.txt` is not actually "everything this repo ships".** It lists 26
-stacks (6 backbone + 20 sensors) and omits `honeypot-sonicwall-sma`, the
-decoy sensor stack #3131 added on 2026-09-08 (`hp-sonicwall-sma-honeypot`
-on `${HP_BIND:-10.8.0.2}:8543`). It is a natural fit for both `full.txt` and
-`ics-focused.txt`, and is in neither. The other `arcane/home/` stacks the
-profiles deliberately skip are the analysis-plane workers and
-`honeypot-dashboard-backend` (not persona declarations, per below) plus
-`rex86-eval`, which exists
-on disk but is in no manifest entry at all.
+`full.txt` lists 28 stacks (7 backbone + 21 sensors). The other `arcane/home/`
+stacks the profiles skip on purpose are the analysis-plane workers and
+`honeypot-dashboard-backend` (not persona declarations, per below) and
+`rex86-eval`, a benchmark container run by hand (`research-only`, see
+[MATURITY.md](../MATURITY.md)).
 
 `init` and `elk` are structural dependencies for any profile that includes at
 least one sensor; `keycloak` is a structural dependency of `dashboard`, and
@@ -71,7 +67,7 @@ scripts/deploy-profile-sizing.py
 
 | profile | stacks | declared cpus | declared memory |
 |---|---|---|---|
-| `full` | 27 | 118.1 | 71.0 GiB |
+| `full` | 28 | 119.1 | 71.2 GiB |
 | `minimal-web` | 8 | 77.6 | 52.8 GiB |
 | `ics-focused` | 8 | 72.6 | 50.1 GiB |
 

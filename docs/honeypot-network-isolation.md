@@ -138,11 +138,14 @@ here to implement and no issue to open. Verified by
 `scripts/isolation-audit.sh` (#88), run as part of the
 `.github/workflows/diagnostics.yml` `home` job.
 
-- **sshd** bound to the management address only, never the honeypot-facing one.
-  The check asks `ss -tlnp` for a port-22 listener, and it distinguishes the two
-  answers that used to be the same one: "nothing is listening on :22" (`OK`) and
-  "the listen address could not be read at all" (`UNMEAS`, fatal). `ss … |
-  grep :22` exits 1 for both, which is why the audit does not use it.
+- **sshd** out of reach of every sensor and sandbox. It listens on all addresses;
+  the firewall decides who gets there, so the audit asks the firewall and not the
+  listen address (#5118). It names each zone that lets port 22 in, and it fails
+  when a sandbox bridge is in such a zone, when the guard for swarm tasks
+  (`ops/firewall/home-swarm-host-guard.sh`) does not drop port 22, or when a
+  sensor runs on a plain Docker bridge. Rules it cannot read are `UNMEAS`, never
+  a pass: the runner needs the sudo rules from
+  `scripts/github-ci-runner/install-deploy-runner.sh --helpers-only`.
 - **libvirt socket** — `/var/run/libvirt/libvirt-sock` as `srwxrwx---
   root:libvirt`, and `listen_tcp = 0`. The TCP socket is off by default; the
   failure mode is someone enabling it while debugging remotely and leaving it.
@@ -235,9 +238,8 @@ having it.
 
 ## References
 
-- [`agent-intrusion-threat-model.md`](agent-intrusion-threat-model.md) — maps
-  a real machine-speed autonomous-agent intrusion campaign to this stack's
-  trust boundaries; cites this document's isolation zones directly (#154)
+- [Security model](understand/security-model.md): the barriers between an attacker
+  and the data
 - [`kvm-network-traffic-analysis.md`](kvm-network-traffic-analysis.md) — the
   sandbox capture and isolation model in full
 - [`vps/suricata/README.md`](vps/suricata/README.md) — VPS sensor,

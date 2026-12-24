@@ -709,6 +709,17 @@ def test_resolve_sample():
     cowrie = tmp / "cowrie-downloads"
     samples.mkdir()
     cowrie.mkdir()
+    # Restored at the end, never removed: the values from hermetic.py must still
+    # hold for the tests that follow.
+    before = {
+        key: os.environ.get(key)
+        for key in (
+            "GHIDRA_SAMPLES_DIR",
+            "GHIDRA_COWRIE_DOWNLOADS_DIR",
+            "GHIDRA_DIONAEA_VOLUME",
+            "GHIDRA_DASHBOARD_STATE_VOLUME",
+        )
+    }
     os.environ.update(
         {
             "GHIDRA_SAMPLES_DIR": str(samples),
@@ -747,13 +758,11 @@ def test_resolve_sample():
         "a hash with no matching sample anywhere resolves to None",
     )
 
-    for key in (
-        "GHIDRA_SAMPLES_DIR",
-        "GHIDRA_COWRIE_DOWNLOADS_DIR",
-        "GHIDRA_DIONAEA_VOLUME",
-        "GHIDRA_DASHBOARD_STATE_VOLUME",
-    ):
-        os.environ.pop(key, None)
+    for key, value in before.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
 
 
 def test_spool(ghidra):

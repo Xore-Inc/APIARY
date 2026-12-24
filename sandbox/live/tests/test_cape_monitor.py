@@ -20,6 +20,9 @@ import cape_monitor  # noqa: E402
 import live_control  # noqa: E402
 import live_feed  # noqa: E402
 
+# The host's country database is a live path: these tests run without one (#4172).
+live_feed._GEO[:] = [None]
+
 
 def _element(name: str, value) -> bytes:
     key = name.encode() + b"\0"

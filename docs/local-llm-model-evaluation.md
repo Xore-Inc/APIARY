@@ -2091,7 +2091,7 @@ done here, so those rows stay BLOCKED-SOURCE.
 
 ### What changed upstream since #3172's evaluation — and what did not
 
-The #3172/#3199 eval (`/home/xore/dispatch-3172-colibri-eval/REPORT.md`,
+The #3172/#3199 eval (`~/dispatch-3172-colibri-eval/REPORT.md`,
 against `f028d26`, 2026-09-13) recorded a hard blocker that no longer
 exists: the pinned scorer always sends `"seed": 144`
 (`analysis/ghidra/benchmarks/corpus/record_baseline.py:396`), and colibri

@@ -31,7 +31,7 @@ kind of truth it holds.
 | [aikido-local-scans.md](aikido-local-scans.md) | local Aikido scans on every commit and push: the hooks, tooling and credentials, fail-open choice, bypass log, PR-body line (#4190) |
 | [BACKEND-TRUST-BOUNDARY.md](BACKEND-TRUST-BOUNDARY.md) | backend credentials, actor assertions, enforcement modes; install/rotate/revoke/rollback |
 | [READINGS.md](READINGS.md) | readings: the plain sentence beside a recorded line, made by fixed rules in the backend; how to add a rule, coverage |
-| [vps/SSH-ACCESS.md](vps/SSH-ACCESS.md) | VPS admin SSH key inventory; the direct alias vs. the homeserver-hop route |
+| [vps/SSH-ACCESS.md](vps/SSH-ACCESS.md) | signing in to the public server: two ways in, how to check them, and what to do after a reinstall |
 | [CI-CD.md](CI-CD.md) | how CI validates and ships changes |
 | [TESTING.md](TESTING.md) | test surfaces per tier |
 | [HOST-TUNING.md](HOST-TUNING.md) | host kernel/sysctl performance tuning (Rocky 10) |
@@ -62,7 +62,7 @@ homeserver — how it runs, its config shape, and a host-side inotify finding).
 [tunnel attribution (portbridge join, #3573)](TUNNEL-ATTRIBUTION.md) ·
 [payload workbench](payload-analysis-workbench.md) ·
 [network isolation](honeypot-network-isolation.md) ·
-[agent-intrusion threat model](agent-intrusion-threat-model.md) ·
+[security model](understand/security-model.md) · [agent-intrusion threat model](agent-intrusion-threat-model.md) ·
 [Ghidra/GPU analysis](gpu-docker-passthrough.md) ·
 [GPU LLM analysis worker](gpu-llm-analysis-worker.md) ·
 [KVM traffic analysis](kvm-network-traffic-analysis.md) ·

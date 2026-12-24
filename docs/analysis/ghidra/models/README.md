@@ -11,11 +11,26 @@ The installer enables `honeypot-model-drift.timer`. It checks on boot and every 
 ```sh
 python3 /opt/honeypot-ghidra/models/model-governance.py check-runtime \
   --manifest /opt/honeypot-ghidra/models/approved-models.json \
+  --service llm_ollama \
   --status-file /var/lib/honeypot-ghidra/model-status.json \
   --warn-only
 ```
 
+`--service` inspects the running task of the `llm` swarm stack (and reads the
+card from its device mount). `--container` names a plain container instead and
+is only for the legacy Compose Ollama.
+
 The status file contains only state and reason codes. It contains no prompts, model replies, captured data, container paths, or credentials, and is written owner-only mode `0600`. If a dashboard later needs it, expose only the sanitized object through a privileged read-only endpoint; do not mount or relax the host file. `approved`, `drift`, and `unavailable` are advisory states: the service exits successfully with `--warn-only`, so an LLM problem never stops ingestion or deterministic analysis. Omit `--warn-only` in an operator check when drift should produce a non-zero exit status. The command only reads `/api/version`, `/api/tags`, Docker inspection metadata, and `nvidia-smi` telemetry.
+
+### What counts as a model or runtime difference
+
+The digest and the size decide which model is installed. `family`,
+`parameter_size` and `quantization` are Ollama's description of that content;
+they are reported only when the digest differs, and then by value (`9B` equals
+`9.0B`; a remark in brackets after a quantization level does not count). The
+approved repository digest matches whether or not Docker lists it with a tag
+(`repo:tag@sha256:…`). `ollama_image_inspect_failed` means the image could not
+be inspected at all, which is not the same as `ollama_repo_digest_unknown`.
 
 ### Post-#2394 GPU-identity states: which are expected, which are not
 

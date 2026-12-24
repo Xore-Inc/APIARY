@@ -783,6 +783,10 @@ async fn gate(
     let query = request.uri().query().unwrap_or("").to_string();
     let trust::Evaluation { verdict, would_refuse: soft, query_unbound } =
         trust.evaluate_full(principal, &method, request_target(request.uri()), request.headers(), now);
+    // Every line of this request, a refusal's included, names the account.
+    if let trust::Verdict::Actor(actor) = &verdict {
+        tracing::Span::current().record("account", actor.username.as_str());
+    }
     if query_unbound {
         state.observability.metrics.assertions_without_query.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }

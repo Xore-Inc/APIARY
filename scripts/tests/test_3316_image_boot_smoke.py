@@ -793,7 +793,8 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # #5167 added the keycloak-relay row: long-lived, but one nginx with one
         # configuration, which its own build loads (`nginx -t`); its stack
         # healthcheck covers boot, so it is not smoked.
-        self.assertEqual(len(rows), 53, "the build matrix changed size")
+        # Four fewer since #4111: apiary-sandbox publishes its four images.
+        self.assertEqual(len(rows), 49, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
         # ghidra-statictools since #4740: no long-lived HTTP contract to probe,
         # but its evidence is compared with a baseline in the built image.

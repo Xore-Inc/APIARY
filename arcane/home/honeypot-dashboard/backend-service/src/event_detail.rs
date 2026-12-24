@@ -654,6 +654,10 @@ fn mailoney_detail(hp: &Value) -> String {
 }
 
 fn canarytokens_detail(hp: &Value) -> String {
+    // The note and the type are an administrator's to read.
+    if crate::credential_view::accounts_only() {
+        return crate::credential_view::FIRING_TEXT.to_string();
+    }
     let memo = s(&hp["memo"]);
     let channel = s(&hp["channel"]);
     let token_type = s(&hp["token_type"]);

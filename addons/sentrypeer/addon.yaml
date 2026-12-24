@@ -10,7 +10,7 @@ description: >-
   call.
 issues: [1424, 3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-sentrypeer@sha256:641b5404f1d009d5b72945aad40401e08a53aaddb403b41945e0fb1f8afb5138
+  ref: ghcr.io/xore-inc/honeypot-sentrypeer@sha256:86c9c3fe4ec1d7b16e35b968150c5d41bba98761401830f41238d894de0a4c80
   source: arcane/home/honeypot-sentrypeer/sentrypeer
 stack:
   name: sensor-sentrypeer

@@ -266,10 +266,16 @@ visudo -cf /etc/sudoers.d/isolation-audit-github-deploy-runner
     assert f"github-deploy-runner ALL=(root) NOPASSWD: {HELPER_INSTALLED_PATH}" in proc.stdout, (
         f"the grant for the exact helper path is missing:\n{proc.stdout}"
     )
-    # The three isolation-audit grants live in the same fragment; a narrow
-    # mode that rewrote the file without them would silently revoke the
-    # iptables/ss/aa-status access the audit needs.
-    for command in ("/usr/sbin/iptables -S FORWARD", "/usr/bin/ss -tlnp", "/usr/sbin/aa-status"):
+    # The isolation-audit grants live in the same fragment; a narrow mode that
+    # rewrote the file without them would silently revoke the access the audit
+    # needs.
+    for command in (
+        "/usr/sbin/iptables -S FORWARD",
+        "/usr/sbin/iptables -S INPUT",
+        "/usr/sbin/iptables -S APIARY-SWARM-INPUT",
+        "/usr/bin/firewall-cmd --list-all-zones",
+        "/usr/sbin/aa-status",
+    ):
         assert f"ALL=(root) NOPASSWD: {command}" in proc.stdout, (
             f"--helpers-only dropped the pre-existing {command} grant (#3312)"
         )
