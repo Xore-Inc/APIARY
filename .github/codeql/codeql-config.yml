@@ -3,15 +3,7 @@ name: "APIARY CodeQL config"
 queries:
   - uses: security-extended
 
-# #1506: sandbox/ghosts/vendor/ghosts-src vendors upstream GHOSTS' own repo
-# verbatim (pinned commit) so ghosts-api can build through Arcane's directory
-# sync. wwwroot/lib/ is GHOSTS' own bundled third-party static JS libraries
-# (Font Awesome, SignalR, D3) shipped inside its web UI, not APIARY or GHOSTS
-# application code -- CodeQL flagged property-injection/log-injection findings
-# inside Font Awesome's and SignalR's own upstream library source, which this
-# repo can't fix without diverging from the pinned vendor snapshot.
 paths-ignore:
-  - sandbox/ghosts/vendor/ghosts-src/Ghosts.Api/wwwroot/lib
   - branding/design-lab
   - docs/diagrams/*.html
   # #3588: docs/diagrams/*.html are generated archify viewers (the same
@@ -27,4 +19,4 @@ paths-ignore:
   # frames into an iframe for side-by-side theme comparison); it is not
   # shipped, not served by any route, and reachable only by opening the file
   # directly in a browser. CodeQL js/html DOM-text findings here are
-  # documentation-artifact noise, same class as the ghost vendor exclusion.
+  # documentation-artifact noise, not a finding in shipped code.

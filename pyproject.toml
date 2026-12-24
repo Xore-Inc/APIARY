@@ -12,10 +12,6 @@ line-length = 100
 # Markdown; docs snippets are often partial and are not ours to reflow here.
 include = ["*.py", "*.pyi", "**/pyproject.toml"]
 extend-exclude = [
-    # Vendored upstream trees: excluded, never reformatted.
-    "sandbox/ghosts/vendor",
-    # Upstream CAPE/Cuckoo guest agent, copied verbatim into the golden image.
-    "sandbox/cape/packer/agent/agent.py",
     "graphify-out",
 ]
 
@@ -68,18 +64,12 @@ ignore = [
 "**/tests/**" = ["S102", "S104", "S105", "S106", "S108"]
 "**/test_*.py" = ["S102", "S104", "S105", "S106", "S108"]
 "**/*_test.py" = ["S102", "S104", "S105", "S106", "S108"]
-# The Linux sandbox guest agents run inside the disposable guest VM and watch
-# /tmp, /var/tmp and /dev/shm on purpose: that is where droppers write.
-"sandbox/guest-*.py" = ["S108"]
 
 [tool.ty.environment]
 # Same floor as ruff's target-version above.
 python-version = "3.11"
 
 [tool.ty.src]
-# Same exclusions as ruff: vendored trees.
 exclude = [
-    "sandbox/ghosts/vendor",
-    "sandbox/cape/packer/agent/agent.py",
     "graphify-out",
 ]

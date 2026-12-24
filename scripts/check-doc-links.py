@@ -2,7 +2,7 @@
 """Every relative markdown link in the WHOLE tracked tree must resolve on disk.
 
 check-doc-paths-exist.py (#2458) scans only README.md and docs/**, so the
-component trees under arcane/**, analysis/**, sandbox/**, branding/** were
+component trees under arcane/**, analysis/**, branding/** were
 never link-checked -- the agent-intrusion-corpus README's dead
 `../../docs/...` hop survived there. This is the whole-tree version: it walks
 every git-tracked *.md and resolves every non-fenced relative link plus every

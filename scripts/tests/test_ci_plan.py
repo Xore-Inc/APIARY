@@ -98,7 +98,7 @@ class WhereJobsRun(unittest.TestCase):
                     self.assertIn(jobs[source[1]]["runs-on"], allowed)
 
     def test_no_job_of_main_waits_for_a_hosted_machine(self) -> None:
-        """Image builds and the sandbox checks need one; both run only for what changed."""
+        """Image builds need one, and run only for what changed."""
         hosted = [
             f"{file}:{name}"
             for file in (
@@ -116,7 +116,6 @@ class WhereJobsRun(unittest.TestCase):
             # attest: apiary-build's signing workflow, on a GitHub machine like the image builds (#3512).
             [
                 "containers.yml:attest",
-                "containers.yml:sandbox",
                 "quality.yml:backend-service-cloud",
             ],
         )

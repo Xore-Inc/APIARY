@@ -59,7 +59,7 @@ the status banner above.)
 **Applies, partially — this repo's closest analogue is the malware
 detonation sandbox, not an LLM eval harness.**
 
-- `sandbox/windows/` (win11-sandbox) and the planned `cape-sandbox` (#314-322)
+- [`sandbox/windows/`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/windows) (win11-sandbox) and the planned `cape-sandbox` (#314-322)
   are the actual "run untrusted code in a controlled environment" surfaces
   here — not an LLM code-eval sandbox, but the same escape-path shape: an
   untrusted binary/script runs inside a guest, and the question is what it
@@ -70,7 +70,7 @@ detonation sandbox, not an LLM eval harness.**
   iptables DROP pair, and an `honeypot-sandbox-strict` nwfilter. **Untested
   by anything in this tree** — #88 exists precisely because no automated
   check confirms these invariants still hold after a config change.
-- `docker-compose.sandbox.yml`'s INetSim/Zeek/Suricata/tcpdump containers use
+- [`docker-compose.sandbox.yml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml)'s INetSim/Zeek/Suricata/tcpdump containers use
   `network_mode: host` (three services, confirmed by grep) — a deliberate
   choice for full-spectrum traffic capture of the isolated sandbox network,
   but it means those specific containers are not themselves network-namespaced
@@ -119,8 +119,8 @@ Two explicit checks that source asked to add here:
   covers)? This is the sharper, distinct question: could a compromised
   sandbox guest, *during* its own detonation, read back any prior
   analysis result data that would let it detect it's being evaluated and
-  adapt? Checked directly against `docs/kvm-network-traffic-analysis.md`
-  and `docker-compose.sandbox.yml`: the Ghidra/sandbox/GitHub-analysis
+  adapt? Checked directly against [`docs/kvm-network-traffic-analysis.md`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/kvm-network-traffic-analysis.md)
+  and [`docker-compose.sandbox.yml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml): the Ghidra/sandbox/GitHub-analysis
   result spools are host-side directories, written by the analysis pipeline
   **after** a detonation completes and the guest is torn down — nothing
   mounts them into the guest's own filesystem, and the guest's isolated
@@ -713,7 +713,7 @@ currently enforces the escaping.
   (`arcane/home/honeypot-dashboard-backend/compose.yml`'s
   `PAYLOAD_DIRS=/dionaea-lib/binaries,/cowrie-downloads`, both mounted `:ro`)
   and detonation is driven by
-  `sandbox/windows/orchestrate/run_sample.py`, which destroys and re-clones
+  [`sandbox/windows/orchestrate/run_sample.py`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/windows/orchestrate/run_sample.py), which destroys and re-clones
   the domain rather than using snapshot-revert (its own module comments
   record why snapshot-revert is unusable on this path). **Mitigation:** the
   capture mounts are read-only into the serving tier, and the detonation
@@ -904,15 +904,15 @@ boundary, and what is one misconfiguration away from not holding. Entries
 
 - **13.1 — Asset:** the analysis host itself, from a compromised detonation
   guest. **Attacker:** malware executing inside the guest. **Path:** the
-  guest sits on a libvirt bridge (`sandbox/windows/setup/sandbox-network.xml`
-  for the Windows detonation route; `sandbox/network.xml` for the Linux
-  runner; `sandbox/ghosts/network.xml` for GHOSTS). **Mitigation — and the
+  guest sits on a libvirt bridge ([`sandbox/windows/setup/sandbox-network.xml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/windows/setup/sandbox-network.xml)
+  for the Windows detonation route; [`sandbox/network.xml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/network.xml) for the Linux
+  runner; [`sandbox/ghosts/network.xml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ghosts/network.xml) for GHOSTS). **Mitigation — and the
   header is unusually explicit that it is the whole point:** "Isolation,
   restated because it is the whole point: the macvlan below is `internal`,
   the libvirt network has no `<forward>`, and Phase 0 adds an iptables DROP
   pair across virbr-sandbox. Three independent barriers. Removing any one of
   them because 'the container needs to pull something' puts live malware on
-  the internet" (`docker-compose.sandbox.yml`). The absence of `<forward>`
+  the internet" ([`docker-compose.sandbox.yml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml)). The absence of `<forward>`
   is the structural one — the file records that adding `<forward mode='nat'/>`
   would give live malware a route out. **Residual risk:** these are
   configuration properties, and §1's own verdict already records that no
@@ -925,7 +925,7 @@ boundary, and what is one misconfiguration away from not holding. Entries
   explicit that an unmeasured check "is an unanswered question, not a pass."
 
 - **13.2 — Asset:** the three `network_mode: host` capture containers in
-  `docker-compose.sandbox.yml`. **Attacker:** anything that can execute in or
+  [`docker-compose.sandbox.yml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml). **Attacker:** anything that can execute in or
   reach those containers, and — the part worth stating plainly — **the
   containers themselves are not network-namespaced away from the host.**
   `network_mode: host` means Zeek, Suricata, and tcpdump share the host's
@@ -950,21 +950,21 @@ boundary, and what is one misconfiguration away from not holding. Entries
   controls. §1 already records the adjacent lifecycle gap: these containers
   are not reliably started and stopped per detonation (#510), so a
   host-networked container with packet-capture capabilities can be up when no
-  detonation is running. `docker-compose.sandbox.yml`'s `restart: "no"` is the
+  detonation is running. [`docker-compose.sandbox.yml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml)'s `restart: "no"` is the
   mitigation for the orphan case and it does hold for an exited container —
   what it does not cover is a container left *running* across a crash of the
   orchestrator that would have stopped it.
 
 - **13.3 — Asset:** the GHOSTS detonation host, which is deliberately *not*
   isolated the same way. **Attacker:** malware in the GHOSTS guest, which by
-  design has real WAN egress. **Path:** `sandbox/ghosts/network.xml` — the
+  design has real WAN egress. **Path:** [`sandbox/ghosts/network.xml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ghosts/network.xml) — the
   one detonation network in this repo that *does* carry a `<forward>`, and
   the file's header is emphatic that this is intentional and must not be
   "fixed": "Do not 'fix' this network by removing the `<forward>` — that
   would break GHOSTS entirely … the containment for this network is the
   iptables policy in network-filter.sh, not the absence of a route out."
   **Mitigation:** the containment that replaces the missing route is
-  `sandbox/ghosts/network-filter.sh` — a `GHOSTS-FWD` chain jumped to first
+  [`sandbox/ghosts/network-filter.sh`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ghosts/network-filter.sh) — a `GHOSTS-FWD` chain jumped to first
   in `FORWARD` for the bridge that admits only the enrolled client's traffic
   to the GHOSTS API backend and then DROPs every RFC1918 destination, plus
   `198.18.0.0/24` (IANA benchmarking space, which the RFC1918 rules alone
@@ -977,12 +977,12 @@ boundary, and what is one misconfiguration away from not holding. Entries
   ordering, including that the enrolled-client ACCEPT precedes the
   fail-closed backend DROP. **This is stronger than §13.1's posture, not
   weaker — and it is worth saying so, because the request's framing might
-  suggest otherwise.** `sandbox/ghosts/verify-network-isolation.sh` goes
+  suggest otherwise.** [`sandbox/ghosts/verify-network-isolation.sh`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ghosts/verify-network-isolation.sh) goes
   further still: it boots a throwaway guest on the network and proves the
   policy from *inside* the guest, "not just by reading the firewall rules."
   **Residual risk — the one misconfiguration away from not holding:** the
   entire network's containment is a shell script applied by
-  `sandbox/ghosts/install-network.sh` and re-applied by hand. There is no
+  [`sandbox/ghosts/install-network.sh`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ghosts/install-network.sh) and re-applied by hand. There is no
   CI gate in this tree asserting that `network-filter.sh` was run, and
   libvirt's own `net-setup` will happily (re)create the bridge with
   forwarding and no filter at all. The file says so in its own header — "Re-apply
@@ -992,11 +992,11 @@ boundary, and what is one misconfiguration away from not holding. Entries
   one is one `install-network.sh` invocation away from not holding.
 
 - **13.4 — Asset:** the CAPE detonation path. **Attacker:** malware in the
-  CAPE guest; anything reaching CAPE's database. **Path:** `sandbox/cape/`
+  CAPE guest; anything reaching CAPE's database. **Path:** [`sandbox/cape/`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/cape)
   — MongoDB only, in Docker, deliberately isolated from this repo's own
   stacks; the CAPE application itself runs on the host, "same as
-  sandbox/windows's own orchestrator," because it talks to libvirt directly.
-  **Mitigation:** `sandbox/cape/network.xml` also has no `<forward>`
+  the Windows sandbox's own orchestrator," because it talks to libvirt directly.
+  **Mitigation:** [`sandbox/cape/network.xml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/cape/network.xml) also has no `<forward>`
   (verified in the file's own header), `cape-mongo` is published
   `127.0.0.1:27017` only, and the compose file's rationale for keeping
   PostgreSQL out is explicit that the default SQLite task DB is sufficient.

@@ -33,7 +33,6 @@ locks=(
   # #4460 batch 2: images of upstream projects cloned
   # at a pinned ref get their runtime requirements from a file here (see its
   # header for the upstream source); the project itself installs --no-deps.
-  "sandbox/netgw/requirements.txt --python-version 3.13 --override sandbox/netgw/overrides.txt"
 )
 
 mode=check

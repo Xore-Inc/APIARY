@@ -1,13 +1,12 @@
 """APIARY#4172: tests never touch live paths or the live job queue.
 
-Two safeguards: the CI guard (scripts/live_path_guard.py) fails a test that
-touches one, and the workers refuse to run on one when CI=true.
+The CI guard (scripts/live_path_guard.py) fails a test that touches one. The
+workers' own refusal under CI=true is tested in the module repositories.
 """
 
 import importlib.util
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 import venv
@@ -23,21 +22,6 @@ spec.loader.exec_module(guard)
 
 # Never a real file: if the guard were broken, the open would still find nothing.
 TARGET = "/var/lib/honeypot-sandbox/test-4172-no-such-dir/x.request"
-
-PYTHON_WORKERS = (
-    "sandbox/cape/worker/cape-worker.py",
-    "sandbox/honeypot-sandbox-purge.py",
-    "sandbox/live/recordings_purge.py",
-)
-# Script -> a live path it takes when nothing is overridden.
-SHELL_WORKERS = {
-    "sandbox/worker.sh": "/var/lib/honeypot-sandbox",
-    "sandbox/process-web-requests.sh": "/var/lib/honeypot-sandbox/requests",
-    "sandbox/windows/run_pending.sh": "/windows-sandbox-requests",
-    "sandbox/windows/process-windows-web-requests.sh": "/var/lib/honeypot-windows-sandbox",
-    "sandbox/ghosts/run_pending.sh": "/var/lib/honeypot-ghosts-sandbox",
-    "sandbox/ghosts/process-ghosts-web-requests.sh": "/var/lib/honeypot-ghosts-sandbox",
-}
 
 
 class GuardFailsABadTest(unittest.TestCase):
@@ -192,48 +176,20 @@ class QualityJobs(unittest.TestCase):
                 self.assertEqual(steps[-1]["run"], "python scripts/live_path_guard.py check")
 
 
-class WorkersRefuseUnderCI(unittest.TestCase):
-    def run_worker(self, argv):
-        env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/"), "CI": "true"}
-        return subprocess.run(
-            argv, env=env, capture_output=True, text=True, timeout=60, check=False
-        )
-
-    def test_every_copy_of_the_pattern_is_the_guards(self):
-        for name in (*PYTHON_WORKERS, *SHELL_WORKERS):
-            with self.subTest(name):
-                self.assertIn(guard.LIVE_PATH.pattern, (ROOT / name).read_text())
+class LivePathPattern(unittest.TestCase):
+    """The workers that carry this pattern, and their tests, live in the module repositories."""
 
     def test_the_pattern(self):
-        for path in SHELL_WORKERS.values():
+        for path in (
+            "/etc/honeypot-github.env",
+            "/var/lib/honeypot-sandbox",
+            "/windows-sandbox-requests",
+            "/var/lib/honeypot-windows-sandbox",
+            "/var/lib/honeypot-ghosts-sandbox",
+        ):
             self.assertTrue(guard.is_live(path), path)
         for path in ("/tmp/x", "/var/lib/github-runner-data/_work/r", "/etc/apiary-ci/d.json"):
             self.assertFalse(guard.is_live(path), path)
-
-    @unittest.skipIf(os.geteuid() == 0, "without the refusal this would run as root")
-    def test_shell_workers_refuse_their_default_paths(self):
-        for name, path in SHELL_WORKERS.items():
-            with self.subTest(name):
-                result = self.run_worker(["bash", str(ROOT / name)])
-                self.assertEqual(result.returncode, 78, result.stderr)
-                self.assertIn(f"(#4172): {path}", result.stderr)
-
-    @unittest.skipIf(os.geteuid() == 0, "without the refusal this would run as root")
-    def test_python_workers_refuse_their_default_paths(self):
-        for name in PYTHON_WORKERS:
-            argv = [str(ROOT / name)]
-            if name.endswith("recordings_purge.py"):
-                argv.append(os.path.dirname(TARGET))
-            # Through -c, so that a live path is never an argument of this
-            # test's own child: the guard of the CI job would stop it.
-            code = (
-                f"import runpy, sys; sys.argv = {argv!r}; "
-                "runpy.run_path(sys.argv[0], run_name='__main__')"
-            )
-            with self.subTest(name):
-                result = self.run_worker([sys.executable, "-c", code])
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("refusing live paths under CI=true (#4172)", result.stderr)
 
 
 if __name__ == "__main__":

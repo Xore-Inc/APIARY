@@ -350,22 +350,18 @@ class WorkflowContract(unittest.TestCase):
     def test_the_gate_accepts_a_skipped_build_only_when_nothing_was_planned(self) -> None:
         gate = self.workflow["jobs"]["containers-gate"]
         self.assertEqual(gate["name"], "Containers gate")
-        self.assertEqual(sorted(gate["needs"]), ["attest", "build", "publish", "sandbox", "scope"])
+        self.assertEqual(sorted(gate["needs"]), ["attest", "build", "publish", "scope"])
         script = gate["steps"][0]["run"]
-        for scope, count, build, changed, sandbox, ok in (
-            ("success", "3", "success", "false", "skipped", True),
-            ("success", "0", "skipped", "true", "success", True),
-            ("success", "3", "skipped", "false", "skipped", False),
-            ("success", "3", "failure", "false", "skipped", False),
-            ("success", "3", "cancelled", "false", "skipped", False),
-            ("success", "0", "skipped", "true", "skipped", False),
-            ("success", "0", "skipped", "true", "failure", False),
-            ("success", "0", "skipped", "", "skipped", False),
-            ("failure", "", "skipped", "", "skipped", False),
+        for scope, count, build, ok in (
+            ("success", "3", "success", True),
+            ("success", "0", "skipped", True),
+            ("success", "3", "skipped", False),
+            ("success", "3", "failure", False),
+            ("success", "3", "cancelled", False),
+            ("failure", "", "skipped", False),
         ):
-            with self.subTest(scope=scope, count=count, build=build, sandbox=sandbox):
-                env = {"SCOPE": scope, "COUNT": count, "BUILD": build}
-                env |= {"SANDBOX_CHANGED": changed, "SANDBOX": sandbox, "ATTEST": "skipped"}
+            with self.subTest(scope=scope, count=count, build=build):
+                env = {"SCOPE": scope, "COUNT": count, "BUILD": build, "ATTEST": "skipped"}
                 out = subprocess.run(["bash", "-c", script], env=env, capture_output=True)
                 self.assertEqual(out.returncode == 0, ok)
         # #3512: a failed attestation fails the gate, whatever the rows did.
@@ -373,8 +369,6 @@ class WorkflowContract(unittest.TestCase):
             "SCOPE": "success",
             "COUNT": "3",
             "BUILD": "success",
-            "SANDBOX_CHANGED": "false",
-            "SANDBOX": "skipped",
         }
         for attest, ok in (("success", True), ("failure", False), ("cancelled", False)):
             out = subprocess.run(
@@ -391,9 +385,7 @@ class WorkflowContract(unittest.TestCase):
         # A full build only checks: it publishes nothing under the commit's name.
         self.assertIn("!inputs.full", self.workflow["jobs"]["digest-manifest"]["if"])
         manifest = self.workflow["jobs"]["digest-manifest"]
-        self.assertEqual(manifest["needs"], ["scope", "publish", "attest", "sandbox"])
-        for result in ("failure", "cancelled"):
-            self.assertIn(f"needs.sandbox.result != '{result}'", manifest["if"])
+        self.assertEqual(manifest["needs"], ["scope", "publish", "attest"])
 
 
 NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)

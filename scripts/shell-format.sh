@@ -12,9 +12,8 @@
 # Which files: every tracked *.sh / *.bash, plus tracked extensionless files
 # whose shebang names a shell (the git hooks, honeypot-sandbox-netctl).
 # Skipped: vendored trees (*/vendor/*, and vps/p0f/, the upstream p0f
-# source tree), and *.sh files whose shebang names
-# another interpreter (sandbox/windows/packer/pxe/*.sh are Python, named .sh
-# for packer's calling convention), the same filter the ShellCheck row uses.
+# source tree), and *.sh files whose shebang names another interpreter, the
+# same filter the ShellCheck row uses.
 #
 # shfmt comes from $SHFMT or PATH. CI installs a pinned, checksummed release.
 set -euo pipefail

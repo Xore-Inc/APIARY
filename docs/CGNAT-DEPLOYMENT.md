@@ -58,7 +58,7 @@ flowchart TD
   these syncs on a from-scratch install, driven by the single source of
   truth at `arcane/manifests/home-production.json`. Six more home-hosted
   stacks (`auth-events-worker`, `llm-worker`, `ml-worker`,
-  `Xore-Inc/apiary-analysis:ghidra/`, `sandbox/ghosts`, `technitium`) are Arcane-managed too but
+  `Xore-Inc/apiary-analysis:ghidra/`, [`sandbox/ghosts`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/ghosts), `technitium`) are Arcane-managed too but
   were already self-contained, so they kept their existing repository-root
   path instead of moving. Three of those six (`auth-events-worker`,
   `llm-worker`, `ml-worker`) are also imported by
@@ -66,7 +66,7 @@ flowchart TD
   host-local state beyond `.env`); the other three keep their own dedicated
   installer steps for reasons specific to each (`technitium`'s non-`.env` host
   state — the step `pihole` had until #2911 swapped the two — `Xore-Inc/apiary-analysis:ghidra/`'s conditional GPU compose overlay, and
-  `sandbox/ghosts`'s confirmed Arcane build-context limitation, #1506) —
+  [`sandbox/ghosts`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/ghosts)'s confirmed Arcane build-context limitation, #1506) —
   see `scripts/install-homeserver.sh`'s own Phase 8 header comment for the
   full reasoning behind each. That filter reaches 35 of the manifest's 39
   entries (as counted on 2026-09-27); `unsloth`, the one the installer

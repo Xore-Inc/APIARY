@@ -169,13 +169,11 @@ today. `dependency-audit.yml` does, every Monday 05:15 Berlin (after the base-im
 scan) and on demand: `trivy fs` over the whole tree, same pinned binary as the image
 scans (`scripts/install-trivy.sh`), policy applied by `scripts/check-dependency-audit.py`.
 
-**Measured first (2026-12-12, trivy 0.74.0, HIGH/CRITICAL, fixable only):** 9 advisories,
-all in the vendored Ghosts source (`sandbox/ghosts/vendor`, NuGet lockfiles: AutoMapper,
-Microsoft.AspNetCore.Mvc.NewtonsoftJson, Microsoft.OpenApi, SignalR.Common, SSH.NET,
-System.Security.Cryptography.Pkcs). 0 in our own dependencies. No CRITICAL.
+**Measured first (2026-12-12, trivy 0.74.0, HIGH/CRITICAL, fixable only):** 0 in our own
+dependencies.
 
 **Covered:** every lockfile or manifest trivy reads. Today that is 21 Go modules, 10
-Python requirements files, 2 Cargo lockfiles and 4 NuGet lockfiles. The report
+Python requirements files and 2 Cargo lockfiles. The report
 prints the ecosystems it read, and the check fails if Go, Python or Cargo files are
 missing, so a trivy change that stops reading a lockfile type cannot pass as "clean".
 
@@ -185,12 +183,8 @@ tracked in this repository (the dashboard lives in `Xore-Inc/apiary-dashboard` a
 its own audit there); transitive dependencies of anything resolved at build time and
 not pinned; advisories with no fixed version (`--ignore-unfixed`); LOW and MEDIUM.
 
-**Decision: a gate for our code, advisory for vendored upstream.** A fixable
-HIGH/CRITICAL advisory in our own dependencies fails the run. Advisories under
-`sandbox/ghosts/vendor/` are listed in the job summary but do not fail it: that tree
-is kept verbatim from upstream (`sandbox/ghosts/vendor/ghosts-src/VENDORED.md`) and cannot be patched in place, so the
-fix is a re-vendor at a newer upstream, not an exemption. There is no exemption list
-and no ignore file. The workflow is not part of `main-health-watch`, so a red audit
+**Decision: a gate.** A fixable HIGH/CRITICAL advisory in our dependencies fails the run.
+There is no exemption list and no ignore file. The workflow is not part of `main-health-watch`, so a red audit
 does not raise the main-red alarm; it shows as a red scheduled run.
 
 ## Base-image CVE gate (#3501, #3964)
@@ -301,20 +295,10 @@ gets a new GHCR digest on the merge; its Swarm and Compose digest pins follow in
 re-pin PR before the deploy.
 
 **The sandbox gateway images are a consumer with a gate of their own (#4363).**
-`sandbox/netgw/Dockerfile` and `sandbox/windows/gateway/inetsim/Dockerfile` pin
-the derived Debian base, so a re-pin PR touches both. Their images are rebuilt on
-the sandbox host, and every per-mode network proof binds their image IDs, so a
-rebuild that behaves differently turns the modes off (or, worse, breaks one
-silently). Two checks stand between the re-pin and the host: the Quality row
-"Sandbox gateway images behave under load (#4363)" builds both images and runs
-`sandbox/netgw/image-smoke.sh` (the gateway's flags, a DNS burst beyond the
-container's pids limit over UDP and TCP, no zombie processes, Tor, dnsmasq and
-mitmproxy start), and the host deploy goes through
-`sandbox/rebuild-netgw-images.sh`, which proves the candidates with
-`verify-netgw.py` on every route and mode (guest probe included) before they take
-the `:local` tag, and restores the old tags and proofs on any failure. A plain
-`docker build -t honeypot-sandbox-*:local` is not the deploy path;
-`install-netgw.sh` no longer does one. See `docs/sandbox/network-modes.md`.
+They are built from [apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox), whose CI
+tries them under load, and rebuilt on the host only through its
+`rebuild-netgw-images.sh`. See its
+[network modes](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/network-modes.md).
 
 Images a package upgrade cannot fix (Go, Java or Node components bundled by
 the vendor) are not derived. They move to the vendor's next release, or are
@@ -402,7 +386,7 @@ enabled for this workflow.
 | context | workflow | what it aggregates |
 |---|---|---|
 | `Quality gate` | `quality.yml` | every job that `scripts/ci-plan.py` planned for the run, and no AI attribution in the PR |
-| `Containers gate` | `containers.yml` | the build plan, every image that had to be built, and the sandbox checks when `sandbox/` changed |
+| `Containers gate` | `containers.yml` | the build plan and every image that had to be built |
 | `Go formatting and tests` | `quality.yml` | Go fmt + tests; skipped when no Go module changed |
 | `Scripts and Compose` | `quality.yml` | the checks that take seconds: docs, workflows, shell, Compose, sensors, analysis |
 | `Base-image scan gate` | `image-security-scan.yml` | the base-image scan (PR-scoped, see the base-image gate section) |
@@ -1142,9 +1126,8 @@ This table mirrors the step's own `--exclude` list exactly (`deploy.yml`,
 | `.env` | production addresses, credentials, and local settings |
 | `logs/` | sensor and imported VPS logs, plus the dashboard's own serving-tier app logs (#1972: `dashboard-backend*/`, `dashboard-bff/`) |
 | `state/`, `dashboard-state/` | application checkpoints and state |
-| `sandbox/results/` | runtime malware-analysis output |
 | `analysis/geoip/` | whole directory, not just `*.mmdb`: nothing under it is git-tracked, and geoipupdate (a root-owned container, #1258) writes a root-owned `.geoipupdate.lock` into its root-owned directory — the runner user cannot unlink that, so any narrower exclude broke every deploy with rsync exit 23 once the geoip-update profile ran (#1226) |
-| `analysis/ghidra/revdeck/`, `sandbox/windows/packer/pxe/ipxe*` | hand-vendored or build-generated on the host, untracked in Git (`revdeck-proxyfix` doc comment; `prepare-pxe.sh`) — without excluding them, `--delete-delay` either fails outright (populated directory it can't recursively delete) or silently deletes a hand-built ipxe/webui tree on every deploy |
+| `analysis/ghidra/revdeck/` | hand-vendored on the host, untracked in Git (`revdeck-proxyfix` doc comment) — without excluding it, `--delete-delay` either fails outright (populated directory it can't recursively delete) or silently deletes the hand-built webui tree on every deploy |
 | `.git/`, `.github/` | not needed by the deployed stack |
 
 The runner's service account, rather than the workflow YAML, determines the
@@ -2488,9 +2471,7 @@ covers the Jython post-scripts ruff skips).
   (CAPE's Windows guest runs 3.11.9), line length 100, `.py`/`.pyi` only.
   `Xore-Inc/apiary-sensors:addons/dionaea/images/dionaea/ruff.toml` targets py37 for the code
   that runs on the dionaea image's CPython 3.6.
-- **Excluded, never reformatted:** `sandbox/ghosts/vendor`, the upstream CAPE
-  agent (`sandbox/cape/packer/agent/agent.py`) and the two Jython Ghidra
-  post-scripts.
+- **Excluded, never reformatted:** the two Jython Ghidra post-scripts.
 - **Rules:** pyflakes (`F`), pycodestyle (`E`, `W`), isort (`I`), bugbear
   (`B`), pyupgrade (`UP`), comprehensions (`C4`), flake8-pie (`PIE`) and
   flake8-bandit (`S`). Every ignored rule carries its reason in
@@ -2521,8 +2502,7 @@ the shell linter; shfmt only formats.
 - **Files:** every tracked `*.sh`/`*.bash` plus extensionless files whose
   shebang names a shell (git hooks, `honeypot-sandbox-netctl`). Skipped:
   `*/vendor/*`, `vps/p0f/` (the upstream p0f source, kept byte-identical)
-  and `.sh` files with a non-shell shebang (the Python
-  `sandbox/windows/packer/pxe/*.sh`). The list lives in
+  and `.sh` files with a non-shell shebang. The list lives in
   `scripts/shell-format.sh`, which the CI row and developers both run.
 - **Quote hyphenated associative-array keys** (`["cisco-asa"]=`). shfmt
   parses an unquoted key as arithmetic and prints `[cisco - asa]=`, which bash
@@ -2607,14 +2587,13 @@ for the install step (`RUN --mount=from=ghcr.io/astral-sh/uv@sha256:...`)
 instead of copying it, so uv never becomes a layer. canarytokens keeps
 upstream's own `uv.lock` (`uv sync --frozen`) and now takes uv by digest; uv
 stays in that image because compose starts its services with `uv run`.
-Three installs stay outside the hash-locked uv flow. Each has a reason
+Two installs stay outside the hash-locked uv flow. Each has a reason
 and a review trigger; when the trigger fires, move it or write down why not.
 
 | install | reason it stays | review trigger |
 |---|---|---|
 | conpot (`Xore-Inc/apiary-sensors:addons/conpot/images/conpot/Dockerfile`) | Already installs with `uv pip install --override`, but unhashed: two of conpot's own dependencies are git URLs, which a `--require-hashes` install rejects. pip only bootstraps the pinned uv. | Every `CONPOT_REF` bump: if the dependencies are PyPI releases at that ref, compile a lock and switch to `--require-hashes`. |
 | ghidra-statictools (`Xore-Inc/apiary-analysis:ghidra/statictools/Dockerfile`) | ssdeep is sdist-only and needs libfuzzy at metadata time, so a lock cannot be compiled on a plain runner. The tool pins (lief, capa, floss) are exact; the rest resolve at build time. Python is held below 3.15 by #4007. | ssdeep (or its replacement) publishes a wheel, or #4007 moves statictools to 3.15; compile the lock then, in a build stage that has libfuzzy. |
-| sandbox `install-worker.sh` scripts (`sandbox/windows`, `sandbox/ghosts`) | They install pywinrm, paramiko and python-evtx system-wide on the host; a hash-locked system install would replace RPM-owned requests and urllib3. | The installers move the worker into its own venv (then lock it with `uv pip compile --generate-hashes`), or the host Python changes. |
 
 ## Documentation checks (pages.yml)
 

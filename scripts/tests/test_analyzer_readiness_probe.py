@@ -304,20 +304,6 @@ class CapeInetsimHealth(unittest.TestCase):
                 self.assertIn("is not running", self.route(inspect)["reason"])
 
 
-class CapeInetsimCompose(unittest.TestCase):
-    def setUp(self):
-        compose = SCRIPT.parent.parent / "sandbox" / "cape" / "cape-inetsim.compose.yml"
-        self.text = compose.read_text(encoding="utf-8").split("\n  dhcp:\n")[0]
-
-    def test_a_stale_pidfile_is_removed_before_inetsim_starts(self):
-        self.assertIn("rm -f /var/run/inetsim.pid && exec /usr/bin/inetsim ", self.text)
-
-    def test_the_healthcheck_resolves_a_name_over_udp_and_tcp(self):
-        self.assertIn("healthcheck:", self.text)
-        self.assertIn("for my $$tcp (0, 1)", self.text)
-        self.assertIn('send("healthcheck.invalid", "A")', self.text)
-
-
 class NetworkModeReadiness(unittest.TestCase):
     """#4102 phase 3: per-mode readiness comes from netgw.py and fails closed."""
 
