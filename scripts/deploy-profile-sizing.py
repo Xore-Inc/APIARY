@@ -4,7 +4,8 @@
 #3328 asks for resource sizing per host role in docs/deploy-profiles/README.md.
 Hand-writing that table means it is wrong the first time somebody edits a
 `cpus:` or a `memory:` line, so derive it from swarm/stacks/ instead and let a
-test compare the published table against this.
+test compare the published table against this. A stack that a module repository
+owns is read from there, at the commit modules/lock.json pins.
 
 A limit is a ceiling, not a reservation, so the total is an upper bound on what
 that profile can ask the host for -- not a prediction of steady-state use. A
@@ -24,7 +25,9 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-STACKS = ROOT / "swarm" / "stacks"
+sys.path.insert(0, str(ROOT / "ops/swarm"))
+import module_pins  # noqa: E402
+
 PROFILES = ROOT / "deploy-profiles"
 
 MEM_UNITS = {"K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
@@ -71,14 +74,16 @@ def declared_limits(text: str) -> tuple[float, int]:
     return cpus, mem
 
 
-def stacks_for(entry: str) -> list[Path]:
-    """The stack files one profile line stands for; an unknown name is an error."""
-    names = SEVERAL.get(entry) or [
-        n for n in (f"sensor-{entry}", entry) if (STACKS / n / "stack.yml").is_file()
+def stacks_for(entry: str) -> list[str]:
+    """The text of the stack files one profile line stands for; an unknown name is an error."""
+    found = [
+        text
+        for name in SEVERAL.get(entry) or (f"sensor-{entry}", entry)
+        if (text := module_pins.stack_text(ROOT, name)) is not None
     ]
-    if not names:
-        raise SystemExit(f"{entry}: no stack under {STACKS.relative_to(ROOT)}")
-    return [STACKS / n / "stack.yml" for n in names]
+    if len(found) < len(SEVERAL.get(entry, [entry])):
+        raise SystemExit(f"{entry}: no stack under swarm/stacks or in modules/")
+    return found
 
 
 def profile_totals(path: Path) -> tuple[int, float, int, list[str]]:
@@ -86,7 +91,7 @@ def profile_totals(path: Path) -> tuple[int, float, int, list[str]]:
     cpus, mem, undeclared = 0.0, 0, []
     entries = profile_entries(path)
     for entry in entries:
-        limits = [declared_limits(p.read_text(encoding="utf-8")) for p in stacks_for(entry)]
+        limits = [declared_limits(text) for text in stacks_for(entry)]
         cpus += sum(c for c, _ in limits)
         mem += sum(m for _, m in limits)
         if not any(c or m for c, m in limits):

@@ -97,11 +97,7 @@ SAME_VERSION_REFRESHES = {
         "superseded": "sha256:cae66f2ef0ec51a9891263eeee7f987dacf0a9879e8aa9353d5606e0530619a5",
         "new": "sha256:c3e521df8b2b498a7a682e7e18676771cb80c6b75b8699af886b2d554ce40151",
         "files": [
-            "analysis/ghidra/statictools/Dockerfile",
             "arcane/home/honeypot-dashboard/services-adapter/Dockerfile",
-            "auth-events-worker/Dockerfile",
-            "llm-worker/Dockerfile",
-            "ml-worker/Dockerfile",
         ],
     },
     "python:3.11-slim": {

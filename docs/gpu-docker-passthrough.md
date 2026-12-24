@@ -14,8 +14,8 @@
 > true from-scratch reinstall, including a real fresh driver install and
 > reboot cycle. Every command and error message below was seen live, not
 > copied from NVIDIA's docs.
-> **See also:** [`gpu-llm-analysis-worker.md`](gpu-llm-analysis-worker.md)
-> and [`gpu-ml-worker-acceleration.md`](gpu-ml-worker-acceleration.md) for
+> **See also:** [`gpu-llm-analysis-worker.md`](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/gpu-llm-analysis-worker.md)
+> and [`gpu-ml-worker-acceleration.md`](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/gpu-ml-worker-acceleration.md) for
 > how this repo actually *uses* the GPU once passthrough works — model
 > selection, VRAM budget, and the GPU-sharing contract between Ollama and
 > ml-worker.
@@ -245,7 +245,7 @@ passthrough. `count: all` would hand both to one container, which is the
 
 This repo's own answer to that (see
 [`gpu-ml-worker-acceleration.md` §5, "GPU Sharing Contract with the LLM
-Worker"](gpu-ml-worker-acceleration.md#5-gpu-sharing-contract-with-the-llm-worker))
+Worker"](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/gpu-ml-worker-acceleration.md#5-gpu-sharing-contract-with-the-llm-worker))
 is architectural, not a Docker feature: today, only **one** container
 (`ollama`, in the `ghidra` stack) is ever given the GPU reservation.
 `llm-worker` is CPU-only and talks to Ollama over HTTP rather than touching

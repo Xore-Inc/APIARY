@@ -3,7 +3,7 @@
 # workstation that acts as the backup host.
 #
 # Modelled on sandbox/install-worker.sh and
-# analysis/github/install-github-publisher.sh's unit-install shape: the script
+# Xore-Inc/apiary-analysis:github/install-github-publisher.sh's unit-install shape: the script
 # is copied out to /usr/local/libexec rather than run in place.
 #
 # analysis/install-backup-timer.sh deliberately does the opposite, because

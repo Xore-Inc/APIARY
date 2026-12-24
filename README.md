@@ -18,9 +18,9 @@ attacker activity across sensors and rolls it up into identities and campaigns
 (`WORKER_LOOPS=correlator` and `attacker-identity`,
 [arcane/home/honeypot-dashboard/backend-service/src/worker.rs](arcane/home/honeypot-dashboard/backend-service/src/worker.rs));
 **detects** anomalies by scoring every event with an IsolationForest/HBOS/LSTM
-composite ([ml-worker/worker.py](ml-worker/worker.py)); **dedupes and
+composite ([ml-worker/worker.py](https://github.com/Xore-Inc/apiary-analysis/blob/main/ml-worker/worker.py)); **dedupes and
 YARA-scans** captured payloads
-([swarm/stacks/payload-analysis](swarm/stacks/payload-analysis/README.md));
+([swarm/stacks/payload-analysis](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/payload-analysis/README.md));
 **raises** alerts on a 60s loop with cooldown and an optional webhook, and
 **schedules** generated reports (the `alert-notifier` and `reports-scheduler`
 loops, same `worker.rs`); and **reports** attacker IPs to AbuseIPDB and
@@ -59,14 +59,14 @@ sandbox's per-run containers and one privileged daemon (see
 | [`elasticsearch`](swarm/stacks/elasticsearch/README.md), [`kibana`](swarm/stacks/kibana/README.md), [`elk`](swarm/stacks/elk/README.md) | **home** | supported | storage, search, Filebeat, EveBox and Arkime |
 | [`backend-api`](swarm/stacks/backend-api/README.md), [`backend-workers`](swarm/stacks/backend-workers/README.md) | **home** | supported | the Rust backend: the read and write APIs, and the loops that attribute, correlate, enrich and import |
 | [`dashboard`](swarm/stacks/dashboard/README.md) | **home** | supported | the web interface, [Xore-Inc/apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard) |
-| [`ml-worker`](swarm/stacks/ml-worker/README.md), [`llm-worker`](swarm/stacks/llm-worker/README.md), [`llm`](swarm/stacks/llm/README.md) | **home** | experimental | anomaly scoring and local model triage |
-| [`ghidra`](swarm/stacks/ghidra/README.md) | **home** | experimental | static analysis |
-| `revdeck` (a service of [`ghidra`](swarm/stacks/ghidra/README.md)) | **home** | experimental | the Rev·Deck front end, built with APIARY's ProxyFix shim ([`ghidra` stack](swarm/stacks/ghidra/stack.yml)) |
-| [`auth-events-worker`](swarm/stacks/auth-events-worker/README.md) | **home** | supported | the authentication event worker, a stack of its own on the deploy path |
+| [`ml-worker`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/ml-worker/README.md), [`llm-worker`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/llm-worker/README.md), [`llm`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/llm/README.md) | **home** | experimental | anomaly scoring and local model triage |
+| [`ghidra`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/ghidra/README.md) | **home** | experimental | static analysis |
+| `revdeck` (a service of [`ghidra`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/ghidra/README.md)) | **home** | experimental | the Rev·Deck front end, built with APIARY's ProxyFix shim ([`ghidra` stack](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/ghidra/stack.yml)) |
+| [`auth-events-worker`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/auth-events-worker/README.md) | **home** | supported | the authentication event worker, a stack of its own on the deploy path |
 | `attacker-identity`, `correlator`, `payload-inventory` | **home** | supported | roles of the [`backend-workers`](swarm/stacks/backend-workers/README.md) stack (`WORKER_LOOPS`), where the backend image runs them |
 | `vault-worker` | **home** | research-only | built by [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis), but no stack or deploy profile runs it |
 | `legacy` Compose services in [`honeypot-dionaea`](arcane/home/honeypot-dionaea/compose.yml) and [`honeypot-init`](arcane/home/honeypot-init/compose.yml) | **home** | rollback-only | kept under `profiles: [legacy]` as the rollback copy; not started |
-| [`payload-analysis`](swarm/stacks/payload-analysis/README.md) | **home** | supported | payload dedup and YARA scanning |
+| [`payload-analysis`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/payload-analysis/README.md) | **home** | supported | payload dedup and YARA scanning |
 | [`utilities`](swarm/stacks/utilities/README.md), [`init`](swarm/stacks/init/README.md) | **home** | supported | log rotation, disk monitoring and reporting; GeoIP and threat-list updates |
 | [`honeypot-init`](arcane/home/honeypot-init/compose.yml) (Compose) | **home** | supported | one-time setup jobs: log paths, Elasticsearch templates, Arkime schema, persona validation |
 | `vps-*`, `edge-*` | **VPS** | supported | Traefik, portbridge's raw tunnels, Suricata, the bridges to the homeserver and the login gateways |
@@ -83,14 +83,9 @@ installer/`deploy.yml`-managed rather than becoming a self-referential sync
 -- syncing the thing that has to already be running before any sync can
 happen would be a bootstrap loop.
 
-Six more home-hosted stacks are Arcane-managed the same way but keep their
-existing repository-root path instead of moving under `arcane/home/`, since
-they were already self-contained and are cross-referenced by CI/the
-installer at those paths:
-[`auth-events-worker/`](auth-events-worker/),
-[`llm-worker/`](llm-worker/), [`ml-worker/`](ml-worker/),
-[`analysis/ghidra/`](analysis/ghidra/), [`sandbox/ghosts/`](sandbox/ghosts/),
-[`technitium/`](technitium/).
+Two more home-hosted folders keep their path at the repository root:
+[`sandbox/ghosts/`](sandbox/ghosts/) and [`technitium/`](technitium/). The stacks of the
+analysis live in [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis).
 
 The root [`docker-compose.yml`](docker-compose.yml) is an empty marker kept
 only so `docker compose config` has something to validate against in this
@@ -118,19 +113,6 @@ The platform is split over public repositories in the Xore-Inc organization.
 | [auth-backend](https://github.com/Xore-Inc/auth-backend) | Presentation-only Keycloak theme for the sign-in; no identity configuration |
 | [.github](https://github.com/Xore-Inc/.github) | Organization profile and shared defaults for all repositories |
 
-Some folders of this repository have moved to one of the repositories above and
-are still built from here until [#5342](https://github.com/Xore-Inc/APIARY/issues/5342)
-is done. A folder that starts an image build has no README of its own here (a
-file in it would start the build); its link is in this table:
-
-| Folder here | Lives in |
-|---|---|
-| `sandbox/` | [apiary-sandbox/sandbox](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox) |
-| `ml-worker/` | [apiary-analysis/ml-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/ml-worker) |
-| `llm-worker/` | [apiary-analysis/llm-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/llm-worker) |
-| `vault-worker/` | [apiary-analysis/vault-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/vault-worker) |
-| `auth-events-worker/` | [apiary-analysis/auth-events-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/auth-events-worker) |
-
 ## Read next
 
 | Guide | Covers |
@@ -149,7 +131,7 @@ file in it would start the build); its link is in this table:
 | [docs/ip-reporting-plan.md](docs/ip-reporting-plan.md) | Defensive IP-blocklist reporting (AbuseIPDB/Blocklist.de), dry-run by default |
 | [docs/community-threat-intel-sharing.md](docs/community-threat-intel-sharing.md) | Decision: community threat-intel sharing (T-Pot's `ewsposter`/`hpfeeds`) declined, and why |
 | [docs/persona-design.md](docs/persona-design.md) | Outbound network policy per honeypot, and host-naming/banner/placement guidance |
-| [docs/analysis/ghidra/README.md](docs/analysis/ghidra/README.md) | Static analysis pipeline: headless Ghidra, local AI triage, fuzzy hashing/structural parsing |
+| [docs/analysis/ghidra/README.md](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/ghidra/README.md) | Static analysis pipeline: headless Ghidra, local AI triage, fuzzy hashing/structural parsing |
 | [docs/payload-analysis-workbench.md](docs/payload-analysis-workbench.md) | Unified payload workbench: typed analyzer registry, immutable recipes, fan-out, status, security, deployment and rollback |
 | [docs/sandbox/README.md](docs/sandbox/README.md) | The Linux KVM/libvirt detonation sandbox |
 | [docs/CI-CD.md](docs/CI-CD.md) | Repository automation, deployment environments, runner setup |
@@ -160,7 +142,7 @@ file in it would start the build); its link is in this table:
 | [deploy-profiles/](deploy-profiles/) | Named deployment shapes (full / ICS-only / web-only) — which of the 28 split home stacks run for a given deployment, plus a validator catching cross-stack drift before deploy |
 | [docs/RECOVERY.md](docs/RECOVERY.md) | `factory-reset.sh` — one entry point for "back up, optionally wipe/reset, restart" on the same host |
 | [docs/WORK-LEDGER.md](docs/WORK-LEDGER.md) | What order work happens in, and how issues are claimed/reviewed |
-| [docs/ml-worker-plan.md](docs/ml-worker-plan.md), [docs/gpu-llm-analysis-worker.md](docs/gpu-llm-analysis-worker.md), [docs/gpu-ml-worker-acceleration.md](docs/gpu-ml-worker-acceleration.md) | The homeserver's NVIDIA GPU running local LLM log/payload analysis and CUDA-accelerated anomaly detection — no data leaves the machine |
+| [docs/ml-worker-plan.md](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/ml-worker-plan.md), [docs/gpu-llm-analysis-worker.md](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/gpu-llm-analysis-worker.md), [docs/gpu-ml-worker-acceleration.md](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/gpu-ml-worker-acceleration.md) | The homeserver's NVIDIA GPU running local LLM log/payload analysis and CUDA-accelerated anomaly detection — no data leaves the machine |
 
 Work is tracked in [GitHub issues](https://github.com/Xore/APIARY/issues).
 

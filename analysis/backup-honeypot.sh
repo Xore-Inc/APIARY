@@ -173,7 +173,7 @@ chmod 700 "$destination"
 # (#1634 stage 2): curated, bounded/redacted markdown notes derived from
 # attacker material. #2289's design record decided this inclusion is
 # deliberate, not an oversight -- the vault's redaction posture
-# (docs/knowledge-store-design.md) already keeps its content closer in
+# (Xore-Inc/apiary-analysis:docs/knowledge-store-design.md) already keeps its content closer in
 # sensitivity to the config material this script already carries than to
 # the bulk payload/PCAP data excluded above, so it inherits this script's
 # existing scope rather than needing a separate backup path or an exclusion.

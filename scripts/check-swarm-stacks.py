@@ -80,7 +80,7 @@ Per service:
   - a service that publishes a port has at least one non-internal network:
     swarm silently leaves a host-mode port unpublished when all of a task's
     networks are internal (#3596 gate G1).
-  - GPU services (#3594, docs/SWARM-GPU.md): swarm ignores
+  - GPU services (#3594, Xore-Inc/apiary-analysis:docs/SWARM-GPU.md): swarm ignores
     `deploy.resources.reservations.devices`, so a GPU is reserved only as the
     generic resource `NVIDIA-GPU`. A service reserving it must pin to
     `node.labels.gpu == true` and use `stop-first` for update and rollback:
@@ -623,7 +623,7 @@ def check_file(path: Path, root: Path, *, template: bool = False) -> list[str]:
         if reservations.get("devices"):
             err(
                 f"{where}: deploy.resources.reservations.devices is ignored by swarm; reserve the GPU as "
-                f"generic_resources kind {GPU_KIND} (docs/SWARM-GPU.md)"
+                f"generic_resources kind {GPU_KIND} (Xore-Inc/apiary-analysis:docs/SWARM-GPU.md)"
             )
         kinds = [
             ((g or {}).get("discrete_resource_spec") or {}).get("kind")

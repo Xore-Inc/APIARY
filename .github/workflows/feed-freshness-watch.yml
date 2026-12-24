@@ -1,7 +1,7 @@
 name: Feed freshness watch
 
 # Scheduled sentinel for #4339 and #4353. The homeserver's feed timers
-# (scripts/install-upstream-feeds.sh) write one status file per upstream
+# (Xore-Inc/apiary-analysis:feeds/install-upstream-feeds.sh) write one status file per upstream
 # source (KEV, EPSS, MITRE, cvelistV5, NVD, abuse.ch, the YARA and Sigma
 # sources, the active YARA/Sigma sets, the Sigma run, the VPS Suricata rules)
 # under /var/lib/apiary/{knowledge,rules}/status. scripts/feed-freshness-watch.py

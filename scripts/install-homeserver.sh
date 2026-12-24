@@ -2290,8 +2290,8 @@ step_ghidra_stack_start() {
 
 step_ollama_model_pull() {
   # #4981: the models live in the `llm` swarm stack's Ollama (#3594,
-  # swarm/stacks/llm), whose overlay has no egress, so nothing can be pulled
-  # here. Its volume llm_ollama_models is seeded once (swarm/stacks/llm/
+  # Xore-Inc/apiary-analysis:stacks/llm), whose overlay has no egress, so nothing can be pulled
+  # here. Its volume llm_ollama_models is seeded once (Xore-Inc/apiary-analysis:stacks/llm/
   # README.md, "Model volume"). Check through the ghidra stack's
   # relay on 127.0.0.1:11434 that every consumer's model is present and warn
   # about a gap; a missing model does not fail the install.
@@ -2313,7 +2313,7 @@ step_ollama_model_pull() {
     if jq -e --arg m "$m" '.models[] | select(.name == $m)' <<<"$tags" >/dev/null; then
       echo "llm stack has $m"
     else
-      echo "WARNING: the llm stack's Ollama has no $m -- seed llm_ollama_models per swarm/stacks/llm/README.md"
+      echo "WARNING: the llm stack's Ollama has no $m -- seed llm_ollama_models per Xore-Inc/apiary-analysis:stacks/llm/README.md"
       missing=1
     fi
   done
@@ -2352,7 +2352,7 @@ step_ml_worker_start() {
 
 step_llm_worker_selftest() {
   # The image has no ENTRYPOINT, so the selftest runs inside the task
-  # (docs/llm-worker/README.md).
+  # (Xore-Inc/apiary-analysis:docs/llm-worker/README.md).
   require_stack llm-worker || return 1
   local task
   task=$(docker ps -q --filter label=com.docker.swarm.service.name=llm-worker_llm-worker | head -1)

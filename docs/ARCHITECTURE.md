@@ -19,8 +19,8 @@ Arcane project); the in-repo `frontend-next` was removed in #3749. Other compose
 profiles still exist for optional/on-demand jobs and deprecated services
 elsewhere in the repo — `grep -rn 'profiles:' --include='*.yml'` finds
 all of them rather than this sentence trying to enumerate them and
-rotting again; as of this writing that turns up four distinct groups
-(`test`, `canary`, `file-extract`, `legacy`). `geoip-update` and
+rotting again; as of this writing that turns up three distinct groups
+(`test`, `file-extract`, `legacy`). `geoip-update` and
 `threat-intel` were two of them until #4806 moved honeypot-init to the swarm
 stack `init`. `revdeck` used to be one of them until #4078 made that service
 default-on, and `mitm` until #3923 removed the sandbox compose's mitmproxy.
@@ -221,10 +221,10 @@ shards answer repeated aggregations from that cache.
 | payload-inventory | `backend-worker-payload-inventory` | payload dirs on disk | `dashboard-payload-{inventory,bytes}-v1` |
 | es-results-importer | `backend-worker-importer` | root-owned result spools | `*-analysis-v1` |
 | ip-enrichment | `backend-worker-enrichment` (`network_mode: none`) | raw sensor logs | `logs/enriched/*.json` |
-| auth-events-worker | top-level `auth-events-worker/` | Keycloak realm events | `auth-failure-events` |
-| ml-worker | top-level `ml-worker/` | payloads + events | `ml-anomalies` |
-| llm-worker | top-level `llm-worker/` | payloads + sessions | `llm-analysis`, `ml-anomalies` |
-| vault-worker | top-level `vault-worker/` | `*-analysis-v1`, `llm-analysis` | vault markdown + `knowledge-vault-search-v1` |
+| auth-events-worker | top-level `Xore-Inc/apiary-analysis:auth-events-worker/` | Keycloak realm events | `auth-failure-events` |
+| ml-worker | top-level `Xore-Inc/apiary-analysis:ml-worker/` | payloads + events | `ml-anomalies` |
+| llm-worker | top-level `Xore-Inc/apiary-analysis:llm-worker/` | payloads + sessions | `llm-analysis`, `ml-anomalies` |
+| vault-worker | top-level `Xore-Inc/apiary-analysis:vault-worker/` | `*-analysis-v1`, `llm-analysis` | vault markdown + `knowledge-vault-search-v1` |
 
 Two structural facts the diagram encodes deliberately, because both were
 got wrong in an earlier draft:

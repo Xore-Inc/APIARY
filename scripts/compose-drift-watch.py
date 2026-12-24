@@ -125,7 +125,7 @@ KNOWN_NON_PROJECT_DIRS = {"honeypot-arcane", "apiary"}
 # documented entry per operator decision, never a blanket "no manifest entry,
 # don't alarm".
 KNOWN_ONDEMAND_STACKS = {
-    "rex86-eval": "#847/#3345 on-demand REx86 evaluation stack; version-controlled at arcane/home/rex86-eval/ but run only during an eval and intentionally kept out of home-production.json",
+    "rex86-eval": "#847/#3345 on-demand REx86 evaluation stack; version-controlled at Xore-Inc/apiary-analysis:rex86-eval/ but run only during an eval and intentionally kept out of home-production.json",
 }
 
 

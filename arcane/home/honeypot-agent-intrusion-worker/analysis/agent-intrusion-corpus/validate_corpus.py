@@ -3,7 +3,7 @@
 JSON Schema can't express (#154's own corpus requirement: "Do not copy live
 indicators, credentials, hostnames, or weaponized payloads").
 
-No third-party dependencies (matches analysis/ghidra/models/*.py's own
+No third-party dependencies (matches Xore-Inc/apiary-analysis:ghidra/models/*.py's own
 stated philosophy, cited directly in docs/agent-intrusion-threat-model.md
 item 8's supply-chain discussion) -- schema validation is hand-rolled rather
 than pulling in `jsonschema`, since this file's own schema subset (required

@@ -42,6 +42,17 @@ def stacks(root: Path) -> dict[str, tuple[str, str]]:
     }
 
 
+def stack_text(root: Path, name: str) -> str | None:
+    """A stack file from this repository, else from the module that owns it, at its pinned commit."""
+    here = root / "swarm/stacks" / name / "stack.yml"
+    if here.is_file():
+        return here.read_text(encoding="utf-8")
+    if name not in (owned := stacks(root)):
+        return None
+    repo, path = owned[name]
+    return show(repo, lock(root)[repo]["commit"], path).decode()
+
+
 def clone(repo: str) -> Path:
     """A bare clone of the repository; the caller fetches what it needs."""
     if not re.fullmatch(r"apiary-[a-z0-9-]+", repo):

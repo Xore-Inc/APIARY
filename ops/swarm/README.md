@@ -14,7 +14,7 @@ The leader moves between the three; read it from `swarm-membership.sh status`. R
 
 The `role` label is a placement label, not the raft role. The VPS keeps `role=worker` on purpose: every stack constraint uses `node.labels.role == manager`, so its manager status puts no workload on the edge host. The accepted trade-off (the internet-facing host holds the raft store, the cluster CA and every swarm secret; autolock is still off) is recorded on [#3589](https://github.com/Xore-Inc/APIARY/issues/3589#issuecomment-6256193293).
 
-The decisions, flow matrix, MTU budget and failure modes are in [docs/SWARM-NETWORK.md](../../docs/SWARM-NETWORK.md). GPU scheduling (phase 7, design only) is in [docs/SWARM-GPU.md](../../docs/SWARM-GPU.md).
+The decisions, flow matrix, MTU budget and failure modes are in [docs/SWARM-NETWORK.md](../../docs/SWARM-NETWORK.md). GPU scheduling (phase 7, design only) is in [docs/SWARM-GPU.md](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/SWARM-GPU.md).
 
 ## What lives where
 
@@ -184,7 +184,7 @@ stack is a question on #3587, not a silent exception.
 | The long-running sandbox gateways: `sbx-windows-dhcp`, `sbx-windows-inetsim`, `sbx-cape-dhcp`, `sbx-cape-inetsim`, `sbx-ghosts-dhcp` | `sandbox/windows/setup/windows-gateway.compose.yml`, `sandbox/cape/cape-inetsim.compose.yml`, `sandbox/ghosts/ghosts-gateway.compose.yml` | They answer DHCP, DNS and fake internet services at fixed addresses on the libvirt bridges of the detonation VMs (`virbr-sandbox`, `virbr-cape`, `virbr-ghosts`). A swarm service gets neither a fixed address nor that L2 segment, and an overlay would connect the sample network to the swarm. | 2026-12-21 |
 | The init one-shots of `honeypot-init` (`hp-log-init`, `hp-elasticsearch-setup`, `hp-arkime-init`, `hp-honeypot-kibana-setup`, `hp-persona-apply`, `hp-snare-clone`) and of `honeypot-elk` (`hp-arkime-pcap-init`), with the two completion markers `hp-init-complete` and `hp-elk-init-complete` | `arcane/home/honeypot-init/compose.yml`, `arcane/home/honeypot-elk/compose.yml` | They run once per install or change, in an order Compose expresses with `depends_on: service_completed_successfully`, which stacks don't have. The markers only keep the Arcane project "running". The recurring jobs of `honeypot-init` are the stack `init`. | 2026-12-21 |
 | Technitium DNS (`technitium-dns`) on the homeserver and on hermes | `technitium/` | The fleet's and the LAN's resolver. It has to answer before dockerd's swarm part is up and while the swarm is broken, on port 53 of fixed host addresses. | 2026-12-21 |
-| The training and GPU experiment jobs (`train`, `rex86-eval`), and what else [`docs/SWARM-GPU.md`](../../docs/SWARM-GPU.md) lists as staying Compose | `arcane/home/rex86-eval/compose.yml` and the training compose files | Started by hand, run to completion, and need `security_opt` or `ipc: host`, which a service cannot express. | 2026-12-21 |
+| The training and GPU experiment jobs (`train`, `rex86-eval`), and what else [`Xore-Inc/apiary-analysis:docs/SWARM-GPU.md`](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/SWARM-GPU.md) lists as staying Compose | `Xore-Inc/apiary-analysis:rex86-eval/compose.yml` and the training compose files | Started by hand, run to completion, and need `security_opt` or `ipc: host`, which a service cannot express. | 2026-12-21 |
 | Non-APIARY socats on the VPS | the VPS Arcane agent's projects | Not part of APIARY. They are deployed through the VPS Arcane agent, still never by hand. | 2026-12-11 |
 
 ## Phase 9: stateful services (#3596)
