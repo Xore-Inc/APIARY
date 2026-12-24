@@ -259,19 +259,27 @@ did for the backend.
 Most upstream base images carry fixable findings only because they are not rebuilt when their
 distribution ships a fix. [apiary-build](https://github.com/Xore-Inc/apiary-build) builds its own
 from them, as `ghcr.io/xore-inc/base-<name>:<tag>`: every day at 02:20 UTC it rebuilds an image
-whose Dockerfile changed, whose upstream tag moved, or which has a fixable CRITICAL or HIGH
-finding. The tag moves only when the new image scans clean. Which images go beyond the
-distribution's fixes, and why, is in its `base-images/README.md`.
+whose Dockerfile changed, whose upstream tag moved, or which has a fixable finding (CRITICAL or
+HIGH, or, every three days, MEDIUM in the distribution's packages), and up to four a day that
+are older than 14 days. The tag moves only when the new image scans clean; after a rebuild for age
+or a MEDIUM finding alone, only when a package changed.
+Which images go beyond the distribution's fixes, and why, is in its `base-images/README.md`.
 
 The base-image scan gate measures what consumers pin: a derived image in a Dockerfile, a Compose
 file or a Swarm stack is scanned like any other. Of the upstream images that stacks pull directly,
 two are not in the list yet (#5121).
 
 `.github/workflows/base-pins.yml` then moves the digests here, daily at 04:40 UTC, in Dockerfiles,
-Compose and stack files, shell, units and Python outside docs, tests and vendored trees. It pushes
-a branch `bump/base-<run id>`. The organization doesn't let workflows open pull requests, so the
+Compose and stack files, shell, units and Python outside docs and tests. It pushes a
+branch `bump/base-<run id>`. The organization doesn't let workflows open pull requests, so the
 backup host does it within the hour (`apiary-watch@digest-bumps`, ops/alarms/README.md), with the
-label `digest-bump`; a newer bump closes the older one. By hand, from a clone of apiary-build:
+label `digest-bump`; a newer bump closes the older one.
+
+Keycloak must not restart by itself: that signs people out, so its owner decides when. The input
+`hold` in `base-pins.yml` names its stack folder and the two scripts that test the same image. Their
+pins stay, the database's too; the bump names what is newer.
+
+By hand, from a clone of apiary-build:
 
 ```bash
 gh workflow run base-images.yml -R Xore-Inc/apiary-build -f only=<folder>   # rebuild one image
@@ -660,6 +668,11 @@ run on `main` every image has the tag `:sha-<short>` of that commit, and `:main`
 and `:latest` point at the same digests. A release tag builds everything and
 adds `:<tag>`.
 
+Some images come from another repository since #4111: `PUBLISHED_ELSEWHERE` in
+`scripts/check-swarm-images.py` names them, and a row for one of them here fails the
+check. The four sandbox images come from
+[apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox).
+
 ### Only changed images are built (#4995)
 
 The `scope` job (`scripts/container-image-plan.py plan`) decides which images a
@@ -696,9 +709,10 @@ A break from outside the repository (a package mirror, an upstream release, a
 new CVE in an unchanged image) doesn't show up on a push any more. It shows up
 at night: `containers.yml` with `full: true` builds every image without the
 layer cache, including the SBOM and its vulnerability scan, and
-`image-security-scan.yml` scans every base image. It is only a check: its images
-get the tag `nightly`, and no digest manifest is published, so the tags and
-digests of the commit stay what they were.
+`image-security-scan.yml` scans every base image. Its images get the tag
+`nightly`, and no digest manifest is published, so the tags and digests of the
+commit stay what they were. Its package updates reach the pins through a pull
+request, see the next section.
 
 `scripts/nightly-image-build.py` starts both. There is no `schedule:` for it,
 because GitHub skips most scheduled runs of this repository (#4999). The Main
@@ -712,6 +726,53 @@ A later push can turn `main` green again without rebuilding the broken image, so
 go by the issue and not by the main gate. After a fix, or to try again:
 `gh workflow run containers.yml --ref main -f full=true`.
 
+### From the nightly build to the pins (#5240)
+
+A stack runs the digest it pins. A new package in the nightly build changes
+nothing that runs until that pin moves, so every nightly build compares:
+
+1. Each build row lists the packages of the image it just built and of every
+   digest of it the repository pins (`scripts/container-image-repin.py compare`:
+   distribution packages, libraries, Go modules, the runtime version of the base
+   image).
+2. The job `repin` moves the pins of all images whose packages differ, in one
+   commit on the branch `bump/images-<run id>`, and gives each new digest the
+   tag `nightly-<run id>`.
+3. The backup host opens one pull request for it (timer `apiary-watch@digest-bumps`)
+   with the label `digest-bump`. It closes the one of the day before.
+
+The text lists the packages per image, the fixable CRITICAL/HIGH findings before
+and after, and the commits an image also brings because its source changed since
+it was pinned. Merging it is a person's decision, and so is each deploy
+(`stackctl`, one stack at a time, verified). For a decoy, compare its answers with
+the running one before the deploy.
+
+A pin stays, and the text says why, when the pinned image is newer, was not built
+from an earlier commit of main, has fewer fixable CRITICAL/HIGH findings than the
+new build, or is on the list `HOLD` in the script (backend, Elasticsearch decoys,
+the emulator VM's image).
+
+The repositories split from APIARY build all their images without a cache every
+Sunday and push the new pins themselves (`reuse-images.yml` in `apiary-build`).
+
+Some findings no rebuild can remove. What holds each of them:
+
+| image | what stays old | what it waits for |
+|---|---|---|
+| galah | `langchaingo` 0.1.10 in its `go.mod` | upstream; a newer one changes what galah sends to the model, so it is a source change |
+| zeek, vps-zeek | `websockets` 15 from Debian | a Debian update |
+| snare, tanner, ml-worker, canarytokens, ghidra-statictools | `wheel` and `platformdirs` inside setuptools, `setuptools` 70.3.0 inside pip | the next setuptools and pip releases |
+| tanner-sandbox, `base-docker` | Go modules in the Docker CLI plugins, containerd and runc | the next Docker release |
+| ghidra | `jline` 2.14.6 inside Ghidra's Jython library | a Jython or Ghidra release |
+| `base-arkime` | `geoipupdate`, npm and the flagged node modules are replaced in the definition; everything else is upstream's | an edit of the definition, or an Arkime release |
+| `base-kibana`, `base-elasticsearch`, `base-filebeat`, `base-keycloak` | the vendor's own libraries (Node.js, jars) | the vendor's next release, or a replacement in the definition as in `kibana` |
+| `base-dionaea` | Ubuntu 18.04 and Python 3.6, both out of support | a build of dionaea on a supported base |
+| Python images | findings whose only fix is Python 3.16 | that release |
+| Debian images | `coreutils` 9.7 | a Debian update; 9.12 is not packaged for trixie |
+
+A new release tag of an upstream image (`29.10.2` to the next one) is not taken
+by the loop either: the tag is part of the definition's name. Moving it is an edit
+of `base-images/images.yml` in apiary-build.
 `scripts/check-swarm-images.py` is the CI job "GHCR image coverage and
 swarm stack pinning" in `quality.yml`. It fails when:
 
@@ -737,7 +798,7 @@ reads it from the `Containers` run for the commit it pins, for example:
 ```sh
 gh run list --workflow containers.yml --branch main --status success -L 1
 gh run download <run-id> -n image-digests
-jq -r '.images["ghosts-api"].ref' image-digests.json
+jq -r '.images["cowrie"].ref' image-digests.json
 ```
 
 Sensor add-ons (#4112) that are cut over (`status: enabled` in `addons/<name>/addon.yaml`)

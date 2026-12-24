@@ -251,3 +251,29 @@ from the resolute images and `dotnet-user-jwts` from the SDK. The vendored files
 `FROM` lines moved to the 10.0.405 SDK and the 10.0.16 resolute runtime/aspnet
 upstream refs, and base-images.yml re-points them to the derived images. Nothing
 else in `Dockerfile-api` or `Dockerfile-client-universal` changed.
+
+## Package versions (#5267)
+
+Where upstream pins a version with fixed advisories, the `.csproj` here pins the
+newer one, and `packages.lock.json` records the whole resolved set. The image
+builds restore from these files, so what the code scan reads is what ships.
+This is a local change; carry it over on the next upstream bump.
+
+| project | package | upstream | here |
+|---|---|---|---|
+| Api | AutoMapper | 16.1.1 | 17.0.0 (same RPL-1.5 / commercial dual licence as 16) |
+| Api | Microsoft.AspNetCore.Mvc.NewtonsoftJson | 10.0.0 | 10.0.16 |
+| Api | Microsoft.Playwright | 1.59.0 | 1.66.1 |
+| Api | Microsoft.OpenApi | 2.3.0 (through Swashbuckle 10) | 2.13.1 |
+| Api | System.Security.Cryptography.Pkcs | 9.0.0 (transitive) | 10.0.16 |
+| Domain | YamlDotNet | 16.3.0 | 18.1.2 |
+| Client.Universal | SSH.NET | 2025.0.0 | 2026.0.1 |
+| Client.Universal | BouncyCastle.Cryptography | 2.6.2 (transitive) | 2.7.0 |
+| Client.Universal | Microsoft.AspNetCore.SignalR.Common | 10.0.0 (transitive) | 10.0.16 |
+| Client.Universal | System.Security.Cryptography.Pkcs | 10.0.0 (transitive) | 10.0.16 |
+
+Held back: Microsoft.OpenApi 3.x needs Swashbuckle 11 (Swashbuckle 10 is built
+against 2.x), and the 11.x Microsoft packages belong to the .NET 11 port.
+
+To change one: edit the `.csproj`, then run `dotnet restore --force-evaluate` for
+that project in the SDK image the Dockerfiles use, and commit both files.
