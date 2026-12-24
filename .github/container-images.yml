@@ -24,23 +24,16 @@
 images:
   # backend-service and services-adapter are published by Xore-Inc/apiary-backend (#4111),
   # never by both.
-  - image: cisco-asa-honeypot
-    context: arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot
-  - image: citrix-honeypot
-    context: arcane/home/honeypot-citrix-honeypot/citrix-honeypot
   - image: conpot
     context: arcane/home/honeypot-conpot/conpot
   - image: dicompot
     context: arcane/home/honeypot-dicompot/dicompot
   - image: dionaea
     context: arcane/home/honeypot-dionaea/dionaea
-  - image: dnp3-honeypot
-    context: arcane/home/honeypot-dnp3/dnp3-honeypot
   - image: dns-honeypot
     context: arcane/home/honeypot-dns-honeypot/dns-honeypot
-  # endlessh-honeypot is published by Xore-Inc/apiary-sensors (#4111), never by both.
-  - image: http-honeypot
-    context: arcane/home/honeypot-http/http-honeypot
+  # The sensors PUBLISHED_ELSEWHERE names in scripts/check-swarm-images.py are published by
+  # Xore-Inc/apiary-sensors (#4111), never by both.
   - image: keycloak-relay
     context: vps/keycloak-relay
   - image: llm-worker
@@ -49,18 +42,12 @@ images:
     context: arcane/home/honeypot-multipot/multipot
   - image: portbridge
     context: portbridge
-  - image: rdp-honeypot
-    context: arcane/home/honeypot-rdp-honeypot/rdp-honeypot
-  - image: sonicwall-sma-honeypot
-    context: arcane/home/honeypot-sonicwall-sma/sonicwall-sma-honeypot
   - image: tftp-relay
     context: arcane/home/honeypot-dionaea/tftp-relay
   - image: vps-portbridge
     context: vps/portbridge
   - image: auth-events-worker
     context: auth-events-worker
-  - image: beelzebub
-    context: arcane/home/honeypot-beelzebub/beelzebub
   - image: canarytokens
     context: arcane/home/honeypot-canarytokens/canarytokens
   - image: canarytokens-adapter
@@ -71,10 +58,6 @@ images:
     context: arcane/home/honeypot-cowrie/cowrie
   - image: elasticpot
     context: arcane/home/honeypot-elasticpot/elasticpot
-  - image: galah
-    context: arcane/home/honeypot-galah/galah
-  - image: galah-llm-broker
-    context: arcane/home/honeypot-galah/galah-llm-broker
   - image: ghidra
     context: analysis/ghidra/service
   - image: ghidra-statictools
@@ -84,8 +67,6 @@ images:
     boot_smoke: true
   # ghosts-api, ghosts-client, inetsim and sandbox-tcpdump are published by
   # Xore-Inc/apiary-sandbox (#4111), never by both.
-  - image: hellpot
-    context: arcane/home/honeypot-hellpot/hellpot
   - image: geoipupdate
     context: arcane/home/honeypot-init/geoipupdate
   - image: threat-cidrs-refresh
@@ -103,8 +84,6 @@ images:
   # next to it (the Compose service built a hand-cloned checkout).
   - image: revdeck
     context: analysis/ghidra/revdeck-proxyfix
-  - image: sentrypeer
-    context: arcane/home/honeypot-sentrypeer/sentrypeer
   - image: socat
     context: vps/socat
   - image: snare
