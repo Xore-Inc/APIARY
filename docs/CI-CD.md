@@ -55,6 +55,9 @@ own suites in that repository's CI. The record of the pilot stays in
 
 Container images are built for pull requests. A push to `main` or a version tag
 publishes the custom images to the repository's GitHub Container Registry.
+`containers.yml` has two image jobs with the same steps: `build` runs for pull
+requests with `packages: read`, `publish` for everything else and is the one
+that pushes (#5273).
 Base images are watched for advisories on a weekly cron and on any Dockerfile
 change (`image-security-scan.yml`); the backend image additionally gets a
 package inventory of the built result (#3321).

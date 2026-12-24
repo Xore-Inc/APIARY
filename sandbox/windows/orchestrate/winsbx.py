@@ -983,13 +983,18 @@ class Capture:
 class GuestCapture:
     """#4338: full frames of the guest's own tap (tcpdump -U), for the live
     feed (connections, DNS, HTTP, streams) and the run's PCAP download.
-    Bounded by packet count; the host capture above stays the egress evidence."""
+    Bounded by packet count and size; the host capture above stays the egress evidence."""
 
     MAX_PACKETS = 300000
+    # #5273: full frames can be 64 KiB with segmentation offload, so the packet count
+    # alone does not bound the file. Generous on purpose, far above a real detonation.
+    MAX_BYTES = int(os.environ.get("SANDBOX_PCAP_MAX_BYTES", str(8 * 1024**3)))
 
     def __init__(self, work: Path, tap: str):
+        self.work = work
         self.pcap = work / "guest.pcap"
         self.proc = None
+        self.done = threading.Event()
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", tap or ""):
             return
         self.proc = subprocess.Popen(
@@ -1009,15 +1014,38 @@ class GuestCapture:
             stdout=subprocess.DEVNULL,
             stderr=open(work / "tcpdump-guest.log", "w"),
         )
+        threading.Thread(target=self._watch_size, daemon=True).start()
+
+    def _watch_size(self) -> None:
+        while not self.done.wait(1):
+            try:
+                size = self.pcap.stat().st_size
+            except OSError:
+                continue
+            if size >= self.MAX_BYTES:
+                self._mark_cut("byte limit")
+                self.proc.terminate()
+                return
+
+    def _mark_cut(self, why: str) -> None:
+        """The run's report says so (export_result.py reads evidence-cut.json)."""
+        (self.work / "evidence-cut.json").write_text(json.dumps([f"guest.pcap: {why}"]))
 
     def stop(self) -> None:
         if not self.proc:
             return
+        self.done.set()
         self.proc.terminate()
         try:
             self.proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+        try:
+            log = (self.work / "tcpdump-guest.log").read_text(errors="replace")
+        except OSError:
+            return
+        if f"\n{self.MAX_PACKETS} packets captured" in "\n" + log:
+            self._mark_cut("packet limit")
 
 
 class Ids:

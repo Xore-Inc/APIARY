@@ -396,7 +396,23 @@ def build_result(out_dir: Path) -> dict:
         "techniques": techniques,
         "truncated": True,
     }
-    return merge_ids(merge_extra(result, out_dir), out_dir)
+    return merge_cut(merge_ids(merge_extra(result, out_dir), out_dir), out_dir)
+
+
+def merge_cut(result: dict, out_dir: Path) -> dict:
+    """#5273: what a size limit cut from this run's evidence (the guest capture,
+    the detector's output)."""
+    cut = []
+    try:
+        cut = json.loads((out_dir / "evidence-cut.json").read_text()[:65536])
+    except (OSError, ValueError):
+        pass
+    ids = result.get("ids")
+    if isinstance(ids, dict):
+        cut = list(cut) + [f"ids/{name}: byte limit" for name in ids.get("output_cut") or []]
+    if cut:
+        result["evidence_cut"] = [str(item)[:200] for item in cut[:50]]
+    return result
 
 
 def merge_ids(result: dict, out_dir: Path) -> dict:

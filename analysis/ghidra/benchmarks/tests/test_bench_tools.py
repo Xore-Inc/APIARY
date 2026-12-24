@@ -47,6 +47,60 @@ class TestToolDefinitions(unittest.TestCase):
         self.assertIn("refused", bt.fetch_text("file:///etc/passwd"))
         self.assertIn("refused", bt.fetch_text("ftp://example.invalid/x"))
 
+    def test_fetch_refuses_local_addresses(self):
+        for url in (
+            "http://127.0.0.1/",
+            "http://localhost:11434/api/tags",
+            "http://10.8.0.2/",
+            "http://192.168.1.1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://0.0.0.0/",
+        ):
+            self.assertTrue(bt.fetch_text(url).startswith("refused"), url)
+
+    def test_fetch_refuses_local_addresses_before_a_backend_runs(self):
+        seen = []
+        bt.set_fetch_backend(seen.append)
+        try:
+            self.assertTrue(bt.fetch_text("http://127.0.0.1/").startswith("refused"))
+        finally:
+            bt.set_fetch_backend(None)
+        self.assertEqual(seen, [])
+
+    def test_fetch_refuses_a_redirect_to_a_local_address(self):
+        import http.server
+        import threading
+
+        class Redirect(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", "http://127.0.0.2:%d/x" % self.server.server_port)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("0.0.0.0", 0), Redirect)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        real, asked = bt._require_public, []
+
+        def only_the_first_hop_is_public(address):
+            asked.append(address)
+            if address != "127.0.0.1":
+                real(address)
+
+        bt._require_public = only_the_first_hop_is_public
+        try:
+            got = bt.fetch_text("http://127.0.0.1:%d/" % server.server_port)
+        finally:
+            bt._require_public = real
+            server.shutdown()
+            server.server_close()
+        self.assertTrue(got.startswith("refused"), got)
+        self.assertEqual(sorted(set(asked)), ["127.0.0.1", "127.0.0.2"])
+
 
 class TestExtractCall(unittest.TestCase):
     def test_structured_tool_call(self):
