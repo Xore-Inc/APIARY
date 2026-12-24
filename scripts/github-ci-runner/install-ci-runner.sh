@@ -537,6 +537,10 @@ EOF
 # for it.
 "$here/github-ci-runner/provision-rootless-docker.sh" "$RUNNER_USER" --unit "$(basename "$service_file")"
 
+# A local copy of main's git objects, one per host, for the checkouts of all
+# runners on it.
+"$here/github-ci-runner/install-git-objects.sh"
+
 # #4372: weekly hygiene (runner logs, update staging, docker builder cache) as a
 # root-owned helper plus a timer, one per host (the same files on every runner
 # instance). The helper never touches the checkouts, the per-user toolchains or

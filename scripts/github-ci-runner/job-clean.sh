@@ -15,6 +15,10 @@
 # directory is per ref and toolchain), /var/buildx-cache/<runner>, and the
 # engine's images. Only runs on main and release tags start here, so all of
 # them are written by the same trust level that reads them.
+#
+# Exit status 1 means that the work folder is not empty; the job must not start.
+# Leftovers elsewhere, such as another account's file in the shared /tmp, are
+# reported and do not stop a job.
 set -uo pipefail
 
 [[ -n "${HOME:-}" && "$HOME" == /* && ${EUID} -ne 0 ]] || {
@@ -26,10 +30,13 @@ set -uo pipefail
 # user namespace with that range can remove them.
 remove() {
   rm -rf -- "$@" 2>/dev/null && return 0
-  unshare --map-root-user --map-auto rm -rf -- "$@"
+  unshare --map-root-user --map-auto rm -rf -- "$@" 2>/dev/null && return 0
+  printf 'job-clean: not removed: %s\n' "$@" >&2
+  return 1
 }
 
-rc=0
+rc=0   # the work folder: a leftover there stops the job
+rest=0 # everything else: a leftover is only reported
 
 # <runner>/_work/<repo>/<repo>: empty <repo>, keep the workspace directory
 # itself, which the runner has already created for the job.
@@ -51,7 +58,7 @@ for entry in \
   .cargo/config .cargo/config.toml .cargo/credentials.toml \
   .local/bin .local/lib .local/share/systemd; do
   if [[ -e "$HOME/$entry" || -L "$HOME/$entry" ]]; then
-    remove "$HOME/$entry" || rc=1
+    remove "$HOME/$entry" || rest=1
   fi
 done
 
@@ -65,9 +72,15 @@ case "$0" in
 esac
 if ((${#temp_dirs[@]})); then
   while IFS= read -r -d '' entry; do
-    remove "$entry" || rc=1
+    remove "$entry" || rest=1
   done < <(find "${temp_dirs[@]}" -mindepth 1 -maxdepth 1 -user "$(id -u)" \
     \( -type f -o -type d -o -type l \) ! -name .dotnet -print0 2>/dev/null)
+fi
+
+# A gpg-agent of an earlier job; it ends when its socket is gone.
+agents="/run/user/$(id -u)/gnupg"
+if [[ "$0" == /opt/github-ci-runner-helpers/* && -e "$agents" ]]; then
+  remove "$agents" || rest=1
 fi
 
 # Only ever the engine that belongs to this account, never the host's.
@@ -75,11 +88,12 @@ socket="/run/user/$(id -u)/docker.sock"
 if [[ "${DOCKER_HOST:-}" == "unix://$socket" && -S "$socket" ]]; then
   mapfile -t containers < <(timeout 30 docker ps -aq 2>/dev/null)
   if ((${#containers[@]})); then
-    timeout 60 docker rm -fv "${containers[@]}" >/dev/null || rc=1
+    timeout 60 docker rm -fv "${containers[@]}" >/dev/null || rest=1
   fi
-  timeout 60 docker network prune -f >/dev/null || rc=1
-  timeout 60 docker volume prune -af >/dev/null || rc=1
+  timeout 60 docker network prune -f >/dev/null || rest=1
+  timeout 60 docker volume prune -af >/dev/null || rest=1
 fi
 
-((rc == 0)) || echo "job-clean: something could not be removed" >&2
+((rest == 0)) || echo "job-clean: leftovers outside the work folder stay, see above" >&2
+((rc == 0)) || echo "job-clean: the work folder could not be emptied" >&2
 exit "$rc"
