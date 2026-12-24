@@ -16,6 +16,7 @@ import importlib.util
 import json
 import os
 import socket
+import sys
 import tempfile
 import threading
 import unittest
@@ -317,14 +318,14 @@ class SwarmServiceTests(unittest.TestCase):
 class SwarmNamesTests(unittest.TestCase):
     def test_every_service_is_declared_by_a_stack(self):
         root = HERE.parents[3]
+        sys.path.insert(0, str(root / "ops/swarm"))
+        import module_pins
+
         for service in adapter.SWARM_SERVICES.values():
             stack, _, key = service.partition("_")
-            files = list((root / "swarm" / "stacks" / stack).glob("*.yml"))
-            self.assertTrue(files, f"no stack {stack}")
-            self.assertTrue(
-                any(f"\n  {key}:\n" in path.read_text() for path in files),
-                f"{stack} does not declare {key}",
-            )
+            text = module_pins.stack_text(root, stack)
+            self.assertTrue(text, f"no stack {stack}")
+            self.assertIn(f"\n  {key}:\n", text, f"{stack} does not declare {key}")
 
 
 class _UnixHTTPConnection(http.client.HTTPConnection):

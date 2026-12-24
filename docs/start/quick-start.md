@@ -80,7 +80,7 @@ The project's own images are not public, so build the two this page needs. The
 second build takes 9 to 13 minutes on 6 cores.
 
 ```bash
-docker build -t apiary/http-honeypot:local arcane/home/honeypot-http/http-honeypot
+docker build -t apiary/http-honeypot:local https://github.com/Xore-Inc/apiary-sensors.git#main:addons/http-honeypot/images/http-honeypot
 docker build -t apiary/backend-service:local arcane/home/honeypot-dashboard/backend-service
 ```
 

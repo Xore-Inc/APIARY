@@ -848,8 +848,8 @@ jq -r '.images["cowrie"].ref' image-digests.json
 
 Sensor add-ons (#4112) that are cut over (`status: enabled` in `addons/<name>/addon.yaml`)
 own their pin in the manifest and their `stack.yml` is generated, so they are re-pinned
-from this file with `scripts/apiary addon repin --digests image-digests.json`, not by
-editing the stack file ([addons/EXAMPLE.md](addons/EXAMPLE.md), "Re-pins").
+from this file with `Xore-Inc/apiary-sensors:tools/apiary addon repin --digests image-digests.json`, not by
+editing the stack file ([addons/EXAMPLE.md](https://github.com/Xore-Inc/apiary-sensors/blob/main/docs/addons/EXAMPLE.md), "Re-pins").
 
 Shape (`schema` is bumped on any breaking change):
 
@@ -2486,7 +2486,7 @@ covers the Jython post-scripts ruff skips).
 
 - **Config:** `[tool.ruff]` in the root `pyproject.toml`. Target `py311`
   (CAPE's Windows guest runs 3.11.9), line length 100, `.py`/`.pyi` only.
-  `arcane/home/honeypot-dionaea/dionaea/ruff.toml` targets py37 for the code
+  `Xore-Inc/apiary-sensors:addons/dionaea/images/dionaea/ruff.toml` targets py37 for the code
   that runs on the dionaea image's CPython 3.6.
 - **Excluded, never reformatted:** `sandbox/ghosts/vendor`, the upstream CAPE
   agent (`sandbox/cape/packer/agent/agent.py`) and the two Jython Ghidra
@@ -2612,7 +2612,7 @@ and a review trigger; when the trigger fires, move it or write down why not.
 
 | install | reason it stays | review trigger |
 |---|---|---|
-| conpot (`arcane/home/honeypot-conpot/conpot/Dockerfile`) | Already installs with `uv pip install --override`, but unhashed: two of conpot's own dependencies are git URLs, which a `--require-hashes` install rejects. pip only bootstraps the pinned uv. | Every `CONPOT_REF` bump: if the dependencies are PyPI releases at that ref, compile a lock and switch to `--require-hashes`. |
+| conpot (`Xore-Inc/apiary-sensors:addons/conpot/images/conpot/Dockerfile`) | Already installs with `uv pip install --override`, but unhashed: two of conpot's own dependencies are git URLs, which a `--require-hashes` install rejects. pip only bootstraps the pinned uv. | Every `CONPOT_REF` bump: if the dependencies are PyPI releases at that ref, compile a lock and switch to `--require-hashes`. |
 | ghidra-statictools (`analysis/ghidra/statictools/Dockerfile`) | ssdeep is sdist-only and needs libfuzzy at metadata time, so a lock cannot be compiled on a plain runner. The tool pins (lief, capa, floss) are exact; the rest resolve at build time. Python is held below 3.15 by #4007. | ssdeep (or its replacement) publishes a wheel, or #4007 moves statictools to 3.15; compile the lock then, in a build stage that has libfuzzy. |
 | sandbox `install-worker.sh` scripts (`sandbox/windows`, `sandbox/ghosts`) | They install pywinrm, paramiko and python-evtx system-wide on the host; a hash-locked system install would replace RPM-owned requests and urllib3. | The installers move the worker into its own venv (then lock it with `uv pip compile --generate-hashes`), or the host Python changes. |
 
