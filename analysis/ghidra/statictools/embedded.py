@@ -212,16 +212,21 @@ def carve(
                 "listed_from": "local headers",
             }
     found.sort()
-    children, total, truncated, covered = [], 0, False, []
+    children, total, skipped, covered = [], 0, {}, []
     for off, size, kind in found:
         if any(s <= off < e for s, e in covered):
             continue  # inside a payload already reported: the worker recurses into it
-        if (
-            len(children) >= MAX_CHILDREN
-            or size > MAX_CHILD_BYTES
-            or total + size > MAX_TOTAL_BYTES
-        ):
-            truncated = True
+        limit = (
+            "child_limit"
+            if len(children) >= MAX_CHILDREN
+            else "child_too_large"
+            if size > MAX_CHILD_BYTES
+            else "total_bytes"
+            if total + size > MAX_TOTAL_BYTES
+            else None
+        )
+        if limit:
+            skipped[limit] = skipped.get(limit, 0) + 1
             continue
         blob = data[off : off + size]
         child = {
@@ -238,7 +243,14 @@ def carve(
         children.append(child)
         covered.append((off, off + size))
         total += size
-    return {"children": children, "truncated": truncated, "scanned_bytes": len(data)}
+    return {
+        "children": children,
+        "truncated": bool(skipped),
+        # How many payloads were seen and left out, by limit (#4672). What is
+        # nested inside them is unknown.
+        "skipped": skipped,
+        "scanned_bytes": len(data),
+    }
 
 
 def pe_labels(data: bytes) -> list[tuple[int, int, str]]:
