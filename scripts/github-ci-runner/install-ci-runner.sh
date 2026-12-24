@@ -374,7 +374,7 @@ case "$PKG_FAMILY" in
   debian)
     apt-get update -qq
     apt-get install -y -qq \
-      redis-server nodejs npm shellcheck gcc g++ \
+      redis-server nodejs npm shellcheck gcc g++ gh jq \
       libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
       libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
       libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
@@ -383,7 +383,7 @@ case "$PKG_FAMILY" in
     ;;
   rhel)
     # Two repos beyond the Rocky defaults, both required:
-    #   EPEL -- ShellCheck.
+    #   EPEL -- ShellCheck, gh.
     #   CRB  -- lttng-ust, which the runner's OWN bin/installdependencies.sh
     #           (called further down) hard-requires. CRB ships disabled on
     #           Rocky, so without this that script exits with
@@ -398,7 +398,7 @@ case "$PKG_FAMILY" in
     #         a fork of Redis 7.2 and speaks the same protocol, which is all the
     #         frontend-next browser fixture wants from it.
     dnf install -y \
-      valkey nodejs nodejs-npm ShellCheck gcc gcc-c++ \
+      valkey nodejs nodejs-npm ShellCheck gcc gcc-c++ gh jq \
       alsa-lib at-spi2-atk atk at-spi2-core \
       cairo cups-libs dbus-libs libdrm mesa-libgbm glib2 \
       nspr nss pango libX11 libxcb libXcomposite \
