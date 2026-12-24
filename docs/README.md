@@ -68,7 +68,7 @@ homeserver — how it runs, its config shape, and a host-side inotify finding).
 [tunnel attribution (portbridge join, #3573)](TUNNEL-ATTRIBUTION.md) ·
 [payload workbench](payload-analysis-workbench.md) ·
 [network isolation](honeypot-network-isolation.md) ·
-[agent-intrusion threat model](understand/security-model.md) ·
+[security model](understand/security-model.md) · [agent-intrusion threat model](agent-intrusion-threat-model.md) ·
 [Ghidra/GPU analysis](gpu-docker-passthrough.md) ·
 [GPU LLM analysis worker](gpu-llm-analysis-worker.md) ·
 [KVM traffic analysis](kvm-network-traffic-analysis.md) ·

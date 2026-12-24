@@ -84,6 +84,14 @@ class ElkStackTest(unittest.TestCase):
         self.assertEqual(sorted(zeek["cap_add"]), ["NET_ADMIN", "NET_RAW"])
         self.assertIn("honeypot-vps-zeek@sha256:", zeek["image"])
 
+    def test_services_without_root_can_read_their_secrets(self) -> None:
+        for name in ("evebox", "extracted-file-importer"):
+            svc = self.stack["services"][name]
+            self.assertEqual(svc["user"], "65534:65534", name)
+            self.assertNotIn("cap_add", svc, name)
+            for secret in svc["secrets"]:
+                self.assertEqual((secret["uid"], secret["gid"]), ("65534", "65534"), name)
+
     def test_credentials_only_as_secrets(self) -> None:
         for name, svc in self.ss.items():
             env = svc.get("environment") or {}

@@ -48,20 +48,24 @@ sandbox's per-run containers and one privileged daemon (see
 [docs/ARCANE-GIT-SYNC.md](docs/ARCANE-GIT-SYNC.md) for how a commit reaches the live host, and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit):
 
-| Piece | Runs on | What |
-|---|---|---|
-| [`keycloak`](swarm/stacks/keycloak/README.md) | **home** | Keycloak and PostgreSQL; only Keycloak is reachable from the VPS's Traefik over WireGuard |
-| `sensor-*`, one stack per decoy | **home** | the sensors; what each one emulates is in [docs/SENSORS.md](docs/SENSORS.md) |
-| [`canarytokens`](swarm/stacks/canarytokens/README.md) | **home** | self-hosted honeytoken platform (#1426): planted artifacts rather than a listening decoy. The dashboard's Settings > Canarytokens pane creates tokens for use *outside* this honeypot |
-| [`tanner`](swarm/stacks/tanner/README.md) | **home** | the TANNER emulators behind the SNARE decoy; the containers they start run in a small VM ([`ops/emulator-vm`](ops/emulator-vm/README.md)) |
-| [`elasticsearch`](swarm/stacks/elasticsearch/README.md), [`kibana`](swarm/stacks/kibana/README.md), [`elk`](swarm/stacks/elk/README.md) | **home** | storage, search, Filebeat, EveBox and Arkime |
-| [`backend-api`](swarm/stacks/backend-api/README.md), [`backend-workers`](swarm/stacks/backend-workers/README.md) | **home** | the Rust backend: the read and write APIs, and the loops that attribute, correlate, enrich and import |
-| [`dashboard`](swarm/stacks/dashboard/README.md) | **home** | the web interface, [Xore-Inc/apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard) |
-| [`ml-worker`](swarm/stacks/ml-worker/README.md), [`llm-worker`](swarm/stacks/llm-worker/README.md), [`llm`](swarm/stacks/llm/README.md), [`ghidra`](swarm/stacks/ghidra/README.md) | **home** | anomaly scoring, local model analysis and static analysis |
-| [`payload-analysis`](swarm/stacks/payload-analysis/README.md) | **home** | payload dedup and YARA scanning |
-| [`utilities`](swarm/stacks/utilities/README.md), [`init`](swarm/stacks/init/README.md) | **home** | log rotation, disk monitoring and reporting; GeoIP and threat-list updates |
-| [`honeypot-init`](arcane/home/honeypot-init/compose.yml) (Compose) | **home** | one-time setup jobs: log paths, Elasticsearch templates, Arkime schema, persona validation |
-| `vps-*`, `edge-*` | **VPS** | Traefik, portbridge's raw tunnels, Suricata, the bridges to the homeserver and the login gateways |
+| Piece | Runs on | Maturity | What |
+|---|---|---|---|
+| [`keycloak`](swarm/stacks/keycloak/README.md) | **home** | supported | Keycloak and PostgreSQL; only Keycloak is reachable from the VPS's Traefik over WireGuard |
+| `sensor-*`, one stack per decoy | **home** | supported | the sensors; what each one emulates is in [docs/SENSORS.md](docs/SENSORS.md) |
+| [`canarytokens`](swarm/stacks/canarytokens/README.md) | **home** | supported | self-hosted honeytoken platform (#1426): planted artifacts rather than a listening decoy. The dashboard's Settings > Canarytokens pane creates tokens for use *outside* this honeypot |
+| [`tanner`](swarm/stacks/tanner/README.md) | **home** | supported | the TANNER emulators behind the SNARE decoy; the containers they start run in a small VM ([`ops/emulator-vm`](ops/emulator-vm/README.md)) |
+| [`elasticsearch`](swarm/stacks/elasticsearch/README.md), [`kibana`](swarm/stacks/kibana/README.md), [`elk`](swarm/stacks/elk/README.md) | **home** | supported | storage, search, Filebeat, EveBox and Arkime |
+| [`backend-api`](swarm/stacks/backend-api/README.md), [`backend-workers`](swarm/stacks/backend-workers/README.md) | **home** | supported | the Rust backend: the read and write APIs, and the loops that attribute, correlate, enrich and import |
+| [`dashboard`](swarm/stacks/dashboard/README.md) | **home** | supported | the web interface, [Xore-Inc/apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard) |
+| [`ml-worker`](swarm/stacks/ml-worker/README.md), [`llm-worker`](swarm/stacks/llm-worker/README.md), [`llm`](swarm/stacks/llm/README.md) | **home** | experimental | anomaly scoring and local model triage |
+| [`ghidra`](swarm/stacks/ghidra/README.md) | **home** | experimental | static analysis |
+| [`payload-analysis`](swarm/stacks/payload-analysis/README.md) | **home** | supported | payload dedup and YARA scanning |
+| [`utilities`](swarm/stacks/utilities/README.md), [`init`](swarm/stacks/init/README.md) | **home** | supported | log rotation, disk monitoring and reporting; GeoIP and threat-list updates |
+| [`honeypot-init`](arcane/home/honeypot-init/compose.yml) (Compose) | **home** | supported | one-time setup jobs: log paths, Elasticsearch templates, Arkime schema, persona validation |
+| `vps-*`, `edge-*` | **VPS** | supported | Traefik, portbridge's raw tunnels, Suricata, the bridges to the homeserver and the login gateways |
+| `rex86-eval`, `llm-bench` | **home** | research-only | benchmarking and interactive reverse-engineering tools, run by hand |
+
+Maturity says what a piece is meant for, not whether it is healthy right now; see [docs/MATURITY.md](docs/MATURITY.md).
 
 Every stack above is an Arcane Git sync. The Compose projects that stay are listed in
 [`arcane/manifests/home-production.json`](arcane/manifests/home-production.json)
@@ -117,7 +121,7 @@ for where those fit.
 | [docs/TESTING.md](docs/TESTING.md) | The three testing tiers -- CI, live feature smoke tests, and the full clean-reinstall release gate -- and how to repeat each one |
 | [docs/HOMESERVER-VAR-RECOVERY.md](docs/HOMESERVER-VAR-RECOVERY.md) | Runbook for a homeserver whose `/var` was lost — diagnose, re-create the filesystem, restore the essentials archive, rebuild Arcane/Keycloak/ELK/stacks/runners, recover Swarm quorum, verify; includes the #3708 incident record |
 | [docs/STACK-REBUILD.md](docs/STACK-REBUILD.md) | Runbook for a full deliberate reset — stop order, what's preserved vs wiped, and the ordering/permission pitfalls to avoid |
-| [deploy-profiles/](deploy-profiles/) | Named deployment shapes (full / ICS-only / web-only) — which of the 26 split home stacks run for a given deployment, plus a validator catching cross-stack drift before deploy |
+| [deploy-profiles/](deploy-profiles/) | Named deployment shapes (full / ICS-only / web-only) — which of the 28 split home stacks run for a given deployment, plus a validator catching cross-stack drift before deploy |
 | [docs/RECOVERY.md](docs/RECOVERY.md) | `factory-reset.sh` — one entry point for "back up, optionally wipe/reset, restart" on the same host |
 | [docs/ROADMAP.md](docs/ROADMAP.md) / [docs/WORK-LEDGER.md](docs/WORK-LEDGER.md) | What order work happens in, and how issues are claimed/reviewed |
 | [docs/ml-worker-plan.md](docs/ml-worker-plan.md), [docs/gpu-llm-analysis-worker.md](docs/gpu-llm-analysis-worker.md), [docs/gpu-ml-worker-acceleration.md](docs/gpu-ml-worker-acceleration.md) | The homeserver's NVIDIA GPU running local LLM log/payload analysis and CUDA-accelerated anomaly detection — no data leaves the machine |
