@@ -153,7 +153,8 @@ def collect_snapshot(
         if isinstance(image, list) and image:
             snapshot["runtime"]["repo_digests"] = image[0].get("RepoDigests", [])
     except (OSError, subprocess.SubprocessError, ValueError, json.JSONDecodeError):
-        snapshot["runtime"]["repo_digests"] = []
+        # "could not look" is its own outcome, not "looked and found nothing".
+        snapshot["runtime"]["image_inspect_failed"] = True
 
     # Which card(s) the running container actually reserved (#2394): docker
     # records the GPU overlay's UUID pin here, so a broken reservation (the
@@ -234,6 +235,32 @@ def _model_index(snapshot: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return result
 
 
+def _repository_digest(reference: str) -> str:
+    """``repo[:tag]@sha256:…`` without the tag.
+
+    Docker's containerd image store lists a by-digest pull that also named a
+    tag as ``repo:tag@sha256:…``; the tag adds nothing to a digest.
+    """
+    repository, at, digest = reference.partition("@")
+    head, slash, last = repository.rpartition("/")
+    return f"{head}{slash}{last.partition(':')[0]}{at}{digest}"
+
+
+def _parameter_count(value: Any) -> Any:
+    """``9B`` and ``9.0B`` are one number; anything else is left as it is."""
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([KMBT])\s*", str(value), re.IGNORECASE)
+    if not match:
+        return value
+    return (float(match.group(1)), match.group(2).upper())
+
+
+def _quantization_name(value: Any) -> Any:
+    """The level itself, without the manifest's remark: ``Q4_K_M (embeddings Q8)``."""
+    if not isinstance(value, str):
+        return value
+    return value.partition("(")[0].strip().upper()
+
+
 def evaluate_drift(manifest: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
     validate_manifest(manifest)
     models = _model_index(snapshot)
@@ -249,10 +276,20 @@ def evaluate_drift(manifest: dict[str, Any], snapshot: dict[str, Any]) -> dict[s
             comparisons = {
                 "digest": (found.get("digest"), artifact["digest"]),
                 "size": (found.get("size"), artifact["size_bytes"]),
-                "family": (details.get("family"), artifact["family"]),
-                "parameter_size": (details.get("parameter_size"), artifact["parameter_size"]),
-                "quantization": (details.get("quantization_level"), artifact["quantization"]),
             }
+            # The digest decides which model this is. Family, size class and
+            # quantization are Ollama's description of that same content, so
+            # they only say something once the digest differs.
+            if found.get("digest") != artifact["digest"]:
+                comparisons["family"] = (details.get("family"), artifact["family"])
+                comparisons["parameter_size"] = (
+                    _parameter_count(details.get("parameter_size")),
+                    _parameter_count(artifact["parameter_size"]),
+                )
+                comparisons["quantization"] = (
+                    _quantization_name(details.get("quantization_level")),
+                    _quantization_name(artifact["quantization"]),
+                )
             codes.extend(
                 f"model_{field}_changed"
                 for field, (actual, expected) in comparisons.items()
@@ -269,8 +306,11 @@ def evaluate_drift(manifest: dict[str, Any], snapshot: dict[str, Any]) -> dict[s
         runtime_codes.append("ollama_image_reference_changed")
     if runtime.get("image_id") != expected_runtime["ollama_image_id"]:
         runtime_codes.append("ollama_image_id_changed")
-    repo_digests = runtime.get("repo_digests", [])
-    if expected_runtime["ollama_repo_digest"] not in repo_digests:
+    if runtime.get("image_inspect_failed"):
+        runtime_codes.append("ollama_image_inspect_failed")
+    elif _repository_digest(expected_runtime["ollama_repo_digest"]) not in {
+        _repository_digest(str(reference)) for reference in runtime.get("repo_digests") or []
+    }:
         runtime_codes.append("ollama_repo_digest_unknown")
     actual_env = set(runtime.get("environment", []))
     for key, value in expected_runtime["environment"].items():
