@@ -30,7 +30,8 @@ For a new image take the digest of `tanner-sandbox` from the `image-digests`
 artifact of a `main` Containers run ([CI-CD.md](../../docs/CI-CD.md)), put it in
 `image.txt`, merge, run the installer again. Do this with every re-pin of the
 images of the `tanner` stack. The kernel follows the host: the next start after a
-host update rebuilds the boot files. A start takes about ten seconds; requests in
+host update rebuilds the boot files. If that fails, the VM starts with the previous
+ones and the check raises its alarm. A start takes about ten seconds; requests in
 that time get an answer without the container's output.
 
 ## Look and restart
