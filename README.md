@@ -83,16 +83,15 @@ installer/`deploy.yml`-managed rather than becoming a self-referential sync
 -- syncing the thing that has to already be running before any sync can
 happen would be a bootstrap loop.
 
-Two more home-hosted folders keep their path at the repository root:
-[`sandbox/ghosts/`](sandbox/ghosts/) and [`technitium/`](technitium/). The stacks of the
-analysis live in [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis).
+One more home-hosted folder keeps its path at the repository root:
+[`technitium/`](technitium/). The stacks of the
+analysis live in [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis), GHOSTS in
+[apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox).
 
 The root [`docker-compose.yml`](docker-compose.yml) is an empty marker kept
 only so `docker compose config` has something to validate against in this
 directory — it is not itself an Arcane-managed stack and isn't counted
-above. [`docker-compose.sandbox.yml`](docker-compose.sandbox.yml) is a
-per-detonation Windows gateway/capture Compose file the sandbox brings up
-and tears down around a single run; it's likewise not a standing stack.
+above.
 ML, LLM, the Windows sandbox, and CAPE run their own independently managed
 services outside this count — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 for where those fit.
@@ -133,7 +132,7 @@ The platform is split over public repositories in the Xore-Inc organization.
 | [docs/persona-design.md](docs/persona-design.md) | Outbound network policy per honeypot, and host-naming/banner/placement guidance |
 | [docs/analysis/ghidra/README.md](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/ghidra/README.md) | Static analysis pipeline: headless Ghidra, local AI triage, fuzzy hashing/structural parsing |
 | [docs/payload-analysis-workbench.md](docs/payload-analysis-workbench.md) | Unified payload workbench: typed analyzer registry, immutable recipes, fan-out, status, security, deployment and rollback |
-| [docs/sandbox/README.md](docs/sandbox/README.md) | The Linux KVM/libvirt detonation sandbox |
+| [apiary-sandbox: docs/sandbox](https://github.com/Xore-Inc/apiary-sandbox/tree/main/docs/sandbox) | The Linux KVM/libvirt detonation sandbox |
 | [docs/CI-CD.md](docs/CI-CD.md) | Repository automation, deployment environments, runner setup |
 | [docs/CONTAINER-UPDATES.md](docs/CONTAINER-UPDATES.md) | How to check pinned images for updates, assess compatibility, verify empirically, and pin by digest |
 | [docs/TESTING.md](docs/TESTING.md) | The three testing tiers -- CI, live feature smoke tests, and the full clean-reinstall release gate -- and how to repeat each one |

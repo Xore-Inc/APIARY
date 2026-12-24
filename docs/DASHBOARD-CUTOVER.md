@@ -68,7 +68,7 @@ profile so nothing bound a host port or received traffic until cutover
 - `backend-service` — Rust request/response tier (split into its own
   Arcane stack `honeypot-dashboard-backend`, #1622)
 - `backend-service-mounted`, `backend-worker`, `backend-worker-importer`,
-  `backend-worker-enrichment` — Rust workers and the sandbox/Ghidra/
+  `backend-worker-enrichment` — Rust workers and the sandbox, Ghidra and
   GitHub-analysis submission tier (Arcane stack `honeypot-dashboard`,
   same as `dashboard-next`)
 

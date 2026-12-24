@@ -111,10 +111,12 @@ def test_doc_enumeration_matches_real_repo_inventory():
     # "(`geoip-update`, `threat-intel`, ...)"
     # The count word moves with the set (eight before #4078 made revdeck
     # default-on, seven until #3923 removed `mitm`, six until #4806 moved
-    # honeypot-init's two to the init stack, three since GHOSTS moved to
-    # apiary-sandbox). The set
-    # comparison below is what matters.
-    m = re.search(r"(?:two|three|four|five|six|seven|eight) distinct groups\s*\(([^)]*)\)", text)
+    # honeypot-init's two to the init stack, one since the sandbox and the
+    # analysis have repositories of their own). The set comparison below is
+    # what matters.
+    m = re.search(
+        r"(?:one|two|three|four|five|six|seven|eight) distinct groups?\s*\(([^)]*)\)", text
+    )
     assert m, (
         f"{DOC_PATH} no longer enumerates the profile groups it claims "
         "exist -- has the status-basis paragraph been reworded? If so, "

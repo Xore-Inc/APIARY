@@ -75,21 +75,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "zeek-proxy",
         "C002",
     ): "the same Zeek as a stack (#4806): sniffs the host's capture interface",
-    (
-        "docker-compose.sandbox.yml",
-        "zeek",
-        "C002",
-    ): "sandbox sniffers watch the sandbox bridge, which lives in the host's network namespace",
-    (
-        "docker-compose.sandbox.yml",
-        "suricata",
-        "C002",
-    ): "sandbox sniffers watch the sandbox bridge, which lives in the host's network namespace",
-    (
-        "docker-compose.sandbox.yml",
-        "tcpdump",
-        "C002",
-    ): "sandbox sniffers watch the sandbox bridge, which lives in the host's network namespace",
     ("swarm/stacks/vps-capture/stack.yml", "zeek", "C002"): (
         "the VPS sensor captures the public interface (#3595)"
     ),

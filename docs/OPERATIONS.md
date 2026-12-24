@@ -114,7 +114,7 @@ commands/credentials, payloads, enriched IDS alerts, and ingest failures.
   `analysis/kibana-import.sh`. **Export first, the same way you'd back up
   anything else you'd be upset to lose** — `backup-honeypot.sh` above
   doesn't cover these, only the raw Elasticsearch data.
-- **Hard-isolated sandbox** — the optional [`sandbox/`](../sandbox/) host setup
+- **Hard-isolated sandbox** — the optional [`sandbox/`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox) host setup
   installs KVM/libvirt beside Docker, defines a non-forwarding network, disables
   libvirt's default NAT network, and uses disposable qcow2 overlays. It never
   mounts the Docker socket, host folders, or payloads into a running guest.
@@ -595,10 +595,10 @@ sources list, the IOC catalog (hash and domain rows), the source (IP) pages and 
 show it.
 
 **Sandbox Suricata (#4369).** The homeserver runs Suricata only over the
-sandbox runs' own captures (`sandbox/ids/sbx_ids.py`, the same pinned
+sandbox runs' own captures ([`sandbox/ids/sbx_ids.py`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ids/sbx_ids.py), the same pinned
 `base-suricata` image as the VPS, no network, no capabilities; see
-`docs/sandbox/README.md`, "Suricata over the run capture"). Its ruleset is
-`suricata-update` with the VPS's sources plus `sandbox/ids/sandbox.rules`, run by
+[`docs/sandbox/README.md`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/README.md), "Suricata over the run capture"). Its ruleset is
+`suricata-update` with the VPS's sources plus [`sandbox/ids/sandbox.rules`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ids/sandbox.rules), run by
 the daily feeds run (`sandbox_ids_rules`), tested with `suricata -T` and activated
 as `/var/lib/apiary/rules/suricata-sandbox/releases/<UTC stamp>-<sha12>`
 (`current` points at it; five kept); its freshness row is `suricata-sandbox`

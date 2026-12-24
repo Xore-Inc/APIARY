@@ -34,7 +34,7 @@ APIARY invites attacks on purpose. Everything an attacker can touch is treated a
 
 The backend sends an analysis tool the SHA-256 of a file. A worker on the host finds the file by that hash and starts a fresh virtual machine from a clean image. The result comes back as files that the backend can only read.
 
-The sandbox networks have no route out, unless the person who starts the run picks a mode that needs one. [Sandbox network modes](../sandbox/network-modes.md) explains the choices. `scripts/isolation-audit.sh` checks these barriers on the live host, and the diagnostics workflow runs it. If the script can't measure something, it reports that as a failure.
+The sandbox networks have no route out, unless the person who starts the run picks a mode that needs one. [Sandbox network modes](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/network-modes.md) explains the choices. `scripts/isolation-audit.sh` checks these barriers on the live host, and the diagnostics workflow runs it. If the script can't measure something, it reports that as a failure.
 
 ## Attackers' text stays text
 

@@ -53,6 +53,10 @@ ROOT = Path(__file__).resolve().parents[1]
 # covers the one commit whose finding was reviewed, not the path. A finding
 # under the same name in any other commit is reported.
 HISTORY_ONLY: dict[str, tuple[str, str]] = {
+    "sandbox/prepare-linux-base.sh": (
+        "4bdad0ac5dfb08f4ea9d9ca56ab50032d7e67804",
+        "uec_key_fpr is the FINGERPRINT of a public signing key (40 hex), not a credential",
+    ),
     "arcane/home/honeypot-http/http-honeypot/credentials_test.go": (
         "3cc6509025732ec51f119d3d44f095e48b079004",
         "honeypot canary token fixture, asserted on by the credentials_test.go suite",
@@ -98,11 +102,8 @@ HISTORY_ONLY: dict[str, tuple[str, str]] = {
 }
 
 ALLOWED_FILES: dict[str, str] = {
-    # Dependency pins and prose. `uec_key_fpr` is a CloudFormation instance
-    # fingerprint (a 40-hex public key id), not a secret; the others are
-    # prose and a docker image tag that gitleaks'
-    # keyword+entropy heuristic reads as a key.
-    "sandbox/prepare-linux-base.sh": "uec_key_fpr is a CloudFormation EC2 instance key FINGERPRINT (public half), not a credential",
+    # Prose and a docker image tag that gitleaks' keyword+entropy heuristic
+    # reads as a key.
     "docs/canarytoken-live-fire-checklist.md": "operator checklist documenting the CANARYTOKENS_REF variable by name",
     "tests/docs/test_2314_fix.py": "docs regression test fixture asserting on a compose image tag",
     "tests/docs/test_2433_fix.py": "docs regression test fixture asserting on an HP_BIND address",

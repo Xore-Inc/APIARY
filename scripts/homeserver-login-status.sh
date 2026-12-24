@@ -170,7 +170,7 @@ deploy_latest_main() {
   if ! rsync -a --delete-delay \
     --exclude '.git/' --exclude '.github/' --exclude '.env' \
     --exclude 'logs/' --exclude 'state/' --exclude 'dashboard-state/' \
-    --exclude 'analysis/geoip/*.mmdb' --exclude 'sandbox/results/' \
+    --exclude 'analysis/geoip/*.mmdb' \
     "$deploy_dir/" /opt/stacks/apiary/; then
     printf '%srsync failed, not touching compose.yml or recreating containers%s\n' "$red" "$reset" >&2
     rm -rf -- "$deploy_dir"

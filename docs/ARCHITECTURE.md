@@ -16,12 +16,11 @@ serving path (the dashboard project and, since #3592, the `backend-api` swarm
 stack; the old backend Compose projects are gone, #3956).
 Since 2026-10-30 the UI is Xore-Inc/apiary-dashboard (its own
 Arcane project); the in-repo `frontend-next` was removed in #3749. Other compose
-profiles still exist for optional/on-demand jobs and deprecated services
-elsewhere in the repo — `grep -rn 'profiles:' --include='*.yml'` finds
+profiles still exist for optional/on-demand jobs elsewhere in the repo — `grep -rn 'profiles:' --include='*.yml'` finds
 all of them rather than this sentence trying to enumerate them and
-rotting again; as of this writing that turns up two distinct groups
-(`test`, `file-extract`). `geoip-update` and
-`threat-intel` were two of them until #4806 moved honeypot-init to the swarm
+rotting again; as of this writing that turns up one distinct group
+(`file-extract`). `geoip-update` and
+`threat-intel` were two more until #4806 moved honeypot-init to the swarm
 stack `init`. `revdeck` used to be one of them until #4078 made that service
 default-on, and `mitm` until #3923 removed the sandbox compose's mitmproxy.
 
@@ -644,7 +643,7 @@ each resolving to hash-only spool markers.
 
 Four dynamic-detonation routes (Linux KVM, Windows KVM, GHOSTS, CAPE),
 each its own guest, network, and spool; the canonical side-by-side is
-[sandbox/README.md](sandbox/README.md). The Linux sequence below is kept
+[sandbox/README.md](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/README.md). The Linux sequence below is kept
 as the reference walk-through — submission arrives at
 `sandbox_submit.rs` behind the mounted instance, and every arrow after
 the first is root-owned infrastructure the dashboard container cannot

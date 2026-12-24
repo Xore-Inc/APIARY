@@ -9,14 +9,6 @@ licence, whose text is kept next to it and must stay intact.
 Third-party source vendored in this repository
 ----------------------------------------------
 
-sandbox/ghosts/vendor/ghosts-src/
-  GHOSTS NPC Automation Platform v9.0.0 (cmu-sei/GHOSTS), trimmed copy.
-  Copyright 2017-2026 Carnegie Mellon University. MIT-style licence with
-  Carnegie Mellon notices: sandbox/ghosts/vendor/ghosts-src/LICENSE.md, which
-  also lists GHOSTS' own third-party components (Npgsql, AutoMapper,
-  Newtonsoft.Json, NLog). Font Awesome Free under
-  Ghosts.Api/wwwroot/lib/fontawesome/LICENSE.txt (icons CC BY 4.0, fonts
-  SIL OFL 1.1, code MIT). Vendoring notes: VENDORED.md in the same directory.
 
 vps/p0f/
   p0f v3 as packaged by telekom-security/tpotce (docker/p0f).
