@@ -484,6 +484,8 @@ pub fn seed(es: &crate::es::Es) {
 pub struct Request {
     pub hidden: Arc<Hidden>,
     pub asked: Arc<Asked>,
+    /// Whose request it is; empty for a machine's.
+    pub account: Arc<str>,
     /// Why a search of this request was not answered, in words for its reader.
     pub reason: Arc<OnceLock<&'static str>>,
 }

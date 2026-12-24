@@ -738,10 +738,10 @@ Under `enforce`, for requests on the BFF credential:
     edge n-gram or path analyser must not be searchable for viewers.
   - **It cannot fill Elasticsearch.** A search with a viewer's text has 10
     seconds and then is ended in Elasticsearch too; two of them run at once
-    in each backend process, each on two shards at a time. Whoever gets no
-    answer reads why (503: "this search takes too long ..." or "too many
-    searches are running ..."). Administrators' searches and searches without
-    a typed text do not count and do not wait.
+    in each backend process, one for each account, each on two shards at a
+    time. Whoever gets no answer reads why (503: "this search takes too long
+    ..." or "too many searches are running ..."). Administrators' searches
+    and searches without a typed text do not count and do not wait.
   - A field that only an administrator reads is refused by name: 403
     `administrator role required to search in <field>`. A field pattern
     (`user.\*:x`) covers the fields a viewer is shown.

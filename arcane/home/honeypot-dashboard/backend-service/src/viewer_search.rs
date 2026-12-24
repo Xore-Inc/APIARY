@@ -33,12 +33,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
-use std::sync::{Arc, LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 
 use crate::credential_view::{accounts_only, is_secret_key, CANARY_ID_MIN_LEN, FIRING_KEYS, PAIR_LIST_KEYS, SECRET_KINDS};
 use crate::secrets_boundary::{BODY_FIELDS, CREDENTIAL_SENSORS, ENVELOPE_FIELDS, REDACT_KEYS, REDACT_MARKER, SECRET_HEADERS};
@@ -153,18 +153,23 @@ const TIME_FOR_A_PLACE: Duration = Duration::from_secs(5);
 const TOO_LONG: &str = "this search takes too long; use fewer words or a shorter time window";
 const TOO_MANY: &str = "too many searches are running; try again in a moment";
 
-/// The places one Elasticsearch has for searches with a viewer's text.
-pub struct Places(Semaphore);
+/// The places one Elasticsearch has for searches with a viewer's text. An
+/// account takes one of them at a time, so that it does not keep the others
+/// waiting.
+pub struct Places {
+    all: Semaphore,
+    of_accounts: Mutex<HashMap<Arc<str>, Arc<Semaphore>>>,
+}
 
 impl Default for Places {
     fn default() -> Self {
-        Places(Semaphore::new(TEXTS_AT_ONCE))
+        Places { all: Semaphore::new(TEXTS_AT_ONCE), of_accounts: Mutex::default() }
     }
 }
 
 /// One search's place among those that run; it is free again when dropped.
 #[derive(Default)]
-pub struct Turn<'a>(Option<SemaphorePermit<'a>>);
+pub struct Turn<'a>(Option<(OwnedSemaphorePermit, SemaphorePermit<'a>)>);
 
 impl Turn<'_> {
     /// What the address of the search says besides.
@@ -195,7 +200,10 @@ impl Places {
         if !accounts_only() || !holds_a_text(body) {
             return Ok(Turn::default());
         }
-        match tokio::time::timeout(TIME_FOR_A_PLACE, self.0.acquire()).await {
+        let account = crate::canary_values::request().map(|own| own.account).unwrap_or_default();
+        let own = self.of_accounts.lock().unwrap_or_else(PoisonError::into_inner).entry(account).or_insert_with(|| Arc::new(Semaphore::new(1))).clone();
+        let place = async { anyhow::Ok((own.acquire_owned().await?, self.all.acquire().await?)) };
+        match tokio::time::timeout(TIME_FOR_A_PLACE, place).await {
             Ok(Ok(place)) => Ok(Turn(Some(place))),
             _ => {
                 crate::canary_values::explain(TOO_MANY);

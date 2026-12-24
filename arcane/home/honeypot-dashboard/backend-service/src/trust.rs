@@ -1531,8 +1531,13 @@ pub(crate) mod testkit {
 
         /// A well-formed assertion for `method path` issued at `iat`.
         pub fn mint(&self, role: &str, method: &str, path: &str, iat: i64) -> String {
+            self.mint_as("alice", role, method, path, iat)
+        }
+
+        /// [`Signer::mint`] for one account.
+        pub fn mint_as(&self, name: &str, role: &str, method: &str, path: &str, iat: i64) -> String {
             self.sign_claims(&serde_json::json!({
-                "sub": "sub-alice", "username": "alice", "role": role, "aud": AUDIENCE,
+                "sub": format!("sub-{name}"), "username": name, "role": role, "aud": AUDIENCE,
                 "iat": iat, "exp": iat + 60, "htm": method, "htu": path,
             }))
         }

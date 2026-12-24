@@ -435,10 +435,14 @@ impl Walk {
     /// Status and text of one read. A stream is read for as long as it takes to
     /// see its first events.
     async fn get(&self, role: &str, address: &str) -> (StatusCode, String) {
+        self.get_as("alice", role, address).await
+    }
+
+    async fn get_as(&self, name: &str, role: &str, address: &str) -> (StatusCode, String) {
         let path = address.split('?').next().unwrap();
         let request = Request::get(address)
             .header("x-service-token", BFF)
-            .header("x-actor-assertion", self.signer.mint(role, "GET", path, chrono::Utc::now().timestamp()))
+            .header("x-actor-assertion", self.signer.mint_as(name, role, "GET", path, chrono::Utc::now().timestamp()))
             .body(Body::empty())
             .unwrap();
         // Longer than a viewer's search may take.
@@ -710,7 +714,8 @@ async fn an_administrator_still_searches_for_parts() {
 
 /// However many viewers search and whatever their texts cost: few of these
 /// searches run at once, on few shards, for a short time, and whoever gets no
-/// answer is told why. An administrator waits for none of them.
+/// answer is told why. An administrator waits for none of them, and neither
+/// does another viewer for one account's.
 #[tokio::test]
 async fn viewers_searches_cannot_fill_elasticsearch() {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -725,7 +730,7 @@ async fn viewers_searches_cannot_fill_elasticsearch() {
     let app = Router::new().fallback(move |uri: axum::http::Uri, body: String| {
         let (now, top) = (now.clone(), top.clone());
         async move {
-            if body.contains("endless") {
+            if body.contains("neverending") {
                 assert!(uri.query().unwrap_or("").contains("max_concurrent_shard_requests"), "{uri}");
                 top.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
                 let _runs = Runs(now);
@@ -739,20 +744,22 @@ async fn viewers_searches_cannot_fill_elasticsearch() {
     let url = format!("http://{}", listener.local_addr().expect("address"));
     tokio::spawn(async move { axum::serve(listener, app).await.ok() });
     let walk = Walk::over(url, Asked::default());
-    let viewers = futures::future::join_all((0..8).map(|n| {
+    let endless = |names: Vec<&'static str>| {
         let walk = &walk;
-        async move { walk.get("viewer", &format!("/api/v1/events?q=endless{n}")).await }
-    }));
-    let admin = async {
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        let began = std::time::Instant::now();
-        let (status, _) = walk.get("admin", "/api/v1/events?q=root").await;
-        (status, began.elapsed())
+        futures::future::join_all(names.into_iter().enumerate().map(move |(n, name)| async move { walk.get_as(name, "viewer", &format!("/api/v1/events?q=neverending{n}")).await }))
     };
-    let (answers, (status, waited)) = tokio::join!(viewers, admin);
-    assert_eq!(status, StatusCode::OK);
-    assert!(waited < std::time::Duration::from_secs(1), "an administrator waited {waited:?}");
-    assert!((1..=2).contains(&most.load(SeqCst)), "{} at once", most.load(SeqCst));
+    let meanwhile = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        for (name, role) in [("bob", "viewer"), ("carol", "admin")] {
+            let began = std::time::Instant::now();
+            assert_eq!(walk.get_as(name, role, "/api/v1/events?q=root").await.0, StatusCode::OK);
+            assert!(began.elapsed() < std::time::Duration::from_secs(1), "{name} waited {:?}", began.elapsed());
+        }
+    };
+    let (mut answers, ()) = tokio::join!(endless(vec!["alice"; 8]), meanwhile);
+    assert_eq!(most.load(SeqCst), 1, "one account");
+    answers.extend(endless(vec!["alice", "bob", "dave", "erin"]).await);
+    assert_eq!(most.load(SeqCst), 2, "several accounts");
     for (status, text) in &answers {
         assert_eq!(*status, StatusCode::SERVICE_UNAVAILABLE);
         assert!(text.starts_with("this search takes too long") || text.starts_with("too many searches are running"), "{text}");
