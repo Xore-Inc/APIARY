@@ -97,3 +97,5 @@ oc-*-wt/
 
 # Reports of verify_vm_detection.py list what still gives the sandbox away.
 docs/sandbox/windows/vm-detection-results/
+# Pinned module checkouts (installer, deploy job)
+.modules/

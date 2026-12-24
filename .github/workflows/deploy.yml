@@ -26,15 +26,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The worker files come from apiary-analysis (#4111), at the commit modules/lock.json pins.
-      - name: Read the pinned commit of apiary-analysis
-        id: analysis
-        run: echo "commit=$(jq -er '."apiary-analysis".commit' modules/lock.json)" >>"$GITHUB_OUTPUT"
+      # The worker files come from apiary-analysis (#4111) and honeypot-init's personas from
+      # apiary-sensors (#5342), each at the commit modules/lock.json pins.
+      - name: Read the pinned commits of the modules
+        id: modules
+        run: |
+          analysis=$(jq -er '."apiary-analysis".commit' modules/lock.json)
+          sensors=$(jq -er '."apiary-sensors".commit' modules/lock.json)
+          printf 'analysis=%s\nsensors=%s\n' "$analysis" "$sensors" >>"$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Xore-Inc/apiary-analysis
-          ref: ${{ steps.analysis.outputs.commit }}
+          ref: ${{ steps.modules.outputs.analysis }}
           path: .modules/apiary-analysis
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-sensors
+          ref: ${{ steps.modules.outputs.sensors }}
+          path: .modules/apiary-sensors
           persist-credentials: false
       # #258, updated by #1502: this rsync's only remaining direct consumer
       # in THIS workflow is the ghidra-worker.py host-level re-sync step

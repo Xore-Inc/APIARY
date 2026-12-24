@@ -1,6 +1,6 @@
 # Honeypot personas
 
-[`personas.json`](../../personas/personas.json) is the canonical inventory for the fictional
+[`personas.json`](https://github.com/Xore-Inc/apiary-sensors/blob/main/personas/personas.json) is the canonical inventory for the fictional
 organizations, sites, and assets exposed by this stack. Each event should carry
 `persona_id`, `site_id`, `asset_id`, and `organization`; Filebeat adds those
 fields for upstream formats that cannot emit them. Elasticsearch stores all four
@@ -33,11 +33,8 @@ All 18 entries in `personas.json`:
 | `northfuel-guardian` | Conpot | filling-station tank gauge |
 | `stadtwaerme-kamstrup` | Conpot | district-heating MULTICAL meter |
 
-Validate the inventory and Cowrie identity before deployment:
-
-```bash
-python3 personas/validate_personas.py
-```
+The inventory and the Cowrie identity are checked by
+[`validate_personas.py`](https://github.com/Xore-Inc/apiary-sensors/blob/main/personas/validate_personas.py) of apiary-sensors, in its CI and before every start.
 
 Compose runs `persona-apply` before `log-init`, so every normal Dockge/Compose
 deployment validates the manifest and event wiring before sensors start. It

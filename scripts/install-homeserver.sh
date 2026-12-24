@@ -926,11 +926,10 @@ step_clone_repo() {
 
 ANALYSIS_DIR="$(dirname "$REPO_DIR")/apiary-analysis"
 
-# A module repository (docs/MODULES.md), checked out beside REPO_DIR at the
-# commit modules/lock.json pins. Its installers run from there.
+# A module repository (docs/MODULES.md) at the commit modules/lock.json pins,
+# checked out beside REPO_DIR or in the folder given. Its installers run from there.
 step_module_checkout() {
-  local repo="$1" commit dir
-  dir="$(dirname "$REPO_DIR")/$repo"
+  local repo="$1" dir="${2:-$(dirname "$REPO_DIR")/$1}" commit
   commit=$(jq -er --arg repo "$repo" '.[$repo].commit' "$REPO_DIR/modules/lock.json") || {
     echo "modules/lock.json does not pin $repo" >&2; return 1
   }
@@ -940,7 +939,8 @@ step_module_checkout() {
     git -C "$dir" remote add origin "https://github.com/Xore-Inc/$repo.git"
   fi
   with_retry 3 10 git -C "$dir" fetch -q origin "$commit"
-  git -C "$dir" checkout -q --detach "$commit"
+  # -f: the deploy job copies the same files here without their .git.
+  git -C "$dir" checkout -q -f --detach "$commit"
   echo "$repo at $(git -C "$dir" rev-parse HEAD) in $dir"
 }
 
@@ -2298,7 +2298,7 @@ step_ollama_model_pull() {
   #
   # The models: the ghidra slot of apiary-analysis' ghidra/models/approved-models.json
   # (triage), nomic-embed-text:latest (the dashboard's semantic search,
-  # #1236) and galah's LLM_MODEL (swarm/stacks/sensor-galah/stack.yml;
+  # #1236) and galah's LLM_MODEL (Xore-Inc/apiary-sensors:addons/galah/stack.yml;
   # without it galah answers HTTP 500 to every request).
   local tags model galah_model missing=0
   if ! tags=$(curl -sf -m 10 http://127.0.0.1:11434/api/tags); then
@@ -2307,7 +2307,7 @@ step_ollama_model_pull() {
   fi
   model=$(jq -r '.slots.ghidra.artifact.tag // empty' "$ANALYSIS_DIR/ghidra/models/approved-models.json" 2>/dev/null)
   galah_model=$(sed -n 's/^[[:space:]]*-\{0,1\}[[:space:]]*LLM_MODEL[=:][[:space:]]*\(.*\)$/\1/p' \
-    "$REPO_DIR/swarm/stacks/sensor-galah/stack.yml" 2>/dev/null | head -1)
+    "$REPO_DIR/.modules/apiary-sensors/addons/galah/stack.yml" 2>/dev/null | head -1)
   for m in "$model" nomic-embed-text:latest "$galah_model"; do
     [[ -n "$m" ]] || continue
     if jq -e --arg m "$m" '.models[] | select(.name == $m)' <<<"$tags" >/dev/null; then
@@ -2970,6 +2970,7 @@ run_step shared-resources "Create honeynet + placeholder volumes" step_create_sh
 run_step provision-buildx-cache "Create /var/buildx-cache for the CI runners (#2822)" step_provision_buildx_cache
 run_step provision-image-sbom "Create /var/image-sbom for digest-bound SBOMs (#3321)" step_provision_image_sbom
 run_step start-elasticsearch "Wait for the elasticsearch stack, set up the pcap volume" step_start_elasticsearch_first
+run_step sensors-checkout "Check out apiary-sensors for honeypot-init's personas" step_module_checkout apiary-sensors "$REPO_DIR/.modules/apiary-sensors"
 run_step start-init "Start honeypot-init, wait for one-shots" step_start_init
 # #2959: the sshfs mounts come at the first point where they can succeed:
 # honeypot-init's log-init job creates the logs/<name> mount points, and the elk

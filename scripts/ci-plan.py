@@ -42,7 +42,6 @@ AREAS: dict[str, tuple[str, ...]] = {
         BACKEND,
         ES_SETUP,
         "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/",
-        "arcane/home/honeypot-dnp3/dnp3-honeypot/main.go",
         "scripts/service-identity",
         "swarm/stacks/vps-portbridge/",
     ),

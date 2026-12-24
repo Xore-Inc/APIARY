@@ -17,7 +17,7 @@ browser, a phone camera, Explorer) doing the thing an attacker would do. Nothing
 here is automatable in CI, which is precisely why it needs writing down.
 
 **Run it:** after any change to the vendored canarytokens source
-(`CANARY_PLATFORM_REF` in `arcane/home/honeypot-canarytokens/canarytokens/`), after
+(`CANARY_PLATFORM_REF` in `Xore-Inc/apiary-sensors:addons/canarytokens/images/canarytokens/`), after
 any change to `backend-service/src/canarytokens.rs` or
 `canarytokens-adapter/main.go`, and once after the #1609 reinstall.
 

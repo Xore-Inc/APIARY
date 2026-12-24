@@ -73,7 +73,9 @@ services:
     working_dir: /stack
     command: ["python3", "/stack/personas/apply_personas.py"]
     volumes:
-      - /opt/stacks/apiary:/stack:ro
+      # apiary-sensors at the commit modules/lock.json pins; the installer and the
+      # deploy job put it there (#5342).
+      - /opt/stacks/apiary/.modules/apiary-sensors:/stack:ro
       - dionaea-lib:/dionaea
       - /opt/stacks/apiary/state/personas:/state
     # #3045 (#2825 repointed here on closure): measured, not assumed.
