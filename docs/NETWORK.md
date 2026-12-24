@@ -146,7 +146,7 @@ Isolation rules, in enforcement order:
 6. **Sandbox detonation networks are per-run**, brought up and torn down
    by the sandbox worker around a single sample (libvirt nwfilter,
    isolated-by-default with an optional allowlisted-egress mode) — see
-   [sandbox/README.md](sandbox/README.md).
+   [sandbox/README.md](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/README.md).
 
 The Docker Swarm plane between homeserver, precision and (from #3589) the
 VPS — its tunnels, addressing, MTU budget, flow matrix and the default-deny

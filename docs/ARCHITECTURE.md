@@ -19,8 +19,8 @@ Arcane project); the in-repo `frontend-next` was removed in #3749. Other compose
 profiles still exist for optional/on-demand jobs and deprecated services
 elsewhere in the repo — `grep -rn 'profiles:' --include='*.yml'` finds
 all of them rather than this sentence trying to enumerate them and
-rotting again; as of this writing that turns up four distinct groups
-(`test`, `canary`, `file-extract`, `legacy`). `geoip-update` and
+rotting again; as of this writing that turns up three distinct groups
+(`canary`, `file-extract`, `legacy`). `geoip-update` and
 `threat-intel` were two of them until #4806 moved honeypot-init to the swarm
 stack `init`. `revdeck` used to be one of them until #4078 made that service
 default-on, and `mitm` until #3923 removed the sandbox compose's mitmproxy.
@@ -644,7 +644,7 @@ each resolving to hash-only spool markers.
 
 Four dynamic-detonation routes (Linux KVM, Windows KVM, GHOSTS, CAPE),
 each its own guest, network, and spool; the canonical side-by-side is
-[sandbox/README.md](sandbox/README.md). The Linux sequence below is kept
+[sandbox/README.md](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/README.md). The Linux sequence below is kept
 as the reference walk-through — submission arrives at
 `sandbox_submit.rs` behind the mounted instance, and every arrow after
 the first is root-owned infrastructure the dashboard container cannot

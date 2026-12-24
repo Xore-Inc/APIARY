@@ -78,7 +78,7 @@ CI = (".github/", "scripts/ci-", "scripts/github-ci-runner/")
 KNOWN = (
     *("addons/", "analysis/", "arcane/", "auth-events-worker/", "base-images/", "branding/"),
     *("deploy-profiles/", "dev/", "docs/", "llm-worker/", "ml-worker/", "modules/", "ops/"),
-    *("personas/", "portbridge/", "sandbox/", "scripts/", "swarm/", "technitium/", "tests/"),
+    *("personas/", "portbridge/", "scripts/", "swarm/", "technitium/", "tests/"),
     *("vault-worker/", "vps/"),
 )
 

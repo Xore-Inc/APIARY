@@ -945,4 +945,4 @@ open, blocked on live data from [#167](https://github.com/Xore/APIARY/issues/167
 - Fusion model (IsoForest + deep learning): [arXiv 2024](https://arxiv.org/pdf/2407.05639.pdf) [web:275]
 - HBOS in log anomaly detection: [Comparative study 2025](https://www.scitepress.org/Papers/2025/133670/133670.pdf) [web:291]
 - Isolation Forest for web traffic: [MDPI Informatics 2024](https://www.mdpi.com/2227-9709/11/4/83) [web:290]
-- See also: [`docs/kvm-network-traffic-analysis.md`](kvm-network-traffic-analysis.md)
+- See also: [`docs/kvm-network-traffic-analysis.md`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/kvm-network-traffic-analysis.md)

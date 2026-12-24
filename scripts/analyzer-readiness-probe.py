@@ -146,7 +146,7 @@ WINDOWS_IMAGES = {
         "/var/dockge/sandbox/golden-images/server2025-sandbox.qcow2",
     ),
 }
-WINDOWS_RUNBOOK = "docs/sandbox/windows/golden-image-rebuild.md"
+WINDOWS_RUNBOOK = "apiary-sandbox: docs/sandbox/windows/golden-image-rebuild.md"
 
 
 def guest_image_probe(image, now=None):
@@ -266,8 +266,11 @@ GOLDEN_EVAL = {
     "windows-sandbox": "/var/dockge/sandbox/golden-images/win11-sandbox.qcow2.eval",
 }
 EVAL_WARN_DAYS = 14
-RUNBOOK = "docs/sandbox/cape/golden-image-rebuild.md"
-RUNBOOKS = {"cape": RUNBOOK, "windows-sandbox": "docs/sandbox/windows/golden-image-rebuild.md"}
+RUNBOOK = "apiary-sandbox: docs/sandbox/cape/golden-image-rebuild.md"
+RUNBOOKS = {
+    "cape": RUNBOOK,
+    "windows-sandbox": "apiary-sandbox: docs/sandbox/windows/golden-image-rebuild.md",
+}
 
 # Detonation bridges, their gate, their counters and which counted inet chains
 # raise an alert when non-zero (see the module docstring).

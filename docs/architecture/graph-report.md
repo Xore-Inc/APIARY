@@ -69,7 +69,7 @@ graphify export html --graph graphify-out/graph.json \
   enter the graph. Without that, every artifact counted them as real files —
   which is how a report came to cite a script inside one of them that #3310 had
   already deleted from the mainline tree.
-- **Vendored trees still dominate the corpus.** `sandbox/ghosts/vendor/` and the
+- **Vendored trees still dominate the corpus.** [`sandbox/ghosts/vendor/`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/ghosts/vendor) and the
   bundled frontend libraries appear as their own communities. They are real
   nodes, not noise, but they are not ours to maintain.
 - **Community names are labels, not truth.** The label sidecar is regenerated

@@ -96,7 +96,7 @@ design as everything else on this page. `resolve_sample()` (in
 searching the raw capture roots directly (Cowrie's download directory, the
 `dionaea-lib` Docker volume's `binaries/`, the `dashboard-state` volume's
 `script-payloads/`) — first by exact filename match, then by hashing
-candidates, the same two-phase search `sandbox/submit-capture.sh` uses for
+candidates, the same two-phase search [`sandbox/submit-capture.sh`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/submit-capture.sh) uses for
 the Linux-sandbox flow. Nothing pre-populates `GHIDRA_SAMPLES_DIR` for
 Ghidra/Rev-Deck submissions specifically; resolution happens live, on
 request, which is why there is no separate population step or spool for it

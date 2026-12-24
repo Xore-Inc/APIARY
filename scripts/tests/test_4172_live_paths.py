@@ -24,20 +24,9 @@ spec.loader.exec_module(guard)
 # Never a real file: if the guard were broken, the open would still find nothing.
 TARGET = "/var/lib/honeypot-sandbox/test-4172-no-such-dir/x.request"
 
-PYTHON_WORKERS = (
-    "analysis/ghidra/worker/ghidra-worker.py",
-    "sandbox/cape/worker/cape-worker.py",
-    "sandbox/honeypot-sandbox-purge.py",
-    "sandbox/live/recordings_purge.py",
-)
+PYTHON_WORKERS = ("analysis/ghidra/worker/ghidra-worker.py",)
 # Script -> a live path it takes when nothing is overridden.
 SHELL_WORKERS = {
-    "sandbox/worker.sh": "/var/lib/honeypot-sandbox",
-    "sandbox/process-web-requests.sh": "/var/lib/honeypot-sandbox/requests",
-    "sandbox/windows/run_pending.sh": "/windows-sandbox-requests",
-    "sandbox/windows/process-windows-web-requests.sh": "/var/lib/honeypot-windows-sandbox",
-    "sandbox/ghosts/run_pending.sh": "/var/lib/honeypot-ghosts-sandbox",
-    "sandbox/ghosts/process-ghosts-web-requests.sh": "/var/lib/honeypot-ghosts-sandbox",
     "analysis/github/process-github-requests.sh": "/etc/honeypot-github.env",
 }
 

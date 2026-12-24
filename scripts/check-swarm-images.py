@@ -71,11 +71,7 @@ SWARM_STACK_GLOBS = (
 # Build contexts a compose file references that CI cannot build, with the
 # reason. An entry that no compose file references any more is itself an
 # error, so this cannot rot into a silent allowlist.
-EXEMPT_CONTEXTS: dict[str, str] = {
-    "sandbox/ghosts": "Xore-Inc/apiary-sandbox publishes both images",
-    "sandbox/windows/gateway/inetsim": "Xore-Inc/apiary-sandbox publishes it",
-    "sandbox/windows/gateway/tcpdump": "Xore-Inc/apiary-sandbox publishes it",
-}
+EXEMPT_CONTEXTS: dict[str, str] = {}
 
 # Images of ours that another repository publishes (#4111). A row here as well would
 # make two repositories push the same image.

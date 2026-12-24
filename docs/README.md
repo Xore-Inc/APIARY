@@ -49,7 +49,7 @@ kind of truth it holds.
 | [HOST-TUNING.md](HOST-TUNING.md) | host kernel/sysctl performance tuning (Rocky 10) |
 | [deploy-profiles/README.md](deploy-profiles/README.md) | choosing which stacks a host runs |
 | [llm-worker/README.md](llm-worker/README.md) | running the guarded LLM worker and its canaries |
-| [sandbox/windows/runner/README.md](sandbox/windows/runner/README.md) | how Windows detonation is triggered (not by GitHub Actions) |
+| [sandbox/windows/runner/README.md](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/windows/runner/README.md) | how Windows detonation is triggered (not by GitHub Actions) |
 
 ## Deployment records — how it got this way
 
@@ -77,9 +77,8 @@ homeserver — how it runs, its config shape, and a host-side inotify finding).
 [security model](understand/security-model.md) · [agent-intrusion threat model](agent-intrusion-threat-model.md) ·
 [Ghidra/GPU analysis](gpu-docker-passthrough.md) ·
 [GPU LLM analysis worker](gpu-llm-analysis-worker.md) ·
-[KVM traffic analysis](kvm-network-traffic-analysis.md) ·
-[snapshot-vs-golden-image](kvm-snapshot-vs-golden-image.md) ·
-[Windows 11 malware lab](windows11-malware-lab-hardening.md) ·
+[KVM traffic analysis](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/kvm-network-traffic-analysis.md) ·
+[Windows 11 malware lab](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/windows11-malware-lab-hardening.md) ·
 [ES consume patterns](ES-CONSUME-PATTERNS.md) ·
 [dionaea bistreams retention](dionaea-bistreams-retention.md) ·
 [payload export to the public repo](PAYLOAD-EXPORT.md) ·
@@ -91,9 +90,8 @@ Analysis and sandbox components:
 [YARA sidecar](analysis/yara/README.md) (tree: `arcane/home/honeypot-payload-analysis/analysis/yara/`) ·
 [RE benchmark corpus](analysis/ghidra/benchmarks/corpus/README.md) ·
 [injection gate protocol](analysis/ghidra/benchmarks/injection-gate-protocol.md) ·
-[GHOSTS host stack](sandbox/ghosts/README.md) ·
-[Windows guest risk model](sandbox/windows-guest-risk-config-model.md) ·
-[win11 detonation-node Packer build](sandbox/windows_kimi/README.md)
+[GHOSTS host stack](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/ghosts/README.md) ·
+[Windows guest risk model](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/windows-guest-risk-config-model.md)
 
 ## Plans and evaluations — forward-looking or comparative
 
@@ -111,9 +109,9 @@ Analysis and sandbox components:
 [generated report storage](generated-report-storage.md) ·
 [settings operations](settings-operations.md) ·
 [community sharing policy](community-threat-intel-sharing.md) ·
-[CAPE sandbox plan](sandbox/cape/IMPLEMENTATION_PLAN.md) ·
-[GHOSTS sandbox plan](sandbox/ghosts/IMPLEMENTATION_PLAN.md) ·
-[living analysis workstation research](sandbox/windows_kimi/RESEARCH.md)
+[CAPE sandbox plan](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/cape/IMPLEMENTATION_PLAN.md) ·
+[GHOSTS sandbox plan](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/ghosts/IMPLEMENTATION_PLAN.md) ·
+[living analysis workstation research](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/windows_kimi/RESEARCH.md)
 
 ## Maps — generated views of the tree
 
@@ -133,7 +131,7 @@ disposition)](claims-audit-3504.md) ·
 [manual ip-block design (#1662: kept for its still-binding decisions;
 era references inside are historical)](dashboard-manual-ip-block-design.md)
 
-Subdirectories (`analysis/`, `research/`, `sandbox/`, `vps/`, `autoinstall/`,
+Subdirectories (`analysis/`, `research/`, `vps/`, `autoinstall/`,
 `deploy-profiles/`) hold the same kinds of documents scoped to
 their component. Every doc must be reachable from this page through links;
 dated record trees (`research/`, `benchmarks/`, the VM-detection results) are

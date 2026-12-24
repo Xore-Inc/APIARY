@@ -127,7 +127,7 @@ Three corrections against the layout this section used to show:
   result, and no longer `Available: false`.
 - `report/` has no `templates/` subdirectory. [`generate_report.py`](../../../analysis/ghidra/report/generate_report.py)
   follows [#56](https://github.com/Xore/APIARY/issues/56)'s
-  `sandbox/windows/orchestrate/generate_report.py`, which doesn't use one
+  [`sandbox/windows/orchestrate/generate_report.py`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/windows/orchestrate/generate_report.py), which doesn't use one
   either — one Python file covering both HTML and inlined CSS isn't enough
   code to be worth splitting.
 
@@ -379,7 +379,7 @@ plugin.
 ## Phase 5 — Report Generation ✅ Built (2026-08-01, #78)
 
 Built as [`report/generate_report.py`](../../../analysis/ghidra/report/generate_report.py), reusing the
-shape of [`sandbox/windows/orchestrate/generate_report.py`](../../../sandbox/windows/orchestrate/generate_report.py)
+shape of [`sandbox/windows/orchestrate/generate_report.py`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/windows/orchestrate/generate_report.py)
 (#56) rather than inventing a second reporting style: offline, one escaping
 chokepoint (`esc()`), missing artifacts degrade to "not observed" instead of
 raising. `worker/ghidra-worker.py`'s `generate_report()` wrapper calls it

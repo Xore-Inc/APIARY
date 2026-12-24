@@ -60,7 +60,7 @@ def test_repository_passes_and_fails_closed(monkeypatch, capsys):
     monkeypatch.setattr(ccm, "ALLOWED", {})
     assert ccm.main([]) == 1  # unlisted findings fail
     stale = dict(real)
-    stale[("docker-compose.sandbox.yml", "nonexistent", "C001")] = "gone"
+    stale[("docker-compose.yml", "nonexistent", "C001")] = "gone"
     monkeypatch.setattr(ccm, "ALLOWED", stale)
     assert ccm.main([]) == 1  # a stale entry fails
     assert "matches nothing" in capsys.readouterr().err

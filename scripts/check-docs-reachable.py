@@ -16,7 +16,6 @@ and are read by date or by issue, not browsed from the map:
 
   docs/research/                            per-CVE / per-topic research notes
   docs/benchmarks/                          dated benchmark plans, runs, claim pools
-  docs/sandbox/windows/vm-detection-results/ per-run VM-detection captures
   docs/archive/                             retired docs kept for history
 
 Anything else unreachable fails: link it from the map (or from a README the
@@ -43,7 +42,6 @@ START = ROOT / "docs" / "README.md"
 EXEMPT = (
     "docs/research/",
     "docs/benchmarks/",
-    "docs/sandbox/windows/vm-detection-results/",
     "docs/archive/",
 )
 # Relative link targets ending in .md, anchors allowed and ignored.

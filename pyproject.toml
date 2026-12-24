@@ -12,10 +12,6 @@ line-length = 100
 # Markdown; docs snippets are often partial and are not ours to reflow here.
 include = ["*.py", "*.pyi", "**/pyproject.toml"]
 extend-exclude = [
-    # Vendored upstream trees: excluded, never reformatted.
-    "sandbox/ghosts/vendor",
-    # Upstream CAPE/Cuckoo guest agent, copied verbatim into the golden image.
-    "sandbox/cape/packer/agent/agent.py",
     # Ghidra headless post-scripts run under Jython (Python 2.7). ruff cannot
     # target 2.7, and its formatter can add syntax 2.7 rejects (a trailing
     # comma after *args/**kwargs in a split call). `Python syntax` still
@@ -74,9 +70,6 @@ ignore = [
 "**/tests/**" = ["S102", "S104", "S105", "S106", "S108"]
 "**/test_*.py" = ["S102", "S104", "S105", "S106", "S108"]
 "**/*_test.py" = ["S102", "S104", "S105", "S106", "S108"]
-# The Linux sandbox guest agents run inside the disposable guest VM and watch
-# /tmp, /var/tmp and /dev/shm on purpose: that is where droppers write.
-"sandbox/guest-*.py" = ["S108"]
 # subTest closures that run inside their own loop iteration.
 "analysis/ghidra/benchmarks/tests/test_coding_cli.py" = ["B023"]
 # Hex dumps inside string literals keep their trailing spaces; stripping them
@@ -91,10 +84,8 @@ ignore = [
 python-version = "3.11"
 
 [tool.ty.src]
-# Same exclusions as ruff: vendored trees and the Jython post-scripts.
+# Same exclusions as ruff: the Jython post-scripts.
 exclude = [
-    "sandbox/ghosts/vendor",
-    "sandbox/cape/packer/agent/agent.py",
     "analysis/ghidra/service/export_json.py",
     "analysis/ghidra/scripts/export_imports.py",
     "graphify-out",

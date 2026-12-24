@@ -42,7 +42,7 @@ Last audited: 2026-08-05
   image epic ([#47](https://github.com/Xore/APIARY/issues/47)) is
   still open — see the Windows sandbox section below. CAPEv2 (#314-322) is
   **authored, not deployed**: [#843](https://github.com/Xore/APIARY/issues/843)
-  (2026-09-01) landed `sandbox/cape/` — compose stack, Packer
+  (2026-09-01) landed [`sandbox/cape/`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/cape) — compose stack, Packer
   `win11-cape.pkr.hcl`, CAPEv2 override units and a spool worker — but unlike
   GHOSTS it has no entry in `arcane/manifests/home-production.json`, so nothing
   Dockge-managed deploys it. Treat it as post-0.1.0 backlog whose build work

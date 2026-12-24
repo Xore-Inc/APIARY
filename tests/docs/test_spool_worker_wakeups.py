@@ -28,14 +28,6 @@ def _directives(rel, key):
     return out
 
 
-def test_cape_path_unit_matches_only_complete_requests():
-    unit = "sandbox/cape/worker/honeypot-cape-worker.path"
-    assert _directives(unit, "PathExistsGlob") == [
-        "/var/lib/honeypot-cape/requests/pending/*.request"
-    ]
-    assert _directives(unit, "PathChanged") == []
-
-
 def test_ghidra_path_unit_globs_both_spools_and_keeps_the_action_marker_watch():
     unit = "analysis/ghidra/worker/honeypot-ghidra-worker.path"
     assert _directives(unit, "PathExistsGlob") == [
@@ -48,10 +40,6 @@ def test_ghidra_path_unit_globs_both_spools_and_keeps_the_action_marker_watch():
 
 
 def test_installers_restart_the_changed_path_units():
-    assert (
-        "systemctl restart honeypot-cape-worker.path"
-        in (ROOT / "sandbox/cape/install-host.sh").read_text()
-    )
     assert (
         "systemctl restart honeypot-ghidra-worker.path"
         in (ROOT / "analysis/ghidra/install-analysis-host.sh").read_text()
@@ -88,51 +76,11 @@ def _check_lock_wait(mod, tmp):
     assert mod.acquire_lock(mine, 0.6) is True
 
 
-def test_cape_worker_waits_for_a_busy_lock_then_takes_it():
-    with tempfile.TemporaryDirectory() as tmp:
-        _check_lock_wait(_load("cape_worker_4459", "sandbox/cape/worker/cape-worker.py"), tmp)
-
-
 def test_ghidra_worker_waits_for_a_busy_lock_then_takes_it():
     with tempfile.TemporaryDirectory() as tmp:
         _check_lock_wait(
             _load("ghidra_worker_4459", "analysis/ghidra/worker/ghidra-worker.py"), tmp
         )
-
-
-def test_cape_drain_rescans_for_requests_that_arrived_mid_drain():
-    mod = _load("cape_worker_4459b", "sandbox/cape/worker/cape-worker.py")
-    with tempfile.TemporaryDirectory() as tmp:
-        req = pathlib.Path(tmp)
-        mod.REQUEST_DIR = req
-        (req / ("a" * 64 + ".request")).write_text("")
-        calls = []
-
-        def fake_drain():
-            calls.append(len(list(req.glob("*.request"))))
-            for r in req.glob("*.request"):
-                r.rename(r.with_suffix(".request.done"))
-            if len(calls) == 1:  # a new request lands while the first pass runs
-                (req / ("b" * 64 + ".request")).write_text("")
-            return 0
-
-        mod.drain = fake_drain
-        assert mod.drain_until_quiet() == 0
-        assert calls == [1, 1], calls
-        assert not list(req.glob("*.request"))
-
-
-def test_cape_drain_pauses_instead_of_hot_looping_when_it_cannot_consume():
-    mod = _load("cape_worker_4459c", "sandbox/cape/worker/cape-worker.py")
-    with tempfile.TemporaryDirectory() as tmp:
-        req = pathlib.Path(tmp)
-        mod.REQUEST_DIR = req
-        mod.RETRY_PAUSE_SECS = 0.4
-        (req / ("a" * 64 + ".request")).write_text("")
-        mod.drain = lambda: 1  # CAPE not ready, queue left intact
-        t0 = time.monotonic()
-        assert mod.drain_until_quiet() == 1
-        assert time.monotonic() - t0 >= 0.4
 
 
 def test_ghidra_drain_rescans_and_backs_off():
@@ -252,25 +200,3 @@ def _check_shell_worker(script, prefix, orchestrator_var):
         text = marker.read_text()
         assert sha1 in text and sha2 in text, text
         assert not list(requests.glob("*.request"))
-
-
-def test_windows_run_pending_waits_and_rescans():
-    _check_shell_worker(
-        "sandbox/windows/run_pending.sh", "WINDOWS_SANDBOX", "WINDOWS_SANDBOX_ORCHESTRATOR"
-    )
-
-
-def test_ghosts_run_pending_waits_and_rescans():
-    _check_shell_worker(
-        "sandbox/ghosts/run_pending.sh", "GHOSTS_SANDBOX", "GHOSTS_SANDBOX_ORCHESTRATOR"
-    )
-
-
-def test_web_request_handlers_wait_for_their_lock():
-    for rel in (
-        "sandbox/windows/process-windows-web-requests.sh",
-        "sandbox/ghosts/process-ghosts-web-requests.sh",
-    ):
-        text = (ROOT / rel).read_text()
-        assert "flock -n 9" not in text, rel
-        assert 'flock -w "${WEB_REQUESTS_LOCK_WAIT_SECS:-45}" 9' in text, rel

@@ -9,10 +9,6 @@
 # A port here must not also be in homeserver-swarm-host-ports.txt
 # (scripts/check-swarm-stacks.py checks both lists).
 #
-# The cape-mongo stack (swarm/stacks/cape-mongo): CAPE on the host
-# (cape-processor, cape-web) reads its reports on 127.0.0.1:27018.
-tcp 27018
-#
 # Rows of the module repositories, from "loopback_only" in modules/ (docs/MODULES.md)
 # BEGIN GENERATED apiary-addon:loopback-rows (scripts/apiary_modules.py, from modules/)
 # ghidra
@@ -22,4 +18,6 @@ tcp 19500
 tcp 11434
 # llm-bench
 tcp 11436
+# cape-mongo
+tcp 27018
 # END GENERATED apiary-addon:loopback-rows

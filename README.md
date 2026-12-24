@@ -83,21 +83,19 @@ installer/`deploy.yml`-managed rather than becoming a self-referential sync
 -- syncing the thing that has to already be running before any sync can
 happen would be a bootstrap loop.
 
-Six more home-hosted stacks are Arcane-managed the same way but keep their
+Five more home-hosted stacks are Arcane-managed the same way but keep their
 existing repository-root path instead of moving under `arcane/home/`, since
 they were already self-contained and are cross-referenced by CI/the
 installer at those paths:
 [`auth-events-worker/`](auth-events-worker/),
 [`llm-worker/`](llm-worker/), [`ml-worker/`](ml-worker/),
-[`analysis/ghidra/`](analysis/ghidra/), [`sandbox/ghosts/`](sandbox/ghosts/),
+[`analysis/ghidra/`](analysis/ghidra/),
 [`technitium/`](technitium/).
 
 The root [`docker-compose.yml`](docker-compose.yml) is an empty marker kept
 only so `docker compose config` has something to validate against in this
 directory — it is not itself an Arcane-managed stack and isn't counted
-above. [`docker-compose.sandbox.yml`](docker-compose.sandbox.yml) is a
-per-detonation Windows gateway/capture Compose file the sandbox brings up
-and tears down around a single run; it's likewise not a standing stack.
+above.
 ML, LLM, the Windows sandbox, and CAPE run their own independently managed
 services outside this count — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 for where those fit.
@@ -125,7 +123,6 @@ file in it would start the build); its link is in this table:
 
 | Folder here | Lives in |
 |---|---|
-| `sandbox/` | [apiary-sandbox/sandbox](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox) |
 | `ml-worker/` | [apiary-analysis/ml-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/ml-worker) |
 | `llm-worker/` | [apiary-analysis/llm-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/llm-worker) |
 | `vault-worker/` | [apiary-analysis/vault-worker](https://github.com/Xore-Inc/apiary-analysis/tree/main/vault-worker) |
@@ -151,7 +148,7 @@ file in it would start the build); its link is in this table:
 | [docs/persona-design.md](docs/persona-design.md) | Outbound network policy per honeypot, and host-naming/banner/placement guidance |
 | [docs/analysis/ghidra/README.md](docs/analysis/ghidra/README.md) | Static analysis pipeline: headless Ghidra, local AI triage, fuzzy hashing/structural parsing |
 | [docs/payload-analysis-workbench.md](docs/payload-analysis-workbench.md) | Unified payload workbench: typed analyzer registry, immutable recipes, fan-out, status, security, deployment and rollback |
-| [docs/sandbox/README.md](docs/sandbox/README.md) | The Linux KVM/libvirt detonation sandbox |
+| [apiary-sandbox: docs/sandbox](https://github.com/Xore-Inc/apiary-sandbox/tree/main/docs/sandbox) | The Linux KVM/libvirt detonation sandbox |
 | [docs/CI-CD.md](docs/CI-CD.md) | Repository automation, deployment environments, runner setup |
 | [docs/CONTAINER-UPDATES.md](docs/CONTAINER-UPDATES.md) | How to check pinned images for updates, assess compatibility, verify empirically, and pin by digest |
 | [docs/TESTING.md](docs/TESTING.md) | The three testing tiers -- CI, live feature smoke tests, and the full clean-reinstall release gate -- and how to repeat each one |

@@ -1,5 +1,5 @@
 """#3515: the dependency-audit policy gates our own fixable HIGH/CRITICAL
-advisories, reports vendored upstream without failing, and refuses an empty scan."""
+advisories and refuses an empty scan."""
 
 import importlib.util
 import json
@@ -43,17 +43,6 @@ def test_clean_scan_passes(tmp_path):
 
 def test_our_advisory_fails(tmp_path):
     assert run(tmp_path, [*BASE, result("svc/go.mod", "gomod", ["CVE-1"])]) == 1
-
-
-def test_vendored_advisory_is_reported_not_gating(tmp_path, capsys):
-    assert (
-        run(
-            tmp_path,
-            [*BASE, result("sandbox/ghosts/vendor/x/packages.lock.json", "nuget", ["CVE-2"])],
-        )
-        == 0
-    )
-    assert "vendored upstream (reported, not gating): 1" in capsys.readouterr().out
 
 
 def test_empty_scan_is_broken_not_clean(tmp_path):

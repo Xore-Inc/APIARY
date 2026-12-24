@@ -66,7 +66,7 @@ with a link to it.
 |---|---|
 | `dashboard` | The Go dashboard, its routes, templates and CSS |
 | `vps` | The VPS edge — portbridge, socat, Suricata |
-| `windows-sandbox` | `sandbox/windows` and the detonation guest |
+| `windows-sandbox` | [`sandbox/windows`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/windows) and the detonation guest |
 | `ghidra` | Static-analysis integration |
 | `analysis` | The payload analysis pipeline |
 | `ml` / `llm` | The enrichment workers |

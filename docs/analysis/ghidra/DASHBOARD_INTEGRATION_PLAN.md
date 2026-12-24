@@ -101,7 +101,7 @@ to a directory the dashboard only reads.
 | Concern | Sandbox (existing) | Ghidra (this plan) |
 |---|---|---|
 | Trigger | `POST /sandbox/submit` writes `{hash}.request` to `SANDBOX_REQUEST_DIR` | `POST /ghidra/submit` writes `{sha256}.request` to `GHIDRA_REQUEST_DIR` |
-| Worker | Host-side libvirt/KVM worker (`sandbox/honeypot-sandbox-worker.path`) consumes the spool, never run by the dashboard | Host-side Ghidra worker consumes the spool, calls `biniamfd/ghidra-headless-rest` (already defined in `docker-compose.ghidra.yml`), never run by the dashboard |
+| Worker | Host-side libvirt/KVM worker ([`sandbox/honeypot-sandbox-worker.path`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/honeypot-sandbox-worker.path)) consumes the spool, never run by the dashboard | Host-side Ghidra worker consumes the spool, calls `biniamfd/ghidra-headless-rest` (already defined in `docker-compose.ghidra.yml`), never run by the dashboard |
 | Results | Worker writes `{job}.json` to `SANDBOX_RESULTS_DIR`; dashboard only reads | Worker writes `{sha256}_ghidra.json` (+ `.dot`/`.svg` call graph, `.pdf` report) to `GHIDRA_RESULTS_DIR`; dashboard only reads |
 | List page | `GET /sandbox` → `sandboxData("", q)` → `{{define "sandbox"}}` | `GET /ghidra` → `ghidraData("", q)` → `{{define "ghidra"}}` |
 | Detail page | `GET /sandbox/{job}` | `GET /ghidra/{sha256}` |
@@ -171,7 +171,7 @@ Two behaviours worth keeping if this is ever rewritten:
 
 ### Goal
 A root-owned systemd path unit + oneshot service, structurally identical to
-`sandbox/honeypot-sandbox-worker.path` / `honeypot-sandbox-worker.service`,
+[`sandbox/honeypot-sandbox-worker.path`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/honeypot-sandbox-worker.path) / `honeypot-sandbox-worker.service`,
 that:
 
 1. Watches `GHIDRA_REQUEST_DIR` (default `/ghidra-requests`) for new

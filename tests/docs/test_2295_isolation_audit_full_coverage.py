@@ -39,7 +39,8 @@ import pytest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "isolation-audit.sh"
-EGRESS_SERVICE = REPO_ROOT / "sandbox" / "honeypot-sandbox-egress-network.service"
+# Installed by apiary-sandbox: sandbox/honeypot-sandbox-egress-network.service
+EGRESS_SERVICE = "honeypot-sandbox-egress-network.service"
 
 WINDOWS_BRIDGE = "virbr-sandbox"
 LINUX_BRIDGE = "virbr-hpsbx"
@@ -103,10 +104,9 @@ def test_route_check_iterates_guarded_bridges():
 
 
 def test_forensic_egress_service_referenced_matches_real_unit():
-    assert EGRESS_SERVICE.exists(), f"expected systemd unit file missing: {EGRESS_SERVICE}"
     text = _script_text()
-    assert EGRESS_SERVICE.name in text, (
-        f"isolation-audit.sh does not reference {EGRESS_SERVICE.name} -- the "
+    assert EGRESS_SERVICE in text, (
+        f"isolation-audit.sh does not reference {EGRESS_SERVICE} -- the "
         "authorized-forensic-window check must name the real unit that "
         "sandbox/forensic-egress-network.sh installs, not an invented marker"
     )

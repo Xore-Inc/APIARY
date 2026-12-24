@@ -293,9 +293,6 @@ def run_plan(args: argparse.Namespace) -> int:
         pr_base_sha=args.pr_base,
     )
     rows = entries((root / IMAGES_FILE).read_text(encoding="utf-8"))
-    # Without a commit to compare with, the sandbox checks run as well.
-    changed = changed_files(base, root=root)
-    sandbox = changed is None or any(p.startswith(("sandbox/", WORKFLOW)) for p in changed)
     lines = [f"### {len(reasons)} of {len(rows)} images to build", "", f"Compared with {base}.", ""]
     if reasons:
         lines += ["| image | why |", "|---|---|"]
@@ -305,7 +302,6 @@ def run_plan(args: argparse.Namespace) -> int:
     # workflow treats as "no".
     write_output(
         count=str(len(reasons)),
-        sandbox=str(sandbox).lower(),
         matrix=json.dumps({"include": [rows[image] for image in reasons]}),
         copies=json.dumps(copies),
     )
