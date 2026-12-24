@@ -126,15 +126,9 @@ func (e *simEnv) match(pattern, key string) bool {
 	return ok
 }
 
-// simRunning keeps the machine free for the other protocols: two command lines
-// are worked out at a time, the next one waits for a moment.
-var simRunning = make(chan struct{}, 2)
-
 // bounded runs f within the limits of one command line. It reports whether f
 // ended on something that never ends.
 func (e *simEnv) bounded(f func()) (forever bool) {
-	simRunning <- struct{}{}
-	defer func() { <-simRunning }()
 	e.steps, e.bytes, e.work, e.ticks, e.nest, e.depth = 0, 0, 0, 0, 0, 0
 	e.until = time.Now().Add(simMaxTime)
 	defer func() {

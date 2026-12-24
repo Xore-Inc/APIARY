@@ -23,9 +23,12 @@ type uploadStore struct {
 	maxFile int64
 	maxAll  int64
 	mu      sync.Mutex
-	used    int64            // what is on disk, unfinished files included
-	files   int              // finished files
-	kept    map[string]int64 // of one source since the start
+	used    int64     // finished files on disk
+	part    int64     // unfinished ones
+	files   int       // finished files
+	counted time.Time // used and files were read from the directory
+	day     int64
+	sent    map[string]int64 // unpacked bytes of one source on that day
 	busy    map[string]int   // uploads of one source that are running
 	running int
 }
@@ -46,10 +49,12 @@ const (
 	maxUploads       = 16 // at the same time
 	maxUploadsPerSrc = 3
 	uploadTemp       = ".part-"
+	uploadRecount    = 10 * time.Minute // the clean-up of old files runs outside
+	uploadPlain      = 512              // a longer file of one repeated byte is not kept
 )
 
 func newUploadStore(dir string, maxFile, maxAll int64) *uploadStore {
-	u := &uploadStore{dir: dir, maxFile: maxFile, maxAll: maxAll, kept: map[string]int64{}, busy: map[string]int{}}
+	u := &uploadStore{dir: dir, maxFile: maxFile, maxAll: maxAll, sent: map[string]int64{}, busy: map[string]int{}}
 	if dir == "" {
 		return u
 	}
@@ -61,10 +66,20 @@ func newUploadStore(dir string, maxFile, maxAll int64) *uploadStore {
 		return u
 	}
 	u.root = root
-	entries, _ := os.ReadDir(dir)
+	u.count(true)
+	return u
+}
+
+// count reads from the directory what is there. The caller holds the lock, or is
+// the only one yet.
+func (u *uploadStore) count(first bool) {
+	u.used, u.files, u.counted = 0, 0, time.Now()
+	entries, _ := os.ReadDir(u.dir)
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), uploadTemp) {
-			_ = root.Remove(e.Name()) // left over from a stop in the middle
+			if first {
+				_ = u.root.Remove(e.Name()) // left over from a stop in the middle
+			}
 			continue
 		}
 		if i, err := e.Info(); err == nil && i.Mode().IsRegular() {
@@ -72,7 +87,24 @@ func newUploadStore(dir string, maxFile, maxAll int64) *uploadStore {
 			u.files++
 		}
 	}
-	return u
+}
+
+// allow counts n more unpacked bytes of one source and reports whether they may
+// go to the disk. Bytes count for the whole day, kept or not. The caller holds
+// the lock.
+func (u *uploadStore) allow(key string, n int64) bool {
+	if day := time.Now().Unix() / 86400; day != u.day {
+		u.day, u.sent = day, map[string]int64{}
+	}
+	u.sent[key] += n
+	if u.sent[key] > max(u.maxAll/8, u.maxFile) {
+		return false
+	}
+	full := func() bool { return u.used+u.part+n > u.maxAll || u.files >= maxUploadFiles }
+	if full() && time.Since(u.counted) > uploadRecount {
+		u.count(false)
+	}
+	return !full()
 }
 
 // begin takes one of the places for uploads. done is nil when all are taken.
@@ -96,29 +128,34 @@ func (u *uploadStore) begin(ip string) (done func()) {
 }
 
 // uploadFile is a file on its way to the disk. It gives up, without telling the
-// visitor, when the store or the visitor's quarter of it is full.
+// visitor, when the store is full or the visitor has sent enough for one day.
 type uploadFile struct {
-	u   *uploadStore
-	key string
-	f   *os.File
-	tmp string // its name until it is complete
-	n   int64
+	u     *uploadStore
+	key   string
+	f     *os.File
+	tmp   string // its name until it is complete
+	n     int64
+	first byte
+	mixed bool // more than one repeated byte
 }
 
 func (w *uploadFile) Write(p []byte) (int, error) {
 	if w.f == nil {
 		return len(p), nil
 	}
+	if w.n == 0 && len(p) > 0 {
+		w.first = p[0]
+	}
+	w.mixed = w.mixed || bytes.Count(p, []byte{w.first}) != len(p)
 	n := int64(len(p))
 	w.u.mu.Lock()
-	full := w.u.used+n > w.u.maxAll || w.u.kept[w.key]+n > max(w.u.maxAll/4, w.u.maxFile) || w.u.files >= maxUploadFiles
-	if !full {
-		w.u.used += n
-		w.u.kept[w.key] += n
+	ok := w.u.allow(w.key, n)
+	if ok {
+		w.u.part += n
 		w.n += n
 	}
 	w.u.mu.Unlock()
-	if full {
+	if !ok {
 		w.drop()
 	} else if _, err := w.f.Write(p); err != nil {
 		w.drop()
@@ -135,11 +172,7 @@ func (w *uploadFile) drop() {
 	w.f = nil
 	w.u.mu.Lock()
 	defer w.u.mu.Unlock()
-	w.u.used -= w.n
-	w.u.kept[w.key] -= w.n
-	if w.u.kept[w.key] <= 0 {
-		delete(w.u.kept, w.key)
-	}
+	w.u.part -= w.n
 }
 
 // finish gives the file its name. A file that is there already stays as it is.
@@ -151,7 +184,7 @@ func (w *uploadFile) finish(sum string) bool {
 		w.drop()
 		return true
 	}
-	if w.f == nil || w.n == 0 {
+	if w.f == nil || w.n == 0 || !w.mixed && w.n > uploadPlain {
 		w.drop()
 		return false
 	}
@@ -163,6 +196,8 @@ func (w *uploadFile) finish(sum string) bool {
 	w.f = nil
 	w.u.mu.Lock()
 	defer w.u.mu.Unlock()
+	w.u.part -= w.n
+	w.u.used += w.n
 	w.u.files++
 	return true
 }
@@ -196,15 +231,24 @@ func (h *headWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// tarNeeds says what the caller of tar wants to keep in memory: the beginning of
+// which entries, and hold covers n bytes or refuses.
+type tarNeeds struct {
+	head func(name string) bool
+	hold func(n int64) bool
+}
+
 // tar reads an archive a client sends. Entry names are only ever shown and used
 // as keys in memory, never as a path on this machine.
-func (u *uploadStore) tar(ip string, body io.Reader) ([]upload, error) {
+func (u *uploadStore) tar(ip string, body io.Reader, t *turn, needs tarNeeds) ([]upload, error) {
 	done := u.begin(ip)
 	for end := time.Now().Add(20 * time.Second); done == nil; done = u.begin(ip) {
 		if time.Now().After(end) {
 			return nil, errBusy
 		}
-		time.Sleep(100 * time.Millisecond)
+		if !t.sleep(100 * time.Millisecond) {
+			return nil, errBusy
+		}
 	}
 	defer done()
 	limited := io.LimitReader(body, 2*u.maxFile)
@@ -218,11 +262,13 @@ func (u *uploadStore) tar(ip string, body io.Reader) ([]upload, error) {
 		}
 		src = io.LimitReader(z, 2*u.maxFile)
 	}
-	t := tar.NewReader(src)
+	in := tar.NewReader(src)
 	var out []upload
+	held := int64(0)
 	left := 2 * u.maxFile // unpacked: an archive can claim holes it never sent
 	for len(out) < maxUploadEntries && left > 0 {
-		h, err := t.Next()
+		t.yield()
+		h, err := in.Next()
 		if err == io.EOF {
 			return out, nil
 		}
@@ -234,8 +280,14 @@ func (u *uploadStore) tar(ip string, body io.Reader) ([]upload, error) {
 			e.name = e.name[:512]
 		}
 		if h.Typeflag == tar.TypeReg {
-			e.sha256, e.size, e.head, e.kept = u.save(ip, t, left)
+			e.sha256, e.size, e.head, e.kept = u.save(ip, in, left)
 			left -= e.size
+			if !needs.head(e.name) {
+				e.head = nil
+			}
+		}
+		if held += int64(2*cap(e.head)) + 256; !needs.hold(held) {
+			return out, errBusy
 		}
 		out = append(out, e)
 	}

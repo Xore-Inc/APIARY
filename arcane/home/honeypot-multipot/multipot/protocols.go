@@ -371,6 +371,27 @@ func readFull(r interface{ Read([]byte) (int, error) }, buf []byte) (int, error)
 }
 
 // bufioReader wraps a conn once per call site; fine for our short handlers.
+// readCounted reads exactly n bytes. The room for them grows as they arrive and is
+// covered before it is used, so announcing a length costs nobody anything.
+func readCounted(r io.Reader, n int, need func(n int64) bool) ([]byte, error) {
+	b := make([]byte, 0, min(n, 4<<10))
+	for len(b) < n {
+		if len(b) == cap(b) {
+			size := min(n, 2*cap(b))
+			if !need(int64(len(b) + size)) {
+				return nil, errBusy
+			}
+			b = append(make([]byte, 0, size), b...)
+		}
+		m, err := r.Read(b[len(b):cap(b)])
+		b = b[:len(b)+m]
+		if err != nil && len(b) < n {
+			return nil, err
+		}
+	}
+	return b, nil
+}
+
 func bufioReader(c net.Conn) *bufio.Reader {
 	return bufio.NewReader(c)
 }

@@ -29,7 +29,7 @@ func (s *sensors) handlePOP3(c net.Conn, log *sessionLogger, port int) {
 	login := func(user, pass string) {
 		log.emit(event{Proto: "pop3", Port: port, SrcIP: ip, Event: "login", Username: user, Password: pass})
 		setDeadline(c, mailIdle)
-		time.Sleep(loginDelay())
+		log.turn.sleep(loginDelay())
 		say("-ERR [AUTH] Authentication failed.")
 	}
 	user, haveUser, bad := "", false, 0
@@ -128,7 +128,7 @@ func (s *sensors) handleIMAP(c net.Conn, log *sessionLogger, port int) {
 	login := func(tag, user, pass string) {
 		log.emit(event{Proto: "imap", Port: port, SrcIP: ip, Event: "login", Username: user, Password: pass})
 		setDeadline(c, mailIdle)
-		time.Sleep(loginDelay())
+		log.turn.sleep(loginDelay())
 		say("%s NO [AUTHENTICATIONFAILED] Authentication failed.", tag)
 	}
 	bad := 0

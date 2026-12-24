@@ -223,14 +223,15 @@ func TestByteBudget(t *testing.T) {
 	if b.take("a", 200<<10, 0) || b.take("a", 700<<10, time.Hour) {
 		t.Error("one visitor took more than a share")
 	}
-	if b.take("b", 600<<10, 0) {
-		t.Error("the budget was exceeded")
+	if b.take("b", 300<<10, 0) || !b.take("b", 200<<10, 0) {
+		t.Error("one visitor holds more than what is left for the others")
 	}
+	b.give("b", 200<<10)
 	go func() {
 		time.Sleep(20 * time.Millisecond)
 		x.release()
 	}()
-	if !y.need(590 << 10) {
+	if !y.need(400 << 10) {
 		t.Error("waiting for room did not work")
 	}
 	y.release()
@@ -265,7 +266,7 @@ func TestPacer(t *testing.T) {
 	if p.delay("192.0.2.2", 1, now) != 0 || p.delay("192.0.2.1", 1, now.Add(time.Minute)) != 0 {
 		t.Error("others wait, or the wait never ends")
 	}
-	p.wait(&event{Proto: "elasticsearch", SrcIP: "192.0.2.1", Data: strings.Repeat("x", 1<<20)})
+	p.wait(&event{Proto: "elasticsearch", SrcIP: "192.0.2.1", Data: strings.Repeat("x", 1<<20)}, nil)
 }
 
 /* ---------------- what is kept per visitor ---------------- */

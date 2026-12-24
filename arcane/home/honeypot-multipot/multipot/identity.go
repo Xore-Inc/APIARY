@@ -100,6 +100,17 @@ func loadIdentity(path string) (*identity, error) {
 	return id, nil
 }
 
+// guarded turns a panic into an error, so a section nobody foresaw only keeps its
+// own protocol closed. The text never contains a value.
+func guarded(f func() error) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = errors.New("section cannot be used")
+		}
+	}()
+	return f()
+}
+
 // problems lists what keeps a protocol from starting. The texts name the field,
 // never its value.
 func (id *identity) problems() map[string]string {
@@ -111,13 +122,13 @@ func (id *identity) problems() map[string]string {
 	}
 	need("docker", id.Docker != nil, "section docker missing")
 	if id.Docker != nil {
-		if err := id.Docker.validate(); err != nil {
+		if err := guarded(id.Docker.validate); err != nil {
 			out["docker"] = err.Error()
 		}
 	}
 	need("redis", id.Redis != nil, "section redis missing")
 	if id.Redis != nil {
-		if err := id.Redis.validate(); err != nil {
+		if err := guarded(id.Redis.validate); err != nil {
 			out["redis"] = err.Error()
 		}
 	}

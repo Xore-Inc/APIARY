@@ -27,7 +27,7 @@ func encodeADB(command, arg0, arg1 uint32, data []byte) []byte {
 
 func decodeADBHeader(t *testing.T, r *bufio.Reader) adbMessage {
 	t.Helper()
-	msg, err := readADBMessage(r)
+	msg, err := readADBMessage(r, func(int64) bool { return true })
 	if err != nil {
 		t.Fatalf("failed to read ADB message: %v", err)
 	}

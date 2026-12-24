@@ -155,11 +155,12 @@ type sessionLogger struct {
 	*logger
 	id   string
 	pace *pacer
+	turn *turn
 }
 
 func (s *sessionLogger) emit(e event) {
 	e.Session = s.id
-	s.pace.wait(&e)
+	s.pace.wait(&e, s.turn)
 	s.logger.emit(e)
 }
 
@@ -368,6 +369,7 @@ func serve(s service, log *logger, proxy bool, adm *admission, pace *pacer) {
 			}
 			// If fronted by portbridge with PROXY protocol, recover the real
 			// attacker address before anything reads/logs the connection.
+			raw := conn
 			conn = decodeProxy(conn, proxy)
 			defer conn.Close()
 			// #1677: main()'s -healthcheck dials 127.0.0.1:6379 directly,
@@ -385,13 +387,17 @@ func serve(s service, log *logger, proxy bool, adm *admission, pace *pacer) {
 				return
 			}
 			defer left()
+			sl := &sessionLogger{logger: log, id: newSessionID(), pace: pace}
 			if !reserved(s.proto) {
-				end := time.AfterFunc(connMaxLife, func() { conn.Close() })
+				end := time.AfterFunc(connMaxLife, func() { raw.Close() })
 				defer end.Stop()
+				sl.turn = &turn{g: adm.turns, src: sourceKey(srcIP(conn)), conn: raw}
+				conn = &turnConn{conn, sl.turn}
+				sl.turn.enter()
+				defer sl.turn.leave()
 			}
 			// Hard cap on how long any single attacker can hold a connection.
 			conn.SetDeadline(time.Now().Add(45 * time.Second))
-			sl := &sessionLogger{logger: log, id: newSessionID(), pace: pace}
 			sl.emit(event{Proto: s.proto, Port: s.port, SrcIP: srcIP(conn), Event: "connect"})
 			s.handler(conn, sl, s.port)
 		}()

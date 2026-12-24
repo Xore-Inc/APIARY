@@ -55,17 +55,23 @@ writes one `identity_missing` event. Elasticsearch and SOCKS need no section.
 They are kept as captures in `/opt/stacks/apiary/logs/multipot/uploads`, named by
 their SHA-256, mode 0440, and are never opened or run by the sensor. The
 `file_upload` event carries the hash in `honeypot.shasum`. Limits: 64 MiB per file
-(`UPLOAD_MAX_FILE`), 1 GiB in total (`UPLOAD_MAX_TOTAL`), a quarter of that per
-address. When the store is full, files are still hashed and logged, but not kept.
+(`UPLOAD_MAX_FILE`), 1 GiB in total (`UPLOAD_MAX_TOTAL`), an eighth of that per
+address and day, counted unpacked. When the store is full, files are still hashed
+and logged, but not kept. The `utilities` stack removes files after
+`HONEYPOT_RETENTION_DAYS` (`MULTIPOT_UPLOAD_RETENTION_DAYS` overrides it), and the
+sensor notices within ten minutes.
 
 ## Limits
 
 All protocols share one process, so each has limits: 4096 connections in total, an
 eighth of them only for Elasticsearch, 64 per address (`MAX_CLIENTS_PER_SOURCE`;
 an IPv6 /64 counts as one address, Elasticsearch has no such limit) and one hour
-per connection. Memory for requests and for what a visitor changes is counted and
-capped per address and in total. Commands are answered by a model with a fixed
-amount of work and time; no process is started and no outgoing connection is made.
+per connection. Memory for requests, for answers a client has not read yet and
+for what a visitor changes is counted and capped per address and in total.
+Elasticsearch answers at any time; all other protocols together get half a
+processor, shared equally between addresses. Commands are answered by a model with
+a fixed amount of work and time; no process is started and no outgoing connection
+is made. A session ends when its client leaves.
 
 ## Rollback
 

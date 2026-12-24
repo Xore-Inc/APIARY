@@ -27,15 +27,16 @@ type sensors struct {
 
 func newSensors(id *identity, log *logger, uploads *uploadStore) *sensors {
 	s := &sensors{id: id, log: log, uploads: uploads, mem: newByteBudget(memoryTotal, memoryPerSrc), missing: id.problems()}
-	if s.missing["docker"] == "" {
-		s.docker = newDockerServer(id.Docker, uploads, s.mem)
+	start := func(proto string, f func()) {
+		if s.missing[proto] == "" {
+			if err := guarded(func() error { f(); return nil }); err != nil {
+				s.missing[proto] = err.Error()
+			}
+		}
 	}
-	if s.missing["redis"] == "" {
-		s.redis = newRedisServer(id.Redis, s.mem)
-	}
-	if s.missing["adb"] == "" {
-		s.android = newAndroidStore(id.Android)
-	}
+	start("docker", func() { s.docker = newDockerServer(id.Docker, uploads, s.mem) })
+	start("redis", func() { s.redis = newRedisServer(id.Redis, s.mem) })
+	start("adb", func() { s.android = newAndroidStore(id.Android) })
 	return s
 }
 
@@ -521,7 +522,7 @@ const hl7Max = 256 << 10
 func (s *sensors) handleHL7(c net.Conn, log *sessionLogger, port int) {
 	ip := srcIP(c)
 	r := bufio.NewReader(c)
-	hold := &lease{b: s.mem, src: sourceKey(ip)}
+	hold := &lease{b: s.mem, src: sourceKey(ip), t: log.turn}
 	defer hold.release()
 	for range 1000 {
 		setDeadline(c, streamIdle)
@@ -576,6 +577,9 @@ func readMLLP(r *bufio.Reader, hold *lease) (msg []byte, framed bool, err error)
 
 func (s *sensors) hl7Ack(msg string, now time.Time) string {
 	head, _, _ := strings.Cut(strings.ReplaceAll(msg, "\n", "\r"), "\r")
+	if len(head) < 4 {
+		head = "MSH|^~\\&"
+	}
 	sep := head[3:4]
 	f := strings.Split(head, sep)
 	get := func(i int) string {
@@ -593,8 +597,11 @@ func (s *sensors) hl7Ack(msg string, now time.Time) string {
 	stamp := now.Format("20060102150405.000")
 	// f[0] is "MSH" and f[1] the encoding characters, so MSH-n is f[n-1].
 	kind := "ACK"
-	if p := strings.Split(get(8), get(1)[:min(1, len(get(1)))]); len(p) > 1 && p[1] != "" {
-		kind += get(1)[:1] + p[1]
+	if get(1) != "" {
+		part := get(1)[:1]
+		if p := strings.Split(get(8), part); len(p) > 1 && p[1] != "" {
+			kind += part + p[1]
+		}
 	}
 	out := []string{"MSH", get(1), or(get(4), s.id.HL7.Application), or(get(5), s.id.HL7.Facility), get(2), get(3), stamp, "", kind, stamp, or(get(10), "P"), or(get(11), "2.3")}
 	return strings.Join(out, sep) + "\r" + strings.Join([]string{"MSA", "AA", get(9)}, sep) + "\r"

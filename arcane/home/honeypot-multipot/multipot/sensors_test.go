@@ -592,10 +592,10 @@ func TestUploadLimits(t *testing.T) {
 		want     bool
 		why      string
 	}{
-		{"192.0.2.1", "0123456789X", false, "over the limit of one file"},
+		{"192.0.2.9", "0123456789X", false, "over the limit of one file"},
 		{"192.0.2.1", "0123456789", true, "at the limit"},
 		{"192.0.2.1", "0123456789", true, "the same file again"},
-		{"192.0.2.1", "abc", false, "one visitor's share is used up"},
+		{"192.0.2.1", "abc", false, "one visitor's day is used up"},
 		{"192.0.2.2", "abcdefghij", true, "another visitor"},
 		{"192.0.2.3", "klmnop", false, "over the total"},
 		{"192.0.2.3", "klm", true, "still fits"},

@@ -39,7 +39,8 @@ type adbMessage struct {
 	Data    []byte
 }
 
-func readADBMessage(r io.Reader) (adbMessage, error) {
+// readADBMessage reads one message. need covers its data before it is read.
+func readADBMessage(r io.Reader, need func(n int64) bool) (adbMessage, error) {
 	header := make([]byte, 24)
 	if _, err := readFull(r, header); err != nil {
 		return adbMessage{}, err
@@ -55,10 +56,11 @@ func readADBMessage(r io.Reader) (adbMessage, error) {
 		if dataLen > 64*1024 {
 			return adbMessage{}, fmt.Errorf("adb payload too large: %d", dataLen)
 		}
-		m.Data = make([]byte, dataLen)
-		if _, err := readFull(r, m.Data); err != nil {
+		data, err := readCounted(r, int(dataLen), need)
+		if err != nil {
 			return adbMessage{}, err
 		}
+		m.Data = data
 	}
 	return m, nil
 }
@@ -141,6 +143,7 @@ type adbSync struct {
 type adbConn struct {
 	s       *sensors
 	c       net.Conn
+	t       *turn
 	v       *androidView
 	ip      string
 	hold    *lease
@@ -153,16 +156,20 @@ func (s *sensors) handleADB(c net.Conn, log *sessionLogger, port int) {
 	ip := srcIP(c)
 	r := bufio.NewReader(c)
 	setDeadline(c, streamIdle)
-	msg, err := readADBMessage(r)
+	hold := &lease{b: s.mem, src: sourceKey(ip), t: log.turn}
+	defer hold.release()
+	msg, err := readADBMessage(r, hold.need)
 	if err != nil || msg.Command != adbCNXN {
 		return
 	}
-	a := &adbConn{s: s, c: c, ip: ip, hold: &lease{b: s.mem, src: sourceKey(ip)}, v: s.android.view(ip, time.Now()), streams: map[uint32]*adbStream{}, emit: func(e event) {
+	a := &adbConn{s: s, c: c, t: log.turn, ip: ip, hold: hold, v: s.android.view(ip, time.Now()), streams: map[uint32]*adbStream{}, emit: func(e event) {
 		e.Proto, e.Port, e.SrcIP = "adb", port, ip
 		log.emit(e)
 	}}
+	if a.t != nil {
+		a.t.strict = true // a device drops everything when the connection ends
+	}
 	defer s.android.views.leave(a.v)
-	defer a.hold.release()
 	defer func() {
 		for _, st := range a.streams {
 			st.sync.abort()
@@ -174,7 +181,9 @@ func (s *sensors) handleADB(c net.Conn, log *sessionLogger, port int) {
 	}
 	for err == nil {
 		setDeadline(c, streamIdle)
-		if msg, err = readADBMessage(r); err != nil {
+		// The size of a message is known before it arrives, and it takes its time.
+		msg, err = readADBMessage(r, func(n int64) bool { return a.hold.need(a.waiting() + n) })
+		if err != nil {
 			return
 		}
 		switch msg.Command {
@@ -202,6 +211,31 @@ func (s *sensors) handleADB(c net.Conn, log *sessionLogger, port int) {
 					err = writeADBMessage(c, adbCLSE, st.local, st.remote, nil)
 				}
 			}
+		}
+		if errors.Is(err, errGone) {
+			a.rest(r)
+		}
+		msg.Data = nil
+		if err == nil && !a.hold.set(a.waiting()) {
+			err = errBusy
+		}
+		a.t.yield()
+	}
+}
+
+// rest logs what a client had sent before it left. Nothing of it is answered.
+func (a *adbConn) rest(r io.Reader) {
+	setDeadline(a.c, time.Second)
+	for {
+		msg, err := readADBMessage(r, a.hold.need)
+		if err != nil {
+			return
+		}
+		switch msg.Command {
+		case adbOPEN:
+			a.emit(event{Event: "open", Command: logText(bytes.TrimRight(msg.Data, "\x00"))})
+		case adbWRTE:
+			a.emit(event{Event: "write", Bytes: len(msg.Data), Data: logText(msg.Data)})
 		}
 	}
 }
@@ -270,7 +304,7 @@ func (a *adbConn) waiting() int64 {
 			n += st.env.kept
 		}
 		if st.sync != nil {
-			n += int64(cap(st.sync.buf))
+			n += int64(cap(st.sync.buf) + len(st.sync.target))
 		}
 	}
 	return n
@@ -286,8 +320,8 @@ func (e *simEnv) scriptResult(text string) simResult {
 func (a *adbConn) answer(st *adbStream, res simResult, tty, last bool) error {
 	begin := time.Now()
 	for _, seg := range res.Segments {
-		if wait := min(seg.At, 20*time.Second) - time.Since(begin); wait > 0 {
-			time.Sleep(wait)
+		if wait := min(seg.At, 20*time.Second) - time.Since(begin); wait > 0 && !a.t.sleep(wait) {
+			return errGone
 		}
 		b := seg.Data
 		if tty {
@@ -301,8 +335,8 @@ func (a *adbConn) answer(st *adbStream, res simResult, tty, last bool) error {
 	if res.Forever {
 		return nil // the program stays in the foreground
 	}
-	if wait := min(res.Duration, 20*time.Second) - time.Since(begin); wait > 0 {
-		time.Sleep(wait)
+	if wait := min(res.Duration, 20*time.Second) - time.Since(begin); wait > 0 && !a.t.sleep(wait) {
+		return errGone
 	}
 	if last {
 		st.closing = true
@@ -313,7 +347,7 @@ func (a *adbConn) answer(st *adbStream, res simResult, tty, last bool) error {
 // push sends the next block of a stream. The protocol allows one block at a
 // time; the client's OKAY asks for the following one.
 func (a *adbConn) push(st *adbStream) error {
-	if n := a.waiting(); n > adbMaxWaiting || !a.hold.need(n) {
+	if n := a.waiting(); n > adbMaxWaiting || !a.hold.set(n) {
 		return errBusy
 	}
 	if st.busy {
@@ -343,7 +377,7 @@ func (a *adbConn) input(st *adbStream, data []byte) error {
 		a.emit(event{Event: "write", Bytes: len(data), Data: logText(data)})
 		return nil
 	}
-	for _, b := range data {
+	for i, b := range data {
 		switch {
 		case b == 4 && len(st.line) == 0:
 			st.closing = true
@@ -372,6 +406,9 @@ func (a *adbConn) input(st *adbStream, data []byte) error {
 			a.locked(func() { res = st.env.scriptResult(text) })
 			exit := st.env.exit
 			if err := a.answer(st, res, true, exit); err != nil || exit || res.Forever {
+				if rest := bytes.TrimSpace(data[i+1:]); len(rest) > 0 {
+					a.emit(event{Event: "write", Bytes: len(rest), Data: logText(rest)})
+				}
 				return err
 			}
 		}
@@ -381,7 +418,10 @@ func (a *adbConn) input(st *adbStream, data []byte) error {
 	return a.push(st)
 }
 
-var errADBSync = errors.New("sync protocol")
+var (
+	errADBSync = errors.New("sync protocol")
+	errGone    = errors.New("the client left")
+)
 
 func (y *adbSync) abort() {
 	if y != nil && y.pipe != nil {
@@ -445,6 +485,7 @@ func (a *adbConn) syncInput(st *adbStream, data []byte) error {
 		}
 		arg := string(y.buf[8 : 8+n])
 		y.buf = y.buf[8+n:]
+		a.t.yield()
 		switch id {
 		case "DATA":
 			if y.pipe == nil {

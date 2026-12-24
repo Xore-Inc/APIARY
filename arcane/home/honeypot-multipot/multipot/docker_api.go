@@ -89,15 +89,22 @@ func (c *trackedConn) Read(b []byte) (int, error) {
 
 // Write gives a client that does not read a limited time.
 func (c *trackedConn) Write(b []byte) (int, error) {
-	c.Conn.SetWriteDeadline(time.Now().Add(dockerIdle))
-	return c.Conn.Write(b)
+	return writePieces(c.Conn, b)
 }
 
-// keep makes sure n bytes are covered while a request is answered.
+// keep waits until n bytes are covered; cover asks for exactly n bytes that are
+// there already.
 func (c *trackedConn) keep(n int64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.hold.need(n)
+}
+
+func (c *trackedConn) cover(n int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.got = 0
+	return c.hold.set(n)
 }
 
 func (c *trackedConn) release() {
@@ -156,6 +163,14 @@ func (s *dockerServer) handle(c net.Conn, log *sessionLogger, port int) {
 		s.mu.Unlock()
 	}()
 	c.SetDeadline(time.Time{}) // the HTTP server sets its own
+	if own := log.turn; own != nil {
+		// The HTTP server answers on its own goroutine: that one takes turns.
+		own.leave()
+		if in, ok := c.(*turnConn); ok {
+			c = in.Conn
+		}
+		log.turn = &turn{g: own.g, src: own.src, conn: own.conn}
+	}
 	t := &trackedConn{Conn: c, log: log, port: port, done: make(chan struct{}), hold: &lease{b: s.mem, src: key}}
 	defer t.release()
 	s.conns <- t
@@ -172,7 +187,8 @@ type dockerReq struct {
 	*http.Request
 	s    *dockerServer
 	tc   *trackedConn
-	w    http.ResponseWriter
+	t    *turn
+	w    *dockerReply
 	log  *sessionLogger
 	ip   string
 	port int
@@ -182,6 +198,83 @@ type dockerReq struct {
 	v    *dockerView
 	now  time.Time
 	m    []string
+}
+
+// dockerReply collects an answer while it is worked out, which may be under the
+// view's lock, and sends it afterwards. A stream is written directly.
+type dockerReply struct {
+	http.ResponseWriter
+	t      *turn
+	direct bool
+	code   int
+	parts  [][]byte
+	size   int64
+}
+
+func (w *dockerReply) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *dockerReply) WriteHeader(code int) {
+	if w.direct {
+		w.t.out(func() { w.ResponseWriter.WriteHeader(code) })
+	} else if w.code == 0 {
+		w.code = code
+	}
+}
+
+// Write keeps b, so the caller must not change it any more.
+func (w *dockerReply) Write(b []byte) (n int, err error) {
+	if w.direct {
+		w.t.out(func() { n, err = w.ResponseWriter.Write(b) })
+		return n, err
+	}
+	w.parts = append(w.parts, b)
+	w.size += int64(cap(b))
+	return len(b), nil
+}
+
+// send writes what was collected. The answer is charged to the visitor until the
+// client has taken it.
+func (d *dockerReq) send() {
+	w := d.w
+	if w.direct {
+		return
+	}
+	d.body = nil
+	if !d.cover(w.size) {
+		panic(http.ErrAbortHandler)
+	}
+	w.direct = true
+	if w.code != 0 {
+		w.WriteHeader(w.code)
+	}
+	for _, b := range w.parts {
+		if _, err := w.Write(b); err != nil {
+			return
+		}
+	}
+}
+
+// keep and cover wait for the connection's lock and for memory, so they give the
+// turn up.
+func (d *dockerReq) keep(n int64) (ok bool) {
+	d.t.out(func() { ok = d.tc.keep(n) })
+	return ok
+}
+
+func (d *dockerReq) cover(n int64) (ok bool) {
+	d.t.out(func() { ok = d.tc.cover(n) })
+	return ok
+}
+
+// turnReader gives the turn up while it waits for input.
+type turnReader struct {
+	io.Reader
+	t *turn
+}
+
+func (r turnReader) Read(b []byte) (n int, err error) {
+	r.t.out(func() { n, err = r.Reader.Read(b) })
+	return n, err
 }
 
 // room reports whether the visitor's view may grow by about n bytes, and says so
@@ -217,7 +310,10 @@ func (s *dockerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tc.files = upload
 	tc.mu.Unlock()
 	defer tc.release()
-	d := &dockerReq{Request: r, s: s, tc: tc, w: w, log: tc.log, ip: srcIP(tc), port: tc.port, now: s.now(), api: s.store.id.api}
+	t := tc.log.turn
+	t.enter()
+	defer t.leave()
+	d := &dockerReq{Request: r, s: s, tc: tc, t: t, w: &dockerReply{ResponseWriter: w, t: t}, log: tc.log, ip: srcIP(tc), port: tc.port, now: s.now(), api: s.store.id.api}
 	defer func() {
 		if p := recover(); p != nil {
 			if p != http.ErrAbortHandler {
@@ -232,15 +328,20 @@ func (s *dockerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = rc.SetReadDeadline(time.Now().Add(dockerUploadLimit))
 	} else {
 		_ = rc.SetReadDeadline(time.Now().Add(dockerIdle))
-		d.body, _ = io.ReadAll(io.LimitReader(r.Body, dockerMaxBody))
+		d.body, _ = io.ReadAll(io.LimitReader(turnReader{r.Body, t}, dockerMaxBody))
 		_ = rc.SetReadDeadline(time.Time{})
 		// Decoded, a body of many short values is far bigger than on the wire.
-		if !tc.keep(int64(4*len(d.body) + 100*bytes.Count(d.body, []byte(",")))) {
+		if !d.keep(int64(4*len(d.body) + 100*bytes.Count(d.body, []byte(",")))) {
 			panic(http.ErrAbortHandler)
 		}
 	}
 	d.emit(event{Event: "http_request", Command: line, Data: logText(d.body), Bytes: len(d.body), Client: r.UserAgent()})
+	s.answer(d)
+	d.send()
+}
 
+func (s *dockerServer) answer(d *dockerReq) {
+	r, w := d.Request, d.w
 	h := w.Header()
 	p := r.URL.Path
 	if clean := cleanDockerPath(p); r.Method != "OPTIONS" && clean != p {
@@ -294,7 +395,7 @@ func (s *dockerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.store.views.leave(d.v)
 	defer d.locked(d.v.account)
 	// A document about everything a visitor keeps is a few times its size.
-	if !tc.keep(4 * d.v.size.used.Load()) {
+	if !d.keep(4 * d.v.size.used.Load()) {
 		panic(http.ErrAbortHandler)
 	}
 	s.route(d, p, false)
@@ -366,14 +467,22 @@ func (d *dockerReq) fail(code int, msg string) {
 
 func (d *dockerReq) empty(code int) { d.w.WriteHeader(code) }
 
-func (d *dockerReq) stream() {
-	d.tc.release() // this one may take minutes
+// stream starts an answer that may take minutes. keep is what it needs in memory
+// until the end.
+func (d *dockerReq) stream(keep int64) {
+	d.body = nil
+	if !d.cover(keep) {
+		panic(http.ErrAbortHandler)
+	}
+	d.w.direct = true
 	d.w.Header().Set("Content-Type", "application/json")
 	d.w.WriteHeader(200)
 	d.flush()
 }
 
-func (d *dockerReq) flush() { _ = http.NewResponseController(d.w).Flush() }
+func (d *dockerReq) flush() {
+	d.t.out(func() { _ = http.NewResponseController(d.w).Flush() })
+}
 
 // progress writes one line of a JSON message stream.
 func (d *dockerReq) progress(v any) {
@@ -382,13 +491,17 @@ func (d *dockerReq) progress(v any) {
 	d.flush()
 }
 
-func (d *dockerReq) sleep(t time.Duration) bool {
-	select {
-	case <-d.Context().Done():
-		return false
-	case <-time.After(t):
-		return true
-	}
+func (d *dockerReq) sleep(t time.Duration) (there bool) {
+	end := time.NewTimer(t)
+	defer end.Stop()
+	d.t.out(func() {
+		select {
+		case <-d.Context().Done():
+		case <-end.C:
+			there = true
+		}
+	})
+	return there
 }
 
 // decode reads a JSON body with the daemon's own complaints.
@@ -661,6 +774,13 @@ func (d *dockerReq) ctr() *dockerCtr {
 		d.fail(404, "No such container: "+d.m[1])
 	}
 	return c
+}
+
+// nameOf reads what another request may be changing.
+func (d *dockerReq) nameOf(c *dockerCtr) string {
+	d.v.mu.Lock()
+	defer d.v.mu.Unlock()
+	return c.Name
 }
 
 func (d *dockerReq) image() *dockerImage {
@@ -1252,7 +1372,7 @@ func (d *dockerReq) wait() {
 	}
 	next := d.q.Get("condition") == "next-exit"
 	removed := d.q.Get("condition") == "removed"
-	d.stream()
+	d.stream(0)
 	end := time.Now().Add(dockerStreamLimit)
 	wasUp := false
 	for time.Now().Before(end) {
@@ -1324,7 +1444,7 @@ func (d *dockerReq) stats() {
 		d.json(200, o)
 		return
 	}
-	d.stream()
+	d.stream(0)
 	for end := time.Now().Add(dockerStreamLimit); time.Now().Before(end); {
 		d.v.mu.Lock()
 		o := d.s.store.statsDoc(c, d.s.now())
@@ -1376,6 +1496,37 @@ func (d *dockerReq) changes() {
 
 /* ---------------- output streams ---------------- */
 
+const dockerPiece = 32 << 10 // the daemon copies output through a buffer of this size
+
+// output writes what a program printed, in pieces, so nothing big has to be
+// built.
+func output(w io.Writer, stream byte, b []byte, tty bool) bool {
+	for len(b) > 0 {
+		part := b[:min(len(b), dockerPiece)]
+		b = b[len(part):]
+		if tty {
+			part = bytes.ReplaceAll(part, []byte("\n"), []byte("\r\n"))
+		} else {
+			part = dockerFrame(stream, part)
+		}
+		if _, err := w.Write(part); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// segmentCost is what waiting output takes in memory, the piece on its way
+// included.
+func segmentCost(segs []simSegment) int64 {
+	n, most := 0, 0
+	for _, s := range segs {
+		n += cap(s.Data) + 64
+		most = max(most, len(s.Data))
+	}
+	return int64(n + 2*min(most, dockerPiece))
+}
+
 func dockerFrame(stream byte, b []byte) []byte {
 	h := make([]byte, 8, 8+len(b))
 	h[0] = stream
@@ -1419,15 +1570,15 @@ func (d *dockerReq) logs() {
 	if !apiLess(d.api, [2]int{1, 42}) {
 		d.w.Header().Set("Content-Type", ct)
 	}
-	d.w.WriteHeader(200)
 	count := 0
 	for _, s := range segs {
 		count += 1 + bytes.Count(s.Data, []byte("\n"))
 	}
-	d.tc.release()
-	if !d.tc.keep(int64(64 * count)) {
-		return
+	if !d.cover(segmentCost(segs) + int64(64*count)) {
+		panic(http.ErrAbortHandler)
 	}
+	d.w.direct = true
+	d.w.WriteHeader(200)
 	type entry struct {
 		at     time.Time
 		stream byte
@@ -1453,6 +1604,7 @@ func (d *dockerReq) logs() {
 		from = max(0, shown-max(0, smallInt(t)))
 	}
 	since := parseDockerTime(d.q.Get("since"))
+	w := bufio.NewWriterSize(d.w, writeSize)
 	write := func(e entry) bool {
 		if e.at.Before(since) {
 			return true
@@ -1464,13 +1616,19 @@ func (d *dockerReq) logs() {
 		if !tty {
 			l = dockerFrame(e.stream, l)
 		}
-		_, err := d.w.Write(l)
+		_, err := w.Write(l)
 		return err == nil
 	}
-	for _, e := range lines[from:shown] {
+	for i, e := range lines[from:shown] {
 		if !write(e) {
 			return
 		}
+		if i%256 == 0 {
+			d.t.yield()
+		}
+	}
+	if w.Flush() != nil {
+		return
 	}
 	d.flush()
 	if !d.boolQ("follow") {
@@ -1479,7 +1637,7 @@ func (d *dockerReq) logs() {
 	for end := time.Now().Add(dockerStreamLimit); time.Now().Before(end); {
 		now := d.s.now()
 		for shown < len(lines) && !lines[shown].at.After(now) {
-			if !write(lines[shown]) {
+			if !write(lines[shown]) || w.Flush() != nil {
 				return
 			}
 			shown++
@@ -1506,9 +1664,14 @@ func parseDockerTime(s string) time.Time {
 }
 
 // hijack takes the connection over the way the daemon does for attach and exec.
-func (d *dockerReq) hijack(tty bool, header bool) (net.Conn, *bufio.Reader, bool) {
+// keep is what waits in memory to be sent.
+func (d *dockerReq) hijack(tty bool, keep int64) (net.Conn, *bufio.Reader, bool) {
 	upgrade := d.Header.Get("Upgrade") != ""
-	d.tc.release()
+	d.body = nil
+	if !d.cover(keep) {
+		panic(http.ErrAbortHandler)
+	}
+	d.w.direct = true
 	d.tc.mu.Lock()
 	d.tc.files = true // a session is read bit by bit
 	d.tc.mu.Unlock()
@@ -1516,6 +1679,7 @@ func (d *dockerReq) hijack(tty bool, header bool) (net.Conn, *bufio.Reader, bool
 	if err != nil {
 		return nil, nil, false
 	}
+	conn = &turnConn{conn, d.t}
 	conn.SetDeadline(time.Now().Add(dockerStreamLimit))
 	ct := "application/vnd.docker.raw-stream"
 	var b bytes.Buffer
@@ -1527,29 +1691,18 @@ func (d *dockerReq) hijack(tty bool, header bool) (net.Conn, *bufio.Reader, bool
 	} else {
 		fmt.Fprintf(&b, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\n", ct)
 	}
-	if header {
-		_ = d.w.Header().WriteSubset(&b, nil)
-	}
+	_ = d.w.Header().WriteSubset(&b, nil)
 	b.WriteString("\r\n")
 	if _, err := conn.Write(b.Bytes()); err != nil {
 		conn.Close()
 		return nil, nil, false
 	}
-	return conn, rw.Reader, true
+	return conn, bufio.NewReader(turnReader{rw.Reader, d.t}), true
 }
 
-// play writes a result to the connection at the pace of its own clock.
+// play writes a result to the connection at the pace of its own clock. What has
+// been written is given back piece by piece.
 func (d *dockerReq) play(conn net.Conn, res simResult, start time.Time, tty bool, alive func() bool) {
-	put := func(s simSegment) bool {
-		b := s.Data
-		if tty {
-			b = bytes.ReplaceAll(b, []byte("\n"), []byte("\r\n"))
-		} else {
-			b = dockerFrame(s.Stream, b)
-		}
-		_, err := conn.Write(b)
-		return err == nil
-	}
 	limit := time.Now().Add(dockerStreamLimit)
 	until := func(at time.Duration) bool {
 		for {
@@ -1557,16 +1710,22 @@ func (d *dockerReq) play(conn net.Conn, res simResult, start time.Time, tty bool
 			if left <= 0 {
 				return true
 			}
-			if time.Now().After(limit) || !alive() {
+			if time.Now().After(limit) || !alive() || !d.t.sleep(min(left, 200*time.Millisecond)) {
 				return false
 			}
-			time.Sleep(min(left, 200*time.Millisecond))
 		}
 	}
-	for _, s := range res.Segments {
-		if !until(s.At) || !put(s) {
+	segs := res.Segments
+	res.Segments = nil
+	for rest := segmentCost(segs); len(segs) > 0; {
+		s := segs[0]
+		segs[0] = simSegment{}
+		segs = segs[1:]
+		if !until(s.At) || !output(conn, s.Stream, s.Data, tty) {
 			return
 		}
+		rest -= int64(cap(s.Data)) + 64
+		d.cover(rest)
 	}
 	if res.Forever {
 		until(dockerStreamLimit)
@@ -1580,7 +1739,7 @@ func (d *dockerReq) attach() {
 	if c == nil {
 		return
 	}
-	conn, r, ok := d.hijack(c.tty, true)
+	conn, r, ok := d.hijack(c.tty, 0)
 	if !ok {
 		return
 	}
@@ -1593,10 +1752,9 @@ func (d *dockerReq) attach() {
 		if started {
 			break
 		}
-		if i > 1200 {
+		if i > 1200 || !d.t.sleep(50*time.Millisecond) {
 			return
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
 	if stdinShell(c) {
 		var e *simEnv
@@ -1615,8 +1773,12 @@ func (d *dockerReq) attach() {
 	res := simResult{Forever: true}
 	if c.run != nil {
 		res = *c.run
+		res.Segments = slices.Clone(res.Segments) // the container keeps its own
 	}
 	d.v.mu.Unlock()
+	if !d.cover(segmentCost(res.Segments)) {
+		return
+	}
 	d.play(conn, res, start, c.tty, func() bool {
 		d.v.mu.Lock()
 		defer d.v.mu.Unlock()
@@ -1633,15 +1795,7 @@ func (d *dockerReq) attach() {
 
 // interactive answers a shell session line by line.
 func (d *dockerReq) interactive(conn net.Conn, r *bufio.Reader, e *simEnv, tty bool, where string) int {
-	out := func(stream byte, b []byte) bool {
-		if tty {
-			b = bytes.ReplaceAll(b, []byte("\n"), []byte("\r\n"))
-		} else {
-			b = dockerFrame(stream, b)
-		}
-		_, err := conn.Write(b)
-		return err == nil
-	}
+	out := func(stream byte, b []byte) bool { return output(conn, stream, b, tty) }
 	prompt := func() []byte {
 		if !tty {
 			return nil
@@ -1702,25 +1856,36 @@ func (d *dockerReq) interactive(conn net.Conn, r *bufio.Reader, e *simEnv, tty b
 				e.start, e.clock, e.segs, e.exit = d.s.now(), 0, nil, false
 				res, _ = e.runLine(text)
 			})
-			if !d.tc.keep(e.kept) {
+			e.segs = nil
+			if !d.cover(e.kept + segmentCost(res.Segments)) {
 				return last
 			}
 			if res.Forever {
 				// A foreground program that does not end: the terminal just waits.
-				time.Sleep(30 * time.Second)
+				d.t.sleep(30 * time.Second)
 				return 137
 			}
+			// Every time is counted from the start of the line.
+			begin := time.Now()
+			until := func(at time.Duration) bool {
+				wait := min(at, 20*time.Second) - time.Since(begin)
+				return wait <= 0 || d.t.sleep(wait)
+			}
+			there := true
 			for _, s := range res.Segments {
-				if wait := s.At; wait > 0 && wait < 20*time.Second {
-					time.Sleep(wait)
-				}
-				if !out(s.Stream, s.Data) {
-					return last
+				if there = there && until(s.At) && out(s.Stream, s.Data); !there {
+					break
 				}
 			}
-			if res.Duration > 0 {
-				time.Sleep(min(res.Duration, 20*time.Second))
+			if !there || !until(res.Duration) {
+				// What was typed ahead is evidence, even if nobody waits for it.
+				conn.SetReadDeadline(time.Now().Add(time.Second))
+				if rest, _ := io.ReadAll(io.LimitReader(r, 4*maxLineLength)); len(bytes.TrimSpace(rest)) > 0 {
+					d.emit(event{Event: "command", Command: logText(bytes.TrimSpace(rest)), Data: where + " (client left)"})
+				}
+				return last
 			}
+			d.cover(e.kept)
 			if e.exit {
 				return e.last
 			}
@@ -1812,7 +1977,7 @@ func (d *dockerReq) createExec() {
 		d.fail(400, "No exec command specified")
 		return
 	}
-	d.emit(event{Event: "command", Command: logText([]byte(strings.Join(req.Cmd, " "))), Data: "exec in " + c.Name + " (" + c.Image + ")", Client: d.UserAgent()})
+	d.emit(event{Event: "command", Command: logText([]byte(strings.Join(req.Cmd, " "))), Data: "exec in " + d.nameOf(c) + " (" + c.Image + ")", Client: d.UserAgent()})
 	d.v.mu.Lock()
 	defer d.v.mu.Unlock()
 	st, _, _ := c.state(d.now)
@@ -1911,7 +2076,7 @@ func (d *dockerReq) startExec() {
 			d.fail(409, fmt.Sprintf("exec command %s has already run", x.id))
 			return
 		}
-		if conn, _, ok := d.hijack(req.Tty, true); ok {
+		if conn, _, ok := d.hijack(req.Tty, 0); ok {
 			conn.Write(dockerFrame(1, []byte("exec command "+x.id+" has already run\r\n")))
 			conn.Close()
 		}
@@ -1942,7 +2107,7 @@ func (d *dockerReq) startExec() {
 			d.fail(400, msg)
 			return
 		}
-		if conn, _, ok := d.hijack(req.Tty, true); ok {
+		if conn, _, ok := d.hijack(req.Tty, 0); ok {
 			b := []byte(msg + "\r\n")
 			if !x.tty {
 				b = dockerFrame(1, b)
@@ -1956,18 +2121,6 @@ func (d *dockerReq) startExec() {
 		d.empty(200)
 		return
 	}
-	conn, r, ok := d.hijack(req.Tty, true)
-	if !ok {
-		return
-	}
-	defer conn.Close()
-	if shell {
-		code := d.interactive(conn, r, e, x.tty, "exec "+x.ctr.Name)
-		d.v.mu.Lock()
-		x.exit, x.until = &code, d.s.now()
-		d.v.mu.Unlock()
-		return
-	}
 	keep := res.Segments[:0:0]
 	for _, s := range res.Segments {
 		if s.Stream == 1 && x.stdout || s.Stream == 2 && (x.stderr || x.tty && x.stdout) {
@@ -1975,6 +2128,21 @@ func (d *dockerReq) startExec() {
 		}
 	}
 	res.Segments = keep
+	if !shell {
+		e = nil // it still knows all of the output
+	}
+	conn, r, ok := d.hijack(req.Tty, segmentCost(keep))
+	if !ok {
+		return
+	}
+	defer conn.Close()
+	if shell {
+		code := d.interactive(conn, r, e, x.tty, "exec "+d.nameOf(x.ctr))
+		d.v.mu.Lock()
+		x.exit, x.until = &code, d.s.now()
+		d.v.mu.Unlock()
+		return
+	}
 	d.play(conn, res, d.now, x.tty, func() bool { return true })
 }
 
@@ -2117,7 +2285,7 @@ func (d *dockerReq) pull() {
 	if !d.sleep(350 * time.Millisecond) {
 		return
 	}
-	d.stream()
+	d.stream(0)
 	d.progress(line{Status: "Pulling from " + full, ID: id})
 	if !have {
 		for _, l := range im.Layers {
@@ -2219,7 +2387,7 @@ func (d *dockerReq) push() {
 	if im == nil {
 		return
 	}
-	d.stream()
+	d.stream(0)
 	name := refName(normalizeRef(d.m[1]))
 	host := "registry-1.docker.io"
 	if !strings.Contains(name, "/") {
@@ -2434,8 +2602,9 @@ func (d *dockerReq) createVolume() {
 	if !d.room(int64(2*len(d.body) + 100*bytes.Count(d.body, []byte(",")))) {
 		return
 	}
+	known := len(d.v.vols)
 	x := d.v.addVolume(req.Name, d.now)
-	if x.Labels == nil {
+	if len(d.v.vols) > known { // one that exists stays as it is
 		x.Labels = req.Labels
 	}
 	d.json(201, x.doc())
@@ -2497,7 +2666,7 @@ func (d *dockerReq) diskUsage() {
 }
 
 func (d *dockerReq) eventStream() {
-	d.stream()
+	d.stream(0)
 	if u := d.q.Get("until"); u != "" {
 		if t := parseDockerTime(u); !t.After(d.now) {
 			return
@@ -2578,13 +2747,19 @@ func (d *dockerReq) getArchive() {
 	d.w.Write(oneFileTar(path.Base(path.Clean(p)), content, int64(f.mode), f.dir, at))
 }
 
+// receive reads the archive of a request. head picks the entries whose beginning
+// is needed afterwards.
+func (d *dockerReq) receive(head func(string) bool) ([]upload, error) {
+	return d.s.uploads.tar(d.ip, turnReader{d.Body, d.t}, d.t, tarNeeds{head: head, hold: d.cover})
+}
+
 func (d *dockerReq) putArchive() {
-	files, err := d.s.uploads.tar(d.ip, d.Body)
+	files, err := d.receive(func(string) bool { return true })
 	c := d.ctr()
 	where := d.q.Get("path")
 	name := d.m[1]
 	if c != nil {
-		name = c.Name
+		name = d.nameOf(c)
 	}
 	d.logUploads(files, "copy to "+name+":"+where)
 	if c == nil {
@@ -2632,18 +2807,20 @@ func shortImageID(id string) string {
 }
 
 func (d *dockerReq) build() {
-	files, _ := d.s.uploads.tar(d.ip, d.Body)
-	d.logUploads(files, "build context "+d.q.Get("t"))
 	want := d.q.Get("dockerfile")
 	if want == "" {
 		want = "Dockerfile"
 	}
+	wanted := func(name string) bool { return path.Clean("/"+name) == path.Clean("/"+want) }
+	files, _ := d.receive(wanted)
+	d.logUploads(files, "build context "+d.q.Get("t"))
 	var text string
 	for _, f := range files {
-		if strings.TrimPrefix(path.Clean("/"+f.name), "/") == strings.TrimPrefix(path.Clean("/"+want), "/") {
+		if wanted(f.name) {
 			text = string(f.head)
 		}
 	}
+	files = nil
 	if text == "" {
 		d.fail(500, "Cannot locate specified Dockerfile: "+want)
 		return
@@ -2655,7 +2832,8 @@ func (d *dockerReq) build() {
 			steps = append(steps, l)
 		}
 	}
-	d.stream()
+	own := int64(4*len(text) + 16*len(steps))
+	d.stream(own)
 	say := func(s string) { d.progress(map[string]string{"stream": s}) }
 	stop := func(msg string, code int) {
 		if code != 0 {
@@ -2713,7 +2891,11 @@ func (d *dockerReq) build() {
 				return
 			}
 			if out := res.output(); len(out) > 0 {
+				if !d.cover(own + int64(8*len(out))) {
+					return
+				}
 				say(string(out))
+				d.cover(own)
 			}
 			if res.Exit != 0 && !res.Forever {
 				stop(fmt.Sprintf("The command '/bin/sh -c %s' returned a non-zero code: %d", arg, res.Exit), res.Exit)
@@ -2753,9 +2935,9 @@ func (d *dockerReq) build() {
 }
 
 func (d *dockerReq) load() {
-	files, _ := d.s.uploads.tar(d.ip, d.Body)
+	files, _ := d.receive(func(name string) bool { return name == "manifest.json" })
 	d.logUploads(files, "image load")
-	d.stream()
+	d.stream(0)
 	var tags []string
 	for _, f := range files {
 		if f.name == "manifest.json" {

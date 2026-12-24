@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -214,10 +215,52 @@ func (s *redisServer) lastSave(now time.Time) time.Time {
 	return s.id.StartedAt.Add(n * every)
 }
 
+// redisReply collects the answer to one command, which is worked out under the
+// view's lock, and is sent afterwards. Long values are not copied.
+type redisReply struct {
+	parts []string
+	text  []byte
+	size  int64
+}
+
+const redisMaxReply = 8 << 20 // copied for one command
+
+func (w *redisReply) Write(b []byte) (int, error) {
+	if len(w.text)+len(b) > cap(w.text) && len(w.text) > 32<<10 {
+		w.parts, w.text = append(w.parts, string(w.text)), nil
+	}
+	if w.size += int64(len(b)); w.size <= redisMaxReply {
+		w.text = append(w.text, b...)
+	}
+	return len(b), nil
+}
+
+func (w *redisReply) WriteString(s string) {
+	if len(s) < 1<<10 {
+		_, _ = w.Write([]byte(s))
+		return
+	}
+	w.parts = append(w.parts, string(w.text), s)
+	w.text = nil
+	w.size += 1 << 10
+}
+
+// cost is what the parts keep in memory: at most what the visitor has stored and
+// what was copied, however often one value is in the answer.
+func (w *redisReply) cost(stored int64) int64 {
+	n := int64(0)
+	for _, p := range w.parts {
+		n += int64(len(p))
+	}
+	return min(n, stored+w.size) + int64(cap(w.text)+16*len(w.parts))
+}
+
 type redisConn struct {
 	s      *redisServer
 	v      *redisView
-	w      *bufio.Writer
+	w      *redisReply
+	out    *bufio.Writer
+	t      *turn
 	db     int
 	id     int64
 	name   string
@@ -226,7 +269,9 @@ type redisConn struct {
 	proto  int
 	multi  bool
 	queued [][]string
-	waits  int64  // bytes in queued
+	batch  [][]string // of an EXEC, still to run
+	waits  int64      // bytes in queued
+	conn   net.Conn
 	hold   *lease // for the command being read and what is queued
 	subs   []string
 	watch  bool // MONITOR
@@ -286,17 +331,16 @@ func (s *redisServer) handle(conn net.Conn, log *sessionLogger, port int) {
 	r := bufio.NewReader(answerFirst{conn, w})
 	v, id := s.view(ip)
 	defer s.views.leave(v)
-	hold := &lease{b: s.mem, src: sourceKey(ip)}
+	hold := &lease{b: s.mem, src: sourceKey(ip), t: log.turn}
 	defer hold.release()
-	c := &redisConn{s: s, v: v, w: w, hold: hold, id: id, addr: conn.RemoteAddr().String(), since: s.now(), proto: 2}
-	defer c.w.Flush()
+	c := &redisConn{s: s, v: v, w: &redisReply{}, out: w, t: log.turn, conn: conn, hold: hold, id: id, addr: conn.RemoteAddr().String(), since: s.now(), proto: 2}
+	defer c.out.Flush()
 	conn.SetDeadline(time.Now().Add(redisIdle))
 	for {
-		if c.waits == 0 {
-			hold.release()
-		}
+		c.t.yield()
 		args, ok := readRESP(r, c, log, ip, port)
 		if !ok {
+			c.send()
 			return
 		}
 		if len(args) == 0 {
@@ -309,7 +353,7 @@ func (s *redisServer) handle(conn net.Conn, log *sessionLogger, port int) {
 		case name == "post" || name == "host:":
 			// The server drops these: a browser was talked into sending them.
 			log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "command", Command: full})
-			c.w.Reset(conn)
+			c.out.Reset(conn)
 			return
 		case name == "auth" || name == "hello" && len(args) > 4:
 			user, pass := "default", ""
@@ -332,10 +376,62 @@ func (s *redisServer) handle(conn net.Conn, log *sessionLogger, port int) {
 		default:
 			log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "command", Command: full})
 		}
-		if c.locked(name, args) {
+		if !c.command(name, args) {
 			return
 		}
 	}
+}
+
+// command runs one command and sends the answer. An EXEC is a row of them. It
+// reports false when the connection ends.
+func (c *redisConn) command(name string, args []string) bool {
+	if c.multi && name != "exec" && name != "discard" && (len(c.queued) >= 1024 || c.waits+redisWaits(args) > redisMaxQueue) {
+		return false
+	}
+	quit := c.locked(name, args)
+	for len(c.batch) > 0 && !quit {
+		if c.w.size > 64<<10 && !c.send() {
+			return false
+		}
+		c.t.yield()
+		q := c.batch[0]
+		c.batch = c.batch[1:]
+		quit = c.locked("", q)
+	}
+	c.batch = nil
+	return c.send() && !quit
+}
+
+func redisWaits(args []string) int64 {
+	n := int64(0)
+	for _, a := range args {
+		n += int64(len(a)) + redisItemCost
+	}
+	return n
+}
+
+// send hands the answer over. It is charged to the visitor until the client has
+// taken it. The caller does not hold the view's lock.
+func (c *redisConn) send() bool {
+	w := c.w
+	c.w = &redisReply{}
+	waits := c.waits
+	for _, q := range c.batch {
+		waits += redisWaits(q)
+	}
+	if w.size > redisMaxReply || !c.hold.set(2*waits+w.cost(c.v.size.used.Load())) {
+		return false
+	}
+	for i, p := range w.parts {
+		if _, err := c.out.WriteString(p); err != nil {
+			return false
+		}
+		w.parts[i] = ""
+	}
+	if _, err := c.out.Write(w.text); err != nil {
+		return false
+	}
+	return c.hold.set(2 * waits)
 }
 
 // joinCut is strings.Join for a log line: it stops where the line is cut anyway.
@@ -357,7 +453,12 @@ func joinCut(args []string) string {
 func (c *redisConn) locked(name string, args []string) (quit bool) {
 	c.v.mu.Lock()
 	defer c.v.mu.Unlock()
-	quit = c.do(name, args)
+	if name == "" { // checked when it was queued
+		name = strings.ToLower(args[0])
+		quit = c.run(name, c.s.id.commands[name], args)
+	} else {
+		quit = c.do(name, args)
+	}
 	if cmd := c.s.id.commands[name]; cmd != nil && !cmd.has("readonly") {
 		c.v.recount()
 	}
@@ -367,6 +468,10 @@ func (c *redisConn) locked(name string, args []string) (quit bool) {
 // redisIdle: the server itself never times a client out (timeout 0); the bridge
 // in front of the sensor closes a silent connection after five minutes.
 const redisIdle = 5 * time.Minute
+
+// redisStall is how long a client may pause inside a command that already takes
+// memory of the budget.
+const redisStall = 30 * time.Second
 
 func (c *redisConn) do(name string, args []string) (quit bool) {
 	cmd := c.s.id.commands[name]
@@ -414,12 +519,7 @@ func (c *redisConn) do(name string, args []string) (quit bool) {
 		c.raw("\r\n")
 	}
 	if c.multi && name != "exec" && name != "discard" && name != "multi" && name != "watch" {
-		for _, a := range args {
-			c.waits += int64(len(a)) + redisItemCost
-		}
-		if len(c.queued) >= 1024 || c.waits > redisMaxQueue || !c.hold.need(2*c.waits) {
-			return true
-		}
+		c.waits += redisWaits(args)
 		c.queued = append(c.queued, args)
 		c.raw("+QUEUED\r\n")
 		return false
@@ -878,26 +978,30 @@ func (c *redisConn) run(name string, cmd *redisCommand, a []string) (quit bool) 
 		added := 0
 		switch kind {
 		case "list":
-			for _, x := range a[2:] {
-				if name == "lpush" {
-					n.items = append([]string{x}, n.items...)
-				} else {
-					n.items = append(n.items, x)
-				}
+			if name == "lpush" { // each one goes to the front
+				front := slices.Clone(a[2:])
+				slices.Reverse(front)
+				n.items = append(front, n.items...)
+			} else {
+				n.items = append(n.items, a[2:]...)
 			}
 			added = len(n.items)
 		case "set":
+			known := redisIndex(n.items, 1)
 			for _, x := range a[2:] {
-				if !containsString(n.items, x) {
+				if _, there := known[x]; !there {
+					known[x] = len(n.items)
 					n.items = append(n.items, x)
 					added++
 				}
 			}
 		default:
+			known := redisIndex(n.items, 2)
 			for i := 2; i+1 < len(a); i += 2 {
-				if j := redisField(n.items, a[i]); j >= 0 {
+				if j, there := known[a[i]]; there {
 					n.items[j+1] = a[i+1]
 				} else {
+					known[a[i]] = len(n.items)
 					n.items = append(n.items, a[i], a[i+1])
 					added++
 				}
@@ -1011,8 +1115,9 @@ func (c *redisConn) run(name string, cmd *redisCommand, a []string) (quit bool) 
 			c.array(out)
 		case "hmget":
 			c.raw("*%d\r\n", len(a)-2)
+			known := redisIndex(items, 2)
 			for _, f := range a[2:] {
-				if i := redisField(items, f); i >= 0 {
+				if i, there := known[f]; there {
 					c.bulk(items[i+1])
 				} else {
 					c.null()
@@ -1256,13 +1361,9 @@ func (c *redisConn) run(name string, cmd *redisCommand, a []string) (quit bool) 
 			c.err("ERR EXEC without MULTI")
 			return false
 		}
-		queued := c.queued
+		c.raw("*%d\r\n", len(c.queued))
+		c.batch = c.queued
 		c.multi, c.queued, c.waits = false, nil, 0
-		c.raw("*%d\r\n", len(queued))
-		for _, q := range queued {
-			n := strings.ToLower(q[0])
-			c.run(n, c.s.id.commands[n], q)
-		}
 	case "watch", "unwatch", "asking", "readonly", "readwrite":
 		c.ok()
 	case "monitor":
@@ -1362,6 +1463,18 @@ func containsString(l []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// redisIndex says where each entry (or, with step 2, each field) is, for commands
+// that look up many.
+func redisIndex(items []string, step int) map[string]int {
+	m := make(map[string]int, len(items)/step)
+	for i := 0; i < len(items); i += step {
+		if _, there := m[items[i]]; !there {
+			m[items[i]] = i
+		}
+	}
+	return m
 }
 
 func redisField(items []string, f string) int {
@@ -1688,8 +1801,16 @@ func readRESP(r *bufio.Reader, c *redisConn, log *sessionLogger, ip string, port
 		log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "resp_limit", Data: "multi-bulk element count exceeded cap, dropping connection"})
 		return nil, false
 	}
-	out := make([]string, 0, n)
+	var out []string
 	total := 0
+	queue := 2 * c.waits
+	need := func(more int64) bool {
+		all := queue + 2*int64(total) + more
+		if all > memoryFree {
+			c.conn.SetReadDeadline(time.Now().Add(redisStall))
+		}
+		return c.hold.need(all)
+	}
 	for range n {
 		l, ok := readLine(r)
 		if !ok {
@@ -1706,14 +1827,17 @@ func readRESP(r *bufio.Reader, c *redisConn, log *sessionLogger, ip string, port
 		if !isInt || size < 0 || size > 512<<20 {
 			return fail("invalid bulk length", l)
 		}
-		total += int(size)
-		if size > 1<<20 || total > maxRESPTotalBytes || !c.hold.need(2*(int64(total)+c.waits)) {
+		over := size > 1<<20 || total+int(size) > maxRESPTotalBytes
+		var buf []byte
+		if !over {
+			var err error
+			if buf, err = readCounted(r, int(size)+2, need); err != nil && !errors.Is(err, errBusy) {
+				return nil, false
+			}
+		}
+		if total += int(size) + redisItemCost/2; over || buf == nil || !need(0) {
 			log.emit(event{Proto: "redis", Port: port, SrcIP: ip, Event: "resp_limit",
 				Data: "multi-bulk aggregate exceeded cap, dropping connection"})
-			return nil, false
-		}
-		buf := make([]byte, size+2)
-		if _, err := readFull(r, buf); err != nil {
 			return nil, false
 		}
 		out = append(out, string(buf[:size]))

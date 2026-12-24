@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"crypto/sha1"
 	"encoding/hex"
-	"io"
 	"strconv"
 	"strings"
 )
@@ -94,27 +92,26 @@ func luaLex(src string) ([]luaToken, bool) {
 
 // luaUnknown finds the first global the script reads that the server lacks.
 func luaUnknown(toks []luaToken) (string, int) {
-	local := " "
+	local := map[string]bool{}
+	// inList[i]: token i stands in the list of names after "local" or "for".
+	inList := make([]bool, len(toks))
 	for i, t := range toks {
-		if t.kind != 'n' || strings.Contains(redisLuaWords, " "+t.text+" ") {
-			continue
-		}
 		prev, next := "", ""
 		if i > 0 {
 			prev = toks[i-1].text
+			inList[i] = prev == "local" || prev == "for" || prev == "," && i > 1 && inList[i-2]
+		}
+		if t.kind != 'n' || strings.Contains(redisLuaWords, " "+t.text+" ") {
+			continue
 		}
 		if i+1 < len(toks) {
 			next = toks[i+1].text
 		}
-		declared := prev == "local" || prev == "for" || prev == "function"
-		for j := i - 1; !declared && j > 0 && toks[j].text == ","; j -= 2 {
-			declared = j >= 2 && (toks[j-2].text == "local" || toks[j-2].text == "for")
-		}
-		if declared {
-			local += t.text + " "
+		if inList[i] || prev == "function" {
+			local[t.text] = true
 			continue
 		}
-		if prev == "." || prev == ":" || next == "=" || strings.Contains(redisLuaGlobals, " "+t.text+" ") || strings.Contains(local, " "+t.text+" ") {
+		if prev == "." || prev == ":" || next == "=" || strings.Contains(redisLuaGlobals, " "+t.text+" ") || local[t.text] {
 			continue
 		}
 		return t.text, t.line
@@ -346,7 +343,7 @@ func (c *redisConn) eval(src string, keys, argv []string) {
 		}
 		if !returns {
 			keep := c.w
-			c.w = bufio.NewWriter(io.Discard)
+			c.w = &redisReply{}
 			c.run(name, cmd, call)
 			c.w = keep
 			c.null()

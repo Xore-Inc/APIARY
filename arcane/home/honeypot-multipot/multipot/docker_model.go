@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"sort"
@@ -201,7 +202,7 @@ func (d *dockerIdentity) validate() error {
 		im.base = newSimBase(append(simRootDirs(im.Family, im.merged(), im.Created), im.Files...))
 	}
 	for i, c := range d.Containers {
-		if len(c.ID) != 64 || c.Name == "" || seen[c.Name] || c.Started.IsZero() || c.Created.IsZero() {
+		if c == nil || len(c.ID) != 64 || c.Name == "" || seen[c.Name] || c.Started.IsZero() || c.Created.IsZero() {
 			return fmt.Errorf("docker.containers[%d] is incomplete", i)
 		}
 		seen[c.Name] = true
@@ -210,8 +211,13 @@ func (d *dockerIdentity) validate() error {
 		}
 	}
 	for i, n := range d.Networks {
-		if len(n.ID) != 64 || n.Name == "" {
+		if n == nil || len(n.ID) != 64 || n.Name == "" {
 			return fmt.Errorf("docker.networks[%d] is incomplete", i)
+		}
+	}
+	for i, v := range d.Volumes {
+		if v == nil || v.Name == "" {
+			return fmt.Errorf("docker.volumes[%d] is incomplete", i)
 		}
 	}
 	return nil
@@ -419,6 +425,10 @@ func (s *dockerStore) fresh() *dockerView {
 	v.host = &simFS{base: s.id.base, born: s.id.Host.BootedAt.Time, quota: &v.size}
 	for _, c := range s.id.Containers {
 		cp := *c
+		cp.Labels = maps.Clone(c.Labels)
+		// Read only, and clipped: adding to one makes a copy of it.
+		cp.Entrypoint, cp.Cmd, cp.Env = slices.Clip(c.Entrypoint), slices.Clip(c.Cmd), slices.Clip(c.Env)
+		cp.Ports, cp.Mounts, cp.Logs, cp.Procs = slices.Clip(c.Ports), slices.Clip(c.Mounts), slices.Clip(c.Logs), slices.Clip(c.Procs)
 		v.ctrs = append(v.ctrs, &cp)
 	}
 	for i := range s.id.Images {
@@ -426,8 +436,16 @@ func (s *dockerStore) fresh() *dockerView {
 			v.images = append(v.images, &s.id.Images[i])
 		}
 	}
-	v.nets = append(v.nets, s.id.Networks...)
-	v.vols = append(v.vols, s.id.Volumes...)
+	for _, n := range s.id.Networks {
+		cp := *n
+		cp.Labels, cp.Options = maps.Clone(n.Labels), maps.Clone(n.Options)
+		v.nets = append(v.nets, &cp)
+	}
+	for _, x := range s.id.Volumes {
+		cp := *x
+		cp.Labels = maps.Clone(x.Labels)
+		v.vols = append(v.vols, &cp)
+	}
 	return v
 }
 
