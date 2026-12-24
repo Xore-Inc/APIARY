@@ -240,6 +240,18 @@ install -m 0755 -o root -g root "$here/models/model-status-adapter.py" "$target/
 install -m 0755 -o root -g root "$here/models/run-llm-injection-suite.sh" "$target/models/run-llm-injection-suite.sh"
 install -m 0644 -o root -g root \
   "$here/models/approved-models.json" "$target/models/approved-models.json"
+# #5125: what the runner builds the worker image from, in the repository's
+# layout: its default APIARY_REPO_DIR, so the run needs no checkout on the host.
+suite_files=(
+  llm-worker/Dockerfile llm-worker/requirements.lock llm-worker/worker.py
+  llm-worker/contracts.py llm-worker/gpu_queue.py llm-worker/injection_suite.py
+  llm-worker/injection_corpus.jsonl llm-worker/docker-compose.yml
+  llm-worker/docker-compose.synthetic-canary.yml
+  analysis/ghidra/models/approved-models.json
+)
+for file in "${suite_files[@]}"; do
+  install -D -m 0644 -o root -g root "$here/../../$file" "$target/suite/$file"
+done
 # honeypot-llm-injection-suite.path watches this copy next to the manifest, so
 # the pin-change leg fires whichever of the two moved. The runner still refuses
 # a digest that disagrees with the manifest; installing it here is what makes
@@ -309,9 +321,8 @@ for unit in honeypot-model-drift.service honeypot-model-drift.timer honeypot-mod
   install -m 0644 -o root -g root "$here/models/$unit" "/etc/systemd/system/$unit"
 done
 # #3334: the template unit plus its two triggers. Installed unconditionally,
-# like the units above -- the runner fails on a missing APIARY_REPO_DIR rather
-# than reporting a pass it never measured, so an operator who has not pointed
-# it at a checkout finds out from the journal instead of a silent no-op.
+# like the units above -- the runner fails on a missing source file rather
+# than reporting a pass it never measured.
 install -m 0644 -o root -g root \
   "$here/models/honeypot-llm-injection-suite.service" \
   "/etc/systemd/system/honeypot-llm-injection-suite@.service"

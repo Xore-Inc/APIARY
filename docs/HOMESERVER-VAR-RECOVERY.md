@@ -679,9 +679,9 @@ runuser -u <runner-user> -- test -w /var/image-sbom
    restorecon -Rv /var/lib/gssproxy; systemctl start gssproxy
    ```
 6. **Units that need a conscious decision** rather than a blind start:
-   `honeypot-llm-injection-suite@weekly` (needs
-   `APIARY_REPO_DIR=/var/dockge/stacks/apiary` in `/etc/default/honeypot-ghidra`,
-   which the installer never overwrites; it also runs llm-worker's compose),
+   `honeypot-llm-injection-suite@weekly` (builds from the copy
+   `install-analysis-host.sh` keeps in `/opt/honeypot-ghidra/suite` and loads
+   the pinned model on the GPU),
    `ghosts-network-filter` (iptables chain missing; ghosts was not running).
    Check `systemctl --failed` and write down each one you leave failed.
 
