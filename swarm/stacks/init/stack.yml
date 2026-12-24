@@ -79,7 +79,7 @@ services:
         apiary.pause.reason: "periodic updater: pausing mid-write can leave a truncated GeoIP database"
 
   threat-cidrs-refresh:
-    image: ghcr.io/xore-inc/honeypot-threat-cidrs-refresh@sha256:SET_AFTER_THE_FIRST_BUILD
+    image: ghcr.io/xore-inc/honeypot-threat-cidrs-refresh@sha256:4ff1313f6965526f1e6bbe75ccee0f4e22d8b2eb6ad78af7b4bb5b1c0e19ea3f
     environment:
       TZ: Europe/Berlin
       THREAT_INTEL_REFRESH_INTERVAL: "86400"
