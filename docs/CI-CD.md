@@ -342,6 +342,9 @@ out, so its owner decides when. The run reports what its pin misses, but moves
 neither the pin nor the definition, and builds the image only when the definition
 changed or with `force`. Its pin is moved by hand. The same goes for every other
 pin in `swarm/stacks/keycloak/`, because its database stops the sign-ins too.
+Ollama is held as well: its digest is part of the approved model runtime
+(`analysis/ghidra/models/approved-models.json`, `bump_policy`) and moves with a
+model qualification.
 
 The Xore-Inc organization does not allow GitHub Actions to create pull
 requests (an organization setting; it is not changed for this), so the job
