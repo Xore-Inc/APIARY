@@ -882,6 +882,29 @@ multi-platform push).
 - In the GitHub UI: the package page under the repository's Packages lists
   each tag with its digest.
 
+### Build provenance (#3512)
+
+Every digest a run on `main` or a release tag publishes gets a signed build
+provenance attestation that names the repository, commit and workflow it was
+built from. Signing is keyless, so there is no key to keep. It happens in a job
+of its own, `attest`, which calls `reuse-attest.yml` of
+`Xore-Inc/apiary-build`; the jobs that build hold no signing rights, and pull
+requests are never signed. A failed attestation fails the `Containers gate`.
+Anyone can check an image:
+
+```bash
+gh attestation verify oci://ghcr.io/xore-inc/honeypot-<image>@sha256:<digest> \
+  --repo Xore-Inc/APIARY --signer-repo Xore-Inc/apiary-build
+```
+
+For an image a module repository publishes, name that repository after `--repo`.
+The command exits non-zero for a digest that repository's workflows did not
+publish. The attestation covers the digest the push reported, which is the image
+index; the manifests under it have none of their own. An unchanged image keeps
+its digest when a later commit copies it, so the attestation names the commit
+that built it. Images published before #3512 have none until they are built
+again.
+
 ### Pinning and rolling back
 
 To pin, copy `ref` from the manifest into the stack file's `image:` line,
@@ -1892,10 +1915,9 @@ Honest limitations:
   generate SBOMs itself. The issue specifies `trivy sbom` over a CycloneDX
   inventory, so that is what this does; the warning is Trivy's, not a
   finding.
-- **Provenance attestation is out of scope.** Cosign or
-  `buildx --provenance` is tracked as a follow-up. An SBOM is an inventory,
-  not a signature: nothing here proves the SBOM was produced by the build it
-  describes.
+- **The SBOM itself is not attested.** An SBOM is an inventory, not a signature.
+  What binds an image to its build is the provenance attestation
+  ("Build provenance" above).
 - **CVE findings do not fail the build.** Same posture, and same re-arm note,
   as `image-security-scan.yml`'s base-image backlog.
 
