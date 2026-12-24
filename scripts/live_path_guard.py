@@ -33,6 +33,12 @@ from pathlib import Path
 LIVE_PATH = re.compile(
     r"^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))"
 )
+# What the stack installs on its hosts. Code that finds a helper there takes
+# another way than on a machine without it, so a test must name its own.
+INSTALLED_PATH = re.compile(
+    r"^(/usr/local/(libexec|sbin|bin|lib)/(apiary|honeypot)|/opt/(apiary-|honeypot-|CAPEv2)"
+    r"|/etc/(default|systemd/system)/(apiary|honeypot))"
+)
 # The networks a host-side tool joins to reach the live store and job queue.
 LIVE_NETWORKS = {"apiary-es", "honeynet"}
 
@@ -76,7 +82,8 @@ def is_live(path: object) -> bool:
         path = os.fspath(path)
     if not isinstance(path, str) or not path.startswith("/"):
         return False
-    return bool(LIVE_PATH.match(os.path.normpath(path)))
+    path = os.path.normpath(path)
+    return bool(LIVE_PATH.match(path) or INSTALLED_PATH.match(path))
 
 
 def _live_argument(argv: object) -> str:

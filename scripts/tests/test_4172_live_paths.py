@@ -122,6 +122,18 @@ class GuardFailsABadTest(unittest.TestCase):
                 body = f"P = {TARGET!r}\ntry:\n    {call}\nexcept OSError:\n    pass"
                 self.assert_caught(self.bad_test(body))
 
+    def test_an_installed_helper_is_live_too(self):
+        # Present on the stack's hosts only: a test that looks for it behaves
+        # differently there.
+        for path in (
+            "/usr/local/libexec/honeypot-sandbox/test-4172-none.py",
+            "/opt/honeypot-ghidra/test-4172-none.py",
+            "/etc/default/honeypot-test-4172-none",
+        ):
+            with self.subTest(path):
+                self.setUp()
+                self.assert_caught(self.bad_test(f"os.path.isfile({path!r})"), path)
+
     def test_the_wrapped_calls_still_do_their_work(self):
         result = self.bad_test(
             "import shutil, tempfile\n"
