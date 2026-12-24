@@ -26,6 +26,14 @@ if step_module_checkout apiary-analysis; then echo STEP-OK; else echo STEP-FAILE
 """
 
 
+class SandboxCheckoutTest(unittest.TestCase):
+    def test_a_rerun_never_skips_it(self) -> None:
+        # The other sandbox steps keep their markers; whichever is repeated must
+        # find the commit that is pinned now.
+        call = SOURCE.index("run_step sandbox-checkout")
+        self.assertIn('rm -f "$MARKER_DIR/sandbox-checkout.done"', SOURCE[call - 80 : call])
+
+
 class ModuleCheckoutTest(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
