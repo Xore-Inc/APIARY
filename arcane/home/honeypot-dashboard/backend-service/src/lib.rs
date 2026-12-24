@@ -38,6 +38,7 @@ pub mod attackers_page;
 pub mod artifacts;
 pub mod attacker_identity;
 pub mod backend_tls;
+pub mod caller_limits;
 pub mod audit;
 pub mod canarytokens;
 pub mod charts;
@@ -172,6 +173,8 @@ pub mod trust;
 mod viewer_search;
 #[cfg(test)]
 mod error_scrub_router_tests;
+#[cfg(test)]
+mod caller_limits_router_tests;
 #[cfg(test)]
 mod trust_router_tests;
 #[cfg(test)]

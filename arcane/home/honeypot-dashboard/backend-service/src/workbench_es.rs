@@ -452,8 +452,16 @@ mod scope_tests {
     }
 
     #[test]
+    fn the_retained_count_includes_archived_runs() {
+        let body = owner_count_body("vera", Archived::Include);
+        let filter = body["query"]["bool"]["filter"].as_array().unwrap();
+        assert!(has_owner_term(filter));
+        assert_eq!(filter.len(), 1);
+    }
+
+    #[test]
     fn the_owner_count_skips_archived_runs() {
-        let body = owner_count_body("vera");
+        let body = owner_count_body("vera", Archived::Exclude);
         let filter = body["query"]["bool"]["filter"].as_array().unwrap();
         assert!(has_owner_term(filter));
         assert!(filter.iter().any(|c| c["bool"]["must_not"][0]["term"]["archived"] == true));
@@ -521,13 +529,23 @@ mod scope_tests {
 /// The owner's runs that count toward `MAX_RUNS_PER_OWNER`: every run but
 /// the archived ones (apiary-dashboard#607).
 pub async fn count_runs_for_owner(es: &Es, owner: &str) -> anyhow::Result<usize> {
-    let result = es.search_index(&[RUNS_INDEX], owner_count_body(owner)).await?;
+    count_owned(es, owner, Archived::Exclude).await
+}
+
+/// Every stored run of the owner, archived ones included: what counts toward
+/// `MAX_RETAINED_PER_OWNER`.
+pub async fn count_retained_runs_for_owner(es: &Es, owner: &str) -> anyhow::Result<usize> {
+    count_owned(es, owner, Archived::Include).await
+}
+
+async fn count_owned(es: &Es, owner: &str, archived: Archived) -> anyhow::Result<usize> {
+    let result = es.search_index(&[RUNS_INDEX], owner_count_body(owner, archived)).await?;
     Ok(result.pointer("/hits/total/value").and_then(serde_json::Value::as_u64).unwrap_or(0) as usize)
 }
 
-fn owner_count_body(owner: &str) -> serde_json::Value {
+fn owner_count_body(owner: &str, archived: Archived) -> serde_json::Value {
     let mut filter = vec![serde_json::json!({"term": {"owner": owner}})];
-    filter.extend(Archived::Exclude.clause());
+    filter.extend(archived.clause());
     serde_json::json!({"size": 0, "track_total_hits": true, "query": {"bool": {"filter": filter}}})
 }
 

@@ -219,7 +219,21 @@ spool carries the normalized options (`{"version":1,"route":"windows-sandbox",
 
 ## Archived runs
 
-An owner holds at most 100 runs that count (`MAX_RUNS_PER_OWNER`, apiary-dashboard#607). Archiving a run sets `archived`, `archived_at` and `archived_by` on its document. An archived run no longer counts toward the limit, and the run list leaves it out unless it is asked for (`archived=include|only`). Nothing of it is deleted: its document, children, results, artifacts and share links stay. It still opens by id and in the payload's run view, and restoring it makes it count again. The whole-store cap (`MAX_RUNS`) still counts every run, archived or not.
+An owner holds at most 100 runs that count (`MAX_RUNS_PER_OWNER`, apiary-dashboard#607). Archiving a run sets `archived`, `archived_at` and `archived_by` on its document. An archived run no longer counts toward the limit, and the run list leaves it out unless it is asked for (`archived=include|only`). Nothing of it is deleted: its document, children, results, artifacts and share links stay. It still opens by id and in the payload's run view, and restoring it makes it count again. The whole-store cap (`MAX_RUNS`) still counts every run, archived or not. So that one account cannot take the whole store, it may hold at most `MAX_RETAINED_PER_OWNER` (400) stored runs, archived ones included; a run leaves the store when its auto-delete date passes.
+
+## Limits per account
+
+The backend counts these in memory, per account, over a sliding window of 10 minutes (`caller_limits.rs`). A restart starts counting afresh; the queues' global caps stay in force.
+
+| What | Limit |
+|---|---|
+| Runs started (`POST /api/v1/workbench/runs` and `.../again`) | 30 in 10 minutes |
+| `POST /api/v1/sandbox/submit`, `/ghidra/submit`, `/github-analysis/submit` | 30 in 10 minutes each |
+| Ghidra analyses waiting in the queue (direct submits and runs) | 20 at once |
+
+A request that is refused for another reason, or that answers with a run already going, is not counted. An answer at a window limit is `429` with `Retry-After` and `retry_after_seconds`. At the Ghidra share a direct submit answers `429`, and a run shows the reason on its Ghidra child.
+
+A GHOSTS request marker names its run, as the other sandbox routes' markers do: a second run of the same target on that route is refused while the first still waits.
 
 ## Share links
 
