@@ -122,6 +122,18 @@ class GuardFailsABadTest(unittest.TestCase):
                 body = f"P = {TARGET!r}\ntry:\n    {call}\nexcept OSError:\n    pass"
                 self.assert_caught(self.bad_test(body))
 
+    def test_an_installed_helper_is_live_too(self):
+        # Present on the stack's hosts only: a test that looks for it behaves
+        # differently there.
+        for path in (
+            "/usr/local/libexec/honeypot-sandbox/test-4172-none.py",
+            "/opt/honeypot-ghidra/test-4172-none.py",
+            "/etc/default/honeypot-test-4172-none",
+        ):
+            with self.subTest(path):
+                self.setUp()
+                self.assert_caught(self.bad_test(f"os.path.isfile({path!r})"), path)
+
     def test_the_wrapped_calls_still_do_their_work(self):
         result = self.bad_test(
             "import shutil, tempfile\n"
@@ -137,6 +149,24 @@ class GuardFailsABadTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.run_python(str(GUARD), "check").returncode, 0)
+
+    def test_report_only_lets_the_test_pass_and_warns_at_the_end(self):
+        self.run_python(str(GUARD), "install", "--report-only").check_returncode()
+        result = self.bad_test(f"os.path.isfile({TARGET!r})")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = Path(self.tmp.name) / "summary.md"
+        summary.write_text("")
+        check = subprocess.run(
+            [self.python, str(GUARD), "check"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+            env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary)},
+        )
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertIn("::warning title=Live path guard (report only)::1 live path", check.stdout)
+        self.assertIn(f"os.stat {TARGET}", summary.read_text())
 
     def test_a_hermetic_test_passes(self):
         result = self.bad_test(
@@ -159,7 +189,8 @@ class QualityJobs(unittest.TestCase):
         for name, steps in with_python.items():
             with self.subTest(name):
                 setup = next(s for s in steps if s.get("name", "").startswith("Install Python"))
-                self.assertIn("live_path_guard.py install", setup["run"])
+                # Report only until every runner kind has run clean (#4172).
+                self.assertIn("live_path_guard.py install --report-only", setup["run"])
                 self.assertEqual(steps[-1]["run"], "python scripts/live_path_guard.py check")
 
 

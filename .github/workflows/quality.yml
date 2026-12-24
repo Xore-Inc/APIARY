@@ -582,9 +582,10 @@ jobs:
           python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
           python --version
           uv --version
-          # #4172: from here on every Python process of this job fails on a live
-          # path or the live job queue; the job's last step reports it.
-          python scripts/live_path_guard.py install
+          # #4172: from here on every Python process of this job reports a live
+          # path or the live job queue; the job's last step warns in the summary.
+          # Report only until every kind of runner has run these jobs clean.
+          python scripts/live_path_guard.py install --report-only
       # The Galah and Beelzebub patch tests compile their patched Go sources.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

@@ -349,9 +349,14 @@ Some self-hosted runners share a machine with the stack. Two safeguards:
   every job of `quality.yml` that sets up Python. It puts an audit
   hook into that interpreter: a Python process (a test, a script it starts, `-I`
   too) that opens, lists or changes a live spool, queue, result or state path, or
-  joins the store's docker network, raises, and the job's last step fails even if
-  the error was swallowed. It does not see what a shell, Go or Rust test does in
-  its own process.
+  joins the store's docker network, is logged, and the job's last step shows it
+  as a warning in the job summary. The stack's installed programs, units and
+  settings count as live too. It does not see what a shell, Go or Rust test does
+  in its own process.
+- **Report only, for now.** `quality.yml` installs the guard with
+  `--report-only`: it never fails a job. It goes back to strict (a touch raises
+  and fails the job, the default without the flag) once the guarded jobs have run
+  on every kind of runner and reported nothing (#4172).
 - **Workers refuse.** With `CI=true`, the spool and queue workers (Ghidra, CAPE,
   the sandbox runners and web-request handlers, the GitHub analysis handler, the
   purge jobs) refuse to start on a live path, and the GPU queue client talks only
