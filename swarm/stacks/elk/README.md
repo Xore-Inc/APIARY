@@ -35,6 +35,21 @@ ARKIME_VIEWER_ES_BASIC_AUTH elk_arkime_viewer_es_basic_auth_v1
 LIST
 ```
 
+## Users
+
+`evebox` and `extracted-file-importer` run as 65534. Their folders need this
+once, before the first deploy of that revision (stop the two services first; the
+previous revision runs as root without capabilities, so going back needs the
+same line with `0:0`):
+
+```bash
+ssh homeserver 'sudo -n chown -R 65534:65534 /opt/stacks/apiary/state/extracted-files \
+  "$(sudo -n docker volume inspect -f "{{.Mountpoint}}" honeypot-elk_evebox-config)"'
+```
+
+`filebeat`, `pcap-sync` and `zeek-proxy` read files of several owners or the
+network interface and stay root with the one or two capabilities they need.
+
 ## Rollback
 
 The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),

@@ -279,12 +279,19 @@ def test_a_medium_finding_counts_only_where_a_rebuild_installs_the_fix(monkeypat
 
 def test_plan_reasons_and_the_daily_limit_of_age_rebuilds(monkeypatch, capsys):
     module = base_images()
-    names = [f"old{n}" for n in range(module.AGED_PER_RUN + 2)] + ["fresh", "medium", "gated"]
+    names = [f"old{n}" for n in range(module.AGED_PER_RUN + 2)] + [
+        "fresh",
+        "medium",
+        "again",
+        "gated",
+    ]
     rows = [
         {"dir": n, "name": n, "image": f"r/base-{n}", "tag": "1", "upstream": "x:1"} for n in names
     ]
     days = {f"old{n}": 20 + n for n in range(module.AGED_PER_RUN + 2)}
-    found = {"medium": (0, 3), "gated": (1, 0)}
+    days["medium"] = 3
+    # "again" was built a day ago and still has its medium findings.
+    found = {"medium": (0, 3), "again": (0, 5), "gated": (1, 0)}
     monkeypatch.setattr(module, "pinned_from", lambda row: "x:1@d")
     monkeypatch.setattr(module, "resolve_digest", lambda ref: "d")
     monkeypatch.setattr(module, "pinned_outputs", lambda row: {f"{row['image']}:1@p"})
@@ -306,7 +313,9 @@ def test_plan_reasons_and_the_daily_limit_of_age_rebuilds(monkeypatch, capsys):
     module.cmd_plan(rows, Args)
     plan = {p["dir"]: p for p in json.loads(capsys.readouterr().out)}
     assert plan["medium"]["reasons"] == "medium (3)" and plan["gated"]["reasons"] == "findings (1)"
-    assert "fresh" not in plan
+    assert "fresh" not in plan and "again" not in plan
+    # Its pin moves only when a package changed; a high finding moves it at once.
+    assert plan["medium"]["compare_with"] and not plan["gated"]["compare_with"]
     aged = [d for d in plan if d.startswith("old")]
     # The oldest first, and only so many a day.
     assert aged == [f"old{n}" for n in range(module.AGED_PER_RUN + 1, 1, -1)]
@@ -371,6 +380,7 @@ def test_keycloak_is_reported_but_built_only_for_a_new_definition(monkeypatch, c
     monkeypatch.setattr(module, "pinned_outputs", lambda row: {"r/k:1@p"})
     monkeypatch.setattr(module, "definition_hash", lambda row: "hash")
     monkeypatch.setattr(module, "fixable_findings", lambda ref: (2, 1))
+    monkeypatch.setattr(module, "age", lambda row, now: module.timedelta(days=1))
 
     class Args:
         changed_since = None

@@ -196,7 +196,9 @@ install_root_helpers() {
 # docker-group membership or libvirt-group membership alone, and the watches'
 # read helpers.
 $RUNNER_USER ALL=(root) NOPASSWD: /usr/sbin/iptables -S FORWARD
-$RUNNER_USER ALL=(root) NOPASSWD: /usr/bin/ss -tlnp
+$RUNNER_USER ALL=(root) NOPASSWD: /usr/sbin/iptables -S INPUT
+$RUNNER_USER ALL=(root) NOPASSWD: /usr/sbin/iptables -S APIARY-SWARM-INPUT
+$RUNNER_USER ALL=(root) NOPASSWD: /usr/bin/firewall-cmd --list-all-zones
 $RUNNER_USER ALL=(root) NOPASSWD: /usr/sbin/aa-status
 # #3312: Diagnostics' source-health read. Takes no arguments; the helper
 # signs with the diagnostics service identity as root (#4422) and returns
@@ -267,8 +269,8 @@ fi
 # run by Diagnostics' "Isolation invariants (#88)" step against this
 # runner) needs read access to libvirt (virsh net-info/net-dumpxml,
 # nwfilter-dumpxml) and NOPASSWD root for exactly the read-only host
-# commands it cannot reach any other way (iptables -S FORWARD, ss -tlnp,
-# aa-status). Plain `docker ps`/`docker inspect`/`docker network inspect`
+# commands it cannot reach any other way (iptables -S for three chains,
+# firewall-cmd --list-all-zones, aa-status). Plain `docker ps`/`docker inspect`/`docker network inspect`
 # are already covered by docker-group membership above and the script no
 # longer routes those through sudo. Nothing here is broader than the
 # audit script's own use, and nothing here touches github-ci-runner --
