@@ -56,7 +56,7 @@ x-deploy: &deploy
 
 services:
   p0f:
-    image: ghcr.io/xore-inc/honeypot-vps-p0f@sha256:54323e9d16693157e378b70018a34b2e483406f968b777e69d709b3238f80bbc
+    image: ghcr.io/xore-inc/honeypot-vps-p0f@sha256:98652ee7152559485aa89aa0fe4f4af7103e1e3c666f3c0b4a3e46241e627173
     networks: [hostnet]
     # p0f starts as root and drops to its own user;
     # these are exactly the capabilities that startup uses.
