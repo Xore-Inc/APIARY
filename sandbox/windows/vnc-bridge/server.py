@@ -264,6 +264,12 @@ class ClientByteStream:
         del self._buf[:n]
         return result
 
+    def skip(self, n: int) -> None:
+        """Drops the next n bytes one frame at a time. The length is the
+        client's own claim (up to 4 GiB), so it is never held in memory."""
+        while n > 0:
+            n -= len(self.take(min(n, MAX_CLIENT_FRAME)))
+
 
 def negotiate_and_filter(
     client: ClientByteStream, vm: socket.socket, server_version: bytes
@@ -340,7 +346,7 @@ def negotiate_and_filter(
         elif msg_type == MSG_CLIENT_CUT_TEXT:
             head = client.take(7)  # 3 padding + 4 length
             length = int.from_bytes(head[3:7], "big")
-            client.take(length)  # text -- discarded
+            client.skip(length)  # text -- discarded
         else:
             raise BridgeError(
                 f"unrecognised RFB client message type {msg_type} -- closing rather than guessing its length"
@@ -390,7 +396,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args) -> None:
-        sys.stderr.write("vnc-bridge: " + (fmt % args) + "\n")
+        # The query carries the token; the journal gets the path only.
+        text = re.sub(r"\?[^\s\"']*", "?...", fmt % args)
+        sys.stderr.write("vnc-bridge: " + text + "\n")
 
     def do_GET(self) -> None:  # noqa: N802
         if urllib.parse.urlsplit(self.path).path != "/vnc":

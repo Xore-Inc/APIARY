@@ -14,12 +14,14 @@ either.
 Usage: sandbox/windows/vnc-bridge/tests/test_server.py
 """
 
+import io
 import os
 import socket
 import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import server  # noqa: E402
@@ -320,6 +322,39 @@ class AccessControlTests(unittest.TestCase):
         finally:
             a.close()
             b.close()
+
+    def test_long_cut_text_is_dropped_without_being_held(self):
+        ours, theirs = socket.socketpair()
+        self.addCleanup(ours.close)
+        self.addCleanup(theirs.close)
+        stream = server.ClientByteStream(ours)
+        chunk, rounds = b"x" * 60000, 20
+        held = []
+        real = server.ws_recv_frame
+
+        def recv(sock):
+            held.append(len(stream._buf))
+            return real(sock)
+
+        def feed():
+            for _ in range(rounds):
+                theirs.sendall(masked_client_frame(chunk))
+            theirs.sendall(masked_client_frame(b"next"))
+
+        writer = threading.Thread(target=feed, daemon=True)
+        writer.start()
+        with mock.patch.object(server, "ws_recv_frame", recv):
+            stream.skip(len(chunk) * rounds)
+            self.assertEqual(stream.take(4), b"next")
+        self.assertLessEqual(max(held), server.MAX_CLIENT_FRAME)
+
+    def test_the_token_is_not_logged(self):
+        handler = server.Handler.__new__(server.Handler)
+        handler.requestline = "GET /vnc?token=" + "t" * 40 + " HTTP/1.1"
+        with mock.patch.object(server.sys, "stderr", io.StringIO()) as err:
+            handler.log_request(101)
+        self.assertNotIn("ttt", err.getvalue())
+        self.assertIn("GET /vnc?... HTTP/1.1", err.getvalue())
 
     def test_a_short_token_file_is_refused(self):
         import os
