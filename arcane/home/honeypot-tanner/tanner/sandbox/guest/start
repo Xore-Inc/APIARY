@@ -68,7 +68,7 @@ done
 tar -C /seed/command-rootfs -cf - . | docker import - tanner-sandbox:latest >/dev/null || fail "no command image"
 tar -C /seed/template-rootfs -cf - . | docker import - template_injection:latest >/dev/null || fail "no template image"
 
-socat VSOCK-LISTEN:2375,fork,backlog=512,max-children=512 UNIX-CONNECT:/var/run/docker.sock &
+socat VSOCK-LISTEN:2375,fork,backlog=512,max-children=512 EXEC:/usr/local/bin/tanner-sandbox-accept,nofork &
 echo "emulator-vm: ready after $(cut -d' ' -f1 /proc/uptime) s"
 wait "$daemon_pid"
 fail "engine stopped"

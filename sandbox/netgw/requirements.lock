@@ -2,19 +2,9 @@
 #    scripts/python-locks.sh --write
 --index-url https://pypi.org/simple
 
-aioquic==1.9.3 \
-    --hash=sha256:01200b42a602af39446125597f40027072e3e0a423e95db49de194ba5b436297 \
-    --hash=sha256:16f86d1ff644bf5a6363b63200f204f75a37209624d5af281e08c1a1f2d25153 \
-    --hash=sha256:1bc1eebd2e83f74786265e57e5806d47db27bb287c52d681f16cb35cbf3c4e37 \
-    --hash=sha256:2d141967495549098e02ef37ca77a1d555f71d85c82a02dcda2cbe8b94605727 \
-    --hash=sha256:3f76a4ef485c14b633773b59cc0e16508ed455b242020c28e91511f11dc19809 \
-    --hash=sha256:44c6c218de86fdf675b8ce95dd5cc11c6f41a135a3b291c9b5e29fb2c394dce1 \
-    --hash=sha256:5d329eb4ca61df2bee099babe350852ef6130bce376260b3e7fa7363337446c8 \
-    --hash=sha256:b0094c0b38c7548c781d69185ba900d05ec87401c2a255eaed43d9c12b0a22cd \
-    --hash=sha256:b3fd3ec8182162df66bdb879f5249be1575efa1ce5f9dc743c3e5833e2974fff \
-    --hash=sha256:c33f516ac387fef66e699a0e9583b2f03353d921abc7f011d4403148a3323da6 \
-    --hash=sha256:efd31330fd3f8789d35b858e442ad946aa0a12163edfc373363c18a7234df2eb \
-    --hash=sha256:fbf52bbff84d7b0fe697fb4526f686a0783aaffe27e0ecf07ebe397f72f44d36
+aioquic==1.10.0 \
+    --hash=sha256:3a97a3e71662b101adb21f1c84ac7a26c007ebfd21e173e1ee4390c2509c570b \
+    --hash=sha256:ac87b152ca88cc6570b626e7cd95457c0955cb446373882c5b0f49e0255d6202
     # via
     #   --override sandbox/netgw/overrides.txt
     #   mitmproxy
@@ -750,8 +740,8 @@ markupsafe==3.0.4 \
     #   flask
     #   jinja2
     #   werkzeug
-mitmproxy==12.3.1 \
-    --hash=sha256:87afb808ac8d55383dbe6aa30eadeb0fedaeffd26210e7e23c25c9cd43bdb36a
+mitmproxy==12.3.2 \
+    --hash=sha256:96b1f0e549b3a27b16256c47a2c6ffb9f016912f15ebbe1170c373a0fa967291
     # via -r sandbox/netgw/requirements.txt
 mitmproxy-linux==0.12.16 \
     --hash=sha256:2e661e5e0c7cf37e0d100b22126180ec07c619de96093f06ad655160a5f35f53 \
@@ -928,9 +918,9 @@ typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
     # via urwid
-urllib3==2.8.0 \
-    --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 \
-    --hash=sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63
+urllib3==2.8.1 \
+    --hash=sha256:12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435 \
+    --hash=sha256:e7d3300530d62cdca7358781619e2d9ec169098e948ec0a2c5bef45b652f6b95
     # via -r sandbox/netgw/requirements.txt
 urwid==4.0.13 \
     --hash=sha256:23afb15197b9e3b656b8c55bb3e18d50463c34db1982ec81ef5034525bea6c76 \
