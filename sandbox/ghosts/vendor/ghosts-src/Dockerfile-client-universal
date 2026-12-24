@@ -1,6 +1,6 @@
 # Copyright 2017 Carnegie Mellon University. All Rights Reserved. See LICENSE.md file for terms.
 
-FROM ghcr.io/xore-inc/base-dotnet-sdk:10.0.405@sha256:ad51ecc298093090edb8359abe8536e092057fd6d58fc0d627d5ebb6b858878d AS dev
+FROM ghcr.io/xore-inc/base-dotnet-sdk:10.0.405@sha256:5230b9a79aaf59fc24695e72a17dc7932e0c94427c6b265b300ff19fbb64c546 AS dev
 
 COPY certs/*.crt /usr/local/share/ca-certificates/
 RUN update-ca-certificates
