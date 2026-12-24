@@ -20,7 +20,7 @@ no dashboard stylesheet and no vendored copy of one. (Until #3834 this folder
 was checked against a vendored `Xore/theme` stylesheet, the theme of the
 retired in-repo dashboard; that check and the copy were removed with it.)
 
-**Live specimen:** <https://xore.github.io/APIARY/>
+**Live specimen:** <https://xore-inc.github.io/APIARY/>
 
 ## Quick asset selection
 

@@ -99,6 +99,7 @@ pub mod payload_bytes;
 pub mod payload_analysis;
 pub mod payload_detail;
 mod payload_sandbox;
+pub mod payload_signers;
 pub mod payload_static;
 pub mod payload_inventory;
 pub mod payload_kind;
@@ -1307,6 +1308,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(payload_detail::raw))
         // apiary-dashboard#596: the Static tab's whole static analysis, one read.
         .routes(utoipa_axum::routes!(payload_static::static_analysis))
+        // #4668: payloads signed with one certificate.
+        .routes(utoipa_axum::routes!(payload_signers::by_signer))
         // apiary-dashboard#596/#580: the payload's run view, its runs and the selected one.
         .routes(utoipa_axum::routes!(payload_runs::runs))
         // apiary-dashboard#579: the payload analysis page's sub-pages, one read each.

@@ -35,12 +35,10 @@ def build(output: Path) -> None:
 
     html = (TEMPLATE / "index.html").read_text(encoding="utf-8")
     html = html.replace("../../assets/", "assets/")
-    html = html.replace("../../README.md", "https://github.com/Xore/APIARY/tree/main/branding")
+    html = html.replace("../../README.md", "https://github.com/Xore-Inc/APIARY/tree/main/branding")
     html = html.replace("../../pdf/APIARY-brand-guide.pdf", "downloads/APIARY-brand-guide.pdf")
-    html = html.replace(
-        "../../../docs/CGNAT-DEPLOYMENT.md",
-        "https://github.com/Xore/APIARY/blob/main/docs/CGNAT-DEPLOYMENT.md",
-    )
+    # The documentation is built into the same site (.github/workflows/pages.yml).
+    html = html.replace("../../../docs/index.md", "docs/")
     (output / "index.html").write_text(html, encoding="utf-8", newline="\n")
 
     css = (TEMPLATE / "apiary-theme.css").read_text(encoding="utf-8")
@@ -52,7 +50,7 @@ def build(output: Path) -> None:
     (output / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        "  <url><loc>https://xore.github.io/APIARY/</loc></url>\n"
+        "  <url><loc>https://xore-inc.github.io/APIARY/</loc></url>\n"
         "</urlset>\n",
         encoding="utf-8",
         newline="\n",

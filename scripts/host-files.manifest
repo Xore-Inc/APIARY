@@ -89,6 +89,7 @@ homeserver	/opt/honeypot-ghidra/worker/revdeck_followup.py	analysis/ghidra/worke
 homeserver	/opt/honeypot-ghidra/worker/revdeck_profiles.py	analysis/ghidra/worker/revdeck_profiles.py
 homeserver	/opt/honeypot-ghidra/worker/sigma_events.py	analysis/ghidra/worker/sigma_events.py
 homeserver	/opt/honeypot-ghidra/worker/sigma_lint.py	analysis/ghidra/worker/sigma_lint.py
+homeserver	/opt/honeypot-ghidra/worker/static_stages.py	analysis/ghidra/worker/static_stages.py
 homeserver	/usr/local/libexec/apiary-admin-tls/check	ops/lan-access/apiary-admin-tls-check.sh
 homeserver	/usr/local/libexec/apiary-analyzer-readiness-probe.py	scripts/analyzer-readiness-probe.py
 homeserver	/usr/local/libexec/apiary-backup-honeypot.sh	analysis/backup-honeypot.sh
@@ -96,7 +97,9 @@ homeserver	/usr/local/libexec/apiary-emulator-vm	ops/emulator-vm/emulator-vm.py
 homeserver	/usr/local/libexec/apiary-es-operator-state-backup.py	scripts/es-operator-state-backup.py
 homeserver	/usr/local/libexec/apiary-feeds/apiary-feeds-run.sh	Xore-Inc/apiary-analysis:feeds/apiary-feeds-run.sh
 homeserver	/usr/local/libexec/apiary-feeds/sigma_feeds.py	Xore-Inc/apiary-analysis:feeds/sigma_feeds.py
+homeserver	/usr/local/libexec/apiary-feeds/sigma-rules/mqtt_broad_subscription.yml	Xore-Inc/apiary-analysis:feeds/sigma-rules/mqtt_broad_subscription.yml
 homeserver	/usr/local/libexec/apiary-feeds/sigma-rules/smtp_address_command_substitution.yml	Xore-Inc/apiary-analysis:feeds/sigma-rules/smtp_address_command_substitution.yml
+homeserver	/usr/local/libexec/apiary-feeds/sigma-rules/smtp_line_after_message.yml	Xore-Inc/apiary-analysis:feeds/sigma-rules/smtp_line_after_message.yml
 homeserver	/usr/local/libexec/apiary-feeds/upstream-knowledge-sync.py	Xore-Inc/apiary-analysis:feeds/upstream-knowledge-sync.py
 homeserver	/usr/local/libexec/apiary-feeds/upstream-reputation-feeds.py	Xore-Inc/apiary-analysis:feeds/upstream-reputation-feeds.py
 homeserver	/usr/local/libexec/apiary-feeds/upstream-rule-feeds.py	Xore-Inc/apiary-analysis:feeds/upstream-rule-feeds.py

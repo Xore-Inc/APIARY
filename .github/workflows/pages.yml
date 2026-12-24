@@ -1,9 +1,13 @@
-name: Branding site
+name: Pages
 
 on:
   pull_request:
     paths:
+      # What the branding page and the documentation are built from.
       - "branding/**"
+      - "docs/**"
+      - "site/**"
+      - "scripts/check-doc-links.py"
       - ".github/workflows/pages.yml"
   push:
     branches:
@@ -14,17 +18,80 @@ on:
   workflow_dispatch:
 
 # #3313: workflow level defaults to none; each job declares what it spends.
-# The deploy job keeps its own narrower envelope (pages: write, id-token: write).
+# Build reads the repository; only deploy may publish (pages: write, id-token: write).
 permissions: {}
 
+# One deployment at a time, never cut short. A newer push to a pull request
+# replaces that pull request's older run.
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('pages-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The documentation is checked on pull requests only, and always on GitHub's
+  # machines: it installs several hundred npm packages and a browser. It is
+  # not put into the published artifact, so the site does not go online with
+  # this workflow (the publishing step is separate; see docs/CI-CD.md).
+  docs:
+    name: Documentation checks
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+
+      - name: Pictures match their source
+        run: python3 site/scripts/diagrams.py --check
+
+      # Exact versions from the lockfile; no package runs its install script
+      # (site/.npmrc).
+      - name: Install the site's packages
+        working-directory: site
+        run: npm ci
+
+      - name: Markdown form
+        working-directory: site
+        run: npm run lint
+
+      - name: Spelling
+        run: |
+          # Only the folders that have pages already.
+          mapfile -t folders < <(ls -d docs/{start,use,operate,understand,reference,contribute} 2>/dev/null)
+          uvx typos@1.53.0 --config site/typos.toml docs/index.md "${folders[@]}"
+
+      - name: Wording (hints, never fails)
+        run: python3 site/scripts/wording.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the documentation
+        working-directory: site
+        run: npm run build
+
+      - name: Links between pages and headings
+        working-directory: site
+        run: npm run check
+
+      - name: Accessibility, phone width and diagrams
+        working-directory: site
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm run a11y
+
   build:
     name: Build Pages artifact
-    # Where jobs run: see the plan job in quality.yml.
     runs-on: ${{ vars.CI_OWN_RUNNERS != 'off' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:

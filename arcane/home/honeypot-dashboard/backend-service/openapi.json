@@ -10781,6 +10781,76 @@
         ]
       }
     },
+    "/api/v1/payloads/signers/{fingerprint}": {
+      "get": {
+        "operationId": "get_api_v1_payloads_signers__fingerprint_",
+        "parameters": [
+          {
+            "description": "SHA-256 of the signer's certificate, 64 hex characters.",
+            "in": "path",
+            "name": "fingerprint",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-fA-F]{64}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{fingerprint, total, truncated, payloads: [{sha256, integrity, claimed_signing_time, subject}]}`, newest analysis first, at most 200. No match is an empty list."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the request was understood but its input is not acceptable."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Payloads signed with one certificate, by its exact SHA-256 fingerprint (#4668).",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
     "/api/v1/payloads/upload": {
       "post": {
         "operationId": "post_api_v1_payloads_upload",
