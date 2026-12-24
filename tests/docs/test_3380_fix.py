@@ -28,7 +28,7 @@ them was load-bearing before #3380: the #2819 routing gate that keeps a
 GitHub-hosted fallback runner off a LAN address, the always-written config
 file (an unset `buildkitd-config` is a different failure), and the
 fail-safe posture -- a dead mirror is an accelerator that is gone, not a
-reason to fail the build, exactly as ci-router.yml documents.
+reason to fail the build, so the job goes on without the mirror.
 
 The tests/docs/ CI row installs pytest and nothing else (see quality.yml),
 so every PyYAML-backed assertion is paired with a dependency-free text
@@ -187,7 +187,7 @@ def test_a_dead_mirror_does_not_fail_the_build():
     """Degrade, do not fail. The cache is an accelerator; the authenticated
     Hub login from #2819 is what protects against `toomanyrequests`. Failing
     18 rows over a missing cache would be a worse regression than the one
-    #3380 reports, and would contradict ci-router.yml's documented fail-safe
+    #3380 reports, and would contradict the fail-safe rule
     ("routing can degrade CI's speed, never its pass/fail correctness")."""
     run = _run()
     dead_mirror_branch = run[run.index("::warning") : run.index("fi", run.index("::warning"))]
@@ -206,11 +206,11 @@ def test_a_dead_mirror_does_not_fail_the_build():
 
 def test_the_homeserver_routing_gate_is_preserved():
     """#2819: a GitHub-hosted fallback runner cannot dial a LAN address, so
-    the variable must still be gated on ci-target before anything else."""
+    the variable must still be gated on where the job runs before anything else."""
     env = _buildkit_step().get("env", {})
     mirror_expr = str(env.get("MIRROR", ""))
-    assert "needs.ci-target.outputs.homeserver == 'true'" in mirror_expr, (
-        f"MIRROR must stay gated on the ci-target router (#2819); got {mirror_expr!r}"
+    assert "needs.scope.outputs.build_on_own == 'true'" in mirror_expr, (
+        f"MIRROR must stay gated on our own runners (#2819); got {mirror_expr!r}"
     )
     assert "vars.CI_REGISTRY_MIRROR" in mirror_expr, (
         f"MIRROR must still come from vars.CI_REGISTRY_MIRROR (#2819); got {mirror_expr!r}"

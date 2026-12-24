@@ -3,8 +3,9 @@
 //!
 //! The routes come from the published contract, so a new one is walked without
 //! being listed here. Elasticsearch is a stub that answers whatever it is asked
-//! with the planted documents: as search hits, as single documents and inside
-//! every aggregation. Nothing that is withheld from a viewer (`hush`) may leave
+//! with the planted documents: as search hits, as single documents and as the
+//! buckets of every aggregation, keyed by what the documents hold in the field
+//! the aggregation asks for. Nothing that is withheld from a viewer (`hush`) may leave
 //! the backend, on any route; that the documents themselves do is checked too
 //! (`marigold`), because a walk over empty answers would prove nothing.
 
@@ -46,7 +47,7 @@ fn planted() -> Vec<Value> {
         "eventid": "http.request", "method": "POST", "path": "/marigold", "username": "marigold", "password": "hush-b",
         "headers": {"Authorization": "Basic hush-c", "Cookie": "sid=hush-d", "Accept": "marigold"},
         "body": "user=marigold&password=hush-e&next=%2F", "query": "token=hush-f", "form": {"session_id": "hush-g", "comment": "marigold"},
-        "canonical_shasum": "a".repeat(64), "shasum": "a".repeat(64),
+        "canonical_shasum": "a".repeat(64), "shasum": "a".repeat(64), "canonical_pass": "hush-n",
     });
     let mut declared = request.clone();
     declared["credential_status"] = json!("extracted");
@@ -69,19 +70,113 @@ fn planted() -> Vec<Value> {
     ]
 }
 
-/// What every requested aggregation answers: one bucket, the planted hits, and
-/// the same again for the aggregations inside it.
-fn aggregations(asked: &Value, hits: &Value) -> Value {
+/// The values a document holds in an indexed field.
+fn field_values(source: &Value, field: &str) -> Vec<Value> {
+    let mut found = vec![source.clone()];
+    for part in field.strip_suffix(".keyword").unwrap_or(field).split('.') {
+        found = found.iter().filter_map(|value| value.get(part).cloned()).collect();
+    }
+    found.retain(|value| !value.is_object() && !value.is_array() && !value.is_null());
+    found
+}
+
+/// The sensors a query or filter clause keeps, when it names any.
+fn kept_sensors(clause: &Value) -> Option<Vec<Value>> {
+    clause.as_object()?;
+    for kind in ["term", "terms"] {
+        for field in ["event.sensor", "honeypot.sensor"] {
+            if let Some(wanted) = clause[kind].get(field) {
+                return Some(wanted.as_array().cloned().unwrap_or_else(|| vec![wanted.clone()]));
+            }
+        }
+    }
+    ["filter", "must"].iter().find_map(|part| {
+        let inner = &clause["bool"][part];
+        inner.as_array().map_or_else(|| kept_sensors(inner), |all| all.iter().find_map(kept_sensors))
+    })
+}
+
+fn narrowed(docs: &[Value], clause: &Value) -> Vec<Value> {
+    let Some(sensors) = kept_sensors(clause) else { return docs.to_vec() };
+    docs.iter().filter(|doc| sensors.contains(&doc["_source"]["event"]["sensor"])).cloned().collect()
+}
+
+/// The bucket keys Elasticsearch would make of the documents for one
+/// aggregation that groups by a field.
+fn keys(spec: &Value, docs: &[Value]) -> Vec<Value> {
+    let fields = |spec: &Value| -> Vec<String> {
+        match spec["field"].as_str() {
+            Some(field) => vec![field.to_string()],
+            // A script that reads fields named in its parameters.
+            None => spec["script"]["params"].as_object().into_iter().flatten().filter_map(|(_, value)| value.as_str().map(String::from)).collect(),
+        }
+    };
+    let mut out: Vec<Value> = Vec::new();
+    for doc in docs {
+        let source = &doc["_source"];
+        let first = |field: &str| field_values(source, field).into_iter().next();
+        let found: Vec<Value> = if let Some(terms) = spec["multi_terms"]["terms"].as_array() {
+            let parts: Vec<Option<Value>> = terms.iter().map(|term| first(term["field"].as_str().unwrap_or(""))).collect();
+            let missing = if parts.iter().all(Option::is_none) { "marigold" } else { "" };
+            vec![parts.into_iter().map(|part| part.unwrap_or_else(|| json!(missing))).collect()]
+        } else if let Some(sources) = spec["composite"]["sources"].as_array() {
+            let mut key = serde_json::Map::new();
+            for (name, source) in sources.iter().filter_map(Value::as_object).flatten() {
+                if let Some(value) = first(source["terms"]["field"].as_str().unwrap_or("")) {
+                    key.insert(name.clone(), value);
+                }
+            }
+            for name in sources.iter().filter_map(Value::as_object).flat_map(|source| source.keys()) {
+                key.entry(name.clone()).or_insert_with(|| json!("marigold"));
+            }
+            vec![Value::Object(key)]
+        } else if let Some(terms) = ["terms", "significant_terms", "rare_terms"].iter().find_map(|kind| spec.get(kind)) {
+            let fields = fields(terms);
+            match fields.as_slice() {
+                [field] => field_values(source, field),
+                _ => {
+                    let parts: Vec<String> = fields.iter().filter_map(|field| first(field)).filter_map(|value| value.as_str().map(String::from)).collect();
+                    if parts.is_empty() || parts.len() < fields.len() { vec![] } else { vec![json!(parts.join(" / "))] }
+                }
+            }
+        } else {
+            vec![]
+        };
+        for key in found {
+            if !out.contains(&key) {
+                out.push(key);
+            }
+        }
+    }
+    out
+}
+
+/// What every requested aggregation answers: a bucket for each key the
+/// documents give it (one harmless bucket when they give none), the planted
+/// hits, and the same again for the aggregations inside it.
+fn aggregations(asked: &Value, docs: &[Value]) -> Value {
+    let hits = json!({"total": {"value": docs.len(), "relation": "eq"}, "max_score": 1, "hits": docs});
     let mut out = serde_json::Map::new();
     for (name, spec) in asked.as_object().into_iter().flatten() {
-        let inner = spec.get("aggs").or_else(|| spec.get("aggregations")).map(|asked| aggregations(asked, hits)).unwrap_or_else(|| json!({}));
-        let mut bucket = json!({"key": "marigold", "key_as_string": "2026-12-01T10:00:00.000Z", "doc_count": 1});
-        let mut answer = json!({"doc_count": 1, "value": 1, "value_as_string": "2026-12-01T10:00:00.000Z", "hits": hits});
-        for (key, value) in inner.as_object().into_iter().flatten() {
-            bucket[key] = value.clone();
-            answer[key] = value.clone();
+        let docs = narrowed(docs, spec.get("filter").unwrap_or(&Value::Null));
+        let inner = spec.get("aggs").or_else(|| spec.get("aggregations")).map(|asked| aggregations(asked, &docs)).unwrap_or_else(|| json!({}));
+        let mut keys = keys(spec, &docs);
+        if keys.is_empty() {
+            keys.push(json!("marigold"));
         }
-        answer["buckets"] = json!([bucket]);
+        let mut answer = json!({"doc_count": 1, "value": 1, "value_as_string": "2026-12-01T10:00:00.000Z", "hits": hits, "location": {"lat": 52.5, "lon": 13.4}});
+        let buckets: Vec<Value> = keys
+            .into_iter()
+            .map(|key| {
+                let mut bucket = json!({"key": key, "key_as_string": "2026-12-01T10:00:00.000Z", "doc_count": 1});
+                for (name, value) in inner.as_object().into_iter().flatten() {
+                    bucket[name] = value.clone();
+                    answer[name] = value.clone();
+                }
+                bucket
+            })
+            .collect();
+        answer["buckets"] = Value::Array(buckets);
         out.insert(name.clone(), answer);
     }
     Value::Object(out)
@@ -90,10 +185,11 @@ fn aggregations(asked: &Value, hits: &Value) -> Value {
 async fn stub() -> String {
     let app = Router::new().fallback(|uri: axum::http::Uri, body: String| async move {
         let planted = planted();
-        let hits = json!({"total": {"value": planted.len(), "relation": "eq"}, "max_score": 1, "hits": planted});
         let search = |asked: &Value| {
+            let docs = narrowed(&planted, &asked["query"]);
+            let hits = json!({"total": {"value": docs.len(), "relation": "eq"}, "max_score": 1, "hits": docs});
             json!({"took": 1, "timed_out": false, "_shards": {"total": 1, "successful": 1, "failed": 0}, "pit_id": "pit", "status": 200,
-                "hits": hits, "aggregations": aggregations(asked.get("aggs").unwrap_or(&asked["aggregations"]), &hits)})
+                "hits": hits, "aggregations": aggregations(asked.get("aggs").unwrap_or(&asked["aggregations"]), &docs)})
         };
         let path = uri.path();
         let answer = if path.ends_with("/_msearch") {
@@ -130,6 +226,15 @@ async fn stub() -> String {
 fn values(parameter: &str) -> Vec<String> {
     let mut values: Vec<String> = ["192.0.2.7", "login", "request", "declared", "firing", "identity", "events", "ip"].map(String::from).to_vec();
     values.push("a".repeat(64));
+    if parameter == "kind" {
+        values.extend(["username", "password", "credential", "command", "domain", "url", "fingerprint"].map(String::from));
+    }
+    if parameter == "id" {
+        values.extend(["ip:192.0.2.7", "sensor:cowrie", "ioc:username:marigold", "cluster:username:marigold", "session:s-login"].map(String::from));
+    }
+    if parameter == "sensor" {
+        values = planted().iter().filter_map(|doc| doc["_source"]["event"]["sensor"].as_str().map(String::from)).collect();
+    }
     if parameter == "name" {
         values = ["ml-anomalies", "llm-analysis", "agent-campaigns", "yara", "sandbox-runs", "ghidra-runs", "static-analysis", "revdeck", "cape",
             "github-analysis", "workbench-runs", "generated-reports", "report-definitions", "intelligence", "canarytokens", "dead-letters", "problem-reports"]
@@ -157,6 +262,19 @@ fn addresses(path: &str, operation: &Value) -> BTreeSet<String> {
         })
         .collect();
     let query = if query.is_empty() { String::new() } else { format!("?{}", query.join("&")) };
+    // An optional choice from a list is walked once for each of its values,
+    // and an optional search text once with a word every document carries.
+    let choices: Vec<String> = operation["parameters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|parameter| parameter["in"] == "query" && parameter["required"] != true)
+        .flat_map(|parameter| {
+            let name = parameter["name"].as_str().unwrap();
+            let listed = parameter["schema"]["enum"].as_array().into_iter().flatten().filter_map(move |value| value.as_str().map(|value| format!("{name}={value}")));
+            listed.chain((name == "q").then(|| "q=marigold".to_string()))
+        })
+        .collect();
     let mut out = BTreeSet::from([path.to_string()]);
     while let Some(open) = out.iter().find(|address| address.contains('{')).cloned() {
         out.remove(&open);
@@ -165,7 +283,11 @@ fn addresses(path: &str, operation: &Value) -> BTreeSet<String> {
             out.insert(format!("{}{value}{}", &open[..from], &open[to + 1..]));
         }
     }
-    out.into_iter().map(|address| address + &query).collect()
+    let chosen: Vec<String> = out
+        .iter()
+        .flat_map(|address| choices.iter().map({ let query = &query; move |choice| format!("{address}{query}{}{choice}", if query.is_empty() { "?" } else { "&" }) }))
+        .collect();
+    out.into_iter().map(|address| address + &query).chain(chosen).collect()
 }
 
 struct Walk {
@@ -234,8 +356,8 @@ async fn no_read_route_hands_a_viewer_what_a_stored_document_withholds() {
         let Some(operation) = item.get("get") else { continue };
         for address in addresses(path, operation) {
             let (status, text) = walk.get("viewer", &address).await;
-            if text.contains("hush") {
-                let at = text.find("hush").unwrap();
+            // Anywhere in the answer, in any case, whatever the field is called.
+            if let Some(at) = text.to_ascii_lowercase().find("hush") {
                 let from = (0..=at.saturating_sub(90)).rev().find(|from| text.is_char_boundary(*from)).unwrap_or(0);
                 leaks.push(format!("{address} ({status}): ...{}", text[from..].chars().take(130).collect::<String>()));
             }
@@ -251,6 +373,10 @@ async fn no_read_route_hands_a_viewer_what_a_stored_document_withholds() {
         assert!(carried.contains(path), "{path} carries no document: {carried:?}");
     }
     assert!(carried.len() >= 40, "only {} routes carried a document: {carried:?}", carried.len());
+    // The grouped answers are read too: their rows are what the buckets hold.
+    for path in ["/api/v1/sensors/{sensor}/overview", "/api/v1/sensors/{sensor}/page", "/api/v1/overview/dashboard", "/api/v1/entities/{id}/related"] {
+        assert!(carried.contains(path), "{path} carries no document: {carried:?}");
+    }
 }
 
 /// The three source reads, side by side: an administrator's answer is the
@@ -291,4 +417,29 @@ async fn a_raw_document_says_where_something_is_hidden() {
         let stored = planted();
         assert_eq!((&request["honeypot"], &login["honeypot"]), (&stored[1]["_source"]["honeypot"], &stored[0]["_source"]["honeypot"]), "{address}");
     }
+}
+
+/// A sensor's lists, side by side: an administrator gets every one, a viewer's
+/// answer names the one that is left out.
+#[tokio::test]
+async fn a_sensor_overview_names_the_list_it_leaves_out() {
+    let walk = Walk::new().await;
+    let read = |role: &'static str| {
+        let walk = &walk;
+        async move {
+            let (status, text) = walk.get(role, "/api/v1/sensors/cowrie/overview").await;
+            assert_eq!(status, StatusCode::OK, "{role}: {text}");
+            let answer: Value = serde_json::from_str(&text).unwrap();
+            let lists: Vec<String> = answer["top_lists"].as_array().unwrap().iter().map(|list| list["label"].as_str().unwrap().to_string()).collect();
+            (lists, answer.get("admin_only_lists").cloned(), text)
+        }
+    };
+    let (lists, held_back, text) = read("viewer").await;
+    assert_eq!(lists, ["commands run", "usernames tried"]);
+    assert_eq!(held_back, Some(json!(["passwords tried"])));
+    assert!(!text.contains("hush"), "{text}");
+    let (lists, held_back, text) = read("admin").await;
+    assert_eq!(lists, ["commands run", "usernames tried", "passwords tried"]);
+    assert_eq!(held_back, None);
+    assert!(text.contains(r#"{"label":"passwords tried","rows":[{"key":"hush-a","count":1}]}"#), "{text}");
 }

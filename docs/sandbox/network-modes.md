@@ -277,6 +277,9 @@ sudo sandbox/rebuild-netgw-images.sh                       # candidates -> image
 sudo sandbox/rebuild-netgw-images.sh --no-build --routes "linux cape"   # re-prove what is :local now, in stages
 ```
 
+The gate refuses to start while another gateway or guest runs. A guest whose definition has no
+network card (`emulator-vm`, which is always on) does not count.
+
 `rebuild-netgw-images.sh` holds the KVM detonation lock and takes about two hours (Windows in
 win11 and win10, Linux, CAPE, each mode with the guest probe, then the isolated gates). Any
 failure leaves `:local` and the proofs as they were. `sandbox/netgw/image-smoke.sh` is the quick

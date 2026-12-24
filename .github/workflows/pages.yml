@@ -13,17 +13,12 @@ on:
     branches:
       - main
     paths:
-      # What the branding page and the documentation are built from.
       - "branding/**"
-      - "docs/**"
-      - "site/**"
-      - "scripts/check-doc-links.py"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 # #3313: workflow level defaults to none; each job declares what it spends.
-# The build only reads the repository; the deploy job alone may publish
-# (pages: write, id-token: write).
+# Build reads the repository; only deploy may publish (pages: write, id-token: write).
 permissions: {}
 
 # One deployment at a time, never cut short. A newer push to a pull request
@@ -33,11 +28,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Always GitHub-hosted, unlike the workflows that go through ci-router.yml:
-  # it installs several hundred npm packages and a browser, which have no
-  # business on a machine in the home network.
-  build:
-    name: Build Pages artifact
+  # The documentation is checked on pull requests only, and always on GitHub's
+  # machines: it installs several hundred npm packages and a browser. It is
+  # not put into the published artifact, so the site does not go online with
+  # this workflow (the publishing step is separate; see docs/CI-CD.md).
+  docs:
+    name: Documentation checks
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -48,13 +45,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Configure Pages
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-
-      - name: Build branding site
-        run: python3 branding/scripts/build_pages_site.py --output _site
-
-      # The documentation (#5071): pages in docs/, built by Starlight in site/.
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -84,7 +74,6 @@ jobs:
           uvx typos@1.53.0 --config site/typos.toml docs/index.md "${folders[@]}"
 
       - name: Wording (hints, never fails)
-        if: github.event_name == 'pull_request'
         run: python3 site/scripts/wording.py | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build the documentation
@@ -101,8 +90,23 @@ jobs:
           npx playwright install --with-deps --only-shell chromium
           npm run a11y
 
-      - name: Put both together
-        run: cp -r site/dist _site/docs
+  build:
+    name: Build Pages artifact
+    runs-on: ${{ vars.CI_OWN_RUNNERS != 'off' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Build branding site
+        run: python3 branding/scripts/build_pages_site.py --output _site
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
@@ -119,7 +123,7 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_OWN_RUNNERS != 'off' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     steps:
       - name: Deploy Pages
         id: deployment

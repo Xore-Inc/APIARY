@@ -77,14 +77,16 @@ flowchart TB
   subgraph ghHosted["GitHub-hosted runners — disposable, torn down after the job"]
     direction TB
     quality["quality.yml —<br/>the only checks any PR<br/>ever depends on"]
-    containerBuild["Container build<br/>(PR: build only,<br/>main/tag: build + publish to GHCR)"]
+    containerBuild["Container build, always here<br/>(PR: build only,<br/>main/tag: build + publish to GHCR)"]
     codeql["CodeQL — go / js-ts / python"]
-    pages["Pages build<br/>(branding page and documentation)"]
+    pages["Branding site build"]
   end
 
   subgraph ciSelfHosted["honeypot-ci — self-hosted, a container engine per account,<br/>not wired to pull_request"]
-    qualityHome["quality.yml paired jobs + home-flagged<br/>scripts-and-compose rows"]
+    qualityHome["quality.yml — every job"]
+    containersHome["containers.yml — plan, gate and digest manifest"]
     securityHome["security.yml — all CodeQL languages"]
+    pagesHome["pages.yml artifact build"]
     imageScanHome["image-security-scan.yml"]
   end
 
@@ -92,11 +94,8 @@ flowchart TB
   prPush -->|"PR: build only,<br/>never published"| containerBuild
   prPush --> codeql
   prPush --> pages
-  mainPush --> quality
   mainPush --> containerBuild
-  mainPush --> codeql
-  mainPush --> pages
-  mainPush -.->|"those four workflows' ci-target jobs —<br/>only after passing the ci-router<br/>trust gate + heartbeat; pull_request needs<br/>repo variable CI_HOMESERVER_PRS,<br/>and forks can never qualify"| ciSelfHosted
+  mainPush -->|"main and release tags only;<br/>pull_request never"| ciSelfHosted
 ```
 
 **`honeypot-ci` does not see `pull_request`, by design.** A
@@ -105,17 +104,10 @@ job; a self-hosted runner's job runs as a real process on real
 home-network infrastructure. A malicious test file in an unreviewed PR
 (`os.system(...)`, a crafted Go `TestMain`) would execute wherever that
 runner has access — the same reasoning `production-home`'s own deployment
-runner (below) already applies. Executor routing is a caller-side job named
-`ci-target`, which since #2571 calls the shared
-`.github/workflows/ci-router.yml`. Four of the repo's workflows have
-one: `quality.yml`, `containers.yml`, `security.yml` and
-`image-security-scan.yml`. (`pages.yml` always runs on GitHub's machines,
-because it installs npm packages and a browser.) It trusts
-push-to-main (already reviewed and merged), the `schedule` and
-`workflow_dispatch` (an operator's own machinery); same-repo pull
-requests need the repository variable `CI_HOMESERVER_PRS=true`, and fork
-PRs are excluded regardless of that variable — defense-in-depth against a
-compromised contributor account, not just fork-origin PRs.
+runner (below) already applies. Runs on `main` and on a release tag (`v*`) use
+our runners: the push, the `schedule` and a `workflow_dispatch` there. A run
+started by hand on another branch and every pull request go to GitHub-hosted
+runners. See [Where jobs run](#where-jobs-run).
 
 ## Compose misconfiguration (#3514)
 
@@ -242,10 +234,8 @@ finding and it is not counted as clean.
 
 ### The required check
 
-The `main` ruleset requires **`Base-image scan gate`**. That job (`scan-gate`
-in the workflow) aggregates the router and the `scan` job, and fails unless
-both succeeded. A skipped job counts as passing for GitHub, so the gate reads
-the results itself.
+The `main` ruleset requires **`Base-image scan gate`**. That job runs the scan
+itself. On a pull request that names no new or changed image it is done in seconds.
 
 ### Why there is no exemption list
 
@@ -448,28 +438,39 @@ enabled for this workflow.
 
 | context | workflow | what it aggregates |
 |---|---|---|
-| `Quality gate` | `quality.yml` | every Quality job pair, homeserver or GitHub-hosted twin |
-| `Containers gate` | `containers.yml` | the router, the build plan and every image that had to be built |
-| `Go formatting and tests` | `quality.yml` | Go fmt + tests, either executor |
-| `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix and the three `short-checks-*` jobs |
-| `Base-image scan gate` | `image-security-scan.yml` | the router and the base-image scan (PR-scoped, see the base-image gate section) |
+| `Quality gate` | `quality.yml` | every job that `scripts/ci-plan.py` planned for the run, and no AI attribution in the PR |
+| `Containers gate` | `containers.yml` | the build plan, every image that had to be built, and the sandbox checks when `sandbox/` changed |
+| `Go formatting and tests` | `quality.yml` | Go fmt + tests; skipped when no Go module changed |
+| `Scripts and Compose` | `quality.yml` | the checks that take seconds: docs, workflows, shell, Compose, sensors, analysis |
+| `Base-image scan gate` | `image-security-scan.yml` | the base-image scan (PR-scoped, see the base-image gate section) |
 | `Main is green` | `main-green.yml` | the newest main run of Quality, Containers and CodeQL (see the merge rule below) |
 
-Individual jobs are never required directly: their names change with the
-executor (`… (GitHub-hosted)` on fallback days), and a required context that
-never reports leaves every PR pending forever. When adding a job pair to
-`quality.yml`, add both twins to `quality-gate`'s `needs:` and the pair name
-to its `pair` loop, or the new job is not gated. A skipped job counts as
-passing for GitHub, which is why each gate checks results itself instead of
-relying on skip semantics.
+A skipped job counts as passing for GitHub, so `Quality gate` does not rely on
+skips: `scripts/ci-plan.py gate` compares every result with the plan. A planned
+job that did not run, a job the script does not know and a failed plan all keep
+the gate red.
+
+**What a pull request runs.** `main` runs every job. A pull request runs
+`Scripts and Compose`, `Python checks` and `Repository tests`, which read the
+whole repository, and of the slow jobs those that a changed path can affect
+(`AREAS` in `scripts/ci-plan.py`). A change under `.github/` or to the CI
+scripts, a path the script does not know, a comparison that fails, and a base
+other than `main` select every job. So a pull request that is pointed at `main`
+later has already run everything; neither that nor an edit of its text starts a
+run. CodeQL analyses the languages that changed, `Dependency review` runs when a
+manifest or lock file changed. A new push cancels the older run of the
+same pull request. A draft gets `Scripts and Compose` and `Python checks` and a
+red `Quality gate`; the full run starts with **Ready for review**. A normal pull
+request takes about 10 hosted jobs, one that changes the CI about 20; it was 70
+for every pull request before.
 
 **Where a new check goes (#4995).** A job costs about 15 seconds of checkout and
-setup and a place in the runner queue, so a check that finishes within seconds
-is a *step* of one of the three `short-checks-*` jobs in `quality.yml`
-(`-config` for docs, workflows, shell and Compose; `-sensors`; `-analysis` for
-sandbox, analysis and workers), with `if: ${{ !cancelled() }}` so that no
-failure hides another. A slow check, or one that may run in a throwaway VM
-(`fc: true`), is a row of the `scripts-and-compose` matrix.
+setup and a place in the runner queue, so a check is a *step*, with
+`if: ${{ !cancelled() }}` so that no failure hides another: in
+`scripts-and-compose` if it takes seconds, in `python-checks` or
+`repository-tests` if it reads the whole repository, otherwise in the job that
+already starts the same containers. A new job needs an entry in `AREAS` and in
+`quality-gate`'s `needs:`; `scripts/tests/test_ci_plan.py` checks both.
 
 Required checks are strict=false (a PR does not have to be rebased onto the
 latest `main` before merging). In an emergency, a repository admin can set the
@@ -578,7 +579,7 @@ Replay any past moment without side effects:
 
 A red Quality run used to leave one thing behind: the log. Playwright traces,
 screenshots, and machine-readable results were all discarded, and a lane that
-was router-skipped or path-filtered looked identical in the checks list to one
+was skipped looked identical in the checks list to one
 that ran and passed. Both are now fixed.
 
 ### Artifacts
@@ -591,7 +592,7 @@ accumulate them indefinitely.
 | Lane | Artifact | Uploaded |
 | --- | --- | --- |
 | Dashboard backend-service (Rust) | `cargo-test.log` | `failure()` |
-| `scripts-and-compose` ml-worker row, `short-checks-analysis` | `ml-worker-junit.xml`, `auth-events-worker-junit.xml` | `always()` |
+| `repository-tests` (ml-worker), `scripts-and-compose` (auth-events-worker) | `ml-worker-junit.xml`, `auth-events-worker-junit.xml` | `always()` |
 
 JUnit XML is uploaded on `always()`, not only on failure, because it is the
 record of *what ran* rather than of what the exit code happened to be. The
@@ -628,7 +629,7 @@ The table above names *files*; the artifact each one lands in is named
   a directory whose own name begins with `.` is hidden — so `path:
   .ci-artifacts/` uploads *nothing*, logging "No files were found with the
   provided path" and, under `if-no-files-found: ignore`, saying so silently.
-  That is exactly what the two `scripts-and-compose` pytest rows did from
+  That is exactly what the two pytest uploads did from
   #3319 until this was fixed: a green run logged 330 ml-worker tests passed
   and pytest's own "generated xml file" line, and the upload step directly
   below it still found no files. Naming each report also bounds what can be
@@ -643,26 +644,11 @@ The reporters are opt-in through a single environment variable,
 and Playwright reporters that used it lived in `frontend-next` and left with
 it (#3749); the pytest rows and the Rust log above still write under it.
 
-### Lane summary
+### Result table
 
-Each aggregate job (**Go formatting and tests**, **Scripts and Compose**,
-**Quality**) renders a table into the run's step summary via
-`scripts/ci-lane-summary.py`, so a reader can see which executor ran and which
-twin the router skipped without opening the log. An executor pair (the
-homeserver job and its `-cloud` fallback) collapses to one row that names the
-leg that ran. The script reads `${{ toJSON(needs) }}` and is a pure function
-of it.
+`Quality gate` writes a table of all jobs into the run's summary: whether the job
+was planned, and its result.
 
-A skip is not a pass. The script exits non-zero when a lane has no passing
-result behind it at all — a pair where *neither* twin reported is called out as
-*neither executor reported a result*, which is the state that used to read as
-green. One legitimately-skipped lane is accounted for explicitly: the
-`--allow-skip` flag carries a reason, and Quality passes
-`ai-attribution:pull_request only (#3329)` on non-PR events, matching the rule
-the gate itself already encodes.
-
-The script is covered by `scripts/tests/test_ci_lane_summary.py`, which runs
-in the `scripts-and-compose` matrix's `scripts/tests suite` row.
 ## The `/api` contract and its weekly fuzz job (#3325)
 
 `backend-service` publishes an OpenAPI 3.1 contract at
@@ -1146,7 +1132,7 @@ A second, separate self-hosted runner from the deployment one above --
 different labels, different systemd service, different host access. It is
 the PRIMARY executor for every workflow's compute jobs (#2565): all of
 Quality (including the docker-bound rows, the frontend build and the
-browser matrix), all of containers.yml and all CodeQL,
+browser matrix; not the image builds, see below), all CodeQL, and the pages build,
 whenever it is online. Warm toolchain caches in its persistent HOME plus
 warm Rust/Go build directories make it cheaper per run than spinning an
 ephemeral GitHub-hosted VM -- and unlike raw CPU, that warmth is most of
@@ -1162,7 +1148,7 @@ The `honeypot-ci` pool is not limited to the homeserver. `precision`
 (Dell Precision 5820, i9-10900X 10C/20T, 62 GB RAM, Rocky 10) is a second,
 compute-only executor host registered into the same pool, so a queued
 Quality/Containers/CodeQL job goes to whichever instance on either box is
-idle. The router's trust gate is unchanged: the same code that may run on
+idle. The rule is the same for both: the same code that may run on
 the homeserver may run there, and nothing else.
 
 Four scheduled watches measure **the homeserver itself** rather than the
@@ -1217,55 +1203,39 @@ Precision-specific layout: `/var/lib/docker`, `/var/lib/github-runners` and
 `/var/lib/github-runner-data` are bind mounts from its data volume
 `/var/lib/precision-storage` (fstab), not on the 70 GB root LV.
 
-### Executor routing (homeserver first, GitHub-hosted fallback)
+### Where jobs run
 
-Actions has no "runs-on A else B" syntax, so each workflow decides in two
-steps. Every workflow's `ci-target` job calls the shared reusable
-`.github/workflows/ci-router.yml` (#2571 retired quality.yml's own inline
-copy), which asks whether this run's source may reach the homeserver at
-all (trust gate below), then whether a `honeypot-ci`-labelled runner is
-currently registered AND reporting online -- measured, not read, by
-dispatching the `ci-heartbeat.yml` canary (the runners-listing API
-answers 403 to `GITHUB_TOKEN`, so the registry cannot be asked).
+One expression in `runs-on` decides, the same in every workflow (the `plan` job
+of `quality.yml` explains it, `scripts/tests/test_ci_plan.py` compares the
+others with it): `main` and release tags run on our own runners, everything else
+on GitHub-hosted machines. The first job uses the expression and the jobs after
+it follow its answer. So nothing of `main`, the small plan, gate and manifest
+jobs included, waits for a GitHub-hosted machine behind pull requests.
 
-**The canary is shared, not per-router (#2849).** Before dispatching, a
-router looks for one that already answers the question: a canary that
-*succeeded* within `HEARTBEAT_FRESH_SECONDS` (300s default) is reused
-outright, and one already *in flight* within that window is adopted and
-waited on. Only if neither exists does it dispatch its own. The ref a
-canary ran on is deliberately ignored — `ci-heartbeat.yml` is a no-op job
-whose sole output is "a `honeypot-ci` runner picked this up", which is a
-fact about the box rather than about a branch.
+Two things of `main` still need a GitHub-hosted machine, and only when something
+they depend on changed: image builds (package installs inside a build do not work
+on our hosts) and the sandbox checks (`sandbox` in `containers.yml`), which need
+a disposable machine.
 
-This is not an optimisation, it is a correctness fix. Each router used to
-dispatch its own canary, and those canaries queue on the same executors as
-the jobs they gate — so a fan-out deep enough to fill the queue made every
-router time out and declare a healthy box *offline*, and the busier the
-box got the more certainly it was mis-declared dead. Measured on run
-33553809659: five runners online and executing, every canary in the
-surrounding hour `success`, and the router still concluded
-`online=false`. A 20-PR fan-out across ~4 routing workflows dispatched
-roughly 80 canaries to measure one machine; it now converges on ~1.
+**When all of our runners are down**, `main` waits for them. `Main is green`,
+which runs on a GitHub-hosted machine, turns red on a pull request once a job of
+`main` has waited for one of our runners for 45 minutes, and says what to do. A
+result from before that stays until the next push or a re-run of the check,
+because the sweep that renews it runs on our runners too. (`ci-queue-watch.yml`
+also opens an issue, but GitHub starts that schedule hours late.) To move `main`
+over:
 
-Reuse trades a bounded staleness for that: a box dying immediately after a
-successful canary keeps being vouched for until the window expires. Only a
-*success* ever vouches — a failed or absent canary is never reused — so
-the fail-safe direction is preserved. Quality
-ships each eligible check as a PAIR of conditional jobs fed by that
-single answer -- exactly one twin runs, the other reports skipped.
-containers/security instead give their one executor-agnostic job a
-conditional `runs-on`. When the box is off, paused, unregistered, or the
-runners API itself errors, everything falls back to its `(GitHub-hosted)`
-twin/suffix and the workflow looks exactly like a conventional run:
-degraded speed is the worst failure mode routing can produce. The
-`force_github_hosted` workflow_dispatch input on Quality (passed through
-to the shared router) forces the fallback direction manually (e.g. while
-servicing the machine).
+```bash
+gh variable set CI_OWN_RUNNERS -R Xore-Inc/APIARY --body off
+gh run list -R Xore-Inc/APIARY --branch main --status queued        # and --status in_progress
+gh run cancel <id> -R Xore-Inc/APIARY                                # each run that waits
+for w in quality containers security; do gh workflow run "$w.yml" -R Xore-Inc/APIARY --ref main; done
+```
 
-The old supplement `quality-homeserver.yml` (its own duplicate Go +
-shellcheck pass over pushes to main) was removed once these pairs
-superseded it: running both meant paying for the priciest checks twice on
-every merge.
+Start new runs instead of re-running the cancelled ones: the first job decides
+for the whole run, and a re-run of the waiting jobs keeps its old answer.
+`gh variable delete CI_OWN_RUNNERS -R Xore-Inc/APIARY` is the way back. The
+`force_github_hosted` input of Quality does the same for one run.
 
 ### Why this stays off pull_request
 
@@ -1280,12 +1250,10 @@ scenario GitHub's own self-hosted-runner security guidance warns against,
 and the same reasoning the deployment runner above already applies
 ("never accept pull-request code" on `production-home`).
 
-The router's trust gate allows `main` and release tags (`v*`): the push, the
-schedule, and a run started by hand there. A run started by hand on any other
-branch works as before, on GitHub-hosted runners, and its summary says
-`trusted=false`. Pull requests always run on GitHub-hosted runners, from a
-branch of this repository or from a fork; `CI_HOMESERVER_PRS` is still passed
-in but has no effect. The runner hosts apply the same rule themselves (the
+Our runners take `main` and release tags (`v*`): the push, the schedule, and a run
+started by hand there. A run started by hand on any other branch and every pull
+request, from a branch of this repository or from a fork, run on GitHub-hosted
+runners. The runner hosts apply the same rule themselves (the
 job-started hook below), so the workflows that name a self-hosted runner
 directly (the host-state watches, `diagnostics.yml`, `deploy.yml`) can only be
 started on `main` too.
@@ -1349,8 +1317,7 @@ Controls that hold on every runner host:
   restart it with `sudo systemctl --user -M github-ci-runner-2@ restart ci-docker`.
   `supermicro-home` is the only runner that works with the host's daemon.
 - **Images are built on GitHub-hosted runners** (#5184), on `main` as on pull requests:
-  `containers.yml` sets `force_github_hosted` and the sandbox gateway row of `quality.yml`
-  is not `home`. The hosts' endpoint protection checks what an account downloads, also
+  the `build` and `sandbox` jobs of `containers.yml` always run there. The hosts' endpoint protection checks what an account downloads, also
   inside the account's own engine, and a package install in an image build does not know
   its certificate. The tests that only start containers are not affected. The layer cache
   is `type=gha` there; `/var/buildx-cache` and `/var/image-sbom` get nothing new from CI
@@ -1401,13 +1368,11 @@ Controls that hold on every runner host:
 A pilot alongside the fleet above, not a replacement for it. Jobs labelled
 `apiary-fc` run in a Firecracker microVM on precision that exists for exactly
 one job: a JIT runner registration, the job, then the VM and its disk are
-deleted. Today only Quality's six Python rows carry the flag (`fc: true` in the
-`scripts-and-compose` matrix), and only on a push to `main` while the repository
-variable `CI_FIRECRACKER` is `true`: `ci-router.yml` then sets its `firecracker`
-output, and every other event (pull requests included), ref or variable value
-leaves the rows on their usual executor. Unsetting the variable is the off
+deleted. Today only Quality's `python-checks` job uses it, and only on a push to `main`
+while the repository variable `CI_FIRECRACKER` is `true`; on every other event
+(pull requests included), ref or variable value the job runs where the others do. Unsetting the variable is the off
 switch; there is no liveness probe, so it must be unset whenever the controller
-is stopped, or the rows wait for a runner that never comes.
+is stopped, or the job waits for a runner that never comes.
 
 - **Controller.** Runs on hermes, which holds the only credential: a GitHub App
   installed on this repository alone with `administration: write`,
@@ -1687,11 +1652,11 @@ the whole runner/image cache if it exceeds `MAX_BYTES` (2 GiB). It does
 not delete individual old blobs: the current index can still reference
 them, so selective pruning can corrupt the next import.
 
-**Reclaiming the existing `type=gha` backlog.** `.github/workflows/cache-cleanup.yml`
-deletes a PR's cache entries when the PR closes. Actions scopes cache
+**Reclaiming the existing `type=gha` backlog.** The sweep of
+`main-health-watch.yml` deletes the cache entries of closed PRs. Actions scopes cache
 *reads* by ref but charges every ref against the one repository quota, so
 a closed PR's entries are unreadable and still billed until the 7-day GC
-gets to them. Deleting on close reclaims that quota immediately.
+gets to them. Deleting them reclaims that quota within the hour.
 
 ### Rust `target/` reuse on the homeserver runner (#3405)
 
@@ -1906,8 +1871,8 @@ Honest limitations:
 `docker/login-action` targets `ghcr.io` and is gated
 `if: github.event_name != 'pull_request'`, so on a PR every base-image pull
 went out anonymous -- and Docker Hub meters anonymous pulls **per source
-IP**, at roughly 100 per 6h. With `CI_HOMESERVER_PRS=true` all 19 matrix
-rows leave this box through one address, and the tree carries **75
+IP**, at roughly 100 per 6h. Built on one of our hosts, all 19 matrix
+rows leave the box through one address, and the tree carries **75
 non-`scratch` `FROM` lines** across 56 tracked Dockerfiles, 68 of them
 resolving to Docker Hub (the other 7 are `mcr.microsoft.com`). One cold run
 spends most of the budget;
@@ -1957,7 +1922,7 @@ Three things about it are easy to get wrong:
   `CI_REGISTRY_MIRROR` is a repository *variable*, but "this executor runs a
   mirror at this address" is a property of the *box*, and since #3379 the
   `honeypot-ci` pool is not one box — `precision` is registered into the same
-  pool as a build-only executor, so `ci-target` routing to the homeserver can
+  pool as a build-only executor, so a job for our runners can
   land on either. One global value is therefore right on one host and dead on
   the other, where the same `172.16.0.1` is that host's own docker0 gateway
   with nothing listening on it. `containers.yml` therefore probes
@@ -1977,10 +1942,7 @@ Three things about it are easy to get wrong:
   connect-refused round trip. Note the failure is a *degradation*, not a
   failure: the cache is an accelerator, and the authenticated login above is
   what actually protects against `toomanyrequests`, so a missing mirror must
-  never turn a passing row red — the same fail-safe
-  [ci-router.yml](https://github.com/Xore/APIARY/blob/main/.github/workflows/ci-router.yml)
-  documents ("routing can degrade CI's speed, never its pass/fail
-  correctness").
+  never turn a passing row red (it may cost speed, never the result).
 - **It is configured on buildkit, not on the host daemon.** buildx's
   `docker-container` driver runs its own containerd and never reads
   `/etc/docker/daemon.json`, so a `registry-mirrors` entry there is
@@ -1995,7 +1957,7 @@ Three things about it are easy to get wrong:
   our Hub credentials should not be an open relay. A GitHub-hosted fallback
   runner cannot dial it, and a mirror it cannot dial turns every `FROM`
   into a timeout, so the workflow gates the config on
-  `needs.ci-target.outputs.homeserver == 'true'`.
+  `needs.scope.outputs.build_on_own == 'true'`.
 
 The image is pinned (`registry:3.1.4` by digest), not the floating
 `registry:3` tag.
@@ -2593,3 +2555,12 @@ and a review trigger; when the trigger fires, move it or write down why not.
 | conpot (`arcane/home/honeypot-conpot/conpot/Dockerfile`) | Already installs with `uv pip install --override`, but unhashed: two of conpot's own dependencies are git URLs, which a `--require-hashes` install rejects. pip only bootstraps the pinned uv. | Every `CONPOT_REF` bump: if the dependencies are PyPI releases at that ref, compile a lock and switch to `--require-hashes`. |
 | ghidra-statictools (`analysis/ghidra/statictools/Dockerfile`) | ssdeep is sdist-only and needs libfuzzy at metadata time, so a lock cannot be compiled on a plain runner. The tool pins (lief, capa, floss) are exact; the rest resolve at build time. Python is held below 3.15 by #4007. | ssdeep (or its replacement) publishes a wheel, or #4007 moves statictools to 3.15; compile the lock then, in a build stage that has libfuzzy. |
 | sandbox `install-worker.sh` scripts (`sandbox/windows`, `sandbox/ghosts`) | They install pywinrm, paramiko and python-evtx system-wide on the host; a hash-locked system install would replace RPM-owned requests and urllib3. | The installers move the worker into its own venv (then lock it with `uv pip compile --generate-hashes`), or the host Python changes. |
+
+## Documentation checks (pages.yml)
+
+The documentation site in `site/` is checked by the `docs` job of `pages.yml`
+on pull requests that touch `docs/`, `site/` or `scripts/check-doc-links.py`.
+That job always runs on GitHub's machines: it installs the site's packages and
+a browser, which have no place on a home-network runner. It is not put into the
+published artifact, so merging this workflow does not put the documentation
+online; publishing it is a separate step.

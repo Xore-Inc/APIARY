@@ -567,7 +567,7 @@ const STACK_CONTAINERS: &[(&str, &[&str])] = &[
     ("honeypot-galah", &["hp-galah", "hp-galah-llm-broker"]),
     ("honeypot-hellpot", &["hp-hellpot"]),
     // honeypot-wordpot's stack entry left with its retirement (#2381).
-    ("honeypot-tanner", &["hp-snare", "hp-tanner", "hp-tanner-api", "hp-tanner-web", "hp-tanner-redis", "hp-tanner-phpox", "hp-tanner-docker"]),
+    ("honeypot-tanner", &["hp-snare", "hp-tanner", "hp-tanner-api", "hp-tanner-web", "hp-tanner-redis", "hp-tanner-phpox"]),
     ("honeypot-sentrypeer", &["hp-sentrypeer"]),
     ("honeypot-elasticpot", &["hp-elasticpot"]),
     ("honeypot-canarytokens", &["hp-canarytokens-frontend", "hp-canarytokens-switchboard", "hp-canarytokens-http-router", "hp-canarytokens-redis", "hp-canarytokens-adapter"]),
@@ -623,7 +623,6 @@ const ADAPTER_VISIBLE: &[&str] = &[
     "hp-tanner-web",
     "hp-tanner-redis",
     "hp-tanner-phpox",
-    "hp-tanner-docker",
     "hp-conpot",
     "hp-conpot-s7-1200",
     "hp-conpot-s7-1500",

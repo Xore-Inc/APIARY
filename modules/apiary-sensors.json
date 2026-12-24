@@ -936,11 +936,6 @@
       "cidr": "10.200.46.0/24"
     },
     {
-      "stack": "tanner",
-      "network": "sandbox",
-      "cidr": "10.200.47.0/24"
-    },
-    {
       "stack": "tanner-redis",
       "network": "store",
       "cidr": "10.200.36.0/24"
@@ -1053,7 +1048,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-endlessh-honeypot",
-      "digest": "sha256:31eee466d163280bf139335a43c8a33a2409ba705e5810fe6659a2db9364d476",
+      "digest": "sha256:37c79249b580c9f3266eb19a13d9e237f3e126d0efe00f42db8b08ac566b2f6e",
       "stacks": [
         "sensor-endlessh"
       ]
@@ -1145,7 +1140,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-tanner",
-      "digest": "sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643",
+      "digest": "sha256:80a582a9279bca7fb7e6bb07394f6848aad25532d65ccf8b0594ea4fcb296a2b",
       "stacks": [
         "tanner"
       ]

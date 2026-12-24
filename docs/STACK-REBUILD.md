@@ -115,8 +115,8 @@ for stack in $(docker stack ls --format '{{.Name}}' | grep -vx keycloak); do
   case "$stack" in vps-*|edge-*) continue ;; esac   # the VPS: step 1
   docker stack services "$stack" --format '{{.Name}}=0'
 done | xargs docker service scale
-# What stays on Compose
-cd /var/dockge/stacks/honeypot-tanner && docker compose stop
+# The VM of tanner's emulators
+systemctl stop apiary-emulator-check.timer apiary-emulator-vm
 ```
 
 A sync that runs meanwhile starts its stack again, so don't merge anything to `main`
@@ -205,7 +205,7 @@ for stack in $(ls swarm/stacks); do
   ops/swarm/stackctl.py deploy "$stack"
 done
 # on the homeserver
-cd /var/dockge/stacks/honeypot-tanner && docker compose up -d
+systemctl start apiary-emulator-vm apiary-emulator-check.timer
 ```
 
 ### 5. Bring the VPS back up

@@ -27,15 +27,6 @@
     "syncInterval": 300
   },
   {
-    "syncName": "honeypot-tanner",
-    "gitRepo": "apiary",
-    "branch": "production",
-    "dockerComposePath": "arcane/home/honeypot-tanner/compose.yml",
-    "autoSync": false,
-    "syncDirectory": true,
-    "syncInterval": 300
-  },
-  {
     "syncName": "ghosts",
     "gitRepo": "apiary",
     "branch": "production",

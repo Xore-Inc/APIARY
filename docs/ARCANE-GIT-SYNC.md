@@ -14,7 +14,6 @@ were synced this way.
 | `honeypot-arcane` | deploys everything else, so it has to start without itself |
 | `technitium` | the DNS server the hosts need before the Swarm is up |
 | `honeypot-init`, and the setup jobs of `honeypot-elk` and `vps/docker-compose.yml` | they run once per deploy. Swarm jobs repeat without end on this cluster (#4910): a manager that loses the leader role keeps its job scheduler running ([moby/moby#53632](https://github.com/moby/moby/issues/53632), open as of Docker 29.10.2) |
-| `honeypot-tanner` | a disposable Docker daemon; it needs `privileged`, which Swarm services can't have |
 | `sandbox/*` | one set of containers per run, started by the workers on the host |
 | `vps-apps` | bridges for services that aren't part of APIARY |
 | `honeypot-dionaea` | only until the Swarm service is proven (#4800) |
@@ -33,10 +32,9 @@ is the single source of truth for which Compose projects exist, what branch/path
 each syncs from, and any per-stack sync limits — `scripts/install-homeserver.sh`,
 CI, and this doc all read from it rather than maintaining separate lists.
 
-- The 4 `honeypot-*` stacks live under `arcane/home/<name>/`: the ones that
-  stay on Compose (#3956). `honeypot-init`, `honeypot-elk` and
-  `honeypot-tanner` hold one-time setup jobs and the per-session sandbox
-  daemon; `honeypot-dionaea` goes once its Swarm service is proven (#4800).
+- The 3 `honeypot-*` stacks live under `arcane/home/<name>/`: the ones that
+  stay on Compose (#3956). `honeypot-init` and
+  `honeypot-elk` hold one-time setup jobs; `honeypot-dionaea` goes once its Swarm service is proven (#4800).
   Every other stack is a Swarm stack in `swarm/stacks/`.
 - The 2 other stacks (`sandbox/ghosts`, `technitium`) stay at their own path.
 - `honeypot-arcane` itself is **not** in the manifest and never will be —
