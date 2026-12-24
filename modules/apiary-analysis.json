@@ -26,7 +26,7 @@
    ]
   },
   {
-   "digest": "sha256:0a4879c84cf5a24825fca0018851999547cf13995f40b4c8cf83189892542d02",
+   "digest": "sha256:e87f24e27aabfaca940c43eda54a9549f38c7c512ae14d8ece90603df0e53280",
    "name": "ghcr.io/xore-inc/honeypot-ghidra-statictools",
    "stacks": [
     "ghidra"
