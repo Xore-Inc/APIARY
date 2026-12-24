@@ -95,6 +95,5 @@ def files(repo: str, commit: str, folder: str) -> dict[str, str]:
     command = ["git", "-C", str(fetched(repo, commit)), "archive", commit, folder]
     packed = subprocess.run(command, check=True, capture_output=True).stdout
     with tarfile.open(fileobj=io.BytesIO(packed)) as tar:
-        return {
-            m.name: tar.extractfile(m).read().decode("utf-8", "replace") for m in tar if m.isfile()
-        }
+        found = ((m.name, tar.extractfile(m)) for m in tar if m.isfile())
+        return {name: f.read().decode("utf-8", "replace") for name, f in found if f}

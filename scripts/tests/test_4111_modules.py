@@ -101,13 +101,7 @@ class Moving(unittest.TestCase):
         doc["ports"][0]["port"] = 8
         self.assertEqual(len(am.moved_differently(own, {"m": doc})), 1)
 
-    def test_the_init_stack_takes_the_locked_commit_and_the_modules_snare_image(self):
-        snare = "ghcr.io/xore-inc/honeypot-snare"
-        doc = {"images": [{"name": snare, "digest": "sha256:" + "b" * 64}]}
-        text = f"  image: {snare}@sha256:{'0' * 64}\n"
-        self.assertEqual(am.edit_init(text, doc), f"  image: {snare}@sha256:{'b' * 64}\n")
-        with self.assertRaises(am.Problem):
-            am.edit_init("no pin here\n", doc)
+    def test_the_init_stack_uses_the_locked_commit(self):
         commit = am.module_pins.lock(ROOT)["apiary-sensors"]["commit"]
         self.assertEqual((ROOT / am.INIT_COMMIT).read_text(), commit + "\n")
 

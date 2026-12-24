@@ -129,7 +129,7 @@ class ModuleCheckoutTest(unittest.TestCase):
         checkout = body.index("step_module_checkout apiary-sensors || return 1")
         self.assertLess(checkout, body.index("docker compose -f compose.yml up"))
         compose = (ROOT / "arcane/home/honeypot-init/compose.yml").read_text()
-        self.assertIn("- /opt/stacks/apiary-sensors:/stack:ro", compose)
+        self.assertIn("source: /opt/stacks/apiary-sensors\n", compose)
 
     def test_the_worker_step_checks_out_before_it_installs(self) -> None:
         body = function("step_ghidra_worker_install")

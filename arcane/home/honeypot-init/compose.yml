@@ -77,7 +77,11 @@ services:
       # Written by scripts/apiary_modules.py from modules/lock.json.
       - ./apiary-sensors.commit:/etc/apiary-sensors.commit:ro
       # Made by scripts/install-homeserver.sh only (#5342).
-      - /opt/stacks/apiary-sensors:/stack:ro
+      - type: bind
+        source: /opt/stacks/apiary-sensors
+        target: /stack
+        read_only: true
+        bind: {create_host_path: false}
       - dionaea-lib:/dionaea
       - /opt/stacks/apiary/state/personas:/state
     # #3045 (#2825 repointed here on closure): measured, not assumed.
@@ -543,20 +547,36 @@ services:
   # every other init-wait-* replacement does.
   snare-clone:
     <<: *runtime-defaults
-    # The image of sensor-snare: its page is what this job copies. Pinned by
-    # scripts/apiary_modules.py from modules/apiary-sensors.json (#5342).
-    image: ghcr.io/xore-inc/honeypot-snare@sha256:2ac7129524b3e65a6aae0be3f4e32bd336110469afbb795eba7c58028597d2f9
+    # The page is built from the pinned apiary-sensors; persona-apply has checked the commit.
+    image: ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165
+    depends_on:
+      persona-apply:
+        condition: service_completed_successfully
     container_name: hp-snare-clone
     restart: no
     command:
       - sh
       - -c
       - |
+        set -e
         rm -f /markers/snare-clone.done
+        python3 /snare/build_persona.py
         cp -a /opt/persona-pages/. /opt/snare/pages/
         mkdir -p /markers && touch /markers/snare-clone.done
+    tmpfs:
+      - /opt/persona-pages
     volumes:
       - snare-pages:/opt/snare/pages
+      - type: bind
+        source: /opt/stacks/apiary-sensors/addons/snare/images/snare
+        target: /snare
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /opt/stacks/apiary-sensors/addons/snare/images/snare/persona
+        target: /tmp/persona
+        read_only: true
+        bind: {create_host_path: false}
       - /opt/stacks/apiary/state/init-markers:/markers
     # #3045 (#2825 repointed here on closure): measured, not assumed.
     # snare-pages is owned uid/gid 65534 mode 757 (rwxr-xrwx) -- "other"
