@@ -927,8 +927,9 @@ step_clone_repo() {
 MODULE_ORG="https://github.com/Xore-Inc"
 ANALYSIS_DIR="$(dirname "$REPO_DIR")/apiary-analysis"
 
-# A module repository (docs/MODULES.md), checked out beside REPO_DIR or in the folder given, at the
-# commit modules/lock.json pins. Its installers run from there as root, so the
+# A module repository (docs/MODULES.md), checked out beside REPO_DIR or in the
+# folder given, at the commit modules/lock.json pins. Its installers run from
+# there as root, so the
 # checkout is made new every time and is put in place only when it is exactly
 # the pinned commit. The old folder is moved away first, to <repo>.previous:
 # the installer goes on after a failed step, and must not find it then. Nothing
@@ -1692,6 +1693,8 @@ step_start_init() {
   # (geoipupdate, threat-cidrs-refresh) are the init stack (#4806); it needs
   # MaxMind credentials as secrets, see swarm/stacks/init/README.md.
   require_stack elasticsearch || return 1
+  # persona-apply reads the personas from this checkout (its compose.yml).
+  step_module_checkout apiary-sensors "$REPO_DIR/.modules/apiary-sensors" || return 1
   if ! (cd /var/dockge/stacks/honeypot-init && with_retry 3 15 docker compose -f compose.yml up -d); then
     echo "honeypot-init: docker compose up -d failed" >&2
     return 1
@@ -2998,7 +3001,6 @@ run_step shared-resources "Create honeynet + placeholder volumes" step_create_sh
 run_step provision-buildx-cache "Create /var/buildx-cache for the CI runners (#2822)" step_provision_buildx_cache
 run_step provision-image-sbom "Create /var/image-sbom for digest-bound SBOMs (#3321)" step_provision_image_sbom
 run_step start-elasticsearch "Wait for the elasticsearch stack, set up the pcap volume" step_start_elasticsearch_first
-run_step sensors-checkout "Check out apiary-sensors for honeypot-init's personas" step_module_checkout apiary-sensors "$REPO_DIR/.modules/apiary-sensors"
 run_step start-init "Start honeypot-init, wait for one-shots" step_start_init
 # #2959: the sshfs mounts come at the first point where they can succeed:
 # honeypot-init's log-init job creates the logs/<name> mount points, and the elk

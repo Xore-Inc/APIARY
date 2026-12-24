@@ -22,7 +22,7 @@ SCRIPT = f"""set -euo pipefail
 with_retry() {{ shift 2; "$@"; }}
 {function("module_checkout_at")}
 {function("step_module_checkout")}
-if step_module_checkout apiary-analysis; then echo STEP-OK; else echo STEP-FAILED; fi
+if step_module_checkout apiary-analysis "${{FOLDER:-}}"; then echo STEP-OK; else echo STEP-FAILED; fi
 """
 
 
@@ -51,7 +51,7 @@ class ModuleCheckoutTest(unittest.TestCase):
         self.git("commit", "-q", "-m", text)
         return self.git("rev-parse", "HEAD")
 
-    def step(self, pin: str) -> tuple[bool, str]:
+    def step(self, pin: str, folder: str = "") -> tuple[bool, str]:
         lock = {"apiary-analysis": {"commit": pin}}
         (self.tmp / "stacks/apiary/modules/lock.json").write_text(json.dumps(lock))
         run = subprocess.run(
@@ -61,6 +61,7 @@ class ModuleCheckoutTest(unittest.TestCase):
                 "HOME": str(self.tmp),
                 "REPO_DIR": str(self.tmp / "stacks/apiary"),
                 "MODULE_ORG": str(self.tmp / "org"),
+                "FOLDER": folder,
             },
             capture_output=True,
             text=True,
@@ -123,6 +124,22 @@ class ModuleCheckoutTest(unittest.TestCase):
                 self.assertFalse(self.dir.exists())
                 kept = self.dir.with_name("apiary-analysis.previous") / "install.sh"
                 self.assertEqual(kept.read_text(), "pinned")
+
+    def test_a_given_folder_is_used_instead(self) -> None:
+        folder = self.tmp / "stacks/apiary/.modules/apiary-analysis"
+        ok, out = self.step(self.pinned, str(folder))
+        self.assertTrue(ok, out)
+        self.assertEqual((folder / "install.sh").read_text(), "pinned")
+        self.assertFalse(self.dir.exists())
+
+    def test_the_init_step_checks_out_what_its_container_reads(self) -> None:
+        body = function("step_start_init")
+        checkout = body.index(
+            'step_module_checkout apiary-sensors "$REPO_DIR/.modules/apiary-sensors" || return 1'
+        )
+        self.assertLess(checkout, body.index("docker compose -f compose.yml up"))
+        compose = (ROOT / "arcane/home/honeypot-init/compose.yml").read_text()
+        self.assertIn("- /opt/stacks/apiary/.modules/apiary-sensors:/stack:ro", compose)
 
     def test_the_worker_step_checks_out_before_it_installs(self) -> None:
         body = function("step_ghidra_worker_install")
