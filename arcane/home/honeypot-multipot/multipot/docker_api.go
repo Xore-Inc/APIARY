@@ -221,12 +221,13 @@ func (w *dockerReply) WriteHeader(code int) {
 	}
 }
 
-// Write keeps b, so the caller must not change it any more.
+// Write copies b: the caller may use it again at once, as http.Error does.
 func (w *dockerReply) Write(b []byte) (n int, err error) {
 	if w.direct {
 		w.t.out(func() { n, err = w.ResponseWriter.Write(b) })
 		return n, err
 	}
+	b = bytes.Clone(b)
 	w.parts = append(w.parts, b)
 	w.size += int64(cap(b))
 	return len(b), nil

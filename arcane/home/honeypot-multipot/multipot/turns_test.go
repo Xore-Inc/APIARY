@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -456,7 +457,64 @@ func TestADBSessionEndsWithTheClient(t *testing.T) {
 	}
 }
 
+// Every way a transfer can end gives its place back.
+func TestUploadPlacesComeBack(t *testing.T) {
+	s := testSensors(t)
+	msg := func(id, arg string) string {
+		return id + string(binary.LittleEndian.AppendUint32(nil, uint32(len(arg)))) + arg
+	}
+	send, data := msg("SEND", "/data/local/tmp/x,33188"), msg("DATA", "text")
+	wrte := func(text string) []byte { return encodeADB(adbWRTE, 1, 1, []byte(text)) }
+	for name, last := range map[string][]byte{
+		"quit":            wrte(send + data + msg("QUIT", "")),
+		"quit, then okay": append(wrte(msg("STAT", "/")+send+msg("QUIT", "")), encodeADB(adbOKAY, 1, 1, nil)...),
+		"done":            wrte(send + data + msg("DONE", "")),
+		"done, quit":      wrte(send + data + msg("DONE", "") + msg("QUIT", "")),
+		"close":           append(wrte(send+data), encodeADB(adbCLSE, 1, 1, nil)...),
+		"second file":     wrte(send + data + send),
+		"many files":      wrte(strings.Repeat(send, 9)),
+		"unknown request": wrte(send + msg("NOPE", "")),
+		"too long":        wrte(send + "DATA\xff\xff\xff\x7f"),
+		"half a request":  wrte(send + data[:6]),
+		"reboot":          append(wrte(send+data), encodeADB(adbOPEN, 2, 0, []byte("reboot:\x00"))...),
+		"huge message":    append(wrte(send), encodeADB(adbWRTE, 1, 1, make([]byte, 65<<10))...),
+		"half a message":  append(wrte(send+data), wrte(data)[:30]...),
+		"connection gone": wrte(send + data),
+	} {
+		c, client := net.Pipe()
+		go io.Copy(io.Discard, client)
+		go func() {
+			client.Write(encodeADB(adbCNXN, 0x01000000, 4096, []byte("host::\x00")))
+			client.Write(encodeADB(adbOPEN, 1, 0, []byte("sync:\x00")))
+			client.Write(last)
+			client.Close()
+		}()
+		s.handleADB(c, &sessionLogger{logger: &logger{out: io.Discard}}, 1)
+		c.Close()
+		s.uploads.mu.Lock()
+		if s.uploads.running != 0 || len(s.uploads.busy) != 0 || s.uploads.part != 0 {
+			t.Errorf("%s: %d places and %d bytes are still taken", name, s.uploads.running, s.uploads.part)
+		}
+		s.uploads.running, s.uploads.busy = 0, map[string]int{}
+		s.uploads.mu.Unlock()
+	}
+}
+
 /* ---------------- what visitors share ---------------- */
+
+// An answer that waits to be sent does not change when the caller uses its
+// buffer again.
+func TestRepliesAreCopied(t *testing.T) {
+	out := httptest.NewRecorder()
+	d := &dockerReq{tc: &trackedConn{}, w: &dockerReply{ResponseWriter: out}}
+	b := []byte("for this visitor")
+	d.w.Write(b)
+	copy(b, "for another one!")
+	d.send()
+	if got := out.Body.String(); got != "for this visitor" {
+		t.Errorf("sent %q", got)
+	}
+}
 
 func TestVisitorsNeverChangeTheIdentity(t *testing.T) {
 	d := newDockerClient(t)

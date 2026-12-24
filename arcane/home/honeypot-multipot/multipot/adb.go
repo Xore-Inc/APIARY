@@ -172,7 +172,7 @@ func (s *sensors) handleADB(c net.Conn, log *sessionLogger, port int) {
 	defer s.android.views.leave(a.v)
 	defer func() {
 		for _, st := range a.streams {
-			st.sync.abort()
+			a.end(st)
 		}
 	}()
 	a.emit(event{Event: "handshake", Client: strings.TrimRight(string(msg.Data), "\x00")})
@@ -205,8 +205,7 @@ func (s *sensors) handleADB(c net.Conn, log *sessionLogger, port int) {
 			}
 		case adbCLSE:
 			if st := a.streams[msg.Arg1]; st != nil {
-				st.sync.abort()
-				delete(a.streams, st.local)
+				a.end(st)
 				if !st.closing {
 					err = writeADBMessage(c, adbCLSE, st.local, st.remote, nil)
 				}
@@ -293,6 +292,13 @@ func (a *adbConn) locked(f func()) {
 	f()
 }
 
+// end is the only way a stream goes. A file that is not complete is given up, and
+// with it its place among the uploads.
+func (a *adbConn) end(st *adbStream) {
+	st.sync.abort()
+	delete(a.streams, st.local)
+}
+
 // waiting is what the open streams keep in memory.
 func (a *adbConn) waiting() int64 {
 	n := int64(0)
@@ -358,7 +364,7 @@ func (a *adbConn) push(st *adbStream) error {
 	}
 	if len(st.out) == 0 {
 		if st.closing {
-			delete(a.streams, st.local)
+			a.end(st)
 			return writeADBMessage(a.c, adbCLSE, st.local, st.remote, nil)
 		}
 		return nil
@@ -506,10 +512,10 @@ func (a *adbConn) syncInput(st *adbStream, data []byte) error {
 			pr, pw := io.Pipe()
 			y.pipe, y.done = pw, make(chan upload, 1)
 			go func() {
-				defer done()
 				var u upload
 				u.sha256, u.size, u.head, u.kept = a.s.uploads.save(a.ip, pr, a.s.uploads.maxFile)
 				pr.CloseWithError(io.ErrShortWrite)
+				done() // before anybody who waits for the file goes on
 				y.done <- u
 			}()
 		case "STAT":
