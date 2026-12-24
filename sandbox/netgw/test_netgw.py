@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 
@@ -35,6 +36,69 @@ CFG = dict(netgw.DEFAULTS)
 
 def plan(mode, profile="linux", **kw):
     return netgw.make_plan(netgw.PROFILES[profile], mode, CFG, ours=["203.0.113.50/32"], **kw)
+
+
+class RoleFolders(unittest.TestCase):
+    """The gateway roles own their folders; teardown and collection run as root."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.outside = self.tmp / "outside"
+        self.outside.mkdir(mode=0o711)
+        self.secret = self.outside / "secret"
+        self.secret.write_text("Bootstrapped 100%")
+        self.secret.chmod(0o600)
+        self.out = self.tmp / "run" / "netgw"
+        (self.out / "tor" / "deep").mkdir(parents=True)
+        (self.out / "tor" / "tor.log").write_text("x")
+        (self.out / "tor" / "tor.log").chmod(0o600)
+
+    def down(self):
+        """down() with everything but the folder handling switched off."""
+        quiet = {
+            "read_state": lambda _p: {},
+            "load_config": lambda: dict(CFG),
+            "disarm": lambda: None,
+            "remove_container": lambda _n: None,
+            "docker": lambda *_a, **_k: None,
+            "run": lambda *_a, **_k: None,
+        }
+        owners = []
+        with (
+            mock.patch.multiple(netgw, **quiet),
+            mock.patch.object(netgw.os, "fchown", lambda fd, *_: owners.append(fd)),
+            mock.patch.object(netgw.os, "chown", lambda path, *_: owners.append(path)),
+        ):
+            netgw.down("linux", quiet=True, result_dir=str(self.out.parent))
+        return owners
+
+    def test_teardown_leaves_what_a_link_points_at_alone(self):
+        (self.out / "tor" / "file").symlink_to(self.secret)
+        (self.out / "tor" / "deep" / "dir").symlink_to(self.outside)
+        (self.out / "linked-dir").symlink_to(self.outside)
+        self.down()
+        self.assertEqual(self.secret.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.outside.stat().st_mode & 0o777, 0o711)
+        self.assertFalse((self.out / "tor" / "file").is_symlink())
+        self.assertFalse((self.out / "linked-dir").is_symlink())
+
+    def test_teardown_still_hands_plain_files_to_root(self):
+        os.mkfifo(self.out / "tor" / "pipe")
+        owners = self.down()
+        self.assertEqual(len(owners), 3)
+        self.assertEqual((self.out / "tor" / "tor.log").stat().st_mode & 0o777, 0o644)
+        self.assertEqual((self.out / "tor").stat().st_mode & 0o777, 0o755)
+        self.assertEqual((self.out / "tor" / "deep").stat().st_mode & 0o777, 0o700)
+        self.assertFalse((self.out / "tor" / "pipe").exists())
+
+    def test_role_text_comes_from_plain_files_only(self):
+        self.assertEqual(netgw.read_role_text(self.out / "tor" / "tor.log"), "x")
+        (self.out / "tor" / "linked").symlink_to(self.secret)
+        os.mkfifo(self.out / "tor" / "pipe")
+        for name in ("linked", "pipe", "absent", "deep"):
+            self.assertEqual(netgw.read_role_text(self.out / "tor" / name), "", name)
 
 
 class GatewayRules(unittest.TestCase):

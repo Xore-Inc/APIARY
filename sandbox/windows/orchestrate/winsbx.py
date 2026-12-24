@@ -38,6 +38,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zipfile
@@ -1096,7 +1097,12 @@ class Ids:
             }
         record["start_overhead_ms"] = self.spawn_ms
         try:
-            (self.out / "summary.json").write_text(json.dumps(record))
+            # The folder belongs to the detector's container: a new file moved into
+            # place, never a write through a name that was already there.
+            fd, tmp = tempfile.mkstemp(dir=self.out, prefix=".summary.json.")
+            with os.fdopen(fd, "w") as handle:
+                handle.write(json.dumps(record))
+            os.replace(tmp, self.out / "summary.json")
         except OSError:
             pass
         return record
