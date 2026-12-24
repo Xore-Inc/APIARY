@@ -4,7 +4,8 @@
     emulator-vm.py build    build the boot files if the image or the kernel changed
     emulator-vm.py start    build, start the VM, wait until the engine answers
     emulator-vm.py stop     stop the VM
-    emulator-vm.py check    run one container through the socket; restart after 3 failures
+    emulator-vm.py check    run one container through the socket; restart the VM after 3 failures,
+                            at once if it is gone
     emulator-vm.py relay    socket-activated: unix socket -> vsock (unprivileged)
 
 EMULATOR_VM_NAME, _CID, _SOCKET and _IMAGE override the defaults for a second
@@ -330,7 +331,7 @@ def check() -> None:
         problem = str(error)
     failures = int(counter.read_text() or 0) + 1 if counter.exists() else 1
     log(f"check failed ({failures} in a row): {problem}")
-    if failures >= FAILURES_BEFORE_RESTART:
+    if failures >= FAILURES_BEFORE_RESTART or not domain_running():
         counter.write_text("0")
         log("restarting the VM")
         run("systemctl", "restart", "apiary-emulator-vm.service")

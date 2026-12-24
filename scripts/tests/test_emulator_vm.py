@@ -109,12 +109,17 @@ class CheckTests(unittest.TestCase):
             with (
                 mock.patch.dict(os.environ, {"STATE_DIRECTORY": tmp}),
                 mock.patch.object(vm, "container_runs", side_effect=OSError("down")),
+                mock.patch.object(vm, "domain_running", return_value=True) as running,
                 mock.patch.object(vm, "run") as run,
             ):
                 for expected in (0, 0, 1, 1, 1, 2):
                     with self.assertRaises(SystemExit):
                         vm.check()
                     self.assertEqual(run.call_count, expected)
+                running.return_value = False
+                with self.assertRaises(SystemExit):
+                    vm.check()
+                self.assertEqual(run.call_count, 3)
 
     def test_old_boot_files_fail_the_check_without_a_restart(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

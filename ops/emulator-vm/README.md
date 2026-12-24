@@ -18,7 +18,7 @@ host itself.
 |---|---|
 | `apiary-emulator-vm.service` | starts the VM at boot; rebuilds the boot files first if the pin or the host kernel changed |
 | `apiary-emulator-relay.socket`, `.service` | pass the socket on, as an unprivileged user |
-| `apiary-emulator-check.timer` | runs one container a minute; restarts the VM after three failures in a row; a failing check raises an alarm ([ops/alarms](../alarms/README.md)) |
+| `apiary-emulator-check.timer` | runs one container a minute; restarts the VM after three failures in a row, at once if it is gone; a failing check raises an alarm ([ops/alarms](../alarms/README.md)) |
 
 ## Install or update
 
