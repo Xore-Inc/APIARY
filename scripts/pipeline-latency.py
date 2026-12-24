@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Measure sensor-log-to-searchable latency and event loss (#3500).
 
-Appends synthetic http-honeypot events to a sensor log, waits for them in
-Elasticsearch and reconciles offered against indexed. Each event carries a
-TEST-NET source address and a path under /__latency/<run id>/.
+Writes synthetic http-honeypot events to standard output, which the caller
+appends to a sensor log, waits for them in Elasticsearch and reconciles offered
+against indexed. Each event carries a TEST-NET source address and a path under
+/__latency/<run id>/.
 
-Run it on the sensor host (it needs write access to the log). Both timestamps
-come from that host's clock; latency is only as fine as --poll.
+Run it on the sensor host, with standard output appended to the log. Both
+timestamps come from that host's clock; latency is only as fine as --poll. The
+result is written to standard error.
 
-  sudo scripts/pipeline-latency.py --log logs/http-honeypot/http.json \\
+  sudo sh -c 'scripts/pipeline-latency.py \\
     --es "docker exec <elasticsearch container> curl -s localhost:9200" \\
-    --count 1000 --rate 20
+    --count 1000 --rate 20 >> logs/http-honeypot/http.json'
 
 Delete the events afterwards with the _delete_by_query it prints.
 NEVER point --es at a published decoy port: the tool asks the cluster for its
@@ -127,7 +129,6 @@ def measure(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--log", required=True)
     ap.add_argument("--es", required=True, help="curl command ending in the Elasticsearch URL")
     ap.add_argument("--count", type=int, default=100)
     ap.add_argument("--rate", type=float, default=10, help="events per second")
@@ -136,24 +137,20 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if not (0 < args.count <= 10000 and args.rate > 0 and args.poll > 0):
         ap.error("--count must be 1 to 10000, --rate and --poll positive")
+    if sys.stdout.isatty():
+        ap.error("append standard output to the sensor log")
     es, run = shlex.split(args.es), uuid.uuid4().hex[:12]
     refuse_decoy(es)
-    with open(args.log, "a", encoding="utf-8") as log:
-
-        def append(line: str) -> None:
-            log.write(line + "\n")
-            log.flush()
-
-        result = measure(
-            append,
-            lambda: search(es, run, 10000),
-            run,
-            args.count,
-            args.rate,
-            args.poll,
-            args.timeout,
-        )
-    print(json.dumps({"run": run, "rate": args.rate, **result}))
+    result = measure(
+        lambda line: print(line, flush=True),
+        lambda: search(es, run, 10000),
+        run,
+        args.count,
+        args.rate,
+        args.poll,
+        args.timeout,
+    )
+    print(json.dumps({"run": run, "rate": args.rate, **result}), file=sys.stderr)
     print(
         f"cleanup: POST /{INDEX}/_delete_by_query {json.dumps({'query': query(run)})}",
         file=sys.stderr,

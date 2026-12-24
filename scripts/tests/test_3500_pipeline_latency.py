@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import unittest
 from pathlib import Path
@@ -46,6 +48,24 @@ class LatencyTests(unittest.TestCase):
 
         out = self.run_with(deliver)
         self.assertEqual((out["indexed"], out["missing"], out["duplicates"]), (8, 2, 1))
+
+    def test_standard_output_carries_the_events_and_nothing_else(self):
+        result = {"offered": 1, "indexed": 1, "missing": 0, "duplicates": 0}
+
+        def one_event(append, *_args):
+            append('{"path": "/x"}')
+            return result
+
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(bench, "refuse_decoy"),
+            mock.patch.object(bench, "measure", one_event),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(bench.main(["--es", "curl http://es"]), 0)
+        self.assertEqual(out.getvalue(), '{"path": "/x"}\n')
+        self.assertIn('"indexed": 1', err.getvalue())
 
     def test_the_decoy_is_refused_and_a_real_cluster_is_not(self):
         def answer(doc):
