@@ -7,7 +7,9 @@ This sends one small request per decoy to the public side, like any visitor,
 and records whether the answer was right. sensor-freshness-watch.py reads that
 record and looks up whether the event reached Elasticsearch.
 
-No logins, uploads or exploit strings. Each decoy is asked at random intervals
+No logins, uploads or exploit strings. The mail decoy is taken as far as a
+sender address and never given a message, so nothing can leave it. Each decoy is
+asked at random intervals
 of 40 to 90 minutes, in random order. The events are kept out of every
 statistic by the ingest pipeline (APIARY_PROBE_IPS).
 
@@ -58,6 +60,8 @@ class Decoy:
     send: Callable[[], bytes] | None = None  # None: the server speaks first
     event_port: int | None = None  # destination.port in its events
     until: bytes = b""  # read on until the answer holds this
+    udp: bool = False
+    then: tuple[bytes, ...] = ()  # further lines, each sent after a reply
 
 
 def starts(prefix: bytes) -> Callable[[bytes], bool]:
@@ -128,6 +132,34 @@ def enip_list_identity() -> bytes:
     return struct.pack("<HHII8sI", 0x63, 0, 0, 0, context, 0)
 
 
+def dns_query() -> bytes:
+    """An A query for a documentation name."""
+    header = struct.pack(">HHHHHH", random.randrange(1, 0xFFFF), 0x0100, 1, 0, 0, 0)
+    name = b"".join(bytes((len(part),)) + part for part in (b"www", b"example", b"com"))
+    return header + name + b"\0" + struct.pack(">HH", 1, 1)
+
+
+def dns_answer(answer: bytes) -> bool:
+    return len(answer) >= 12 and bool(answer[2] & 0x80)  # the response bit
+
+
+def snmp_get() -> bytes:
+    """SNMPv2c GetRequest for sysDescr.0 with the default read community."""
+
+    def tlv(tag: int, value: bytes) -> bytes:
+        return bytes((tag, len(value))) + value
+
+    request_id = tlv(2, struct.pack(">H", random.randrange(1, 0x7FFF)))
+    binding = tlv(0x30, tlv(6, bytes.fromhex("2b06010201010100")) + tlv(5, b""))
+    pdu = tlv(0xA0, request_id + tlv(2, b"\0") + tlv(2, b"\0") + tlv(0x30, binding))
+    return tlv(0x30, tlv(2, b"\x01") + tlv(4, b"public") + pdu)
+
+
+def printer_id() -> bytes:
+    """Ask a printer what it is; no print job."""
+    return b"\x1b%-12345X@PJL INFO ID\r\n\x1b%-12345X"
+
+
 def rdp_connect() -> bytes:
     """X.224 connection request with the protocol negotiation, no user name."""
     return bytes.fromhex("030000130ee000000000000100080003000000")
@@ -176,6 +208,34 @@ DECOYS: dict[str, Decoy] = {
         starts(b"HTTP/1."),
         send=http_get,
         event_port=8080,
+    ),
+    "mail": Decoy(
+        25,
+        "mailoney",
+        "an SMTP greeting",
+        starts(b"220 "),
+        event_port=25,
+        then=(
+            b"EHLO mail.example.org\r\n",
+            b"MAIL FROM:<postmaster@example.org>\r\n",
+            b"QUIT\r\n",
+        ),
+    ),
+    "ftp": Decoy(21, "dionaea", "an FTP greeting", starts(b"220 "), event_port=21),
+    "printer": Decoy(
+        9100, "dionaea", "a printer reply", lambda a: bool(a), send=printer_id, event_port=9100
+    ),
+    "dns": Decoy(
+        53, "dns-honeypot", "a DNS response", dns_answer, send=dns_query, event_port=53, udp=True
+    ),
+    "snmp": Decoy(
+        161,
+        "conpot",
+        "an SNMP response",
+        lambda a: a[:1] == b"\x30" and b"public" in a[:16],
+        send=snmp_get,
+        event_port=161,
+        udp=True,
     ),
     "modbus": Decoy(
         502, "conpot", "a Modbus read reply", modbus_answer, send=modbus_read, event_port=502
@@ -247,8 +307,18 @@ def read_conf(path: str) -> tuple[str, list[str]]:
     return target, enabled
 
 
+def ask_udp(decoy: Decoy, target: str) -> bytes:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(TIMEOUT)
+        sock.connect((target, decoy.port))
+        sock.send(decoy.send())
+        return sock.recv(2048)
+
+
 def ask(decoy: Decoy, target: str) -> bytes:
-    """One exchange over TCP. Raises OSError when nothing comes."""
+    """One exchange. Raises OSError when nothing comes."""
+    if decoy.udp:
+        return ask_udp(decoy, target)
     with socket.create_connection((target, decoy.port), timeout=TIMEOUT) as sock:
         if decoy.send:
             sock.sendall(decoy.send().replace(b"{host}", target.encode()))
@@ -258,6 +328,9 @@ def ask(decoy: Decoy, target: str) -> bytes:
             if not more:
                 break
             answer += more
+        for line in decoy.then:
+            sock.sendall(line)
+            sock.recv(1024)
         return answer
 
 

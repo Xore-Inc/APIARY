@@ -31,11 +31,42 @@ def stamp(minutes_ago: int) -> str:
     return (NOW - timedelta(minutes=minutes_ago)).isoformat()
 
 
-def test_no_decoy_that_stores_or_forwards_is_asked():
-    # mail, file transfer, DNS recursion and the Elasticsearch decoys are
-    # left to a later decision
-    left_out = {21, 25, 53, 69, 110, 143, 445, 9200, 9201}
+def test_only_the_decided_services_are_asked():
+    # Mail, FTP, DNS, printer and SNMP were decided 2026-12-24. TFTP, SMB,
+    # POP3, IMAP and the Elasticsearch decoys are not asked.
+    left_out = {69, 110, 143, 445, 9200, 9201}
     assert not left_out & {decoy.port for decoy in check.DECOYS.values()}
+
+
+def test_no_mail_is_ever_handed_over():
+    sent = b"".join(check.DECOYS["mail"].then).upper()
+    assert b"DATA" not in sent and b"RCPT" not in sent and b"BDAT" not in sent
+
+
+def test_a_mail_dialogue_waits_for_each_reply():
+    sock = mock.MagicMock()
+    sock.__enter__.return_value = sock
+    sock.recv.side_effect = [b"220 x\r\n", b"250 x\r\n", b"250 ok\r\n", b"221 bye\r\n"]
+    with mock.patch.object(check.socket, "create_connection", return_value=sock):
+        assert check.ask(check.DECOYS["mail"], "192.0.2.10") == b"220 x\r\n"
+    assert [c.args[0] for c in sock.sendall.call_args_list] == list(check.DECOYS["mail"].then)
+
+
+def test_a_udp_decoy_is_asked_with_one_datagram():
+    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    server.bind(("127.0.0.1", 0))
+
+    def once():
+        with server:
+            query, peer = server.recvfrom(512)
+            server.sendto(query[:2] + b"\x81\x80" + query[4:], peer)
+
+    threading.Thread(target=once, daemon=True).start()
+    decoy = check.Decoy(
+        server.getsockname()[1], "dns-honeypot", "x", check.dns_answer, check.dns_query, udp=True
+    )
+    with mock.patch.dict(check.DECOYS, {"t": decoy}):
+        assert check.one_check("t", "127.0.0.1")["ok"] is True
 
 
 @pytest.mark.parametrize(

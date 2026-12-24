@@ -296,10 +296,11 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
 
   Switch off: delete the conf file. If the sender's address changes, its
   events are no longer recognised and the watch reports the missing events:
-  delete the conf, then update both places. Not asked yet, because their
-  decoy stores or forwards what it gets, or the check needs a credential:
-  mail (25, 110, 143), file transfer (21, 69, 445), DNS (53), printing (9100),
-  the LLM-backed web decoys, SNMP (161) and the two Elasticsearch decoys.
+  delete the conf, then update both places. Mail, FTP, DNS, printing and SNMP
+  are asked too (`mail`, `ftp`, `dns`, `printer`, `snmp`). The mail check gives
+  a sender address and stops: it never names a recipient or sends a message,
+  so no mail can leave. Not asked: TFTP (69), SMB (445), POP3 and IMAP (110,
+  143), the LLM-backed web decoys and the two Elasticsearch decoys.
 
 - **"Which commit is actually deployed?"** → `revision` on `/livez`, plus
   the image label. See below.
