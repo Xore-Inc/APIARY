@@ -29,6 +29,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # build time (build-essential above already covers it, verified against
 # this same base image, 2026-08-01 -- no separate package needed).
 
+# The last line takes the newest setuptools again (#5251): only the ssdeep build
+# needs the old one, nothing in the image imports it at run time, and setuptools
+# 80 has findings that are fixed since.
+
 # lief is pinned like every other tool here (#2072): an unpinned install is
 # exactly the "one version drift from breaking" risk this container exists to
 # prevent -- lief crossed its 1.0 major boundary, and server.py talks to its
@@ -37,7 +41,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # version under test and the version shipped cannot drift apart.
 RUN pip install --no-cache-dir -U pip 'setuptools<81' wheel six cffi \
     && pip install --no-cache-dir --no-build-isolation ssdeep \
-    && pip install --no-cache-dir py-tlsh lief==1.0.0 flare-capa==9.4.0 flare-floss==3.1.1
+    && pip install --no-cache-dir py-tlsh lief==1.0.0 flare-capa==9.4.0 flare-floss==3.1.1 \
+    && pip install --no-cache-dir -U setuptools
 
 # capa-rules must match capa's own version exactly (Mandiant's own
 # requirement -- rule schema drifts between releases). Pinned by tag and
