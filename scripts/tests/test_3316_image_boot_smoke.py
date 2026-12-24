@@ -794,7 +794,9 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # configuration, which its own build loads (`nginx -t`); its stack
         # healthcheck covers boot, so it is not smoked.
         # Four fewer since #4111: apiary-sandbox publishes its four images.
-        self.assertEqual(len(rows), 49, "the build matrix changed size")
+        # #5272 added the threat-cidrs-refresh row: a script loop, whose stack
+        # healthcheck covers boot as well.
+        self.assertEqual(len(rows), 50, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
         self.assertEqual(smoked, {"backend-service"})
 

@@ -107,6 +107,8 @@ images:
     context: arcane/home/honeypot-hellpot/hellpot
   - image: geoipupdate
     context: arcane/home/honeypot-init/geoipupdate
+  - image: threat-cidrs-refresh
+    context: arcane/home/honeypot-init/threat-cidrs
   - image: honeyfs-implant
     context: arcane/home/honeypot-cowrie/honeyfs-implant
   - image: mailoney
