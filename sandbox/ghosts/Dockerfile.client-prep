@@ -11,7 +11,7 @@
 # ghosts_net, so it has no CA to trust. The vendored files stay byte-for-byte
 # upstream (see vendor/ghosts-src/VENDORED.md). Build context is
 # sandbox/ghosts, like Dockerfile.api-prep.
-FROM ghcr.io/xore-inc/base-dotnet-sdk:10.0.405@sha256:a2db738625b6ebd7e91aa90dfa4903522854006c11be8b0d0e1a48cd69136453 AS dev
+FROM ghcr.io/xore-inc/base-dotnet-sdk:10.0.405@sha256:ad51ecc298093090edb8359abe8536e092057fd6d58fc0d627d5ebb6b858878d AS dev
 
 COPY vendor/ghosts-src/Ghosts.Client.Universal/. /app/Ghosts.Client.Universal
 COPY vendor/ghosts-src/Ghosts.Domain/. /app/Ghosts.Domain
