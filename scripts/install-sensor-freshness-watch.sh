@@ -9,6 +9,9 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 sudo -n install -m 0755 "$here/sensor-freshness-watch.py" /usr/local/libexec/apiary-sensor-freshness-watch.py
+# #3478: the decoy check's sender, and the directory its record lives in.
+sudo -n install -m 0755 "$here/apiary-decoy-check.py" /usr/local/libexec/apiary-decoy-check.py
+sudo -n install -d -m 0755 /var/lib/apiary-decoy-check
 sudo -n install -m 0644 "$here/sensor-freshness-watch.service" /etc/systemd/system/sensor-freshness-watch.service
 sudo -n install -m 0644 "$here/sensor-freshness-watch.timer" /etc/systemd/system/sensor-freshness-watch.timer
 sudo -n systemctl daemon-reload

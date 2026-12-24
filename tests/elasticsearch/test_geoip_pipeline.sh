@@ -133,7 +133,7 @@ sed -n "${body_start},${body_end}p" "$src_root/arcane/home/honeypot-init/analysi
 # same real TEST-NET-2 convention as the rest of this file's fixtures below,
 # not a real address, so this test's own "home_net" IS the address the
 # simulate fixtures below deliberately trigger the swap against.
-sed 's#__ES_HOME_NET_JSON__#["198.51.100.1"]#' "$tmp/pipeline.json.tmpl" >"$tmp/pipeline.json"
+sed 's#__ES_HOME_NET_JSON__#["198.51.100.1"]#; s#__ES_PROBE_IPS__#203.0.113.250#' "$tmp/pipeline.json.tmpl" >"$tmp/pipeline.json"
 
 python3 -c "import json; json.load(open('$tmp/pipeline.json'))" ||
   fail "extracted pipeline body is not valid JSON -- extraction line range needs updating"
@@ -707,6 +707,33 @@ for log in mqtt_connect mqtt_publish mqtt_subscribe; do
     fail "a Zeek $log.log record did not get its connection's keys (got: '$result', want '$want')"
 done
 pass "Zeek's MQTT logs carry the flow and session keys of their connection (dashboard#574)"
+
+# #3478: the decoy check's own requests are kept in a family of their own,
+# whatever shipped them.
+simulate_index() {
+  # simulate_index <_source json> -> "<_index> <source.ip>"
+  curl -fsS -X POST "$es_url/_ingest/pipeline/geoip-honeypot/_simulate" \
+    -H 'Content-Type: application/json' \
+    --data-binary "{\"docs\":[{\"_index\":\"usual\",\"_source\":$1}]}" |
+    python3 -c "
+import json, sys
+doc = json.load(sys.stdin)['docs'][0]['doc']
+print(doc['_index'], doc['_source'].get('source', {}).get('ip', '-'))
+"
+}
+when='"@timestamp":"2026-12-24T07:00:00.000Z"'
+own="decoy-check-v1-2026.12.01 -"
+for shipped in \
+  '"honeypot":{"sensor":"multipot","src_ip":"203.0.113.250","port":6379}' \
+  '"suricata":{"eve":{"event_type":"flow","src_ip":"203.0.113.250","src_port":4000,"dest_ip":"198.51.100.1","dest_port":502}}' \
+  '"portbridge":{"src_ip":"203.0.113.250","dst_port":502}'; do
+  result="$(simulate_index "{$when,$shipped}")"
+  [ "$result" = "$own" ] || fail "an event of the decoy check was not moved (got: '$result')"
+done
+result="$(simulate_index "{$when,\"honeypot\":{\"sensor\":\"multipot\",\"src_ip\":\"203.0.113.251\",\"port\":6379}}")"
+[ "$result" = "usual 203.0.113.251" ] ||
+  fail "a neighbouring address was treated as our own check (got: '$result')"
+pass "the decoy check's events have their own index, everything else stays"
 
 echo
 echo "all geoip-honeypot pipeline tests passed"

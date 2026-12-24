@@ -257,6 +257,8 @@ services:
       # anyone noticed. Failing safe is right; failing safe and unmonitored is
       # how a regression lives for a day.
       - PUBLIC_IP=${PUBLIC_IP:-}
+      # #3478: sender addresses of the decoy check; their events get their own index.
+      - APIARY_PROBE_IPS=${APIARY_PROBE_IPS:-}
     volumes:
       - ./analysis/elasticsearch-setup.sh:/usr/local/bin/elasticsearch-setup.sh:ro
       - /etc/apiary/es-ca:/etc/apiary/es-ca:ro

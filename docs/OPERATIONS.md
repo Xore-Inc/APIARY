@@ -272,6 +272,35 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
   reports at once when Zeek says that a log writer ended. A new index family or
   kind field belongs in `KIND_SOURCES` in `scripts/sensor-freshness-watch.py`,
   and in the `apiary_freshness` role in `ops/elasticsearch/security.json`.
+- **"Does a decoy that looks healthy still work from outside?"** → the same
+  unit (#3478). Before its check it runs `scripts/apiary-decoy-check.py`,
+  which asks each enabled decoy one ordinary question at its public port (no
+  login, upload or exploit string; each decoy every 40 to 90 minutes, in
+  random order). The watch reports a decoy whose last two checks had no right
+  answer, or no event in `decoy-check-v1-*` within 10 minutes, with its name,
+  port, what was expected and what came. Those events have an index family of
+  their own, so no statistic, alert, model or export reads them.
+
+  Switch on, in this order:
+  1. Roles: `scripts/es-security-provision.py` from the current
+     `ops/elasticsearch/security.json` (without the new index family the
+     shipper's writes are refused).
+  2. Put the sender's public address in `APIARY_PROBE_IPS` in the
+     `honeypot-init` `.env` and run its `elasticsearch-setup` job. The same
+     address must be in the backend's `self_ips` secret, which the reporter
+     reads too.
+  3. `scripts/install-sensor-freshness-watch.sh`, then write
+     `/etc/apiary/decoy-check.conf` (root): `target = <public address>` and
+     `enabled = ssh, modbus`. Add names from `DECOYS` in the script as each is
+     proven live.
+
+  Switch off: delete the conf file. If the sender's address changes, its
+  events are no longer recognised and the watch reports the missing events:
+  delete the conf, then update both places. Not asked yet, because their
+  decoy stores or forwards what it gets, or the check needs a credential:
+  mail (25, 110, 143), file transfer (21, 69, 445), DNS (53), printing (9100),
+  the LLM-backed web decoys, SNMP (161) and the two Elasticsearch decoys.
+
 - **"Which commit is actually deployed?"** → `revision` on `/livez`, plus
   the image label. See below.
 
