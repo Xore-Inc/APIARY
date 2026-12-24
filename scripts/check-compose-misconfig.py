@@ -172,12 +172,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "reporter",
         "C005",
     ): "the same reporter as a stack (#4806): reads root-owned logs for the report; DAC_READ_SEARCH only",
-    # --- privileged on purpose ---
-    (
-        "arcane/home/honeypot-tanner/compose.yml",
-        "tanner_docker",
-        "C001",
-    ): "a disposable nested Docker daemon for the emulators; never replaced by a bind of the host socket (comment in the file)",
     # --- not secrets ---
     (
         "swarm/stacks/llm-worker/stack.yml",

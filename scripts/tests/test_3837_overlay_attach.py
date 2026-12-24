@@ -341,7 +341,7 @@ class RepoTest(unittest.TestCase):
     def test_every_compose_service_on_a_swarm_overlay_is_listed(self):
         """vps/ compose runs on the VPS; every other compose file on the homeserver."""
         found = list(compose_overlay_users(swarm_overlays()))
-        self.assertTrue(found, "expected at least hp-tanner-docker and the VPS socats")
+        self.assertTrue(found, "expected at least the VPS socats")
         for path, container, net in found:
             cfg, cfg_path = (self.vps, VPS_CONFIG) if path.parts[0] == "vps" else (self.cfg, CONFIG)
             listed = {(n, x) for n, t in cfg.targets.items() for x in t.start_nets}

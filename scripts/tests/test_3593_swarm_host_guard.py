@@ -254,10 +254,13 @@ class SelfHealTest(unittest.TestCase):
         resolv = self.dir / "resolv.conf"
         resolv.write_text("nameserver 192.0.2.53\n")
         command = (*self.guard, "", str(tasks))
-        self.assertEqual(self.run_script(command, RESOLV_CONF=str(resolv)), 0)
+        self.assertEqual(
+            self.run_script(command, RESOLV_CONF=str(resolv), TASK_IFS="docker_gwbridge br-second"),
+            0,
+        )
         chains = self.chains()["iptables"]
         forward = chains["APIARY-SWARM-HOST"]
-        for bridge in ("docker_gwbridge", "br-tanner"):
+        for bridge in ("docker_gwbridge", "br-second"):
             allowed = forward.index(
                 f"-i {bridge} -m conntrack --ctstate NEW --ctproto udp "
                 "--ctorigdst 192.0.2.53 --ctorigdstport 53 -j RETURN"
@@ -269,11 +272,6 @@ class SelfHealTest(unittest.TestCase):
                 self.assertLess(allowed, dropped)
         # A deny row is about other machines; it never opens anything here.
         self.assertNotIn("10.8.0.3", str(chains["APIARY-SWARM-INPUT"]))
-
-    def test_tanners_compose_bridge_has_the_name_the_guard_knows(self) -> None:
-        compose = (ROOT / "arcane/home/honeypot-tanner/compose.yml").read_text()
-        self.assertIn("com.docker.network.bridge.name: br-tanner\n", compose)
-        self.assertIn("TASK_IFS:-docker_gwbridge br-tanner}", GUARD.read_text())
 
     def test_the_repo_task_list_names_no_management_port(self) -> None:
         listed = [
