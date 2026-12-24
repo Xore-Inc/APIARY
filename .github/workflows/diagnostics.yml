@@ -192,14 +192,9 @@ jobs:
           # org.opencontainers.image.revision), and scripts/verify-deploy.sh
           # compares what is running against what is newest.
           #
-          # The expected revision is $GITHUB_SHA. The clone is this job's own
-          # checkout, because the host has no usable one: deploy.yml's
-          # rsync into $stack carries --exclude .git/ (see its own step), and
-          # Arcane's directory sync has no .git either. On a schedule trigger
-          # GITHUB_SHA is the default branch's head, which is exactly the
-          # "newest merge" this has to be measured against. For the same
-          # reason --behind-days is 0 here: the day-count needs main's history,
-          # and this checkout is one commit deep.
+          # The backend image is built by apiary-backend, so the expected revision is the
+          # head of that repository's main, read from a clone of its own (#5342).
+          # --behind-days is 0: how old a deploy may be is not judged here.
           #
           # --same-path (#4995): CI keeps the backend image when its sources
           # did not change, so the newest image can carry an older revision.
@@ -227,10 +222,15 @@ jobs:
             backend_img=$(docker inspect -f '{{.Image}}' "$backend_c" 2>/dev/null) || true
             backend_img=${backend_img:-no-running-backend-api-task}
             healthz_cmd="docker exec $backend_c sh -c 'h=\${LISTEN_ADDR%:*}; case \$h in \"\"|0.0.0.0|\"[::]\") h=127.0.0.1 ;; esac; curl -sf http://\$h:\${LISTEN_ADDR##*:}/healthz'"
-            if stamp=$("$verify" --warn-only --repo-root "$GITHUB_WORKSPACE" \
-              --same-path arcane/home/honeypot-dashboard/backend-service \
+            # Built by apiary-backend, so its main is what the revision is compared with.
+            backend_repo=$RUNNER_TEMP/apiary-backend
+            rm -rf "$backend_repo"
+            git clone -q --filter=blob:none --no-checkout \
+              https://github.com/Xore-Inc/apiary-backend.git "$backend_repo" || true
+            if stamp=$("$verify" --warn-only --repo-root "$backend_repo" \
+              --same-path backend-service \
               --healthz-exec "$healthz_cmd" \
-              --image "$backend_img" --behind-days 0 "$GITHUB_SHA" 2>&1); then
+              --image "$backend_img" --behind-days 0 2>&1); then
               printf '%s\n' "$stamp" | tee -a "$GITHUB_STEP_SUMMARY"
             else
               stamp_rc=$?
@@ -241,7 +241,7 @@ jobs:
                 report "findings above: the running revision is not verifiably the expected one"
               fi
             fi
-            report 'PASS means the running binary was built from the backend sources on main.'
+            report 'PASS means the running binary was built from the backend sources on apiary-backend's main.'
             report 'A finding means it was not; "not stamped" means the image was built'
             report 'without --build-arg GIT_SHA. Neither reddens this run.'
           fi

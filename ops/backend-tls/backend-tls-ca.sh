@@ -1,6 +1,6 @@
 #!/bin/sh
 # backend-tls-ca.sh: the private CA for the backend's mutual-TLS listeners
-# (#3577, transport decision on #3870). Runbook: docs/BACKEND-TLS.md.
+# (#3577, transport decision on #3870). Runbook: apiary-backend's docs/BACKEND-TLS.md.
 #
 # Runs as root on the homeserver. The CA key never leaves CA_DIR: it is not
 # mounted into a container, copied to another host or committed. Leaf keys

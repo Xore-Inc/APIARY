@@ -48,7 +48,7 @@ User names, commands, file names and answers from a language model can all conta
 
 - **People** sign in through Keycloak with a password and a one-time code. The code is set up at the first login and is mandatory for every account (`CONFIGURE_TOTP` is a default action; the browser login requires the second factor). Passkeys are offered as well. Details: [Keycloak operations](../KEYCLOAK-OPERATIONS.md).
 - **Roles decide what a person may do.** Signing in to the dashboard needs the `access` role. Changing things needs `admin`; a viewer can only read, and every write from a viewer is refused.
-- **The dashboard** asks Keycloak again about once a minute (`RECHECK_INTERVAL_MS`), so a removed role or a disabled account takes effect quickly. Its requests to the backend carry the signed-in user's identity, valid for 60 seconds. The backend holds only the public key, so it can check a signature but not create one. Details: [backend trust boundary](../BACKEND-TRUST-BOUNDARY.md).
+- **The dashboard** asks Keycloak again about once a minute (`RECHECK_INTERVAL_MS`), so a removed role or a disabled account takes effect quickly. Its requests to the backend carry the signed-in user's identity, valid for 60 seconds. The backend holds only the public key, so it can check a signature but not create one. Details: [backend trust boundary](https://github.com/Xore-Inc/apiary-backend/blob/main/docs/BACKEND-TRUST-BOUNDARY.md).
 - **Machines** have their own keys with a fixed list of routes. Workers don't serve the API at all.
 - **Each program that uses Elasticsearch** has its own account, over TLS. Details: [Elasticsearch security](../elasticsearch-security.md).
 

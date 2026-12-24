@@ -8,7 +8,7 @@
 > code path it names — `dashboard/sandbox.go`, `ghidra.go`,
 > `dashboard/static/hp-adminlte.js` — is Go-era and no longer exists: the Go
 > dashboard was deleted at #1628 (2026-08-22). The equivalents are now Rust in
-> `arcane/home/honeypot-dashboard/backend-service/src/` (`artifacts.rs`,
+> `backend-service/src/` (`artifacts.rs`,
 > `report_pdf.rs`). The method below is unchanged and still current.
 
 Open CodeQL alerts are tracked in

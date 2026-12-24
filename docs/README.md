@@ -41,7 +41,7 @@ kind of truth it holds.
 | [KEYCLOAK-OPERATIONS.md](KEYCLOAK-OPERATIONS.md) | identity-tier administration |
 | [elasticsearch-security.md](elasticsearch-security.md) | Elasticsearch security and TLS: the CA, per-consumer users and roles, how consumers connect, rollback and rotation (#3981) |
 | [aikido-local-scans.md](aikido-local-scans.md) | local Aikido scans on every commit and push: the hooks, tooling and credentials, fail-open choice, bypass log, PR-body line (#4190) |
-| [BACKEND-TRUST-BOUNDARY.md](BACKEND-TRUST-BOUNDARY.md) | backend credentials, actor assertions, enforcement modes; install/rotate/revoke/rollback |
+| [BACKEND-TRUST-BOUNDARY.md](https://github.com/Xore-Inc/apiary-backend/blob/main/docs/BACKEND-TRUST-BOUNDARY.md) | backend credentials, actor assertions, enforcement modes; install/rotate/revoke/rollback |
 | [READINGS.md](READINGS.md) | readings: the plain sentence beside a recorded line, made by fixed rules in the backend; how to add a rule, coverage |
 | [vps/SSH-ACCESS.md](vps/SSH-ACCESS.md) | signing in to the public server: two ways in, how to check them, and what to do after a reinstall |
 | [CI-CD.md](CI-CD.md) | how CI validates and ships changes |

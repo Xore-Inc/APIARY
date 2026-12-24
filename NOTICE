@@ -18,17 +18,6 @@ sandbox/ghosts/vendor/ghosts-src/
   Ghosts.Api/wwwroot/lib/fontawesome/LICENSE.txt (icons CC BY 4.0, fonts
   SIL OFL 1.1, code MIT). Vendoring notes: VENDORED.md in the same directory.
 
-arcane/home/honeypot-dashboard/backend-service/assets_pdf/fonts/
-  The two typefaces of the PDF reports, as static instances without layout
-  tables, embedded in every report.
-  Schibsted Grotesk (regular, semibold). Copyright 2023 The Schibsted-Grotesk
-  Project Authors (https://github.com/schibsted/schibsted-grotesk).
-  Atkinson Hyperlegible Mono (regular). Copyright 2020-2024 The Atkinson
-  Hyperlegible Mono Project Authors
-  (https://github.com/googlefonts/atkinson-hyperlegible-next-mono).
-  Both under the SIL Open Font License 1.1: SchibstedGrotesk-OFL.txt and
-  AtkinsonHyperlegibleMono-OFL.txt in the same directory.
-
 vps/p0f/
   p0f v3 as packaged by telekom-security/tpotce (docker/p0f).
   Copyright (C) 2012 Michal Zalewski. GNU Lesser General Public License

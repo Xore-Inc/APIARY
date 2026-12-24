@@ -190,7 +190,7 @@ way.** A probe that can block on Elasticsearch converts that dependency's
 outage into a restart loop of a container that was never the problem. The
 image's own comment on the `HEALTHCHECK` line says this too. `/healthz` is
 kept as an alias because the port-test harness
-(`arcane/home/honeypot-dashboard/port-tests/lib.sh`) and the ops scripts
+(`port-tests/lib.sh` in apiary-backend) and the ops scripts
 already use that name; it is a rename-with-a-twist, not a rename.
 
 ### Worker loops that write files (#3719)
@@ -338,19 +338,19 @@ the image label, and an expected revision — which it takes from `origin/main`
 in a real clone, or from an argument:
 
 ```console
-# On a host with a clone of apiary, the full check:
-scripts/verify-deploy.sh --healthz-exec \
+# With a clone of apiary-backend beside this one, the full check:
+scripts/verify-deploy.sh --repo-root ../apiary-backend --healthz-exec \
   'docker exec $(docker ps -qf name=backend-api_api) curl -sf http://127.0.0.1:8081/healthz' \
   --image "$(docker service inspect backend-api_api --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}')"
 
 # Without one, name the expected revision yourself:
-scripts/verify-deploy.sh --behind-days 0 "$(git rev-parse origin/main)" \
+scripts/verify-deploy.sh --behind-days 0 "$(git -C ../apiary-backend rev-parse origin/main)" \
   --healthz-exec 'docker exec $(docker ps -qf name=backend-api_api) curl -sf http://127.0.0.1:8081/healthz'
 ```
 
 CI keeps an image whose sources did not change (#4995), so the newest image can
 carry the revision of an earlier commit. Add
-`--same-path arcane/home/honeypot-dashboard/backend-service` to accept that when
+`--same-path backend-service` to accept that when
 the sources are the same in both commits.
 
 The dashboard (Xore-Inc/apiary-dashboard) carries its revision in the image

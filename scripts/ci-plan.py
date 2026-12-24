@@ -28,7 +28,6 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[1]
 
 ES_SETUP = "arcane/home/honeypot-init/analysis/elasticsearch-setup.sh"
-BACKEND = "arcane/home/honeypot-dashboard/backend-service/"
 
 DRAFT = ("scripts-and-compose", "python-checks")
 QUICK = (*DRAFT, "repository-tests")
@@ -38,13 +37,6 @@ QUICK = (*DRAFT, "repository-tests")
 # paths the tests name.
 AREAS: dict[str, tuple[str, ...]] = {
     "go": (),
-    "backend-service": (
-        BACKEND,
-        ES_SETUP,
-        "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/",
-        "scripts/service-identity",
-        "swarm/stacks/vps-portbridge/",
-    ),
     "elasticsearch-tests": ("analysis/tests/", ES_SETUP),
     "keycloak-tests": (
         "arcane/home/honeypot-keycloak/",
@@ -164,11 +156,6 @@ def verdict(needs: dict, planned: list[str], draft: bool) -> list[str]:
         errors.append("plan: did not succeed, so nothing says which jobs had to run")
     if not planned or set(planned) - set(jobs()):
         errors.append(f"plan: not a usable list of jobs: {planned}")
-    # The backend job has a twin for GitHub-hosted runners; one of them runs.
-    twin = results.pop("backend-service-cloud", "skipped")
-    if twin != "skipped":
-        own = results.get("backend-service")
-        results["backend-service"] = twin if own == "skipped" else f"{own} and {twin}"
     for job in jobs():
         want = "success" if job in planned else "skipped"
         got = results.pop(job, "missing from the gate's needs")

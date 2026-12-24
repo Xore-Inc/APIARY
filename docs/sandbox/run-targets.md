@@ -7,7 +7,7 @@ alone), #4224 (image inventory, software sets, locales).
 
 The run dialog enables an option only when the backend honours it. The source of
 truth is the per-route capability list in
-`arcane/home/honeypot-dashboard/backend-service/src/run_options.rs`, made live by
+`backend-service/src/run_options.rs`, made live by
 the host readiness probe (`scripts/analyzer-readiness-probe.py`).
 
 ## URL targets and the Browser-only check (#4221)

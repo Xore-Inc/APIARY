@@ -32,19 +32,6 @@ updates:
         group-by: dependency-name
     labels: [dependencies, go]
 
-  - package-ecosystem: cargo
-    directory: /arcane/home/honeypot-dashboard/backend-service
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:35"
-      timezone: Europe/Berlin
-    groups:
-      backend-compatible:
-        patterns: ["*"]
-        update-types: [minor, patch]
-    labels: [dependencies]
-
   # #154 phase 4: was only these 7 (a leftover of gomod's own directory
   # list above, never extended past it) -- every other Dockerfile in this
   # tree got zero automated base-image update coverage at all. Now every
@@ -64,12 +51,10 @@ updates:
       - /analysis/ghidra/service
       - /arcane/home/honeypot-payload-analysis/analysis/yara
       - /auth-events-worker
-      - /arcane/home/honeypot-dashboard/backend-service
       - /portbridge
       - /arcane/home/honeypot-utilities/reporter
       - /sandbox/ghosts
       - /sandbox/windows/gateway/inetsim
-      - /arcane/home/honeypot-dashboard/services-adapter
       - /vps/p0f
       - /vps/portbridge
     schedule:

@@ -669,9 +669,9 @@ malware analysis, ATT&CK techniques and one indicator per IOC) and
 UUIDv5 of the run's key and the generator version, and their times are the
 run's own, so the same record always gives the same files. Only IOCs the run
 observed in a malicious run are marked `to_ids`; ones the static analysis named
-are labelled `static`. CI validates the golden exports in
+are labelled `static`. CI of apiary-backend validates the golden exports in
 `backend-service/src/run_exports_golden/` with the OASIS STIX 2.1 validator and
-MISP's event schema and type/category table (`scripts/validate-run-exports.py`),
+MISP's event schema and type/category table ([`validate-run-exports.py`](https://github.com/Xore-Inc/apiary-backend/blob/main/scripts/validate-run-exports.py)),
 and a backend test keeps those files equal to what the code renders.
 
 ## Captured-payload queue and dashboard export

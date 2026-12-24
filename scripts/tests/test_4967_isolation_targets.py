@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 import unittest
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "ops/swarm"))
+import module_pins  # noqa: E402
+
 VERIFIERS = (
     ROOT / "sandbox" / "netgw" / "verify-netgw.py",
     ROOT / "sandbox" / "cape" / "verify-cape-isolation.py",
@@ -33,7 +37,7 @@ def internal_services(path: Path) -> tuple:
 
 
 def stack_port(stack: str, service: str) -> int:
-    doc = yaml.safe_load((ROOT / "swarm" / "stacks" / stack / "stack.yml").read_text())
+    doc = yaml.safe_load(module_pins.stack_text(ROOT, stack) or "")
     return int(doc["services"][service]["environment"]["LISTEN_ADDR"].rsplit(":", 1)[1])
 
 

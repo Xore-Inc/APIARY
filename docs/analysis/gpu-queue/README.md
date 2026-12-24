@@ -155,7 +155,7 @@ container. Staleness bounds: summary
 `vault-rag`, the call is not streamed, so an abort lands before the job starts
 or not at all.
 
-**Dashboard** (`arcane/home/honeypot-dashboard/backend-service/src/gpu_queue.rs`,
+**Dashboard** (`backend-service/src/gpu_queue.rs`,
 routes `/api/v1/gpu-queue`, `/api/v1/gpu-queue/page` and
 `/api/v1/gpu-queue/{job_id}/abort`): the payload workbench's "GPU queue"
 section reads `/page` (ES-only `search_index` against `gpu-job-queue`): 20

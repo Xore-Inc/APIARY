@@ -310,7 +310,7 @@ class SelfHealTest(unittest.TestCase):
                 seen += 1
                 for closed in denied:
                     self.assertFalse(net.overlaps(closed), f"{name}: {net} overlaps {closed}")
-        self.assertGreater(seen, 50)
+        self.assertGreater(seen, 30)
 
     def test_the_units_retry_and_then_raise_the_alarm(self) -> None:
         for unit in (SERVICE, PRECISION_SERVICE, WG_SERVICE):

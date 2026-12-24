@@ -6,7 +6,7 @@
 > `ghidra.go`, `sandbox_submit.go`, `dashboard/ui/`), describes the Go dashboard
 > that was deleted at #1628. The same phases were re-implemented in the Rust
 > `backend-service` under
-> `arcane/home/honeypot-dashboard/backend-service/src/` and the
+> `backend-service/src/` and the
 > `frontend-next` routes; current route table is `main.rs` (`POST
 > /api/v1/ghidra/submit`, `GET /api/v1/ghidra/{sha}`,
 > `GET /api/v1/ghidra-callgraph/{sha}`, `GET /api/v1/revdeck/{sha}`), and

@@ -22,7 +22,7 @@ The mapping, display name -> username, comes from files you hand it:
                          text, one `display name<TAB>username` per line
                          (`#` comments and blank lines ignored).
   --keycloak-users FILE  the JSON `kcadm.sh get users -r apiary` prints (see
-                         docs/BACKEND-TRUST-BOUNDARY.md). The display name is
+                         apiary-backend's docs/BACKEND-TRUST-BOUNDARY.md). The display name is
                          firstName + lastName, as Keycloak's `name` claim is;
                          a user with neither already shows as the username.
 

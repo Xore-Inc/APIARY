@@ -709,6 +709,10 @@ if [ -d "$REPO_DIR/docs" ]; then
       missing+=("runbooks of the analysis (repo/modules/apiary-analysis/)")
       log "ERROR: REQUIRED item missing: ${missing[-1]}"
     fi
+    if ! module_runbooks apiary-backend README.md docs scripts stacks; then
+      missing+=("runbooks of the backend (repo/modules/apiary-backend/)")
+      log "ERROR: REQUIRED item missing: ${missing[-1]}"
+    fi
   fi
   # Keep only what a human reads or runs during a rebuild.
   find "$staging/repo" -type f \

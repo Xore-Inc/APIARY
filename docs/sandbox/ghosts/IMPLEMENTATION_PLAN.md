@@ -130,7 +130,7 @@ Two constraints specific to this chain:
 - **Host-side GHOSTS sandbox worker** (systemd path unit) — [#328]
   - Watches `GHOSTS_SANDBOX_REQUEST_DIR` for `{hash}.request` files
     written by the backend-service's
-    [`workbench_orchestrator.rs`](../../../arcane/home/honeypot-dashboard/backend-service/src/workbench_orchestrator.rs)
+    [`workbench_orchestrator.rs`](https://github.com/Xore-Inc/apiary-backend/blob/main/backend-service/src/workbench_orchestrator.rs)
     "windows-ghosts" analyzer — a deliberately opt-in-only Workbench
     selection, never auto-routed to by payload classification
   - `process-ghosts-web-requests.sh` resolves the hash against the same

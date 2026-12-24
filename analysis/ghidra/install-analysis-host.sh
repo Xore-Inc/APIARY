@@ -372,5 +372,5 @@ python3 "$target/models/model-governance.py" check-runtime \
 
 say "done"
 echo "The queue is served to the dashboard by the backend-api stack"
-echo "(swarm/stacks/backend-api), which mounts the spools created above."
+echo "(backend-api in apiary-backend), which mounts the spools created above."
 systemctl --no-pager --plain is-active honeypot-ghidra-worker.path

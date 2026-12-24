@@ -17,11 +17,13 @@ import urllib.parse
 import pytest
 import yaml
 
-STACKS = pathlib.Path(__file__).resolve().parents[2] / "swarm" / "stacks"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "ops/swarm"))
+import module_pins  # noqa: E402
 
 
 def _stack(name):
-    return yaml.safe_load((STACKS / name / "stack.yml").read_text(encoding="utf-8"))
+    return yaml.safe_load(module_pins.stack_text(ROOT, name) or "")
 
 
 def _network_names(stack_name, stack, service):

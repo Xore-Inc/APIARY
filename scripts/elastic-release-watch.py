@@ -14,8 +14,8 @@ available than what the compose files pin today.
 Every tracked file in the repository is scanned for an Elastic image pin
 (#3995), not just two Compose files. The Compose files (honeypot-elk and
 honeypot-init) are only part of it: the live Swarm stacks
-(swarm/stacks/elasticsearch, swarm/stacks/kibana), the weekly schemathesis
-workflow and the analysis/tests harnesses each pin the image too, and the
+(swarm/stacks/elasticsearch, swarm/stacks/kibana)
+and the analysis/tests harnesses each pin the image too, and the
 watcher used to see none of them. A pin that drifts in any of those places
 must be seen here, not discovered by accident. All pins for one image must be
 byte-identical (tag *and* digest); a divergence is reported as a failure, not

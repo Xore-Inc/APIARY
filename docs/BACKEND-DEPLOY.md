@@ -13,19 +13,14 @@ more.
    That repository builds, tests and publishes both images, as
    `ghcr.io/xore-inc/honeypot-backend-service:sha-<commit>` and
    `honeypot-services-adapter:sha-<commit>`. It builds an image only when its
-   sources changed. A backend change merged in APIARY is no longer built.
-2. **Read the digest.** After a build, CI there pushes a branch that pins the new
-   digests in its own stack files; take them from that branch. With GHCR
-   credentials, `docker buildx imagetools inspect
-   ghcr.io/xore-inc/honeypot-backend-service:sha-<commit> --format
-   '{{.Manifest.Digest}}'` gives the same value.
-3. **Re-pin in a PR.** Replace the digest in **both**
-   `swarm/stacks/backend-api/stack.yml` and
-   `swarm/stacks/backend-workers/stack.yml`; the adapter digest only when the
-   adapter changed. `scripts/tests/test_3592_worker_stacks.py` fails when the
-   API and the workers would run different backend builds. Interim deploys
-   use the `sha-` build of the merged commit; releases are batched
-   (no release per fix).
+   sources changed.
+2. **Pin the digest there.** CI pushes a branch `bump/images-<run>` with the new
+   digests in all stack files. `tools/bump-pr.sh Xore-Inc/apiary-backend` in
+   apiary-build opens the pull request; the tests refuse different builds for the
+   API and the workers. Releases are batched (no release per fix).
+3. **Raise the pin here** only when ports, subnets or stack names changed, or when a
+   check in this repository should read the newer files:
+   `scripts/apiary_modules.py update apiary-backend` ([MODULES.md](MODULES.md)).
 4. **Deploy after the merge**, API first, then the workers:
 
    ```bash
@@ -106,8 +101,8 @@ Elasticsearch and held an old service credential.
 
    Then revert the re-pin commit on `main`: until that is merged, the next
    `deploy` or sync applies the new digest again.
-2. **Any older digest:** put it into `swarm/stacks/backend-api/stack.yml` and
-   `swarm/stacks/backend-workers/stack.yml` in a PR (the digests are in the
+2. **Any older digest:** put it into `stacks/backend-api/stack.yml` and
+   `stacks/backend-workers/stack.yml` of apiary-backend in a PR (the digests are in the
    files' git history, and GHCR keeps the images), then `stackctl deploy` both
    stacks after the merge.
 

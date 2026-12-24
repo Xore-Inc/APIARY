@@ -29,14 +29,6 @@ DOC_PATH = REPO_ROOT / "docs" / "ARCHITECTURE.md"
 DYNAMIC_YML = REPO_ROOT / "vps" / "traefik" / "dynamic.yml"
 SELF_RELPATH = "tests/docs/test_2353_fix.py"
 
-# #3592 (2026-12-21): the backend serving path is the swarm stack
-# backend-api (the dashboard itself lives in Xore-Inc/apiary-dashboard); the
-# two Compose projects that served the backend before hold only the
-# stopped `legacy` rollback copies now.
-DASHBOARD_COMPOSE_FILES = [
-    "swarm/stacks/backend-api/stack.yml",
-]
-
 # Old false claim the fix must remove.
 STALE_CLAIM = "the only compose profile in the repo is"
 
@@ -107,20 +99,6 @@ def test_stale_only_profile_claim_is_gone():
         f"{DOC_PATH} still claims {STALE_CLAIM!r} -- eight distinct "
         "compose profile groups exist repo-wide (#2353), not one."
     )
-
-
-def test_dashboard_serving_path_actually_has_no_profile_gating():
-    """The one part of the old claim that was true must stay true, and
-    must be what the rewritten sentence actually asserts."""
-    for relpath in DASHBOARD_COMPOSE_FILES:
-        path = REPO_ROOT / relpath
-        assert path.is_file(), f"{relpath} not found"
-        live = _live_profile_names(path.read_text(encoding="utf-8"))
-        assert not live, (
-            f"{relpath} carries a live `profiles:` key ({live}) -- "
-            f"{DOC_PATH} claims the dashboard serving path has no "
-            "profile gating left"
-        )
 
 
 def test_doc_enumeration_matches_real_repo_inventory():
