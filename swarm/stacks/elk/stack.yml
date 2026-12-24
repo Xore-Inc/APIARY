@@ -217,12 +217,18 @@ services:
         # #3170: seed before the loop so a cold start against a large
         # backlog never reads as dead before the first pass can finish.
         touch /tmp/.pcap-sync-heartbeat
+        # #5272: the heartbeat stands still while a copy fails, so a folder
+        # this user cannot write turns the service unhealthy.
+        failed=0
+        beat() { [ "$$before$$failed" != 00 ] || touch /tmp/.pcap-sync-heartbeat; }
         while true; do
+          before=$$failed
+          failed=0
           newest=$$(ls -t /src 2>/dev/null | head -1)
           for f in /src/*.pcap.*; do
             # #3170: per-file, not per-pass -- a long in-flight pass must
             # never read as a wedged loop.
-            touch /tmp/.pcap-sync-heartbeat
+            beat
             [ -e "$$f" ] || continue
             n=$$(basename "$$f")
             [ "$$n" = "$$newest" ] && continue
@@ -253,7 +259,7 @@ services:
               # file that was never staged, every pass forever, since a
               # failed cp never creates /dst/$$n to mark the file done.
               # Nothing to stage for an empty file; write it directly.
-              : > "/dst/$$n"
+              : > "/dst/$$n" || { failed=1; continue; }
               touch -r "$$f" "/dst/$$n" 2>/dev/null
               continue
             fi
@@ -270,7 +276,11 @@ services:
             # dd exits without producing it; falls through to retry next
             # pass instead of cp failing against a path never created.
             if [ -e "$$stage" ] && [ "$$have" -ge "$$size" ]; then
-              cp -p "$$stage" "/dst/$$n" && touch -r "$$f" "/dst/$$n" 2>/dev/null
+              if cp -p "$$stage" "/dst/$$n"; then
+                touch -r "$$f" "/dst/$$n" 2>/dev/null
+              else
+                failed=1
+              fi
               rm -f "$$stage"
             fi
           done
@@ -300,7 +310,7 @@ services:
           # /src is fresh -- /src freshness alone can't tell a live sync
           # loop from one wedged mid-pass (e.g. on a stuck du/mount), so a
           # hang here previously read healthy forever.
-          touch /tmp/.pcap-sync-heartbeat
+          [ "$$failed" -ne 0 ] || touch /tmp/.pcap-sync-heartbeat
           sleep 30
         done
     environment:
@@ -325,8 +335,10 @@ services:
       timeout: 20s
       retries: 3
       start_period: 60s
+    # The owner of both folders (log-init chowns /dst to it), so no
+    # DAC_OVERRIDE (#5272).
+    user: "998:998"
     cap_drop: [ALL]
-    cap_add: [DAC_OVERRIDE]
     deploy:
       <<: *deploy
       update_config:
