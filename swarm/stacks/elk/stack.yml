@@ -161,7 +161,7 @@ services:
       labels: *labels
 
   evebox:
-    image: ghcr.io/xore-inc/base-evebox:0.32.0@sha256:25b955f1ec416ec8845d1d0705655fabf3ab3d2d9243bb506c74d3fb6ad61e82
+    image: ghcr.io/xore-inc/base-evebox:0.32.0@sha256:af3f5233ce116d2c8badd15b5f1992254484f774f5cff25e0b692e15011baf15
     user: "65534:65534"
     command:
       - sh
