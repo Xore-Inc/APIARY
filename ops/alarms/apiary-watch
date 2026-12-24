@@ -62,7 +62,13 @@ case ${1:-} in
   nightly-images) exec python3 scripts/nightly-image-build.py ;;
   host-updates) exec python3 scripts/host-updates-watch.py ;;
   # GitHub Actions may not open pull requests here, so this host does it.
-  base-image-repin) exec bash scripts/open-base-image-repin-pr.sh --auto ;;
+  base-image-repin)
+    rc=0
+    bash scripts/open-base-image-repin-pr.sh --auto || rc=$?
+    # The same for the product images of the nightly build (#5240).
+    bash scripts/open-base-image-repin-pr.sh --auto --images || rc=$?
+    exit "$rc"
+    ;;
   *)
     echo "usage: apiary-watch NAME (a row of watches.txt)" >&2
     exit 2

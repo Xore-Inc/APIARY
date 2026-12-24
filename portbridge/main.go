@@ -1,3 +1,7 @@
+// Listen with plain TCP, as before: go 1.24 or newer in go.mod would otherwise
+// turn on Multipath TCP for net.Listen.
+//go:debug multipathtcp=0
+
 // portbridge — forward many TCP/UDP ports in a single container.
 //
 // It replaces a pile of one-per-port `socat` services. Rules are read from the

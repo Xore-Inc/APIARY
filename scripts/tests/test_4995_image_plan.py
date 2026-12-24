@@ -315,6 +315,8 @@ class WorkflowContract(unittest.TestCase):
             "scripts/install-homeserver.sh",
         }
         for step in self.steps:
+            if step.get("if") == "inputs.full":
+                continue  # the nightly comparison (#5240): it judges no image
             code = re.sub(r"(?m)^\s*#.*$", "", step.get("run", ""))
             for script in re.findall(r"scripts/[\w./-]+\.(?:sh|py)", code):
                 if script in no_effect:
