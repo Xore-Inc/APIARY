@@ -39,6 +39,9 @@ has another name, put that name in the second column. A host whose list the
 collector should read also needs a row under `hosts` in
 `/etc/apiary/alarm-collect.json` on the backup host.
 
+Another installer may add its own service to `/etc/apiary/alarm-units.txt`. With a
+drop-in of another name its entry stays when ours runs again.
+
 A service that exits 1 to say "I found something" and keeps its own issue does
 not belong in the list.
 

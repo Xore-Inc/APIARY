@@ -288,11 +288,12 @@ def arcane_image_drift(stacks_root: Path) -> str | None:
 
 
 # #2764: fixed deployed path, not this checkout's sibling file -- the
-# sudoers NOPASSWD grant (scripts/github-ci-runner/install-ci-runner.sh)
+# sudoers NOPASSWD grant (scripts/github-ci-runner/install-deploy-runner.sh)
 # matches this exact interpreter + script path, and a self-hosted runner's
 # checkout directory is not guaranteed stable the way this root-owned
 # install location is. scripts/compose-project-state.py is that same file's
-# source of truth -- re-run install-ci-runner.sh after changing it.
+# source of truth -- re-run install-deploy-runner.sh
+# --helpers-only after changing it.
 PRIVILEGED_HELPER = "/opt/github-ci-runner-helpers/compose-project-state.py"
 
 
@@ -657,16 +658,9 @@ def sweep(
 FAILING_STREAK_DURATION_THRESHOLD_S = int(
     os.environ.get("FAILING_STREAK_DURATION_THRESHOLD_S", str(60 * 60))
 )
-# REVIEW-A/#3030: /tmp is sticky (mode-protected against other users
-# deleting your files) but a file inside it is still owned by whichever of
-# the four github-ci-runner{,-2,-3,-4} users happened to create it, at
-# whatever mode that user's umask left it -- confirmed live at 0644 owned by
-# a single user, EACCES for every other runner's write. install-ci-runner.sh
-# provisions this dir mode 2775 root:compose-drift-ro (same group every
-# runner user is already in for the privileged sudo helper) so any runner
-# can create or update the file; _save_streak_state() below still chmods
-# each write explicitly since the setgid bit only fixes new files' group
-# ownership, not their permission bits.
+# REVIEW-A/#3030: not in /tmp, where the file belongs to whichever account
+# wrote it first. install-deploy-runner.sh gives this directory to the
+# deployment runner's account, which runs the watch.
 FAILING_STREAK_STATE_FILE = Path(
     os.environ.get(
         "FAILING_STREAK_STATE_FILE", "/var/lib/compose-drift-watch/failing-streak-state.json"

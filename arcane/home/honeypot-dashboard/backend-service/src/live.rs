@@ -195,4 +195,15 @@ mod credential_view_tests {
         assert!(!accounts.contains("Live-Pa55"), "{accounts}");
         assert!(accounts.contains("root"));
     }
+
+    #[tokio::test]
+    async fn a_decoy_s_request_is_a_row_without_its_credentials() {
+        let hits = vec![json!({"_id": "e2", "_index": "honeypot-v2", "_source": {
+            "@timestamp": "2026-12-01T10:00:00Z", "event": {"sensor": "http-honeypot"},
+            "honeypot": {"sensor": "http-honeypot", "method": "POST", "path": "/login", "username": "root",
+                "headers": {"Authorization": "Basic Live-Pa55"}, "body": "user=root&password=Live-Pa55"}
+        }})];
+        let accounts = crate::credential_view::scope(true, async { render_rows(&hits) }).await.join("\n");
+        assert!(accounts.contains("/login") && !accounts.contains("Live-Pa55"), "{accounts}");
+    }
 }

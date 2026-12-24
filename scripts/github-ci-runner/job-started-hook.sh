@@ -38,3 +38,32 @@ case "$workflow_ref" in
   *@refs/heads/main | *@refs/tags/v*) ;;
   *) deny "the workflow file is not the one of main or a release tag" ;;
 esac
+
+# Start on an empty work folder and without the previous job's settings.
+"$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/job-clean.sh" ||
+  deny "the work folder could not be emptied"
+
+# Give the empty work folder main's git objects from the host's own copy
+# (git-objects-update.sh), so that the checkout fetches only what is newer.
+# Without a copy, or if anything here fails, the checkout downloads it all.
+objects="${CI_GIT_OBJECTS_DIR:-/var/lib/github-runner-data/git-objects}"
+workspace="${GITHUB_WORKSPACE:-}"
+seed() {
+  local sha
+  flock -s -w 20 9 || return 1
+  sha="$(cat "$objects/main.git/refs/heads/main" 2>/dev/null)" ||
+    sha="$(sed -n 's# refs/heads/main$##p' "$objects/main.git/packed-refs")"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+  git init -q -b main "$workspace" &&
+    git -C "$workspace" remote add origin "https://github.com/$GITHUB_REPOSITORY" &&
+    cp -r --reflink=auto --no-preserve=mode,ownership "$objects/main.git/objects/." "$workspace/.git/objects/" &&
+    git -C "$workspace" update-ref refs/remotes/origin/main "$sha" &&
+    git -C "$workspace" update-ref --no-deref HEAD "$sha"
+}
+if [[ "${GITHUB_REPOSITORY:-}" == Xore-Inc/APIARY && -r "$objects/lock" &&
+  "$workspace" =~ /_work/[^/]+/[^/]+$ && -d "$workspace" ]]; then
+  seed 9<"$objects/lock" || {
+    echo "job-started hook: no local git objects, the checkout downloads them" >&2
+    rm -rf "$workspace/.git"
+  }
+fi
