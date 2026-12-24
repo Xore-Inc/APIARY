@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import socket
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -51,6 +52,18 @@ class GuestTests(unittest.TestCase):
         self.assertNotIn("tcp://", start)
         self.assertIn("--host=unix:///var/run/docker.sock", start)
         self.assertIn("VSOCK-LISTEN:%d," % vm.VSOCK_PORT, start)
+        self.assertIn("EXEC:/usr/local/bin/tanner-sandbox-accept,nofork", start)
+
+    def test_the_guest_turns_an_ordinary_port_away(self) -> None:
+        script = (GUEST / "accept").read_text().replace("exec socat", "echo reached #")
+        for port, code in (("700", 0), ("1023", 0), ("1024", 1), ("60000", 1)):
+            result = subprocess.run(
+                ["sh", "-c", script], env={"SOCAT_PEERPORT": port}, capture_output=True
+            )
+            self.assertEqual(result.returncode, code, port)
+        self.assertEqual(
+            subprocess.run(["/bin/sh", "-c", script], env={}, capture_output=True).returncode, 1
+        )
 
 
 class PinTests(unittest.TestCase):
@@ -81,6 +94,7 @@ class SocketTests(unittest.TestCase):
         )
         tmpfiles = (HERE / "apiary-emulator.tmpfiles.conf").read_text()
         self.assertIn(f"d {os.path.dirname(vm.SOCKET)} 0750 root 65534", tmpfiles)
+        self.assertIn("d /run/apiary-emulator 0700 root root", tmpfiles)
 
     def test_relay_passes_both_directions_and_the_end(self) -> None:
         client, inside = socket.socketpair()

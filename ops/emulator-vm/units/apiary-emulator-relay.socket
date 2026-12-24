@@ -2,9 +2,10 @@
 Description=Container engine socket of the emulator VM (ops/emulator-vm)
 
 [Socket]
-ListenStream=/run/apiary-emulator/docker.sock
-# Only the analysis service's user (nobody in its image) may open it, and only
-# its container has the directory mounted.
+ListenStream=/run/apiary-emulator/engine/docker.sock
+# Only the analysis service's user (nobody in its image) may open it. The parent
+# directory is closed to every host account, and only its container has this one
+# mounted.
 SocketUser=65534
 SocketGroup=65534
 SocketMode=0600

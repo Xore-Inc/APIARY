@@ -107,7 +107,7 @@ stack:
             read_only: true
           # #5201: the engine socket of the emulator VM (ops/emulator-vm).
           - type: bind
-            source: /run/apiary-emulator
+            source: /run/apiary-emulator/engine
             target: /run/apiary-emulator
             read_only: true
           - type: tmpfs

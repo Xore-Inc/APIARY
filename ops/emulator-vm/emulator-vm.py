@@ -12,10 +12,12 @@ EMULATOR_VM_NAME, _CID, _SOCKET and _IMAGE override the defaults for a second
 instance next to the running one.
 """
 
+import errno
 import http.client
 import json
 import os
 import pathlib
+import random
 import shutil
 import socket
 import subprocess
@@ -27,7 +29,7 @@ from xml.sax.saxutils import escape
 
 NAME = os.environ.get("EMULATOR_VM_NAME", "emulator-vm")
 CID = int(os.environ.get("EMULATOR_VM_CID", "4242"))
-SOCKET = os.environ.get("EMULATOR_VM_SOCKET", "/run/apiary-emulator/docker.sock")
+SOCKET = os.environ.get("EMULATOR_VM_SOCKET", "/run/apiary-emulator/engine/docker.sock")
 IMAGE_FILE = pathlib.Path("/etc/apiary/emulator-vm-image.txt")
 ROOT = pathlib.Path("/var/lib/apiary-emulator-vm") / NAME
 VSOCK_PORT = 2375
@@ -343,10 +345,25 @@ def check() -> None:
 # --- relay ------------------------------------------------------------------
 
 
+def bind_low_port(connection: socket.socket) -> None:
+    """The guest answers only a port below 1024, which takes a capability."""
+    ports = list(range(512, 1024))
+    random.shuffle(ports)
+    for port in ports:
+        try:
+            connection.bind((socket.VMADDR_CID_ANY, port))
+            return
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+    raise OSError(errno.EADDRINUSE, "no free port below 1024")
+
+
 def vsock() -> socket.socket:
     connection = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     connection.settimeout(10)
     try:
+        bind_low_port(connection)
         connection.connect((CID, VSOCK_PORT))
     except OSError:
         connection.close()
