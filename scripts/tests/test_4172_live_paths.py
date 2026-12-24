@@ -38,7 +38,7 @@ SHELL_WORKERS = {
     "sandbox/windows/process-windows-web-requests.sh": "/var/lib/honeypot-windows-sandbox",
     "sandbox/ghosts/run_pending.sh": "/var/lib/honeypot-ghosts-sandbox",
     "sandbox/ghosts/process-ghosts-web-requests.sh": "/var/lib/honeypot-ghosts-sandbox",
-    "analysis/github/process-github-requests.sh": "/var/lib/honeypot-github",
+    "analysis/github/process-github-requests.sh": "/etc/honeypot-github.env",
 }
 
 
@@ -102,6 +102,42 @@ class GuardFailsABadTest(unittest.TestCase):
             "--network apiary-es",
         )
 
+    def test_looking_at_a_live_path_fails_whether_or_not_it_exists(self):
+        # TARGET exists on no machine: exists() and friends only call stat,
+        # which raises no audit event. The guard must not depend on the disk.
+        calls = (
+            "os.path.exists(P)",
+            "os.path.isdir(P)",
+            "os.path.isfile(P)",
+            "os.path.islink(P)",
+            "os.access(P, os.R_OK)",
+            "__import__('pathlib').Path(P).is_dir()",
+            "__import__('pathlib').Path(P).is_file()",
+            "__import__('pathlib').Path(P).exists()",
+            "os.stat(path=P)",
+        )
+        for call in calls:
+            with self.subTest(call):
+                self.setUp()
+                body = f"P = {TARGET!r}\ntry:\n    {call}\nexcept OSError:\n    pass"
+                self.assert_caught(self.bad_test(body))
+
+    def test_the_wrapped_calls_still_do_their_work(self):
+        result = self.bad_test(
+            "import shutil, tempfile\n"
+            "assert shutil.rmtree.avoids_symlink_attacks\n"
+            "assert os.stat in os.supports_dir_fd and os.stat in os.supports_follow_symlinks\n"
+            "with tempfile.TemporaryDirectory() as d:\n"
+            "    os.mkdir(os.path.join(d, 'a'))\n"
+            "    open(os.path.join(d, 'a', 'x'), 'w').close()\n"
+            "    shutil.copytree(os.path.join(d, 'a'), os.path.join(d, 'b'))\n"
+            "    self.assertTrue(os.path.isfile(os.path.join(d, 'b', 'x')))\n"
+            "    shutil.rmtree(os.path.join(d, 'b'))\n"
+            "    self.assertFalse(os.path.exists(os.path.join(d, 'b')))"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.run_python(str(GUARD), "check").returncode, 0)
+
     def test_a_hermetic_test_passes(self):
         result = self.bad_test(
             "import tempfile\nwith tempfile.TemporaryDirectory() as d:\n"
@@ -152,6 +188,25 @@ class WorkersRefuseUnderCI(unittest.TestCase):
                 result = self.run_worker(["bash", str(ROOT / name)])
                 self.assertEqual(result.returncode, 78, result.stderr)
                 self.assertIn(f"(#4172): {path}", result.stderr)
+
+    def test_the_github_handler_also_refuses_a_live_spool(self):
+        # Its settings file is judged first; with that one elsewhere, the spool is.
+        with tempfile.TemporaryDirectory() as folder:
+            env = {
+                "PATH": os.environ["PATH"],
+                "CI": "true",
+                "GITHUB_ANALYSIS_ENV_FILE": os.path.join(folder, "none.env"),
+            }
+            result = subprocess.run(
+                ["bash", str(ROOT / "analysis/github/process-github-requests.sh")],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 78, result.stderr)
+        self.assertIn("(#4172): /var/lib/honeypot-github", result.stderr)
 
     @unittest.skipIf(os.geteuid() == 0, "without the refusal this would run as root")
     def test_python_workers_refuse_their_default_paths(self):
