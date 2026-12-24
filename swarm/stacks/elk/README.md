@@ -17,6 +17,11 @@ volume (swarm jobs re-run forever on this cluster, #4910).
   in the guard list, and the VPS edge-evebox and edge-arkime stacks reach them
   over the hub as before.
 
+`arkime-viewer` runs as `nobody:daemon`, like `arkime-capture` (#5272). The
+files it reads are world readable and nothing changes its owner; the stack file
+gives it its two secrets as that user. The recording volume is mounted read
+only. Way back: the previous revision.
+
 ## Secrets (once, from stdin)
 
 ```bash
