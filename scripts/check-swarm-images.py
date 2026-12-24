@@ -81,6 +81,14 @@ EXEMPT_CONTEXTS: dict[str, str] = {
 # make two repositories push the same image.
 PUBLISHED_ELSEWHERE = {
     "endlessh-honeypot": "Xore-Inc/apiary-sensors",
+    "auth-events-worker": "Xore-Inc/apiary-analysis",
+    "ghidra": "Xore-Inc/apiary-analysis",
+    "ghidra-statictools": "Xore-Inc/apiary-analysis",
+    "llm-worker": "Xore-Inc/apiary-analysis",
+    "ml-worker": "Xore-Inc/apiary-analysis",
+    "revdeck": "Xore-Inc/apiary-analysis",
+    "vault-worker": "Xore-Inc/apiary-analysis",
+    "yara-scanner": "Xore-Inc/apiary-analysis",
     "backend-service": "Xore-Inc/apiary-backend",
     "services-adapter": "Xore-Inc/apiary-backend",
     "ghosts-api": "Xore-Inc/apiary-sandbox",
