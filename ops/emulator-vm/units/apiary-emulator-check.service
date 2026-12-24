@@ -1,0 +1,8 @@
+[Unit]
+Description=Run one container in the emulator VM, restart the VM after 3 failures (ops/emulator-vm)
+
+[Service]
+Type=oneshot
+StateDirectory=apiary-emulator-check
+ExecStart=/usr/local/libexec/apiary-emulator-vm check
+TimeoutStartSec=5min

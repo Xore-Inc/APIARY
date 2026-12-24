@@ -1,0 +1,19 @@
+[Unit]
+Description=Small VM for the web emulator's containers (ops/emulator-vm)
+# docker is only needed when the boot files are rebuilt, for a new image or kernel.
+Wants=docker.service
+After=docker.service virtqemud.socket libvirtd.service
+StartLimitIntervalSec=30min
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/apiary-emulator-vm start
+ExecStop=/usr/local/libexec/apiary-emulator-vm stop
+TimeoutStartSec=10min
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
