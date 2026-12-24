@@ -1,8 +1,6 @@
 # #4806 (#3587 phase D, step 1): honeypot-payload-analysis (payload-dedupe and
-# yara-scanner) as a stack pinned to the homeserver. Same containers as the
-# services of the same names in arcane/home/honeypot-payload-analysis/compose.yml,
-# which stay defined there as the rollback under the legacy profile (see
-# README.md next to this file).
+# yara-scanner) as a stack pinned to the homeserver. Same containers as under
+# Compose before.
 #
 # Differences a stack forces, and what covers them:
 # - `network_mode: none` has no swarm equivalent (a service can't join `none`,

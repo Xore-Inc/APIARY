@@ -1,0 +1,268 @@
+#!/usr/bin/python3
+"""File integrity and malware checks of a host. They only report: nothing here
+deletes, moves, quarantines or changes a file it looks at.
+
+  apiary-host-guard init              take the current files as the baseline
+  apiary-host-guard integrity         compare the system files with the baseline
+  apiary-host-guard malware [--full]  scan what changed in two days, or everything
+  apiary-host-guard show              the open findings (names stay on the host)
+  apiary-host-guard ack integrity|malware   findings looked at, start clean again
+
+A run with open findings exits 1, so the unit alarm (ops/alarms) opens an issue
+that names the unit and nothing else. It stays open until `ack`.
+
+A file that a package update replaced is not a finding: it belongs to an
+installed package and still matches that package's checksum.
+Settings: /etc/apiary/aide.conf, /etc/apiary/malware-scan.conf. Root only.
+"""
+
+import argparse
+import datetime
+import itertools
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+STATE = Path("/var/lib/apiary-host-guard")
+AIDE_CONF = "/etc/apiary/aide.conf"
+SCAN_CONF = Path("/etc/apiary/malware-scan.conf")
+BATCH = 50_000
+UNITS = {
+    "integrity": ["apiary-file-integrity.service"],
+    "malware": ["apiary-malware-scan.service", "apiary-malware-scan-full.service"],
+}
+
+
+def run(args, ok=(0,), timeout=None):
+    out = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout)
+    if ok is not None and out.returncode not in ok:
+        raise SystemExit(f"{args[0]} exited {out.returncode}: {out.stderr.strip()[-400:]}")
+    return out
+
+
+def findings_file(kind):
+    return STATE / f"findings-{kind}.json"
+
+
+def load(kind):
+    path = findings_file(kind)
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def finish(kind, found):
+    """Add to the open findings. 1 while any is open."""
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    known = load(kind)
+    for name, what in found.items():
+        known.setdefault(name, {"what": what, "first": now})
+    if known:
+        findings_file(kind).write_text(json.dumps(known, indent=1, sort_keys=True))
+        print(f"{len(known)} open finding(s), {len(found)} in this run: apiary-host-guard show")
+        return 1
+    print("nothing to report")
+    return 0
+
+
+# --- integrity ----------------------------------------------------------------
+
+
+def package_broken(paths):
+    """The paths that no installed package vouches for."""
+    owner = {}
+    for path in paths:
+        out = run(["rpm", "-qf", "--qf", "%{NAME}\\n", path], ok=None)
+        if out.returncode == 0:
+            owner[path] = out.stdout.split()[0]
+    altered = set()
+    for package in sorted(set(owner.values())):
+        for line in run(
+            ["rpm", "-V", "--nomtime", "--nodeps", package], ok=None
+        ).stdout.splitlines():
+            altered.add(line[line.index("/") :] if "/" in line else line)
+    return {p for p in paths if p not in owner or p in altered or real(p) in altered}
+
+
+def real(path):
+    return os.path.realpath(path)
+
+
+def integrity():
+    out = run(["aide", "--config", AIDE_CONF, "--check"], ok=range(8))
+    report = json.loads(out.stdout) if out.stdout.strip() else {}
+    found = {}
+    for key in ("added", "changed"):
+        paths = list(report.get(key, {}))
+        for path in package_broken(paths):
+            found[path] = key
+    # What a package update took away is not in any package any more. Under /etc
+    # and in the key folders a missing file is always worth a look.
+    for path in report.get("removed", {}):
+        if not path.startswith(("/usr/", "/boot/")):
+            found[path] = "removed"
+    code = finish("integrity", found)
+    if out.returncode and not found:
+        rebase()  # package updates only
+    return code
+
+
+def rebase():
+    run(["aide", "--config", AIDE_CONF, "--init"])
+    (STATE / "aide.db.new.gz").replace(STATE / "aide.db.gz")
+
+
+# --- malware ------------------------------------------------------------------
+
+
+def scan_settings():
+    """The rows of malware-scan.conf by their first word."""
+    rows = [r.split("#", 1)[0].split(None, 1) for r in SCAN_CONF.read_text().splitlines()]
+    settings = {"scan": [], "skip": [], "weekly": [], "night-max": ["100M"], "full-hours": ["11"]}
+    for kind, value in (r for r in rows if len(r) == 2):
+        settings[kind].append(value.strip())
+    return settings
+
+
+def file_list(full, target):
+    """Regular files below the scan paths, sorted. Never crosses into another
+    file system, never enters a skipped path."""
+    conf = scan_settings()
+    command = ["find", *[p for p in conf["scan"] if os.path.isdir(p)], "-xdev"]
+    for path in conf["skip"] + ([] if full else conf["weekly"]):
+        command += ["-path", path, "-prune", "-o"]
+    command += ["-type", "f", "-size", "-100M" if full else f"-{conf['night-max'][-1]}"]
+    if not full:
+        command += ["-ctime", "-2"]
+    # A line break in a name would split it into two entries of the list.
+    command += ["!", "-name", "*\n*", "-print"]
+    with open(target, "w") as out:
+        subprocess.run(command, stdout=out, stderr=subprocess.DEVNULL)
+    subprocess.run(
+        ["sort", "-S", "200M", "-T", STATE, "-o", target, target],
+        env={**os.environ, "LC_ALL": "C"},
+        check=True,
+    )
+
+
+def batches(listing, after):
+    """The names behind `after`, in portions: a stopped scan loses only one."""
+    with open(listing, "rb") as names:
+        rest = (n for n in names if n.rstrip(b"\n") > after)
+        while batch := list(itertools.islice(rest, BATCH)):
+            yield batch
+
+
+def clamscan(batch, seconds):
+    """Findings of one portion, or None when the time is up."""
+    with tempfile.NamedTemporaryFile(dir=STATE, prefix="batch-") as names:
+        names.writelines(batch)
+        names.flush()
+        try:
+            # 2 = some files could not be read (they vanished); the summary tells
+            # whether the scan itself worked.
+            out = run(
+                ["clamscan", "--infected", "--stdout", f"--file-list={names.name}"],
+                ok=None,
+                timeout=seconds,
+            )
+        except subprocess.TimeoutExpired:
+            return None
+    if "SCAN SUMMARY" not in out.stdout or not re.search(r"Known viruses: [1-9]", out.stdout):
+        raise SystemExit(f"clamscan exited {out.returncode}: {out.stderr.strip()[-400:]}")
+    matches = (re.fullmatch(r"(.+): (\S+) FOUND", line) for line in out.stdout.splitlines())
+    return {m[1]: m[2] for m in matches if m}
+
+
+def malware(full):
+    # A failed signature update is no reason to skip the scan, old signatures are.
+    fresh = run(["freshclam", "--quiet"], ok=None)
+    database = max((p.stat().st_mtime for p in Path("/var/lib/clamav").glob("*.c?d")), default=0)
+    age = (time.time() - database) / 86400
+    if age > 7:
+        raise SystemExit(f"signatures are {age:.0f} days old: {fresh.stderr.strip()[-200:]}")
+    # The full scan stops after `full-hours` and goes on there the next time.
+    position, passed = STATE / "full-position", STATE / "full-passed"
+    end = time.monotonic() + float(scan_settings()["full-hours"][-1]) * 3600 if full else None
+    after = position.read_bytes() if full and position.exists() else b""
+    if full and not passed.exists():
+        passed.touch()
+    done = 0
+    with tempfile.NamedTemporaryFile(dir=STATE, prefix="files-") as listing:
+        file_list(full, listing.name)
+        for batch in batches(listing.name, after):
+            left = max(1, end - time.monotonic()) if full else None
+            found = clamscan(batch, left)
+            if found is None:
+                print(f"time is up: {done} files scanned, the next full scan goes on from there")
+                days = (time.time() - passed.stat().st_mtime) / 86400
+                if days > 35:
+                    raise SystemExit(f"no complete full scan for {days:.0f} days")
+                return finish("malware", {})
+            if found:
+                finish("malware", found)
+            done += len(batch)
+            if full:
+                position.write_bytes(batch[-1].rstrip(b"\n"))
+    print(f"{done} files scanned")
+    if full:
+        position.unlink(missing_ok=True)
+        passed.touch()
+    return finish("malware", {})
+
+
+def ack(kind):
+    if kind == "integrity":
+        rebase()
+    findings = findings_file(kind)
+    if findings.exists():
+        with open(STATE / "acknowledged.log", "a") as log:
+            entry = {
+                "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                "by": os.environ.get("SUDO_USER", "root"),
+                "kind": kind,
+                "findings": load(kind),
+            }
+            log.write(json.dumps(entry) + "\n")
+        findings.unlink()
+    for unit in UNITS[kind]:
+        subprocess.run(["systemctl", "reset-failed", unit], stderr=subprocess.DEVNULL)
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("init", "integrity", "show"):
+        sub.add_parser(name)
+    sub.add_parser("malware").add_argument("--full", action="store_true")
+    sub.add_parser("ack").add_argument("kind", choices=sorted(UNITS))
+    args = parser.parse_args()
+
+    os.umask(0o077)
+    STATE.mkdir(parents=True, exist_ok=True)
+    tools = {"init": ["aide"], "integrity": ["aide"], "malware": ["clamscan", "freshclam"]}
+    for tool in tools.get(args.command, []):
+        if not shutil.which(tool):
+            raise SystemExit(f"{tool} is not installed")
+    if args.command == "init":
+        rebase()
+        return 0
+    if args.command == "integrity":
+        return integrity()
+    if args.command == "malware":
+        return malware(args.full)
+    if args.command == "ack":
+        return ack(args.kind)
+    print(json.dumps({kind: load(kind) for kind in UNITS}, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

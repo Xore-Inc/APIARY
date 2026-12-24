@@ -657,6 +657,11 @@ A public route that stops answering, a systemd service that keeps failing and a
 host that goes silent each open one `ops-alarm` issue, which closes itself. How it
 works and how to give a service an alarm: [`ops/alarms/README.md`](../ops/alarms/README.md).
 
+Host basics (security updates, file integrity, malware scan, password rules):
+[`ops/host-baseline/README.md`](../ops/host-baseline/README.md). SSH and bans:
+[`ops/ssh/README.md`](../ops/ssh/README.md). When something looks wrong:
+[`INCIDENT-PLAN.md`](INCIDENT-PLAN.md).
+
 ## Disk space monitoring
 
 `hp-disk-space-monitor` (`arcane/home/honeypot-utilities/analysis/disk-space-check.sh`)
@@ -736,297 +741,12 @@ the log. The log line to look for is
 candidates to containers that also carry that label. It exists to exercise
 the real script against throwaway containers.
 
-## Pausing decoys to free host CPU (#3135)
+## Pausing decoys to free the host (#3135, #3590)
 
 When a benchmark or training leg needs more headroom than the homeserver has,
-pause the decoy stacks, run the leg, resume them afterwards. The
-classification and the command list both live in
-[`scripts/honeypot-pause.sh`](../scripts/honeypot-pause.sh) — this section is
-the reasoning behind the table it carries, and the two measured facts that
-make the procedure different from a one-liner.
-
-```bash
-scripts/honeypot-pause.sh list                          # the table, with reasons
-scripts/honeypot-pause.sh pause honeypot-elasticpot     # pause (gate first)
-scripts/honeypot-pause.sh status                        # what is paused, in order
-scripts/honeypot-pause.sh resume                        # reverse order, verified
-```
-
-### Read this before you expect it to free RAM
-
-**`docker pause` frees CPU, not RAM.** The issue says "free RAM/CPU"; only
-the CPU half is true. Measured on 2026-09-27, cgroup v2 `memory.current` for
-`hp-elasticpot` was `36,339,712` B running and `36,360,192` B while paused —
-it went *up* 20 KiB. `docker pause` freezes the cgroup (the kernel stops
-scheduling its tasks) but keeps the memory charged to it. For real RAM you
-want `docker stop`, which is a different and more destructive operation: it
-tears down the container, so in-container state and live sessions are gone
-unless they are on a volume. This script does **not** substitute `stop` for
-`pause` — the issue specifies `pause`, and silently substituting a more
-destructive call is not a call this script gets to make on its own. If a leg
-is genuinely RAM-bound, that is a separate decision with its own rollback.
-
-So the honest summary of what a pause buys you: CPU scheduling, and the
-*appearance* of a dark decoy. On a CPU-starved leg that is real. On a
-RAM-starved leg it is close to nothing.
-
-### Where `autoheal=true` actually does something (#3578)
-
-The label restarts nothing by itself. It is read by an autoheal container
-(`willfarrell/autoheal`) that polls the Docker daemon it is attached to, so it
-only covers containers on that one host:
-
-| Host | Autoheal | State |
-|---|---|---|
-| homeserver | `hp-autoheal`, defined in `arcane/home/honeypot-utilities/compose.yml` | Not running at the 2026-10-10 check: the container was removed, so every `autoheal=true` label on the host was inert (#3585, #3658). Recreate it only after the dionaea health check is fixed, or it will restart dionaea in a loop. |
-| VPS | `autoheal` in `vps/docker-compose.yml`, behind a docker-socket-proxy (#2762) | Part of the VPS compose project. |
-| precision | none | Labels on a service deployed there do nothing until an autoheal or a swarm `restart_policy` exists there (#3583). |
-
-A new label on a host without an autoheal container gives a service that stays
-`unhealthy` forever, so check `docker ps --filter name=autoheal` on that host
-before relying on it. Autoheal also only reacts to the container's own health
-status: a service whose check fails because a remote dependency is down will be
-restarted too, so keep health checks local to the container.
-
-The longer-term plan replaces the label with swarm `restart_policy` once the
-hosts form one swarm (#3587, #3585); until then autoheal is per host.
-
-### Why `hp-autoheal` is paused first and resumed last
-
-This is the part that will bite you if you improvise. Every decoy on this
-host carries the label `autoheal=true`, and `hp-autoheal` polls every
-`AUTOHEAL_INTERVAL=30` seconds. A paused container's healthcheck exec cannot
-complete, so Docker marks it `unhealthy` and autoheal `docker restart`s it —
-which unpauses it. Measured on 2026-09-27, pausing `hp-elasticpot` at
-`18:12:21Z` produced this in `docker logs hp-autoheal`:
-
-```
-18:12:38 Container /hp-elasticpot (4c07ab37c137) found to be unhealthy - Restarting container now with 10s timeout
-```
-
-Seventeen seconds later the decoy was running again, `docker ps` showed a
-normal `Up`, and `RestartCount` was still `0` — a `docker restart` is not a
-policy restart, so nothing in the container's own bookkeeping says anything
-happened. **A naive pause is a ~30-second no-op that leaves the operator
-believing a decoy is dark when it is not.** That is worse than an honest
-outage, so `pause` shuts `hp-autoheal` down first and `resume` brings it back
-last, after every decoy has been probed healthy again.
-
-### The classification
-
-Default-**deny**: a stack not in this table cannot be paused at all, and the
-refusal prints the reason. The wrong "safe" does not fail loudly — it
-silently breaks a decoy that was carrying the honeypot surface.
-
-The test applied to each container, in order:
-
-1. **Is it a decoy?** A sensor whose only job is to answer an attacker. A
-   pipeline stage, a datastore, an orchestrator or an operator surface is not
-   a decoy, however much RAM it holds.
-2. **Does it hold a listener or capture path?** Pausing a listener does not
-   refuse connections — the kernel keeps the socket and the SYN is queued, so
-   a client *hangs* until it times out. For a decoy that is the intended
-   dark. For anything in front of a capture path it is silent data loss.
-3. **Does anything depend on it?** Shared state, a FUSE mount, an internal
-   datastore. A partial pause hangs a live session instead of ending it
-   cleanly, so these go as a whole stack.
-4. **Is it a worker anything waits on, or an active test's fixture?** No.
-5. **Is it a GPU, training or eval leg?** Never — those are the reason for
-   pausing, not a target of it.
-
-#### Pause-safe
-
-| Stack | Containers | Verdict | Reason |
-| --- | --- | --- | --- |
-| `honeypot-elasticpot` | `hp-elasticpot` | safe | Standalone Elasticsearch decoy, no dependents, no shared state. Single container, so no in-flight session to strand. |
-| `honeypot-multipot` | `hp-multipot` | safe | pop3/imap/socks/dockerv2/tls/adb/redis/elastic decoy, no dependents, no upstream. |
-| `honeypot-dicompot` | `hp-dicompot` | safe | Standalone DICOM decoy, no dependents. |
-| `honeypot-dnp3` | `hp-dnp3` | safe | Standalone DNP3 decoy, no dependents. |
-| `honeypot-sentrypeer` | `hp-sentrypeer` | safe | Standalone SIP decoy, no dependents. |
-| `honeypot-hellpot` | `hp-hellpot` | safe | Standalone SMTP/HTTP/FTP decoy, no dependents. |
-| `honeypot-endlessh` | `hp-endlessh` | safe | Standalone SSH tarpit. Long-lived tarpit sessions are abandoned, which is the intended dark. |
-| `honeypot-rdp-honeypot` | `hp-rdp-honeypot` | safe | Standalone RDP decoy, no dependents. |
-| `honeypot-cisco-asa-honeypot` | `hp-cisco-asa-honeypot` | safe | Standalone ASA decoy, no dependents. |
-| `honeypot-sonicwall-sma-honeypot` | `hp-sonicwall-sma-honeypot` | safe | Standalone SMA decoy, no dependents. |
-| `honeypot-citrix-honeypot` | `hp-citrix-honeypot` | safe | Standalone Citrix decoy, no dependents. |
-| `honeypot-mailoney` | `hp-mailoney` | safe | Standalone SMTP decoy, no dependents. |
-| `honeypot-beelzebub` | `hp-beelzebub` | safe | Standalone adaptive SSH/HTTP/MCP decoy. It hosts an MCP endpoint; pausing it is a deliberate dark, not a defect. |
-
-#### Pause-safe only as a whole stack
-
-These have a real dependency on each other. Pausing half of one hangs a live
-session rather than ending it cleanly, so the script refuses to pause a
-partial set — it takes the named stacks whole, in dependency order.
-
-| Stack | Containers (pause order) | Reason |
-| --- | --- | --- |
-| `honeypot-conpot` | `hp-conpot`, `hp-conpot-guardian`, `hp-conpot-s7-1500`, `hp-conpot-s7-1200`, `hp-conpot-iec104`, `hp-conpot-kamstrup` | Six OT decoys sharing an image and a project. `hp-conpot` is the shared modbus/s7 front and the rest are peers on it, so a partial pause leaves listeners up with no engine behind them. |
-| `honeypot-cowrie` | `hp-cowrie`, `hp-honeyfs-implant` | `hp-honeyfs-implant` is the FUSE server serving cowrie's fake filesystem. Freezing the implant alone hangs every filesystem operation inside a live session. Resume implant first, cowrie second. |
-| `honeypot-dionaea` | `hp-dionaea`, `hp-tftp-relay` | The largest single decoy (~369 MiB, ~14% CPU) and the one most worth pausing. `hp-tftp-relay` is stack-internal, and dionaea holds an internal MySQL plus live sessions. Never dionaea alone. |
-| `honeypot-galah` | `hp-galah`, `hp-galah-llm-broker` | `hp-galah` proxies its LLM calls through the broker. Freezing the broker alone makes galah's own decoy paths fail in a way that looks like a *broken* decoy rather than a stand-down. |
-| `honeypot-canarytokens` | the swarm stacks `canarytokens` (frontend, switchboard, http-router, adapter; #4839) and `canarytokens-redis` (#3596), all `apiary.pause: unit`: pause both with `ops/swarm/stackctl.py pause`. The Compose containers are stopped legacy copies | Internal chain router → adapter → switchboard → redis. A partial pause leaves the switchboard blocked on a frozen redis. |
-
-#### Never pause
-
-| Stack | Containers | Reason |
-| --- | --- | --- |
-| `honeypot-elk` | the swarm stacks `elasticsearch`, `kibana` (#3596) and `elk` (filebeat, zeek-proxy, arkime-capture, arkime-viewer, evebox, pcap-sync, extracted-file-importer; #4806), all `apiary.pause: never`; Compose keeps only the one-shots; `hp-filebeat-relay` (#3592) and `hp-elasticsearch-shim` (#4892) are stopped legacy copies, like the other Compose containers | The capture pipeline. Freezing `arkime-capture`/`zeek-proxy`/`pcap-sync` stops packet capture at the point of arrival — silent data loss. Freezing `hp-elasticsearch` stalls every sensor's event write. Not a decoy; it is what makes the decoys worth running. Highest single allocation on the host (~10.6 GiB) and the least safe to interrupt. |
-| `apiary-dashboard` | the swarm stack `dashboard` (`apiary.pause: never`) since #3592 group 6; its session store is the swarm stack `dashboard-sessions` (#3596). `hp-apiary-dashboard` and `hp-apiary-dashboard-oidc-sessions-relay` are the stopped Compose rollback | The operator surface (Xore-Inc/apiary-dashboard). A frozen dashboard means you cannot observe the stand-down you are performing — which defeats the point of recording it. |
-| `honeypot-dashboard` | the service `backend-api_mounted` | The mounted write API (analyzer submissions, Workbench). Freezing it makes every submission hang instead of failing cleanly. |
-| `honeypot-backend-workers` | the swarm stack `backend-workers` | The ES write consumers and the service-control adapter (#3575). Freezing the workers buffers Elasticsearch bulk queues; a frozen adapter makes every service action hang. |
-| `honeypot-dashboard-backend` | the service `backend-api_api` | Auth and API surface. A frozen backend fails every dashboard and CLI call with a hang, not a clean error. |
-| `honeypot-keycloak` | `hp-keycloak`, `hp-keycloak-postgres` | Identity tier. Dashboard, Arcane and the OIDC login tests all authenticate through it. |
-| `honeypot-arcane` | `hp-arcane` | GitOps control plane — the container that would *re-create* a paused decoy on its next sync, so freezing it is arguably necessary. But it is also what reconciles the fleet, and a control plane held frozen across a long leg cannot report or repair drift. Reconcile first, pause decoys, do not freeze the orchestrator. |
-| `honeypot-utilities` | the swarm stack `utilities` (docker-socket-proxy, disk-space-monitor, docker-hygiene, log-maintenance, reporter, autoheal; #4806), all `apiary.pause: never`. The Compose containers are stopped legacy copies | Host watchdogs. Freezing the disk and hygiene monitors during exactly the memory-hungry leg they exist to catch removes the guard against the failure you are creating. `hp-docker-socket-proxy` is also the socket autoheal drives. |
-| `honeypot-tanner` | `hp-tanner-docker`; tanner, tanner_api, tanner_web and tanner_phpox are the swarm stack `tanner` and the cache is the swarm stack `tanner-redis`, both `apiary.pause: never` (#4838, #3596) | Event sink, not a decoy. cowrie and dionaea POST events here, so freezing it makes live sensors error on their own event path, and `hp-tanner-redis` holds session state in flight. Analysis of collected events is exactly what a leg must not interrupt. |
-| `honeypot-payload-analysis` | `hp-yara-scanner`, `hp-payload-dedupe` | Downstream payload analysis fed from Elasticsearch. Not a decoy and holds no listener, but it is a pipeline stage and freezing it mid-file leaves partial state. |
-| `honeypot-init` | the swarm stack `init` (geoipupdate, threat-cidrs-refresh; #4806), both `apiary.pause: never`. Their Compose containers are stopped legacy copies; the project's bootstrap one-shots have exited and are not paused | Periodic updaters. Freezing `hp-geoipupdate` mid-write can leave a truncated GeoIP database, which then fails every enrichment silently. |
-| `ml-worker` | `hp-ml-worker` | Named in the cold protocol's `LIVE_WORKERS`. The cold-run mechanism governs this container via `STOP_WORKERS=1` + trap; pausing it here would create a second, unreconciled source of truth for whether it is running. |
-| `auth-events-worker` | `hp-auth-events-worker` | Consumes Keycloak auth-failure events. Freezing it drops the signal that tier exists to capture. |
-| `ghidra` | `ghidra-ollama-1`, `ghidra-revdeck-1`, `ghidra-statictools-1`, `ghidra-ghidra-1` | **Hard prohibition.** `ghidra-ollama-1` is the GPU slot holder, named explicitly in #3135: never pause it while a benchmark holds the GPU. `ghidra-revdeck-1` is in the cold protocol's `LIVE_WORKERS`. These are also the containers a leg runs to make room *for*. |
-| `rex86-eval` | `rex86-eval` | The eval leg itself, same reasoning. |
-| `technitium` | `technitium-dns` | Real recursive DNS for `192.168.42.50`, not a decoy. A frozen resolver takes the host's name resolution with it. |
-| `pentagi` | `graphiti`, `neo4j`, `pentagi`, `pgvector`, `pentagi-ollama-embedding`, `pgexporter`, `scraper` | Unrelated product stack, not part of the honeypot. Out of scope. |
-| `ghosts` | `ghosts-ghosts-api-1`, `ghosts-ghosts-postgres-1` | Belongs to the sandbox isolation stack that #3312 audits. Standing that down is a separate, declared act (`scripts/sandbox-standdown.sh`), not a decoy pause. |
-| `dashkcnext-dashkcchaos` | `dashkcnext-{pg,kc,redis}-414734`, `dashkcchaos-{pg,kc,redis}-404812` | OIDC chaos-test fixtures — these **are** an active test. "Depended on by an active test" is an explicit not-pause-safe condition in #3135. |
-
-The `pentagi-terminal-*` containers and the buildkit builder carry no compose
-project label and are out of scope for this table; none is a decoy.
-
-### Procedure
-
-**Pause**
-
-1. Confirm nothing in the cold-run protocol is running. `pause` refuses on
-   its own (`pgrep` over `sweep_extra.sh`, `record_baseline.py`,
-   `round7_sweep.sh`, `coldrun.sh`, `round7_coldrun.sh` — the same guard
-   `coldrun.sh` uses to avoid double-booking the GPU), but the refusal is
-   worth reading rather than working around.
-2. `scripts/honeypot-pause.sh pause <stack> [stack...]`
-3. The script pauses `hp-autoheal` first, then each stack in dependency
-   order, and records every container in `APIARY_PAUSE_DIR/inventory`
-   (default `/var/lib/apiary/honeypot-pause/`) plus an append-only
-   what-and-when line in `record.log` next to it.
-4. `scripts/honeypot-pause.sh status` — what is paused, in pause order.
-
-**Resume**
-
-5. `scripts/honeypot-pause.sh resume` walks the inventory in
-   **strict reverse order**. For each container it unpauses, waits for the
-   healthcheck to return to `healthy` *before* releasing `hp-autoheal` (so
-   autoheal cannot restart it mid-verification), then makes **one real probe
-   request** at the decoy's own port: a completed TCP connect, or an HTTP
-   request that must come back `200` with a body.
-6. Any container that does not verify keeps the inventory on disk and exits
-   non-zero. Do not treat the leg as clean until they answer.
-
-**Verify by hand** (the two things the script does, if you are checking):
-
-```bash
-docker ps --filter status=paused            # should be empty when resumed
-docker ps --filter name=hp-elasticpot        # status, including (healthy)
-curl -s -o /dev/null -w '%{http_code}\n' http://10.8.0.2:9201/   # expect 200
-docker logs --since 5m hp-autoheal           # expect no "found to be unhealthy"
-```
-
-A paused decoy **hangs** rather than refusing: the kernel keeps the listening
-socket and queues the SYN, so `curl` exits `28` (timeout), not `7`
-(connection refused). Expect the timeout, and do not read it as a decoy that
-is wedged differently from how you paused it.
-
-### Dry-run evidence (2026-09-27)
-
-Recorded here rather than only in a PR, because the next person to run this
-will want to know what has actually been executed against the live host.
-
-**Proven on the live homeserver, on the real `honeypot-elasticpot` stack** —
-pause → probe stops answering → unpause → probe answers again:
-
-| Step | Observed |
-| --- | --- |
-| Baseline | `Up (healthy)`, probe `HTTP 200`, 339 bytes of decoy ES (`"name": "Green Goblin"`) |
-| Naive pause (no gate) | Paused, probe `HTTP 000` / `curl` exit `28`; **autoheal restored it 17s later** — see above |
-| Pause with the autoheal gate | Held `Paused` through 100s (3+ `AUTOHEAL_INTERVAL`s), `State.Health=unhealthy`, autoheal silent |
-| cgroup memory across the pause | `36,339,712` B running → `36,360,192` B paused — **no memory released** |
-| Reverse-order resume | Unpaused, health `unhealthy` → `healthy` at t+35s |
-| Probe after resume | `HTTP 200`, 339 bytes, **byte-identical to baseline** (`cmp` clean) |
-| After autoheal released last | Both healthy, no restart in `docker logs hp-autoheal` |
-
-The resume path was additionally exercised for real against throwaway
-containers (never decoys, never autoheal, never the GPU leg): an inventory of
-`a,b` was walked as `b,a`; a genuinely paused container was unpaused and
-returned to `healthy`; and a container that could not return to `healthy`
-produced `WARN`, exit `1`, and **kept its inventory for retry** rather than
-reporting a clean leg.
-
-**Not yet proven end to end:** a full script-driven `pause` → `resume` on a
-live decoy. The attempt was correctly *refused* — a benchmark was holding the
-GPU slot at the time (`record_baseline.py`, 8h in, 18.4 GB resident in
-`ghidra-ollama-1`), and the interlock fired:
-
-```
-ABORT: cold-run protocol is active (matched 'record_baseline.py').
-```
-
-That refusal is the interlock working, not a gap in it. The consequence to be
-honest about is narrower: the script's own `pause` path has not yet been run
-end to end against a decoy, so the first operator to use it after the GPU slot
-frees should expect to watch it once rather than treat it as battle-tested.
-The measurements above were taken with the same `docker pause`/`unpause` calls
-the script makes, on the same host, against the same stack.
-
-### Scope boundary: this does not touch the cold-run protocol
-
-Stop-workers-during-cold-run stays governed by `STOP_WORKERS=1` and the
-restore trap in `analysis/ghidra/benchmarks/corpus/sweep_extra.sh`. That
-mechanism is unchanged by #3135, and `honeypot-pause.sh` does not stop,
-start, or otherwise manage a worker. It only refuses to run while a cold-run
-pattern is live, so that ad-hoc pausing cannot become a second, competing
-record of which workers are down.
-
-### The Galah broker and a saturated Ollama (#3666)
-
-`honeypot-galah` is already pause-safe as a unit (`hp-galah` + `hp-galah-llm-broker`
-above). What the pause does not do is drain Ollama. Requests that galah already
-forwarded sit in Ollama's own queue, and a client that disconnects does not
-shorten it: in the incident behind #3666 Ollama logged three requests as `499` after
-10h42m, 10h48m and 27m, long after galah and the broker had logged `context
-canceled`. The broker's `UPSTREAM_TIMEOUT_SECONDS` cannot help for the same reason.
-
-Two complementary limits now keep honeypot traffic from queueing behind a benchmark:
-
-- **Broker, `MAX_INFLIGHT` (default 4, `GALAH_BROKER_MAX_INFLIGHT` in the compose
-  file; 0 disables).** When every slot is taken the broker answers `503`
-  immediately and logs `saturated, refusing with 503`. A cancelled client releases
-  its slot and cancels the upstream call. galah turns the 503 into a
-  `failedResponse`, which is indexed as an event with
-  `honeypot.response_outcome: llm_failed`, so the refusals are counted, not lost.
-- **Ollama, `OLLAMA_MAX_QUEUE`.** Ollama itself rejects requests beyond this queue
-  depth with a 503. Set it on the Ollama service when you start a benchmark leg;
-  it is not set by this repository's compose files, because Ollama is shared with
-  the leg and is not changed by the pause procedure.
-
-Procedure additions for a leg that holds the GPU:
-
-1. Before pausing, check that nothing is already queued: `docker logs --since 10m
-   hp-galah-llm-broker | grep -c saturated` and the Ollama log for pending
-   requests. A queue that already exists is not emptied by pausing galah.
-2. Pause `honeypot-galah` as a whole stack (`scripts/honeypot-pause.sh pause
-   honeypot-galah`); the broker is in the unit. If galah is left running during a
-   leg instead, rely on the two limits above and expect `llm_failed` events.
-3. For the swarm form of the broker (`galah-broker`, #3591/#3639), the stack file
-   needs the same `MAX_INFLIGHT` environment variable and its own
-   `apiary.pause` labels; `ops/swarm/stackctl.py pause` handles it as a unit.
-   `scripts/honeypot-pause.sh` needs no change for compose: its `honeypot-galah`
-   row already lists both containers.
-
-### Swarm stacks: scale to 0, not `docker pause` (#3590)
-
-Stacks that have moved to Docker Swarm (`swarm/stacks/<name>/`, epic #3587)
-are not paused by `honeypot-pause.sh`, which refuses them by name. A frozen
-swarm task fails its healthcheck and swarm replaces it, the same silent
-un-pause autoheal causes on compose. They are scaled to 0 through Arcane
-instead:
+pause the decoy stacks, run the leg and resume them. Paused means scaled to 0,
+which frees RAM as well as CPU. `docker pause` is not an option: a frozen task
+fails its healthcheck, and swarm replaces it.
 
 ```bash
 ops/swarm/stackctl.py pause <stack> [stack...]   # gate first, then scale to 0
@@ -1034,20 +754,59 @@ ops/swarm/stackctl.py pause-status               # what is recorded
 ops/swarm/stackctl.py resume                     # reverse order, verified, gate last
 ```
 
-The differences from the compose procedure:
-- **Classification lives in the stack file.** Each service has `deploy.labels`
-  `apiary.pause: safe|unit|never` plus `apiary.pause.reason`. The default is
-  deny: a missing label fails the stack lint, and `pause` refuses the stack.
-  The pause unit is the whole stack, ordered by an optional
-  `apiary.pause.order`. `apiary.probe: tcp:PORT|http:PORT/path` is the resume probe.
-- **Scaling to 0 stops the tasks, so it frees RAM as well as CPU**, unlike `docker pause`.
-- **The gate is the stack's Arcane GitOps sync, not autoheal.** Every sync
-  run redeploys the stack file's replica count. `pause` turns the sync's
-  `autoSync` off first and `resume` restores it last. A run already in
-  flight is not stopped by that, and turning `autoSync` on starts one at
-  once (seen live), so `pause` keeps re-asserting 0 until the services stay
-  there for 45 s. `stackctl.py deploy` refuses a paused stack.
-- **Same interlock:** `pause` refuses while a cold-run pattern runs on the homeserver.
+- **The classification lives in the stack file.** Each service has
+  `deploy.labels` `apiary.pause: safe|unit|never` plus `apiary.pause.reason`.
+  The default is deny: a missing label fails the stack lint, and `pause`
+  refuses the stack. The pause unit is the whole stack, ordered by an optional
+  `apiary.pause.order`. `apiary.probe: tcp:PORT|http:PORT/path` is the resume
+  probe.
+- **What may be paused:** a sensor whose only job is to answer an attacker. The
+  capture pipeline, datastores, the identity tier, the dashboard and its
+  backend, the host watchdogs and TANNER (the event sink of other sensors) are
+  `never`. The stacks of the GPU (`llm`, `ghidra`) are `unit`, for the
+  benchmark that needs the card.
+- **The gate is the stack's Arcane GitOps sync.** Every sync run redeploys the
+  stack file's replica count. `pause` turns the sync's `autoSync` off first and
+  `resume` restores it last. A run already in flight is not stopped by that,
+  and turning `autoSync` on starts one at once (seen live), so `pause` keeps
+  re-asserting 0 until the services stay there for 45 s. `stackctl.py deploy`
+  refuses a paused stack.
+- **Interlock:** `pause` refuses while a cold-run pattern (`sweep_extra.sh`,
+  `record_baseline.py`, `coldrun.sh`, ...) runs on the homeserver. The workers of
+  a cold run stay governed by `STOP_WORKERS=1` and the restore trap in
+  `analysis/ghidra/benchmarks/corpus/sweep_extra.sh`.
+
+### The Galah broker and a saturated Ollama (#3666)
+
+Pausing Galah does not drain Ollama. Requests that Galah already forwarded sit in
+Ollama's own queue, and a client that disconnects does not shorten it: in the
+incident behind #3666 Ollama logged three requests as `499` after 10h42m, 10h48m
+and 27m, long after Galah and the broker had logged `context canceled`. The
+broker's `UPSTREAM_TIMEOUT_SECONDS` cannot help for the same reason.
+
+Two limits keep honeypot traffic from queueing behind a benchmark:
+
+- **Broker, `MAX_INFLIGHT` (`swarm/stacks/galah-broker/stack.yml`; 0 disables).**
+  When every slot is taken the broker answers `503` immediately and logs
+  `saturated, refusing with 503`. A cancelled client releases its slot and cancels
+  the upstream call. Galah turns the 503 into a `failedResponse`, which is indexed
+  as an event with `honeypot.response_outcome: llm_failed`, so the refusals are
+  counted, not lost.
+- **Ollama, `OLLAMA_MAX_QUEUE`.** Ollama itself rejects requests beyond this queue
+  depth with a 503.
+
+Before a leg that holds the GPU, check that nothing is queued already
+(`docker service logs --since 10m galah-broker_broker | grep -c saturated` and the
+Ollama log), then pause `sensor-galah` and `galah-broker`. If Galah keeps running
+during the leg, rely on the two limits and expect `llm_failed` events.
+
+### Autoheal (#3578)
+
+The label `autoheal=true` restarts nothing by itself. An autoheal container reads
+it, on its own host only: the service `utilities_autoheal` on the homeserver, for
+the containers that stay on Compose. A swarm task needs no label, swarm replaces
+an unhealthy one. On a host without autoheal, a labelled container that turns
+`unhealthy` stays that way.
 
 Drain is the node-level alternative: `docker node update --availability drain
 NODE` moves every task off a node at once, including services classified

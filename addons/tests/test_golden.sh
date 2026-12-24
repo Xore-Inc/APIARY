@@ -9,8 +9,8 @@
 #   golden/filebeat.ndjson   what the real Filebeat makes of them
 #   golden/expected.ndjson   the documents the real geoip-honeypot pipeline makes of those
 #
-# The test runs the same pinned Filebeat image the honeypot-elk stack runs (read from
-# its compose file), file output instead of Elasticsearch, then sends the events
+# The test runs the same pinned Filebeat image the elk stack runs (read from its
+# stack file), file output instead of Elasticsearch, then sends the events
 # through _simulate on a throwaway Elasticsearch carrying the pipelines
 # elasticsearch-setup.sh installs, and requires both stages to be byte-equal to the
 # committed files. It does that twice:
@@ -53,9 +53,9 @@ ES_IMAGE="docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f314
 # The stack runs the derived base image (#3923, base-images/filebeat-*) or, before
 # that, the upstream one; either is the same Filebeat.
 FB_IMAGE="$(grep -oE '(ghcr\.io/xore-inc/base-filebeat|docker\.elastic\.co/beats/filebeat):[^ "]*' \
-  "$src_root/arcane/home/honeypot-elk/compose.yml" | head -1 || true)"
+  "$src_root/swarm/stacks/elk/stack.yml" | head -1 || true)"
 [ -n "$FB_IMAGE" ] || {
-  echo "FAIL: no filebeat image in arcane/home/honeypot-elk/compose.yml" >&2; exit 1
+  echo "FAIL: no filebeat image in swarm/stacks/elk/stack.yml" >&2; exit 1
 }
 
 cannot_run() {
@@ -146,6 +146,13 @@ if [ "${#names[@]}" -eq 0 ]; then
 fi
 [ "${#names[@]}" -gt 0 ] || fail "no addons/*/golden/logs found"
 
+# Filebeat writes as the account that runs this test. In a rootless engine that
+# account is the container's root.
+fb_user="$(id -u)"
+case "$(docker info --format '{{.SecurityOptions}}' 2>/dev/null)" in
+  *name=rootless*) fb_user=0 ;;
+esac
+
 # One Filebeat + _simulate pass for one add-on with one config; leaves
 # $work/filebeat.ndjson and $work/expected.ndjson.
 run_pass() {
@@ -158,7 +165,7 @@ run_pass() {
   while IFS= read -r -d '' f; do
     [ "$(stat -c %s "$f")" -ge 1024 ] || fail "addons/$name: ${f#"$work/"} is under 1 KiB (Filebeat would ignore it)"
   done < <(find "$work/logs" -type f -print0)
-  docker run --rm --user "$(id -u)" \
+  docker run --rm --user "$fb_user" \
     -v "$work/logs:/logs:ro" -v "$config:/usr/share/filebeat/filebeat.yml:ro" \
     -v "$work/out:/out" -v "$work/data:/fbdata" \
     "$FB_IMAGE" filebeat --once -e --strict.perms=false -E path.data=/fbdata \

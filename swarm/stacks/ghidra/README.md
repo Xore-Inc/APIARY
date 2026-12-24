@@ -128,15 +128,7 @@ ops/swarm/stackctl.py pause llm ghidra
 ops/swarm/stackctl.py resume
 ```
 
-**Rollback to Compose.** The cutover left the Compose containers `ghidra-ghidra-1`,
-`ghidra-statictools-1`, `ghidra-revdeck-1` and `ghidra-ollama-loopback-1`
-stopped with `restart=no`. They are listed on #3956. To roll back:
-
-1. Run `ops/swarm/stackctl.py pause ghidra` to free the ports.
-2. On the homeserver, run `docker start ghidra-ghidra-1 ghidra-statictools-1 ghidra-revdeck-1 ghidra-ollama-loopback-1`.
-
-The Compose services in `analysis/ghidra/docker-compose.ghidra.yml` are behind
-the `legacy` profile, so a plain `up` starts nothing.
+Going back is the previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md), "Rollback".
 
 `install-analysis-host.sh` no longer starts containers. It checks that the
 stack answers on the four loopback ports, checks that the triage model is in the

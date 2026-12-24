@@ -4,7 +4,6 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 stack_dir="${KEYCLOAK_STACK_DIR:-$(cd -- "${script_dir}/.." && pwd)}"
 env_file="${KEYCLOAK_ENV_FILE:-${stack_dir}/.env}"
-compose_file="${KEYCLOAK_COMPOSE_FILE:-${stack_dir}/compose.yml}"
 snapshot="${1:-latest}"
 
 if [[ "${KEYCLOAK_RESTORE_CONFIRM:-}" != "restore-keycloak-database" ]]; then
@@ -32,9 +31,8 @@ command -v restic >/dev/null || {
 
 export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE
 
-# Keycloak may be the swarm service keycloak_keycloak or the Compose
-# container (#3596). Stop whichever one runs, restore into whichever
-# Postgres runs (task_container), then start the same Keycloak again.
+# Keycloak is the swarm service keycloak_keycloak (#3596). Stop it, restore into
+# the running Postgres task (task_container), then start it again.
 # The helper lives in the repo's scripts/lib: found from a checkout, or from
 # the homeserver's repo tree when this runs from the deployed stack copy.
 task_container_lib="${TASK_CONTAINER_LIB:-}"
@@ -49,16 +47,13 @@ done
 source "${task_container_lib}"
 pg_ctr="$(task_container keycloak_postgres hp-keycloak-postgres)"
 
-if docker service inspect keycloak_keycloak >/dev/null 2>&1; then
-  kc_replicas="$(docker service inspect keycloak_keycloak --format '{{.Spec.Mode.Replicated.Replicas}}')"
-  docker service scale --detach=false keycloak_keycloak=0
-  start_keycloak() { docker service scale --detach=false "keycloak_keycloak=${kc_replicas:-1}"; }
-else
-  docker compose --env-file "${env_file}" -f "${compose_file}" stop keycloak
-  start_keycloak() { docker compose --env-file "${env_file}" -f "${compose_file}" start keycloak; }
-fi
+docker service inspect keycloak_keycloak >/dev/null 2>&1 || {
+  printf 'service keycloak_keycloak not found: deploy the keycloak stack first\n' >&2; exit 1
+}
+kc_replicas="$(docker service inspect keycloak_keycloak --format '{{.Spec.Mode.Replicated.Replicas}}')"
+docker service scale --detach=false keycloak_keycloak=0
 restic dump "${snapshot}" keycloak.dump |
   docker exec -i "${pg_ctr}" \
     pg_restore --username=keycloak --dbname=keycloak --clean --if-exists \
     --no-owner --single-transaction
-start_keycloak
+docker service scale --detach=false "keycloak_keycloak=${kc_replicas:-1}"

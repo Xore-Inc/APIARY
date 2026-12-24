@@ -200,6 +200,16 @@ pub fn read_payload_head_with_size(payload: &PayloadRef) -> std::io::Result<(Vec
     crate::host_fs::host().read_payload(payload, HEAD_BYTES as u64)
 }
 
+/// A captured payload's classification, with the head and full length it was
+/// made from.
+pub fn classify_captured(payload: &PayloadRef) -> std::io::Result<(crate::payload_kind::PayloadClassification, Vec<u8>, u64)> {
+    let (head, total_size) = read_payload_head_with_size(payload)?;
+    let classification = crate::payload_kind::classify_capture(&head, total_size, || {
+        crate::host_fs::host().read_payload(payload, crate::payload_kind::WHOLE_BYTES).map(|(data, _)| data)
+    })?;
+    Ok((classification, head, total_size))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

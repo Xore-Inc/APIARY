@@ -1,7 +1,5 @@
-# #4806 (#3587 phase D, step 3): the two long-running updaters of
-# honeypot-init as a stack pinned to the homeserver. Their Compose services in
-# arcane/home/honeypot-init/compose.yml stay defined behind
-# `profiles: [legacy]` as the rollback (see README.md next to this file).
+# #4806 (#3587 phase D, step 3): the two long-running updaters of honeypot-init
+# as a stack pinned to the homeserver.
 #
 # The project's bootstrap one-shots (persona-apply, log-init,
 # elasticsearch-setup, honeypot-kibana-setup, arkime-init, snare-clone) and

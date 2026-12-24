@@ -20,7 +20,7 @@ attacker activity across sensors and rolls it up into identities and campaigns
 **detects** anomalies by scoring every event with an IsolationForest/HBOS/LSTM
 composite ([ml-worker/worker.py](ml-worker/worker.py)); **dedupes and
 YARA-scans** captured payloads
-([arcane/home/honeypot-payload-analysis/compose.yml](arcane/home/honeypot-payload-analysis/compose.yml));
+([swarm/stacks/payload-analysis](swarm/stacks/payload-analysis/README.md));
 **raises** alerts on a 60s loop with cooldown and an optional webhook, and
 **schedules** generated reports (the `alert-notifier` and `reports-scheduler`
 loops, same `worker.rs`); and **reports** attacker IPs to AbuseIPDB and
@@ -42,35 +42,28 @@ flowchart LR
   wg --> home["home APIARY stacks<br/>@ 10.8.0.2"]
 ```
 
-**All core sensors run without compose profiles.** The maintenance updaters
-`geoipupdate` and `threat-cidrs-refresh` run in the swarm stack `init` (#4806);
-the four `["legacy"]` worker stacks are defined for rollback
-but do not run, and `sandbox/ghosts`'s `["test"]` client is not a sensor.
-39 deployment pieces —
-33 independent Arcane-managed stacks under `arcane/home/` plus 6 more at
-their own repository-root paths, all at home, plus the VPS (see
-[docs/ARCANE-GIT-SYNC.md](docs/ARCANE-GIT-SYNC.md) for how a repo commit
-reaches the live host, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for
-why the home side split into this many Compose stacks):
+Everything runs as Docker Swarm stacks from [`swarm/stacks/`](swarm/stacks/), deployed through
+Arcane, except what Swarm can't express: the control plane itself, the one-time setup jobs, the
+sandbox's per-run containers and one privileged daemon (see
+[docs/ARCANE-GIT-SYNC.md](docs/ARCANE-GIT-SYNC.md) for how a commit reaches the live host, and
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit):
 
 | Piece | Runs on | What |
 |---|---|---|
-| `honeypot-keycloak` ([arcane/home/honeypot-keycloak/compose.yml](arcane/home/honeypot-keycloak/compose.yml)) | **home** | Arcane-managed Keycloak/PostgreSQL identity stack; only Keycloak is reachable from VPS Traefik over WireGuard |
-| `honeypot-init` ([arcane/home/honeypot-init/compose.yml](arcane/home/honeypot-init/compose.yml)) | **home** | one-shot bootstrap jobs: log paths, Elasticsearch templates, Arkime schema, persona validation |
-| `honeypot-cowrie`, `honeypot-dionaea`, `honeypot-conpot`, `honeypot-dnp3`, `honeypot-http`, `honeypot-multipot` (`arcane/home/honeypot-<name>/compose.yml`, one directory each) | **home** | the sensors: Cowrie, Dionaea (+ TFTP relay), Conpot personas, DNP3, HTTP/API honeypots, multipot |
-| `honeypot-dicompot`, `honeypot-dns-honeypot`, `honeypot-citrix-honeypot`, `honeypot-cisco-asa-honeypot`, `honeypot-sonicwall-sma`, `honeypot-rdp-honeypot`, `honeypot-endlessh`, `honeypot-beelzebub`, `honeypot-hellpot`, `honeypot-elasticpot`, `honeypot-galah`, `honeypot-sentrypeer`, `honeypot-mailoney` (`arcane/home/honeypot-<name>/compose.yml`, one directory each) | **home** | more sensors: DICOM medical-imaging decoy, DNS UDP reflection bait (response-capped, never a real amplification vector), Citrix ADC/NetScaler Gateway decoy (CVE-2019-19781), Cisco ASA WebVPN+IKE decoy (CVE-2018-0101), SonicWall SMA1000 Work Place/AMC decoy (CVE-2026-83548 Work Place SSRF), RDP decoy, SSH pre-auth tarpit, vendored multi-protocol deception runtime (SSH/LDAP/MCP/HTTP, #1418), vendored HTTP bot tarpit (#1419), vendored Elasticsearch decoy distinct from multipot's own (#1423), vendored LLM-powered HTTP honeypot behind its own broker-guarded bridge onto the shared Ollama instance (#1420), vendored SIP/VoIP fraud-detection honeypot (#1424), vendored SMTP honeypot taking over port 25 from multipot's own retired handler (#1422) — the row's `honeypot-wordpot` / WordPress/CMS decoy slot was removed when wordpot retired (#2381) |
-| `honeypot-canarytokens` ([arcane/home/honeypot-canarytokens/compose.yml](arcane/home/honeypot-canarytokens/compose.yml)) | **home** | self-hosted honeytoken platform (#1426) -- planted-artifact deception, not a listening protocol decoy; `canarytokens-adapter` translates its webhook alerts into this repo's shared JSON event shape. The dashboard's Settings > Canarytokens pane (#1487) creates PDF/Word/Excel/custom-image/Windows-Folder/QR tokens on demand for use *outside* this honeypot (#1662 dropped the stale design doc that described the pre-cutover plan; the shipped pane is authoritative) |
-| `honeypot-tanner` ([arcane/home/honeypot-tanner/compose.yml](arcane/home/honeypot-tanner/compose.yml)) | **home** | SNARE + TANNER application-emulation boundary |
-| `honeypot-elk` ([arcane/home/honeypot-elk/compose.yml](arcane/home/honeypot-elk/compose.yml)) | **home** | Filebeat, Elasticsearch, Kibana, EveBox, Arkime |
-| `arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus` (no stack) | **home** | the labelled corpus (`corpus.jsonl`, `schema.json`, validator) that the Rust agent-intrusion loop and `llm-worker` read. The Python worker was ported to Rust in #1610 and runs as `WORKER_LOOPS=agent-intrusion` inside `honeypot-dashboard`'s `backend-worker`; the retired Python stack was removed in #4006 |
-| `honeypot-attacker-identity-worker`, `honeypot-correlator-worker`, `honeypot-payload-inventory-worker` (`arcane/home/honeypot-<name>/compose.yml`, one directory each) | **home** | three more workers that had their own top-level compose file but had drifted out of the deploy/installer inventory before #1502's audit caught it (same class of gap #560 and #891 each fixed once before) -- attacker-identity correlation, cross-sensor campaign correlation, and payload inventory tracking. All three were retired by the same #1649 pass as the agent-intrusion worker: #1610 ported them to Rust, where they now run as `WORKER_LOOPS=attacker-identity` and `WORKER_LOOPS=correlator` on `honeypot-dashboard`'s `backend-worker` and `WORKER_LOOPS=payload-inventory` on `backend-worker-payload-inventory`. Like row above, the Python stacks are kept under the `legacy` profile for rollback only and are not the live writers |
-| `honeypot-dashboard` ([arcane/home/honeypot-dashboard/compose.yml](arcane/home/honeypot-dashboard/compose.yml)) | **home** | `backend-service-mounted`, the Rust write API for analyzer submissions and the Workbench. The dashboard UI is [Xore-Inc/apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard) (its own Arcane project `apiary-dashboard`, `hp-apiary-dashboard` on `:19092`); the workers moved to `honeypot-backend-workers` (#3575). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| `honeypot-dashboard-backend` ([arcane/home/honeypot-dashboard-backend/compose.yml](arcane/home/honeypot-dashboard-backend/compose.yml)) | **home** | the unprivileged read-only `backend-service` API tier (:8081), split out from `honeypot-dashboard` by #1622 so Arcane can redeploy the API tier on its own; the write-capable, host-spool-mounted instance is `backend-service-mounted` (:8082), which stayed in `honeypot-dashboard` |
-| `honeypot-payload-analysis` ([arcane/home/honeypot-payload-analysis/compose.yml](arcane/home/honeypot-payload-analysis/compose.yml)) | **home** | payload dedup + YARA scanning |
-| `honeypot-utilities` ([arcane/home/honeypot-utilities/compose.yml](arcane/home/honeypot-utilities/compose.yml)) | **home** | autoheal, log rotation, disk-space monitoring, reporting |
-| [`vps/`](vps/) | **VPS** | Traefik, portbridge raw tunnels, Suricata, WireGuard HTTP bridges, and isolated Keycloak OIDC gateways |
+| [`keycloak`](swarm/stacks/keycloak/README.md) | **home** | Keycloak and PostgreSQL; only Keycloak is reachable from the VPS's Traefik over WireGuard |
+| `sensor-*`, one stack per decoy | **home** | the sensors; what each one emulates is in [docs/SENSORS.md](docs/SENSORS.md) |
+| [`canarytokens`](swarm/stacks/canarytokens/README.md) | **home** | self-hosted honeytoken platform (#1426): planted artifacts rather than a listening decoy. The dashboard's Settings > Canarytokens pane creates tokens for use *outside* this honeypot |
+| [`tanner`](swarm/stacks/tanner/README.md) | **home** | the TANNER emulators behind the SNARE decoy; their throwaway Docker daemon stays on Compose ([`honeypot-tanner`](arcane/home/honeypot-tanner/compose.yml)) |
+| [`elasticsearch`](swarm/stacks/elasticsearch/README.md), [`kibana`](swarm/stacks/kibana/README.md), [`elk`](swarm/stacks/elk/README.md) | **home** | storage, search, Filebeat, EveBox and Arkime |
+| [`backend-api`](swarm/stacks/backend-api/README.md), [`backend-workers`](swarm/stacks/backend-workers/README.md) | **home** | the Rust backend: the read and write APIs, and the loops that attribute, correlate, enrich and import |
+| [`dashboard`](swarm/stacks/dashboard/README.md) | **home** | the web interface, [Xore-Inc/apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard) |
+| [`ml-worker`](swarm/stacks/ml-worker/README.md), [`llm-worker`](swarm/stacks/llm-worker/README.md), [`llm`](swarm/stacks/llm/README.md), [`ghidra`](swarm/stacks/ghidra/README.md) | **home** | anomaly scoring, local model analysis and static analysis |
+| [`payload-analysis`](swarm/stacks/payload-analysis/README.md) | **home** | payload dedup and YARA scanning |
+| [`utilities`](swarm/stacks/utilities/README.md), [`init`](swarm/stacks/init/README.md) | **home** | log rotation, disk monitoring and reporting; GeoIP and threat-list updates |
+| [`honeypot-init`](arcane/home/honeypot-init/compose.yml) (Compose) | **home** | one-time setup jobs: log paths, Elasticsearch templates, Arkime schema, persona validation |
+| `vps-*`, `edge-*` | **VPS** | Traefik, portbridge's raw tunnels, Suricata, the bridges to the homeserver and the login gateways |
 
-Every stack above is a directory-aware Arcane Git sync driven by
+Every stack above is an Arcane Git sync. The Compose projects that stay are listed in
 [`arcane/manifests/home-production.json`](arcane/manifests/home-production.json)
 -- see [docs/ARCANE-GIT-SYNC.md](docs/ARCANE-GIT-SYNC.md) for the sync
 model, cutover procedure, and confirmed platform limitations.

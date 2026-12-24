@@ -12,13 +12,8 @@ Three layers are checked here:
      pattern this whole effort exists to unify.
 
   2. Behavioural parity  -- the fixture stream in ../fixtures/ drives the
-     Python engine; arcane/home/honeypot-attacker-identity-worker/
-     attacker-identity-worker/esconsume_test.go drives the Go reference
-     engine through the SAME stream and asserts the SAME expected outputs.
-     This file cannot assert the Go half directly (it runs via that
-     module's `go test ./...` job), but any expectation edit here MUST be
-     mirrored there -- disagreement between engines breaks both suites'
-     shared-fixture contract on purpose.
+     Python engine. The expectations were computed by hand from the documented
+     semantics, not generated from the engine.
 
   3. Query-shape units    -- build_since_query() is what actually reaches
      Elasticsearch on every poll; an exclusive `gt` here resurrects the

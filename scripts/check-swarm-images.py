@@ -9,7 +9,9 @@ repo-side half of that contract. One file, three subcommands:
 
   completeness  every compose `build:` context has a row in
                 .github/container-images.yml, and the row builds the same
-                image the compose file would (Dockerfile, target, build args)
+                image the compose file would (Dockerfile, target, build args);
+                every `ghcr.io/<owner>/honeypot-<name>` image a stack runs has
+                a row <name>, so CI keeps building it
   stacks        no swarm stack file contains `build:`, and every `image:` is
                 pinned `name@sha256:<64 hex>` (`name:tag@sha256:...` is fine)
   all           completeness + stacks (what the CI row runs)
@@ -69,17 +71,17 @@ SWARM_STACK_GLOBS = (
 # Build contexts a compose file references that CI cannot build, with the
 # reason. An entry that no compose file references any more is itself an
 # error, so this cannot rot into a silent allowlist.
-EXEMPT_CONTEXTS = {
-    "analysis/ghidra/revdeck/ai-reverse-engineering": (
-        "third-party checkout the operator clones at install time; neither the "
-        "context nor its Dockerfile is in this repository"
-    ),
-}
+EXEMPT_CONTEXTS: dict[str, str] = {}
+
+# Images of ours that another repository publishes (#4111). A row here as well would
+# make two repositories push the same image.
+PUBLISHED_ELSEWHERE = {"endlessh-honeypot": "Xore-Inc/apiary-sensors"}
 
 COMPOSE_NAME = re.compile(r"^(docker-)?compose([.-].+)?\.ya?ml$")
 SKIP_DIRS = {"node_modules", "vendor", "__pycache__"}
 IMAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 PINNED_IMAGE = re.compile(r"^[A-Za-z0-9][^\s@$]*@sha256:[0-9a-f]{64}$")
+OWN_IMAGE = re.compile(rf"^{re.escape(REGISTRY)}/[^/]+/{IMAGE_PREFIX}([a-z0-9._-]+)")
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
@@ -330,6 +332,20 @@ def check_completeness(
                     "CI would publish a different image than compose builds"
                 )
 
+    errors += [
+        f"{image} has a row in {images_file}, but {repo} publishes it; remove the row"
+        for image, repo in PUBLISHED_ELSEWHERE.items()
+        if image in seen_images
+    ]
+    for path in stack_files(root):
+        for name, image in stack_images(path):
+            m = OWN_IMAGE.match(image)
+            if m and m.group(1) not in seen_images and m.group(1) not in PUBLISHED_ELSEWHERE:
+                errors.append(
+                    f"{path.relative_to(root).as_posix()} service {name}: {IMAGE_PREFIX}{m.group(1)} "
+                    f"has no row in {images_file}; CI no longer builds it"
+                )
+
     for ctx in exempt:
         if ctx not in referenced:
             errors.append(
@@ -348,6 +364,19 @@ def stack_files(root: Path, globs=SWARM_STACK_GLOBS) -> list[Path]:
     for pattern in globs:
         found.update(p for p in root.glob(pattern) if p.is_file())
     return sorted(found)
+
+
+def stack_images(path: Path) -> list[tuple[str, str]]:
+    """(service, image) of one stack file; what is malformed is check_stacks' business."""
+    try:
+        doc = _load(path)
+    except yaml.YAMLError:
+        return []
+    services = doc.get("services") if isinstance(doc, dict) else None
+    return [
+        (str(name), str((svc or {}).get("image")))
+        for name, svc in (services if isinstance(services, dict) else {}).items()
+    ]
 
 
 def check_stacks(root: Path, globs=SWARM_STACK_GLOBS) -> tuple[list[str], list[Path]]:

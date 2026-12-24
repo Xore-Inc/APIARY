@@ -153,12 +153,10 @@ def test_wg_is_env_overridable():
 def test_snare_remediation_names_current_projects():
     text = _script_text()
     assert "snare_clone (one-shot clone container)" not in text
-    # Post-#124: snare-clone (honeypot-init) and snare (honeypot-tanner)
-    # are two different compose projects -- remediation must cd into the
-    # right one before `docker compose up -d`, not run it ambiguously from
-    # whatever directory the operator happens to be in.
-    assert "cd /opt/stacks/honeypot-init" in text
-    assert "cd /opt/stacks/honeypot-tanner" in text
+    # snare-clone is a one-shot of the Compose project honeypot-init, snare a
+    # swarm stack: the fix must name the right place for each.
+    assert "cd /var/dockge/stacks/honeypot-init && docker compose up -d snare-clone" in text
+    assert "docker service ps sensor-snare_snare" in text
 
 
 def test_revdeck_is_not_probed():

@@ -62,9 +62,8 @@ sensor choices.
 
 ## Sizing per profile (#3328)
 
-`scripts/deploy-profile-sizing.py` sums the `cpus:`, `mem_limit:` and
-`memory:` values the compose files already declare, for exactly the stacks a
-profile lists:
+`scripts/deploy-profile-sizing.py` sums the CPU and memory limits the files in
+`swarm/stacks/` already declare, for exactly the stacks a profile lists:
 
 ```bash
 scripts/deploy-profile-sizing.py
@@ -72,30 +71,27 @@ scripts/deploy-profile-sizing.py
 
 | profile | stacks | declared cpus | declared memory |
 |---|---|---|---|
-| `full` | 27 | 128.2 | 77.6 GiB |
-| `minimal-web` | 8 | 87.4 | 59.3 GiB |
-| `ics-focused` | 8 | 79.9 | 54.5 GiB |
+| `full` | 27 | 118.1 | 71.0 GiB |
+| `minimal-web` | 8 | 77.6 | 52.8 GiB |
+| `ics-focused` | 8 | 72.6 | 50.1 GiB |
 
-**These are ceilings, not measurements.** A `mem_limit` is the most a container
+**These are ceilings, not measurements.** A memory limit is the most a container
 may claim, so the column is an upper bound on what the profile could ask the
 host for if every stack peaked at once. It is not steady-state use: a
-`minimal-web` host does not sit at 60.2 GiB with two sensors running. Nothing
+`minimal-web` host does not sit at 52.8 GiB with two sensors running. Nothing
 here was measured under load, and the numbers are only as current as the last
-`cpus:` edit. `tests/docs/test_3328_profile_sizing_matches_compose.py`
+`cpus:` edit. `tests/docs/test_3328_profile_sizing.py`
 recomputes the table on every CI run and fails if it drifts.
 
-Two things the table deliberately leaves out, because a summed number would
-mislead:
+Two things to read into the table:
 
-- **The ES heap is not in the memory column.** Elasticsearch gets its memory
-  from `ES_JAVA_OPTS=-Xms6g -Xmx6g`
-  (`arcane/home/honeypot-elk/compose.yml`), not from a `mem_limit`, so the
-  `elk` figure above covers Logstash/Filebeat/Beats only. The 6g heap is the
-  floor that actually matters on a small host -- a profile cannot be sized
-  below it, and #240 is why it is pinned rather than left to the JVM default.
-  Inside that heap the shard request cache is set to 5 %
-  (`indices.requests.cache.size`, about 300 MB, #3936) instead of the 1 %
-  default, in both the Compose service and `swarm/stacks/elasticsearch/stack.yml`.
+- **Elasticsearch's limit is mostly page cache.** Its heap is pinned with
+  `ES_JAVA_OPTS=-Xms6g -Xmx6g` (`swarm/stacks/elasticsearch/stack.yml`); the
+  rest of its memory limit is room for the page cache. The 6g heap is the
+  floor that matters on a small host: a profile cannot be sized below it, and
+  #240 is why it is pinned rather than left to the JVM default. Inside that
+  heap the shard request cache is set to 5 % (`indices.requests.cache.size`,
+  about 300 MB, #3936) instead of the 1 % default.
 - **A stack with no declared limit contributes zero.** That is the dangerous
   case, not the small one: Docker will not stop an undeclared container from
   growing. The script lists those stacks by name under each profile, so an

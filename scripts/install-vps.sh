@@ -559,7 +559,7 @@ EOF
 
 step_firewall_honeypot_ports() {
   bash "${REPO_DIR}/vps/honeypot-firewall.sh" --backend "$PKG"
-  sh "${REPO_DIR}/vps/check-firewall-portbridge-sync.sh" "${REPO_DIR}/vps/docker-compose.yml"
+  sh "${REPO_DIR}/vps/check-firewall-portbridge-sync.sh"
 }
 
 # #4189: Traefik's 80/443 are Docker-published, so the firewall rules above
@@ -665,11 +665,11 @@ step_container_watchdog() {
   systemctl enable --now apiary-container-watchdog.timer
 }
 
-# #3844 / #3837: the OIDC proxies run on their edge stacks' attachable overlays
-# (edge-*_gw). After a dockerd restart or reboot dockerd can try to restore them
+# #3844 / #3837: the socats of vps/apps run on the vps-edge stack's attachable
+# overlay. After a dockerd restart or reboot dockerd can try to restore them
 # before its swarm part is up, and a failed start is never retried. This unit
 # starts the ones that failed once swarm is active (ops/swarm/README.md). The
-# list is the repo's, so it follows vps/docker-compose.yml (test_3837).
+# list is the repo's, so it follows vps/apps/compose.yml (test_3837).
 step_overlay_attach() {
   local src="${REPO_DIR}/ops/swarm"
   install -d -m 755 /etc/apiary /usr/local/libexec

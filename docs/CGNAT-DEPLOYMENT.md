@@ -424,7 +424,7 @@ one new `socat-hp-*` container, never a change to this flow itself.
 > behind an `oauth2-proxy` gateway. Traefik routes its traffic straight to
 > `socat-hp-dashboard` with no forward-auth hop at all; the actual OIDC token
 > exchange happens homeserver-local, directly between `honeypot-dashboard`
-> and `honeypot-keycloak`, and never crosses the VPS. `Xore/auth-backend` is
+> and `honeypot-keycloak`, and never crosses the VPS. `Xore-Inc/auth-backend` is
 > retired as a runtime service across every app now — it supplies only the
 > read-only Keycloak login theme (`themes/apiary`).
 

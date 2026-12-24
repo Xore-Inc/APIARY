@@ -21,9 +21,7 @@
 # It does not issue the key: run issue-service-identity.sh vps-export first
 # (root 0600 in /etc/apiary/service-identities), register its public line in
 # the dashboard's EXPORT_IDENTITIES_FILE, then --activate the kid. It does not
-# stop the old sidecar either: that is a compose change (the service is gone
-# from vps/docker-compose.yml), done with a backup when the timer takes over,
-# so the two never run together. See docs/BACKEND-TRUST-BOUNDARY.md, "The VPS
+# check for another writer of the list; nothing else may write it. See docs/BACKEND-TRUST-BOUNDARY.md, "The VPS
 # export pull's identity".
 set -euo pipefail
 
@@ -89,10 +87,7 @@ fi
   echo "unexpected URL" >&2; exit 2
 }
 # The directory portbridge reads the list from: the volume behind its
-# /blackhole mount. #3595: portbridge runs as the vps-portbridge stack, which
-# mounts the Compose project's volume vps_portbridge-blackhole by name, so the
-# volume is looked up directly rather than through the (stopped, eventually
-# removed) hp-portbridge container.
+# /blackhole mount, which the vps-portbridge stack mounts by this name (#3595).
 data=$(docker volume inspect vps_portbridge-blackhole --format '{{.Mountpoint}}')
 [[ -n "$data" && -d "$data" && "$data" == /* ]] || {
   echo "no vps_portbridge-blackhole volume on this host" >&2; exit 2

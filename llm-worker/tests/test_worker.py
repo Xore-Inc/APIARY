@@ -834,12 +834,12 @@ class ElasticsearchPreflightTests(unittest.TestCase):
         self.assertIsNotNone(timeout, "the startup probe must carry an explicit timeout")
         self.assertTrue(0 < timeout <= 30, f"startup probe timeout is not bounded: {timeout!r}")
 
-    def test_unreachable_es_names_the_host_and_the_overlay_that_supplies_the_route(self):
+    def test_unreachable_es_names_the_host_and_the_stack_that_supplies_the_route(self):
         # A transport-layer failure (NameResolutionError on the missing
         # network) is exactly what the client reports as ping() -> False; its
         # ping() documents that it swallows connection errors and timeouts.
         # The operator-facing contract is that the resulting message says
-        # *which* address failed and *which* overlay would have provided it --
+        # *which* address failed and *which* stack would have provided it --
         # an alternation over "#2234" alone would still pass with the
         # remediation stripped out of the message.
         cfg = self._captured_config(es_host="http://elasticsearch:9200")
@@ -849,7 +849,7 @@ class ElasticsearchPreflightTests(unittest.TestCase):
                 worker.es_preflight(cfg)
         message = str(raised.exception)
         self.assertIn(cfg.es_host, message)
-        self.assertIn("docker-compose.captured-data-deploy.yml", message)
+        self.assertIn("swarm/stacks/llm-worker", message)
         self.assertIn("#2234", message)
         client.ping.assert_called_once_with()
 

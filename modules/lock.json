@@ -1,0 +1,17 @@
+{
+  "apiary-analysis": {
+    "commit": "6abdaadfb4d1baab063e5c5be8adb86c4781e340",
+    "sha256": "926731f7452950722058f4a880bd4a8127e9fb69c93e7d88bb5f3839d9087485"
+  },
+  "apiary-backend": {
+    "commit": "aa65b5abf8b79087279e4f28eae29be26bd7f843",
+    "sha256": "fc5e8418b4deb001db617625b62163b6d26316161b6d53b1622f9228eeec0e6d"
+  },
+  "apiary-build": {
+    "commit": "ef5d316e3a6ede428c35fe3ee53617cc5a2bac7c"
+  },
+  "apiary-sensors": {
+    "commit": "83484b3b8f02309276fed005213f7842f37c7d97",
+    "sha256": "933ac40089656b1c1b6b1d0bf43493a979033f6b52206e145f3e320549afc916"
+  }
+}

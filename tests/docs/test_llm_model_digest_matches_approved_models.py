@@ -42,8 +42,7 @@ APPROVED = REPO / "analysis" / "ghidra" / "models" / "approved-models.json"
 # purpose: it passes the value through from the environment
 # (`${LLM_EXPECTED_MODEL_DIGEST:-}`) rather than stating one.
 PINNING_COMPOSE_FILES = [
-    "llm-worker/docker-compose.captured-data.yml",
-    "llm-worker/docker-compose.production-session-canary.yml",
+    "swarm/stacks/llm-worker/stack.yml",
     "llm-worker/docker-compose.synthetic-canary.yml",
 ]
 

@@ -1,4 +1,4 @@
-"""#3595 (#3587 phase H step 2): the vps-suricata stack does what the VPS Compose Suricata does."""
+"""#3595 (#3587 phase H step 2): the VPS Suricata runs as the vps-suricata stack."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ COPIES = {
 
 
 class VpsSuricataStackTest(unittest.TestCase):
-    def test_config_copies_match_compose(self) -> None:
+    def test_config_copies_match_vps_folder(self) -> None:
         for name, source in COPIES.items():
             self.assertEqual(
                 (STACK_DIR / "configs" / name).read_bytes(),
@@ -46,24 +46,20 @@ class VpsSuricataStackTest(unittest.TestCase):
         files = {c["x-apiary-file"] for c in STACK["configs"].values()}
         self.assertEqual(files, {f"./configs/{n}" for n in COPIES})
 
-    def test_moved_services_are_legacy_and_the_one_shot_stays(self) -> None:
+    def test_services_and_the_compose_one_shot(self) -> None:
         self.assertEqual(sorted(SS), sorted(MOVED.values()))
-        for name in MOVED:
-            self.assertEqual(COMPOSE[name].get("profiles"), ["legacy"], name)
+        # The one-time rule download of a fresh VPS stays a Compose container.
         self.assertNotIn("profiles", COMPOSE["suricata-update"])
+        for name in MOVED:
+            self.assertNotIn(name, COMPOSE)
 
     def test_same_image_caps_and_engine_settings(self) -> None:
-        cs, s = COMPOSE["suricata"], SS["suricata"]
-        self.assertEqual(s["image"], cs["image"])
-        self.assertEqual(SS["rules-refresh"]["image"], COMPOSE["suricata-rules-refresh"]["image"])
-        self.assertEqual(
-            SS["log-maintenance"]["image"], COMPOSE["suricata-log-maintenance"]["image"]
-        )
-        self.assertEqual(sorted(s["cap_add"]), sorted(cs["cap_add"]))
+        s = SS["suricata"]
+        # The one-shot writes the rules this engine loads: same Suricata build.
+        self.assertEqual(s["image"], COMPOSE["suricata-update"]["image"])
         line = s["command"][0]
-        for arg in cs["command"]:
-            if arg.startswith("app-layer."):
-                self.assertIn(f"--set {arg}", line)
+        for proto in ("modbus", "enip", "dnp3"):
+            self.assertIn(f"--set app-layer.protocols.{proto}.enabled=yes", line)
         self.assertIn(
             "suricata-runtime-conf.sh /etc/suricata-conf/suricata.yaml"
             " /etc/suricata/suricata-runtime.yaml",
@@ -72,29 +68,13 @@ class VpsSuricataStackTest(unittest.TestCase):
         self.assertIn("/etc/suricata-conf/threshold.config /docker-entrypoint.sh", line)
         self.assertIn("-c /etc/suricata/suricata-runtime.yaml", line)
         self.assertIn("-i eth0", line)
-        self.assertEqual(
-            s["deploy"]["resources"]["limits"]["memory"],
-            cs["deploy"]["resources"]["limits"]["memory"],
-        )
 
     def test_home_net_is_never_a_command_line_override(self) -> None:
         """#4921: a live reload drops `--set`, so the address groups and the
-        threshold file must live in the rendered `-c` file of both engines."""
+        threshold file must live in the rendered `-c` file."""
         stack_line = SS["suricata"]["command"][0]
-        compose_args = COMPOSE["suricata"]["command"]
-        for text in (stack_line, " ".join(compose_args)):
-            self.assertNotIn("vars.address-groups", text)
-            self.assertNotIn("threshold-file=", text)
-        self.assertEqual(
-            COMPOSE["suricata"]["entrypoint"],
-            ["/bin/sh", "/usr/local/bin/suricata-runtime-conf.sh"],
-        )
-        self.assertEqual(compose_args[1], "/etc/suricata/suricata-runtime.yaml")
-        self.assertEqual(compose_args[5:8], ["/docker-entrypoint.sh", "-c", compose_args[1]])
-        self.assertIn(
-            "./suricata-runtime-conf.sh:/usr/local/bin/suricata-runtime-conf.sh:ro",
-            COMPOSE["suricata"]["volumes"],
-        )
+        self.assertNotIn("vars.address-groups", stack_line)
+        self.assertNotIn("threshold-file=", stack_line)
         mounts = {c["source"]: c["target"] for c in SS["suricata"]["configs"]}
         self.assertEqual(mounts["runtime_conf_script"], "/usr/local/bin/suricata-runtime-conf.sh")
 

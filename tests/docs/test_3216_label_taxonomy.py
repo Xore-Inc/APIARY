@@ -84,6 +84,7 @@ WATCHES = {
     "es-doc-count-watch.py": "doc-count-alarm",
     "feed-freshness-watch.py": "feed-stale-alarm",
     "pcap-flow-watch.py": "pcap-flow-alarm",
+    "host-updates-watch.py": "host-updates",
 }
 
 
@@ -151,6 +152,7 @@ def full_catalogue(overrides: dict[str, str | None] | None = None) -> dict[str, 
         "doc-count-alarm",
         "feed-stale-alarm",
         "pcap-flow-alarm",
+        "host-updates",
     ]
     catalogue = {n: f"{n} description" for n in names}
     for name, description in (overrides or {}).items():

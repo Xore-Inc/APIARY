@@ -19,6 +19,7 @@
 //! token. An admin UI for another operator's runs gets added when it
 //! exists, with its own authorization.
 
+use crate::caller_limits::{self, Kind, Refusal};
 use crate::contract;
 use std::collections::BTreeMap;
 use crate::run_options::{RunOptions, RunPrivacy};
@@ -118,9 +119,8 @@ pub async fn analyzers(
     }
     let payload = crate::payload_paths::resolve_payload(&hash)
         .map_err(|_| error(StatusCode::NOT_FOUND, "captured payload not found"))?;
-    let (head, total_size) = crate::payload_paths::read_payload_head_with_size(&payload)
+    let (classification, ..) = crate::payload_paths::classify_captured(&payload)
         .map_err(|_| error(StatusCode::NOT_FOUND, "captured payload is unreadable"))?;
-    let classification = crate::payload_kind::classify_payload_sized(&head, total_size);
     let registry = workbench_domain::registry(&classification);
     Ok(Json(
         json!({"classification": classification, "analyzers": registry}),
@@ -165,6 +165,7 @@ pub struct CreateRunBody {
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 401, description = "No valid service token (or, on the Workbench, no actor identity).", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 404, description = "No such record, store, or route for the values given.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 429, description = "The account is at its run limit; `Retry-After` says when the window opens.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 415, description = "The `Content-Type` is not `application/json`; the extractor refused the body before the handler ran.", body = String, content_type = "text/plain"),
         (status = 422, description = "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an unresolvable scope or an unexpected storage failure).", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = inline(serde_json::Value), content_type = "application/json"),
@@ -175,7 +176,7 @@ pub async fn create_run(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<CreateRunBody>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+) -> Result<Json<Value>, Refusal> {
     let actor = require_actor(&headers)?;
     let request = CreateRunRequest {
         payload_sha256: body.payload_sha256,
@@ -191,9 +192,10 @@ pub async fn create_run(
         repeats: None,
     };
     queue_run(&state, request, &actor).await.map_err(|failure| match failure {
-        CreateRunError::Validation(message) => error(StatusCode::BAD_REQUEST, message),
-        CreateRunError::NotFound => error(StatusCode::NOT_FOUND, "captured payload not found"),
-        CreateRunError::Storage(err) => error(StatusCode::BAD_GATEWAY, err.to_string()),
+        CreateRunError::Validation(message) => error(StatusCode::BAD_REQUEST, message).into(),
+        CreateRunError::NotFound => error(StatusCode::NOT_FOUND, "captured payload not found").into(),
+        CreateRunError::Storage(err) => error(StatusCode::BAD_GATEWAY, err.to_string()).into(),
+        CreateRunError::Limited(limited) => Refusal::Limited(limited),
     })
 }
 
@@ -205,7 +207,14 @@ pub(crate) async fn queue_run(
     actor: &str,
 ) -> Result<Json<Value>, CreateRunError> {
     let share_links = request.privacy.share_links.clone();
-    let (run, reused) = workbench_orchestrator::create_run(state, request).await?;
+    let slot = caller_limits::take(Kind::Run, actor).map_err(CreateRunError::Limited)?;
+    let created = workbench_orchestrator::create_run(state, request).await;
+    // A refused request and a repeated submit of a run still going start
+    // nothing, so they are not counted.
+    if !matches!(created, Ok((_, false))) {
+        caller_limits::give_back(slot);
+    }
+    let (run, reused) = created?;
     // #4228: the share links asked for at queue time, each with its own
     // access code (shown once here; only its hash is kept). A reused run
     // gets them too: it is the same owner's run (the owner is part of its

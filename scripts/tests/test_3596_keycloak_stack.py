@@ -1,10 +1,10 @@
-"""Swarm phase 9 leg B (#3596): the Keycloak + Postgres stack and its Compose rollback.
+"""Swarm phase 9 leg B (#3596): the Keycloak + Postgres stack.
 
-Pins what the cutover and the rollback rely on: the same image digests and the
-same PGDATA volume on both sides, the homeserver pin with stop-first updates
+Pins what a redeploy and a rollback rely on: pinned image digests, the existing
+PGDATA volume, the homeserver pin with stop-first updates
 (one postmaster per data directory), dnsrr for Postgres, the guarded host-mode
 port with a non-internal network, the public domain read from a file (never
-literal in git), and the legacy profile on both Compose services.
+literal in git).
 """
 
 from __future__ import annotations
@@ -36,29 +36,17 @@ class KeycloakStackTest(unittest.TestCase):
         self.stack = load("swarm/stacks/keycloak/stack.yml")
         self.pg = self.stack["services"]["postgres"]
         self.kc = self.stack["services"]["keycloak"]
-        self.compose = load("arcane/home/honeypot-keycloak/compose.yml")
 
-    def test_same_digests_as_the_compose_rollback(self) -> None:
-        cs = self.compose["services"]
-        self.assertEqual(self.pg["image"], cs["postgres"]["image"])
-        self.assertEqual(self.kc["image"], cs["keycloak"]["image"])
+    def test_pinned_digests_and_the_existing_volume(self) -> None:
         for img in (self.pg["image"], self.kc["image"]):
             self.assertRegex(img, r"@sha256:[0-9a-f]{64}$")
-        self.assertEqual(self.pg["environment"]["PGDATA"], cs["postgres"]["environment"]["PGDATA"])
-
-    def test_compose_twins_are_legacy_only_and_share_the_external_volume(self) -> None:
-        cs = self.compose["services"]
-        self.assertEqual(cs["postgres"].get("profiles"), ["legacy"])
-        self.assertEqual(cs["keycloak"].get("profiles"), ["legacy"])
-        self.assertEqual(cs["postgres"]["container_name"], "hp-keycloak-postgres")
-        self.assertEqual(cs["keycloak"]["container_name"], "hp-keycloak")
-        name = "honeypot-keycloak_keycloak-postgres"
         self.assertEqual(
-            self.compose["volumes"]["keycloak-postgres"], {"external": True, "name": name}
+            self.stack["volumes"]["pgdata"],
+            {"external": True, "name": "honeypot-keycloak_keycloak-postgres"},
         )
-        self.assertEqual(self.stack["volumes"]["pgdata"], {"external": True, "name": name})
         (vol,) = [v for v in self.pg["volumes"] if v["type"] == "volume"]
         self.assertEqual((vol["source"], vol["target"]), ("pgdata", "/var/lib/postgresql"))
+        self.assertTrue(self.pg["environment"]["PGDATA"].startswith(vol["target"] + "/"))
 
     def test_pinned_stop_first_and_landed_at_zero_or_one(self) -> None:
         for svc in (self.pg, self.kc):
@@ -129,11 +117,6 @@ class KeycloakStackTest(unittest.TestCase):
             self.assertTrue(
                 mounts[target]["source"].startswith("/var/dockge/stacks/honeypot-keycloak/")
             )
-
-    def test_install_bootstraps_on_compose_without_a_stack(self) -> None:
-        text = (ROOT / "scripts/install-homeserver.sh").read_text()
-        self.assertIn("docker service inspect keycloak_postgres", text)
-        self.assertIn("profile_args=(--profile legacy)", text)
 
 
 @unittest.skipUnless(HAVE_YAML and shutil.which("bash"), "needs PyYAML and bash")

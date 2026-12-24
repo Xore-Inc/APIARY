@@ -21,8 +21,7 @@ from the `image-digests` manifest of a `main` Containers run.
 
 `config.yaml` is the swarm config `tanner_config_vN` from
 `configs/config.yaml`. Keep it equal to
-`arcane/home/honeypot-tanner/tanner/tanner/config.yaml` (the legacy rollback
-copy binds that one), and bump `N` when it changes.
+`arcane/home/honeypot-tanner/tanner/tanner/config.yaml` (the image build's copy), and bump `N` when it changes.
 
 **What stays Compose:** `tanner_docker` (`hp-tanner-docker`), the disposable
 nested Docker daemon the Docker-backed emulators use. It is `privileged`,
@@ -33,51 +32,9 @@ joins `tanner_sandbox` from its compose file;
 `apiary-overlay-attach` starts it if dockerd's own start fails before the swarm
 is up (#3837, #4892).
 
-The other Compose services (`tanner`, `tanner_api`, `tanner_web`,
-`tanner_phpox`, `tanner_redis_relay`) are `legacy` rollback copies: a plain
-`up` doesn't start them.
-
-## Cutover
-
-1. `home-swarm-host-guard` is active with `tcp 19091` in
-   `/etc/apiary/homeserver-swarm-host-ports.txt` (install the list from `main`,
-   backup first, `systemctl restart home-swarm-host-guard`). The Compose
-   `hp-tanner-web` binds `10.8.0.2:19091`, so it must stop before the stack task
-   can publish.
-2. `ops/swarm/stackctl.py deploy tanner-redis` (adds the `tanner_redis` alias;
-   a stop-first restart of the cache, which holds nothing durable).
-3. Arcane sync of `honeypot-tanner` (files only; the container ids don't
-   change).
-4. `docker stop hp-tanner hp-tanner-web hp-tanner-api hp-tanner-phpox` (kept
-   as the rollback). Snare's posts fail from here until the stack's `tanner`
-   is up: run step 5 right away.
-5. `ops/swarm/stackctl.py ensure tanner` (creates the config, the overlays and
-   the services).
-6. Arcane build + deploy of `honeypot-tanner` (`up`): recreates
-   `hp-tanner-docker`, now also on `tanner_sandbox`; nothing else starts.
-   (It stays a local build: the GHCR `honeypot-tanner-sandbox` package is not
-   readable by the base-image gate or the host's own pulls.)
-7. `docker stop hp-tanner-redis-relay` (kept as a rollback copy) and the
-   `apiary-overlay-attach` list from `main`.
-8. Prove:
-   - four tasks run on `supermicro`, `healthy`;
-   - from the `tanner` task, `tanner_redis`, `tanner_phpox` and
-     `tanner_docker` resolve and answer;
-   - a snare request through the VPS is analysed by tanner (a new session in
-     the tanner log and in `honeypot-v2`, same field paths as before);
-   - `tanner_web` answers through `edge-tanner`;
-   - from the LAN, `nmap -Pn -p 19091` against the homeserver LAN address is
-     `filtered`.
-
 ## Rollback
 
-```bash
-# The group is `apiary.pause: never`, so stackctl pause refuses it: scale the
-# four services to 0 (Arcane's service scale, or `docker service scale
-# tanner_tanner=0 tanner_tanner_web=0 tanner_tanner_api=0 tanner_tanner_phpox=0`
-# on a manager), then on the homeserver:
-docker start hp-tanner-redis-relay hp-tanner-phpox hp-tanner-api hp-tanner-web hp-tanner
-```
+The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".
 
-The legacy containers keep their networks (`tanner_local`, `sensor-snare_decoy`,
-`phpox_net`) and reach `hp-tanner-docker` on `tanner_local`.
+The group is `apiary.pause: never`, so `stackctl pause` refuses it.

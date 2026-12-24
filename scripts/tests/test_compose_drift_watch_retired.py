@@ -40,8 +40,7 @@ class RetiredProjectsTest(unittest.TestCase):
         self.assertEqual(cdw.retired_projects(self.root, {"honeypot-elk"}), [])
 
     def test_ondemand_allowlist_is_documented(self) -> None:
-        # Same rule the file states for EXPECTED_ABSENT_WHILE: every entry
-        # carries a reason, so no silent blanket suppression creeps in.
+        # Every entry carries a reason, so no silent blanket suppression creeps in.
         self.assertIn("rex86-eval", cdw.KNOWN_ONDEMAND_STACKS)
         for name, reason in cdw.KNOWN_ONDEMAND_STACKS.items():
             self.assertTrue(reason.strip(), f"{name} needs a documented reason")
