@@ -94,6 +94,9 @@ KEEP_RELEASES = 5
 MAX_ALERTS = 1000  # full records kept in the run's result
 MAX_RECORD_BYTES = 256 * 1024  # one EVE record; above it the bulk fields are dropped (named)
 MAX_ALERT_BYTES = 6 * 1024 * 1024  # all records together (the result document caps at 32 MiB)
+# #5273: no file of the detector grows past this (the kernel stops the writes);
+# the run's ids record names what was cut.
+MAX_OUTPUT_BYTES = int(os.environ.get("SANDBOX_IDS_MAX_OUTPUT_BYTES", str(2 * 1024**3)))
 BULK_FIELDS = (
     "packet",
     "payload",
@@ -450,6 +453,8 @@ def detect_argv(release: dict, out: Path, home_net: str, name: str) -> list:
     """Suricata reading a capture from its stdin: the host side (root) opens the
     file, so the container needs no mount of it and no read access to it."""
     argv = docker_base(name) + [
+        "--ulimit",
+        f"fsize={MAX_OUTPUT_BYTES}",
         "-i",
         "-v",
         f"{release['dir']}:/rules:ro",
@@ -587,6 +592,16 @@ def offline(pcap: Path, out: Path, home_net: str, name: str, release: dict) -> t
     return done.returncode, tail
 
 
+def cut_files(out: Path) -> list:
+    """The detector's files that reached MAX_OUTPUT_BYTES."""
+    cut = []
+    for path in sorted(out.iterdir()):
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode) and info.st_size >= MAX_OUTPUT_BYTES:
+            cut.append(path.name)
+    return cut
+
+
 def run(args, live: bool) -> int:
     out = Path(args.out).absolute()
     pcap = Path(args.pcap).absolute()
@@ -646,6 +661,8 @@ def run(args, live: bool) -> int:
     size = pcap.stat().st_size if pcap.exists() else 0
     facts["capture"]["bytes"] = size
     live_ok = live and rc == 0 and (out / "eve.json").exists() and facts.get("fed_bytes", 0) >= size
+    # A pass stopped by the output limit is not repeated: it would be cut again.
+    live_ok = live_ok or (live and "eve.json" in cut_files(out))
     if live and not live_ok:
         facts["live_error"] = f"live pass rc {rc}, fed {facts.get('fed_bytes', 0)} of {size} bytes"
         if (out / "eve.json").exists():
@@ -658,6 +675,9 @@ def run(args, live: bool) -> int:
             rc, err = offline(pcap, out, args.home_net, args.name, release)
             if rc != 0 or not (out / "eve.json").exists():
                 facts.update(status="failed", error=f"suricata rc {rc}: {err.strip()}"[:500])
+    cut = cut_files(out)
+    if cut:
+        facts.update(output_cut=cut, output_limit_bytes=MAX_OUTPUT_BYTES)
     facts["finished_at"] = now_iso()
     write_json(out / "facts.json", facts)
     record = summary(out)
