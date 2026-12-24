@@ -98,7 +98,7 @@ ALLOWED_FILES: dict[str, str] = {
     "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_criticality_rules.py": "captured attacker command line used as a scoring fixture for the criticality rules",
     # Dependency pins and prose. `uec_key_fpr` is a CloudFormation instance
     # fingerprint (a 40-hex public key id), not a secret; the others are
-    # a requirements line and a docker image tag that gitleaks'
+    # prose and a docker image tag that gitleaks'
     # keyword+entropy heuristic reads as a key.
     "sandbox/prepare-linux-base.sh": "uec_key_fpr is a CloudFormation EC2 instance key FINGERPRINT (public half), not a credential",
     "docs/canarytoken-live-fire-checklist.md": "operator checklist documenting the CANARYTOKENS_REF variable by name",
