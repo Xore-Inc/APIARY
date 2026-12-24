@@ -720,6 +720,62 @@ async fn an_administrator_still_searches_for_parts() {
     }
 }
 
+/// A sample's first bytes as digits name no token either, on any route that
+/// shows them, stored or read from the sample.
+#[tokio::test]
+async fn a_dump_of_a_sample_names_no_token() {
+    let hash = "d".repeat(64);
+    let script = format!("#!/bin/sh\nwget -q http://canary.test/x/{VEILED}/a.gif -O /tmp/.a\n");
+    let digits: String = script.bytes().map(|byte| format!("{byte:02x}")).collect();
+    let sample = json!({"Hash": hash, "hash": hash, "Kind": "shell script", "Size": script.len(), "size_bytes": script.len(), "MtimeUTC": "2026-12-01T10:00:00Z", "@timestamp": "2026-12-01T10:00:00Z",
+        "Preview": crate::payload_inventory::hex_dump(script.as_bytes()), "data_base64": coded(script.as_bytes()), "file": {"hash": {"sha256": hash}},
+        "ghidra": {"status": "completed", "memory_map": [{"start": "0x1000", "size": 4096, "hexdump_preview": {"hex": digits, "ascii": script.replace('\n', ".")}}]}});
+    let app = Router::new().fallback(move |uri: axum::http::Uri, body: String| {
+        let sample = sample.clone();
+        async move {
+            let document = if uri.path().starts_with("/dashboard-canarytokens-v1/") {
+                json!({"id": VEILED, "hostname": format!("{VEILED}.{ZONE}")})
+            } else {
+                sample
+            };
+            let hits = json!({"_shards": {"total": 1, "successful": 1, "failed": 0}, "hits": {"total": {"value": 1, "relation": "eq"}, "hits": [{"_index": "stub", "_id": "stored", "_source": document, "sort": [1]}]}, "aggregations": {"tokens": {"buckets": []}}});
+            let one = json!({"_index": "stub", "_id": "stored", "found": true, "_seq_no": 1, "_primary_term": 1, "_source": document});
+            axum::Json(if uri.path().ends_with("/_field_caps") {
+                json!({"fields": {}})
+            } else if uri.path().ends_with("/_msearch") {
+                json!({"responses": vec![hits; body.lines().count() / 2]})
+            } else if uri.path().contains("/_doc/") {
+                one
+            } else {
+                hits
+            })
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(listener, app).await.ok() });
+    let walk = Walk::over(url, Asked::default());
+    // The pairs of digits in an answer, put together again across its lines.
+    let read = |text: &str| {
+        let lines = text.replace("\\n", "\n").replace("\",\"", "\n");
+        let columns = lines.lines().filter_map(|line| line.split_once("  ").map(|(_, rest)| rest.split('|').next().unwrap_or("").to_string()));
+        let pairs = columns.flat_map(|column| column.split_whitespace().map_while(|pair| u8::from_str_radix(pair, 16).ok().filter(|_| pair.len() == 2)).collect::<Vec<u8>>());
+        let unbroken = text.split('"').filter(|part| part.len() > 40 && part.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let unbroken = unbroken.flat_map(|part| (0..part.len() / 2).filter_map(|at| u8::from_str_radix(&part[2 * at..2 * at + 2], 16).ok()));
+        String::from_utf8_lossy(&pairs.chain(unbroken).collect::<Vec<u8>>()).into_owned()
+    };
+    for address in [format!("/api/v1/payloads/{hash}"), format!("/api/v1/payloads/{hash}/static"), "/api/v1/payloads".into(), format!("/api/v1/ghidra/{hash}"), "/api/v1/store/ghidra-runs".into()] {
+        let (status, text) = walk.get("admin", &address).await;
+        assert_eq!(status, StatusCode::OK, "{address}: {text}");
+        assert!(read(&text).contains(VEILED), "{address} shows no dump: {text}");
+        let (status, text) = walk.get("viewer", &address).await;
+        assert_eq!(status, StatusCode::OK, "{address}: {text}");
+        let shown = read(&text);
+        assert!(shown.contains("wget -q http"), "{address}: {shown}");
+        assert!(names_a_token(&text).is_none() && names_a_token(&shown).is_none(), "{address}: {shown}\n{text}");
+    }
+}
+
 /// However many viewers search and whatever their texts cost: few of these
 /// searches run at once, on few shards, for a short time, and whoever gets no
 /// answer is told why. An administrator waits for none of them, and neither

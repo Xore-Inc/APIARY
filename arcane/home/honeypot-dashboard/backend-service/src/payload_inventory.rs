@@ -47,7 +47,7 @@ const BYTES_INDEX: &str = "dashboard-payload-bytes-v1";
 /// identical to one mirrored by the on-demand self-heal path.
 const BYTES_RAW_CAP: u64 = 32 << 20;
 const BYTES_MAX_SERIALIZED: usize = 48 << 20;
-const PREVIEW_CAP: usize = 512;
+const PREVIEW_CAP: usize = crate::canary_values::DUMPED;
 
 #[derive(Serialize, Clone)]
 struct CapturedFile {
@@ -151,7 +151,7 @@ fn human_bytes(n: u64) -> String {
 /// 8-byte hex groups (blank-padded on a short final row so every row's `|`
 /// sidebar lines up in the same column), ASCII sidebar with non-printable
 /// bytes as '.'.
-fn hex_dump(data: &[u8]) -> String {
+pub(crate) fn hex_dump(data: &[u8]) -> String {
     let mut out = String::new();
     for (row, chunk) in data.chunks(16).enumerate() {
         out.push_str(&format!("{:08x}  ", row * 16));

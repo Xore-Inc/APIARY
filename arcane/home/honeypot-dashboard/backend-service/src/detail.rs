@@ -513,14 +513,14 @@ fn cape_payload_lines(payloads: &Value) -> Vec<String> {
 
 /// `CAPE.configs` is a list of `{family: {key: value}}` extractions; the page
 /// takes one flat string-to-string map.
-fn cape_config_map(configs: &Value) -> Value {
+pub(crate) fn cape_config_map(configs: &Value) -> Value {
     let mut flat = serde_json::Map::new();
     let text = |value: &Value| -> String {
         let rendered = match value {
             Value::String(s) => s.clone(),
             other => other.to_string(),
         };
-        rendered.chars().take(500).collect()
+        crate::canary_values::blank_now(&rendered).chars().take(500).collect()
     };
     match configs {
         Value::Object(map) => {

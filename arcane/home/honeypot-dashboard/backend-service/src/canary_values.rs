@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context};
 use regex::bytes::Regex;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::credential_view::CANARY_ID_MIN_LEN;
 use crate::secrets_boundary::REDACT_MARKER;
@@ -47,6 +47,13 @@ const SHARED: usize = 12;
 /// The shortest run of base64 or hexadecimal digits that can hold [`SHARED`]
 /// bytes of an id.
 const CODED: usize = 16;
+
+/// The bytes a dump of a sample shows at most: one of that length is cut.
+pub const DUMPED: usize = 512;
+
+/// The longest that the start of an id, too short to be recognised, gets when
+/// it is written in two codes.
+const STARTED: usize = 96;
 
 /// How long the records are waited for before the known values are used.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -264,16 +271,85 @@ impl Hidden {
         (from > 0).then(|| out + &text[from..])
     }
 
+    /// The first bytes of a sample, for a place that writes them as digits:
+    /// what they name is blanked, and where the sample may go on (`cut`) the
+    /// last run of letters too, whatever it is. It may be the start of a name,
+    /// and that cannot be told from the start alone.
+    fn blank_head(&self, bytes: &mut [u8], cut: bool, asked: &Asked) {
+        self.blank_bytes(bytes, asked);
+        let mut last = usize::from(cut) * bytes.len();
+        for at in (bytes.len().saturating_sub(STARTED)..last).rev() {
+            let byte = bytes[at];
+            // One zero alone stands between the letters of UTF-16.
+            if !(is_coded(byte) || is_line_end(byte) || (byte == 0 && bytes.get(at + 1) != Some(&0))) {
+                break;
+            }
+            last = at;
+        }
+        if cut {
+            bytes[last..].iter_mut().filter(|byte| **byte != 0 && !is_line_end(**byte)).for_each(|byte| *byte = b'x');
+        }
+    }
+
+    /// A stored dump (`00000000  71 6b ..  |qk..|`), read as the bytes it
+    /// shows and changed in both columns. Nothing when `text` is not one.
+    fn blank_dump(&self, text: &str, asked: &Asked) -> Option<String> {
+        if !text.is_ascii() || !text.starts_with("00000000  ") {
+            return None;
+        }
+        // Each byte with the places of its two digits and of its letter.
+        let (mut bytes, mut places, mut start) = (Vec::new(), Vec::new(), 0);
+        for line in text.split_inclusive('\n') {
+            let letters = line.find('|')? + 1;
+            let mut at = 8;
+            while at < letters - 1 {
+                if line.as_bytes()[at] == b' ' {
+                    at += 1;
+                    continue;
+                }
+                bytes.push(u8::from_str_radix(line.get(at..at + 2)?, 16).ok()?);
+                places.push((start + at, start + letters + (places.len() % 16)));
+                at += 2;
+            }
+            start += line.len();
+        }
+        let before = bytes.clone();
+        self.blank_head(&mut bytes, before.len() >= DUMPED, asked);
+        let mut out = text.as_bytes().to_vec();
+        for ((byte, _), (digits, letter)) in bytes.iter().zip(&before).zip(places).filter(|((byte, before), _)| byte != before) {
+            out.get_mut(digits..digits + 2)?.copy_from_slice(format!("{byte:02x}").as_bytes());
+            *out.get_mut(letter)? = *byte;
+        }
+        String::from_utf8(out).ok()
+    }
+
+    /// Ghidra's first bytes of a memory block: `hexdump_preview` is
+    /// `{hex, ascii}`, `size` the length of the block.
+    fn blank_block(&self, block: &mut Map<String, Value>, asked: &Asked) {
+        let size = block.get("size").and_then(Value::as_u64);
+        let Some(dump) = block.get_mut("hexdump_preview") else { return };
+        let Some(hex) = dump["hex"].as_str().filter(|hex| hex.len() % 2 == 0 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())) else { return };
+        let mut bytes = from_hex(hex.as_bytes());
+        let cut = size != Some(bytes.len() as u64);
+        self.blank_head(&mut bytes, cut, asked);
+        dump["hex"] = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>().into();
+        dump["ascii"] = bytes.iter().map(|byte| if (32..127).contains(byte) { *byte as char } else { '.' }).collect::<String>().into();
+    }
+
     /// Blanks every string and key below `value`.
     pub fn blank_value(&self, value: &mut Value, asked: &Asked) {
         match value {
             Value::String(text) => {
+                if let Some(clean) = self.blank_dump(text, asked) {
+                    *text = clean;
+                }
                 if let Some(clean) = self.blank_text(text, asked) {
                     *text = clean;
                 }
             }
             Value::Array(items) => items.iter_mut().for_each(|item| self.blank_value(item, asked)),
             Value::Object(map) => {
+                self.blank_block(map, asked);
                 let named: Vec<(String, String)> = map.keys().filter_map(|key| Some((key.clone(), self.blank_text(key, asked)?))).collect();
                 // Two keys may be the same once blanked: the second and later
                 // ones are numbered, so no count is lost.
@@ -570,6 +646,15 @@ pub async fn aside<T: Send + 'static>(own: Option<&Request>, bytes: usize, work:
     Ok(tokio::task::spawn_blocking(read).await?)
 }
 
+/// The first bytes of a sample as this request reads them, for a place that
+/// writes them as digits.
+pub fn head_now(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let Some(own) = request() else { return bytes.into() };
+    let mut clean = bytes.to_vec();
+    own.hidden.blank_head(&mut clean, bytes.len() >= DUMPED, &own.asked);
+    clean.into()
+}
+
 /// `text` as this request reads it, for a place that cuts it: blanked first,
 /// so a cut leaves nothing to put together.
 pub fn blank_now(text: &str) -> std::borrow::Cow<'_, str> {
@@ -673,6 +758,82 @@ mod tests {
         for text in [STANDARD.encode("a plain sentence, long enough"), hex(b"a plain sentence, long enough"), "not base64 {}".into()] {
             assert_eq!(blanked(json!({"body_b64": text}), ""), json!({"body_b64": text}));
         }
+    }
+
+    /// A place that cuts a text reads it before the cut: what is left of an id
+    /// after one could no longer be recognised.
+    #[tokio::test]
+    async fn a_text_is_read_before_it_is_cut() {
+        let payload = |lead: usize| {
+            let value = format!("{}/x/{ID}/a.gif {}", "#".repeat(lead), "#".repeat(1200));
+            json!([{"_source": {"event": {"sensor": "tanner"}, "honeypot": {"method": "GET", "path": "/", "response_msg": {"response": {"message": {"detection": {"payload": {"value": value}}}}}}}}])
+        };
+        let own = Request { hidden: std::sync::Arc::new(hidden()), asked: std::sync::Arc::new(nothing()), account: "viewer".into(), reason: Default::default() };
+        scope(own, async {
+            for lead in 960..1000 {
+                let shown = crate::sensors::tanner_payloads(payload(lead).as_array().unwrap());
+                let kept = shown[0].strip_suffix("(...)").and_then(|text| text.trim_start_matches('#').strip_prefix("/x/")).unwrap_or("");
+                assert!(shown[0].len() == 1005 && "[redacted]/a.gif ".starts_with(kept.trim_end_matches('#')), "{lead}: {kept}");
+            }
+            let cuts: [&dyn Fn(&str) -> String; 3] = [
+                &crate::payload_static::shown_string, &crate::attacker_identity::truncate_revdeck_answer,
+                &|text| crate::detail::cape_config_map(&json!([{"family": {"url": text}}])).to_string(),
+            ];
+            for (which, cut) in cuts.iter().enumerate() {
+                for lead in (0..520).step_by(3) {
+                    let shown = cut(&format!("{}/x/{ID}/a.gif {}", "#".repeat(lead), "#".repeat(600)));
+                    let kept = shown.split_once("/x/").map_or("", |(_, kept)| kept);
+                    assert!(!kept.starts_with(&ID[..1]), "{which} {lead}: {kept}");
+                }
+            }
+        })
+        .await;
+    }
+
+    /// Two samples that differ in an id only are the same dump to a viewer,
+    /// wherever the id stands, whatever it is written in and wherever the
+    /// sample is cut.
+    #[test]
+    fn a_dump_does_not_tell_an_id() {
+        use base64::Engine as _;
+        const OTHER: &str = "zq81wmx73vkd05tyhb29cgfne";
+        let own = Hidden::new([ID.to_string(), OTHER.to_string()].into(), [ZONE.to_string()].into());
+        let base64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes).into_bytes();
+        let hex = |bytes: &[u8]| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        type Code<'a> = &'a dyn Fn(&[u8]) -> Vec<u8>;
+        let codes: [Code; 6] = [
+            &|text| text.to_vec(), &|text| base64(text), &|text| hex(text).into_bytes(), &|text| text.iter().flat_map(|byte| [*byte, 0]).collect(), &|text| base64(&base64(text)), &|text| hex(hex(text).as_bytes()).into_bytes(),
+        ];
+        for (code, lead) in codes.iter().flat_map(|code| (0..=DUMPED).map(move |lead| (code, lead))) {
+            let shown = |id: &str| {
+                let mut sample = vec![b'#'; lead];
+                sample.extend(code(format!("wget http://fleet.test/x/{id}/a.gif").as_bytes()));
+                sample.extend([b'#'; DUMPED]);
+                let head = &sample[..DUMPED];
+                let mut lists = json!({"Preview": crate::payload_inventory::hex_dump(head), "lines": crate::payload_detail::hexdump(head).join("\n"),
+                    "memory": [{"size": 9000, "hexdump_preview": {"hex": hex(head), "ascii": String::from_utf8_lossy(head)}}]});
+                own.blank_value(&mut lists, &nothing());
+                let mut bytes = head.to_vec();
+                own.blank_head(&mut bytes, true, &nothing());
+                assert_eq!(lists["Preview"], json!(crate::payload_inventory::hex_dump(&bytes)));
+                assert_eq!(lists["memory"][0]["hexdump_preview"]["hex"], json!(hex(&bytes)));
+                (lists, bytes)
+            };
+            assert_eq!(shown(ID), shown(OTHER), "{lead}");
+        }
+    }
+
+    #[test]
+    fn a_dump_that_names_nothing_stays() {
+        let whole = crate::payload_inventory::hex_dump(b"#!/bin/sh\necho plain | sh\n\x00\xff|");
+        let cut = [&b"\x7fELF"[..], &[b' '; 500], b"  end 12"].concat();
+        let block = json!({"size": 4, "hexdump_preview": {"hex": "7f454c46", "ascii": ".ELF"}});
+        for value in [json!({"Preview": whole}), block, json!("00000000  not a dump"), json!("00000000  7g  |.|"), json!("00000000  71 6b"), json!("00000000  71 6b |q")] {
+            assert_eq!(blanked(value.clone(), ""), value);
+        }
+        // Only the last run of one that goes on is left out.
+        let shown = blanked(json!(crate::payload_inventory::hex_dump(&cut)), "");
+        assert_eq!(shown, json!(crate::payload_inventory::hex_dump(&[&cut[..510], b"xx"].concat())));
     }
 
     #[test]

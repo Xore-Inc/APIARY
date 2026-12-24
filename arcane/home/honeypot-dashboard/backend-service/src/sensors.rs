@@ -239,6 +239,11 @@ fn http_requests(hits: &[Value]) -> Vec<HttpRequest> {
         .collect()
 }
 
+#[cfg(test)]
+pub(crate) fn tanner_payloads(hits: &[Value]) -> Vec<String> {
+    tanner_requests(hits).into_iter().map(|request| request.detection_payload).collect()
+}
+
 fn tanner_requests(hits: &[Value]) -> Vec<TannerRequest> {
     hits.iter()
         .filter_map(|hit| {
@@ -267,7 +272,7 @@ fn tanner_requests(hits: &[Value]) -> Vec<TannerRequest> {
             // as headers. An empty source reads as unattributed.
             let ip = s(&event["src_ip"]);
             let detection = &event["response_msg"]["response"]["message"]["detection"];
-            let mut payload = s(&detection["payload"]["value"]);
+            let mut payload = crate::canary_values::blank_now(&s(&detection["payload"]["value"])).into_owned();
             if payload.len() > 1000 {
                 let mut cut = 1000;
                 while !payload.is_char_boundary(cut) {

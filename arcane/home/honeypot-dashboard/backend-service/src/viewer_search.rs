@@ -493,6 +493,12 @@ impl Build<'_> {
     fn over<S: AsRef<str>>(&self, raw: &str, fields: &[S], lenient: bool) -> Value {
         let fields: Vec<&str> = fields.iter().map(AsRef::as_ref).collect();
         let operator = if self.language.all_words { "AND" } else { "OR" };
+        if let ([field], true) = (&fields[..], compares(&without_escapes(raw))) {
+            // Elasticsearch reads the sign only behind a field that stands in
+            // the text. In brackets, or a second word would leave the field.
+            let name: String = field.chars().flat_map(|c| (!c.is_alphanumeric() && !"._@".contains(c)).then_some('\\').into_iter().chain([c])).collect();
+            return json!({"query_string": {"query": format!("{name}:({raw})"), "default_operator": operator, "lenient": lenient}});
+        }
         json!({"query_string": {"query": raw, "fields": fields, "default_operator": operator, "lenient": lenient}})
     }
 
@@ -1581,6 +1587,24 @@ mod tests {
             let mut clause = viewer_clause(text, EVENTS, fields).unwrap_or_else(|refusal| panic!("{text}: {refusal:?}"));
             assert_eq!(settled(&mut clause, true), Ok(()), "{text}");
             assert!(!clause.to_string().contains(DECIDES_NOTHING), "{clause}");
+        }
+    }
+
+    /// Elasticsearch reads `>` and `<` only behind a field in the text, and
+    /// every word of the part stays in that field.
+    #[test]
+    fn a_comparison_goes_out_with_its_field() {
+        let runs = store(&[("name", "keyword"), ("password", "keyword"), ("score", "long"), ("a b-c", "long")]);
+        for (fields, text, sent) in [
+            (&runs, "score:>=5", "score:(>=5)"), (&runs, "score:<5^2", "score:(<5^2)"), (&runs, "score:\\>=5", "score:(\\>=5)"), (&runs, "score:\\u003c5", "score:(\\u003c5)"),
+            (&runs, "score:(>=5 hunter2)", "score:(>=5 hunter2)"), (&runs, "a\\ b\\-c:>5", "a\\ b\\-c:(>5)"), (&events(), "source.ip:>=192.0.2.3", "source.ip:(>=192.0.2.3)"),
+            (&events(), "@timestamp:>=2026\\-01\\-01", "@timestamp:(>=2026\\-01\\-01)"),
+        ] {
+            for language in [EVENTS, STORES] {
+                let clause = viewer_clause(text, language, fields).unwrap_or_else(|refusal| panic!("{text}: {refusal:?}"));
+                assert!(clause.to_string().contains(&json!(sent).to_string()), "{text}: {clause}");
+                assert!(searches(&clause).iter().all(|(query, _)| query == sent), "{text}: {clause}");
+            }
         }
     }
 

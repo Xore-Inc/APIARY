@@ -915,7 +915,8 @@ fn revdeck_label(src: &serde_json::Value) -> Option<String> {
     Some(format!("revdeck: {}", truncate_revdeck_answer(answer)))
 }
 
-fn truncate_revdeck_answer(answer: &str) -> String {
+pub(crate) fn truncate_revdeck_answer(answer: &str) -> String {
+    let answer = crate::canary_values::blank_now(answer);
     if answer.chars().count() > REVDECK_ANSWER_LIMIT {
         format!("{}…", answer.chars().take(REVDECK_ANSWER_LIMIT).collect::<String>())
     } else {
