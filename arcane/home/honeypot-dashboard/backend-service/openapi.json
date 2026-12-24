@@ -176,6 +176,16 @@
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
           },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search text names a field only an administrator reads."
+          },
           "410": {
             "content": {
               "text/plain": {
@@ -1192,6 +1202,16 @@
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
           },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search text names a field only an administrator reads."
+          },
           "502": {
             "content": {
               "text/plain": {
@@ -1688,6 +1708,16 @@
               }
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search text names a field only an administrator reads."
           },
           "502": {
             "content": {
@@ -3649,6 +3679,16 @@
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
           },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search text names a field only an administrator reads."
+          },
           "502": {
             "content": {
               "text/plain": {
@@ -5538,6 +5578,16 @@
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
           },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search text names a field only an administrator reads."
+          },
           "502": {
             "content": {
               "text/plain": {
@@ -6072,6 +6122,16 @@
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
           },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search text names a field only an administrator reads."
+          },
           "502": {
             "content": {
               "text/plain": {
@@ -6380,6 +6440,16 @@
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
           },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search text names a field only an administrator reads."
+          },
           "502": {
             "content": {
               "text/plain": {
@@ -6687,6 +6757,16 @@
               }
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search text names a field only an administrator reads."
           },
           "502": {
             "content": {
@@ -7073,6 +7153,16 @@
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
           },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search text names a field only an administrator reads."
+          },
           "404": {
             "content": {
               "text/plain": {
@@ -7339,6 +7429,14 @@
             },
             "description": "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an unresolvable scope or an unexpected storage failure)."
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The account is at its submission limit or its share of the queue; `Retry-After` says when the window opens."
+          },
           "503": {
             "content": {
               "text/plain": {
@@ -7506,6 +7604,14 @@
               }
             },
             "description": "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an unresolvable scope or an unexpected storage failure)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The account is at its submission limit; `Retry-After` says when the window opens."
           },
           "503": {
             "content": {
@@ -14155,6 +14261,14 @@
             },
             "description": "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an unresolvable scope or an unexpected storage failure)."
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The account is at its submission limit; `Retry-After` says when the window opens."
+          },
           "503": {
             "content": {
               "text/plain": {
@@ -16085,6 +16199,16 @@
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
           },
+          "403": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A viewer: the search text names a field only an administrator reads."
+          },
           "404": {
             "content": {
               "text/plain": {
@@ -17454,6 +17578,14 @@
             },
             "description": "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an unresolvable scope or an unexpected storage failure)."
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The account is at its run limit; `Retry-After` says when the window opens."
+          },
           "502": {
             "content": {
               "application/json": {
@@ -17713,6 +17845,14 @@
               }
             },
             "description": "No such run in the caller's scope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The account is at its run limit; `Retry-After` says when the window opens."
           },
           "502": {
             "content": {

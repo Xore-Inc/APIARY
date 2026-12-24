@@ -669,6 +669,52 @@ Under `enforce`, for requests on the BFF credential:
   stays readable (its kind, memo, time and source) without the token's id and
   management link (`strip_canary_ids`). A share-link open gets
   the same treatment. Usernames stay: they are the analytics.
+- **A stored event is redacted on the way out, on every route**
+  (`credential_view::strip_secrets`). Wherever an answer to a viewer holds a
+  whole stored event, its `honeypot` record goes through the decoys' rule
+  (`secrets_boundary::scrub_record`: credentials in headers, bodies and form
+  fields), and a password field reads `[redacted]`. A route that returns
+  stored documents has nothing to call. A route that builds its own rows from
+  them reads the record through `scrub_event`.
+  `stored_documents_router_tests.rs` walks every GET operation of
+  `openapi.json` as a viewer over planted documents, so a new route is
+  covered as soon as it is in the contract. An administrator's raw documents
+  are as stored.
+- **A viewer's search reads what a viewer reads** (`viewer_search.rs`). The
+  text of `q` on the event list, its facets and exports, and on the store
+  lists runs over the fields and values that a viewer's answers carry; the
+  query language is the same. An administrator's text goes to Elasticsearch
+  as typed.
+  - A field that only an administrator reads is refused by name: 403
+    `administrator role required to search in <field>`. A field pattern
+    (`user.\*:x`) covers the fields a viewer is shown.
+  - A value that a viewer reads changed is found by its shown part where that
+    is an account (`user / [redacted]`), a login message or a canarytoken
+    firing's text without the token's id. A request body with a replaced part
+    is not found by its text.
+  - `cred=user / password` filters a viewer's list by the account.
+  - The `flattened` records (`honeypot`, `zeek`, ...) are one field to
+    Elasticsearch. A match in them counts when the document holds only shown
+    values, when a key that is always shown matches, or when one of the
+    document's shown values matches, read from its source at search time.
+    That last check costs about 40 microseconds per document that matched, so
+    a new sensor works without being listed; listing it in
+    `FIXED_KEY_SENSORS` makes its documents faster, and is right only when no
+    key name in its records is the visitor's and every password key it writes
+    is in `TELLING_KEYS`.
+  - A pattern with a `*` that is not at its end, or a `?`, is never sent on a
+    single key of such a record: Elasticsearch matches it on every key.
+  - After a change to `credential_view.rs`, `secrets_boundary.rs` or
+    `viewer_search.rs`, and before an Elasticsearch upgrade, run the
+    rehearsal. It plants documents in an empty cluster of its own and checks
+    that every value is found exactly where a viewer reads it:
+
+    ```sh
+    docker run -d --rm --name search-rehearsal -m 2g -p 127.0.0.1:19296:9200 -e discovery.type=single-node \
+      -e xpack.security.enabled=false -e ES_JAVA_OPTS="-Xms1g -Xmx1g" docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+    VIEWER_SEARCH_TEST_ES=http://127.0.0.1:19296 cargo test --lib a_value_is_found -- --ignored
+    docker stop search-rehearsal
+    ```
 - The client's `x-actor-username`/`x-actor-role` are dropped and rewritten
   from the verified assertion, and the verified actor is attached to the
   request, so handlers never see a client-supplied identity. Service

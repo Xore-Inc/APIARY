@@ -14,6 +14,7 @@
 //! other endpoint in this crate; this comment is that decision on record
 //! so the census question doesn't reopen.
 
+use crate::viewer_search;
 use crate::contract;
 use axum::{
     extract::{Query, State},
@@ -142,7 +143,15 @@ fn default_size() -> u64 {
     25
 }
 
+/// A refusal of the operator's search text, on its way through a store read.
+#[derive(Debug, thiserror::Error)]
+#[error("{1}")]
+struct TextRefused(StatusCode, String);
+
 fn bad_gateway(error: anyhow::Error) -> (StatusCode, String) {
+    if let Some(TextRefused(status, message)) = error.downcast_ref() {
+        return (*status, message.clone());
+    }
     // #3984 (947900813): the store's error text (index names, shard detail,
     // payloads) stays in the server log; the caller gets a generic answer.
     tracing::error!(error = %error, "store read failed");
@@ -250,6 +259,15 @@ fn with_counts(body: &mut Value, field: &str, q: &StoreQuery) {
     }
 }
 
+/// The clause for `?q=` over a store, by the operator's role.
+async fn store_text(state: &AppState, indices: &[&str], q: &StoreQuery) -> anyhow::Result<Option<Value>> {
+    let Some(text) = q.q.as_deref().map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    let clause = viewer_search::text_clause(state, indices, text, viewer_search::STORES).await;
+    clause.map(Some).map_err(|(status, message)| TextRefused(status, message).into())
+}
+
 /// The request body every store list search sends: paging, sort, query and
 /// -- when a store config lists any -- the `_source.excludes` that keep
 /// credential-shaped fields like canarytokens' `auth_token` out of the
@@ -261,16 +279,10 @@ fn store_search_body(
     sort_field: &str,
     unmapped_type: &str,
     q: &StoreQuery,
-    extra_filter: Option<Value>,
+    filter: Option<Value>,
     excludes: &[&str],
 ) -> Value {
-    let query = match extra_filter {
-        Some(filter) => filter,
-        None => match q.q.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
-            Some(text) => json!({"query_string": {"query": text, "default_operator": "AND"}}),
-            None => json!({"match_all": {}}),
-        },
-    };
+    let query = filter.unwrap_or_else(|| json!({"match_all": {}}));
     let mut body = json!({
         "from": window_start(q),
         "size": q.size.min(100),
@@ -300,7 +312,11 @@ async fn store_page_excluding(
     } else {
         None
     };
-    let mut body = store_search_body(sort_field, unmapped_type, q, extra_filter, excludes);
+    let filter = match extra_filter {
+        Some(filter) => Some(filter),
+        None => store_text(state, indices, q).await?,
+    };
+    let mut body = store_search_body(sort_field, unmapped_type, q, filter, excludes);
     if let Some(clause) = window {
         body["query"] = json!({"bool": {"filter": [clause, body["query"].clone()]}});
     }
@@ -353,6 +369,7 @@ fn store_row(hit: &Value) -> Value {
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -381,6 +398,7 @@ pub async fn campaigns(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -409,6 +427,7 @@ pub async fn clusters(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -672,6 +691,7 @@ fn alert_counts(aggs: &Value) -> Value {
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
         (status = 410, description = "The cursor's snapshot has expired; start the list again.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
@@ -685,9 +705,8 @@ pub async fn alerts(
     let by_state = alert_state_clause(filters.state.as_deref()).map_err(bad_request)?;
     let text = alert_text_filter(filters.text.as_deref());
     let window = crate::store_window::window_clause("LastSeen", q.since.as_deref(), q.from.as_deref(), q.to.as_deref()).map_err(bad_request)?;
-    let lucene = q.q.as_deref().map(str::trim).filter(|text| !text.is_empty());
+    let lucene = store_text(&state, &[ALERT_INDEX], &q).await.map_err(store_error)?;
     let clauses: Vec<Value> = lucene
-        .map(|text| json!({"query_string": {"query": text, "default_operator": "AND"}}))
         .into_iter()
         .chain(by_state)
         .chain(text.clone())
@@ -1053,6 +1072,7 @@ pub(crate) fn store_config(name: &str) -> Option<StoreConfig> {
         (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
         (status = 410, description = "The cursor's snapshot has expired; start the list again.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
@@ -1208,7 +1228,7 @@ pub async fn generic_delete(
         return Err((StatusCode::METHOD_NOT_ALLOWED, format!("store {name} has no delete route")));
     }
     let query = match q.q.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
-        Some(text) => json!({"query_string": {"query": text, "default_operator": "AND"}}),
+        Some(text) => viewer_search::as_typed(text, viewer_search::STORES),
         None => json!({"match_all": {}}),
     };
     let deleted = state.es.delete_by_query("dead-letter-honeypot", query).await.map_err(bad_gateway)?;

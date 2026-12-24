@@ -71,13 +71,13 @@ pub const CREDENTIAL_SENSORS: &[&str] = &["http-honeypot", "cisco-asa-honeypot"]
 /// HTTP decoy's; `query` and `post_data` are the other two channels either
 /// sensor can be reached on. They are all strings of attacker-controlled
 /// bytes that may hold a credential, so they all get the same pass.
-const BODY_FIELDS: &[&str] = &["body", "body_b64", "data", "query", "post_data"];
+pub(crate) const BODY_FIELDS: &[&str] = &["body", "body_b64", "data", "query", "post_data"];
 
 /// Header names whose entire value is a credential or a session token.
 /// Matched case-insensitively as substrings, so X-Api-Key and
 /// Proxy-Authorization are covered by the same list -- the same list the
 /// sensors use, kept in step deliberately.
-const SECRET_HEADERS: &[&str] = &[
+pub(crate) const SECRET_HEADERS: &[&str] = &[
     "authorization",
     "proxy-authorization",
     "cookie",
@@ -107,7 +107,7 @@ pub const REDACT_MARKER: &str = "[redacted]";
 /// the list at any depth would hand anyone a bypass: POST a form field called
 /// `auth_type` and its value would walk straight through the pass. The depth
 /// is therefore carried down the recursion rather than inferred.
-const ENVELOPE_FIELDS: &[&str] = &[
+pub(crate) const ENVELOPE_FIELDS: &[&str] = &[
     "credential_status",
     "credential_present",
     "credential_indicator_match",
@@ -124,7 +124,7 @@ const ENVELOPE_FIELDS: &[&str] = &[
 /// boundary exists to prevent. `csrf` and `cookie` are in it because they
 /// are session secrets an attacker will replay, even though neither is a
 /// login credential.
-const REDACT_KEYS: &[&str] = &[
+pub(crate) const REDACT_KEYS: &[&str] = &[
     "pass",
     "pwd",
     "secret",
@@ -469,6 +469,24 @@ pub fn scrub_source(sensor: &str, src: &Value) -> Option<Value> {
         crate::credential_view::strip_secrets(&mut out);
     }
     Some(out)
+}
+
+/// The decoys' rule on a stored event, in place: its `honeypot` record without
+/// credentials when one of its sensor names, or the record itself, says that it
+/// can hold some. Any other event is left as it is.
+pub(crate) fn scrub_record(event: &mut Map<String, Value>) {
+    let named = event.get("event").and_then(|event| event["sensor"].as_str()).unwrap_or("").to_string();
+    let Some(record) = event.get_mut("honeypot").filter(|record| record.is_object()) else {
+        return;
+    };
+    if !is_credential_bearing(&named, record) {
+        return;
+    }
+    let had_password = record.get("password").is_some_and(|password| !password.is_null());
+    scrub_in_place(record);
+    if had_password {
+        record["password"] = Value::String(REDACT_MARKER.to_string());
+    }
 }
 
 /// Appends `raw[from..to]`. Both bounds are char boundaries by construction

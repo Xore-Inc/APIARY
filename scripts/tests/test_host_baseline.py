@@ -145,14 +145,58 @@ class HostGuard(unittest.TestCase):
             self.assertIn(name, excluded)
         self.assertRegex(text, r"(?m)^reboot = never$")
 
-    def test_weekly_folders_are_left_out_at_night_only(self):
-        with tempfile.NamedTemporaryFile("w") as conf:
-            conf.write("scan /home  # all\nskip /home/samples\nweekly */node_modules\n")
-            conf.flush()
-            with mock.patch.object(FILES, "SCAN_CONF", Path(conf.name)):
-                night, full = FILES.scan_settings(False), FILES.scan_settings(True)
-        self.assertEqual(night, (["/home"], ["/home/samples", "*/node_modules"]))
-        self.assertEqual(full, (["/home"], ["/home/samples"]))
+    def scan(self, state, clamscan, full=True):
+        with (
+            mock.patch.object(FILES, "STATE", state),
+            mock.patch.object(FILES, "SCAN_CONF", state / "conf"),
+            mock.patch.object(FILES, "BATCH", 2),
+            mock.patch.object(FILES, "run"),
+            mock.patch.object(FILES.Path, "glob", return_value=[state / "conf"]),
+            mock.patch.object(FILES, "clamscan", side_effect=clamscan),
+        ):
+            return FILES.malware(full)
+
+    def files(self, folder):
+        state, data = Path(folder) / "state", Path(folder) / "data"
+        for path in (state, data / "node_modules", data / "samples"):
+            path.mkdir(parents=True)
+        for name in ("a", "b", "c", "d", "e", "samples/x", "node_modules/y"):
+            (data / name).write_text("text")
+        (data / "big").write_bytes(bytes(3 * 1024 * 1024))
+        (state / "conf").write_text(
+            f"scan {data}  # all\nskip */samples\nweekly */node_modules\nnight-max 2M\n"
+        )
+        return state
+
+    def test_night_leaves_large_files_and_weekly_folders_to_sunday(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state, seen = self.files(folder), {}
+            for full in (False, True):
+                names = []
+                self.scan(state, lambda batch, _, names=names: names.extend(batch) or {}, full)
+                seen[full] = [Path(n.decode().strip()).name for n in names]
+        self.assertEqual(seen[False], ["a", "b", "c", "d", "e"])
+        self.assertEqual(seen[True], ["a", "b", "big", "c", "d", "e", "y"])
+
+    def test_a_stopped_full_scan_goes_on_where_it_was(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state, answers, names = self.files(folder), [{}, None], []
+
+            def clamscan(batch, _):
+                answer = answers.pop(0) if answers else {}
+                if answer is not None:
+                    names.extend(Path(n.decode().strip()).name for n in batch)
+                return answer
+
+            self.assertEqual(self.scan(state, clamscan), 0)
+            self.assertEqual(names, ["a", "b"])
+            self.assertEqual(self.scan(state, clamscan), 0)
+            self.assertEqual(names, ["a", "b", "big", "c", "d", "e", "y"])
+            self.assertFalse((state / "full-position").exists())
+            os.utime(state / "full-passed", (0, 0))
+            answers.append(None)
+            with self.assertRaisesRegex(SystemExit, "no complete full scan"):
+                self.scan(state, clamscan)
 
 
 class WeeklyReport(unittest.TestCase):

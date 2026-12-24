@@ -1067,13 +1067,18 @@ pub async fn ioc_catalog(State(state): State<AppState>, Query(query): Query<IocC
     if size == 0 || size > CATALOG_MAX_SIZE {
         return Err((StatusCode::BAD_REQUEST, format!("size must be 1-{CATALOG_MAX_SIZE}")));
     }
-    let defs: Vec<&'static IocKindDef> = match query.kind.as_deref().map(str::trim).filter(|kind| !kind.is_empty()) {
+    let mut defs: Vec<&'static IocKindDef> = match query.kind.as_deref().map(str::trim).filter(|kind| !kind.is_empty()) {
         Some(kind) => vec![ioc_kind(kind).ok_or((StatusCode::BAD_REQUEST, format!("unknown ioc kind '{kind}'")))?],
         None => IOC_KINDS.iter().collect(),
     };
     let q = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
     if q.is_some_and(|q| q.len() > 256) {
         return Err((StatusCode::BAD_REQUEST, "q too long".into()));
+    }
+    if q.is_some() && crate::credential_view::accounts_only() {
+        // A viewer's answer has no credential and password rows, so a
+        // viewer's text is not looked up in them either.
+        defs.retain(|def| !def.secret);
     }
     let body = catalog_body(&range, &defs, q, size);
     // #3910: the dashboard's catalog request (every kind, `range=30d`,
