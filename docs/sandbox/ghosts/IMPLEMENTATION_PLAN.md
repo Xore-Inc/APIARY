@@ -194,8 +194,8 @@ PASS: WAN ICMP reaches 1.1.1.1
 PASS: WAN DNS resolves example.com
 PASS: WAN HTTPS reaches example.com
 PASS: GHOSTS API exception (10.20.30.1:5000) is reachable
-PASS: host LAN gateway (192.168.42.254) is unreachable
-PASS: host's own LAN address (192.168.42.249) is unreachable
+PASS: host LAN gateway (<lan-gateway>) is unreachable
+PASS: host's own LAN address (<lan-address>) is unreachable
 PASS: another libvirt guest network (10.10.10.254, sandbox bridge) is unreachable
 PASS: a docker bridge gateway (172.18.0.1) is unreachable
 PASS: the Linux sandbox's forensic-egress net (198.18.0.1) is unreachable

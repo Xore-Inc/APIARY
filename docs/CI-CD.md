@@ -270,14 +270,18 @@ file or a Swarm stack is scanned like any other. Of the upstream images that sta
 two are not in the list yet (#5121).
 
 `.github/workflows/base-pins.yml` then moves the digests here, daily at 04:40 UTC, in Dockerfiles,
-Compose and stack files, shell, units and Python outside docs and tests. It pushes a
-branch `bump/base-<run id>`. The organization doesn't let workflows open pull requests, so the
-backup host does it within the hour (`apiary-watch@digest-bumps`, ops/alarms/README.md), with the
-label `digest-bump`; a newer bump closes the older one.
+Compose and stack files, shell, units and Python outside docs and tests. A pin moves only when the
+new image has another package or another recipe (its Dockerfile without the digests in it): a plain
+rebuild restarts nothing. The run pushes a branch `bump/base-<run id>`. The organization doesn't let
+workflows open pull requests, so the backup host does it within the hour (`apiary-watch@digest-bumps`,
+ops/alarms/README.md), with the label `digest-bump`; a newer bump closes the older one.
 
-Keycloak must not restart by itself: that signs people out, so its owner decides when. The input
-`hold` in `base-pins.yml` names its stack folder and the two scripts that test the same image. Their
-pins stay, the database's too; the bump names what is newer.
+The input `hold` in `base-pins.yml` names the pins a person moves. The bump names what is newer.
+
+- **Keycloak:** its stack folder, the database's pin with it, and the two scripts that test the same
+  image. A restart signs people out, so its owner decides when.
+- **Ollama** (`base-ollama`): its digest is part of the approved model runtime
+  (`analysis/ghidra/models/approved-models.json`, `bump_policy`) and moves with a model qualification.
 
 By hand, from a clone of apiary-build:
 
@@ -481,6 +485,18 @@ Procedure before every merge, for people and agents alike:
 Not covered: a lane that exists only on a push (the digest-bound SBOM scan in
 `containers.yml` needs a pushed image, so a PR cannot run it). It is watched by
 the main alarm above and by this rule, not prevented.
+
+**Parity report (#4773):** `scripts/ci-parity.py <pr>` lists the jobs of a
+merged PR's checks and of its `main` commit that ran on one side only, or on
+another kind of runner. Mark each as intended or file the gap.
+
+**Owner of a failed post-publish check (#4773):** the digest-bound SBOM scan
+fails the Containers run on `main`, so the main health watch below opens the
+`main-red-alarm` issue naming the job, which carries the image. The exact
+digest is in that job's log. Whoever merged the commit that turned `main` red
+owns it; if the image did not change there (a new advisory), the agent or
+person triaging the alarm does. The image is not deployed until the run is
+green.
 
 ## Main health watch (#3324)
 
@@ -1376,6 +1392,15 @@ is stopped, or the job waits for a runner that never comes.
   releases (SHA-256 checked). Build caches (uv and its Pythons, the Actions
   tool cache, Go, cargo, bun, npm) sit on a cache image every VM gets a
   throwaway copy of; only a trusted seed run writes it back.
+
+- **Boot.** The namespace does not survive a reboot on its own (#4881). On
+  precision, install the script and its unit once:
+
+  ```bash
+  sudo install -m 0755 scripts/github-ci-runner/fc-netns.sh /usr/local/libexec/apiary-fc-netns.sh
+  sudo install -m 0644 scripts/github-ci-runner/apiary-fc-netns.service /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now apiary-fc-netns.service
+  ```
 
 Setup, the controller's run mode and the removal procedure are on #4460.
 

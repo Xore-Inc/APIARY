@@ -15,12 +15,13 @@ concurrency:
 
 jobs:
   pins:
-    uses: Xore-Inc/apiary-build/.github/workflows/reuse-base-pins.yml@b93a20b4f9bfa442a03e13ada4289fe273e9ecf6
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-base-pins.yml@5bac9aa74732953e7801da8c2abc3b3c819c7f91
     permissions:
       contents: write
     with:
-      # A restart signs people out (docs/CI-CD.md).
+      # A restart of Keycloak signs people out; Ollama moves with a model qualification (docs/CI-CD.md).
       hold: >-
         swarm/stacks/keycloak/
         scripts/test-keycloak-realm-import.sh
         scripts/test-oauth2-proxy-gateway-resilience.sh
+        base-ollama
