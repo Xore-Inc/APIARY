@@ -36,6 +36,7 @@ example is #3708).
 | `*/manifest/` | host reference notes — disks, volumes, containers, WireGuard, nftables |
 | `repo/docs/`, `repo/scripts/`, `repo/analysis/` | this repository's runbooks and operational scripts |
 | `repo/modules/apiary-analysis/` | the Ghidra and model runbooks with their scripts, from [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis) |
+| `repo/modules/apiary-sandbox/` | the sandbox runbooks, from [apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox) |
 
 **Out**, on purpose. These are bulk capture data, and a rebuilt stack does not
 need any of them to come back up (sizes measured live 2026-08-23):
