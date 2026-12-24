@@ -109,11 +109,29 @@ fn is_canary_fire(map: &Map<String, Value>) -> bool {
         || (map.contains_key("token_type") && (map.contains_key("manage_url") || map.contains_key("public_domain")))
 }
 
-/// Takes the token's id and management link off a firing, and the id out of
-/// every text the firing carries (the requested URL and host name contain it).
+/// What a viewer reads of a firing's record: that something was hit, when, and
+/// from where. Not the token, its type, its note, its names or its links.
+pub(crate) const FIRING_KEYS: &[&str] = &["sensor", "src_ip", "src_port", "timestamp"];
+
+/// A firing's one-line text as a viewer reads it (it names the note).
+pub(crate) const FIRING_TEXT: &str = "token fired";
+
+/// Cuts a firing down to [`FIRING_KEYS`], and takes the token's id out of what
+/// stays. A row about a firing (no record of its own) keeps its columns.
 fn strip_canary_ids(map: &mut Map<String, Value>) {
     let ids = canary_ids(map);
-    map.retain(|key, _| !CANARY_ID_KEYS.contains(&key.as_str()));
+    if map.contains_key("token") || map.contains_key("token_type") {
+        map.retain(|key, _| FIRING_KEYS.contains(&key.as_str()));
+    } else {
+        map.retain(|key, _| !CANARY_ID_KEYS.contains(&key.as_str()));
+        for key in ["detail", "headline"] {
+            if let Some(Value::String(text)) = map.get_mut(key) {
+                if !text.is_empty() {
+                    *text = FIRING_TEXT.to_string();
+                }
+            }
+        }
+    }
     blank_ids(map, &ids);
 }
 
@@ -132,17 +150,6 @@ fn blank_ids(map: &mut Map<String, Value>, ids: &[String]) {
             blank_text(value, id);
         }
     }
-}
-
-/// A row of the canarytokens page as a viewer reads it: the firing without
-/// its token's id and management link. `tokenId` stays as an empty string, so
-/// the row keeps its shape.
-pub fn without_canary_id(mut row: Value) -> Value {
-    if let Some(map) = row.as_object_mut() {
-        strip_canary_ids(map);
-        map.insert("tokenId".into(), Value::String(String::new()));
-    }
-    row
 }
 
 /// Replaces `id` (lower case) in every string and key below `value`, whatever
@@ -374,9 +381,12 @@ pub async fn redact_response(response: Response) -> Response {
         return Response::from_parts(parts, Body::from(UPSTREAM_ERROR));
     }
     let json = content_type.starts_with("application/json");
-    let plain = content_type.starts_with("text/") || content_type.starts_with("application/octet-stream");
-    if !json && !(plain && canary.is_some()) {
+    if !json && (canary.is_none() || sent_as_it_is(&content_type)) {
         return response;
+    }
+    if !json && !is_read_as_text(&content_type) {
+        tracing::warn!(%content_type, "credential view: a content type that cannot be redacted; refused to a viewer");
+        return (axum::http::StatusCode::BAD_GATEWAY, "this content type is not available to this role").into_response();
     }
     let (mut parts, body) = response.into_parts();
     let Ok(bytes) = axum::body::to_bytes(body, MAX_REDACT_BYTES).await else {
@@ -404,6 +414,23 @@ pub async fn redact_response(response: Response) -> Response {
         parts.headers.insert(header::CONTENT_LENGTH, length);
     }
     Response::from_parts(parts, Body::from(body))
+}
+
+/// Pictures, video and packed files are sent on as they are.
+fn sent_as_it_is(content_type: &str) -> bool {
+    const PACKED: &[&str] = &[
+        "image/png", "image/jpeg", "image/gif", "image/webp", "video/", "application/pdf", "application/zip", "application/gzip", "application/x-7z-compressed",
+        "application/x-rar-compressed", "application/x-ole-storage", "application/vnd.openxmlformats-", "application/vnd.oasis.opendocument.",
+    ];
+    PACKED.iter().any(|kind| content_type.starts_with(kind))
+}
+
+/// Types whose bytes name a thing where they hold its name, so that blanking
+/// the bytes hides it. An answer without a type is taken for one of them.
+fn is_read_as_text(content_type: &str) -> bool {
+    const READ: &[&str] = &["application/octet-stream", "application/x-sh", "application/x-executable", "application/x-msdownload", "application/vnd.tcpdump.pcap"];
+    let essence = content_type.split(';').next().unwrap_or("").trim();
+    essence.is_empty() || essence.starts_with("text/") || essence.ends_with("json") || essence.ends_with("xml") || READ.contains(&essence)
 }
 
 /// One SSE frame: each `data:` line that holds JSON is stripped; other lines
@@ -475,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn a_canarytoken_firing_keeps_its_story_and_loses_the_token_s_id() {
+    fn a_canarytoken_firing_stays_an_event_and_loses_what_it_was() {
         const ID: &str = "exampletoken0123456789abc";
         let mut doc = json!({
             "event": {"sensor": "canarytokens"},
@@ -491,14 +518,10 @@ mod tests {
         strip_secrets(&mut doc);
         let text = doc.to_string();
         assert!(!text.to_ascii_lowercase().contains(ID), "{text}");
-        assert!(!text.contains("0a1b2c"), "{text}");
-        let fire = &doc["honeypot"];
-        assert_eq!(fire["memo"], "payroll share");
-        assert_eq!(fire["token_type"], "ms_word");
-        assert_eq!(fire["src_ip"], "192.0.2.7");
-        assert_eq!(fire["src_data"]["useragent"], "ms-office");
-        assert_eq!(fire["src_data"]["host"], "[redacted].canary.example");
-        assert_eq!(fire["additional_data"]["location"], "http://canary.example/[redacted]/x.gif");
+        for hidden in ["0a1b2c", "payroll", "ms_word", "canary.example", "ms-office"] {
+            assert!(!text.contains(hidden), "{hidden}: {text}");
+        }
+        assert_eq!(doc["honeypot"], json!({"sensor": "canarytokens", "src_ip": "192.0.2.7", "timestamp": "2026-12-14T05:20:37Z"}));
     }
 
     #[test]
@@ -595,6 +618,28 @@ mod tests {
         assert_eq!(&body[..], b"a,b\n1,2\n");
     }
 
+    /// Any type that can be read as text is blanked, whatever it is called, and
+    /// one that is not known is not sent to a viewer.
+    #[tokio::test]
+    async fn a_viewer_is_sent_no_text_under_another_type() {
+        const ID: &str = "exampletoken0123456789abc";
+        let hidden = crate::canary_values::Hidden::new([ID.to_string()].into(), Default::default());
+        let own = crate::canary_values::Request { hidden: std::sync::Arc::new(hidden), asked: "".into() };
+        for (kind, sent) in [
+            ("application/x-asciicast+json", true), ("application/x-ndjson", true), ("image/svg+xml", true), ("application/x-sh", true), ("", true),
+            ("application/x-something-new", false),
+        ] {
+            let response = ([(header::CONTENT_TYPE, kind)], format!("see /x/{ID}\n")).into_response();
+            let answer = crate::canary_values::scope(own.clone(), redact_response(response)).await;
+            assert_eq!(answer.status().is_success(), sent, "{kind}");
+            let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+            assert!(!String::from_utf8_lossy(&body).contains(ID), "{kind}: {body:?}");
+        }
+        let picture = ([(header::CONTENT_TYPE, "image/png")], ID).into_response();
+        let answer = crate::canary_values::scope(own, redact_response(picture)).await;
+        assert_eq!(axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap(), ID.as_bytes(), "a picture is sent as it is");
+    }
+
     #[test]
     fn a_firing_s_id_goes_from_the_whole_document() {
         let id = "abcdefghij0123456789klmno";
@@ -608,7 +653,7 @@ mod tests {
         strip_secrets(&mut doc);
         assert!(!doc.to_string().to_lowercase().contains(id), "{doc}");
         assert_eq!(doc["url"]["path"], "/images/[redacted]/index.html");
-        assert_eq!((doc["honeypot"]["memo"].as_str(), doc["source"]["ip"].as_str()), (Some("file server"), Some("192.0.2.7")));
+        assert_eq!((doc["honeypot"].get("memo"), doc["source"]["ip"].as_str()), (None, Some("192.0.2.7")));
         // Another sensor's document keeps every text.
         let mut other = json!({"honeypot": {"sensor": "cowrie", "token": id}, "url": {"path": format!("/{id}")}});
         let before = other.clone();

@@ -152,7 +152,7 @@ pub async fn search(
             // only surfaces prefix-matching values (no include-regex — not
             // supported on flattened leaves).
             json!({
-                "filter": {"prefix": {spec.field: needle.clone()}},
+                "filter": crate::canary_values::guard(json!({"prefix": {spec.field: needle.clone()}})),
                 "aggs": {"values": {"terms": {"field": spec.field, "size": GROUP_LIMIT}, "aggs": {"sample": sample_doc()}}}
             }),
         );
@@ -161,7 +161,7 @@ pub async fn search(
     aggs.insert(
         "signatures".to_string(),
         json!({
-            "filter": {"wildcard": {"suricata.eve.alert.signature.keyword": {"value": format!("*{needle}*"), "case_insensitive": true}}},
+            "filter": crate::canary_values::guard(json!({"wildcard": {"suricata.eve.alert.signature.keyword": {"value": format!("*{needle}*"), "case_insensitive": true}}})),
             "aggs": {"values": {"terms": {"field": "suricata.eve.alert.signature.keyword", "size": GROUP_LIMIT}, "aggs": {"sample": sample_doc()}}}
         }),
     );
@@ -171,7 +171,7 @@ pub async fn search(
     aggs.insert(
         "paths".to_string(),
         json!({
-            "filter": {"wildcard": {"url.path": {"value": format!("*{needle}*"), "case_insensitive": true}}},
+            "filter": crate::canary_values::guard(json!({"wildcard": {"url.path": {"value": format!("*{needle}*"), "case_insensitive": true}}})),
             "aggs": {"values": {"terms": {"field": "url.path", "size": GROUP_LIMIT}, "aggs": {"sample": sample_doc()}}}
         }),
     );

@@ -2,24 +2,29 @@
 //! under the zone that exists only for DNS tokens. The firing's own document is
 //! handled in `credential_view`; this module covers every other source an id or
 //! address can reach the indices through (the reverse proxy's log, the network
-//! sensors, DNS, command lines, payload text).
+//! sensors, DNS, command lines, payload text, recordings).
 //!
 //! The values come from the backend's own records: the minted tokens and the
-//! tokens that have fired. Two places use them, both once for every route:
+//! tokens that have fired. Two rules use them:
 //!
 //! - on the way out, [`Hidden::blank_value`] and [`Hidden::blank_bytes`]
 //!   replace them in a viewer's answer (`credential_view::redact_response`);
-//! - on the way to Elasticsearch, [`narrow`] keeps a viewer's pattern search
-//!   (wildcard, prefix, regular expression, range of text) from matching a
-//!   document that names a token whose letters the pattern fits.
+//! - in a search, [`guard`] stands around every part of a viewer's text that
+//!   matches less than a whole value (wildcard, prefix, regular expression,
+//!   fuzzy word, range). Such a part is true only in documents that name no
+//!   token, whatever was typed. A search written later that takes a viewer's
+//!   pattern goes through it too.
 //!
 //! A value the request itself carries is left as it is: whether the answer
 //! blanks it would otherwise say whether it is a token's id.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use anyhow::{ensure, Context};
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use regex::bytes::Regex;
 use serde_json::{json, Value};
 
@@ -27,41 +32,57 @@ use crate::credential_view::CANARY_ID_MIN_LEN;
 use crate::secrets_boundary::REDACT_MARKER;
 use crate::AppState;
 
-/// How long the values are used before they are read again.
+/// How long the ids read from the firings are used before they are read again.
+/// The minted tokens are read for every request.
 const FRESH: Duration = Duration::from_secs(60);
 
-/// The most tokens one search leaves out. Each is a few wildcard clauses over
-/// every field, and Elasticsearch starts to drop shards some way past this
-/// (measured on the live indices). A search that fits more is answered with
-/// nothing, and a viewer's own text is refused before that ([`too_broad`]).
-const MOST_LEFT_OUT: usize = 16;
+/// The most records one read takes. More of either kind is an error, so none
+/// is left out without saying so.
+const MOST_RECORDS: usize = 10_000;
 
-/// Fields that hold names and addresses, where an id is found in any case.
-/// Elsewhere it is found as minted and in capitals.
-const ADDRESS_FIELDS: &[&str] = &["url.path", "url.domain", "dns.question.name"];
+/// How much of an id a search looks for. A document that holds the whole id
+/// holds its start, and six letters and digits stand by chance in none.
+const START: usize = 6;
+
+/// How much of an id an answer is searched for, so that what a cut left of one
+/// is blanked too.
+const CUT_START: usize = 8;
+
+/// The longest regular expression one clause carries (Elasticsearch takes
+/// 1000 bytes).
+const EXPRESSION: usize = 900;
 
 /// What a viewer's answers leave out.
 #[derive(Default)]
 pub struct Hidden {
     /// Token ids, lower case.
-    ids: Vec<String>,
+    ids: BTreeSet<String>,
+    /// Zones of the DNS tokens, lower case.
+    zones: BTreeSet<String>,
+    /// The start of every id and every zone, in any case.
     pattern: Option<Regex>,
+    /// True in the documents that name a token.
+    naming: Option<Value>,
+}
+
+/// One place in a text that names a token.
+struct Named {
+    start: usize,
+    end: usize,
+    /// The id (whole, though the text may hold only its start), or nothing for
+    /// a name under a zone.
+    id: Option<String>,
+}
+
+fn label(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
 }
 
 impl Hidden {
     pub fn new(ids: BTreeSet<String>, zones: BTreeSet<String>) -> Hidden {
-        let ids: Vec<String> = ids.into_iter().collect();
-        let zones: Vec<String> = zones.into_iter().collect();
-        let any = |values: &[String]| values.iter().map(|value| regex::escape(value)).collect::<Vec<_>>().join("|");
-        let mut parts = Vec::new();
-        if !ids.is_empty() {
-            // The id with the labels around it: a whole host name goes.
-            parts.push(format!(r"(?:[a-z0-9_-]+\.)*(?:{})(?:\.[a-z0-9_-]+)*", any(&ids)));
-        }
-        if !zones.is_empty() {
-            parts.push(format!(r"(?:[a-z0-9_-]+\.)+(?:{})\b", any(&zones)));
-        }
-        let pattern = (!parts.is_empty()).then(|| {
+        let mut hidden = Hidden { ids, zones, pattern: None, naming: None };
+        let parts: Vec<String> = hidden.starts(CUT_START).iter().map(|value| regex::escape(value)).collect();
+        hidden.pattern = (!parts.is_empty()).then(|| {
             regex::bytes::RegexBuilder::new(&parts.join("|"))
                 .case_insensitive(true)
                 .unicode(false)
@@ -69,40 +90,96 @@ impl Hidden {
                 .build()
                 .expect("a pattern of escaped names")
         });
-        Hidden { ids, pattern }
+        hidden.naming = naming(&hidden.words());
+        hidden
+    }
+
+    /// Texts of which at least one stands in everything that names a token.
+    fn words(&self) -> BTreeSet<String> {
+        self.starts(START)
+    }
+
+    /// The first `length` letters of every id, and every zone.
+    fn starts(&self, length: usize) -> BTreeSet<String> {
+        self.ids.iter().map(|id| id.chars().take(length).collect()).chain(self.zones.iter().cloned()).collect()
+    }
+
+    /// The id that `text` begins with the start of, and how far it does.
+    fn id_at(&self, start: &str, text: &[u8]) -> Option<(&String, usize)> {
+        let shared = |id: &&String| id.bytes().zip(text).take_while(|(a, b)| *a == b.to_ascii_lowercase()).count();
+        self.ids.range(start.to_string()..).take_while(|id| id.starts_with(start)).map(|id| (id, shared(&id))).max_by_key(|(_, length)| *length)
+    }
+
+    /// Where `text` names a token: an id, or what a cut left of one, with the
+    /// labels around it (a whole host name goes), or a zone with the labels in
+    /// front of it. The labels are walked by hand, so the time grows with the
+    /// text and not with its square.
+    fn named(&self, text: &[u8]) -> Vec<Named> {
+        let mut out: Vec<Named> = Vec::new();
+        let Some(pattern) = self.pattern.as_ref() else { return out };
+        for found in pattern.find_iter(text) {
+            let floor = out.last().map_or(0, |named| named.end);
+            let (mut start, mut end) = (found.start(), found.end());
+            if start < floor {
+                continue;
+            }
+            let core = String::from_utf8_lossy(found.as_bytes()).to_ascii_lowercase();
+            let id = self.id_at(&core, &text[start..]).map(|(id, length)| {
+                end = start + length;
+                id.clone()
+            });
+            while start >= floor + 2 && text[start - 1] == b'.' && label(text[start - 2]) {
+                start -= 1;
+                while start > floor && label(text[start - 1]) {
+                    start -= 1;
+                }
+            }
+            if id.is_some() {
+                while text.get(end) == Some(&b'.') && text.get(end + 1).copied().is_some_and(label) {
+                    end += 1;
+                    while text.get(end).copied().is_some_and(label) {
+                        end += 1;
+                    }
+                }
+            } else if start == found.start() || text.get(end).is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_') {
+                // The zone alone, or the start of a longer name.
+                continue;
+            }
+            out.push(Named { start, end, id });
+        }
+        out
     }
 
     /// Whether `text` names a token.
     pub fn mentioned(&self, text: &str) -> bool {
-        self.pattern.as_ref().is_some_and(|pattern| pattern.is_match(text.as_bytes()))
+        !self.named(text.as_bytes()).is_empty()
     }
 
-    /// Whether the request brought the match itself (`asked` is lower case).
-    fn was_asked(&self, found: &[u8], asked: &str) -> bool {
-        let found = String::from_utf8_lossy(found).to_ascii_lowercase();
-        match self.ids.iter().find(|id| found.contains(id.as_str())) {
-            Some(id) => asked.contains(id.as_str()),
-            None => asked.contains(&found),
-        }
+    /// What of `text` is to be blanked: all that names a token, except what the
+    /// request itself brought (`asked` is lower case).
+    fn unasked(&self, text: &[u8], asked: &str) -> Vec<Named> {
+        let mut out = self.named(text);
+        out.retain(|named| match &named.id {
+            Some(id) => !asked.contains(id.as_str()),
+            None => !asked.contains(&String::from_utf8_lossy(&text[named.start..named.end]).to_ascii_lowercase()),
+        });
+        out
     }
 
     fn blank_text(&self, text: &str, asked: &str) -> Option<String> {
-        let pattern = self.pattern.as_ref()?;
         let mut out = String::new();
         let mut from = 0;
-        for found in pattern.find_iter(text.as_bytes()) {
-            if self.was_asked(found.as_bytes(), asked) {
-                continue;
-            }
+        for named in self.unasked(text.as_bytes(), asked) {
             // A match is ASCII, so both ends are character boundaries.
-            out.push_str(&text[from..found.start()]);
+            out.push_str(&text[from..named.start]);
             out.push_str(REDACT_MARKER);
-            from = found.end();
+            from = named.end;
         }
         (from > 0).then(|| out + &text[from..])
     }
 
-    /// Blanks every string and key below `value`.
+    /// Blanks every string and key below `value`, and what a base64 field
+    /// holds.
     pub fn blank_value(&self, value: &mut Value, asked: &str) {
         match value {
             Value::String(text) => {
@@ -113,135 +190,86 @@ impl Hidden {
             Value::Array(items) => items.iter_mut().for_each(|item| self.blank_value(item, asked)),
             Value::Object(map) => {
                 let named: Vec<String> = map.keys().filter(|key| self.mentioned(key)).cloned().collect();
+                // Two keys may be the same once blanked: the second and later
+                // ones are numbered, so no count is lost.
+                let mut taken: HashMap<String, usize> = HashMap::new();
                 for key in named {
-                    if let Some(clean) = self.blank_text(&key, asked) {
-                        if let Some(inner) = map.remove(&key) {
-                            map.insert(clean, inner);
-                        }
+                    let Some(clean) = self.blank_text(&key, asked) else { continue };
+                    let Some(inner) = map.remove(&key) else { continue };
+                    let mut number = *taken.get(&clean).unwrap_or(&1);
+                    let mut name = clean.clone();
+                    while map.contains_key(&name) {
+                        number += 1;
+                        name = format!("{clean} #{number}");
                     }
+                    taken.insert(clean, number);
+                    map.insert(name, inner);
                 }
-                map.values_mut().for_each(|inner| self.blank_value(inner, asked));
+                for (key, inner) in map.iter_mut() {
+                    if key.ends_with("_b64") || key.ends_with("_base64") {
+                        self.blank_base64(inner, asked);
+                    }
+                    self.blank_value(inner, asked);
+                }
             }
             _ => {}
+        }
+    }
+
+    /// A text that cannot be decoded cannot be checked, so it goes.
+    fn blank_base64(&self, value: &mut Value, asked: &str) {
+        let Value::String(text) = value else { return };
+        if self.pattern.is_none() {
+            return;
+        }
+        match BASE64.decode(text.as_bytes()) {
+            Ok(mut bytes) => {
+                if self.blank_bytes(&mut bytes, asked) {
+                    *text = BASE64.encode(bytes);
+                }
+            }
+            Err(_) => *text = REDACT_MARKER.to_string(),
         }
     }
 
     /// Overwrites matches in a body that is not JSON (a download, a CSV)
-    /// without changing its length, so offsets and line structure stay.
-    pub fn blank_bytes(&self, body: &mut [u8], asked: &str) {
-        let Some(pattern) = self.pattern.as_ref() else { return };
-        let found: Vec<(usize, usize)> = pattern.find_iter(body).filter(|found| !self.was_asked(found.as_bytes(), asked)).map(|found| (found.start(), found.end())).collect();
-        for (start, end) in found {
-            body[start..end].fill(b'x');
+    /// without changing its length, so offsets and line structure stay. Says
+    /// whether it found any.
+    pub fn blank_bytes(&self, body: &mut [u8], asked: &str) -> bool {
+        let found = self.unasked(body, asked);
+        for named in &found {
+            body[named.start..named.end].fill(b'x');
         }
+        !found.is_empty()
     }
+}
 
-    /// The ids that the letters of a viewer's pattern search could match
-    /// inside: empty when the body holds no such search.
-    fn probed(&self, body: &Value, asked: &str) -> Vec<&str> {
-        let mut patterns = Patterns::default();
-        patterns.collect(&body["query"]);
-        patterns.collect(&body["aggs"]);
-        let fits: Vec<Run> = patterns
-            .words
-            .iter()
-            // One letter alone says nothing.
-            .filter(|word| word.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '?').count() > 1)
-            .flat_map(|word| runs(word))
-            // The backend's own patterns are not the viewer's.
-            .filter(|run| asked.contains(run.letters))
+/// A clause true in every document that holds one of `words`, in any case.
+fn naming(words: &BTreeSet<String>) -> Option<Value> {
+    let mut chunks: Vec<String> = Vec::new();
+    for word in words {
+        let any_case: String = word
+            .chars()
+            .map(|c| match c {
+                _ if c.is_ascii_alphabetic() => format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase()),
+                _ if c.is_ascii_digit() => c.to_string(),
+                _ => format!("\\{c}"),
+            })
             .collect();
-        self.ids.iter().filter(|id| patterns.any_shape || fits.iter().any(|run| run.fits(id))).map(String::as_str).collect()
-    }
-}
-
-/// A run of letters and digits in a pattern, and whether an id that holds it
-/// has to start or end where it does.
-struct Run<'a> {
-    letters: &'a str,
-    starts: bool,
-    ends: bool,
-}
-
-impl Run<'_> {
-    fn fits(&self, id: &str) -> bool {
-        match (self.starts, self.ends) {
-            (true, true) => id == self.letters,
-            (true, false) => id.starts_with(self.letters),
-            (false, true) => id.ends_with(self.letters),
-            (false, false) => id.contains(self.letters),
-        }
-    }
-}
-
-/// An id is letters and digits, so punctuation beside a run (or the end of
-/// the pattern) is where an id would have to start or end; a wildcard is not.
-fn runs(word: &str) -> impl Iterator<Item = Run<'_>> {
-    let bytes = word.as_bytes();
-    let open = |at: Option<usize>| at.and_then(|at| bytes.get(at)).is_some_and(|byte| matches!(byte, b'*' | b'?'));
-    word.split(|c: char| !c.is_ascii_alphanumeric()).filter(|letters| !letters.is_empty()).map(move |letters| {
-        let from = letters.as_ptr() as usize - word.as_ptr() as usize;
-        Run { letters, starts: !open(from.checked_sub(1)), ends: !open(Some(from + letters.len())) }
-    })
-}
-
-/// The parts of a query body that match less than a whole value.
-#[derive(Default)]
-struct Patterns {
-    /// Words with a wildcard, and prefix or wildcard clause values.
-    words: Vec<String>,
-    /// There is a regular expression or a range of text: what it matches
-    /// cannot be told from its letters.
-    any_shape: bool,
-}
-
-impl Patterns {
-    fn collect(&mut self, node: &Value) {
-        match node {
-            Value::Array(items) => items.iter().for_each(|item| self.collect(item)),
-            Value::Object(map) => {
-                for (key, value) in map {
-                    match key.as_str() {
-                        "wildcard" => self.clause_values(value, ""),
-                        "prefix" => self.clause_values(value, "*"),
-                        "regexp" => self.any_shape = true,
-                        "query_string" => {
-                            if let Some(text) = value["query"].as_str() {
-                                self.text(&text.to_ascii_lowercase());
-                            }
-                        }
-                        _ => self.collect(value),
-                    }
-                }
+        match chunks.last_mut() {
+            Some(chunk) if chunk.len() + any_case.len() < EXPRESSION => {
+                chunk.push('|');
+                chunk.push_str(&any_case);
             }
-            _ => {}
+            _ => chunks.push(any_case),
         }
     }
-
-    /// `{field: value}` or `{field: {"value": value, ...}}`.
-    fn clause_values(&mut self, clause: &Value, open_end: &str) {
-        for value in clause.as_object().into_iter().flatten().map(|(_, value)| value) {
-            if let Some(text) = value.as_str().or_else(|| value["value"].as_str()) {
-                self.words.push(text.to_ascii_lowercase() + open_end);
-            }
-        }
+    if chunks.is_empty() {
+        return None;
     }
-
-    /// A `query_string` text, already lower case.
-    fn text(&mut self, text: &str) {
-        static SHAPED: LazyLock<regex::Regex> = LazyLock::new(|| {
-            // `/re/`, `[a to b]`, `{a to b}`, `>a`, `<=a`. Ranges of numbers
-            // and dates hold no letters of an id.
-            regex::Regex::new(r"(^|[\s:(+!-])/.*/|[\[{][^\]}]*[a-z][^\]}]*\s+to\s|\s+to\s+[^\]}]*[a-z][^\]}]*[\]}]|[<>]=?\s*[^0-9\s=]").expect("a fixed pattern")
-        });
-        self.any_shape |= SHAPED.is_match(text);
-        for word in text.split_whitespace() {
-            if word.contains(['*', '?']) && !word.starts_with("_exists_") {
-                // Not the field's name in front of it.
-                self.words.push(word.split_once(':').map_or(word, |(_, rest)| rest).to_string());
-            }
-        }
-    }
+    let text: Vec<String> = chunks.iter().map(|chunk| format!("/.*({chunk}).*/")).collect();
+    // No field list: every field, the `flattened` records included.
+    Some(json!({"query_string": {"query": text.join(" "), "lenient": true}}))
 }
 
 /// A token's zone is the host name of its DNS form without the id. The zone the
@@ -261,70 +289,115 @@ fn zones(records: &[Value]) -> BTreeSet<String> {
         .collect()
 }
 
-async fn load(state: &AppState) -> anyhow::Result<Hidden> {
-    let minted = state
-        .es
-        .search_index(&[crate::canarytokens::CANARY_INDEX], json!({"size": 10000, "_source": ["id", "hostname", "token_url"]}))
-        .await?;
-    let fired = state
-        .es
-        .search_index(
-            &["honeypot-v2-*", crate::canarytokens::SELF_TEST_INDEX_PATTERN],
-            json!({"size": 0, "query": {"exists": {"field": "honeypot.token_type"}},
-                "aggs": {"tokens": {"terms": {"field": "honeypot.token", "size": 10000}}}}),
-        )
-        .await?;
-    let records: Vec<Value> = minted["hits"]["hits"].as_array().into_iter().flatten().map(|hit| hit["_source"].clone()).collect();
-    let ids = records
-        .iter()
-        .map(|record| &record["id"])
-        .chain(fired["aggregations"]["tokens"]["buckets"].as_array().into_iter().flatten().map(|bucket| &bucket["key"]))
+/// The ids among `values`: letters and digits, long enough that blanking them
+/// blanks no other text.
+fn ids<'a>(values: impl Iterator<Item = &'a Value> + 'a) -> impl Iterator<Item = String> + 'a {
+    values
         .filter_map(Value::as_str)
-        // An id is letters and digits; a shorter word would blank other text.
         .filter(|id| id.len() >= CANARY_ID_MIN_LEN && id.chars().all(|c| c.is_ascii_alphanumeric()))
         .map(str::to_ascii_lowercase)
-        .collect();
-    Ok(Hidden::new(ids, zones(&records)))
 }
 
-type Cache = RwLock<HashMap<String, (Instant, Arc<Hidden>)>>;
+/// A search whose answer is whole: no missing index, no failed or slow shard.
+async fn complete(state: &AppState, indices: &[&str], body: Value) -> anyhow::Result<Value> {
+    let answer = state.es.search_complete(indices, body).await?;
+    ensure!(answer["timed_out"] != json!(true) && answer["_shards"]["failed"].as_u64().unwrap_or(0) == 0, "the answer is not complete");
+    ensure!(answer["hits"].is_object(), "the answer has no hits");
+    Ok(answer)
+}
 
-static CACHE: LazyLock<Cache> = LazyLock::new(Cache::default);
+/// What is known of one cluster's tokens. Values are only ever added: a record
+/// that is gone does not make its id readable again.
+#[derive(Default)]
+struct Known {
+    ids: BTreeSet<String>,
+    zones: BTreeSet<String>,
+    hidden: Option<Arc<Hidden>>,
+    /// When the newest read began, whether or not it succeeded.
+    read_from: Option<Instant>,
+    /// When the ids of the firings were last read.
+    fired_at: Option<Instant>,
+}
 
-/// The values of this cluster, read again once they are older than [`FRESH`].
-/// A failed read keeps the ones already known; with none known it is an error,
-/// and the request is not answered.
+impl Known {
+    async fn read(&mut self, state: &AppState) -> anyhow::Result<()> {
+        let minted = complete(state, &[crate::canarytokens::CANARY_INDEX], json!({"size": MOST_RECORDS, "track_total_hits": true, "_source": ["id", "hostname", "token_url"]}))
+            .await
+            .context("the minted tokens")?;
+        let hits = minted["hits"]["hits"].as_array().context("the minted tokens have no list")?;
+        ensure!(minted["hits"]["total"]["value"].as_u64().unwrap_or(0) <= hits.len() as u64, "more minted tokens than one read takes");
+        let records: Vec<Value> = hits.iter().map(|hit| hit["_source"].clone()).collect();
+        let mut ids_now: BTreeSet<String> = ids(records.iter().map(|record| &record["id"])).collect();
+        let mut fired_at = self.fired_at;
+        if fired_at.is_none_or(|read| read.elapsed() >= FRESH) {
+            let started = Instant::now();
+            let fired = complete(
+                state,
+                &["honeypot-v2-*", crate::canarytokens::SELF_TEST_INDEX_PATTERN],
+                json!({"size": 0, "query": {"exists": {"field": "honeypot.token_type"}},
+                    "aggs": {"tokens": {"terms": {"field": "honeypot.token", "size": MOST_RECORDS}}}}),
+            )
+            .await
+            .context("the fired tokens");
+            match fired.and_then(|fired| {
+                let tokens = &fired["aggregations"]["tokens"];
+                ensure!(tokens["sum_other_doc_count"].as_u64().unwrap_or(0) == 0, "more fired tokens than one read takes");
+                Ok(ids(tokens["buckets"].as_array().into_iter().flatten().map(|bucket| &bucket["key"])).collect::<Vec<_>>())
+            }) {
+                Ok(fired) => {
+                    ids_now.extend(fired);
+                    fired_at = Some(started);
+                }
+                // Read before: those ids are still known, and the minted ones
+                // just read are added.
+                Err(error) if fired_at.is_some() => tracing::warn!(%error, "canary values not read again; the known ones are used"),
+                Err(error) => return Err(error),
+            }
+        }
+        let zones_now = zones(&records);
+        let more = !ids_now.is_subset(&self.ids) || !zones_now.is_subset(&self.zones);
+        self.ids.extend(ids_now);
+        self.zones.extend(zones_now);
+        self.fired_at = fired_at;
+        if more || self.hidden.is_none() {
+            self.hidden = Some(Arc::new(Hidden::new(self.ids.clone(), self.zones.clone())));
+        }
+        Ok(())
+    }
+}
+
+type Slot = Arc<tokio::sync::Mutex<Known>>;
+
+static CACHE: LazyLock<Mutex<HashMap<String, Slot>>> = LazyLock::new(Mutex::default);
+
+fn slot(cluster: &str) -> Slot {
+    CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(cluster.to_string()).or_default().clone()
+}
+
+/// The values of this cluster. The read that answers a request began after the
+/// request did, so a token made before it is hidden from it, on every replica.
+/// Requests that wait together share one read. A failed read keeps the values
+/// already known; with none known it is an error, and the request is not
+/// answered.
 pub async fn current(state: &AppState) -> anyhow::Result<Arc<Hidden>> {
-    let cluster = state.es.cluster().to_string();
-    let known = CACHE.read().ok().and_then(|cache| cache.get(&cluster).cloned());
-    if let Some((read, hidden)) = &known {
-        if read.elapsed() < FRESH {
-            return Ok(hidden.clone());
+    let arrived = Instant::now();
+    let slot = slot(state.es.cluster());
+    let mut known = slot.lock().await;
+    if known.read_from.is_none_or(|from| from < arrived) {
+        known.read_from = Some(Instant::now());
+        if let Err(error) = known.read(state).await {
+            tracing::warn!(error = %format!("{error:#}"), "the canarytoken records could not be read");
         }
     }
-    match load(state).await {
-        Ok(hidden) => {
-            let hidden = Arc::new(hidden);
-            if let Ok(mut cache) = CACHE.write() {
-                cache.insert(cluster, (Instant::now(), hidden.clone()));
-            }
-            Ok(hidden)
-        }
-        Err(error) => match known {
-            Some((_, hidden)) => {
-                tracing::warn!(%error, "canary values not read again; the known ones are used");
-                Ok(hidden)
-            }
-            None => Err(error),
-        },
-    }
+    known.hidden.clone().context("the canarytoken records could not be read")
 }
 
 /// For router tests without an Elasticsearch: the values were read, none found.
 #[cfg(test)]
 pub fn seed(es: &crate::es::Es) {
-    if let Ok(mut cache) = CACHE.write() {
-        cache.insert(es.cluster().to_string(), (Instant::now(), Arc::default()));
+    if let Ok(mut known) = slot(es.cluster()).try_lock() {
+        known.hidden = Some(Arc::default());
+        known.fired_at = Some(Instant::now());
     }
 }
 
@@ -348,33 +421,27 @@ pub fn request() -> Option<Request> {
     REQUEST.try_with(Clone::clone).ok()
 }
 
-/// Whether a viewer's search text is a pattern that too many ids fit to be
-/// answered (a regular expression, a range of text, single letters between
-/// wildcards).
-pub fn too_broad(clause: &Value) -> bool {
-    request().is_some_and(|request| request.hidden.probed(&json!({"query": clause}), &request.asked).len() > MOST_LEFT_OUT)
+/// `clause`, which matches less than a whole value, as a viewer may ask it: it
+/// is true only in documents that name no token. Unchanged for anyone else.
+pub fn guard(clause: Value) -> Value {
+    match request().and_then(|request| request.hidden.naming.clone()) {
+        Some(naming) => json!({"bool": {"must": [clause], "must_not": [naming]}}),
+        None => clause,
+    }
 }
 
-/// Keeps the documents that name a token out of a viewer's pattern search, for
-/// the tokens whose letters the pattern fits. Called for every search body.
-pub fn narrow(body: &mut Value) {
-    let Some(request) = request() else { return };
-    let probed = request.hidden.probed(body, &request.asked);
-    if probed.is_empty() {
-        return;
+/// `text` as this request reads it, for a place that cuts it: blanked first,
+/// so a cut leaves nothing to put together.
+pub fn blank_now(text: &str) -> std::borrow::Cow<'_, str> {
+    match request().and_then(|own| own.hidden.blank_text(text, &own.asked)) {
+        Some(clean) => clean.into(),
+        None => text.into(),
     }
-    if probed.len() > MOST_LEFT_OUT {
-        body["query"] = json!({"match_none": {}});
-        return;
-    }
-    let words: Vec<String> = probed.iter().flat_map(|id| [format!("*{id}*"), format!("*{}*", id.to_ascii_uppercase())]).collect();
-    // No field list: every field, the `flattened` records included.
-    let mut naming = vec![json!({"query_string": {"query": words.join(" "), "lenient": true}})];
-    for field in ADDRESS_FIELDS {
-        naming.extend(probed.iter().map(|id| json!({"wildcard": {*field: {"value": format!("*{id}*"), "case_insensitive": true}}})));
-    }
-    let query = body.get("query").cloned().unwrap_or_else(|| json!({"match_all": {}}));
-    body["query"] = json!({"bool": {"must": [query], "must_not": naming}});
+}
+
+/// The texts a search-time script leaves a value out for (lower case).
+pub fn naming_words() -> Vec<String> {
+    request().map_or_else(Vec::new, |request| request.hidden.words().into_iter().collect())
 }
 
 #[cfg(test)]
@@ -402,7 +469,7 @@ mod tests {
             "command": format!("curl https://example.test/tags/{ID}/p.png; ping {ID}.example.test"),
             "another": format!("never-minted.{ZONE}"),
             format!("key-{ID}"): 1,
-            "zone": format!("{ZONE} and example.test stay"),
+            "zone": format!("{ZONE} and example.test and a.{ZONE}ing stay"),
         });
         assert_eq!(
             blanked(value, ""),
@@ -412,8 +479,28 @@ mod tests {
                 "command": "curl https://example.test/tags/[redacted]/p.png; ping [redacted]",
                 "another": "[redacted]",
                 "key-[redacted]": 1,
-                "zone": format!("{ZONE} and example.test stay"),
+                "zone": format!("{ZONE} and example.test and a.{ZONE}ing stay"),
             })
+        );
+    }
+
+    #[test]
+    fn keys_that_are_blanked_alike_are_numbered() {
+        let other = "othertoken0123456789abcde";
+        let hidden = Hidden::new(BTreeSet::from([ID.to_string(), other.to_string()]), BTreeSet::new());
+        let mut counts = json!({format!("/x/{ID}"): 3, format!("/x/{other}"): 5, "/x/[redacted]": 7});
+        hidden.blank_value(&mut counts, "");
+        let mut found: Vec<u64> = counts.as_object().unwrap().values().filter_map(Value::as_u64).collect();
+        found.sort_unstable();
+        assert_eq!(found, [3, 5, 7], "{counts}");
+    }
+
+    #[test]
+    fn a_base64_field_is_read_before_it_is_sent() {
+        let coded = |text: &str| BASE64.encode(text);
+        assert_eq!(
+            blanked(json!({"body_b64": coded(&format!("see /x/{ID}")), "ttylog_base64": "not base64 {}", "data_base64": coded("plain")}), ""),
+            json!({"body_b64": coded(&format!("see /x/{}", "x".repeat(ID.len()))), "ttylog_base64": "[redacted]", "data_base64": coded("plain")})
         );
     }
 
@@ -426,52 +513,50 @@ mod tests {
     }
 
     #[test]
+    fn what_a_cut_left_of_an_id_is_blanked() {
+        assert_eq!(blanked(json!(format!("GET /x/{}…", &ID[..17])), ""), json!("GET /x/[redacted]…"));
+        assert_eq!(blanked(json!(format!("GET /x/{}", &ID[..8])), ""), json!("GET /x/[redacted]"));
+        assert_eq!(blanked(json!(&ID[..7]), ""), json!(&ID[..7]));
+    }
+
+    #[test]
     fn a_download_keeps_its_length() {
         let mut body = format!("a,/x/{ID},b\n").into_bytes();
         let before = body.len();
-        hidden().blank_bytes(&mut body, "");
+        assert!(hidden().blank_bytes(&mut body, ""));
         assert_eq!(body.len(), before);
         assert_eq!(body, format!("a,/x/{},b\n", "x".repeat(ID.len())).into_bytes());
     }
 
+    /// A value that names a token many times costs what its length costs.
     #[test]
-    fn only_a_pattern_that_fits_an_id_is_narrowed() {
-        let hidden = hidden();
-        let probed = |body: Value, asked: &str| hidden.probed(&body, asked).len();
-        let text = |query: &str| json!({"query": {"query_string": {"query": query}}});
-        let plain = [
-            // Whole words match whole values only, and one letter says nothing.
-            "exampletoken wget", "*e*", "*wget*", "_exists_:x*",
-            // Punctuation beside the letters: an id would have to start or end there.
-            "192.0.2.*", "url.path:*xample/*", "a.tok*ple.php",
-            // Ranges of numbers, escaped slashes.
-            "destination.port:[1 to 1024]", "honeypot.path:\\/admin\\/", "bytes:>100",
-        ];
-        for plain in plain {
-            assert_eq!(probed(text(plain), &format!("q={plain}")), 0, "{plain}");
-        }
-        for fits in ["*token0123*", "url.path:*token0123*", "x/exam*", "*9abc", "*/exa?????", "ex?mple*", "*?xample*", "/exa.*/", "url.path:[abc to abd]", "url.path:>=abc"] {
-            assert_eq!(probed(text(fits), &format!("q={fits}")), 1, "{fits}");
-        }
-        let omnibox = json!({"aggs": {"paths": {"filter": {"wildcard": {"url.path": {"value": "*mpletok*"}}}}}});
-        assert_eq!(probed(omnibox, "q=mpletok"), 1);
-        assert_eq!(probed(json!({"query": {"prefix": {"url.path": "examp"}}}), "q=examp"), 1);
-        // The backend's own patterns are not the viewer's.
-        assert_eq!(probed(json!({"query": {"prefix": {"source.ip": "exa"}}}), "q=other"), 0);
+    fn blanking_time_grows_with_the_text() {
+        let text = vec![ID; 40_000].join("-");
+        let started = Instant::now();
+        hidden().blank_value(&mut json!(text), "");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     }
 
     #[tokio::test]
-    async fn a_pattern_that_too_many_ids_fit_matches_nothing() {
-        let ids = (0..=MOST_LEFT_OUT).map(|n| format!("{ID}{n}")).collect();
-        let own = Request { hidden: Arc::new(Hidden::new(ids, BTreeSet::new())), asked: "q=*xampletok*".into() };
+    async fn a_guarded_clause_does_not_depend_on_what_it_asks() {
+        let own = Request { hidden: Arc::new(hidden()), asked: "".into() };
+        let clause = |text: &str| json!({"query_string": {"query": text}});
         scope(own, async {
-            let clause = json!({"query_string": {"query": "*xampletok*"}});
-            assert!(too_broad(&clause));
-            let mut body = json!({"query": clause});
-            narrow(&mut body);
-            assert_eq!(body["query"], json!({"match_none": {}}));
+            let (right, wrong) = (guard(clause("*xampletok*")), guard(clause("*zzzzz*")));
+            assert_eq!(right["bool"]["must_not"], wrong["bool"]["must_not"]);
+            assert_eq!(right["bool"]["must_not"][0]["query_string"]["query"], r"/.*([dD][nN][sS]\.[cC][aA][nN][aA][rR][yY]\.[eE][xX][aA][mM][pP][lL][eE]\.[tT][eE][sS][tT]|[eE][xX][aA][mM][pP][lL]).*/");
         })
         .await;
+        // Nobody but a viewer is narrowed.
+        assert_eq!(guard(clause("*x*")), clause("*x*"));
+    }
+
+    #[test]
+    fn many_tokens_are_split_over_several_expressions() {
+        let words = (0..300).map(|n| format!("abc{n:03}")).collect();
+        let text = naming(&words).unwrap()["query_string"]["query"].as_str().unwrap().to_string();
+        assert!(text.split(' ').count() > 1);
+        assert!(text.split(' ').all(|expression| expression.len() < 1000), "{text}");
     }
 
     #[test]

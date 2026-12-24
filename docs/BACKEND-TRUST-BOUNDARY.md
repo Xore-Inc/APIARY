@@ -647,8 +647,9 @@ Under `enforce`, for requests on the BFF credential:
   `/api/v1/config/history`, the canarytokens (`/api/v1/canarytokens`,
   `/{id}/download`, `/self-tests`), and the `dead-letters`, `problem-reports`
   and `canarytokens` stores. `/api/v1/canarytokens/types` stays a plain read,
-  and so does `/api/v1/canarytokens/page`: a viewer's answer has the types and
-  the firings, no tokens and `tokensRestricted: true`. The list is `ADMIN_READ_ROUTES`
+  and so does `/api/v1/canarytokens/page`: a viewer's answer has the types,
+  no tokens and no firings (`tokensRestricted` and `triggersRestricted`
+  true). The list is `ADMIN_READ_ROUTES`
   and `ADMIN_READ_STORES` in `trust.rs`. Since #4422 a read with no
   assertion is refused there too (401 under `IDENTITY_MODE=enforce`), and no
   service identity reaches them.
@@ -666,36 +667,39 @@ Under `enforce`, for requests on the BFF credential:
   password indicator entries, the password half of `user / pass` pairs
   (`user / [redacted]`) and of cowrie's `login attempt [user/pass]`. A
   viewer's 5xx text no longer quotes Elasticsearch. A canarytoken's firing
-  stays readable (its kind, memo, time and source) without the token's id and
-  management link (`strip_canary_ids`). A share-link open gets
+  stays readable as an event (its time, source and sensor) and nothing of the
+  token (`strip_canary_ids`). A share-link open gets
   the same treatment. Usernames stay: they are the analytics.
 - **A viewer reads nothing that names a canarytoken** (`canary_values.rs`),
   whatever source holds it: the reverse proxy log, the network sensors, DNS,
-  command lines, payload text. The values are the ids of the minted and of the
-  fired tokens, and every name under the zone of the DNS tokens. They are read
-  from the backend's own records, at most a minute old.
-  - On the way out they are blanked in every JSON and Server-Sent Event
-    answer (`[redacted]`), and overwritten with `x` in text and byte
-    downloads (CSV, IOC lists, recordings, payload bytes), which keep their
-    length. Blanking costs about 2.5 ms per MB of answer. A value the request itself carries stays, so that the answer to a
-    guess does not say whether the guess is a token.
-  - On the way in, a viewer's pattern search (wildcard, prefix, regular
-    expression, range of text) leaves out the documents that name a token
-    whose letters the pattern could match inside (`must_not` in the search
-    itself). A search without such a pattern is unchanged. Measured on the
-    live indices with one or two ids left out: 0.1 to 0.8 s more over 7 days.
-  - A pattern that fits more than 16 ids is refused (400), because
-    Elasticsearch drops shards when asked to leave out much more. With the
-    85 tokens of today that is: a regular expression or a range of text, and
-    a single letter between two wildcards beside other letters (`*a*b*`).
+  command lines, payload text, recordings. The canarytokens page answers a
+  viewer with the token types and that the rest is for administrators. A hit
+  on a decoy stays an event with its time, source and sensor, without its
+  note, type, names or links.
+  - The values are the ids of the minted and of the fired tokens, and every
+    name under the zone of the DNS tokens. The minted tokens are read for
+    every viewer request (requests that wait together share a read), the
+    firings once a minute. A read that is not whole (a missing index, a
+    failed or slow shard, more records than one read takes) is not used, and
+    what was known stays. With nothing known a viewer gets 502.
+  - On the way out they are blanked in every answer that can be read as
+    text: JSON and Server-Sent Events (`[redacted]`, base64 fields
+    included), and text and byte downloads (overwritten with `x`, so they
+    keep their length). Pictures, video and packed files are sent as they
+    are; a content type the backend does not know is not sent to a viewer.
+    A value the request itself carries stays, so that the answer to a guess
+    does not say whether the guess is a token.
+  - In a search, every part of a viewer's text that matches less than a whole
+    value (wildcard, prefix, regular expression, fuzzy word, range,
+    comparison), and the search box's partial matches, are true only in
+    documents that name no token. The other parts of the search are as
+    typed.
   - A generated report says when it is made whether it names a token. One
     that does, or that was made before reports were marked, is for
     administrators (403 on its PDF).
-  - While the records were never read (Elasticsearch failing since the
-    backend started), a viewer gets 502.
-  - Not covered: an id written in another encoding (base64, hex dump), split
-    over two events (typed key by key in a recording), inside a compressed or
-    pictured file, or of a token that neither has a record nor has fired.
+  - What is done with the tokens is in the audit log with the account, and
+    is shown to administrators only. A token's id is not written into the
+    request log.
 - **A list counted by Elasticsearch follows the role where it is built.** A
   list over a password field is part of an administrator's answer only:
   `GET /api/v1/sensors/{sensor}/overview` (and the sensor page) asks for it

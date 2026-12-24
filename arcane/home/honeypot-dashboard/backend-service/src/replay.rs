@@ -155,10 +155,46 @@ async fn fetch_ttylog(
         .ok_or((StatusCode::NOT_FOUND, "no such recording".to_string()))?;
     let source = hit["_source"].clone();
     let encoded = source["ttylog_base64"].as_str().unwrap_or("").to_string();
-    let raw = base64::engine::general_purpose::STANDARD
+    let mut raw = base64::engine::general_purpose::STANDARD
         .decode(&encoded)
         .map_err(|error| (StatusCode::BAD_GATEWAY, format!("ttylog decode: {error}")))?;
+    let encoded = match crate::canary_values::request() {
+        Some(own) if blank_streams(&mut raw, &own) => base64::engine::general_purpose::STANDARD.encode(&raw),
+        _ => encoded,
+    };
     Ok((source, raw, encoded))
+}
+
+/// Blanks canarytoken names in a recording for a viewer. A terminal echoes
+/// typed text a few bytes per frame, so the frames of one direction are read as
+/// one stream. Says whether anything changed.
+fn blank_streams(raw: &mut [u8], own: &crate::canary_values::Request) -> bool {
+    let mut payloads: std::collections::BTreeMap<i32, Vec<std::ops::Range<usize>>> = Default::default();
+    let mut cursor = 0usize;
+    while cursor + HEADER <= raw.len() {
+        let length = i32::from_le_bytes(raw[cursor + 8..cursor + 12].try_into().unwrap());
+        let dir = i32::from_le_bytes(raw[cursor + 12..cursor + 16].try_into().unwrap());
+        cursor += HEADER;
+        let Ok(length) = usize::try_from(length) else { break };
+        let end = raw.len().min(cursor.saturating_add(length));
+        payloads.entry(dir).or_default().push(cursor..end);
+        cursor = end;
+    }
+    let mut changed = false;
+    for ranges in payloads.values() {
+        let mut stream: Vec<u8> = ranges.iter().flat_map(|range| raw[range.clone()].iter().copied()).collect();
+        if !own.hidden.blank_bytes(&mut stream, &own.asked) {
+            continue;
+        }
+        changed = true;
+        let mut from = 0;
+        for range in ranges {
+            let length = range.len();
+            raw[range.clone()].copy_from_slice(&stream[from..from + length]);
+            from += length;
+        }
+    }
+    changed
 }
 
 /// `attachment` rather than inline: both of these are files an analyst

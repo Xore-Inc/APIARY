@@ -418,6 +418,18 @@ async fn append_line(
 /// everything this tier serves, the liveness/readiness probes and metrics
 /// included (the probes' own behavior is part of the observability story
 /// too -- /readyz's 503s are the record of an Elasticsearch outage).
+/// The path as it is logged. A canarytoken's id is what a decoy is found by,
+/// so the route's template stands in its place.
+fn logged_path(path: &str) -> String {
+    for base in ["/api/v1/canarytokens/", "/api/v1/store/canarytokens/"] {
+        let Some(rest) = path.strip_prefix(base) else { continue };
+        if !matches!(rest, "types" | "page" | "self-tests") {
+            return format!("{base}{{id}}{}", rest.find('/').map_or("", |at| &rest[at..]));
+        }
+    }
+    path.to_string()
+}
+
 pub async fn observe(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -434,7 +446,7 @@ pub async fn observe(
         started,
         family: family_for_path(&uri_path),
         method: method.clone(),
-        path: uri_path.clone(),
+        path: logged_path(&uri_path),
         request_id: request_id.clone(),
         answered: false,
     };
@@ -446,8 +458,8 @@ pub async fn observe(
     // `credential` stays empty unless the trust middleware records "dev" on
     // it (#3866), so every line a dev request's handler logs carries it.
     let span = tracing::info_span!(
-        "request", request_id = %request_id, method = %method, path = %uri_path,
-        credential = tracing::field::Empty
+        "request", request_id = %request_id, method = %method, path = %logged_path(&uri_path),
+        credential = tracing::field::Empty, account = tracing::field::Empty
     );
     // #4192: a server error's body never leaves this tier with internal
     // detail; the caller gets this request id as the correlation id and the
@@ -504,6 +516,19 @@ pub async fn metrics_route(State(state): State<AppState>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_canarytoken_id_is_not_logged_in_a_path() {
+        for (path, logged) in [
+            ("/api/v1/canarytokens/abc123/download", "/api/v1/canarytokens/{id}/download"),
+            ("/api/v1/canarytokens/abc123/retire", "/api/v1/canarytokens/{id}/retire"),
+            ("/api/v1/store/canarytokens/abc123", "/api/v1/store/canarytokens/{id}"),
+            ("/api/v1/canarytokens/page", "/api/v1/canarytokens/page"),
+            ("/api/v1/event/abc123", "/api/v1/event/abc123"),
+        ] {
+            assert_eq!(super::logged_path(path), logged, "{path}");
+        }
+    }
 
     #[test]
     fn families_match_the_tier_path_shapes() {

@@ -778,8 +778,10 @@ pub async fn render_definition_to_stored(
     let hidden = crate::canary_values::current(state).await.map_err(|e| e.to_string())?;
     // What the report is drawn from, asked before it becomes a PDF, whose
     // text cannot be read back.
-    let mut names_canary = hidden.mentioned(&format!("{def:?}"));
-    let mut drawn_from = |input: &dyn std::fmt::Debug| names_canary |= hidden.mentioned(&format!("{input:?}"));
+    // A firing's line names its note.
+    let tells = |text: String| hidden.mentioned(&text) || text.contains(crate::credential_view::FIRING_TEXT);
+    let mut names_canary = tells(format!("{def:?}"));
+    let mut drawn_from = |input: &dyn std::fmt::Debug| names_canary |= tells(format!("{input:?}"));
 
     let pdf = match template.kind {
         ReportTemplateKind::Sandbox => {

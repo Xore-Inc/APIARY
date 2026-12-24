@@ -620,13 +620,13 @@ pub(crate) fn alert_text_filter(text: Option<&str>) -> Option<Value> {
         .map(|run| json!({"wildcard": {"Message": contains_pattern(run)}}))
         .collect();
     message.push(json!({"wildcard": {MESSAGE_WHOLE: contains_pattern(needle)}}));
-    Some(json!({"bool": {
+    Some(crate::canary_values::guard(json!({"bool": {
         "should": [
             {"wildcard": {"Key": contains_pattern(needle)}},
             {"bool": {"filter": message}}
         ],
         "minimum_should_match": 1
-    }}))
+    }})))
 }
 
 const MESSAGE_WHOLE: &str = "message_whole";
@@ -760,7 +760,7 @@ pub(crate) fn payload_search_filter(text: &str) -> Option<Value> {
     if needle.chars().all(|c| c.is_ascii_hexdigit()) {
         should.push(json!({"prefix": {"Hash": needle}}));
     }
-    Some(json!({"bool": {"should": should, "minimum_should_match": 1}}))
+    Some(crate::canary_values::guard(json!({"bool": {"should": should, "minimum_should_match": 1}})))
 }
 
 #[utoipa::path(

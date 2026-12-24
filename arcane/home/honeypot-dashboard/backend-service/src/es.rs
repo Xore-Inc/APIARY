@@ -833,6 +833,12 @@ impl Es {
         self.search_with_policy(indices, body, false).await
     }
 
+    /// `search_index` that fails rather than answer in part: an index that is
+    /// not there or a shard that failed is an error.
+    pub(crate) async fn search_complete(&self, indices: &[&str], body: Value) -> anyhow::Result<Value> {
+        self.search_with_policy(indices, body, true).await
+    }
+
     pub(crate) async fn complete_aggregation(&self, body: Value) -> anyhow::Result<Value> {
         self.search_with_policy(EVENT_INDICES, body, true).await
     }
@@ -840,7 +846,6 @@ impl Es {
     async fn search_with_policy(&self, indices: &[&str], mut body: Value, strict: bool) -> anyhow::Result<Value> {
         absolute_time(&mut body, chrono::Utc::now());
         crate::viewer_search::define(&mut body);
-        crate::canary_values::narrow(&mut body);
         let aggregation_only = body.get("size").and_then(Value::as_u64) == Some(0);
         let aggregations = aggregation_names(&body);
         let request_cache = if aggregation_only { "true" } else { "false" };
@@ -902,7 +907,6 @@ impl Es {
             }
         };
         crate::viewer_search::define(&mut body);
-        crate::canary_values::narrow(&mut body);
         body["size"] = Value::from(size);
         body["pit"] = json!({"id": pit, "keep_alive": crate::store_window::CURSOR_KEEP_ALIVE});
         if let Some(sort) = search_after {

@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 
-use crate::credential_view::{accounts_only, is_secret_key, CANARY_ID_KEYS, CANARY_ID_MIN_LEN, PAIR_LIST_KEYS, SECRET_KINDS};
+use crate::credential_view::{accounts_only, is_secret_key, CANARY_ID_MIN_LEN, FIRING_KEYS, PAIR_LIST_KEYS, SECRET_KINDS};
 use crate::secrets_boundary::{BODY_FIELDS, CREDENTIAL_SENSORS, ENVELOPE_FIELDS, REDACT_KEYS, REDACT_MARKER, SECRET_HEADERS};
 use crate::AppState;
 
@@ -60,14 +60,8 @@ pub async fn text_clause(state: &AppState, indices: &[&str], text: &str, languag
         return Ok(as_typed(text, language));
     }
     let fields = shown_fields(state, indices).await?;
-    let clause = viewer_clause(text, language, &fields)?;
-    if crate::canary_values::too_broad(&clause) {
-        return Err((StatusCode::BAD_REQUEST, TOO_BROAD.to_string()));
-    }
-    Ok(clause)
+    viewer_clause(text, language, &fields)
 }
-
-const TOO_BROAD: &str = "this pattern is too broad for this role: search for whole words, or put more letters beside each `*`";
 
 /// The text as `query_string` reads it, over every field.
 pub fn as_typed(text: &str, language: Language) -> Value {
@@ -83,7 +77,11 @@ pub fn as_typed(text: &str, language: Language) -> Value {
 
 fn viewer_clause(text: &str, language: Language, fields: &Fields) -> Result<Value, Refusal> {
     if fields.holds_nothing_hidden() {
-        return Ok(as_typed(text, language));
+        // The text as it is, narrowed when some part of it is a pattern (or
+        // when it cannot be told).
+        let clause = as_typed(text, language);
+        let plain = parse(text, language.all_words).is_ok_and(|node| !node.matches_in_part());
+        return Ok(if plain { clause } else { crate::canary_values::guard(clause) });
     }
     match parse(text, language.all_words) {
         Ok(node) => Build { language, fields }.node(&node),
@@ -245,7 +243,12 @@ fn firing() -> Value {
 impl Build<'_> {
     fn node(&self, node: &Node) -> Result<Value, Refusal> {
         match node {
-            Node::Leaf(leaf) => self.leaf(leaf),
+            Node::Leaf(leaf) => {
+                let clause = self.leaf(leaf)?;
+                // Inside any `NOT`: there the part is true of no document that
+                // names a token, so its negation is true of every one.
+                Ok(if leaf.matches_in_part() { crate::canary_values::guard(clause) } else { clause })
+            }
             Node::Group(parts) => {
                 let (mut must, mut should, mut must_not) = (Vec::new(), Vec::new(), Vec::new());
                 for (occur, part) in parts {
@@ -565,7 +568,6 @@ pub fn define(body: &mut Value) {
             let Some(mut params) = definition(&name) else { continue };
             params["hidden_kinds"] = json!(SECRET_KINDS);
             params["pair_lists"] = json!(PAIR_LIST_KEYS);
-            params["token_keys"] = json!(CANARY_ID_KEYS);
             params["token_length"] = json!(CANARY_ID_MIN_LEN);
             params["decoys"] = json!(CREDENTIAL_SENSORS);
             params["envelope"] = json!(ENVELOPE_FIELDS);
@@ -574,6 +576,8 @@ pub fn define(body: &mut Value) {
             params["bodies"] = json!(BODY_FIELDS);
             params["marker"] = json!(REDACT_MARKER);
             params["login"] = json!(LOGIN_OPEN);
+            params["naming"] = json!(crate::canary_values::naming_words());
+            params["firing_keys"] = json!(FIRING_KEYS);
             json!({"type": "keyword", "script": {"source": SHOWN_VALUES, "params": params}})
         };
         body["runtime_mappings"][name] = field;
@@ -687,7 +691,10 @@ void accounts(String s, String needle, Set out) {
 void leaf(String v, String path, String key, boolean pairs, Map s, Map p, Set out) {
   if (p.path != '' && path != p.path) { return; }
   if (v.length() > 32000) { return; }
-  if (s.pairMode) { accounts(v, p.needle, out); return; }
+  if (s.pairMode) {
+    String all = v.toLowerCase(); for (def word : p.naming) { if (all.contains(word)) { return; } }
+    accounts(v, p.needle, out); return;
+  }
   if (out.size() >= 100) { return; }
   if (pairs && v.contains(' / ')) { return; }
   int login = v.indexOf(p.login); if (login >= 0 && v.indexOf('/', login) >= 0) { return; }
@@ -701,6 +708,7 @@ void leaf(String v, String path, String key, boolean pairs, Map s, Map p, Set ou
       v = b.append(v, from, v.length()).toString(); low = v.toLowerCase();
     }
   }
+  if (p.naming.size() > 0) { String all = v.toLowerCase(); for (def word : p.naming) { if (all.contains(word)) { return; } } }
   if (p.needle != '' && !v.contains(p.needle)) { return; }
   if (s.decoy && p.bodies.contains(key)) {
     if (key == 'body_b64') { String text; try { text = v.decodeBase64(); } catch (Exception e) { return; } if (!unchanged(text, p)) { return; } }
@@ -716,7 +724,7 @@ void walk(def node, String path, String key, int depth, boolean pairs, boolean h
       String name = e.getKey(); String low = name.toLowerCase(); def child = e.getValue(); boolean plain = false;
       if (secretKey(low)) { continue; }
       if (p.hidden_kinds.contains(low) && (child instanceof Map || child instanceof List)) { continue; }
-      if (s.token && depth == 0 && p.token_keys.contains(name)) { continue; }
+      if (s.token && depth == 0 && !p.firing_keys.contains(name)) { continue; }
       if (s.ids.size() > 0) { boolean named = false; for (def id : s.ids) { if (low.contains(id)) { named = true; } } if (named && p.holds != 'firing') { continue; } }
       if (s.decoy) {
         plain = depth == 0 && p.envelope.contains(name);
@@ -783,6 +791,15 @@ enum Node {
     Group(Vec<(Occur, Node)>),
 }
 
+impl Node {
+    fn matches_in_part(&self) -> bool {
+        match self {
+            Node::Leaf(leaf) => leaf.matches_in_part(),
+            Node::Group(parts) => parts.iter().any(|(_, part)| part.matches_in_part()),
+        }
+    }
+}
+
 /// The longest part of a text a value has to contain, in bytes.
 const NEEDLE_MAX: usize = 64;
 
@@ -806,6 +823,21 @@ impl Leaf {
             }
         }
         pieces
+    }
+
+    /// Whether the part can match less than a whole value, so that what it
+    /// matches depends on the letters of the value: a wildcard, a prefix, a
+    /// regular expression, a fuzzy word, a range or a comparison. `*` and
+    /// `_exists_` ask only whether there is a value.
+    fn matches_in_part(&self) -> bool {
+        if self.raw == "*" || self.field.as_deref() == Some("_exists_") {
+            return false;
+        }
+        match self.kind {
+            Kind::Pattern | Kind::Other => true,
+            Kind::Words => self.raw.split_whitespace().any(|word| word.starts_with(['>', '<'])),
+            Kind::Quoted => false,
+        }
     }
 
     /// What the part says when it is a plain word or phrase.
@@ -1208,6 +1240,7 @@ impl Parser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::credential_view::CANARY_ID_KEYS;
 
     fn mapped() -> BTreeMap<String, String> {
         [
@@ -1541,8 +1574,9 @@ mod tests {
             }
         }
         // Changed values are found by what is left of them.
-        for (text, wanted) in [("honeypot.path:\\/maple*i.gif", 1), ("\"login attempt [amber/[redacted]] failed\"", 1), ("*abcdefghij0123*", 0), ("honeypot.command:*birch", 1), ("honeypot.command:*at*ch", 1), ("*irch*", 1), ("zeek.uri:*arrow", 1),
-            ("honeypot.username:*ettl?", 1), ("honeypot.username:amb*", 1), ("honeypot.many.k149:*e149", 1), ("honeypot.many.k148:*e149", 0), ("*value149", 1), ("/.*(redacted|abcdefghi).*i.gif/", 1)] {
+        // Of a canarytoken firing nothing but its time and source is read.
+        for (text, wanted) in [("honeypot.path:\\/maple*i.gif", 0), ("\"login attempt [amber/[redacted]] failed\"", 1), ("*abcdefghij0123*", 0), ("honeypot.command:*birch", 1), ("honeypot.command:*at*ch", 1), ("*irch*", 1), ("zeek.uri:*arrow", 1),
+            ("honeypot.username:*ettl?", 1), ("honeypot.username:amb*", 1), ("honeypot.many.k149:*e149", 1), ("honeypot.many.k148:*e149", 0), ("*value149", 1), ("/.*(redacted|abcdefghi).*i.gif/", 0)] {
             let mut body = json!({"query": viewer_clause(text, EVENTS, &fields).unwrap()});
             define(&mut body);
             let answer = send(reqwest::Method::POST, format!("/{INDEX}/_search"), body).await;

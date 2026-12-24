@@ -30,6 +30,8 @@ const TOKEN_ID: &str = "hushtoken0123456789abcdef";
 const VEILED: &str = "veiledtoken0123456789abcd";
 /// Under the zone of the DNS tokens, without being a minted one.
 const ZONE: &str = "dns.canary.test";
+/// How the start of [`VEILED`] stands in a search that leaves it out.
+const NAMING_VEILED: &str = "[vV][eE][iI][lL][eE][dD]";
 
 /// The documents of sources other than a firing that name a token.
 fn elsewhere() -> Vec<Value> {
@@ -237,7 +239,10 @@ async fn stub(asked: Asked) -> String {
         };
         let path = uri.path();
         let one = |source: Value| json!({"_index": "stub", "_id": "stored", "found": true, "_seq_no": 1, "_primary_term": 1, "_source": source});
-        let answer = if path.starts_with("/dashboard-canarytokens-v1/") {
+        let answer = if path.starts_with("/cowrie-ttylog-v1/") {
+            let record = one(json!({"shasum": "a".repeat(64), "size_bytes": 1, "imported_at": "2026-12-01T10:00:00.000Z", "ttylog_base64": coded(&recording())}));
+            json!({"hits": {"total": {"value": 1, "relation": "eq"}, "hits": [record]}})
+        } else if path.starts_with("/dashboard-canarytokens-v1/") {
             let record = one(json!({"id": VEILED, "hostname": format!("{VEILED}.{ZONE}"), "token_url": format!("https://canary.test/x/{VEILED}/a.gif")}));
             json!({"hits": {"total": {"value": 1, "relation": "eq"}, "hits": [record]}})
         } else if path.starts_with("/dashboard-payload-bytes-v1/") {
@@ -289,6 +294,36 @@ async fn stub(asked: Asked) -> String {
     let url = format!("http://{}", listener.local_addr().expect("stub addr"));
     tokio::spawn(async move { axum::serve(listener, app).await.ok() });
     url
+}
+
+fn coded(bytes: &[u8]) -> String {
+    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
+}
+
+/// A recording that names a token in one frame, and again echoed a few letters
+/// at a time.
+fn recording() -> Vec<u8> {
+    let url = format!("wget https://canary.test/x/{VEILED}/a.gif\r\n");
+    let frames = std::iter::once(url.as_bytes()).chain(url.as_bytes().chunks(3));
+    let mut out = Vec::new();
+    for frame in frames {
+        for word in [3u32, 0, frame.len() as u32, 2, 1, 0] {
+            out.extend(word.to_le_bytes());
+        }
+        out.extend(frame);
+    }
+    out
+}
+
+/// What the terminal of a recording shows, frame after frame.
+fn played(raw: &[u8]) -> String {
+    let (mut at, mut out) = (0, Vec::new());
+    while at + 24 <= raw.len() {
+        let length = u32::from_le_bytes(raw[at + 8..at + 12].try_into().unwrap()) as usize;
+        out.extend(&raw[at + 24..at + 24 + length]);
+        at += 24 + length;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Values for a path's parameters. A route takes the ones that fit it and
@@ -583,15 +618,31 @@ async fn a_viewer_s_pattern_cannot_ask_about_a_token_id() {
                 .collect();
             assert!(!patterns.is_empty(), "{role} {address}: no search carried the pattern: {asked:?}");
             for body in patterns {
-                let left_out = body["query"]["bool"]["must_not"][0]["query_string"]["query"].as_str().unwrap_or("");
-                assert_eq!(left_out.contains(&format!("*{VEILED}*")), narrowed, "{role} {address}: {body}");
+                assert_eq!(body.to_string().contains(NAMING_VEILED), narrowed, "{role} {address}: {body}");
             }
         }
     }
-    // A word no id holds costs nothing.
-    walk.asked.lock().unwrap().clear();
-    walk.get("viewer", "/api/v1/events?q=*marigold*").await;
-    assert!(walk.asked.lock().unwrap().iter().all(|(_, body)| !body.contains(VEILED)));
+    // The same whatever is typed: letters that stand in an id or letters that
+    // do not. Whole words are asked as they are.
+    let asked = |address: &'static str| {
+        let walk = &walk;
+        async move {
+            walk.asked.lock().unwrap().clear();
+            walk.get("viewer", address).await;
+            walk.asked.lock().unwrap().iter().map(|(_, body)| body.matches(NAMING_VEILED).count()).sum::<usize>()
+        }
+    };
+    for (right, wrong) in [
+        ("/api/v1/events?q=url.path:*veiledt*", "/api/v1/events?q=url.path:*veiledz*"),
+        ("/api/v1/events?q=url.path:*veil%5Cedt*", "/api/v1/events?q=url.path:*veil%5Cedz*"),
+        ("/api/v1/events?q=dns.question.name:%5B7%20TO%208%5D", "/api/v1/events?q=dns.question.name:%5B6%20TO%207%5D"),
+        ("/api/v1/events?q=event.sensor:traefik%20OR%20*veiledt*", "/api/v1/events?q=event.sensor:traefik%20OR%20*veiledz*"),
+        ("/api/v1/events?q=event.sensor:traefik%20AND%20NOT%20*veiledt*", "/api/v1/events?q=event.sensor:traefik%20AND%20NOT%20*veiledz*"),
+    ] {
+        let (right_count, wrong_count) = (asked(right).await, asked(wrong).await);
+        assert!(right_count > 0 && right_count == wrong_count, "{right}: {right_count}, {wrong}: {wrong_count}");
+    }
+    assert_eq!(asked("/api/v1/events?q=marigold%20url.path:marigold").await, 0);
 }
 
 /// Without the token records nothing can be left out, so a viewer is not
@@ -627,4 +678,82 @@ async fn a_report_is_marked_by_what_it_is_drawn_from() {
     let walk = Walk::new().await;
     let naming = crate::reports_api::render_definition_to_stored(&walk.state, &definition("Weekly"), "manual", None).await.expect("renders");
     assert!(!naming.viewer_readable);
+}
+
+/// Every form a recording is handed out in, the frames read one after another.
+#[tokio::test]
+async fn a_viewer_s_recording_names_no_token() {
+    let walk = Walk::new().await;
+    let read = |role: &'static str, tail: &'static str| {
+        let walk = &walk;
+        async move {
+            let address = format!("/api/v1/recordings/{}{tail}", "a".repeat(64));
+            let (status, text) = walk.get(role, &address).await;
+            assert_eq!(status, StatusCode::OK, "{role} {address}: {text}");
+            text
+        }
+    };
+    let frames = |cast: &str| cast.lines().skip(1).map(|line| serde_json::from_str::<Value>(line).unwrap()[2].as_str().unwrap().to_string()).collect::<String>();
+    for role in ["viewer", "admin"] {
+        let replay: Value = serde_json::from_str(&read(role, "").await).unwrap();
+        let ttylog = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, replay["ttylog_base64"].as_str().unwrap()).unwrap();
+        let shown = [frames(&read(role, "/cast").await), played(read(role, "/raw").await.as_bytes()), replay["transcript"].as_str().unwrap().to_string(), played(&ttylog)];
+        for text in shown {
+            assert_eq!(text.matches(VEILED).count(), if role == "admin" { 2 } else { 0 }, "{role}: {text}");
+            assert!(text.contains("wget https://canary.test/x/"), "{role}: {text}");
+        }
+    }
+}
+
+/// The token records as a test hands them out: the ids minted, and whether a
+/// shard of their index failed.
+type Records = Arc<std::sync::Mutex<(Vec<&'static str>, u64)>>;
+
+async fn records_stub(records: Records) -> String {
+    let app = Router::new().fallback(move |uri: axum::http::Uri| {
+        let records = records.clone();
+        async move {
+            let (ids, failed) = records.lock().unwrap().clone();
+            let minted = uri.path().starts_with("/dashboard-canarytokens-v1/");
+            let documents: Vec<Value> = if minted {
+                ids.iter().map(|id| json!({"_id": id, "_source": {"id": id}, "sort": [1]})).collect()
+            } else {
+                let path = ["hush", "veiledtoken0123456789abcd", "newtoken0123456789abcdefg"].map(|id| format!("/x/{id}")).join(" ");
+                vec![json!({"_id": "p", "_index": "traefik-v1-r", "sort": [1], "_source": {"@timestamp": "2026-12-01T10:00:00.000Z", "event": {"sensor": "traefik"}, "source": {"ip": "192.0.2.7"}, "url": {"path": path}}})]
+            };
+            let failed = if minted { failed } else { 0 };
+            axum::Json(json!({"timed_out": false, "_shards": {"total": 2, "successful": 2 - failed, "failed": failed},
+                "hits": {"total": {"value": documents.len(), "relation": "eq"}, "hits": documents}, "aggregations": {"tokens": {"buckets": []}}}))
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind stub");
+    let url = format!("http://{}", listener.local_addr().expect("stub addr"));
+    tokio::spawn(async move { axum::serve(listener, app).await.ok() });
+    url
+}
+
+/// A read of the records that is not whole is no read: it neither answers a
+/// first viewer nor takes away what is known. A token made since is hidden
+/// from the next request.
+#[tokio::test]
+async fn the_token_records_are_read_whole_and_for_every_request() {
+    let records = Records::new(std::sync::Mutex::new((vec![VEILED], 1)));
+    let walk = Walk::over(records_stub(records.clone()).await, Asked::default());
+    let (status, text) = walk.get("viewer", "/api/v1/events").await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "a first read with a failed shard: {text}");
+
+    records.lock().unwrap().1 = 0;
+    let (status, text) = walk.get("viewer", "/api/v1/events").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(!text.contains(VEILED) && text.contains("newtoken"), "{text}");
+
+    *records.lock().unwrap() = (Vec::new(), 1);
+    let (status, text) = walk.get("viewer", "/api/v1/events").await;
+    assert_eq!(status, StatusCode::OK, "a later read that fails keeps the known ids: {text}");
+    assert!(!text.contains(VEILED), "{text}");
+
+    *records.lock().unwrap() = (vec!["newtoken0123456789abcdefg"], 0);
+    let (status, text) = walk.get("viewer", "/api/v1/events").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(!text.contains("newtoken") && !text.contains(VEILED), "the new one is hidden at once, the gone one still: {text}");
 }

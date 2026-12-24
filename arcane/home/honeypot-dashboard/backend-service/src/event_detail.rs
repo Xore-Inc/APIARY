@@ -133,11 +133,12 @@ fn tanner_detection_name(hp: &Value) -> String {
 /// classify.go's `tannerDetectionPayload` — truncated for display.
 fn tanner_detection_payload(hp: &Value) -> String {
     let v = text(&hp["response_msg"]["response"]["message"]["detection"]["payload"]["value"]);
+    let v = crate::canary_values::blank_now(&v);
     if v.chars().count() > 1000 {
         let truncated: String = v.chars().take(1000).collect();
         format!("{truncated}(...)")
     } else {
-        v
+        v.into_owned()
     }
 }
 
@@ -220,6 +221,7 @@ pub fn detail_for(sensor: &str, src: &Value) -> String {
 pub fn headline_of(detail: &str) -> String {
     const HEADLINE_LIMIT: usize = 120;
     const METHODS: [&str; 9] = ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS", "PATCH", "CONNECT", "TRACE"];
+    let detail = crate::canary_values::blank_now(detail);
     let first = detail.split("  ").next().unwrap_or("").trim();
     let head = match first.split_once(' ') {
         Some((verb, rest)) if METHODS.iter().any(|m| m.eq_ignore_ascii_case(verb)) => {
@@ -654,6 +656,10 @@ fn mailoney_detail(hp: &Value) -> String {
 }
 
 fn canarytokens_detail(hp: &Value) -> String {
+    // The note and the type are an administrator's to read.
+    if crate::credential_view::accounts_only() {
+        return crate::credential_view::FIRING_TEXT.to_string();
+    }
     let memo = s(&hp["memo"]);
     let channel = s(&hp["channel"]);
     let token_type = s(&hp["token_type"]);

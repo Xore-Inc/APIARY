@@ -991,14 +991,17 @@ async fn a_viewer_reads_a_canarytoken_firing_without_the_token_s_id() {
         let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &viewer)]).await;
         assert_eq!(status, StatusCode::OK, "viewer {uri}: {body}");
         assert!(!body.contains(TOKEN) && !body.contains("0a1b2c"), "a viewer read a token id through {uri}: {body}");
-        assert!(body.contains("payroll share") && body.contains("ms_word"), "the firing itself stays: {body}");
+        // The page lists the types a token can have, which says nothing of this one.
+        assert!(!body.contains("payroll share") && (uri.ends_with("/page") || !body.contains("ms_word")), "a viewer read what the decoy is through {uri}: {body}");
+        assert!(uri.ends_with("/page") || (body.contains("token fired") && body.contains("192.0.2.7")), "the firing stays an event: {body}");
+        assert!(!body.contains("canary.example") && !body.contains("ms-office"), "a viewer read the firing's names through {uri}: {body}");
         let admin = signer.mint("admin", "GET", uri, now());
         let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &admin)]).await;
         assert_eq!(status, StatusCode::OK, "admin {uri}: {body}");
         assert!(body.contains(TOKEN), "an admin reads the token's id through {uri}: {body}");
     }
 
-    // The canarytokens page: the viewer's rows keep their shape.
+    // The canarytokens page: the types, and that the rest is an administrator's.
     let uri = "/api/v1/canarytokens/page";
     let page = |role: &'static str| {
         let (app, token) = (app.clone(), signer.mint(role, "GET", uri, now()));
@@ -1009,18 +1012,40 @@ async fn a_viewer_reads_a_canarytoken_firing_without_the_token_s_id() {
     };
     let (viewer, admin) = (page("viewer").await, page("admin").await);
     assert_eq!((&viewer["tokens"], &viewer["tokensRestricted"]), (&json!([]), &json!(true)));
+    assert_eq!((&viewer["triggers"], &viewer["triggersRestricted"]), (&json!([]), &json!(true)));
     assert_eq!(viewer["types"], admin["types"]);
-    let fired = viewer["triggers"].as_array().unwrap();
-    assert_eq!(fired.len(), 2, "the firing and the self-test one: {viewer}");
-    for row in fired {
-        assert_eq!(row["tokenId"], "");
-        assert!(row.get("manageUrl").is_none());
-        assert_eq!(row["userAgent"], "ms-office [redacted]");
-        assert_eq!((row["memo"].as_str(), row["type"].as_str()), (Some("payroll share"), Some("ms_word")));
-    }
+    assert_eq!(admin["triggers"].as_array().map(Vec::len), Some(2), "the firing and the self-test one: {admin}");
     assert_eq!(admin["tokens"].as_array().map(Vec::len), Some(1));
     assert!(admin.get("tokensRestricted").is_none());
     assert_eq!(admin["triggers"][0]["tokenId"], TOKEN);
+}
+
+/// Retiring a token leaves an audit line with who did it and to which.
+#[tokio::test]
+async fn retiring_a_canarytoken_is_audited() {
+    let record = serde_json::json!({"_index": "dashboard-canarytokens-v1", "_id": "t1", "found": true, "_seq_no": 1, "_primary_term": 1,
+        "_source": {"id": "t1", "self_test": true, "retired_at": "2026-12-01T00:00:00Z"}});
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind stub");
+    let url = format!("http://{}", listener.local_addr().expect("stub addr"));
+    let stub = Router::new().fallback(move || {
+        let record = record.clone();
+        async move { axum::Json(record) }
+    });
+    tokio::spawn(async move { axum::serve(listener, stub).await.ok() });
+
+    let signer = Signer::generate();
+    let mut app_state = state(trust(&signer, AssertionMode::Enforce), audit_path("canary-retire"));
+    app_state.es = Arc::new(es::Es::connect(&url).expect("client"));
+    let audit = app_state.audit.clone();
+    let uri = "/api/v1/canarytokens/t1/retire";
+    let admin = signer.mint("admin", "POST", uri, now());
+    let (status, body) = call(crate::router(app_state), "POST", uri, &[("x-service-token", BFF), ("x-actor-assertion", &admin)]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let line = audit.read(1).remove(0);
+    assert_eq!(
+        (&line["action"], &line["actor_username"], &line["fields"], &line["result"]),
+        (&serde_json::json!("canarytokens.retire"), &serde_json::json!("alice"), &serde_json::json!(["t1"]), &serde_json::json!("success"))
+    );
 }
 
 // ---- scoped machine callers and the worker role (#4235) ------------------
