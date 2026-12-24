@@ -559,7 +559,7 @@ EOF
 
 step_firewall_honeypot_ports() {
   bash "${REPO_DIR}/vps/honeypot-firewall.sh" --backend "$PKG"
-  sh "${REPO_DIR}/vps/check-firewall-portbridge-sync.sh" "${REPO_DIR}/vps/docker-compose.yml"
+  sh "${REPO_DIR}/vps/check-firewall-portbridge-sync.sh"
 }
 
 # #4189: Traefik's 80/443 are Docker-published, so the firewall rules above
@@ -568,6 +568,11 @@ step_firewall_honeypot_ports() {
 # DOCKER-USER and refreshes Cloudflare's ranges weekly.
 step_cf_origin_guard() {
   sh "${REPO_DIR}/vps/install-cloudflare-origin-guard.sh"
+}
+
+# Only the Keycloak relay and Arcane's agent may open the homeserver's admin ports.
+step_homeserver_admin_guard() {
+  sh "${REPO_DIR}/vps/install-homeserver-admin-guard.sh"
 }
 
 # ---------------------------------------------------------------------------
@@ -660,11 +665,11 @@ step_container_watchdog() {
   systemctl enable --now apiary-container-watchdog.timer
 }
 
-# #3844 / #3837: the OIDC proxies run on their edge stacks' attachable overlays
-# (edge-*_gw). After a dockerd restart or reboot dockerd can try to restore them
+# #3844 / #3837: the socats of vps/apps run on the vps-edge stack's attachable
+# overlay. After a dockerd restart or reboot dockerd can try to restore them
 # before its swarm part is up, and a failed start is never retried. This unit
 # starts the ones that failed once swarm is active (ops/swarm/README.md). The
-# list is the repo's, so it follows vps/docker-compose.yml (test_3837).
+# list is the repo's, so it follows vps/apps/compose.yml (test_3837).
 step_overlay_attach() {
   local src="${REPO_DIR}/ops/swarm"
   install -d -m 755 /etc/apiary /usr/local/libexec
@@ -857,6 +862,7 @@ run_step render-traefik-dynamic "Substitute real domain into dynamic.yml" step_r
 run_step prepare-log-dirs "Create host-side log/pcap directories" step_prepare_log_dirs
 run_step compose-up "docker compose up -d --build --remove-orphans" step_compose_up
 run_step cf-origin-guard "Only Cloudflare may open published 80/443 (#4189)" step_cf_origin_guard
+run_step homeserver-admin-guard "Limit who may open the homeserver's admin ports" step_homeserver_admin_guard
 run_step wireguard-verify "Verify wg0 interface is up" step_wireguard_verify
 run_step verify-containers "Verify no unhealthy/restarting containers" step_verify_containers_healthy
 

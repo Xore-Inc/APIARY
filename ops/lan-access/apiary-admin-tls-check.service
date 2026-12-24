@@ -1,0 +1,7 @@
+[Unit]
+Description=Check the certificate of the private admin UIs
+After=network-online.target apiary-admin-tls.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/apiary-admin-tls/check

@@ -1,0 +1,10 @@
+[Unit]
+Description=Quarterly restore test of the essentials backup
+
+[Timer]
+OnCalendar=*-01,04,07,10-05 05:45
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

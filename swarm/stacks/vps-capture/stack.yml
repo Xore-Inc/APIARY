@@ -1,9 +1,6 @@
 # #3595 (#3587 phase H, step 1): the VPS's passive capture sensors as a stack
 # pinned to the edge node: zeek (af_packet on the public interface) and
-# huginn-sidecar (passive fingerprints). Same work as the `zeek` and
-# `huginn-sidecar` services of vps/docker-compose.yml, which stay defined
-# behind `profiles: [legacy]` as the rollback (see README.md next to this
-# file).
+# huginn-sidecar (passive fingerprints). Same work as under Compose before.
 #
 # Differences a stack forces, and what covers them:
 # - network_mode: host is the external `host` network (`name: host`), the

@@ -1,16 +1,16 @@
 # uv (#4460): the official image, pinned by digest. It runs only in the deps
 # stage; the final image gets the installed packages, not uv.
-FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # The packages from the hash-pinned lock (scripts/python-locks.sh), installed
 # under /install; the final stage copies that tree over /usr/local.
-FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7 AS deps
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:107d2f8c1697ee3deb118cfffa6a5a1afb64ee93774d5c6aac1922939583c02b AS deps
 COPY --from=uv /uv /opt/uv/uv
 COPY requirements.lock /tmp/requirements.lock
 RUN /opt/uv/uv pip install --no-cache --require-hashes \
     --python /usr/local/bin/python3 --prefix /install -r /tmp/requirements.lock
 
-FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:da3c44e44a68c7b1404d5a54e053d24cef3ef22c941c50705576eaeab2cb11e7
+FROM ghcr.io/xore-inc/base-python:3.15-slim@sha256:107d2f8c1697ee3deb118cfffa6a5a1afb64ee93774d5c6aac1922939583c02b
 
 LABEL maintainer="honeypot-stack"
 LABEL description="Guarded local LLM analysis worker"

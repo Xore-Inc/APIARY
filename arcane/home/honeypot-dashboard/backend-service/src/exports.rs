@@ -22,7 +22,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-use crate::events::{build_filters, row_from_source, suricata_noise_exclusion, EventsQuery};
+use crate::events::{filters_for, row_from_source, suricata_noise_exclusion, EventsQuery};
 use crate::AppState;
 
 /// Well above anything the UI paginates (100-row store pages, 25-row list
@@ -198,6 +198,7 @@ fn joined(value: &Value) -> String {
         (status = 200, description = "CSV of the matching events.", body = inline(serde_json::Value), content_type = "text/csv"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -208,7 +209,7 @@ pub async fn events_csv(
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
     crate::events::check_time_window(&q).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     let cap = export_cap(&state).await;
-    let filters = build_filters(&q);
+    let filters = filters_for(&state, &q).await?;
     let body = json!({
         "size": cap,
         "track_total_hits": cap + 1,
@@ -326,6 +327,7 @@ fn events_csv_row(row: &crate::events::EventRow) -> Vec<String> {
         (status = 200, description = "CSV of matching commands.", body = inline(serde_json::Value), content_type = "text/csv"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -337,7 +339,7 @@ pub async fn commands_csv(
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
     q.kind = Some("command".to_string());
     let cap = export_cap(&state).await;
-    let filters = build_filters(&q);
+    let filters = filters_for(&state, &q).await?;
     let body = json!({
         "size": cap,
         "sort": [{"@timestamp": {"order": "desc"}}],
@@ -574,6 +576,7 @@ pub async fn clusters_csv(
         (status = 200, description = "Behaviour-search rows as JSON.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -585,7 +588,7 @@ pub async fn history_json(
     Query(mut q): Query<EventsQuery>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
     q.size = 500;
-    let filters = build_filters(&q);
+    let filters = filters_for(&state, &q).await?;
     let body = json!({
         "size": 500,
         "sort": [{"@timestamp": {"order": "desc"}}],

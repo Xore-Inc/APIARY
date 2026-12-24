@@ -1,29 +1,12 @@
-# honeypot-tanner — #258: the SNARE + TANNER web-app honeypot group split
-# into its own Dockge stack. Bundled as one stack, not split further: all
-# seven services form a single depends_on chain (tanner_api/tanner_web wait
-# on tanner_redis; tanner waits on all four of tanner_redis/tanner_api/
-# tanner_web/tanner_phpox/tanner_docker; snare waits on tanner), and
-# tanner_local, the network carrying all of it, was already wholly private
-# to this group (confirmed by grep -- nothing outside ever referenced it).
+# honeypot-tanner — TANNER's nested Docker daemon.
 #
-# The one external resource: snare-pages, written by honeypot-init's
-# snare-clone job (deploys first) and only ever read here -- already
-# `external: true` in the monolithic compose file, unchanged by this split.
+# snare, tanner, tanner_api, tanner_web, tanner_phpox and Redis run as the swarm
+# stacks sensor-snare, tanner and tanner-redis. tanner_docker stays here for
+# good: it is privileged, which a swarm service can't express (#4838). It joins
+# the stack's attachable overlay `tanner_sandbox` as `tanner_docker`.
 #
-# tanner_docker runs its own disposable nested Docker daemon
-# (privileged: true, DOCKER_TLS_CERTDIR=) -- never replace this with a bind
-# mount of the homeserver's /var/run/docker.sock; that would be the same
-# trust boundary autoheal/services-adapter deliberately keep narrow.
-#
-# Deployed as /opt/stacks/honeypot-tanner.
-#
-# #4838 (#3587 phase F): tanner, tanner_api, tanner_web and tanner_phpox run
-# as the swarm stack `tanner` (swarm/stacks/tanner); their services below are
-# legacy rollback copies, not started by a plain `up`. tanner_docker is the
-# one service this project still runs: it is privileged, which a swarm service
-# can't express. It joins the stack's attachable overlay `tanner_sandbox` as
-# `tanner_docker`. The project is deployed only through Arcane: the sync is
-# files-only (redeployPolicy never, #3891), the deploy a separate Arcane call.
+# The project is deployed only through Arcane: the sync is files-only
+# (redeployPolicy never, #3891), the deploy a separate Arcane call.
 
 name: honeypot-tanner
 
@@ -60,17 +43,13 @@ services:
       timeout: 5s
       retries: 20
       start_period: 30s
-    # Restarted by the autoheal sidecar (arcane/home/honeypot-utilities/compose.yml, #258)
-    # on unhealthy, not by restart: alone -- see #119, the same gap #111
-    # found and fixed for conpot. autoheal watches Docker directly via
-    # docker.sock by label, daemon-wide, so it needs no changes for this
-    # split.
+    # The utilities stack's autoheal restarts it when unhealthy (#119).
     labels:
       - autoheal=true
     read_only: true
-    # tanner_local: the legacy Compose tanner reaches it there. sandbox: the
-    # `tanner` stack reaches it there (#4838); apiary-overlay-attach starts
-    # it if dockerd's own start fails before the swarm is up (#3837).
+    # tanner_local: its way out. sandbox: the `tanner` stack reaches it there
+    # (#4838); apiary-overlay-attach starts it if dockerd's own start fails
+    # before the swarm is up (#3837).
     networks:
       tanner_local: {}
       sandbox:
@@ -80,275 +59,8 @@ services:
         limits:
           cpus: "4.0"
           memory: 3G
-  tanner_redis:
-    <<: *runtime-defaults
-    build: ./tanner/redis
-    container_name: hp-tanner-redis
-    # #3596 (swarm phase 9 leg C): LEGACY, the rollback for the swarm stack
-    # tanner-redis (swarm/stacks/tanner-redis); tanner_redis_relay below now
-    # answers as tanner_redis. Kept stopped. Rollback: stop the relay, scale
-    # tanner-redis_redis to 0, then `docker start hp-tanner-redis`.
-    profiles: ['legacy']
-    # Measured against the live baseline (2026-07-31): this service binds only
-    # unprivileged ports and needs no capability at all, so nothing is added
-    # back. Verified by recreating it and comparing its listening port against
-    # the pre-change value — see #89.
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    restart: unless-stopped
-    healthcheck:
-      test:
-        - CMD
-        - redis-cli
-        - ping
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    # Restarted by the autoheal sidecar on unhealthy, not by restart: alone --
-    # see #119, the same gap #111 found and fixed for conpot.
-    labels:
-      - autoheal=true
-    read_only: true
-    networks:
-      - tanner_local
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 512M
-  # #3596 (swarm phase 9 leg C): the cache is the swarm stack tanner-redis.
-  # This relay answers as `tanner_redis` on tanner_local (the host in
-  # tanner/tanner/config.yaml) and forwards over that stack's overlay, so no
-  # tanner service joins it (#3837). The stack uses endpoint_mode dnsrr;
-  # socat resolves the name per connection.
-  # #4838: LEGACY, the rollback for the legacy tanner services below. The
-  # `tanner` stack joins tanner-redis_store itself, where the store answers
-  # as `tanner_redis`.
-  tanner_redis_relay:
-    <<: *runtime-defaults
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:63af414d912f32f784964d9942b13380c9107f88bf5f1235bce17084e643f965
-    container_name: hp-tanner-redis-relay
-    profiles: ['legacy']
-    restart: unless-stopped
-    command: ['TCP4-LISTEN:6379,fork,reuseaddr', 'TCP4:tanner-redis_redis:6379,connect-timeout=5']
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    healthcheck:
-      # busybox nc in this image has no -z; socat probes its own listener.
-      test: ['CMD', 'socat', '-u', '/dev/null', 'TCP4:127.0.0.1:6379,connect-timeout=2']
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 5s
-    labels:
-      - autoheal=true
-    read_only: true
-    networks:
-      tanner_local:
-        aliases: [tanner_redis]
-      redis_store: {}
-    deploy:
-      resources:
-        limits:
-          # One socat child per pooled connection (tanner's pool is up to 80).
-          cpus: "0.5"
-          memory: 64M
-  tanner_phpox:
-    <<: *runtime-defaults
-    build: ./tanner/phpox
-    container_name: hp-tanner-phpox
-    # #4838: LEGACY, the rollback for the `tanner` stack's tanner_phpox (swarm/stacks/tanner).
-    profiles: ['legacy']
-    # Measured against the live baseline (2026-07-31): this service binds only
-    # unprivileged ports and needs no capability at all, so nothing is added
-    # back. Verified by recreating it and comparing its listening port against
-    # the pre-change value — see #89.
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    read_only: true
-    # #589: `php -S` runs as SAPI "cli-server", not "cli" -- opcache.enable_cli
-    # doesn't gate it, so opcache.enable=On (this image's default) applies and
-    # OPcache tries to create a coordination lock file under /tmp on startup.
-    # Confirmed live: without this tmpfs, every request crashed the process
-    # with "Fatal Error Unable to create lock file: Read-only file system".
-    tmpfs:
-      - /tmp
-    restart: unless-stopped
-    # #4629: phpox really evaluates attacker PHP (php_code_injection,
-    # php_object_injection, rfi). It sits only on phpox_net, which is
-    # internal (no gateway, no route out) and shared with tanner alone, so
-    # an evaluated payload reaches nothing but tanner's request. Each
-    # evaluation is its own `php -n` child with process/network functions
-    # disabled, a 3 s CPU and wall limit and 32 MB (server.php); the pids
-    # limit caps what a payload can spawn even past that.
-    networks:
-      - phpox_net
-    hostname: customer-portal-02
-    # The image's HEALTHCHECK (any answer to GET) is acted on by the autoheal
-    # sidecar, like tanner_redis_relay above.
-    labels:
-      - autoheal=true
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 1G
-          pids: 64
-  tanner_api:
-    <<: *runtime-defaults
-    build: ./tanner/tanner
-    container_name: hp-tanner-api
-    # #4838: LEGACY, the rollback for the `tanner` stack's tanner_api (swarm/stacks/tanner).
-    profiles: ['legacy']
-    # Measured against the live baseline (2026-07-31): this service binds only
-    # unprivileged ports and needs no capability at all, so nothing is added
-    # back. Verified by recreating it and comparing its listening port against
-    # the pre-change value — see #89.
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    restart: unless-stopped
-    command: tannerapi
-    tmpfs:
-      - /tmp/tanner:uid=65534,gid=65534
-      - /var/log/tanner:uid=65534,gid=65534
-    volumes:
-      - ./tanner/tanner/config.yaml:/opt/tanner/data/config.yaml:ro
-    depends_on:
-      # The legacy rollback (#3596); the relay answers as tanner_redis and
-      # tanner's pool reconnects by name.
-      tanner_redis:
-        condition: service_healthy
-        required: false
-    read_only: true
-    networks:
-      - tanner_local
-    deploy:
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 1G
-  tanner_web:
-    <<: *runtime-defaults
-    build: ./tanner/tanner
-    container_name: hp-tanner-web
-    # #4838: LEGACY, the rollback for the `tanner` stack's tanner_web (swarm/stacks/tanner).
-    profiles: ['legacy']
-    # Measured against the live baseline (2026-07-31): this service binds only
-    # unprivileged ports and needs no capability at all, so nothing is added
-    # back. Verified by recreating it and comparing its listening port against
-    # the pre-change value — see #89.
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    restart: unless-stopped
-    command: tannerweb
-    tmpfs:
-      - /tmp/tanner:uid=65534,gid=65534
-      - /var/log/tanner:uid=65534,gid=65534
-    volumes:
-      - ./tanner/tanner/config.yaml:/opt/tanner/data/config.yaml:ro
-    ports:
-      - ${HP_BIND:-10.8.0.2}:19091:8091
-    depends_on:
-      # The legacy rollback (#3596); the relay answers as tanner_redis and
-      # tanner's pool reconnects by name.
-      tanner_redis:
-        condition: service_healthy
-        required: false
-    read_only: true
-    networks:
-      - tanner_local
-    deploy:
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 1G
-  tanner:
-    <<: *runtime-defaults
-    build: ./tanner/tanner
-    container_name: hp-tanner
-    # #4838: LEGACY, the rollback for the `tanner` stack's tanner (swarm/stacks/tanner).
-    profiles: ['legacy']
-    # Measured against the live baseline (2026-07-31): this service binds only
-    # unprivileged ports and needs no capability at all, so nothing is added
-    # back. Verified by recreating it and comparing its listening port against
-    # the pre-change value — see #89.
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    restart: unless-stopped
-    # #128: waits on the marker directly instead of depends_on-ing
-    # init-wait-log (same-project-only mechanism). Reproduces the
-    # Dockerfile's own CMD (checked directly: ["tanner"], no ENTRYPOINT)
-    # with the wait spliced in ahead of it.
-    entrypoint:
-      - /bin/sh
-      - -c
-      - >
-        until [ -f /markers/log-init.done ]; do sleep 3; done;
-        exec tanner
-    environment:
-      - DOCKER_HOST=tcp://tanner_docker:2375
-    tmpfs:
-      - /tmp/tanner:uid=65534,gid=65534
-      - /opt/tanner/files:uid=65534,gid=65534
-      # #4278: the SQLite emulator's working directory (root_dir + "db/"): the
-      # emulated database and one copy per attacker session.
-      - /opt/tanner/db:uid=65534,gid=65534,size=64m
-    volumes:
-      - ./tanner/tanner/config.yaml:/opt/tanner/data/config.yaml:ro
-      - /opt/stacks/apiary/logs/tanner:/var/log/tanner
-      - /opt/stacks/apiary/state/init-markers:/markers:ro
-    depends_on:
-      # The legacy rollback (#3596); the relay answers as tanner_redis and
-      # tanner's pool reconnects by name.
-      tanner_redis:
-        condition: service_healthy
-        required: false
-      tanner_api:
-        condition: service_started
-      tanner_web:
-        condition: service_started
-      tanner_phpox:
-        condition: service_started
-      tanner_docker:
-        condition: service_healthy
-    read_only: true
-    # #3593 option 1: snare runs as the swarm stack sensor-snare and posts to
-    # http://tanner:8090 over that stack's attachable overlay; Compose aliases
-    # this container `tanner` there too. tanner_local stays first and keeps
-    # the default route, so the overlay adds no egress path.
-    # phpox_net (#4629): internal, only tanner and tanner_phpox; adds no route.
-    networks:
-      - tanner_local
-      - snare_decoy
-      - phpox_net
-    deploy:
-      resources:
-        limits:
-          cpus: "4.0"
-          memory: 2G
-  # #3878 / #3593: the snare service was removed from this project. It runs
-  # as the swarm stack sensor-snare (swarm/stacks/sensor-snare); the Compose
-  # hp-snare rollback copy is gone, so a sync cannot start it beside the stack.
 
 networks:
-  # Wholly private to this stack -- confirmed by grep across every compose
-  # file that nothing outside the Tanner group ever referenced tanner_local.
-  # Unnamed/project-scoped, same as it was in the monolithic compose file
-  # (just under a new project prefix now: honeypot-tanner_tanner_local
-  # instead of APIARY_tanner_local).
-  #
   # #540: outbound is allowed by default, matching this stack's previous de
   # facto behavior. Confirmed live (built the pinned tanner/tanner/Dockerfile
   # image and read the actual cloned source): tanner/emulators/rfi.py's
@@ -365,39 +77,17 @@ networks:
   # (raw.githubusercontent.com, config.yaml), a self-maintenance fetch
   # unrelated to attacker-supplied content that also needs outbound. See
   # docs/persona-design.md.
+  #
+  # The bridge has a fixed name because home-swarm-host-guard.sh treats it like
+  # docker_gwbridge: tanner_docker reaches the internet and DNS, but neither
+  # this host's services nor our other machines.
   tanner_local:
     driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-tanner
     internal: ${TANNER_AIR_GAPPED:-false}
-  # #4629: tanner -> tanner_phpox only. internal: true always (not tied to
-  # TANNER_AIR_GAPPED): the sandbox that evaluates attacker PHP never gets
-  # a route out, whatever tanner_local allows for the rfi download.
-  phpox_net:
-    driver: bridge
-    internal: true
-  # #3593 option 1: the overlay the swarm stack sensor-snare owns
-  # (10.200.29.0/24). Only tanner joins it (hp-tanner-docker and the other
-  # tanner services do not). Exists once
-  # `ops/swarm/stackctl.py ensure sensor-snare` has run.
-  snare_decoy:
-    name: sensor-snare_decoy
-    external: true
-  # #3596: swarm/stacks/tanner-redis (internal, encrypted, attachable).
-  # Only tanner_redis_relay joins it.
-  redis_store:
-    name: tanner-redis_store
-    external: true
   # #4838: the `tanner` stack's attachable internal overlay (10.200.47.0/24).
-  # Only tanner_docker joins it from Compose. Exists once
-  # `ops/swarm/stackctl.py ensure tanner` has run.
+  # Exists once `ops/swarm/stackctl.py ensure tanner` has run.
   sandbox:
     name: tanner_sandbox
-    external: true
-
-volumes:
-  # #124: opposite direction from dionaea-lib/yara-results in the other
-  # #258 splits -- snare-clone (honeypot-init, deploys first) writes this,
-  # snare here only reads it. Owned by honeypot-init instead, so this side
-  # is external, unchanged by this split.
-  snare-pages:
-    name: snare-pages
     external: true

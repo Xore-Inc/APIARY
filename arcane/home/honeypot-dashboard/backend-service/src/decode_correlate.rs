@@ -79,35 +79,61 @@ fn try_base64(data: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
-fn gzip_decompress(data: &[u8]) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let mut out = Vec::new();
-    flate2::read::GzDecoder::new(data)
-        .read_to_end(&mut out)
-        .ok()?;
-    Some(out)
+/// How much one read asks a decompressor for.
+const READ_STEP: usize = 64 * 1024;
+
+/// What unpacking one layer gave.
+#[derive(Debug, PartialEq)]
+enum Unpacked {
+    Whole(Vec<u8>),
+    /// The layer holds more than the caller takes. What was read of it is
+    /// dropped: a cut-off layer says nothing reliable about the next one.
+    TooLarge,
 }
 
-fn zlib_decompress(data: &[u8]) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let mut out = Vec::new();
-    flate2::read::ZlibDecoder::new(data)
-        .read_to_end(&mut out)
-        .ok()?;
-    Some(out)
-}
-
-fn try_decompress(data: &[u8]) -> Option<(Vec<u8>, &'static str)> {
-    if data.len() >= 2 && data[..2] == GZIP_MAGIC {
-        return gzip_decompress(data).map(|out| (out, "gzip"));
+/// Reads `layer` to its end, but never holds more than `max_output` bytes of
+/// it (plus one read step). `None` when the layer is damaged. The buffer grows
+/// in exact steps, so it does not double past the cap either.
+fn read_capped(mut layer: impl std::io::Read, max_output: usize) -> Option<Unpacked> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut step = vec![0u8; READ_STEP];
+    loop {
+        let read = match layer.read(&mut step) {
+            Ok(0) => return Some(Unpacked::Whole(out)),
+            Ok(read) => read,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
+        let room = max_output - out.len();
+        if read > room {
+            return Some(Unpacked::TooLarge);
+        }
+        if out.capacity() - out.len() < read {
+            out.reserve_exact(out.len().max(read).min(room));
+        }
+        out.extend_from_slice(&step[..read]);
     }
-    zlib_decompress(data).map(|out| (out, "zlib"))
+}
+
+fn gzip_decompress(data: &[u8], max_output: usize) -> Option<Unpacked> {
+    read_capped(flate2::read::GzDecoder::new(data), max_output)
+}
+
+fn zlib_decompress(data: &[u8], max_output: usize) -> Option<Unpacked> {
+    read_capped(flate2::read::ZlibDecoder::new(data), max_output)
+}
+
+fn try_decompress(data: &[u8], max_output: usize) -> Option<(Unpacked, &'static str)> {
+    if data.len() >= 2 && data[..2] == GZIP_MAGIC {
+        return gzip_decompress(data, max_output).map(|out| (out, "gzip"));
+    }
+    zlib_decompress(data, max_output).map(|out| (out, "zlib"))
 }
 
 /// Brute-forces every single-byte XOR key (256 candidates) looking for one
 /// that reveals a gzip magic header on the first two bytes, then attempts
 /// gzip-decompressing the whole buffer under that key.
-fn try_xor_then_decompress(data: &[u8]) -> Option<(Vec<u8>, &'static str, u8)> {
+fn try_xor_then_decompress(data: &[u8], max_output: usize) -> Option<(Unpacked, &'static str, u8)> {
     if data.len() < 2 {
         return None;
     }
@@ -115,7 +141,7 @@ fn try_xor_then_decompress(data: &[u8]) -> Option<(Vec<u8>, &'static str, u8)> {
         let key = key as u8;
         if data[0] ^ key == GZIP_MAGIC[0] && data[1] ^ key == GZIP_MAGIC[1] {
             let unxored: Vec<u8> = data.iter().map(|b| b ^ key).collect();
-            if let Some(out) = gzip_decompress(&unxored) {
+            if let Some(out) = gzip_decompress(&unxored, max_output) {
                 return Some((out, "gzip", key));
             }
         }
@@ -145,8 +171,9 @@ pub fn looks_like_text(data: &[u8]) -> bool {
 
 /// Repeatedly tries base64-decode, then gzip/zlib-decompress (with a
 /// single-byte-XOR fallback), until nothing further peels off, the depth
-/// cap is hit, or an intermediate result would exceed max_output. Never
-/// panics on malformed/adversarial input.
+/// cap is hit, or an intermediate result would exceed max_output. A
+/// compressed layer is read only up to that size. Never panics on
+/// malformed/adversarial input.
 pub fn bounded_decode(data: &[u8], max_depth: u32, max_output: usize) -> DecodeResult {
     let mut chain: Vec<DecodeStep> = Vec::new();
     let mut current = data.to_vec();
@@ -177,8 +204,8 @@ pub fn bounded_decode(data: &[u8], max_depth: u32, max_output: usize) -> DecodeR
             }
         }
 
-        if let Some((out, transform)) = try_decompress(&current) {
-            if out.len() > max_output {
+        if let Some((out, transform)) = try_decompress(&current, max_output) {
+            let Unpacked::Whole(out) = out else {
                 return DecodeResult {
                     ok: false,
                     output: Vec::new(),
@@ -186,7 +213,7 @@ pub fn bounded_decode(data: &[u8], max_depth: u32, max_output: usize) -> DecodeR
                     truncated: true,
                     reason: format!("{transform} output exceeds max_output"),
                 };
-            }
+            };
             chain.push(DecodeStep {
                 transform: transform.into(),
                 input_sha256: input_hash,
@@ -197,8 +224,8 @@ pub fn bounded_decode(data: &[u8], max_depth: u32, max_output: usize) -> DecodeR
             continue;
         }
 
-        if let Some((out, transform, key)) = try_xor_then_decompress(&current) {
-            if out.len() > max_output {
+        if let Some((out, transform, key)) = try_xor_then_decompress(&current, max_output) {
+            let Unpacked::Whole(out) = out else {
                 return DecodeResult {
                     ok: false,
                     output: Vec::new(),
@@ -206,7 +233,7 @@ pub fn bounded_decode(data: &[u8], max_depth: u32, max_output: usize) -> DecodeR
                     truncated: true,
                     reason: format!("xor+{transform} output exceeds max_output"),
                 };
-            }
+            };
             chain.push(DecodeStep {
                 transform: format!("xor:0x{key:02x}+{transform}"),
                 input_sha256: input_hash,
@@ -349,6 +376,7 @@ pub fn parse_chunk_message(raw_text: &str) -> Option<ChunkMessage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read as _;
 
     fn gzip_compress(data: &[u8]) -> Vec<u8> {
         use std::io::Write;
@@ -473,6 +501,85 @@ mod tests {
         let result = bounded_decode(&blob, MAX_DEPTH, 100);
         assert!(!result.ok);
         assert!(result.truncated);
+    }
+
+    /// Counts what is read out of a layer.
+    struct Counting<R> {
+        inner: R,
+        read: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl<R: std::io::Read> std::io::Read for Counting<R> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.inner.read(buf)?;
+            self.read.set(self.read.get() + read);
+            Ok(read)
+        }
+    }
+
+    #[test]
+    fn a_layer_is_read_only_up_to_the_cap() {
+        const CAP: usize = 1024 * 1024;
+        let packed = gzip_compress(&vec![0u8; 64 * 1024 * 1024]);
+        assert!(packed.len() < 100 * 1024);
+        let read = std::rc::Rc::new(std::cell::Cell::new(0));
+        let layer = Counting {
+            inner: flate2::read::GzDecoder::new(packed.as_slice()),
+            read: read.clone(),
+        };
+        assert_eq!(read_capped(layer, CAP), Some(Unpacked::TooLarge));
+        assert!(read.get() <= CAP + READ_STEP, "read {} bytes", read.get());
+    }
+
+    #[test]
+    fn the_buffer_of_a_layer_does_not_grow_past_the_cap() {
+        const CAP: usize = 1024 * 1024 + 17;
+        let Some(Unpacked::Whole(out)) = read_capped(std::io::repeat(7).take(CAP as u64), CAP) else {
+            panic!("a layer of exactly the cap is whole");
+        };
+        assert_eq!(out.len(), CAP);
+        assert!(out.capacity() <= CAP, "capacity {}", out.capacity());
+        assert_eq!(
+            read_capped(std::io::repeat(7).take(CAP as u64 + 1), CAP),
+            Some(Unpacked::TooLarge)
+        );
+    }
+
+    #[test]
+    fn every_compressed_layer_keeps_to_the_cap() {
+        const CAP: usize = 1024 * 1024;
+        let large = vec![0u8; 8 * CAP];
+        let xored: Vec<u8> = gzip_compress(&large).iter().map(|b| b ^ 0x7f).collect();
+        for (blob, reason) in [
+            (gzip_compress(&large), "gzip output exceeds max_output"),
+            (zlib_compress(&large), "zlib output exceeds max_output"),
+            (xored, "xor+gzip output exceeds max_output"),
+        ] {
+            let result = bounded_decode(&b64(&blob), MAX_DEPTH, CAP);
+            assert!(!result.ok);
+            assert!(result.truncated);
+            assert!(result.output.is_empty());
+            assert_eq!(result.reason, reason);
+            assert_eq!(result.chain.len(), 1, "the base64 layer stays in the chain");
+        }
+    }
+
+    #[test]
+    fn a_layer_of_exactly_the_cap_decodes() {
+        let payload = vec![b' '; 4096];
+        for blob in [gzip_compress(&payload), zlib_compress(&payload)] {
+            let result = bounded_decode(&b64(&blob), MAX_DEPTH, payload.len());
+            assert!(result.ok, "{}", result.reason);
+            assert_eq!(result.output, payload);
+        }
+    }
+
+    #[test]
+    fn a_damaged_layer_is_not_a_layer() {
+        let mut packed = gzip_compress(b"some text that is packed");
+        let checksum = packed.len() - 8;
+        packed[checksum] ^= 0xff;
+        assert_eq!(gzip_decompress(&packed, MAX_OUTPUT_BYTES), None);
     }
 
     #[test]

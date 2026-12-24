@@ -13,11 +13,10 @@
 # drops every NEW flow to it except the VPS on wg0 and local containers to
 # 10.8.0.2. 5432 and the management port 9000 are never published.
 #
-# Both Compose services in arcane/home/honeypot-keycloak stay behind the
-# `legacy` profile as the rollback (README.md). They use the same PGDATA
-# volume, so the two must never run together: a second postmaster on the same
-# data directory is not caught across PID namespaces. This file therefore
-# first landed with replicas: 0 for both services (cut over 2026-11-20).
+# They use the same PGDATA volume, so the two must never run together: a second
+# postmaster on the same data directory is not caught across PID namespaces.
+# This file therefore first landed with replicas: 0 for both services (cut over
+# 2026-11-20).
 #
 # The public domain is never in git (and stacks get no .env interpolation,
 # #3790): the entrypoint reads it from the read-only secrets bind and refuses
@@ -99,7 +98,7 @@ services:
     # CVE-2026-28367/8/9 and more). Its breaking changes concern the
     # secure-redirect-uris-enforcer and auth-flow-enforcer client policies; the
     # apiary realm has no client policies (checked live before the update).
-    image: ghcr.io/xore-inc/base-keycloak:26.8.4@sha256:89b191f6dc6834fd8794dd21c5c7b4be6a8c138089d212bead3717809d442a89
+    image: ghcr.io/xore-inc/base-keycloak:26.8.4@sha256:1442b81991da873545b0d5b527630f27fd4366c2ff918719c9dc53cf9149b9f7
     labels:
       apiary.swarm.migration: keycloak
     entrypoint: ["/bin/bash", "-ec"]

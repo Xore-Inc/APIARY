@@ -3,10 +3,11 @@ Description=@NAME@ for LAN browsers
 
 [Socket]
 ListenStream=@LAN_ADDR@:@PORT@
+@HUB_LISTEN@
 FreeBind=true
 # Source addresses, enforced by systemd before a connection is accepted.
 IPAddressDeny=any
-IPAddressAllow=@LAN_NET@ 10.8.0.0/24
+IPAddressAllow=@SOURCES@ 10.8.0.0/24
 
 [Install]
 WantedBy=sockets.target

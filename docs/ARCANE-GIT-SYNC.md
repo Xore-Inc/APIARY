@@ -1,18 +1,26 @@
 # Arcane Git sync
 
-How the 39 home-hosted stacks (32 that live under `arcane/home/` plus 7
-that were already self-contained and stayed at their existing path) get to
-the live host, replacing the old model of copying or symlinking top-level
-`docker-compose.*.yml` files into place. Everything here was confirmed live
-against the pinned Arcane `v2.8.0` API during #1502's own migration, not
-taken from Arcane's docs — see the risk that motivated that in "Version/API
-compatibility" below. Census numbers and the live sync-store state were
-re-verified 2026-08-27 against the pinned `v2.9.0` image and its own sqlite
-store (#2549): 31 in-tree directories + 6 self-contained = 37, exactly the
-manifest's entry count *at that date*. The manifest has since grown to 39 —
-#2911 swapped the `pihole` entry for `technitium` and #3092 added `unsloth`
-directly under `arcane/home/` (removed again in #4072, 2026-12-05) — re-counted 2026-09-27 from
-`arcane/manifests/home-production.json`: 33 in-tree + 6 self-contained = 39.
+How the Compose projects that are left get to the live host. Everything else
+runs as Docker Swarm stacks (`swarm/stacks/`, deployed with
+[`ops/swarm/stackctl.py`](../ops/swarm/README.md), also through Arcane).
+Everything here was confirmed live, not taken from Arcane's docs. The parts on
+the move from host Compose files (#1502) describe the time when all 39 projects
+were synced this way.
+
+## What stays on Compose, and why
+
+| Project | Why Swarm doesn't run it |
+|---|---|
+| `honeypot-arcane` | deploys everything else, so it has to start without itself |
+| `technitium` | the DNS server the hosts need before the Swarm is up |
+| `honeypot-init`, and the setup jobs of `honeypot-elk` and `vps/docker-compose.yml` | they run once per deploy. Swarm jobs repeat without end on this cluster (#4910): a manager that loses the leader role keeps its job scheduler running ([moby/moby#53632](https://github.com/moby/moby/issues/53632), open as of Docker 29.10.2) |
+| `honeypot-tanner` | a disposable Docker daemon; it needs `privileged`, which Swarm services can't have |
+| `sandbox/*` | one set of containers per run, started by the workers on the host |
+| `vps-apps` | bridges for services that aren't part of APIARY |
+| `honeypot-dionaea` | only until the Swarm service is proven (#4800) |
+
+A test rejects jobs in `swarm/stacks/`. Before moving a setup job there, run a bare
+`busybox` job on the cluster and check that it runs once.
 
 ## The model
 
@@ -21,20 +29,16 @@ Each stack gets its own **directory-aware Git sync**: Arcane clones the
 selected `compose.yml` (not just that one file) under
 `/var/dockge/stacks/<syncName>/`, and deploys it. The manifest at
 [`arcane/manifests/home-production.json`](../arcane/manifests/home-production.json)
-is the single source of truth for which 39 stacks exist, what branch/path
+is the single source of truth for which Compose projects exist, what branch/path
 each syncs from, and any per-stack sync limits — `scripts/install-homeserver.sh`,
 CI, and this doc all read from it rather than maintaining separate lists.
 
-- The 32 `honeypot-*` stacks live under `arcane/home/<name>/`: their build
-  context and git-tracked config were moved there from repository root
-  (see each compose file's own `#1502` comment for what moved and why).
-  `unsloth` was the 33rd directory there (#3092, removed in #4072).
-- The 6 other stacks (`auth-events-worker`, `llm-worker`, `ml-worker`,
-  `analysis/ghidra`, `sandbox/ghosts`, `technitium`) were already
-  self-contained and stayed at their existing path — moving them would
-  have broken real references from `scripts/install-homeserver.sh`, CI
-  workflows, and `deploy.yml`'s own ghidra-worker resync step. See each
-  one's own compose file header for the specifics.
+- The 4 `honeypot-*` stacks live under `arcane/home/<name>/`: the ones that
+  stay on Compose (#3956). `honeypot-init`, `honeypot-elk` and
+  `honeypot-tanner` hold one-time setup jobs and the per-session sandbox
+  daemon; `honeypot-dionaea` goes once its Swarm service is proven (#4800).
+  Every other stack is a Swarm stack in `swarm/stacks/`.
+- The 2 other stacks (`sandbox/ghosts`, `technitium`) stay at their own path.
 - `honeypot-arcane` itself is **not** in the manifest and never will be —
   syncing the thing that has to already be running before any sync can
   happen is a bootstrap loop, not a simplification. It stays
@@ -456,8 +460,7 @@ gap that re-verification is for.
   arrays, which merely echo what a compose file declared and are omitted
   from a plain project GET. `honeypot-dashboard`'s project record reports
   `serviceCount: 8` — exactly the eight services its
-  `arcane/home/honeypot-dashboard/compose.yml` defined at the time (since
-  #3575 and #3749 it defines only `backend-service-mounted`)
+  compose file defined at the time
   (`oidc-sessions`, `backend-service-mounted`, `backend-worker`,
   `dashboard-next`, `backend-worker-importer`,
   `backend-worker-enrichment`, `backend-worker-payload-inventory`,
@@ -488,11 +491,7 @@ gap that re-verification is for.
 ## Local environment overrides
 
 Compose's own `.env`-in-project-directory interpolation already covers
-every `${VAR}` reference in these 39 stacks — none of them *need* `env_file:`
-and only one declares it: `analysis/ghidra/docker-compose.ghidra.yml`'s
-`revdeck`-profile service carries `env_file: [{path: .env, required: false}]`
-(#110), which duplicates the interpolation it sits beside rather than
-carrying anything. None needed it added. Arcane's effective environment merge
+every `${VAR}` reference; no stack needs `env_file:`. Arcane's effective environment merge
 (`project.env` + `.env.git` → `.env`) feeds that same mechanism
 transparently, so a local override set through Arcane's own UI for a synced
 project works exactly like editing `.env` by hand always did; no stack-file
@@ -665,15 +664,9 @@ treat every sync as a per-project restart and bound the blast radius
 accordingly: scope each run to one stack at a time and verify the result — rather than firing
  a fleet-wide sync pass and racing the timeout. (A purpose-built
  single-project script is a natural follow-up; ship it separately so the
- doc's claim of 'every sync is a restart' is reviewable on its own.)**34 of the 39 stacks build an image.** Five pull —
-re-derived 2026-09-27 from the 39 manifest compose paths (34 carry
-`build:`): `honeypot-elk`, `honeypot-keycloak`, `llm-worker`, `technitium`
-and `unsloth`. `llm-worker` is in that set only because the manifest
-deploys `llm-worker/docker-compose.captured-data-deploy.yml`, an overlay
-with no `build:` of its own — `llm-worker/docker-compose.yml` still has
-one. The #1502-era text named "35 of the 38" and the same three pullers,
-before #2381 retired wordpot and f139fe24 retired the Go
-ip-enrichment-worker. For any
+ doc's claim of 'every sync is a restart' is reviewable on its own.)
+
+**Some of these projects build an image.** For any
 building stack, `autoSync: true` would mean every merge produces a
 deployment that looks successful and changes nothing — worse than a
 manual process, because it is unattended.
@@ -924,7 +917,7 @@ three-puller policy in this round either.** Reasoning:
   | `arcane/home/honeypot-init/compose.yml` (6×) | **this is an exposed one** |
   | `arcane/home/honeypot-elk/compose.yml:540` | **the other exposed one** — `arkime-pcap-init`, a `chown`/`chmod` one-shot added by #3128, not profile-gated, in a manifest entry Arcane syncs and starts like any other |
   | `sandbox/ghosts/compose.yml:162` | `ghosts` *is* an Arcane project, but the service is `ghosts-client-test`, gated behind `profiles: ["test"]`, so a default `up` never creates it |
-  | `llm-worker/docker-compose.{production-session-canary,synthetic-canary}.yml` | canary overlays; the manifest deploys `llm-worker/docker-compose.captured-data-deploy.yml`, which has no `restart: no` |
+  | `llm-worker/docker-compose.yml`, `llm-worker/docker-compose.synthetic-canary.yml` | one-shot canaries, not an Arcane project |
   | `docker-compose.sandbox.yml:48` | per-detonation sandbox lifecycle, not an Arcane manifest entry |
   | `vps/docker-compose.yml:966` | the VPS stack, deployed by a different mechanism entirely |
   | `sandbox/ghosts/vendor/ghosts-src/Ghosts.Api/docker-compose.yml:85` | vendored upstream source, never deployed (trimmed from the vendored copy in #3923) |
@@ -1089,12 +1082,22 @@ one; the branch is only the pointer Arcane is able to follow.
 ## Opening Arcane
 
 Arcane has no public address. In a browser on the LAN it is
-`http://<LAN address>:3552`, opened by
+`https://arcane.<internal domain>:9443`, or `http://<LAN address>:3552` where HTTPS is
+not set up, both opened by
 [`ops/lan-access/install.sh`](../ops/lan-access/README.md); scripts and agents use
 `http://10.8.0.2:3552`. Sign in with Keycloak. `ARCANE_URL` in the stack's `.env`
 is the address Keycloak sends the browser back to, so it has to be the one people
 open. After changing it, run `keycloak/provision-arcane-oidc-secret.sh`: it gives
 the address to the `arcane` client and recreates Arcane.
+
+With `ARCANE_LOCAL_LOGIN=false` in the same `.env`, Keycloak is the only way to sign
+in and Arcane refuses local passwords. Set it only after an administrator has signed
+in through Keycloak and has the admin role. The way back in when Keycloak is down:
+
+- The API key works without any sign-in, so syncs and deploys go on.
+- For the web page, as root on the homeserver: set `ARCANE_LOCAL_LOGIN=true` in the
+  stack's `.env`, run `docker compose up -d` in its directory, and sign in with the
+  local administrator. Set it back afterwards.
 
 ## Security implications of Arcane's Docker-socket access
 

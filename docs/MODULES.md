@@ -1,0 +1,56 @@
+# Modules: the other APIARY repositories
+
+APIARY runs the platform. The parts that change on their own live in their own repositories,
+each with its code, images, stack files, tests and issues:
+
+| Repository | Contents |
+|---|---|
+| [apiary-build](https://github.com/Xore-Inc/apiary-build) | shared CI and the base images |
+| [apiary-sensors](https://github.com/Xore-Inc/apiary-sensors) | the sensors, one folder per add-on |
+| [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis) | Ghidra, YARA, LLM and ML workers |
+| [apiary-backend](https://github.com/Xore-Inc/apiary-backend) | backend API and workers |
+| [apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox) | malware sandboxes |
+
+A change to a module needs a pull request there and one Arcane sync. APIARY is involved only when
+the module needs something new from the platform: a port, a subnet, a Filebeat entry or a sensor
+in the catalog.
+
+## What APIARY pins
+
+Every module generates a `platform.json`. `modules/<repo>.json` is a copy of it, and
+`modules/lock.json` holds the commit it came from and its hash. From the pinned files
+`scripts/apiary_modules.py` writes:
+
+- the two port lists of the homeserver guard: ports the VPS may reach, and the module's
+  `loopback_only` ports, which only the host itself may,
+- portbridge's `RULES` and the public ports of the VPS firewall,
+- two marked regions of `filebeat.yml`, with a new config version when they change,
+- the sensor catalog of the backend.
+
+Don't edit these by hand. A port that belongs to a stack in this repository goes outside the
+marked regions, as before.
+
+```sh
+scripts/apiary_modules.py update apiary-sensors    # pin the newest main, then render
+scripts/apiary_modules.py check                    # what CI runs
+```
+
+`check` refuses an edited copy, a commit that is not on the module's main or does not hold
+the file, and any port, subnet or
+stack name that two repositories use. `modules/nodes.json` says which hosts a placement label
+means, because the same port is fine on two hosts.
+
+After the merge, deploy only what changed: the guard list, portbridge, the VPS firewall or
+Filebeat. A change of digests alone needs no new pin.
+
+## Moving a stack
+
+1. The module has the stack file with the same spec, and its `platform.json` is pinned here.
+2. `ops/swarm/stackctl.py ensure <stack> --repository apiary-sensors` points the sync there.
+   Nothing is deployed yet.
+3. `ops/swarm/stackctl.py deploy <stack>`. With an unchanged spec no task restarts.
+4. After one real update and one rollback from the new repository, the old files are deleted here.
+
+While a stack is in both repositories, `stackctl` leaves its sync where it is, and `check`
+compares the ports and subnets of the two copies. `stackctl` reads module repositories through a
+bare clone in `~/.cache/apiary/repos`.

@@ -9,21 +9,17 @@
 # A port here must not also be in homeserver-swarm-host-ports.txt
 # (scripts/check-swarm-stacks.py checks both lists).
 #
-# The ghidra stack (swarm/stacks/ghidra): the host-side Ghidra worker, the
-# GPU queue drainer and the model drift check call these on 127.0.0.1.
-# ghidra (headless REST)
-tcp 9090
-# statictools (fuzzy hashes, lief, capa, floss)
-tcp 9091
-# ollama-loopback, the forwarder to the llm stack's Ollama
-tcp 11434
-# revdeck (Rev·Deck, container port 5000)
-tcp 19500
-#
 # The cape-mongo stack (swarm/stacks/cape-mongo): CAPE on the host
 # (cape-processor, cape-web) reads its reports on 127.0.0.1:27018.
 tcp 27018
 #
-# The llm-bench stack (swarm/stacks/llm-bench): the benchmark harness on the
-# host reaches the benchmark Ollama through the relay on 127.0.0.1:11436.
+# Rows of the module repositories, from "loopback_only" in modules/ (docs/MODULES.md)
+# BEGIN GENERATED apiary-addon:loopback-rows (scripts/apiary_modules.py, from modules/)
+# ghidra
+tcp 9090
+tcp 9091
+tcp 19500
+tcp 11434
+# llm-bench
 tcp 11436
+# END GENERATED apiary-addon:loopback-rows

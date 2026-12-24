@@ -47,42 +47,6 @@ pub const EVENT_INDICES: &[&str] = &[
     "traefik-v1-*",
 ];
 
-/// Zeek's per-PDU Modbus log (`modbus_detailed.log`), from both Zeek
-/// instances. One document per Modbus request or response.
-///
-/// #3908: these indices held 197.6 M of the 333 M event documents on
-/// 2026-11-21 (59 %), growing by 14.5 M a day from 29 addresses that poll
-/// the ICS decoy without pause. Every fleet-wide aggregation paid for them:
-/// source-health spent 13 of its 14 s on these four shards alone.
-pub const MODBUS_DETAIL_INDICES: &[&str] = &["zeek-v1-modbus_detailed-*", "zeek-proxy-v1-modbus_detailed-*"];
-
-/// `EVENT_INDICES` without `MODBUS_DETAIL_INDICES`: what the fleet-wide
-/// aggregates read (#3908). Overview KPIs and panels, the hourly fleet,
-/// geo and ATT&CK rollups, source health, the explorer's facets and the
-/// filter-bar vocabularies count events *across the fleet*, and there the
-/// Modbus chatter of a handful of pollers drowned every other sensor and
-/// cost seconds per request.
-///
-/// Everything else keeps the full set: the event explorer, search, the ICS
-/// charts (which read their own indices), sensor pages and every per-IP,
-/// per-session or per-event read still list each PDU, so the data stays
-/// searchable. Source health reports the excluded documents separately
-/// (`modbus_pdus`), so its zeek totals stay explainable.
-///
-/// The `-` entries are Elasticsearch's index exclusion syntax and apply to
-/// the patterns listed before them, so they must stay last.
-pub const EVENT_INDICES_AGG: &[&str] = &[
-    "honeypot-v2-*",
-    "suricata-v2-*",
-    "portbridge-v2-*",
-    "zeek-v1-*",
-    "zeek-proxy-v1-*",
-    "huginn-v1-*",
-    "traefik-v1-*",
-    "-zeek-v1-modbus_detailed-*",
-    "-zeek-proxy-v1-modbus_detailed-*",
-];
-
 /// Every index family THIS TIER WRITES TO, as the index expressions
 /// `/readyz` asks Elasticsearch about (`Es::write_blocked`, #3317).
 ///
@@ -150,24 +114,30 @@ pub const WRITE_TARGET_FAMILIES: &[&str] = &[
 /// - cowrie logs cowrie.login.success/failed on `honeypot.eventid`, never
 ///   `honeypot.event`, and is the single largest auth source (1.26M docs
 ///   on the audited deployment) — entirely uncounted before this.
-/// - rdp-honeypot's auth rides on a plain `connect` event with a non-empty
-///   `honeypot.username` (the mstshash), no dedicated login/auth_attempt
-///   kind of its own.
 /// - `honeypot.canonical_user`'s existence is a sensor-agnostic catch-all:
 ///   ip-enrichment-worker promotes it for beelzebub/dionaea today and will
 ///   cover more sensors as that promotion's own coverage grows (#1611
 ///   workstreams D/G) — this clause benefits automatically as it does,
 ///   with no further change needed here.
+///
+/// An RDP connection that only names a user is not one of them (#5051): see
+/// [`claimed_names_filter`].
 pub fn logins_filter() -> Value {
     serde_json::json!({"bool": {"should": [
         {"terms": {"honeypot.event": ["login", "auth_attempt"]}},
         {"terms": {"honeypot.eventid": ["cowrie.login.success", "cowrie.login.failed"]}},
-        {"bool": {"filter": [
-            {"term": {"event.sensor": "rdp-honeypot"}},
-            {"exists": {"field": "honeypot.username"}}
-        ]}},
         {"exists": {"field": "honeypot.canonical_user"}}
-    ], "minimum_should_match": 1}})
+    ], "minimum_should_match": 1, "must_not": [{"term": {"event.sensor": "rdp-honeypot"}}]}})
+}
+
+/// RDP connections that name a user (#5051). rdp-honeypot reads the first
+/// request and closes: the name in its cookie (`mstshash`) comes before any
+/// password or authentication, so it is counted apart from the logins.
+pub fn claimed_names_filter() -> Value {
+    serde_json::json!({"bool": {"filter": [
+        {"term": {"event.sensor": "rdp-honeypot"}},
+        {"exists": {"field": "honeypot.username"}}
+    ]}})
 }
 
 /// The ingest-time health-check probe exclusion (#1902 residue, audited in
@@ -388,6 +358,37 @@ impl Es {
     async fn indices_exist(&self, indices: &[&str]) -> reqwest::Result<bool> {
         let response = self.send(Method::HEAD, &[&indices.join(",")], &[], None).await?;
         Ok(response.status() != StatusCode::NOT_FOUND)
+    }
+
+    /// The address this client talks to, for a cache kept per cluster.
+    pub(crate) fn base_url(&self) -> &str {
+        self.base.as_str()
+    }
+
+    /// Name and type of every field a query over `indices` can search. A
+    /// field mapped differently between them has the type of the strictest
+    /// reading: `flattened` before any other.
+    pub(crate) async fn searchable_fields(&self, indices: &[&str]) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+        let options = [("fields", "*"), ("filters", "-metadata,-parent"), ("ignore_unavailable", "true"), ("allow_no_indices", "true")];
+        let response = self.send(Method::GET, &[&indices.join(","), "_field_caps"], &options, None).await?;
+        let status = response.status();
+        let json = response.json::<Value>().await?;
+        if !status.is_success() {
+            anyhow::bail!("elasticsearch field list {status}: {json}");
+        }
+        let fields = json["fields"].as_object().ok_or_else(|| anyhow::anyhow!("elasticsearch field list: no fields in the answer"))?;
+        Ok(fields
+            .iter()
+            .filter_map(|(name, types)| {
+                let types = types.as_object()?;
+                let kind = if types.contains_key("flattened") {
+                    "flattened"
+                } else {
+                    types.iter().find(|(_, caps)| caps["searchable"] == true).map(|(kind, _)| kind.as_str())?
+                };
+                Some((name.clone(), kind.to_string()))
+            })
+            .collect())
     }
 
     /// Cluster color (green/yellow/red), "unreachable" on transport error.
@@ -816,13 +817,6 @@ impl Es {
         self.search_index(EVENT_INDICES, body).await
     }
 
-    /// One `_search` against `EVENT_INDICES_AGG`: the event indices without
-    /// Zeek's per-PDU Modbus log (#3908). For fleet-wide aggregations only;
-    /// see `EVENT_INDICES_AGG` for which reads use it.
-    pub async fn search_agg(&self, body: Value) -> anyhow::Result<Value> {
-        self.search_index(EVENT_INDICES_AGG, body).await
-    }
-
     /// `_search` against arbitrary indices — the worker/store index
     /// families (campaigns-v1, attackers-v1, dashboard-*-v1, ...).
     ///
@@ -840,11 +834,12 @@ impl Es {
     }
 
     pub(crate) async fn complete_aggregation(&self, body: Value) -> anyhow::Result<Value> {
-        self.search_with_policy(EVENT_INDICES_AGG, body, true).await
+        self.search_with_policy(EVENT_INDICES, body, true).await
     }
 
     async fn search_with_policy(&self, indices: &[&str], mut body: Value, strict: bool) -> anyhow::Result<Value> {
         absolute_time(&mut body, chrono::Utc::now());
+        crate::viewer_search::define(&mut body);
         let aggregation_only = body.get("size").and_then(Value::as_u64) == Some(0);
         let aggregations = aggregation_names(&body);
         let request_cache = if aggregation_only { "true" } else { "false" };
@@ -905,6 +900,7 @@ impl Es {
                 (id.to_string(), None)
             }
         };
+        crate::viewer_search::define(&mut body);
         body["size"] = Value::from(size);
         body["pit"] = json!({"id": pit, "keep_alive": crate::store_window::CURSOR_KEEP_ALIVE});
         if let Some(sort) = search_after {
@@ -1541,16 +1537,18 @@ mod tests {
     }
 
     #[test]
-    fn logins_filter_has_four_should_clauses_any_one_matches() {
+    fn logins_filter_has_three_should_clauses_and_leaves_rdp_names_out() {
         let f = logins_filter();
         let should = f["bool"]["should"].as_array().expect("should array");
-        assert_eq!(should.len(), 4);
+        assert_eq!(should.len(), 3);
         assert_eq!(f["bool"]["minimum_should_match"], 1);
         assert_eq!(should[0]["terms"]["honeypot.event"], serde_json::json!(["login", "auth_attempt"]));
         assert_eq!(should[1]["terms"]["honeypot.eventid"], serde_json::json!(["cowrie.login.success", "cowrie.login.failed"]));
-        assert_eq!(should[2]["bool"]["filter"][0]["term"]["event.sensor"], "rdp-honeypot");
-        assert_eq!(should[2]["bool"]["filter"][1]["exists"]["field"], "honeypot.username");
-        assert_eq!(should[3]["exists"]["field"], "honeypot.canonical_user");
+        assert_eq!(should[2]["exists"]["field"], "honeypot.canonical_user");
+        assert_eq!(f["bool"]["must_not"], serde_json::json!([{"term": {"event.sensor": "rdp-honeypot"}}]));
+        let names = claimed_names_filter();
+        assert_eq!(names["bool"]["filter"][0]["term"]["event.sensor"], "rdp-honeypot");
+        assert_eq!(names["bool"]["filter"][1]["exists"]["field"], "honeypot.username");
     }
 
     // -- #2899: delete_by_query_except must not scale bool clause count
@@ -1625,22 +1623,6 @@ mod tests {
     fn empty_keep_list_still_produces_a_valid_query() {
         let body = Es::except_query(&[]);
         assert_eq!(body["query"]["bool"]["must_not"][0]["ids"]["values"], serde_json::json!([]));
-    }
-
-    /// #3908: the aggregate list is the read list minus the per-PDU Modbus
-    /// log, nothing else. An index family added to EVENT_INDICES but not
-    /// here would vanish from every fleet-wide count silently, and an
-    /// exclusion listed before its pattern would exclude nothing.
-    #[test]
-    fn aggregate_indices_are_the_event_indices_minus_modbus_detail() {
-        let (included, excluded): (Vec<&str>, Vec<&str>) =
-            EVENT_INDICES_AGG.iter().partition(|index| !index.starts_with('-'));
-        assert_eq!(included, EVENT_INDICES.to_vec());
-        let excluded: Vec<&str> = excluded.iter().map(|index| &index[1..]).collect();
-        assert_eq!(excluded, MODBUS_DETAIL_INDICES.to_vec());
-        let first_exclusion = EVENT_INDICES_AGG.iter().position(|index| index.starts_with('-')).unwrap();
-        assert_eq!(first_exclusion, EVENT_INDICES.len(), "exclusions must follow every pattern they apply to");
-        assert!(MODBUS_DETAIL_INDICES.iter().all(|index| index.contains("modbus_detailed")));
     }
 
     fn at(s: &str) -> chrono::DateTime<chrono::Utc> {

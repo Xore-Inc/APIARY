@@ -31,8 +31,8 @@ appends a `.json` sink into it forever, adds no pruner line and no ROW
 passed all of them, which is exactly the drift acceptance criterion 4 of
 that issue asks this script to fail on. So there is a third check, and it
 starts from the one artifact a new stack cannot omit and still reach disk:
-its compose bind mount. Every `/opt/stacks/apiary/logs/<dir>` mount under
-arcane/home/*/compose.yml must be accounted for by name -- as a ROWS
+its bind mount. Every `/opt/stacks/apiary/logs/<dir>` mount in a
+swarm stack or a remaining Compose file must be accounted for by name -- as a ROWS
 directory, an EXEMPT entry with a written reason, or a KNOWN_UNCOVERED
 entry naming the issue that tracks it. Anything else fails.
 
@@ -131,7 +131,7 @@ def _tracked_files() -> set[Path] | None:
 
 
 # Host side of every sensor log bind mount, and where the maintenance
-# container sees it (honeypot-utilities/compose.yml mounts the whole parent).
+# container sees it (the utilities stack mounts the whole parent).
 LOGS_HOST_ROOT = "/opt/stacks/apiary/logs"
 LOGS_CONTAINER_ROOT = "/logs"
 
@@ -452,13 +452,35 @@ EXEMPT: dict[str, str | dict[str, Any]] = {
     "retired .1 generation and deletes the previous one, capping the "
     "directory at 2 x MAX_SINK_BYTES (<=50MiB) with nothing left to age "
     "out (#2468).",
-    "/logs/dashboard-backend-mounted": "the same obs.rs sink under the honeypot-dashboard project's own "
-    "mount name; identical self-bounding (#2468).",
-    # /logs/dashboard-bff left this ledger with frontend-next (#3749): no
-    # APIARY compose mounts it any more. Its writer is now apiary-dashboard
-    # (Xore-Inc/apiary-dashboard compose.honeynet.yml), whose
-    # src/server/obs.ts bounds rewrite.jsonl itself (MAX_SINK_BYTES 25MiB plus
-    # one renamed .1 generation), the same shape this entry used to prove.
+    "/logs/dashboard-backend-mounted": "the same obs.rs sink for the mounted API service; identical self-bounding (#2468).",
+    "/logs/dashboard-bff": "written by the dashboard itself (Xore-Inc/apiary-dashboard "
+    "src/server/obs.ts), which bounds rewrite.jsonl: MAX_SINK_BYTES (25MiB) plus one "
+    "renamed .1 generation (#3749).",
+    "/logs/snare": "snare's own text log, pid file and page cache, not an event sink; the "
+    "stack's entrypoint removes snare.log, snare.err and snare.pid at every start.",
+    # VPS-side folders: the stacks there write and prune them on that host.
+    "/logs/huginn": {
+        "reason": "huginn-sidecar rotates huginn.json itself at --max-bytes and keeps one "
+        ".1 generation.",
+        "writer": ("vps/huginn-sidecar", ["--max-bytes"]),
+    },
+    "/logs/portbridge": {
+        "reason": "portbridge rotates its connection log; the stack's log-maintenance "
+        "service prunes the generations by age.",
+        "writer": ("vps/portbridge-log-maintenance.sh", ["portbridge*.json.*"]),
+    },
+    "/logs/suricata/feeds": "status files of the rule refresher, rewritten in place; "
+    "nothing accumulates (#4929).",
+    "/logs/traefik": {
+        "reason": "the vps-traefik task renames access.log at 32MiB to one .1 generation "
+        "and signals Traefik (#1776).",
+        "writer": ("swarm/stacks/vps-traefik/stack.yml", ["33554432", "kill -USR1 1"]),
+    },
+    "/logs/zeek": {
+        "reason": "Zeek rotates hourly; vps/zeek-log-maintenance.sh prunes on the VPS, "
+        "because the homeserver's mount is read-only (#3284).",
+        "writer": ("vps/zeek-log-maintenance.sh", ["-delete"]),
+    },
     "/logs/canarytokens/frontend": {
         "reason": "vendored Canarytokens app's own frontend.log -- a plain text log, "
         "not a JSON sink, so it is rotated by log-maintenance.sh's "
@@ -528,7 +550,7 @@ KNOWN_UNCOVERED: dict[str, tuple[str, str]] = {}
 # #2882: sinks that live in a named Docker volume rather than a
 # /opt/stacks/apiary/logs/<dir> bind mount are architecturally invisible to
 # mounted_log_dirs() above -- that enumeration only walks LOGS_HOST_ROOT
-# mounts, and reporter-data:/data (arcane/home/honeypot-utilities/compose.yml)
+# mounts, and reporter-data:/data (the utilities stack)
 # is a different mount entirely. Tracked here as its own checked entry
 # instead of being silently uncovered the way audit.json was before this
 # row existed: 5.99 GB over 25 days (~240 MB/day), no rotation, on a 128M-limited
@@ -591,7 +613,8 @@ def exemption_reason(value: str | dict) -> str:
 
 
 def mounted_log_dirs() -> dict[str, list[str]]:
-    """Every `/opt/stacks/apiary/logs/<dir>` bind mount in the stacks, keyed
+    """Every `/opt/stacks/apiary/logs/<dir>` bind mount in the swarm stacks
+    (`source: ...`) and the remaining Compose files (`- host:container`), keyed
     by the container-side path the pruner would use, valued by where the
     mount is declared.
 
@@ -599,14 +622,16 @@ def mounted_log_dirs() -> dict[str, list[str]]:
     log-maintenance, Filebeat and ip-enrichment to see everything at once)
     names no individual sink and is skipped.
     """
-    mount = re.compile(rf"^\s*-\s*[\"']?({re.escape(LOGS_HOST_ROOT)}(?:/[^:\"'\s]+)?)\s*:")
+    path = rf"({re.escape(LOGS_HOST_ROOT)}(?:/[^:\"'\s,}}]+)?)"
+    mount = re.compile(rf"^\s*-\s*[\"']?{path}\s*:|\bsource:\s*[\"']?{path}")
     mounts: dict[str, list[str]] = {}
-    for compose in sorted(STACKS.glob("*/compose.yml")):
+    files = [*STACKS.glob("*/compose.yml"), *(ROOT / "swarm" / "stacks").glob("*/stack.yml")]
+    for compose in sorted(files):
         for number, line in enumerate(compose.read_text().splitlines(), 1):
-            match = mount.match(line)
+            match = None if line.lstrip().startswith("#") else mount.search(line)
             if not match:
                 continue
-            host = match.group(1)
+            host = match.group(1) or match.group(2)
             if host == LOGS_HOST_ROOT:
                 continue
             container = LOGS_CONTAINER_ROOT + host[len(LOGS_HOST_ROOT) :]
@@ -772,7 +797,7 @@ def main() -> int:
         for entry in sorted(source - set(mounts)):
             findings.append(
                 f"stale ledger entry: {stale} claims {entry} but no "
-                f"arcane/home/*/compose.yml mounts it any more -- remove it"
+                f"stack mounts it any more -- remove it"
             )
 
     if findings:

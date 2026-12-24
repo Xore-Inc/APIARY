@@ -9,11 +9,9 @@ host paths as the Compose services they replace.
 | `api` | `backend-service` (`hp-apiary-backend`, project `honeypot-dashboard-backend`) | 8081, mTLS 8443 | `backend-service`, `backend-api` |
 | `mounted` | `backend-service-mounted` (`hp-apiary-backend-mounted`, project `honeypot-dashboard`) | 8082, mTLS 8444 | `backend-service-mounted`, `backend-api-mounted` |
 
-Both run the GHCR build of `arcane/home/honeypot-dashboard/backend-service`
-pinned by digest, the same digest as the `backend-workers` stack. How a new
-backend build reaches them: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md).
-The Compose services stay defined behind the `legacy` profile; their
-containers are removed (#5006).
+Both run the GHCR build of `arcane/home/honeypot-dashboard/backend-service` pinned by
+digest, the same digest as the `backend-workers` stack. How a new backend build reaches
+them: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md).
 
 ## Where each dependency comes from
 
@@ -65,29 +63,10 @@ Both projects carry the same service token, assertion keys, self addresses
 and share-link secret. To rotate one, create `_v2` the same way, bump the name
 in `stack.yml` and deploy.
 
-## Cutover
-
-1. Record `/readyz` and `/healthz` of both Compose services, a signed read,
-   and the newest line of each request log.
-2. Stop `hp-apiary-backend` and `hp-apiary-backend-mounted` with
-   `restart=no` (one writer on the audit file and the worker loops).
-3. `ops/swarm/stackctl.py ensure backend-api`.
-4. Attach the dashboard: `overlay-attach` (or `docker network connect
-   backend-api_bff hp-apiary-dashboard` for the running container).
-5. Prove: both tasks `healthy` on `supermicro`; `/readyz` and `/healthz` 200
-   from the dashboard's network; a write through the API; the request logs
-   advance; the dashboard's pages answer.
-6. Sync the Compose projects `honeypot-dashboard-backend` and
-   `honeypot-dashboard` (files only) so the live files carry the legacy
-   profile.
-
 ## Rollback
 
-Back to the previous image digest, together with `backend-workers`:
-[`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md), "Rollback". There
-is no way back to Compose: the containers `hp-apiary-backend` and
-`hp-apiary-backend-mounted` are removed (#5006). Their volumes and the Compose
-files stay.
+The previous image digest, together with `backend-workers`: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".
 
 ## Later: precision
 

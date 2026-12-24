@@ -1,5 +1,4 @@
-"""#3595 (#3587 phase H step 5): the vps-traefik stack does what the VPS
-Compose traefik + traefik-log-rotate did, and the non-APIARY socats moved to
+"""#3595 (#3587 phase H step 5): Traefik runs as the vps-traefik stack, and the non-APIARY socats moved to
 their own Compose project (vps/apps/compose.yml) on the overlay Traefik is on."""
 
 from __future__ import annotations
@@ -12,8 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 STACKS = ROOT / "swarm/stacks"
-COMPOSE = yaml.safe_load((ROOT / "vps/docker-compose.yml").read_text())
-CS = COMPOSE["services"]
+CS = yaml.safe_load((ROOT / "vps/docker-compose.yml").read_text())["services"]
 STACK = yaml.safe_load((STACKS / "vps-traefik/stack.yml").read_text())
 T = STACK["services"]["traefik"]
 APPS = yaml.safe_load((ROOT / "vps/apps/compose.yml").read_text())
@@ -40,10 +38,6 @@ def aliases_on(doc: dict, network: str) -> set[str]:
 
 
 class VpsTraefikStackTest(unittest.TestCase):
-    def test_compose_copies_are_legacy(self) -> None:
-        for name in ("traefik", "traefik-log-rotate", "autoheal", "docker-socket-proxy"):
-            self.assertEqual(CS[name].get("profiles"), ["legacy"], name)
-
     def test_no_default_profile_compose_service_wants_autoheal(self) -> None:
         """autoheal retired: nothing left in the default profile for it to watch."""
         for name, svc in CS.items():
@@ -51,13 +45,11 @@ class VpsTraefikStackTest(unittest.TestCase):
                 continue
             self.assertNotIn("autoheal=true", svc.get("labels") or [], name)
 
-    def test_same_image_health_and_limits(self) -> None:
-        c = CS["traefik"]
-        self.assertEqual(T["image"], c["image"])
-        self.assertEqual(T["healthcheck"]["test"], c["healthcheck"]["test"])
-        self.assertEqual(T["deploy"]["resources"], c["deploy"]["resources"])
+    def test_pinned_image_health_and_limits(self) -> None:
+        self.assertIn("@sha256:", T["image"])
+        self.assertTrue(T["healthcheck"]["test"])
+        self.assertIn("memory", T["deploy"]["resources"]["limits"])
         self.assertEqual(T["environment"], {"TZ": "Europe/Berlin"})
-        self.assertIn("TZ=Europe/Berlin", c["environment"])
 
     def test_host_mode_80_443_stop_first(self) -> None:
         ports = {(p["published"], p["target"], p["protocol"], p["mode"]) for p in T["ports"]}
@@ -67,25 +59,27 @@ class VpsTraefikStackTest(unittest.TestCase):
         self.assertEqual(T["deploy"]["rollback_config"]["order"], "stop-first")
 
     def test_same_bind_mounts(self) -> None:
-        compose = {}
-        for v in CS["traefik"]["volumes"]:
-            src, dst, *mode = v.split(":")
-            src = src.replace("./", "/root/vps/", 1) if src.startswith("./") else src
-            compose[dst] = (src, mode == ["ro"])
         stacked = {
             v["target"]: (v["source"], bool(v.get("read_only")))
             for v in T["volumes"]
             if v["type"] == "bind"
         }
-        self.assertEqual(stacked, compose)
+        etc, dyn = "/etc/traefik", "/root/vps/traefik"
+        self.assertEqual(
+            stacked,
+            {
+                f"{etc}/traefik.yml": (f"{dyn}/traefik.yml", True),
+                f"{etc}/dynamic.yml": (f"{dyn}/dynamic.yml", True),
+                f"{etc}/certs": (f"{dyn}/certs", True),
+                "/var/log/traefik": ("/opt/stacks/apiary/logs/traefik", False),
+            },
+        )
 
     def test_log_rotation_runs_in_the_task(self) -> None:
         self.assertEqual(T["entrypoint"], ["/bin/sh", "-c"])
         script = T["command"][0]
-        old = CS["traefik-log-rotate"]["command"][2]
         # Same threshold and the same rename-then-SIGUSR1 to PID 1 (#1776).
         self.assertIn("33554432", script)
-        self.assertIn("33554432", old)
         self.assertRegex(script, r'mv "\$\$f" "\$\$f\.1" && kill -USR1 1')
         self.assertNotIn("truncate", script)
         # The path Traefik writes (traefik.yml accessLog) is the one rotated.
@@ -95,10 +89,18 @@ class VpsTraefikStackTest(unittest.TestCase):
         self.assertIn("rotate &", script)
         self.assertTrue(script.rstrip().endswith("exec /entrypoint.sh traefik"))
 
-    def test_networks_are_the_overlays_compose_traefik_was_attached_to(self) -> None:
-        connected = set(re.findall(r"^connect traefik (\S+)\s*$", ATTACH, re.M))
+    def test_networks_are_the_front_overlays_of_everything_it_routes_to(self) -> None:
+        fronts = {
+            "edge-arkime_front",
+            "edge-evebox_front",
+            "edge-kibana_front",
+            "edge-tanner_front",
+            "vps-edge_dashboard",
+            "vps-edge_proxy",
+            "vps-edge_traefik-gw",
+        }
         nets = external_names(STACK)
-        self.assertEqual(set(nets.values()), connected)
+        self.assertEqual(set(nets.values()), fronts)
         self.assertEqual(set(T["networks"]), set(nets))
         # oidc-traefik's upstream is http://traefik:8081.
         self.assertEqual(T["networks"]["traefik-gw"]["aliases"], ["traefik"])
@@ -108,8 +110,10 @@ class VpsTraefikStackTest(unittest.TestCase):
         reachable: set[str] = set()
         for name in nets.values():
             st, _, net = name.partition("_")
-            reachable |= aliases_on(stack(st), net)
-            # Swarm answers tasks.<service> on every network of the service.
+            aliases = aliases_on(stack(st), net)
+            # Swarm answers tasks.<service> and tasks.<alias> on every network
+            # of the service.
+            reachable |= aliases | {f"tasks.{alias}" for alias in aliases}
             reachable |= {
                 f"tasks.{svc}"
                 for svc, spec in stack(st)["services"].items()
@@ -119,6 +123,10 @@ class VpsTraefikStackTest(unittest.TestCase):
         self.assertEqual(external_names(APPS), {"proxy": "vps-edge_proxy"})
         self.assertIn("vps-edge_proxy", nets.values())
         reachable |= {s["container_name"] for s in APPS["services"].values()}
+        # The front page's stack joins the same overlay from outside (#5167).
+        site = stack("website")
+        self.assertEqual(external_names(site), {"proxy": "vps-edge_proxy"})
+        reachable |= aliases_on(site, "proxy")
 
         http = DYNAMIC["http"]
         used = {r["service"] for r in http["routers"].values()}

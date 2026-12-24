@@ -68,12 +68,4 @@ ops/swarm/stackctl.py ensure llm-bench     # first time: creates the GitOps sync
 ops/swarm/stackctl.py deploy llm-bench     # after a digest bump
 ```
 
-**Rollback to Compose.** The cutover left `llm-bench-ollama` stopped with
-`restart=no` (listed on #3956). To roll back:
-
-1. Keep the stack at 0.
-2. Run `docker start llm-bench-ollama`.
-3. Point the harness at the container with `--container llm-bench-ollama`.
-
-The Compose service is behind the `legacy` profile, so a plain `up` starts
-nothing.
+Going back is the previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md), "Rollback".

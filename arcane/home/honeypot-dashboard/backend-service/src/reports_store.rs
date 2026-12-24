@@ -562,6 +562,20 @@ fn valid_report_id(id: &str, prefix: &str) -> bool {
 // Singleton document CRUD (dashboard-reports-definitions-v1)
 // ---------------------------------------------------------------------------
 
+/// What a caller is told when the definitions cannot be read or written.
+pub const STORE_UNAVAILABLE: &str = "report definition store unavailable";
+
+/// A refusal in this module's own words is passed on; anything else is the
+/// store's error, which goes to the log.
+fn edit_error(error: anyhow::Error) -> String {
+    let message = error.to_string();
+    if message.starts_with("report definition") || message == "no report definition with this id" {
+        return message;
+    }
+    tracing::error!(error = %error, "report definition write failed");
+    STORE_UNAVAILABLE.into()
+}
+
 /// Every writer shares this singleton, including the manual editor. Retry
 /// a conflict against the latest document and re-check the target each time.
 async fn edit_definitions<T>(
@@ -653,7 +667,7 @@ pub async fn put_definition(
             *existing = def.clone();
         }
         Ok(Some(()))
-    }).await.map_err(|e| e.to_string())?;
+    }).await.map_err(edit_error)?;
     Ok(def)
 }
 
@@ -666,7 +680,7 @@ pub async fn delete_definition(state: &AppState, id: &str) -> Result<(), String>
         anyhow::ensure!(*previous == json!(definitions[index]), "report definition changed concurrently");
         definitions.remove(index);
         Ok(Some(()))
-    }).await.map_err(|e| e.to_string())?;
+    }).await.map_err(edit_error)?;
     Ok(())
 }
 

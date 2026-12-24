@@ -4,7 +4,9 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 cat >"$dir/iptables" <<'EOF'
 #!/bin/sh
+# Neither the chain nor the rule exists yet.
 [ "$2" = -n ] && [ "$3" = -L ] && exit 1
+[ "$2" = -C ] && exit 1
 printf '%s\n' "$*" >> "$FAKE_LOG"
 EOF
 chmod +x "$dir/iptables"

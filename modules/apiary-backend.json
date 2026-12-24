@@ -1,0 +1,71 @@
+{
+ "configs": {},
+ "images": [
+  {
+   "digest": "sha256:127eef746a3e73ab4ee3338a84b1fd5b4c4ab414909f14bc572ade65b7ad23c7",
+   "name": "ghcr.io/xore-inc/honeypot-backend-service",
+   "stacks": [
+    "backend-api",
+    "backend-workers"
+   ]
+  },
+  {
+   "digest": "sha256:d6b504aa4188c9de966b1548730718e72e88693bc1d187ccb88fce5c7ab1a42b",
+   "name": "ghcr.io/xore-inc/honeypot-backend-service",
+   "stacks": [
+    "host-gateway"
+   ]
+  },
+  {
+   "digest": "sha256:4c83cdf89c6db0671a7cb5a128f21ade5389a4809372e2af392ab9165c2db3bb",
+   "name": "ghcr.io/xore-inc/honeypot-services-adapter",
+   "stacks": [
+    "backend-workers"
+   ]
+  }
+ ],
+ "ports": [],
+ "repo": "apiary-backend",
+ "schema": 1,
+ "stacks": [
+  {
+   "name": "backend-api",
+   "path": "stacks/backend-api/stack.yml"
+  },
+  {
+   "name": "backend-workers",
+   "path": "stacks/backend-workers/stack.yml"
+  },
+  {
+   "name": "host-gateway",
+   "path": "stacks/host-gateway/stack.yml"
+  }
+ ],
+ "subnets": [
+  {
+   "cidr": "10.200.102.0/24",
+   "network": "bff",
+   "stack": "backend-api"
+  },
+  {
+   "cidr": "10.200.70.0/24",
+   "network": "egress",
+   "stack": "backend-api"
+  },
+  {
+   "cidr": "10.200.68.0/24",
+   "network": "isolated",
+   "stack": "backend-workers"
+  },
+  {
+   "cidr": "10.200.69.0/24",
+   "network": "adapter",
+   "stack": "backend-workers"
+  },
+  {
+   "cidr": "10.200.100.0/24",
+   "network": "host",
+   "stack": "host-gateway"
+  }
+ ]
+}

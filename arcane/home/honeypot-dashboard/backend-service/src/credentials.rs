@@ -100,7 +100,8 @@ pub async fn list(State(state): State<AppState>) -> Json<Value> {
     let result = match state.es.search_index(&[INDEX], json!({"size": 1000})).await {
         Ok(result) => result,
         Err(error) => {
-            return Json(json!({"available": false, "error": error.to_string(), "credentials": []}));
+            tracing::error!(error = %error, "credential listing failed");
+            return Json(json!({"available": false, "error": "credential store unavailable", "credentials": []}));
         }
     };
     let mut records: Vec<Value> = result["hits"]["hits"]

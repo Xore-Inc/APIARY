@@ -3,6 +3,8 @@
 //! exactly the next batch, nothing loads on scroll) and the filter fields
 //! the Go explorer exposes (ip, sensor, country, port, proto, since).
 
+use crate::credential_view::accounts_only;
+use crate::viewer_search;
 use crate::contract;
 use axum::{
     extract::{Query, State},
@@ -262,10 +264,9 @@ pub struct EventRow {
     /// resolve to a city; the country code is always on the row separately.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub city: Option<String>,
-    /// Normalized severity: "high", "medium" or "low". Absent when the event
-    /// carries no rating, which is most events: the honeypots write none of
-    /// their own. See `severity_from_source` for the mapping. It is never
-    /// defaulted to a value for an unrated event.
+    /// Normalized severity: "critical", "high", "medium" or "low". Absent when
+    /// the event carries no rating. See `severity_from_source` for the mapping.
+    /// It is never defaulted to a value for an unrated event.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub severity: Option<&'static str>,
     /// Normalized event kind: "connection", "login", "command", "download",
@@ -273,8 +274,8 @@ pub struct EventRow {
     /// map onto one of these. See `kind_from_source` for the mapping.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<&'static str>,
-    /// MITRE ATT&CK technique ids the rule that fired assigned to this event,
-    /// e.g. "T1190". Empty (and omitted) when no rule assigned one.
+    /// MITRE ATT&CK technique ids of this event, e.g. "T1190", from the rule
+    /// that fired or the sensor enrichment. Empty (and omitted) without one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub techniques: Vec<String>,
     pub proto: String,
@@ -283,6 +284,12 @@ pub struct EventRow {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub headline: String,
     pub detail: String,
+    /// What the line means, from fixed rules over the recorded fields
+    /// (#5133, `readings`). Absent when no rule matched: nothing is guessed.
+    /// It is an addition; `detail` and `record` are what they were. Its
+    /// offsets point into `detail`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reading: Option<crate::readings::Reading>,
     pub session: String,
     /// Detail-pane pivot groups (#1653) — see EventPivots.
     pub pivots: EventPivots,
@@ -345,7 +352,7 @@ async fn fingerprint_ip_correlation(state: &AppState, q: &EventsQuery) -> Option
     }
     let mut base = q.clone();
     base.ips = None;
-    let filters = build_filters(&base);
+    let filters = filters_for(state, &base).await.ok()?;
     let body = json!({
         "size": 0,
         "query": {"bool": {"filter": filters, "must_not": suricata_noise_exclusion()}},
@@ -608,8 +615,9 @@ fn since_to_range(since: &Option<String>) -> String {
 /// detail text; the row uses high/medium/low because that is the vocabulary
 /// the dashboard's severity badge and filter expect.
 ///
-/// The honeypot sensors write no rating of their own (no `event.severity`,
-/// no `honeypot.severity` in the index), so their rows are unrated.
+/// - Other sensors: `honeypot.canonical_severity`, which the enrichment
+///   derives from what happened (ip_enrichment/severity.rs). Events without
+///   evidence, and those from before #3559, are unrated.
 pub(crate) fn severity_from_source(src: &Value, pivots: &EventPivots) -> Option<&'static str> {
     if let Some(rating) = src["suricata"]["eve"]["alert"]["severity"].as_u64() {
         return match rating {
@@ -619,9 +627,11 @@ pub(crate) fn severity_from_source(src: &Value, pivots: &EventPivots) -> Option<
             _ => None,
         };
     }
-    match pivots.ics_severity.as_str() {
-        "critical" => Some("critical"),
-        "high" => Some("high"),
+    match (pivots.ics_severity.as_str(), src["honeypot"]["canonical_severity"].as_str()) {
+        ("critical", _) | (_, Some("critical")) => Some("critical"),
+        ("high", _) | (_, Some("high")) => Some("high"),
+        (_, Some("medium")) => Some("medium"),
+        (_, Some("low")) => Some("low"),
         _ => None,
     }
 }
@@ -641,8 +651,8 @@ pub(crate) fn severity_from_source(src: &Value, pivots: &EventPivots) -> Option<
 ///   `conn` -> connection, `http` -> http, `files` -> download (files.log
 ///   records each file transferred).
 ///
-/// The honeypot docs' `event.category` is deliberately not read here. It is
-/// the attack class ("scan", "login-probe", ...), not an event kind.
+/// The honeypot docs' `event.category` is deliberately not read here: it is
+/// the ECS category, and before #3559 it was the attack class ("scan", ...).
 pub(crate) fn kind_from_source(src: &Value) -> Option<&'static str> {
     let hp = &src["honeypot"];
     match hp["eventid"].as_str().unwrap_or("") {
@@ -668,17 +678,27 @@ pub(crate) fn kind_from_source(src: &Value) -> Option<&'static str> {
     }
 }
 
-/// MITRE ATT&CK technique ids from the Suricata rule that fired, read from
+/// MITRE ATT&CK technique ids: `threat.technique.*`, which the ingest pipeline
+/// writes for validated ids, a sub-technique in place of its parent. Documents
+/// without it fall back to the Suricata rule's own
 /// `suricata.eve.alert.metadata.mitre_technique_id` (an array in eve.json).
-///
-/// `threat.technique.id` is the ECS home for this, and it is written by no
-/// producer in the index, so it is not read.
 pub(crate) fn techniques_from_source(src: &Value) -> Vec<String> {
-    match &src["suricata"]["eve"]["alert"]["metadata"]["mitre_technique_id"] {
-        Value::Array(ids) => ids.iter().filter_map(Value::as_str).filter(|id| !id.is_empty()).map(String::from).collect(),
-        Value::String(id) if !id.is_empty() => vec![id.clone()],
-        _ => Vec::new(),
+    let ids = |v: &Value| -> Vec<String> {
+        match v {
+            Value::Array(ids) => ids.iter().filter_map(Value::as_str).filter(|id| !id.is_empty()).map(String::from).collect(),
+            Value::String(id) if !id.is_empty() => vec![id.clone()],
+            _ => Vec::new(),
+        }
+    };
+    let technique = &src["threat"]["technique"];
+    let subs = ids(&technique["subtechnique"]["id"]);
+    let mut out = ids(&technique["id"]);
+    out.retain(|id| !subs.iter().any(|sub| sub.starts_with(&format!("{id}."))));
+    out.extend(subs);
+    if out.is_empty() {
+        out = ids(&src["suricata"]["eve"]["alert"]["metadata"]["mitre_technique_id"]);
     }
+    out
 }
 
 /// `source.port`, or the Suricata alert's own `src_port` when the document
@@ -727,8 +747,11 @@ pub fn row_from_source(src: &Value) -> EventRow {
     let src_ip = attacker_ip(src);
     let detail = detail_for(&sensor, src);
     let headline = crate::event_detail::headline_of(&detail);
+    // `src` is already past the secrets boundary, as `detail` is.
+    let reading = crate::readings::for_event(&sensor, &src["honeypot"], &detail);
     EventRow {
         headline,
+        reading,
         src_ip_claimed: {
             let claimed = text(&src["honeypot"]["src_ip_claimed"]);
             // Never echo our own address as a claim, for the same reason
@@ -809,6 +832,9 @@ pub const SESSION_FIELDS: &[&str] = &["honeypot.session", "honeypot.session_id",
 /// export — same filter fields, same semantics, so an export always
 /// matches exactly what the equivalent list view is currently showing
 /// (#513's own "never a silently different scope than the page" rule).
+///
+/// Without a viewer's search text, which needs the field list and is
+/// therefore added by [`filters_for`], the one every handler calls.
 pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
     let mut filters = time_filters(q);
     if let Some(filter) = q.ip.as_deref().and_then(|v| one_of("source.ip", v)) {
@@ -852,7 +878,7 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
     if let Some(text) = q.q.as_deref().filter(|v| !v.is_empty()) {
         // lenient: a malformed user query returns no matches instead of a
         // shard failure, matching the legacy page's forgiving behavior.
-        filters.push(json!({"query_string": {"query": text, "lenient": true}}));
+        filters.push(if accounts_only() { json!({"match_none": {}}) } else { viewer_search::as_typed(text, viewer_search::EVENTS) });
     }
     // ── Pivot filters (#1653). A multi-field pivot is a should-of-terms:
     // the sensors record the same concept under different keys, and any
@@ -896,7 +922,9 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
         // is the half that survives.
         let (user, pass) = cred.split_once(" / ").unwrap_or((cred, ""));
         filters.push(any_of(&["honeypot.canonical_user", "honeypot.username"], user));
-        if !pass.is_empty() {
+        // A viewer reads the pair as "user / [redacted]" and filters by the
+        // account.
+        if !pass.is_empty() && !accounts_only() {
             filters.push(any_of(&["honeypot.canonical_pass", "honeypot.password"], pass));
         }
     }
@@ -926,6 +954,18 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
         filters.push(any_of(&["suricata.eve.alert.category", "honeypot.category"], cat));
     }
     filters
+}
+
+/// [`build_filters`] for the request being answered: a viewer's search text
+/// runs over what a viewer is shown (`viewer_search`).
+pub async fn filters_for(state: &AppState, q: &EventsQuery) -> Result<Vec<Value>, (StatusCode, String)> {
+    let text = q.q.as_deref().filter(|text| !text.is_empty());
+    let (true, Some(text)) = (accounts_only(), text) else {
+        return Ok(build_filters(q));
+    };
+    let mut filters = build_filters(&EventsQuery { q: None, ..q.clone() });
+    filters.push(viewer_search::text_clause(state, crate::es::EVENT_INDICES, text, viewer_search::EVENTS).await?);
+    Ok(filters)
 }
 
 #[utoipa::path(
@@ -967,6 +1007,7 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -977,7 +1018,7 @@ pub async fn list(
     check_time_window(&q).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     let size = q.size.min(100);
     let offset = q.offset.min(PAGE_WINDOW - size);
-    let filters = build_filters(&q);
+    let filters = filters_for(&state, &q).await?;
 
     let body = json!({
         "from": offset,
@@ -1538,9 +1579,20 @@ mod row_field_tests {
         assert_eq!(row.kind, Some("login"));
         assert_eq!(row.src_port, Some(41822));
         assert_eq!(row.city.as_deref(), Some("Shanghai"));
-        // Cowrie writes no rating, so it stays unrated.
+        // Stored before the enrichment rated events: unrated, not guessed.
         assert_eq!(row.severity, None);
         assert!(row.techniques.is_empty());
+    }
+
+    #[test]
+    fn the_enrichment_rating_and_ecs_techniques_reach_the_row() {
+        let row = row_from_source(&json!({
+            "event": {"sensor": "cowrie"},
+            "honeypot": {"eventid": "cowrie.command.input", "canonical_severity": "high"},
+            "threat": {"technique": {"id": ["T1059", "T1105"], "subtechnique": {"id": ["T1059.004"]}}}
+        }));
+        assert_eq!(row.severity, Some("high"));
+        assert_eq!(row.techniques, ["T1105", "T1059.004"]);
     }
 
     #[test]
@@ -1656,6 +1708,20 @@ mod time_window_tests {
 
     fn query(value: Value) -> EventsQuery {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_viewer_filters_a_pair_by_its_account() {
+        let q = query(json!({"since": "all", "cred": "amber / birch"}));
+        let rendered = |filters: Vec<Value>| filters.iter().map(Value::to_string).collect::<String>();
+        let viewer = crate::credential_view::scope(true, async { rendered(build_filters(&q)) }).await;
+        assert!(viewer.contains("amber") && !viewer.contains("birch"), "{viewer}");
+        let admin = crate::credential_view::scope(false, async { rendered(build_filters(&q)) }).await;
+        assert!(admin.contains("amber") && admin.contains("birch"), "{admin}");
+        // Without the field list a viewer's text matches nothing.
+        let text = query(json!({"since": "all", "q": "amber"}));
+        let viewer = crate::credential_view::scope(true, async { rendered(build_filters(&text)) }).await;
+        assert!(viewer.contains("match_none") && !viewer.contains("amber"), "{viewer}");
     }
 
     #[test]

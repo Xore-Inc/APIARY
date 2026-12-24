@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly file integrity check
+
+[Timer]
+OnCalendar=*-*-* 05:15
+RandomizedDelaySec=20min
+
+[Install]
+WantedBy=timers.target

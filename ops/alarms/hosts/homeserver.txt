@@ -2,6 +2,7 @@
 # Their failures, and a stopped timer, open an issue. The timer has the same name
 # unless a second column gives another one.
 analyzer-readiness.service
+apiary-admin-tls-check.service
 apiary-feeds-daily.service
 apiary-feeds-weekly.service
 apiary-pcap-sync-watchdog.service
@@ -24,3 +25,8 @@ apiary-watch@disk-usage.service
 apiary-watch@compose-drift.service
 apiary-watch@es-doc-count.service
 apiary-watch@feed-freshness.service
+dnf-automatic.service
+apiary-file-integrity.service
+apiary-malware-scan.service
+apiary-malware-scan-full.service
+apiary-emulator-check.service

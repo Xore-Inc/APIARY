@@ -8,9 +8,19 @@
 # drop-ins, apiary-log-mounts, the unsloth unit, benchmark-grader-view) or whose
 # installer renders it from a template does not belong here. A change on main
 # shows as "pending" for 24 h (merge does not deploy), then as drift.
+homeserver	/etc/apiary/admin-tls.yml	ops/lan-access/admin-tls.yml
 homeserver	/etc/apiary/alarm-units.txt	ops/alarms/hosts/homeserver.txt
+homeserver	/etc/apiary/emulator-vm-image.txt	ops/emulator-vm/image.txt
 homeserver	/etc/systemd/system/analyzer-readiness.service	scripts/analyzer-readiness.service
 homeserver	/etc/systemd/system/analyzer-readiness.timer	scripts/analyzer-readiness.timer
+homeserver	/etc/systemd/system/apiary-admin-tls-check.service	ops/lan-access/apiary-admin-tls-check.service
+homeserver	/etc/systemd/system/apiary-admin-tls-check.timer	ops/lan-access/apiary-admin-tls-check.timer
+homeserver	/etc/systemd/system/apiary-admin-tls.service	ops/lan-access/apiary-admin-tls.service
+homeserver	/etc/systemd/system/apiary-emulator-check.service	ops/emulator-vm/units/apiary-emulator-check.service
+homeserver	/etc/systemd/system/apiary-emulator-check.timer	ops/emulator-vm/units/apiary-emulator-check.timer
+homeserver	/etc/systemd/system/apiary-emulator-relay.service	ops/emulator-vm/units/apiary-emulator-relay.service
+homeserver	/etc/systemd/system/apiary-emulator-relay.socket	ops/emulator-vm/units/apiary-emulator-relay.socket
+homeserver	/etc/systemd/system/apiary-emulator-vm.service	ops/emulator-vm/units/apiary-emulator-vm.service
 homeserver	/etc/systemd/system/apiary-feeds-daily.service	scripts/apiary-feeds-daily.service
 homeserver	/etc/systemd/system/apiary-feeds-daily.timer	scripts/apiary-feeds-daily.timer
 homeserver	/etc/systemd/system/apiary-feeds-weekly.service	scripts/apiary-feeds-weekly.service
@@ -65,6 +75,7 @@ homeserver	/etc/systemd/system/honeypot-windows-sandbox-web-requests.timer	sandb
 homeserver	/etc/systemd/system/honeypot-windows-sandbox-worker.path	sandbox/windows/honeypot-windows-sandbox-worker.path
 homeserver	/etc/systemd/system/honeypot-windows-sandbox-worker.service	sandbox/windows/honeypot-windows-sandbox-worker.service
 homeserver	/etc/systemd/system/honeypot-windows-vnc-bridge.service	sandbox/windows/vnc-bridge/honeypot-windows-vnc-bridge.service
+homeserver	/etc/tmpfiles.d/apiary-emulator.conf	ops/emulator-vm/apiary-emulator.tmpfiles.conf
 homeserver	/opt/CAPEv2/analyzer/windows/modules/auxiliary/apiary_hostkeys.py	sandbox/cape/capev2-overrides/analyzer/windows/modules/auxiliary/apiary_hostkeys.py
 homeserver	/opt/CAPEv2/conf/auxiliary.conf.d/60-apiary-hostkeys.conf	sandbox/cape/capev2-overrides/conf/auxiliary.conf.d/60-apiary-hostkeys.conf
 homeserver	/opt/honeypot-cape/worker/cape-worker.py	sandbox/cape/worker/cape-worker.py
@@ -78,8 +89,10 @@ homeserver	/opt/honeypot-ghidra/worker/revdeck_followup.py	analysis/ghidra/worke
 homeserver	/opt/honeypot-ghidra/worker/revdeck_profiles.py	analysis/ghidra/worker/revdeck_profiles.py
 homeserver	/opt/honeypot-ghidra/worker/sigma_events.py	analysis/ghidra/worker/sigma_events.py
 homeserver	/opt/honeypot-ghidra/worker/sigma_lint.py	analysis/ghidra/worker/sigma_lint.py
+homeserver	/usr/local/libexec/apiary-admin-tls/check	ops/lan-access/apiary-admin-tls-check.sh
 homeserver	/usr/local/libexec/apiary-analyzer-readiness-probe.py	scripts/analyzer-readiness-probe.py
 homeserver	/usr/local/libexec/apiary-backup-honeypot.sh	analysis/backup-honeypot.sh
+homeserver	/usr/local/libexec/apiary-emulator-vm	ops/emulator-vm/emulator-vm.py
 homeserver	/usr/local/libexec/apiary-es-operator-state-backup.py	scripts/es-operator-state-backup.py
 homeserver	/usr/local/libexec/apiary-feeds/apiary-feeds-run.sh	scripts/apiary-feeds-run.sh
 homeserver	/usr/local/libexec/apiary-feeds/sigma_feeds.py	scripts/sigma_feeds.py
@@ -200,5 +213,7 @@ homeserver	/usr/local/libexec/honeypot-sandbox/worker.sh	sandbox/worker.sh
 homeserver	/usr/local/sbin/honeypot-sandbox-netctl	sandbox/netgw/honeypot-sandbox-netctl
 homeserver	/usr/local/sbin/honeypot-sandbox-submit	sandbox/submit-capture.sh
 vps	/etc/apiary/alarm-units.txt	ops/alarms/hosts/vps.txt
+vps	/etc/systemd/system/apiary-homeserver-admin-guard.service	vps/apiary-homeserver-admin-guard.service
 vps	/etc/systemd/system/apiary-unit-alarm@.service	ops/alarms/units/apiary-unit-alarm@.service
+vps	/usr/local/libexec/apiary-homeserver-admin-guard	vps/homeserver-admin-guard.sh
 vps	/usr/local/libexec/apiary-unit-alarm	ops/alarms/apiary-unit-alarm

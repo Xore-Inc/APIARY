@@ -3,14 +3,9 @@
 are implemented in worker.rs::spawn_enabled, and the issue claimed neither
 was wired into any service's WORKER_LOOPS anywhere.
 
-That claim was true only for arcane/home/honeypot-dashboard/compose.yml.
-The #1622 split (2026-08-19, a week before #2301 was filed on 2026-08-26)
-moved backend-service into its own honeypot-dashboard-backend stack and
-carried WORKER_LOOPS=user-retention-sweep,reports-scheduler with it — both
-loops, and the quarantine/isolation hardening built for them
-(isolate::cycle / isolate::item, SCHEDULE_QUARANTINE_FAILURES), are already
-live on that single-instance tier. #2301's audit never looked at the
-sibling file.
+That claim was wrong: both loops run on the API service (since #3592 the
+backend-api stack), with the quarantine/isolation hardening built for them
+(isolate::cycle / isolate::item, SCHEDULE_QUARANTINE_FAILURES).
 
 Because main.rs calls worker::spawn_enabled() unconditionally for every
 apiary-backend process, WORKER_LOOPS is the only gate — so the fix this
@@ -19,8 +14,7 @@ loop names to backend-worker's WORKER_LOOPS too"): reports-scheduler is a
 non-atomic read-due-definitions -> render -> mark_scheduled_run sequence,
 and user-retention-sweep is a read-modify-write of a single ES doc, so a
 *second* concurrent consumer would race the first exactly the way #2110
-already had to fix once for payload-inventory (see
-honeypot-dashboard/compose.yml's own history comment on that incident).
+already had to fix once for payload-inventory.
 Each loop must stay wired in exactly one place — not zero, and not two or
 more.
 """
@@ -30,6 +24,7 @@ import re
 import sys
 
 import pytest
+import yaml
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 HOME_DIR = REPO_ROOT / "arcane" / "home"
@@ -40,37 +35,24 @@ MAIN_RS = BACKEND_SRC / "main.rs"
 
 LOOP_NAMES = ("reports-scheduler", "user-retention-sweep")
 
-WORKER_LOOPS_ENV_RE = re.compile(r"WORKER_LOOPS=([^\s\"'${}]+)")
-
-
-def _compose_files():
-    files = sorted(HOME_DIR.glob("*/compose.yml"))
-    assert files, f"no compose.yml files found under {HOME_DIR}"
-    return files
+STACKS_DIR = REPO_ROOT / "swarm" / "stacks"
 
 
 def _worker_loops_entries():
-    """(path, [loop names]) for every real WORKER_LOOPS= environment line
-    across every arcane/home/*/compose.yml stack. Comment lines are
-    skipped so a prose mention of WORKER_LOOPS=<loop> in an explanatory
-    comment can't be mistaken for a real consumer."""
+    """(service, [loop names]) for every WORKER_LOOPS setting of a swarm service."""
     entries = []
-    for path in _compose_files():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if stripped.startswith("#"):
-                continue
-            match = WORKER_LOOPS_ENV_RE.search(stripped)
-            if not match:
-                continue
-            loops = [name.strip() for name in match.group(1).split(",") if name.strip()]
-            if loops:
-                entries.append((path, loops))
+    for path in sorted(STACKS_DIR.glob("*/stack.yml")):
+        services = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("services") or {}
+        for name, service in services.items():
+            env = service.get("environment") or {}
+            if isinstance(env, dict) and env.get("WORKER_LOOPS"):
+                loops = [x.strip() for x in env["WORKER_LOOPS"].split(",") if x.strip()]
+                entries.append((f"{path.parent.name}/{name}", loops))
     return entries
 
 
 def _consumers_of(loop_name, entries):
-    return [path for path, loops in entries if loop_name in loops]
+    return [where for where, loops in entries if loop_name in loops]
 
 
 def _window_after(text, needle, source, size=900):
@@ -79,8 +61,8 @@ def _window_after(text, needle, source, size=900):
     return text[index : index + size]
 
 
-def test_compose_files_discovered():
-    assert len(_compose_files()) >= 5
+def test_worker_services_discovered():
+    assert len(_worker_loops_entries()) >= 5
 
 
 def test_worker_rs_exists():
@@ -102,8 +84,8 @@ def test_loop_enabled_in_at_least_one_worker_loops_env(loop_name):
     consumers = _consumers_of(loop_name, entries)
     assert consumers, (
         f"{loop_name!r} is implemented in worker.rs::spawn_enabled but does "
-        f"not appear in any WORKER_LOOPS= environment entry under "
-        f"{HOME_DIR}/*/compose.yml -- the loop (and its quarantine/isolation "
+        f"not appear in any WORKER_LOOPS setting under "
+        f"{STACKS_DIR} -- the loop (and its quarantine/isolation "
         "hardening) never runs (#2301)"
     )
 
@@ -113,8 +95,8 @@ def test_loop_not_double_wired(loop_name):
     entries = _worker_loops_entries()
     consumers = _consumers_of(loop_name, entries)
     assert len(consumers) <= 1, (
-        f"{loop_name!r} is wired into WORKER_LOOPS in more than one stack "
-        f"({[str(p.relative_to(REPO_ROOT)) for p in consumers]}) -- two "
+        f"{loop_name!r} is wired into WORKER_LOOPS in more than one service "
+        f"({consumers}) -- two "
         "concurrent consumers would race the same non-atomic ES "
         "read-modify-write (the #2110 payload-inventory failure mode)"
     )

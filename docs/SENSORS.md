@@ -24,9 +24,9 @@
 | **api-honeypot** | raw 8888 | raw tunnel + PROXY | cloud metadata, Kubernetes, registry, DevOps and LLM API probes — same binary as http-honeypot, same tarpit behavior |
 | **snare + tanner** | `www-portal.<domain>` | Traefik | fictional Meridian portal → payload analysis |
 | **endlessh** | SSH 19024 (own port, not cowrie's) | raw tunnel + PROXY, public **2022** (#1509 -- not 2222, which is this VPS's own real sshd, confirmed live before picking a port) | SSH pre-auth tarpit, Go port of `skeeto/endlessh`'s core trick — sends random non-"SSH-" banner lines forever, real handshake never begins. Own port deliberately, not cowrie's: diverting an attacker here instead of cowrie's real fake-shell capture would trade depth for a cheap time-waste (#246) |
-| **beelzebub** | SSH 2200 (2nd, LLM-capable listener, static-only here), LDAP 389, MCP 8000, HTTP 8880 | raw tunnel (homeserver ports remapped, #3593; see swarm/stacks/sensor-beelzebub/README.md) | vendored `beelzebub-labs/beelzebub` deception runtime (#1418) -- LDAP/MCP fill real protocol gaps, SSH is a second differently-fingerprinted listener alongside Cowrie, HTTP is a WordPress decoy; no Ollama wiring (would cross the `honeypot-llm` network's sensors-never-reach-the-model boundary, see arcane/home/honeypot-beelzebub/compose.yml) and no Traefik hostname (beelzebub can't parse PROXY protocol or read X-Forwarded-For, so a hostname-fronted copy would have an unattributable source IP) -- ES-only from day one |
+| **beelzebub** | SSH 2200 (2nd, LLM-capable listener, static-only here), LDAP 389, MCP 8000, HTTP 8880 | raw tunnel (homeserver ports remapped, #3593; see swarm/stacks/sensor-beelzebub/README.md) | vendored `beelzebub-labs/beelzebub` deception runtime (#1418) -- LDAP/MCP fill real protocol gaps, SSH is a second differently-fingerprinted listener alongside Cowrie, HTTP is a WordPress decoy; no Ollama wiring (would cross the `honeypot-llm` network's sensors-never-reach-the-model boundary, see swarm/stacks/sensor-beelzebub/README.md) and no Traefik hostname (beelzebub can't parse PROXY protocol or read X-Forwarded-For, so a hostname-fronted copy would have an unattributable source IP) -- ES-only from day one |
 | **hellpot** | HTTP 8080 | raw tunnel + Traefik (`www`/bare-domain/`static`, #1509 -- deliberately routed here, replacing a long-dead `socat-static` bridge; no *dedicated* honeypot hostname, this piggybacks the top-level domain's catch-all instead) | vendored `yunginnanet/HellPot` bot tarpit (#1419) -- streams endless Markov-chain garbage to any request, punishing scanners/scrapers rather than just logging them; upstream's own X-Real-IP trust is unconditional and client-spoofable -- confirmed live -- so `hellpot/router_patch.py` removes it and this stack resolves the real IP via `ip-enrichment-worker`'s via_port join instead (raw-tunnel path) or Traefik's XFF (Traefik-routed path), same as beelzebub/http-honeypot -- ES-only from day one |
-| **elasticpot** | HTTP 9201 (own port -- multipot's own hand-rolled Elasticsearch decoy already owns 9200, see arcane/home/honeypot-elasticpot/compose.yml) | raw tunnel | vendored `gitlab.com/bontchev/elasticpot` (#1423), a second, deliberately distinct Elasticsearch decoy (own persona/asset_id, own container name, own port -- see arcane/home/honeypot-elasticpot/compose.yml's naming-care note; multipot's pre-existing 9200 decoy is itself self-written, flagged as a separate follow-up decision rather than replaced here); patched (`elasticpot/no_egress_patch.py`) to stop an unconditional startup call to `https://ident.me` that crashed the process outright when outbound internet wasn't reachable -- ES-only from day one |
+| **elasticpot** | HTTP 9201 (own port -- multipot's own hand-rolled Elasticsearch decoy already owns 9200, see swarm/stacks/sensor-elasticpot/README.md) | raw tunnel | vendored `gitlab.com/bontchev/elasticpot` (#1423), a second, deliberately distinct Elasticsearch decoy (own persona/asset_id, own container name, own port -- see swarm/stacks/sensor-elasticpot/README.md's naming-care note; multipot's pre-existing 9200 decoy is itself self-written, flagged as a separate follow-up decision rather than replaced here); patched (`elasticpot/no_egress_patch.py`) to stop an unconditional startup call to `https://ident.me` that crashed the process outright when outbound internet wasn't reachable -- ES-only from day one |
 | **galah** | HTTP 8888 (home), public 8889, plus Traefik `hub.<domain>` (#1511 -- galah's raw port isn't on Cloudflare's proxied non-standard-port allowlist, confirmed live unreachable through the domain otherwise) | raw tunnel + Traefik | vendored `0x4d31/galah` LLM-powered HTTP honeypot (#1420) -- generates a realistic fake response to any request via the shared Ollama instance, reached only through `galah-llm-broker`, a small purpose-built reverse proxy that's the sole bridge onto `honeypot-llm` for this sensor (galah's own container never joins that network, same invariant beelzebub's static-only choice preserved); model `qwen2.5:7b-instruct-q4_K_M`, not any already-pulled Qwen3/3.5 model -- galah's vendored LLM client has no way to send Ollama's `think: false` field, and a live test showed Qwen3.5's thinking mode running for 90s+ without stopping. `timeout_patch.py` raises galah's own hardcoded 10s response deadline to 100s and `galah-llm-broker`'s `UPSTREAM_TIMEOUT_SECONDS` to 90 (#1513) -- a cold-loaded model (Ollama's default 5-minute idle unload, the normal case for a honeypot) measured 15.1s of load_duration alone in one live sample and over 40s in a second sample under real GPU contention, comfortably past the original 8-10s ceiling and the actual cause of every real hit returning HTTP 500 instead of a decoy response; the new timeouts are set with real margin past either observed sample, not just the first. `xff_trust_patch.py` (#1511) trusts `X-Forwarded-For` from the WireGuard tunnel peer only, needed now that galah is reachable both raw-port (via_port resolution, unchanged) and Traefik-routed (XFF resolution, new) -- ES-only from day one |
 | **sentrypeer** | SIP 5070 (public), 5060 internally -- a port shift, not a collision: dionaea already binds host 5060 for its own generic SIP banner-grab, sentrypeer's own listener is hardcoded to 5060 internally with no config option | raw tunnel | vendored `SentryPeer/SentryPeer` SIP/VoIP fraud-detection honeypot (#1424) -- real SIP protocol parsing (osip2), not a banner-grab; `sentrypeer/nul_byte_crash_patch.py` fixes a real, confirmed-live crash where any packet with an embedded NUL byte panicked the SIP listener thread; peer-to-peer bad-actor sharing and its RESTful API both left disabled (same no-third-party-sharing call as `docs/community-threat-intel-sharing.md`); no Traefik hostname (SIP has no HTTP-style header a proxy could set) -- ES-only from day one |
 | **mailoney** | SMTP 25 | raw tunnel | vendored `awhitehatter/mailoney` (#1422), takes over port 25 from multipot's own retired self-written SMTP handler -- real DATA/message-body capture (multipot's handler never had this), EHLO/AUTH PLAIN credential capture. Upstream persists sessions to a SQLAlchemy DB only, no JSON log of its own; `mailoney/json_log_patch.py` adds a flat per-event JSON-line sink matching this stack's convention, and fixes a real found-live bug along the way -- upstream lowercases the whole request line (including the AUTH PLAIN base64 payload) before decoding it, silently corrupting any captured credential with an uppercase letter -- ES-only from day one |
@@ -70,6 +70,19 @@ which preserves Filebeat offsets and dashboard ingestion.
 Because RFC 1350 TFTP switches to a dynamic transfer-ID port, the internal
 `tftp-relay` keeps public UDP 69 stable while forwarding that exchange to
 Dionaea inside `honeynet`; it is infrastructure and is not shown as a sensor.
+
+### RDP: claimed names are not logins
+
+`rdp-honeypot` closes after the first request, so the name in an RDP cookie comes
+before any password or authentication. Since 2026-12-22 (#5051) these connections are
+counted as **claimed names**: a tile of their own on the overview and a line of their
+own in reports. They are no longer part of any login count and no longer carry the
+ATT&CK technique T1110 (brute force).
+
+The change also covers the past: the login counts are read from the stored events or
+from hourly sums that were computed again, and the T1110 tag was removed from the
+stored RDP events. A login total noted down before that day can therefore be higher
+than the one shown now. Reports made earlier keep their numbers.
 
 ## Every sensor field in the dashboard (#4373)
 
@@ -162,13 +175,13 @@ Each is bridged to the VPS by its own `socat-hp-*` service (one socat per
 service, the reliable/consistent way) and routed by
 [Traefik](../vps/traefik/) through a per-service `oauth2-proxy` gateway
 (ForwardAuth middleware), all backed by the same Keycloak realm running at
-home (`honeypot-keycloak`, `arcane/home/honeypot-keycloak/compose.yml`). There is no
+home (`swarm/stacks/keycloak`). There is no
 separate "auth portal" stack or container to deploy anymore — that was the
-retired `Xore/auth-backend` runtime (hard cutover, see
-[KEYCLOAK-CUTOVER.md](KEYCLOAK-CUTOVER.md)); `Xore/auth-backend` now only
+retired `Xore-Inc/auth-backend` runtime (hard cutover, see
+[KEYCLOAK-CUTOVER.md](KEYCLOAK-CUTOVER.md)); `Xore-Inc/auth-backend` now only
 supplies the Keycloak login/account/email theme
-(`Xore/auth-backend`'s `themes/apiary`), not a running service. To stand
-this up: deploy the Keycloak stack (`arcane/home/honeypot-keycloak/compose.yml`, Dockge-managed,
+(`Xore-Inc/auth-backend`'s `themes/apiary`), not a running service. To stand
+this up: deploy the Keycloak stack (`swarm/stacks/keycloak`,
 see [KEYCLOAK-OPERATIONS.md](KEYCLOAK-OPERATIONS.md)), configure each
 investigation UI's `oauth2-proxy` client in `vps/docker-compose.yml`, then
 point proxied Cloudflare records at the VPS for each subdomain.

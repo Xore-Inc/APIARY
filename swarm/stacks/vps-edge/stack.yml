@@ -1,7 +1,6 @@
 # #3595 (#3587 phase H, step 4): the VPS's APIARY TCP/UDP bridges and the
 # Traefik dashboard's gateway as a stack pinned to the edge node. Same work as
-# the `socat-hp-*` services and `oidc-traefik` of vps/docker-compose.yml, which
-# stay defined behind `profiles: [legacy]` as the rollback (README.md).
+# under Compose before.
 #
 # - The socats Traefik routes to directly answer on the attachable overlay
 #   `vps-edge_proxy` under their old Compose names (network aliases), so
@@ -122,15 +121,30 @@ services:
       <<: *socat-health
       test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F95 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
 
+  # Not a socat: Keycloak takes the first address of X-Forwarded-For for the
+  # client's, so this hop speaks HTTP and hands on that one address only
+  # (vps/keycloak-relay/nginx.conf, README.md).
   keycloak:
-    <<: *socat
-    command: ["TCP4-LISTEN:8080,fork,reuseaddr", "TCP4:10.8.0.2:18080"]
+    image: ghcr.io/xore-inc/honeypot-keycloak-relay@sha256:12cdaec777aa305dbe03eb995bd8ed9709dc8cd7f56067079aee35c6fe7a9e6a
+    read_only: true
+    cap_drop: [ALL]
+    deploy: *deploy
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 8388608
+          mode: 01777
     networks:
       proxy:
         aliases: [socat-hp-keycloak]
+      # Its own way out to the homeserver, so the VPS firewall can let this one
+      # task open Keycloak's port and nothing else.
+      keycloak-egress: {}
     healthcheck:
       <<: *socat-health
-      test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F90 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
+      # A listener of its own on the loopback; it never asks Keycloak.
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8081/"]
 
   dashboard-next:
     <<: *socat
@@ -190,8 +204,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     environment:
-      # Same settings as vps/docker-compose.yml's x-oidc gateways; the three
-      # that name the public domain are in the secret config (header).
+      # Same settings as the Compose gateways had; the three that
+      # name the public domain are in the secret config (header).
       OAUTH2_PROXY_PROVIDER: keycloak-oidc
       OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
       OAUTH2_PROXY_PING_PATH: /__apiary_ping
@@ -251,6 +265,10 @@ networks:
   hostnet:
     external: true
     name: host
+  # A bridge on the VPS, made by vps/install-homeserver-admin-guard.sh.
+  keycloak-egress:
+    external: true
+    name: vps-keycloak-egress
   proxy:
     driver: overlay
     attachable: true

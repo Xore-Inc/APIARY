@@ -1,8 +1,6 @@
-# #4974 (epic #3587): the Ghidra tooling as one stack pinned to the
-# homeserver, in place of the Compose project `ghidra`
-# (analysis/ghidra/docker-compose.ghidra.yml, containers ghidra-*-1). The same
-# volumes and host ports; the Compose services stay there as the rollback
-# under the legacy profile (README.md).
+# #4974 (epic #3587): the Ghidra tooling as one stack pinned to the homeserver,
+# in place of the Compose project `ghidra`
+# (analysis/ghidra/docker-compose.ghidra.yml, containers ghidra-*-1).
 #
 # - ghidra, statictools: the CI builds of analysis/ghidra/service and
 #   analysis/ghidra/statictools (GHCR, by digest). No tool is removed.
@@ -29,7 +27,7 @@
 services:
   ghidra:
     # Headless Ghidra behind the REST/queue wrapper (analysis/ghidra/service).
-    image: ghcr.io/xore-inc/honeypot-ghidra@sha256:62dc292901aa6e3af91a740241c836f176f46a0c0e25a5f39d3d4a5fc9e04bf7
+    image: ghcr.io/xore-inc/honeypot-ghidra@sha256:d71294d6617a762958ba683a6cb95d4370fbfe258a56a82086d790b18376f4f7
     labels:
       apiary.swarm.migration: ghidra
     environment:
@@ -89,7 +87,7 @@ services:
 
   statictools:
     # ssdeep/tlsh, lief, capa and floss for the worker (analysis/ghidra/statictools).
-    image: ghcr.io/xore-inc/honeypot-ghidra-statictools@sha256:c2bb0b8335443cd29137e9794396d6acf1a1a0ae40e3f9738008045ae9512f9a
+    image: ghcr.io/xore-inc/honeypot-ghidra-statictools@sha256:317c48bc74908e7cbfbd0138c2552a3613dc52e75c5021d27796764d8c2c4e7e
     labels:
       apiary.swarm.migration: ghidra
     read_only: true
@@ -125,7 +123,7 @@ services:
     # Rev·Deck, the analyst chat and workflows the worker drives through
     # REVDECK_API_BASE (http://127.0.0.1:19500, #4078). Triage does not go
     # through it.
-    image: ghcr.io/xore-inc/honeypot-revdeck@sha256:e1ae5b6bda5640bcf5759495a671855d7ec0278a68b58d54cf00bcb3d8229931
+    image: ghcr.io/xore-inc/honeypot-revdeck@sha256:a2c4da9cf37f0eb2d327d06396e2dab7e9d06a7e86e5a0ac1ecc4d53dac4c11c
     labels:
       apiary.swarm.migration: ghidra
     read_only: true

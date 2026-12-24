@@ -18,8 +18,7 @@ stack:
   subnet: 10.200.5.0/24
   header: |
     #3593 (phase 6): the DICOM decoy as the first sensor stack, pinned to the
-    homeserver. Same container as arcane/home/honeypot-dicompot/compose.yml,
-    which stays defined as the rollback (see README.md next to this file).
+    homeserver. Same container as under Compose before.
 
     Differences a stack forces, and what covers them:
     - The port publishes in `mode: host` on every node address (Compose bound

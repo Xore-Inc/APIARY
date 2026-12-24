@@ -6,7 +6,7 @@ blocklists via their APIs.
 > **Status:** built. `arcane/home/honeypot-utilities/reporter/` (Go, not the
 > Python layout sketched below --
 > that part of this plan is superseded) is a real service in
-> `arcane/home/honeypot-utilities/compose.yml`. Phase 1
+> `swarm/stacks/utilities/stack.yml`. Phase 1
 > ([#68](https://github.com/Xore/APIARY/issues/68)) and Phase 2
 > ([#69](https://github.com/Xore/APIARY/issues/69)) are both closed.
 > Phase 3-4 (reputation validation, operator observability) is
