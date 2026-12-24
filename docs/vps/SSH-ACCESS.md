@@ -1,5 +1,8 @@
 # VPS admin SSH access — key inventory
 
+The daemon settings, the limits on the public port and how a ban is lifted are in
+[`ops/ssh/README.md`](../../ops/ssh/README.md). This page lists the keys.
+
 There is no installer or provisioning script that manages
 `/root/.ssh/authorized_keys` on the VPS. It is edited by hand, which is how it
 drifted (#2860): the workstation's admin key was rotated on 2026-08-31 (new

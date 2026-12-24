@@ -116,92 +116,17 @@ MANIFEST_PATH = (
 #     happens to carry a top-level compose.yml (this repo's own), which is
 #     what made it look like a stack directory to a naive glob.
 KNOWN_NON_PROJECT_DIRS = {"honeypot-arcane", "apiary"}
-# #3129: llm-worker is still a manifest entry with a persistent restart
-# policy (not retired), but its single container has been deliberately kept
-# down since #3023 -- it was issuing a competing /api/chat against the same
-# Ollama instance the #1947 benchmark sweep needs cold, so the sweep owner
-# gated it off until the benchmark run releases it. That is an operator
-# decision, not the "torn down" shape retired_projects() (and #3040's Gate 1
-# below) exist to tell apart from real drift. #3040's own scope asked for
-# exactly this mechanism -- "Retired/intentionally-absent services need an
-# explicit allowlist with a reason, the same shape isolation-audit.sh
-# already uses for its known-gap WARN tier" -- so this is the allowlist that
-# issue specified, keyed by project name so it only ever silences this
-# specific, documented absence. Do not add a second entry here
-# without an equally-documented operator decision: that is exactly the
-# blanket "no sibling, don't alarm" rule #3040 removed.
-EXPECTED_ABSENT_WHILE = {
-    "llm-worker": "#3023 sweep-owner-gated for the #1947 benchmark run; stays down until the operator releases it",
-}
 
 # #3361: stacks that are version-controlled under arcane/home/<name>/ but
 # deliberately NOT in the always-on production manifest -- they are brought up
 # on demand for a benchmark/eval run and torn down after, so "deployed, not in
 # the manifest" is their normal running state, not the retired-but-not-torn-down
-# drift retired_projects() looks for. Keyed by name with the reason, same shape
-# and same rule as EXPECTED_ABSENT_WHILE above: one documented entry per
-# operator decision, never a blanket "no manifest entry, don't alarm".
+# drift retired_projects() looks for. Keyed by name with the reason: one
+# documented entry per operator decision, never a blanket "no manifest entry,
+# don't alarm".
 KNOWN_ONDEMAND_STACKS = {
     "rex86-eval": "#847/#3345 on-demand REx86 evaluation stack; version-controlled at arcane/home/rex86-eval/ but run only during an eval and intentionally kept out of home-production.json",
 }
-
-# #3744: compose services that were deliberately moved to a Swarm service. The
-# compose definition stays in the file (rollback path, or the override that
-# profile-gates it only exists in a second compose file the sweep does not
-# merge), so the sweep would report "zero containers" for it forever. Keyed by
-# (project, compose service) with the Swarm service that took over; one
-# documented entry per migration, never a blanket rule. The Swarm service is
-# checked when `docker service ls` answers on this host: a migrated service
-# whose Swarm replacement is not at full replicas is still reported, and when
-# the host cannot answer (not a Swarm manager) the allowlist entry is trusted.
-SWARM_MIGRATED = {
-    ("apiary-dashboard", "oidc-sessions"): (
-        "dashboard-sessions_valkey",
-        "#4235/#3744: the OIDC session store runs as a Swarm service; the dashboard reaches it "
-        "through oidc-sessions-relay, the compose service is rollback-only",
-    ),
-}
-
-
-def swarm_service_state(swarm_service: str) -> bool | None:
-    """True when the Swarm service exists at full replicas, False when it
-    exists but is short of replicas (or absent), None when this host cannot
-    answer (docker missing, not a manager, daemon error)."""
-    try:
-        out = subprocess.run(
-            [
-                "docker",
-                "service",
-                "ls",
-                "--filter",
-                f"name={swarm_service}",
-                "--format",
-                "{{.Name}} {{.Replicas}}",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if out.returncode != 0:
-        return None
-    for line in out.stdout.splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and parts[0] == swarm_service:
-            have, _, want = parts[1].partition("/")
-            return have.isdigit() and want.isdigit() and int(want) > 0 and int(have) >= int(want)
-    return False
-
-
-def swarm_migrated_ok(project: str, service: str) -> bool:
-    """True when (project, service) is a documented Swarm migration whose
-    replacement is healthy or cannot be checked from this host."""
-    entry = SWARM_MIGRATED.get((project, service))
-    if entry is None:
-        return False
-    state = swarm_service_state(entry[0])
-    return state is None or state
 
 
 def fail(msg: str) -> None:
@@ -363,11 +288,12 @@ def arcane_image_drift(stacks_root: Path) -> str | None:
 
 
 # #2764: fixed deployed path, not this checkout's sibling file -- the
-# sudoers NOPASSWD grant (scripts/github-ci-runner/install-ci-runner.sh)
+# sudoers NOPASSWD grant (scripts/github-ci-runner/install-deploy-runner.sh)
 # matches this exact interpreter + script path, and a self-hosted runner's
 # checkout directory is not guaranteed stable the way this root-owned
 # install location is. scripts/compose-project-state.py is that same file's
-# source of truth -- re-run install-ci-runner.sh after changing it.
+# source of truth -- re-run install-deploy-runner.sh
+# --helpers-only after changing it.
 PRIVILEGED_HELPER = "/opt/github-ci-runner-helpers/compose-project-state.py"
 
 
@@ -675,17 +601,7 @@ def sweep(
             svc for svc, restart in services.items() if restart in PERSISTENT_RESTART_POLICIES
         }
         missing = expected_persistent - has_any_container
-        missing = {svc for svc in missing if not swarm_migrated_ok(name, svc)}
         if not missing:
-            continue
-
-        # #3129: an operator-gated deliberate absence, distinct from both
-        # "retired" (no manifest entry at all) and ordinary drift. Checked
-        # before the sibling logic below since llm-worker structurally never
-        # has a sibling either way -- this is not a re-run of #3040's removed
-        # blanket rule, it only matches the one named project in
-        # EXPECTED_ABSENT_WHILE.
-        if name in EXPECTED_ABSENT_WHILE:
             continue
 
         # #3040: the old rule suppressed *every* project with no sibling
@@ -742,16 +658,9 @@ def sweep(
 FAILING_STREAK_DURATION_THRESHOLD_S = int(
     os.environ.get("FAILING_STREAK_DURATION_THRESHOLD_S", str(60 * 60))
 )
-# REVIEW-A/#3030: /tmp is sticky (mode-protected against other users
-# deleting your files) but a file inside it is still owned by whichever of
-# the four github-ci-runner{,-2,-3,-4} users happened to create it, at
-# whatever mode that user's umask left it -- confirmed live at 0644 owned by
-# a single user, EACCES for every other runner's write. install-ci-runner.sh
-# provisions this dir mode 2775 root:compose-drift-ro (same group every
-# runner user is already in for the privileged sudo helper) so any runner
-# can create or update the file; _save_streak_state() below still chmods
-# each write explicitly since the setgid bit only fixes new files' group
-# ownership, not their permission bits.
+# REVIEW-A/#3030: not in /tmp, where the file belongs to whichever account
+# wrote it first. install-deploy-runner.sh gives this directory to the
+# deployment runner's account, which runs the watch.
 FAILING_STREAK_STATE_FILE = Path(
     os.environ.get(
         "FAILING_STREAK_STATE_FILE", "/var/lib/compose-drift-watch/failing-streak-state.json"

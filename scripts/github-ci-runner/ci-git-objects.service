@@ -1,0 +1,16 @@
+[Unit]
+Description=Update the runners' local copy of main's git objects (#5184)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ci-git-objects
+ExecStart=/opt/github-ci-runner-helpers/git-objects-update.sh
+TimeoutStartSec=10min
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/github-runner-data/git-objects

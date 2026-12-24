@@ -42,5 +42,4 @@ existing path.
 
 ## Rollback
 
-`ops/swarm/stackctl.py pause host-gateway`, or `remove --yes`. The Compose
-backends on the homeserver keep their own mounts and never depend on it.
+`ops/swarm/stackctl.py pause host-gateway`, or `remove --yes`.

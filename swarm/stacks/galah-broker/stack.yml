@@ -1,6 +1,5 @@
 # #3591: stateless Galah-to-Ollama policy broker. The sensor joins `front`;
 # Ollama is the swarm stack `llm` (#3594), reached on its overlay llm_ollama.
-# The legacy Compose Ollama (rollback) joins `back`.
 services:
   broker:
     image: ghcr.io/xore-inc/honeypot-galah-llm-broker@sha256:c220e13d5a116e3ca46f54b8f1dafa24f76638282881c7d2550cacc6173f0d0d
@@ -17,8 +16,7 @@ services:
     networks:
       front:
         aliases: [galah-llm-broker]
-      # #3594: Ollama is the `llm` stack (alias ollama on llm_ollama). `back`
-      # stays for the rollback, where the legacy Compose Ollama joins it.
+      # #3594: Ollama is the `llm` stack (alias ollama on llm_ollama).
       back: {}
       llm: {}
     read_only: true

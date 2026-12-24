@@ -15,12 +15,10 @@ except ImportError:  # pragma: no cover
 ROOT = Path(__file__).resolve().parents[2]
 
 # stack service -> (Compose file, Compose service)
-SERVICES = {
-    "api": ("arcane/home/honeypot-dashboard-backend/compose.yml", "backend-service"),
-    "mounted": ("arcane/home/honeypot-dashboard/compose.yml", "backend-service-mounted"),
-}
 # Compose variables that become `<NAME>_FILE` secrets (or the entrypoint
 # export, CANARY_SECRET_KEY), or that are empty/unset on the live hosts.
+SERVICES = ("api", "mounted")
+# Secrets, or settings left at their default: never in the service environment.
 SECRET_OR_UNSET = {
     "ELASTICSEARCH_PASSWORD",
     "HONEYPOT_SELF_IPS",
@@ -47,22 +45,10 @@ def load(rel: str) -> dict:
     return yaml.safe_load((ROOT / rel).read_text())
 
 
-def compose_env(svc: dict) -> dict:
-    out = {}
-    for item in svc.get("environment", []):
-        key, _, value = item.partition("=")
-        out[key] = value
-    return out
-
-
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
 class BackendApiStackTest(unittest.TestCase):
     def setUp(self) -> None:
         self.stack = load("swarm/stacks/backend-api/stack.yml")
-
-    def test_compose_services_are_legacy(self) -> None:
-        for name, (compose, service) in SERVICES.items():
-            self.assertEqual(load(compose)["services"][service].get("profiles"), ["legacy"], name)
 
     def test_pinned_to_the_homeserver(self) -> None:
         deploy = self.stack["x-deploy-common"]
@@ -94,23 +80,6 @@ class BackendApiStackTest(unittest.TestCase):
         self.assertIn(
             "/run/secrets/canary_secret_key", " ".join(self.stack["services"]["api"]["entrypoint"])
         )
-
-    def test_every_compose_setting_is_carried(self) -> None:
-        for name, (compose, service) in SERVICES.items():
-            old = compose_env(load(compose)["services"][service])
-            new = self.stack["services"][name]["environment"]
-            for key in old:
-                if key in SECRET_OR_UNSET:
-                    continue
-                self.assertIn(key, new, f"{name} lost {key}")
-
-    def test_same_mount_targets_as_compose(self) -> None:
-        for name, (compose, service) in SERVICES.items():
-            old = set()
-            for m in load(compose)["services"][service].get("volumes", []):
-                old.add(m["target"] if isinstance(m, dict) else m.split(":")[1])
-            new = {m["target"] for m in self.stack["services"][name]["volumes"]}
-            self.assertEqual(new, old, name)
 
     def test_the_dashboard_stack_joins_bff(self) -> None:
         # Group 6: the dashboard stack joins bff itself (no overlay-attach line).

@@ -131,6 +131,9 @@ class BackupEssentialsTest(unittest.TestCase):
         env = {
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "HOME": str(self.tmp),
+            # Without it every test talks to the one agent in /run/user/<uid>,
+            # and two that start it at the same moment get in each other's way.
+            "GNUPGHOME": str(self._gnupg()),
             "HOMESERVER_SSH": "fake-hs",
             "VPS_SSH": "fake-vps",
             "DEST_SERVER_USB": str(self.dest["srv"]),
@@ -343,6 +346,9 @@ class BackupEssentialsTest(unittest.TestCase):
         env = {
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "HOME": str(self.tmp),
+            # Without it every test talks to the one agent in /run/user/<uid>,
+            # and two that start it at the same moment get in each other's way.
+            "GNUPGHOME": str(self._gnupg()),
             "HOMESERVER_SSH": "fake-hs",
             "DEST_SERVER_USB": str(self.dest["srv"]),
             "REPO_DIR": str(self.tmp / "no-checkout"),

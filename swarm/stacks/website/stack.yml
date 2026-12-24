@@ -1,0 +1,70 @@
+# #5167: the project's front page as a stack pinned to the edge node.
+#
+# - Plain files behind a small web server, made and checked in
+#   Xore-Inc/apiary-website (private, and so is its image: the pull uses the
+#   registry credential Arcane has for every private image).
+# - No port is published. Traefik reaches it on vps-edge_proxy under the alias
+#   `apiary-website` (router `website` in vps/traefik/dynamic.yml, one exact
+#   host name), so Traefik needs no new network and no restart.
+# - endpoint_mode dnsrr: one replica, so the alias is the task's own address
+#   (the reason is in ../vps-edge/README.md, #4984 and #4998).
+
+services:
+  web:
+    image: ghcr.io/xore-inc/apiary-website:sha-263b88e@sha256:61b86c3fb8f8681587dcf22325e4fc70df3a2c78963cdc7ab920e0afd7a2d8eb
+    read_only: true
+    cap_drop: [ALL]
+    volumes:
+      # The server's pid file and its (unused) temporary folders.
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 1048576
+          mode: 01777
+    networks:
+      proxy:
+        aliases: [apiary-website]
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      mode: replicated
+      replicas: 1
+      endpoint_mode: dnsrr
+      placement:
+        constraints:
+          # Beside Traefik: a page view never crosses the tunnel.
+          - node.labels.edge == true
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 32M
+          pids: 16
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 60s
+        failure_action: rollback
+        max_failure_ratio: 0
+        order: start-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 60s
+        failure_action: pause
+        order: start-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "static page: a pause only makes the front page answer 502"
+
+networks:
+  proxy:
+    external: true
+    name: vps-edge_proxy

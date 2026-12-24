@@ -534,7 +534,10 @@ fn status_error(status: reqwest::StatusCode, body: &str) -> io::Error {
 }
 
 fn transport_error(error: reqwest::Error) -> io::Error {
-    io::Error::other(format!("host gateway unreachable: {error}"))
+    // Callers put this text into answers and run records; the address the
+    // request failed on goes to the log only.
+    tracing::warn!(error = %error, "host gateway request failed");
+    io::Error::other("host gateway unreachable")
 }
 
 impl Remote {

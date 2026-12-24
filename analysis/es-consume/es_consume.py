@@ -54,14 +54,10 @@ advance_checkpoint's ordering argument (everything already read sorts at or
 before anything not yet read, so advancing only as far as what's in hand
 cannot skip anything -- the remainder arrives on the next poll).
 
-Contract tests: analysis/es-consume/tests/test_es_consume.py (canonical),
-ml-worker/tests/test_es_consume_vendoring.py (copy validity), and
-arcane/home/honeypot-attacker-identity-worker/attacker-identity-worker/
-esconsume_test.go drive the SAME fixture stream
-(analysis/es-consume/fixtures/es-consume-parity.json) through this module and
-through the Go reference implementation, asserting identical consumed-event
-sequences and identical resulting checkpoints -- behavioural parity across
-languages, the property a vendored-copy byte check cannot give you.
+Contract tests: analysis/es-consume/tests/test_es_consume.py drives the fixture
+stream analysis/es-consume/fixtures/es-consume-parity.json through this module
+and checks the consumed-event sequences and the resulting checkpoints;
+ml-worker/tests/test_es_consume_vendoring.py checks the copy.
 """
 
 # Every vendored copy of this file, canonical first, repo-root-relative.

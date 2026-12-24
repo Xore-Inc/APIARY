@@ -21,17 +21,15 @@ def _read(*parts):
     return (VPS.joinpath(*parts)).read_text(encoding="utf-8")
 
 
-def test_traefik_publishes_no_game_ports():
-    compose = _read("docker-compose.yml")
-    assert '"25565:25565"' not in compose and '"27015:27015/udp"' not in compose
+def test_no_vps_stack_publishes_or_forwards_game_ports():
+    published = []
+    for stack in sorted((REPO / "swarm/stacks").glob("vps-*/stack.yml")):
+        text = stack.read_text(encoding="utf-8")
+        assert "socat-minecraft" not in text and "socat-game-udp" not in text, stack
+        published += re.findall(r"published: (\d+)", text)
+    assert "25565" not in published and "27015" not in published
     # The web publishes stay.
-    assert '"443:443"' in compose and '"80:80"' in compose
-
-
-def test_socat_game_forwards_are_gone():
-    compose = _read("docker-compose.yml")
-    assert "socat-minecraft" not in compose
-    assert "socat-game-udp" not in compose
+    assert "443" in published and "80" in published
 
 
 def test_traefik_static_has_no_game_entrypoints():

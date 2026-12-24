@@ -15,7 +15,7 @@ Two independent silent misconfigurations in honeypot-elk's Arkime services:
    used by Elasticsearch and hp-geoipupdate.
 
 This test pins: config.ini sets an absolute parsersDir and geoLite2* paths
-matching real GeoLite2 filenames; compose.yml mounts both Arkime services'
+matching real GeoLite2 filenames; the elk stack mounts both Arkime services'
 geo volume from analysis/geoip; and geoipupdate fetches a Country edition
 so Arkime's geoLite2Country points at a database dedicated to that purpose
 rather than an unconfirmed City-as-superset assumption.
@@ -26,12 +26,13 @@ import re
 import sys
 
 import pytest
+import yaml
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 ELK_DIR = REPO_ROOT / "arcane" / "home" / "honeypot-elk"
 CONFIG_INI = ELK_DIR / "arkime" / "config.ini"
-ELK_COMPOSE = ELK_DIR / "compose.yml"
-INIT_COMPOSE = REPO_ROOT / "arcane" / "home" / "honeypot-init" / "compose.yml"
+ELK_STACK = REPO_ROOT / "swarm" / "stacks" / "elk" / "stack.yml"
+INIT_STACK = REPO_ROOT / "swarm" / "stacks" / "init" / "stack.yml"
 
 COMMENT_LINE = re.compile(r"^\s*#")
 
@@ -55,8 +56,8 @@ def _ini_value(path, key):
 
 def test_files_exist():
     assert CONFIG_INI.exists(), f"missing {CONFIG_INI}"
-    assert ELK_COMPOSE.exists(), f"missing {ELK_COMPOSE}"
-    assert INIT_COMPOSE.exists(), f"missing {INIT_COMPOSE}"
+    assert ELK_STACK.exists(), f"missing {ELK_STACK}"
+    assert INIT_STACK.exists(), f"missing {INIT_STACK}"
 
 
 def test_parsers_dir_is_absolute():
@@ -90,11 +91,16 @@ def test_no_lingering_dbip_style_geo_filenames():
 
 
 def test_arkime_services_mount_geo_from_the_populated_directory():
-    text = "\n".join(_stripped_lines(ELK_COMPOSE))
-    mounts = re.findall(r"^\s*-\s*(\S+):/opt/arkime/geo:ro\s*$", text, flags=re.MULTILINE)
+    services = yaml.safe_load(ELK_STACK.read_text(encoding="utf-8"))["services"]
+    mounts = [
+        volume["source"]
+        for name in ("arkime-capture", "arkime-viewer")
+        for volume in services[name]["volumes"]
+        if isinstance(volume, dict) and volume["target"] == "/opt/arkime/geo"
+    ]
     assert len(mounts) == 2, (
         f"expected exactly 2 /opt/arkime/geo mounts (capture + viewer) in "
-        f"{ELK_COMPOSE.name}, found {len(mounts)}: {mounts}"
+        f"{ELK_STACK.name}, found {len(mounts)}: {mounts}"
     )
     for source in mounts:
         assert source == "/opt/stacks/apiary/analysis/geoip", (
@@ -105,9 +111,9 @@ def test_arkime_services_mount_geo_from_the_populated_directory():
 
 
 def test_geoipupdate_fetches_a_country_edition():
-    text = "\n".join(_stripped_lines(INIT_COMPOSE))
-    match = re.search(r"GEOIPUPDATE_EDITION_IDS=([^\n\"']*)", text)
-    assert match, f"GEOIPUPDATE_EDITION_IDS not found in {INIT_COMPOSE}"
+    text = "\n".join(_stripped_lines(INIT_STACK))
+    match = re.search(r"GEOIPUPDATE_EDITION_IDS: ([^\n\"']*)", text)
+    assert match, f"GEOIPUPDATE_EDITION_IDS not found in {INIT_STACK}"
     editions = match.group(1).split()
     assert "GeoLite2-Country" in editions, (
         f"Arkime's geoLite2Country points at a GeoLite2-Country.mmdb -- "

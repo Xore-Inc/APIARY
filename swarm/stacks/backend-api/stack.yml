@@ -1,9 +1,8 @@
-# #3592 (#3587 phase E, group 5): the two HTTP services of the Rust backend
-# as a stack pinned to the homeserver, in place. `api` is the Compose
+# #3592 (#3587 phase E, group 5): the two HTTP services of the Rust backend as a
+# stack pinned to the homeserver, in place. `api` is the Compose
 # `backend-service` (hp-apiary-backend, project honeypot-dashboard-backend),
 # `mounted` is `backend-service-mounted` (hp-apiary-backend-mounted, project
-# honeypot-dashboard). Same routes, settings, volumes and host paths; the
-# Compose services stay as the rollback under the legacy profile (README.md).
+# honeypot-dashboard).
 #
 # Moving them to precision behind the host gateway (#3582 D1/D3) is a later,
 # separate step: one change per cutover (plan on #3592).
@@ -29,7 +28,7 @@
 # - `security_opt` is not part of a stack spec; the homeserver runs
 #   daemon-wide no-new-privileges (#3760).
 x-backend-common: &backend-common
-  image: ghcr.io/xore-inc/honeypot-backend-service@sha256:c97705d8375013a37f479676732d178dd41de8ee82e5791a69376410fecf4654
+  image: ghcr.io/xore-inc/honeypot-backend-service@sha256:f5b7b168728aae73646ed34f3b57de840272abfb7e44088a363ed39c6824627f
   cap_drop: [ALL]
 
 x-deploy-common: &deploy-common

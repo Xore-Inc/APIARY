@@ -1,7 +1,5 @@
-# #3595 (#3587 phase H step 5): the VPS's public reverse proxy as a stack
-# pinned to the edge node. Same work as the `traefik` and `traefik-log-rotate`
-# services of vps/docker-compose.yml, which stay defined behind
-# `profiles: [legacy]` as the rollback (README.md).
+# #3595 (#3587 phase H step 5): the VPS's public reverse proxy as a stack pinned
+# to the edge node. Same work as under Compose before.
 #
 # - 80/443 are published long-syntax `mode: host`, never through the ingress
 #   mesh: the mesh would publish them on every node and replace the client's

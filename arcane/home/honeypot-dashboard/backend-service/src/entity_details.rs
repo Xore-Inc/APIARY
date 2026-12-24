@@ -375,16 +375,33 @@ fn fleet_exclusion() -> Vec<Value> {
 /// `events::attacker_ip` reads the same fields.
 const FALLBACK_ADDRESS_FIELDS: &[&str] = &["honeypot.src_ip", "honeypot.data.connection.remote_ip"];
 
+/// `FLEET_CIDRS` as text prefixes, for the fallback fields: they are keywords,
+/// so a CIDR in a `terms` clause would only match itself. The single addresses
+/// (`0.0.0.0`, `::1`, `::`) are listed by `fallback_exclusion`.
+fn fleet_prefixes() -> Vec<String> {
+    let mut prefixes: Vec<String> = ["127.", "10.", "192.168.", "169.254.", "fc", "fd", "fe8", "fe9", "fea", "feb"].map(String::from).to_vec();
+    prefixes.extend((16..32).map(|second| format!("172.{second}.")));
+    prefixes
+}
+
+/// The filter that keeps the fleet's own addresses out of one fallback field.
+fn fallback_exclusion(field: &str) -> Value {
+    let mut own = crate::dashboard::self_addresses();
+    own.extend(["0.0.0.0", "::1", "::"].map(String::from));
+    let mut clauses = vec![json!({"terms": {field: own}})];
+    clauses.extend(fleet_prefixes().into_iter().map(|prefix| json!({"prefix": {field: prefix}})));
+    json!({"bool": {"must_not": clauses}})
+}
+
 /// Distinct-address sub-aggregations: `source.ip`, plus the fallback fields on
 /// rows without one, minus the fleet's own addresses. The total is the largest
 /// of them (a lower bound).
 fn source_card_aggs() -> Vec<(String, Value)> {
-    let own = crate::dashboard::self_addresses();
     let fallback: serde_json::Map<String, Value> = FALLBACK_ADDRESS_FIELDS
         .iter()
         .enumerate()
         .map(|(index, field)| {
-            (format!("f{index}"), json!({"filter": {"bool": {"must_not": [{"terms": {*field: own}}]}}, "aggs": {"v": {"cardinality": {"field": field}}}}))
+            (format!("f{index}"), json!({"filter": fallback_exclusion(field), "aggs": {"v": {"cardinality": {"field": field}}}}))
         })
         .collect();
     vec![
@@ -404,11 +421,10 @@ fn source_total(parent: &Value) -> u64 {
 /// Top-address aggregations named `name` and `name_fb`, merged by
 /// `merged_sources`. The fallback terms leave the fleet's own addresses out.
 fn source_terms_aggs(name: &str, size: u64) -> Vec<(String, Value)> {
-    let own = crate::dashboard::self_addresses();
     let fallback: serde_json::Map<String, Value> = FALLBACK_ADDRESS_FIELDS
         .iter()
         .enumerate()
-        .map(|(index, field)| (format!("f{index}"), json!({"terms": {"field": field, "size": size, "exclude": own}})))
+        .map(|(index, field)| (format!("f{index}"), json!({"filter": fallback_exclusion(field), "aggs": {"v": {"terms": {"field": field, "size": size}}}})))
         .collect();
     vec![
         (name.to_string(), json!({"terms": {"field": "source.ip", "size": size}})),
@@ -430,7 +446,7 @@ fn merged_sources(parent: &Value, name: &str, size: usize) -> Vec<(String, u64)>
     };
     add(&parent[name]);
     for index in 0..FALLBACK_ADDRESS_FIELDS.len() {
-        add(&parent[format!("{name}_fb")][format!("f{index}")]);
+        add(&parent[format!("{name}_fb")][format!("f{index}")]["v"]);
     }
     let mut rows: Vec<(String, u64)> = counts.into_iter().collect();
     rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -1051,13 +1067,18 @@ pub async fn ioc_catalog(State(state): State<AppState>, Query(query): Query<IocC
     if size == 0 || size > CATALOG_MAX_SIZE {
         return Err((StatusCode::BAD_REQUEST, format!("size must be 1-{CATALOG_MAX_SIZE}")));
     }
-    let defs: Vec<&'static IocKindDef> = match query.kind.as_deref().map(str::trim).filter(|kind| !kind.is_empty()) {
+    let mut defs: Vec<&'static IocKindDef> = match query.kind.as_deref().map(str::trim).filter(|kind| !kind.is_empty()) {
         Some(kind) => vec![ioc_kind(kind).ok_or((StatusCode::BAD_REQUEST, format!("unknown ioc kind '{kind}'")))?],
         None => IOC_KINDS.iter().collect(),
     };
     let q = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
     if q.is_some_and(|q| q.len() > 256) {
         return Err((StatusCode::BAD_REQUEST, "q too long".into()));
+    }
+    if q.is_some() && crate::credential_view::accounts_only() {
+        // A viewer's answer has no credential and password rows, so a
+        // viewer's text is not looked up in them either.
+        defs.retain(|def| !def.secret);
     }
     let body = catalog_body(&range, &defs, q, size);
     // #3910: the dashboard's catalog request (every kind, `range=30d`,
@@ -1555,10 +1576,22 @@ fn event_item(hit: &Value) -> Option<Value> {
     } else if row.kind == Some("download") && !pivots.shasum.is_empty() {
         timeline_item(id, at, "capture", format!("Payload captured: {}…", short(&pivots.shasum)), detail, severity, format!("/payloads/{}", pivots.shasum))
     } else {
-        let title = if row.detail.is_empty() { row.kind.unwrap_or("event").to_string() } else { row.detail.clone() };
+        // The title is the recorded line itself when the event has one: the
+        // item says so (`recorded`) and carries the line's reading (#5133),
+        // whose offsets then count into the title. A title that is only the
+        // kind of the event is ours, and has neither.
+        let recorded = !row.detail.is_empty();
+        let title = if recorded { row.detail.clone() } else { row.kind.unwrap_or("event").to_string() };
         let service = [row.proto.to_uppercase(), row.port.clone()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
         let detail = if service.is_empty() { detail } else { format!("{detail} · {service}") };
-        timeline_item(id, at, "event", title, detail, severity, format!("/events/{id}"))
+        let mut item = timeline_item(id, at, "event", title, detail, severity, format!("/events/{id}"));
+        if recorded {
+            item["recorded"] = json!(true);
+            if let Some(reading) = &row.reading {
+                item["reading"] = json!(reading);
+            }
+        }
+        item
     };
     Some(item)
 }
@@ -2613,7 +2646,7 @@ mod tests {
                 "first": {"value_as_string": "2026-10-01T00:00:00.000Z"}, "last": {"value_as_string": "2026-10-09T10:00:00.000Z"},
                 "sensors": {"buckets": [{"key": "cowrie", "doc_count": 3}]},
                 "sources": {"buckets": [{"key": "203.0.113.7", "doc_count": 2}]},
-                "sources_fb": {"f0": {"buckets": [{"key": "198.51.100.9", "doc_count": 1}]}, "f1": {"buckets": []}},
+                "sources_fb": {"f0": {"v": {"buckets": [{"key": "198.51.100.9", "doc_count": 1}]}}, "f1": {"v": {"buckets": []}}},
                 "count_sources": {"value": 1}, "count_sources_fb": {"f0": {"v": {"value": 2}}, "f1": {"v": {"value": 0}}},
                 "sessions": {"buckets": [{"key": "s1", "doc_count": 3, "first": {"value_as_string": "a"}, "last": {"value_as_string": "b"}}]},
                 "session_count": {"value": 1}
@@ -2803,6 +2836,31 @@ mod tests {
         let item = event_item(&login).unwrap();
         assert_eq!(item["kind"], "event");
         assert!(item["detail"].as_str().unwrap().starts_with("203.0.113.7 · cowrie"));
+        // The title is the recorded line: the item says so and carries the
+        // line's reading, with offsets that lie inside the title (#5133).
+        assert_eq!(item["recorded"], true);
+        let title = item["title"].as_str().unwrap();
+        let clauses = item["reading"]["clauses"].as_array().expect("a refused sign-in has a reading");
+        assert!(!clauses.is_empty());
+        for clause in clauses {
+            assert!(clause["rule"].as_str().is_some_and(|rule| !rule.is_empty()));
+            if let (Some(start), Some(end)) = (clause["start"].as_u64(), clause["end"].as_u64()) {
+                assert!(start < end && end as usize <= title.encode_utf16().count(), "the marked part lies inside the title");
+            }
+        }
+        // An alert's title is the signature, a capture's and a canary's are
+        // our words: none of them is a recorded line, none has a reading.
+        for other in [&alert, &capture, &canary] {
+            let item = event_item(other).unwrap();
+            assert!(item.get("recorded").is_none() && item.get("reading").is_none(), "{}", item["kind"]);
+        }
+        // An event without a line of its own is titled by its kind: ours.
+        let bare = json!({"_id": "b1", "_source": {"@timestamp": "2026-10-09T10:00:04Z", "event": {"sensor": "unknown-sensor"}, "source": {"ip": "203.0.113.7"}}});
+        if let Some(item) = event_item(&bare) {
+            if item["title"] == "event" {
+                assert!(item.get("recorded").is_none() && item.get("reading").is_none());
+            }
+        }
         assert!(event_item(&json!({"_id": "x", "_source": {}})).is_none(), "a hit without a timestamp is skipped");
     }
 
@@ -2900,9 +2958,9 @@ mod tests {
     fn scope_result() -> Value {
         json!({"aggregations": {
             "sources": {"buckets": [{"key": "203.0.113.7", "doc_count": 30}, {"key": "203.0.113.9", "doc_count": 3}]},
-            "sources_fb": {"f0": {"buckets": [{"key": "198.51.100.4", "doc_count": 2}]}, "f1": {"buckets": []}},
+            "sources_fb": {"f0": {"v": {"buckets": [{"key": "198.51.100.4", "doc_count": 2}]}}, "f1": {"v": {"buckets": []}}},
             "addresses": {"buckets": [{"key": "203.0.113.7", "doc_count": 30}, {"key": "203.0.113.9", "doc_count": 3}]},
-            "addresses_fb": {"f0": {"buckets": []}, "f1": {"buckets": []}},
+            "addresses_fb": {"f0": {"v": {"buckets": []}}, "f1": {"v": {"buckets": []}}},
             "sessions": {"buckets": [{"key": "s1", "doc_count": 5, "last": {"value_as_string": "2026-10-09T10:00:00Z"}}, {"key": "s2", "doc_count": 1}]},
             "payloads": {"buckets": [{"key": "aaaa", "doc_count": 4}, {"key": "bbbb", "doc_count": 2}]},
             "fingerprints": {"v": {"buckets": [
@@ -2924,7 +2982,7 @@ mod tests {
         assert_eq!(merged, vec![("203.0.113.7".to_string(), 30), ("203.0.113.9".to_string(), 3), ("198.51.100.4".to_string(), 2)]);
         assert_eq!(merged_sources(&scope_result()["aggregations"], "sources", 2).len(), 2);
         let fallback_terms = rendered(&source_terms_aggs("sources", 10)[1].1);
-        assert!(fallback_terms.contains("\"exclude\"") && fallback_terms.contains("10.8.0.1"), "the tunnel peer is never listed: {fallback_terms}");
+        assert!(fallback_terms.contains("\"must_not\"") && fallback_terms.contains("10.8.0.1"), "the tunnel peer is never listed: {fallback_terms}");
     }
 
     #[test]
@@ -2933,6 +2991,29 @@ mod tests {
         assert_eq!(source_total(&json!({})), 0);
         let fallback = rendered(&source_card_aggs()[1].1);
         assert!(fallback.contains("10.8.0.1"), "fleet peer is not a source: {fallback}");
+    }
+
+    /// The fallback fields are keywords, so the fleet's ranges are left out by
+    /// prefix: every range of `FLEET_CIDRS` has to be covered.
+    #[test]
+    fn fallback_addresses_leave_out_the_fleets_ranges() {
+        let prefixes = fleet_prefixes();
+        let listed = |ip: &str| !prefixes.iter().any(|prefix| ip.starts_with(prefix.as_str()));
+        for ip in ["127.0.0.1", "10.8.0.1", "172.16.0.9", "172.31.255.1", "192.168.42.15", "169.254.1.1", "fc00::1", "fd12::1", "fe80::1", "febf::1"] {
+            assert!(!listed(ip), "{ip} is ours");
+            assert!(crate::events::is_fleet_address(ip), "{ip}");
+        }
+        for ip in ["203.0.113.7", "172.15.0.1", "172.32.0.1", "100.64.0.1", "11.0.0.1", "192.169.0.1", "2001:db8::1", "fec0::1"] {
+            assert!(listed(ip), "{ip} is not ours");
+        }
+        for aggs in [source_card_aggs()[1].1.clone(), source_terms_aggs("sources", 10)[1].1.clone()] {
+            for index in 0..FALLBACK_ADDRESS_FIELDS.len() {
+                let field = FALLBACK_ADDRESS_FIELDS[index];
+                let clauses = rendered(&aggs["aggs"][format!("f{index}")]["filter"]);
+                assert!(clauses.contains(&format!("{{\"prefix\":{{\"{field}\":\"192.168.\"}}}}")), "{clauses}");
+                assert!(clauses.contains("\"::1\""), "{clauses}");
+            }
+        }
     }
 
     #[test]
@@ -3018,8 +3099,8 @@ mod tests {
     #[test]
     fn stage_two_groups_label_each_shared_pivot() {
         let shared = json!({"aggregations": {
-            "payload": {"v": {"buckets": [{"key": "198.51.100.1", "doc_count": 4}]}, "v_fb": {"f0": {"buckets": []}, "f1": {"buckets": []}}},
-            "subnet": {"v": {"buckets": []}, "v_fb": {"f0": {"buckets": [{"key": "203.0.113.8", "doc_count": 2}]}, "f1": {"buckets": []}}}
+            "payload": {"v": {"buckets": [{"key": "198.51.100.1", "doc_count": 4}]}, "v_fb": {"f0": {"v": {"buckets": []}}, "f1": {"v": {"buckets": []}}}},
+            "subnet": {"v": {"buckets": []}, "v_fb": {"f0": {"v": {"buckets": [{"key": "203.0.113.8", "doc_count": 2}]}}, "f1": {"v": {"buckets": []}}}}
         }});
         let groups = shared_groups(&Entity::Ip("203.0.113.7".into()), &shared);
         let by_label = |label: &str| groups.iter().find(|g| g["label"] == label).unwrap()["items"].as_array().unwrap().clone();
