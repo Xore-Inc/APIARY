@@ -1,0 +1,38 @@
+{
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {"title": "APIARY at a glance", "quality_profile": "showcase", "description": "Attacks reach the sensors through the port relay on the public server. Sensors write log files, a pipeline adds the real address, and Elasticsearch stores the events. The dashboard asks the backend API, which queries Elasticsearch and sends file hashes to the analysis lab."},
+ "components": [
+  {"id": "attackers", "type": "external", "label": "Attackers", "sublabel": "scans, logins, malware", "pos": [290, 30], "size": [190, 60], "narrow": [12, 20], "narrow_size": [152, 60]},
+  {"id": "analyst", "type": "external", "label": "Analyst", "sublabel": "works in a browser", "pos": [580, 30], "size": [190, 60], "narrow": [188, 20], "narrow_size": [152, 60]},
+  {"id": "netmon", "type": "security", "label": "Network monitor", "sublabel": "Suricata, Zeek", "pos": [20, 180], "size": [170, 64]},
+  {"id": "portbridge", "type": "cloud", "label": "Port relay", "sublabel": "portbridge", "pos": [290, 180], "size": [190, 64], "narrow": [12, 150], "narrow_size": [152, 60]},
+  {"id": "traefik", "type": "cloud", "label": "Web entrance", "sublabel": "Traefik, HTTPS", "pos": [580, 180], "size": [190, 64], "narrow": [188, 150], "narrow_size": [152, 60]},
+  {"id": "sensors", "type": "backend", "label": "Sensors", "sublabel": "28 decoy services", "pos": [290, 370], "size": [190, 64], "narrow": [12, 310], "narrow_size": [152, 60]},
+  {"id": "dashboard", "type": "frontend", "label": "Dashboard", "sublabel": "sign-in: Keycloak", "pos": [580, 370], "size": [190, 64], "narrow": [188, 310], "narrow_size": [152, 60]},
+  {"id": "logs", "type": "database", "label": "Log files", "sublabel": "one folder per sensor", "pos": [290, 500], "size": [190, 64], "narrow": [12, 425], "narrow_size": [152, 60]},
+  {"id": "api", "type": "backend", "label": "Backend API", "sublabel": "all reads and rules", "pos": [580, 500], "size": [190, 64], "narrow": [188, 425], "narrow_size": [152, 60]},
+  {"id": "ship", "type": "messagebus", "label": "Enrich and ship", "sublabel": "real address, Filebeat", "pos": [290, 630], "size": [190, 64], "narrow": [12, 540], "narrow_size": [152, 60]},
+  {"id": "lab", "type": "security", "label": "Analysis lab", "sublabel": "Ghidra, sandbox VMs", "pos": [580, 630], "size": [190, 64], "narrow": [188, 540], "narrow_size": [152, 60]},
+  {"id": "es", "type": "database", "label": "Elasticsearch", "sublabel": "events and results", "pos": [290, 770], "size": [190, 72], "narrow": [12, 655], "narrow_size": [152, 64]},
+  {"id": "workers", "type": "backend", "label": "Workers", "sublabel": "attackers, campaigns", "pos": [20, 774], "size": [170, 64], "narrow": [12, 775], "narrow_size": [152, 60]}
+ ],
+ "boundaries": [
+  {"kind": "region", "label": "Public server", "wraps": ["netmon", "portbridge", "traefik"], "pad": 16, "narrow_label": "Public"},
+  {"kind": "region", "label": "Home server: nothing here is open to the internet", "wraps": ["sensors", "dashboard", "logs", "api", "ship", "lab", "es", "workers"], "pad": 16, "narrow_label": "Home server"}
+ ],
+ "connections": [
+  {"from": "attackers", "to": "portbridge", "label": "attacks", "variant": "emphasis"},
+  {"from": "analyst", "to": "traefik", "label": "HTTPS"},
+  {"from": "portbridge", "to": "sensors", "label": "tunnel", "variant": "emphasis"},
+  {"from": "traefik", "to": "dashboard", "label": "tunnel"},
+  {"from": "netmon", "to": "ship", "label": "network logs", "variant": "dashed"},
+  {"from": "sensors", "to": "logs", "label": "write", "variant": "emphasis"},
+  {"from": "logs", "to": "ship", "label": "read", "variant": "emphasis"},
+  {"from": "ship", "to": "es", "label": "index", "variant": "emphasis"},
+  {"from": "workers", "to": "es", "label": "read, write"},
+  {"from": "dashboard", "to": "api", "label": "asks"},
+  {"from": "api", "to": "lab", "label": "file hash only", "variant": "security"},
+  {"from": "api", "to": "es", "label": "query"}
+ ]
+}
