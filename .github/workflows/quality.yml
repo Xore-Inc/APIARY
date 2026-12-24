@@ -946,6 +946,11 @@ jobs:
           # close/rename/reopen rotation actually fires.
           python arcane/home/honeypot-conpot/conpot/tests/test_json_log_rotation_patch.py
 
+      - name: Conpot connection limits patch
+        if: ${{ !cancelled() }}
+        run: |
+          python arcane/home/honeypot-conpot/conpot/tests/test_conn_limit_patch.py
+
       - name: Galah JSON log rotation patch (#2892)
         if: ${{ !cancelled() }}
         run: |

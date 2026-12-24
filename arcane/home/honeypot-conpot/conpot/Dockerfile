@@ -59,6 +59,11 @@ RUN python3 /tmp/persona_patch.py && rm /tmp/persona_patch.py
 COPY proxy_patch.py /tmp/proxy_patch.py
 RUN python3 /tmp/proxy_patch.py && rm /tmp/proxy_patch.py
 
+# conn_limit_patch.py bounds threads, per-source connections and connection
+# age in the same accept loop; it needs proxy_patch.py applied first.
+COPY conn_limit_patch.py /tmp/conn_limit_patch.py
+RUN python3 /tmp/conn_limit_patch.py && rm /tmp/conn_limit_patch.py
+
 COPY s7comm_patch.py /tmp/s7comm_patch.py
 RUN python3 /tmp/s7comm_patch.py && rm /tmp/s7comm_patch.py
 
