@@ -19,6 +19,7 @@ Not covered: what a shell, Go or Rust test does in its own process.
 from __future__ import annotations
 
 import atexit
+import functools
 import os
 import re
 import shutil
@@ -35,9 +36,17 @@ LIVE_PATH = re.compile(
 # The networks a host-side tool joins to reach the live store and job queue.
 LIVE_NETWORKS = {"apiary-es", "honeynet"}
 
+# The calls that only look raise no audit event. Without a wrapper, exists(),
+# is_dir() and is_file() on a live path would pass wherever the path is absent,
+# and a test would fail only on a machine that happens to have it.
+_LOOKING = ("stat", "lstat", "access", "statvfs", "readlink")
+
 # Audit event -> positions of its path arguments.
 _PATH_EVENTS = {
     "open": (0,),
+    "os.chdir": (0,),
+    "os.getxattr": (0,),
+    "os.listxattr": (0,),
     "os.chmod": (0,),
     "os.chown": (0,),
     "os.link": (0, 1),
@@ -118,6 +127,27 @@ def _hook(event: str, args: tuple) -> None:
             _report(event, found)
 
 
+def _watch(name: str) -> None:
+    real = getattr(os, name)
+
+    @functools.wraps(real)
+    def watched(path, *args, **kwargs):
+        if is_live(path):
+            _report(f"os.{name}", str(path))
+        return real(path, *args, **kwargs)
+
+    # shutil and others ask these sets what the function they hold can do.
+    for supported in (
+        os.supports_dir_fd,
+        os.supports_effective_ids,
+        os.supports_fd,
+        os.supports_follow_symlinks,
+    ):
+        if real in supported:
+            supported.add(watched)
+    setattr(os, name, watched)
+
+
 def _fail_at_exit() -> None:
     if _touched:
         sys.stdout.flush()
@@ -128,6 +158,8 @@ def _fail_at_exit() -> None:
 def activate() -> None:
     atexit.register(_fail_at_exit)
     sys.addaudithook(_hook)
+    for name in _LOOKING:
+        _watch(name)
 
 
 def install(site_packages: Path) -> None:
