@@ -65,7 +65,7 @@ User names, commands, file names and answers from a language model can all conta
 ## Where the admin tools live
 
 - **Keycloak's admin console, its admin API and the `master` realm** are not public. They answer only on the home server's WireGuard address; the public server's Traefik forwards the public realm only. See [Keycloak operations](../KEYCLOAK-OPERATIONS.md).
-- **Admin SSH** accepts keys only. Where a host allows it, one account may also sign in with a password, and only from the home network. Root never signs in with a password. X11 and agent forwarding are off, and port forwarding is open to named accounts only. The admin service does not listen on port 22, which belongs to the decoy. Details: [SSH on our hosts](../../ops/ssh/README.md) and [signing in to the public server](../vps/SSH-ACCESS.md).
+- **Admin SSH** signs in with keys. X11 and agent forwarding are off, and port forwarding is open to named accounts only. The admin service does not listen on port 22, which belongs to the decoy. Details: [signing in to the public server](../vps/SSH-ACCESS.md).
 
 ## Secrets and supply chain
 
