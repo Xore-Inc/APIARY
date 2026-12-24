@@ -159,4 +159,3 @@ llm-worker/docker-compose.production-session-canary.yml # removed in #3956; cite
 ml-worker/docker-compose.yml # removed in #3956; cited in era records
 sandbox/cape/compose.yml # removed in #3956; cited in era records
 scripts/honeypot-pause.sh # removed in #3956; cited in era records
-scripts/quickstart.py # #3498 (iss-3): the quick-start script lands in its own PR; remove this line with that PR
