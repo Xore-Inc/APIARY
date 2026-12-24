@@ -292,12 +292,16 @@ func redisHGetAll(addr, key string) (map[string]string, error) {
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
-		conn, err := net.DialTimeout("tcp", "127.0.0.1:8083", 2*time.Second)
+		conn, err := net.DialTimeout("tcp", getenv("HEALTH_ADDR", "127.0.0.1:8083"), 2*time.Second)
 		if err != nil {
 			os.Exit(1)
 		}
 		conn.Close()
 		return
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "-edge" {
+		log.Fatal(runEdge())
 	}
 
 	waitForMarker("/markers/log-init.done")

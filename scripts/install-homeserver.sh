@@ -924,24 +924,48 @@ step_clone_repo() {
   fi
 }
 
+MODULE_ORG="https://github.com/Xore-Inc"
 ANALYSIS_DIR="$(dirname "$REPO_DIR")/apiary-analysis"
 
 # A module repository (docs/MODULES.md), checked out beside REPO_DIR at the
-# commit modules/lock.json pins. Its installers run from there.
+# commit modules/lock.json pins. Its installers run from there as root, so the
+# checkout is made new every time and is put in place only when it is exactly
+# the pinned commit. The old folder is moved away first, to <repo>.previous:
+# the installer goes on after a failed step, and must not find it then. Nothing
+# may keep its state in either folder.
 step_module_checkout() {
-  local repo="$1" commit dir
+  local repo="$1" commit dir new
   dir="$(dirname "$REPO_DIR")/$repo"
+  if [[ -e "$dir" ]]; then
+    rm -rf "$dir.previous" && mv -T "$dir" "$dir.previous" || return 1
+  fi
   commit=$(jq -er --arg repo "$repo" '.[$repo].commit' "$REPO_DIR/modules/lock.json") || {
     echo "modules/lock.json does not pin $repo" >&2; return 1
   }
-  if [[ ! -d "$dir/.git" ]]; then
-    mkdir -p "$dir"
-    git -C "$dir" init -q
-    git -C "$dir" remote add origin "https://github.com/Xore-Inc/$repo.git"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || {
+    echo "modules/lock.json pins $repo at something that is not a full commit" >&2; return 1
+  }
+  new=$(mktemp -d "$dir.new.XXXXXX") || return 1
+  if module_checkout_at "$repo" "$commit" "$new" && chmod 0755 "$new" && mv -T "$new" "$dir"; then
+    echo "$repo at $commit in $dir"
+    return 0
   fi
-  with_retry 3 10 git -C "$dir" fetch -q origin "$commit"
-  git -C "$dir" checkout -q --detach "$commit"
-  echo "$repo at $(git -C "$dir" rev-parse HEAD) in $dir"
+  rm -rf "$new"
+  echo "could not check out $repo at its pinned commit $commit" >&2
+  return 1
+}
+
+# Fills an empty folder with exactly this commit. No template, so no hooks.
+# `set -e` does nothing inside a step, so every command stops it by itself.
+module_checkout_at() { # <repository> <commit> <empty folder>
+  local head changed git=(git -c core.hooksPath=/dev/null -C "$3")
+  "${git[@]}" init -q --template= || return 1
+  "${git[@]}" remote add origin "$MODULE_ORG/$1.git" || return 1
+  with_retry 3 10 "${git[@]}" fetch -q --depth 1 --no-tags origin "$2" || return 1
+  "${git[@]}" checkout -q --detach "$2" || return 1
+  head=$("${git[@]}" rev-parse HEAD) || return 1
+  changed=$("${git[@]}" status --porcelain --ignored) || return 1
+  [[ "$head" == "$2" && -z "$changed" ]]
 }
 
 step_host_guards() {
@@ -2342,6 +2366,10 @@ step_ghidra_worker_install() {
   # --skip-pull: step_ollama_model_pull above already pulled the pinned
   # model; re-pulling here would just be a redundant round trip to verify a
   # manifest that's already known current.
+  #
+  # The checkout is made again: analysis-checkout is skipped once it is done,
+  # also when the pin has moved since.
+  step_module_checkout apiary-analysis || return 1
   "$ANALYSIS_DIR/ghidra/install-analysis-host.sh" --stack-dir "" --skip-pull
 }
 

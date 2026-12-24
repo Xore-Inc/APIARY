@@ -44,6 +44,7 @@ def test_bootstrap_list_renders_one_return_per_range(tmp_path):
 
 def test_only_public_interface_and_dnat_flows_to_80_443_are_dropped(tmp_path):
     out = _render(_bootstrap(), tmp_path).stdout.splitlines()
+    out = out[: out.index("*nat")]
     assert "-A APIARY-CF-ORIGIN ! -i eth0 -j RETURN" in out
     drops = [ln for ln in out if ln.endswith("-j DROP")]
     assert len(drops) == 2
@@ -56,6 +57,20 @@ def test_only_public_interface_and_dnat_flows_to_80_443_are_dropped(tmp_path):
     assert max(returns) < first_drop
     # The game ports were retired in #4219; the guard never renders them.
     assert not any("25565" in ln or "27015" in ln for ln in out)
+
+
+def test_everyone_else_is_sent_to_the_token_edge(tmp_path):
+    """#4861: before Docker's jump, only on the public interface and address."""
+    out = _render(_bootstrap(), tmp_path).stdout.splitlines()
+    nat = out[out.index("*nat") :]
+    rules = [ln.removeprefix("-A APIARY-CF-DIRECT ") for ln in nat if ln.startswith("-A ")]
+    assert rules[:2] == ["! -i eth0 -j RETURN", "-m addrtype ! --dst-type LOCAL -j RETURN"]
+    ranges = [ln for ln in _bootstrap().splitlines() if ln and not ln.startswith("#")]
+    assert rules[2:-2] == [f"-s {cidr} -j RETURN" for cidr in ranges]
+    assert rules[-2:] == [
+        "-p tcp --dport 80 -j REDIRECT --to-ports 18480",
+        "-p tcp --dport 443 -j REDIRECT --to-ports 18443",
+    ]
 
 
 def test_guard_ports_are_configurable(tmp_path):
