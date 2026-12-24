@@ -90,15 +90,14 @@ ALLOWED_FILES: dict[str, str] = {
     # high-entropy JWT-shaped run that follows it.
     "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_criticality_rules.py": "captured attacker command line used as a scoring fixture for the criticality rules",
     # Dependency pins and prose. `uec_key_fpr` is a CloudFormation instance
-    # fingerprint (a 40-hex public key id), not a secret; the other three are
-    # a requirements line, a docker image tag and a research-note sentence
-    # that gitleaks' keyword+entropy heuristic reads as a key.
+    # fingerprint (a 40-hex public key id), not a secret; the others are
+    # a requirements line and a docker image tag that gitleaks'
+    # keyword+entropy heuristic reads as a key.
     "sandbox/prepare-linux-base.sh": "uec_key_fpr is a CloudFormation EC2 instance key FINGERPRINT (public half), not a credential",
     "auth-events-worker/requirements.txt": "pinned dependency version line; no credential in this file",
     "arcane/home/honeypot-canarytokens/canarytokens/Dockerfile": "build ARG default naming the canarytoken service; not a credential",
     "analysis/ghidra/benchmarks/evaluate-models.py": "benchmark prose mentioning a model name after the token= keyword",
     "docs/canarytoken-live-fire-checklist.md": "operator checklist documenting the CANARYTOKENS_REF variable by name",
-    "docs/research/2777-litellm-mcp-starlette.md": "research-note prose quoting a CANARYTOKENS_REF= assignment in an example",
     "tests/docs/test_2314_fix.py": "docs regression test fixture asserting on a compose image tag",
     "tests/docs/test_2433_fix.py": "docs regression test fixture asserting on an HP_BIND address",
     # Historical-only findings. These files were deleted from the tree but a
@@ -118,6 +117,7 @@ ALLOWED_FILES: dict[str, str] = {
     "dashboard/scanner_fingerprints_test.go": "deleted with the old dashboard tree; fixture asserting on scanner fingerprint constants",
     "dashboard/problem_reports_test.go": "deleted with the old dashboard tree; fixture asserting on problem-report field names",
     "canarytokens/Dockerfile": "pre-migration copy of the canarytokens Dockerfile; same build ARG as the current one",
+    "docs/research/2777-litellm-mcp-starlette.md": "deleted research note; its prose quotes a CANARYTOKENS_REF= assignment as an example",
     "pihole/dnscrypt-proxy.toml": "deleted with the old pihole stack; a minisign PUBLIC verification key, which is public by definition",
     # ponytail: this is the ONE allowlist entry that is path-wide rather than
     # value-specific, and it is a real ceiling worth stating. The finding is

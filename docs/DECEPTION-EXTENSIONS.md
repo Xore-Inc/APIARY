@@ -121,14 +121,10 @@ than left to be re-derived:
   F3 row of #3180's disposition). No FMC persona, port, compose entry or
   decoy exists in this stack, and none is authorized; the Cisco row above is
   the **ASA** firewall persona and stays ASA (FMC is a different product —
-  per #3180's verified matrix, ASA/FTD/FDM are not it). What an optional
-  non-vulnerable FMC persona would have to satisfy — surface inventory,
-  fidelity, isolation, provenance, maintenance cost, and an explicit
-  out-of-scope list (no auth bypass, no deserialization, no command execution,
-  no network callbacks, no vulnerable FMC image) — is documented in
-  [`docs/research/3214-fmc-inert-persona.md`](research/3214-fmc-inert-persona.md).
-  The build is undecided and the note deliberately does not argue for one: the
-  coverage it would add is attraction and product context, and it
+  per #3180's verified matrix, ASA/FTD/FDM are not it). The rules an
+  optional one would have to follow are in
+  [Decisions](understand/decisions.md). The coverage it would add is attraction
+  and product context, and it
   structurally cannot add bypass-success or policy-change evidence.
 
 ---

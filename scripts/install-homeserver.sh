@@ -2,7 +2,7 @@
 # Unattended homeserver provisioning for APIARY — the Linux-side
 # equivalent of a Windows autounattend.xml. This is the single entry point
 # described in issue #518; it covers everything smoke-test-verified so far
-# (see docs/research/518-smoke-test-research.md) and is expected to grow.
+# (see #518) and is expected to grow.
 #
 # Scope: this script provisions a MANUALLY installed base Ubuntu Server or
 # Rocky Linux 10 system into a running APIARY homeserver (Docker, NVIDIA/GPU
@@ -924,24 +924,49 @@ step_clone_repo() {
   fi
 }
 
+MODULE_ORG="https://github.com/Xore-Inc"
+ANALYSIS_DIR="$(dirname "$REPO_DIR")/apiary-analysis"
 SANDBOX_DIR="$(dirname "$REPO_DIR")/apiary-sandbox"
 
 # A module repository (docs/MODULES.md), checked out beside REPO_DIR at the
-# commit modules/lock.json pins. Its installers run from there.
+# commit modules/lock.json pins. Its installers run from there as root, so the
+# checkout is made new every time and is put in place only when it is exactly
+# the pinned commit. The old folder is moved away first, to <repo>.previous:
+# the installer goes on after a failed step, and must not find it then. Nothing
+# may keep its state in either folder.
 step_module_checkout() {
-  local repo="$1" commit dir
+  local repo="$1" commit dir new
   dir="$(dirname "$REPO_DIR")/$repo"
+  if [[ -e "$dir" ]]; then
+    rm -rf "$dir.previous" && mv -T "$dir" "$dir.previous" || return 1
+  fi
   commit=$(jq -er --arg repo "$repo" '.[$repo].commit' "$REPO_DIR/modules/lock.json") || {
     echo "modules/lock.json does not pin $repo" >&2; return 1
   }
-  if [[ ! -d "$dir/.git" ]]; then
-    mkdir -p "$dir"
-    git -C "$dir" init -q
-    git -C "$dir" remote add origin "https://github.com/Xore-Inc/$repo.git"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || {
+    echo "modules/lock.json pins $repo at something that is not a full commit" >&2; return 1
+  }
+  new=$(mktemp -d "$dir.new.XXXXXX") || return 1
+  if module_checkout_at "$repo" "$commit" "$new" && chmod 0755 "$new" && mv -T "$new" "$dir"; then
+    echo "$repo at $commit in $dir"
+    return 0
   fi
-  with_retry 3 10 git -C "$dir" fetch -q origin "$commit"
-  git -C "$dir" checkout -q --detach "$commit"
-  echo "$repo at $(git -C "$dir" rev-parse HEAD) in $dir"
+  rm -rf "$new"
+  echo "could not check out $repo at its pinned commit $commit" >&2
+  return 1
+}
+
+# Fills an empty folder with exactly this commit. No template, so no hooks.
+# `set -e` does nothing inside a step, so every command stops it by itself.
+module_checkout_at() { # <repository> <commit> <empty folder>
+  local head changed git=(git -c core.hooksPath=/dev/null -C "$3")
+  "${git[@]}" init -q --template= || return 1
+  "${git[@]}" remote add origin "$MODULE_ORG/$1.git" || return 1
+  with_retry 3 10 "${git[@]}" fetch -q --depth 1 --no-tags origin "$2" || return 1
+  "${git[@]}" checkout -q --detach "$2" || return 1
+  head=$("${git[@]}" rev-parse HEAD) || return 1
+  changed=$("${git[@]}" status --porcelain --ignored) || return 1
+  [[ "$head" == "$2" && -z "$changed" ]]
 }
 
 step_host_guards() {
@@ -2297,7 +2322,7 @@ step_ollama_model_pull() {
   # relay on 127.0.0.1:11434 that every consumer's model is present and warn
   # about a gap; a missing model does not fail the install.
   #
-  # The models: the ghidra slot of analysis/ghidra/models/approved-models.json
+  # The models: the ghidra slot of apiary-analysis' ghidra/models/approved-models.json
   # (triage), nomic-embed-text:latest (the dashboard's semantic search,
   # #1236) and galah's LLM_MODEL (swarm/stacks/sensor-galah/stack.yml;
   # without it galah answers HTTP 500 to every request).
@@ -2306,7 +2331,7 @@ step_ollama_model_pull() {
     echo "the llm stack's Ollama does not answer on 127.0.0.1:11434 (ghidra stack relay) -- models not checked"
     return 0
   fi
-  model=$(jq -r '.slots.ghidra.artifact.tag // empty' "$REPO_DIR/analysis/ghidra/models/approved-models.json" 2>/dev/null)
+  model=$(jq -r '.slots.ghidra.artifact.tag // empty' "$ANALYSIS_DIR/ghidra/models/approved-models.json" 2>/dev/null)
   galah_model=$(sed -n 's/^[[:space:]]*-\{0,1\}[[:space:]]*LLM_MODEL[=:][[:space:]]*\(.*\)$/\1/p' \
     "$REPO_DIR/swarm/stacks/sensor-galah/stack.yml" 2>/dev/null | head -1)
   for m in "$model" nomic-embed-text:latest "$galah_model"; do
@@ -2343,7 +2368,11 @@ step_ghidra_worker_install() {
   # --skip-pull: step_ollama_model_pull above already pulled the pinned
   # model; re-pulling here would just be a redundant round trip to verify a
   # manifest that's already known current.
-  "$REPO_DIR/analysis/ghidra/install-analysis-host.sh" --stack-dir "" --skip-pull
+  #
+  # The checkout is made again: analysis-checkout is skipped once it is done,
+  # also when the pin has moved since.
+  step_module_checkout apiary-analysis || return 1
+  "$ANALYSIS_DIR/ghidra/install-analysis-host.sh" --stack-dir "" --skip-pull
 }
 
 step_ml_worker_start() {
@@ -2999,12 +3028,14 @@ run_step technitium-verify "Resolve container and LAN" step_technitium_verify
 run_step host-resolver-order "Point host resolver at Technitium before public DNS" step_host_resolver_order
 
 if [[ "$ENABLE_GPU_STACK" == "true" ]]; then
+  run_step analysis-checkout "Check out apiary-analysis beside $REPO_DIR" step_module_checkout apiary-analysis
   run_step ghidra-start "Check the ghidra stack (#4974)" step_ghidra_stack_start
   run_step ollama-model-pull "Check the llm stack has the pinned models" step_ollama_model_pull
   run_step ghidra-worker-install "Install ghidra-worker.py systemd service" step_ghidra_worker_install
   run_step ml-worker-start "Check the ml-worker stack" step_ml_worker_start
   run_step llm-worker-selftest "Run llm-worker --selftest" step_llm_worker_selftest
 else
+  skip_step analysis-checkout "Check out apiary-analysis beside $REPO_DIR" "ENABLE_GPU_STACK=false"
   skip_step ghidra-start "Check the ghidra stack (#4974)" "ENABLE_GPU_STACK=false"
   skip_step ollama-model-pull "Check the llm stack has the pinned models" "ENABLE_GPU_STACK=false"
   skip_step ghidra-worker-install "Install ghidra-worker.py systemd service" "ENABLE_GPU_STACK=false"

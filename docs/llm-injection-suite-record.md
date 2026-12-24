@@ -2,10 +2,9 @@
 
 > Scope: `llm-worker/injection_suite.py` run against the served local model.
 >
-> Sits beside the [synthetic canary record](llm-synthetic-canary-record.md) and
-> the [production canary record](llm-production-canary-record.md). Those two
-> cover the one-shot #83 phases; this one covers the repeatable corpus added
-> when #3334 noticed that the canary's single injection case was the only thing
+> The one-shot #83 phases (synthetic and production canary) are recorded on
+> #83; this page covers the repeatable corpus added when #3334 noticed that
+> the canary's single injection case was the only thing
 > ever exercised against attacker-written text.
 
 ## What is measured

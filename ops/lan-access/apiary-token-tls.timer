@@ -1,0 +1,10 @@
+[Unit]
+Description=Certificate of the DNS token names, four times a day
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=6h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
