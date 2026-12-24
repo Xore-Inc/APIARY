@@ -669,6 +669,11 @@ Under `enforce`, for requests on the BFF credential:
   stays readable (its kind, memo, time and source) without the token's id and
   management link (`strip_canary_ids`). A share-link open gets
   the same treatment. Usernames stay: they are the analytics.
+- **A list counted by Elasticsearch follows the role where it is built.** A
+  list over a password field is part of an administrator's answer only:
+  `GET /api/v1/sensors/{sensor}/overview` (and the sensor page) asks for it
+  for an administrator, and names it in `admin_only_lists` otherwise. An
+  administrator's answer has no such member.
 - **A stored event is redacted on the way out, on every route**
   (`credential_view::strip_secrets`). Wherever an answer to a viewer holds a
   whole stored event, its `honeypot` record goes through the decoys' rule
@@ -677,8 +682,9 @@ Under `enforce`, for requests on the BFF credential:
   stored documents has nothing to call. A route that builds its own rows from
   them reads the record through `scrub_event`.
   `stored_documents_router_tests.rs` walks every GET operation of
-  `openapi.json` as a viewer over planted documents, so a new route is
-  covered as soon as it is in the contract. An administrator's raw documents
+  `openapi.json` as a viewer over planted documents, which also make the
+  buckets of its aggregations, so a new route or list is covered as soon as
+  it is in the contract. An administrator's raw documents
   are as stored.
 - **A viewer's search reads what a viewer reads** (`viewer_search.rs`). The
   text of `q` on the event list, its facets and exports, and on the store

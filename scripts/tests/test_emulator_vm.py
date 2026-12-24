@@ -118,6 +118,21 @@ class SocketTests(unittest.TestCase):
 
 
 class CheckTests(unittest.TestCase):
+    def setUp(self) -> None:
+        state = mock.patch.object(vm, "output", return_value="exited")
+        self.state = state.start()
+        self.addCleanup(state.stop)
+
+    def test_a_start_under_way_is_not_interrupted(self) -> None:
+        self.state.return_value = "start"
+        with (
+            mock.patch.object(vm, "container_runs") as container,
+            mock.patch.object(vm, "run") as run,
+        ):
+            vm.check()
+        container.assert_not_called()
+        run.assert_not_called()
+
     def test_third_failure_in_a_row_restarts_the_vm(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with (

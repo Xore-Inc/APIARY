@@ -365,7 +365,7 @@ if [ -n "$containers" ]; then
   while IFS=$'\t' read -r name container; do
     [ -z "$name" ] && continue
     is_priv=$(docker inspect "$container" --format '{{.HostConfig.Privileged}}' 2>/dev/null || echo false)
-    if [ "$is_priv" = "true" ] && [ "$name" != "hp-tanner-docker" ]; then
+    if [ "$is_priv" = "true" ]; then
       privileged_others="$privileged_others $name"
     fi
     sock=$(docker inspect "$container" --format '{{range .Mounts}}{{.Source}} {{end}}' 2>/dev/null | grep -o '/var/run/docker.sock' || true)
@@ -384,16 +384,25 @@ if [ -n "$containers" ]; then
       info "$name mounts /var/run/docker.sock (root-equivalent) -- deliberate and permanent: the deploy control plane cannot create containers on this host without it. Reported, not failed; see CAP_EXCEPTIONS below, which depends on this line existing"
     elif [ -n "$sock" ]; then
       case "$name" in
-        hp-tanner-docker | hp-services-adapter | hp-autoheal | hp-docker-socket-proxy) : ;;
+        hp-services-adapter | hp-autoheal | hp-docker-socket-proxy) : ;;
         backend-workers_services-adapter | utilities_docker-socket-proxy) : ;;
         *) bad "$name mounts /var/run/docker.sock (root-equivalent) -- not one of the known, deliberate exceptions" ;;
       esac
     fi
   done <<<"$containers"
   if [ -n "$privileged_others" ]; then
-    bad "privileged container(s) other than hp-tanner-docker:$privileged_others"
+    bad "privileged container(s):$privileged_others"
   else
-    ok "no privileged container besides hp-tanner-docker (deliberate, isolated tanner_local network + tmpfs docker)"
+    ok "no privileged container"
+  fi
+
+  # ops/emulator-vm: the VM talks to this host over its engine socket only.
+  if ! command -v virsh >/dev/null 2>&1 || ! virsh --readonly -c qemu:///system domstate emulator-vm >/dev/null 2>&1; then
+    info "the emulator VM does not run here, or this user may not ask libvirt"
+  elif virsh --readonly -c qemu:///system dumpxml emulator-vm | grep -qE '<(interface|hostdev|filesystem)[ >]'; then
+    bad "the emulator VM has a network card, a host device or a shared directory"
+  else
+    ok "the emulator VM has no network card, host device or shared directory"
   fi
 
   cap_offenders=""
@@ -454,7 +463,6 @@ section "Container capability posture (swarm tasks and hp-* containers)"
 # stale (already hardened, or no longer deployed) so neither list can quietly
 # rot into a permanent excuse.
 CAP_EXCEPTIONS=(
-  "hp-tanner-docker|deliberate privileged exception -- runs its own disposable nested Docker daemon on an isolated tanner_local network with a tmpfs /var/lib/docker, and never touches the host socket. Its containment is the network and the throwaway daemon, not its capability set"
   "hp-arcane|the deploy control plane itself -- a third-party manager image that runs as root against the real /var/run/docker.sock, which is root-equivalent by construction. Dropping capabilities inside a container that can create privileged containers on the host buys nothing; the exposure that matters for it is the socket mount, which the 'Stack containers' section above already reports separately, deliberately and by name"
 )
 CAP_NOT_YET_HARDENED=(

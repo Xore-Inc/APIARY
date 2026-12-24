@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -41,6 +42,10 @@ class Repo(unittest.TestCase):
     IMAGES = "images:\n  - image: one\n    context: a/one\n  - image: two\n    context: a/two\n"
 
     def setUp(self) -> None:
+        # A CI run of a pull request on another base must not decide these tests.
+        env = mock.patch.dict(os.environ, {"GITHUB_BASE_REF": "main"})
+        env.start()
+        self.addCleanup(env.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -214,6 +219,19 @@ class PullRequestTests(Repo):
         reasons, copies, _ = self.plan("pull_request", pr_base_sha=self.base)
         self.assertEqual((reasons, copies), ({"two": "a/two/new changed"}, {}))
 
+    def test_a_pull_request_on_another_base_is_compared_with_main(self) -> None:
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "-b", "parent")
+        parent = self.commit({"a/one/f": "changed by the parent"})
+        self.git("checkout", "-q", "-b", "pr")
+        self.commit({"docs/x": "x"})
+        self.git("checkout", "-q", "parent")
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "pr")
+        with mock.patch.dict(os.environ, {"GITHUB_BASE_REF": "parent"}):
+            self.assertEqual(sorted(self.plan("pull_request", pr_base_sha=parent)[0]), ["one"])
+        with mock.patch.dict(os.environ, {"GITHUB_BASE_REF": "main"}):
+            self.assertEqual(self.plan("pull_request", pr_base_sha=parent)[0], {})
+
     def test_without_a_merge_commit_the_event_base_is_used(self) -> None:
         self.commit({"a/two/new": "x"})
         self.commit({"docs/x": "x"})
@@ -330,19 +348,22 @@ class WorkflowContract(unittest.TestCase):
     def test_the_gate_accepts_a_skipped_build_only_when_nothing_was_planned(self) -> None:
         gate = self.workflow["jobs"]["containers-gate"]
         self.assertEqual(gate["name"], "Containers gate")
-        self.assertEqual(sorted(gate["needs"]), ["build", "ci-target", "scope"])
+        self.assertEqual(sorted(gate["needs"]), ["build", "sandbox", "scope"])
         script = gate["steps"][0]["run"]
-        for router, scope, count, build, ok in (
-            ("success", "success", "3", "success", True),
-            ("success", "success", "0", "skipped", True),
-            ("success", "success", "3", "skipped", False),
-            ("success", "success", "3", "failure", False),
-            ("success", "success", "3", "cancelled", False),
-            ("success", "failure", "", "skipped", False),
-            ("failure", "success", "0", "skipped", False),
+        for scope, count, build, changed, sandbox, ok in (
+            ("success", "3", "success", "false", "skipped", True),
+            ("success", "0", "skipped", "true", "success", True),
+            ("success", "3", "skipped", "false", "skipped", False),
+            ("success", "3", "failure", "false", "skipped", False),
+            ("success", "3", "cancelled", "false", "skipped", False),
+            ("success", "0", "skipped", "true", "skipped", False),
+            ("success", "0", "skipped", "true", "failure", False),
+            ("success", "0", "skipped", "", "skipped", False),
+            ("failure", "", "skipped", "", "skipped", False),
         ):
-            with self.subTest(router=router, scope=scope, count=count, build=build):
-                env = {"ROUTER": router, "SCOPE": scope, "COUNT": count, "BUILD": build}
+            with self.subTest(scope=scope, count=count, build=build, sandbox=sandbox):
+                env = {"SCOPE": scope, "COUNT": count, "BUILD": build}
+                env |= {"SANDBOX_CHANGED": changed, "SANDBOX": sandbox}
                 out = subprocess.run(["bash", "-c", script], env=env, capture_output=True)
                 self.assertEqual(out.returncode == 0, ok)
 
@@ -354,7 +375,10 @@ class WorkflowContract(unittest.TestCase):
         )
         # A full build only checks: it publishes nothing under the commit's name.
         self.assertIn("!inputs.full", self.workflow["jobs"]["digest-manifest"]["if"])
-        self.assertEqual(self.workflow["jobs"]["digest-manifest"]["needs"], ["scope", "build"])
+        manifest = self.workflow["jobs"]["digest-manifest"]
+        self.assertEqual(manifest["needs"], ["scope", "build", "sandbox"])
+        for result in ("failure", "cancelled"):
+            self.assertIn(f"needs.sandbox.result != '{result}'", manifest["if"])
 
 
 NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
