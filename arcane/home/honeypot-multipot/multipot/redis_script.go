@@ -16,6 +16,11 @@ import (
 const redisLuaGlobals = " string table math struct cjson cmsgpack bit redis pairs ipairs type tostring tonumber pcall xpcall error unpack select next assert rawget rawset rawequal load loadstring setmetatable getmetatable collectgarbage gcinfo newproxy coroutine KEYS ARGV _VERSION _G "
 const redisLuaWords = " and break do else elseif end false for function if in local nil not or repeat return then true until while "
 
+const (
+	luaMaxSource = 16 << 10 // longer ones are not kept either
+	luaMaxText   = 1 << 20  // characters and list entries one script may build
+)
+
 type luaToken struct {
 	kind byte // n name, s string, d number, o other
 	text string
@@ -123,6 +128,13 @@ type luaExpr struct {
 	i          int
 	keys, argv []string
 	ok         bool
+	built      int
+}
+
+func (x *luaExpr) build(n int) {
+	if x.built += n; x.built > luaMaxText {
+		x.ok = false
+	}
 }
 
 func (x *luaExpr) peek() string {
@@ -158,7 +170,9 @@ func (x *luaExpr) value(depth int) any {
 				s, ok1 := luaText(v)
 				t, ok2 := luaText(w)
 				x.ok = x.ok && ok1 && ok2
-				v = s + t
+				if x.build(len(s) + len(t)); x.ok {
+					v = s + t
+				}
 			case !isA || !isB:
 				x.ok = false
 			case op == "+":
@@ -225,6 +239,9 @@ func (x *luaExpr) term(depth int) any {
 		}
 		if !x.take("[") {
 			l := []any{}
+			if x.build(16 * len(from)); !x.ok {
+				return nil
+			}
 			for _, s := range from {
 				l = append(l, s)
 			}
@@ -273,6 +290,10 @@ func (c *redisConn) keepScript(src string) string {
 }
 
 func (c *redisConn) eval(src string, keys, argv []string) {
+	if len(src) > luaMaxSource {
+		c.null()
+		return
+	}
 	toks, ok := luaLex(src)
 	if !ok {
 		c.err("ERR Error compiling script (new function): user_script:%d: unfinished string near '<eof>'", 1+strings.Count(src, "\n"))

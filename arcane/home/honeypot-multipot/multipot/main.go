@@ -43,6 +43,8 @@ type event struct {
 	Bytes    int    `json:"bytes,omitempty"`
 	Session  string `json:"session,omitempty"`
 	Shasum   string `json:"shasum,omitempty"`
+	// Challenge is what the client's answer (in data) was computed from.
+	Challenge string `json:"challenge,omitempty"`
 }
 
 type logger struct {
@@ -126,6 +128,7 @@ func (l *logger) emit(e event) {
 	if e.Asset == "" {
 		e.Asset = assetForProto(e.Proto)
 	}
+	e.cut()
 	line, _ := json.Marshal(e)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -150,11 +153,13 @@ func (l *logger) emit(e event) {
 // id on every call site with zero changes to protocols.go itself.
 type sessionLogger struct {
 	*logger
-	id string
+	id   string
+	pace *pacer
 }
 
 func (s *sessionLogger) emit(e event) {
 	e.Session = s.id
+	s.pace.wait(&e)
 	s.logger.emit(e)
 }
 
@@ -308,11 +313,11 @@ func services(sn *sensors) []service {
 	return out
 }
 
-// serve runs one protocol's accept loop. sem is shared across every
+// serve runs one protocol's accept loop. adm is shared across every
 // protocol's serve() goroutine (#2328): the fd ulimit and CPU quota it
 // guards against are process-wide, not per-listener, so one protocol under
 // scan pressure must draw down the same budget as the rest.
-func serve(s service, log *logger, proxy bool, sem chan struct{}) {
+func serve(s service, log *logger, proxy bool, adm *admission, pace *pacer) {
 	ln, err := net.Listen("tcp", ":"+strconv.Itoa(s.port))
 	if err != nil {
 		log.emit(event{Proto: s.proto, Port: s.port, Event: "listen_error", Data: err.Error()})
@@ -335,16 +340,14 @@ func serve(s service, log *logger, proxy bool, sem chan struct{}) {
 			continue
 		}
 		acceptBackoff = 0
-		select {
-		case sem <- struct{}{}:
-		default:
+		if !adm.enter(s.proto) {
 			// At capacity -- close immediately rather than queueing
 			// indefinitely, the same choice endlessh-honeypot makes.
 			conn.Close()
 			continue
 		}
 		go func() {
-			defer func() { <-sem }()
+			defer adm.leave(s.proto)
 			// #2186: protocol handlers parse attacker bytes directly on this
 			// goroutine with no recover underneath, and in Go one unrecovered
 			// panic kills the whole binary -- every listener with it, while
@@ -360,6 +363,9 @@ func serve(s service, log *logger, proxy bool, sem chan struct{}) {
 					log.emit(event{Proto: s.proto, Port: s.port, SrcIP: srcIP(conn), Event: "handler_panic", Data: fmt.Sprint(r)})
 				}
 			}()
+			if !reserved(s.proto) {
+				fixBuffers(conn)
+			}
 			// If fronted by portbridge with PROXY protocol, recover the real
 			// attacker address before anything reads/logs the connection.
 			conn = decodeProxy(conn, proxy)
@@ -374,9 +380,18 @@ func serve(s service, log *logger, proxy bool, sem chan struct{}) {
 			if ip := srcIP(conn); ip == "127.0.0.1" || ip == "::1" {
 				return
 			}
+			left := adm.join(s.proto, srcIP(conn))
+			if left == nil {
+				return
+			}
+			defer left()
+			if !reserved(s.proto) {
+				end := time.AfterFunc(connMaxLife, func() { conn.Close() })
+				defer end.Stop()
+			}
 			// Hard cap on how long any single attacker can hold a connection.
 			conn.SetDeadline(time.Now().Add(45 * time.Second))
-			sl := &sessionLogger{logger: log, id: newSessionID()}
+			sl := &sessionLogger{logger: log, id: newSessionID(), pace: pace}
 			sl.emit(event{Proto: s.proto, Port: s.port, SrcIP: srcIP(conn), Event: "connect"})
 			s.handler(conn, sl, s.port)
 		}()
@@ -385,15 +400,19 @@ func serve(s service, log *logger, proxy bool, sem chan struct{}) {
 
 func main() {
 	// -healthcheck: succeeds if any one listener is up (used by the scratch
-	// image's Docker HEALTHCHECK). We probe the Redis port.
+	// image's Docker HEALTHCHECK). Elasticsearch needs no identity file, so a
+	// file that is missing or broken never restarts the sensor over and over;
+	// the identity_missing events say what is wrong.
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
-		c, err := net.DialTimeout("tcp", "127.0.0.1:6379", 2*time.Second)
-		if err != nil {
-			os.Exit(1)
+		for _, port := range []string{"6379", "9200"} {
+			if c, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 2*time.Second); err == nil {
+				c.Close()
+				os.Exit(0)
+			}
 		}
-		c.Close()
-		os.Exit(0)
+		os.Exit(1)
 	}
+	limitMemory()
 
 	// #128: same-project depends_on: condition: service_completed_successfully
 	// against a shim can't reach honeypot-init (different Compose project),
@@ -413,7 +432,8 @@ func main() {
 	// into a self-inflicted resource problem instead of the scanner's
 	// (#2328). Shared, not per-protocol, because the fd ulimit and CPU
 	// quota it guards are process-wide.
-	sem := make(chan struct{}, getenvInt("MAX_CLIENTS", 4096))
+	adm := newAdmission(getenvInt("MAX_CLIENTS", 4096), getenvInt("MAX_CLIENTS_PER_SOURCE", connsPerSource))
+	pace := newPacer(100, 2000)
 
 	id, err := loadIdentity(getenv("IDENTITY_FILE", ""))
 	if err != nil {
@@ -427,7 +447,7 @@ func main() {
 		wg.Add(1)
 		go func(s service) {
 			defer wg.Done()
-			serve(s, log, proxy, sem)
+			serve(s, log, proxy, adm, pace)
 		}(s)
 	}
 	log.emit(event{Proto: "-", Event: "multipot_started", Data: strconv.Itoa(len(fleet)) + " listeners"})

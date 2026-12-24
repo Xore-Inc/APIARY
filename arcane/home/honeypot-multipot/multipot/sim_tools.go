@@ -4,15 +4,19 @@ import (
 	"crypto/md5"
 	"crypto/sha1"
 	"crypto/sha256"
-	"fmt"
+	"hash"
 	"path"
 	"regexp"
+	"regexp/syntax"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Smaller tools that scripts lean on: checksums, find, sed, xargs, stat, du and
 // the network listings.
+
+var simZeros = make([]byte, 64<<10)
 
 func simSum(kind string) simCmd {
 	return func(e *simEnv, a []string, io simIO) int {
@@ -27,24 +31,27 @@ func simSum(kind string) simCmd {
 				code = 1
 				continue
 			}
+			var h hash.Hash
+			switch kind {
+			case "md5sum":
+				h = md5.New()
+			case "sha1sum":
+				h = sha1.New()
+			default:
+				h = sha256.New()
+			}
+			h.Write(b)
 			// A file the visitor padded with dd or truncate keeps only its size;
 			// zeros are what it would hold.
 			if n := e.fs.stat(e.abs(f)); f != "-" && n != nil && n.size > int64(len(b)) && n.size <= 16<<20 {
-				b = append(append([]byte(nil), b...), make([]byte, n.size-int64(len(b)))...)
+				if e.steps += int(n.size >> 11); e.steps > simMaxSteps {
+					panic(errSimBudget)
+				}
+				for left := n.size - int64(len(b)); left > 0; left -= int64(len(simZeros)) {
+					h.Write(simZeros[:min(left, int64(len(simZeros)))])
+				}
 			}
-			if e.steps += len(b) >> 11; e.steps > simMaxSteps {
-				panic(errSimBudget)
-			}
-			var sum string
-			switch kind {
-			case "md5sum":
-				sum = fmt.Sprintf("%x", md5.Sum(b))
-			case "sha1sum":
-				sum = fmt.Sprintf("%x", sha1.Sum(b))
-			default:
-				sum = fmt.Sprintf("%x", sha256.Sum256(b))
-			}
-			io.out.printf("%s  %s\n", sum, f)
+			io.out.printf("%x  %s\n", h.Sum(nil), f)
 		}
 		return code
 	}
@@ -75,6 +82,7 @@ func simStat(e *simEnv, a []string, io simIO) int {
 		ino := redisHash(e.abs(p)) % 9000000
 		when := t.UTC().Format("2006-01-02 15:04:05.000000000 -0700")
 		if format, ok := f['c']; ok {
+			e.charge(strings.Count(format, "%") * (len(p) + 40))
 			io.out.printf("%s\n", strings.NewReplacer("%s", strconv.FormatInt(size, 10), "%a", strconv.FormatUint(uint64(n.mode), 8), "%A", simModeString(n), "%U", "root", "%G", "root", "%u", "0", "%g", "0", "%n", p, "%Y", strconv.FormatInt(t.Unix(), 10), "%y", when, "%F", kind, "%i", strconv.FormatUint(ino, 10), "%h", strconv.Itoa(links)).Replace(format))
 			continue
 		}
@@ -90,9 +98,7 @@ func (e *simEnv) walk(shown, at string, left *int, f func(shown string, n *simFi
 		return
 	}
 	*left--
-	if e.steps++; e.steps > simMaxSteps {
-		panic(errSimBudget)
-	}
+	e.step()
 	f(shown, n)
 	if !n.dir {
 		return
@@ -127,7 +133,7 @@ func simFind(e *simEnv, a []string, io simIO) int {
 			kind = next
 			i++
 		case "-maxdepth":
-			depth = atoiSafe(next)
+			depth = smallInt(next)
 			i++
 		case "-delete":
 			remove = true
@@ -160,7 +166,7 @@ func simFind(e *simEnv, a []string, io simIO) int {
 			}
 			ok := len(names) == 0
 			for _, g := range names {
-				ok = ok || redisMatch(g, path.Base(p))
+				ok = ok || e.match(g, path.Base(p))
 			}
 			if ok {
 				hits = append(hits, p)
@@ -173,6 +179,7 @@ func simFind(e *simEnv, a []string, io simIO) int {
 			case len(run) > 0:
 				c := make([]string, len(run))
 				for j, w := range run {
+					e.charge(len(w) + strings.Count(w, "{}")*len(p))
 					c[j] = strings.ReplaceAll(w, "{}", p)
 				}
 				if !e.exists(c[0]) {
@@ -189,7 +196,7 @@ func simFind(e *simEnv, a []string, io simIO) int {
 }
 
 // simRegexp turns a basic or extended pattern into a Go one.
-func simRegexp(p string, extended, fold, fixed, word bool) *regexp.Regexp {
+func simRegexp(p string, extended, fold, fixed, word bool) *simPattern {
 	switch {
 	case fixed:
 		p = regexp.QuoteMeta(p)
@@ -202,15 +209,74 @@ func simRegexp(p string, extended, fold, fixed, word bool) *regexp.Regexp {
 	if fold {
 		p = "(?i)" + p
 	}
-	if len(p) > 4096 {
+	if len(p) > 1024 {
+		return nil
+	}
+	tree, err := syntax.Parse(p, syntax.Perl)
+	if err != nil {
+		return nil
+	}
+	size := simRegexpSize(tree)
+	if size > simMaxRegexp {
 		return nil
 	}
 	r, err := regexp.Compile(p)
 	if err != nil {
 		return nil
 	}
-	return r
+	return &simPattern{r, size}
 }
+
+const simMaxRegexp = 2000
+
+// simPattern knows how much work one character of input is for it.
+type simPattern struct {
+	*regexp.Regexp
+	size int
+}
+
+// simRegexpSize estimates the program a pattern compiles to, with its
+// repetitions written out.
+func simRegexpSize(r *syntax.Regexp) int {
+	n := 1 + len(r.Rune)/2
+	for _, s := range r.Sub {
+		n = min(n+simRegexpSize(s), simMaxRegexp+1)
+	}
+	if r.Op == syntax.OpRepeat {
+		n *= max(r.Min, r.Max, 1)
+	}
+	return min(n, simMaxRegexp+1)
+}
+
+func (e *simEnv) found(re *simPattern, s string) bool {
+	e.charge(re.size * len(s))
+	return re.MatchString(s)
+}
+
+// replace is sed's s command. The length of the result is known before it is
+// built, and the clock is read between two matches.
+func (e *simEnv) replace(re *simPattern, s, to string, all bool) string {
+	e.charge(re.size * len(s))
+	refs := strings.Count(to, "$")
+	if !all {
+		m := re.FindStringSubmatchIndex(s)
+		if m == nil {
+			return s
+		}
+		e.charge(len(s) + len(to) + refs*len(s))
+		return s[:m[0]] + string(re.ExpandString(nil, to, s, m)) + s[m[1]:]
+	}
+	re.ReplaceAllStringFunc(s, func(m string) string {
+		if time.Now().After(e.until) {
+			panic(errSimBudget)
+		}
+		e.charge(len(to) + refs*len(m))
+		return ""
+	})
+	return re.ReplaceAllString(s, to)
+}
+
+var simSedRef = regexp.MustCompile(`\\(\d)`)
 
 // simSed covers what droppers use: s///, line deletion, -n p, -i.
 func simSed(e *simEnv, a []string, io simIO) int {
@@ -236,12 +302,15 @@ func simSed(e *simEnv, a []string, io simIO) int {
 	if len(progs) == 0 {
 		return 1
 	}
-	compile := func(s string) *regexp.Regexp { return simRegexp(s, extended, false, false, false) }
+	compile := func(s string) *simPattern {
+		e.charge(32*len(s) + 4096)
+		return simRegexp(s, extended, false, false, false)
+	}
 	type step struct {
-		at         *regexp.Regexp
+		at         *simPattern
 		line, last int
 		cmd        byte
-		re         *regexp.Regexp
+		re         *simPattern
 		to         string
 		all        bool
 	}
@@ -260,12 +329,12 @@ func simSed(e *simEnv, a []string, io simIO) int {
 				n++
 			}
 			from, to, ranged := strings.Cut(p[:n], ",")
-			s.line = atoiSafe(from)
+			s.line = smallInt(from)
 			switch {
 			case to == "$":
 				s.last = 1 << 30
 			case ranged:
-				s.last = atoiSafe(to)
+				s.last = smallInt(to)
 			case from == "$":
 				s.line = -1
 			}
@@ -275,7 +344,7 @@ func simSed(e *simEnv, a []string, io simIO) int {
 			continue
 		}
 		s.cmd = p[0]
-		if s.cmd == 's' && len(p) > 1 {
+		if s.cmd == 's' {
 			parts, cur := []string{}, strings.Builder{}
 			for j := 2; j < len(p); j++ {
 				if p[j] == '\\' && j+1 < len(p) {
@@ -298,7 +367,7 @@ func simSed(e *simEnv, a []string, io simIO) int {
 				return 1
 			}
 			s.re, s.all = compile(parts[0]), strings.Contains(cur.String(), "g")
-			s.to = regexp.MustCompile(`\\(\d)`).ReplaceAllString(strings.ReplaceAll(strings.ReplaceAll(parts[1], "$", "$$"), "&", "${0}"), "$${$1}")
+			s.to = simSedRef.ReplaceAllString(strings.ReplaceAll(strings.ReplaceAll(parts[1], "$", "$$"), "&", "${0}"), "$${$1}")
 			if s.re == nil {
 				return 1
 			}
@@ -307,6 +376,7 @@ func simSed(e *simEnv, a []string, io simIO) int {
 	}
 	edit := func(src string) string {
 		var b strings.Builder
+		e.charge(len(src) + 32*strings.Count(src, "\n"))
 		lines := strings.SplitAfter(src, "\n")
 		if lines[len(lines)-1] == "" {
 			lines = lines[:len(lines)-1]
@@ -316,7 +386,8 @@ func simSed(e *simEnv, a []string, io simIO) int {
 			end := l[len(body):]
 			show := !quiet
 			for _, s := range steps {
-				if s.at != nil && !s.at.MatchString(body) {
+				e.charge(0)
+				if s.at != nil && !e.found(s.at, body) {
 					continue
 				}
 				if s.line > 0 && (i+1 < s.line || i+1 > max(s.line, s.last)) || s.line < 0 && i != len(lines)-1 {
@@ -324,14 +395,11 @@ func simSed(e *simEnv, a []string, io simIO) int {
 				}
 				switch s.cmd {
 				case 's':
-					if s.all {
-						body = s.re.ReplaceAllString(body, s.to)
-					} else if m := s.re.FindStringSubmatchIndex(body); m != nil {
-						body = body[:m[0]] + string(s.re.ExpandString(nil, s.to, body, m)) + body[m[1]:]
-					}
+					body = e.replace(s.re, body, s.to, s.all)
 				case 'd':
 					show, body, end = false, "", ""
 				case 'p':
+					e.charge(len(body))
 					b.WriteString(body + end)
 				}
 			}
@@ -366,7 +434,7 @@ func simXargs(e *simEnv, a []string, io simIO) int {
 				i++
 				switch w {
 				case "-n", "-L":
-					each = atoiSafe(a[i])
+					each = smallInt(a[i])
 				case "-I":
 					repl, each = a[i], 1
 				}
@@ -374,13 +442,14 @@ func simXargs(e *simEnv, a []string, io simIO) int {
 		case strings.HasPrefix(w, "-I"):
 			repl, each = w[2:], 1
 		case strings.HasPrefix(w, "-n"):
-			each = atoiSafe(w[2:])
+			each = smallInt(w[2:])
 		}
 	}
 	base := a[i:]
 	if len(base) == 0 {
 		base = []string{"echo"}
 	}
+	e.charge(32 * len(io.in))
 	words := strings.Fields(string(io.in))
 	if len(words) == 0 && (!e.gnu() || strings.Contains(strings.Join(a[1:i], " "), "-r")) {
 		return 0
@@ -395,10 +464,13 @@ func simXargs(e *simEnv, a []string, io simIO) int {
 	code := 0
 	for first := true; first || len(words) > 0; first = false {
 		n := min(each, len(words))
+		e.charge(16 * (len(base) + n))
 		c := append([]string(nil), base...)
 		if repl != "" {
+			with := strings.Join(words[:n], " ")
 			for j := range c {
-				c[j] = strings.ReplaceAll(c[j], repl, strings.Join(words[:n], " "))
+				e.charge(len(c[j]) + strings.Count(c[j], repl)*len(with))
+				c[j] = strings.ReplaceAll(c[j], repl, with)
 			}
 		} else {
 			c = append(c, words[:n]...)
@@ -438,7 +510,7 @@ func simIfconfig(e *simEnv, _ []string, io simIO) int {
 		ip := strings.Split(e.ip, ".")
 		var n [4]int
 		for i := range ip {
-			n[i%4] = atoiSafe(ip[i])
+			n[i%4] = smallInt(ip[i])
 		}
 		io.out.printf("eth0      Link encap:Ethernet  HWaddr 02:42:%02X:%02X:%02X:%02X  \n          inet addr:%s  Bcast:%s.%s.255.255  Mask:255.255.0.0\n          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1\n          RX packets:11 errors:0 dropped:0 overruns:0 frame:0\n          TX packets:3 errors:0 dropped:0 overruns:0 carrier:0\n          collisions:0 txqueuelen:0 \n          RX bytes:962 (962.0 B)  TX bytes:126 (126.0 B)\n\n", n[0], n[1], n[2], n[3], e.ip, ip[0], ip[1])
 	}
@@ -497,7 +569,7 @@ func init() {
 			if len(a) != 4 {
 				return 2
 			}
-			x, y := atoiSafe(a[1]), atoiSafe(a[3])
+			x, y := smallInt(a[1]), smallInt(a[3])
 			switch a[2] {
 			case "+":
 				x += y

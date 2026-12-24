@@ -15,6 +15,8 @@ import (
 const (
 	simMaxFiles    = 96
 	simMaxFileSize = 32 << 10
+	simMaxPath     = 4096
+	simMaxDeep     = 64
 )
 
 type simFileSpec struct {
@@ -52,6 +54,32 @@ type simFS struct {
 	mounts []simMount
 	given  map[string]*simFile // what the runtime puts into a container
 	born   time.Time
+	quota  *share
+	gone   bool // its container was removed
+}
+
+func simFileCost(p string, e *simFile) int64 {
+	if e == nil {
+		return 0
+	}
+	return int64(len(p) + len(e.content) + 160)
+}
+
+// keep stores one entry if the visitor has room for it.
+func (f *simFS) keep(q string, e *simFile) error {
+	old := f.over[q]
+	n := simFileCost(q, e) - simFileCost(q, old)
+	if f.gone || old == nil && len(f.over) >= simMaxFiles || f.quota != nil && !f.quota.fits(n) {
+		return errSimNoSpace
+	}
+	if f.quota != nil {
+		f.quota.add(n)
+	}
+	if f.over == nil {
+		f.over = map[string]*simFile{}
+	}
+	f.over[q] = e
+	return nil
 }
 
 func newSimBase(files []simFileSpec) map[string]*simFile {
@@ -95,6 +123,9 @@ func (f *simFS) resolve(p string) (*simFS, string) {
 }
 
 func (f *simFS) stat(p string) *simFile {
+	if !simPathOK(p) {
+		return nil
+	}
 	fs, q := f.resolve(p)
 	if e := fs.over[q]; e != nil {
 		if e.deleted {
@@ -154,10 +185,20 @@ func (f *simFS) list(p string) []string {
 	return out
 }
 
-var errSimNoSpace = errors.New("No space left on device")
+var (
+	errSimNoSpace = errors.New("No space left on device")
+	errSimPath    = errors.New("File name too long")
+)
+
+func simPathOK(p string) bool {
+	return len(p) <= simMaxPath && strings.Count(p, "/") <= simMaxDeep
+}
 
 func (f *simFS) write(p string, data []byte, appendTo bool, mode uint32, now time.Time) error {
 	fs, q := f.resolve(p)
+	if !simPathOK(p) || !simPathOK(q) {
+		return errSimPath
+	}
 	if e := f.stat(p); e != nil {
 		if e.dir {
 			return errors.New("Is a directory")
@@ -180,36 +221,25 @@ func (f *simFS) write(p string, data []byte, appendTo bool, mode uint32, now tim
 	if mode == 0 {
 		mode = 0o644
 	}
-	if fs.over == nil {
-		fs.over = map[string]*simFile{}
-	}
-	if fs.over[q] == nil && len(fs.over) >= simMaxFiles {
-		return errSimNoSpace
-	}
 	size := int64(len(data))
 	if len(data) > simMaxFileSize {
 		data = data[:simMaxFileSize]
 	}
-	fs.over[q] = &simFile{content: append([]byte(nil), data...), size: size, mode: mode, mtime: now}
-	return nil
+	return fs.keep(q, &simFile{content: append([]byte(nil), data...), size: size, mode: mode, mtime: now})
 }
 
 func (f *simFS) put(p string, e *simFile) error {
 	fs, q := f.resolve(p)
-	if fs.over == nil {
-		fs.over = map[string]*simFile{}
+	if !simPathOK(p) || !simPathOK(q) {
+		return errSimPath
 	}
-	if fs.over[q] == nil && len(fs.over) >= simMaxFiles {
-		return errSimNoSpace
-	}
-	fs.over[q] = e
-	return nil
+	return fs.keep(q, e)
 }
 
-func (f *simFS) bytes() int {
-	n := 0
+func (f *simFS) bytes() int64 {
+	n := int64(0)
 	for k, e := range f.over {
-		n += len(k) + len(e.content) + 160
+		n += simFileCost(k, e)
 	}
 	return n
 }

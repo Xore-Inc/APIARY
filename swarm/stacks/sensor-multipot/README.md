@@ -30,6 +30,43 @@ All ten are `:pp` rules on the VPS (PROXY_PROTOCOL=1). The new ports are in
 `home-swarm-host-guard.sh` drops NEW flows to them from anywhere except the VPS
 hub on wg0. The same mapping is in `swarm/stacks/vps-portbridge/stack.yml` (RULES).
 
+## Settings of the installation
+
+Everything the decoys say about the machine they pretend to be (names, versions,
+images, files, keys) comes from one JSON file that is different for every
+installation and never in this repository.
+`arcane/home/honeypot-multipot/multipot/testdata/identity.example.json` shows the
+format with made-up values; do not deploy it.
+
+On the homeserver, once, before the first deploy that mounts it:
+
+```sh
+sudo install -d -m 0550 -o 65534 -g 65534 /opt/stacks/apiary/state/multipot
+sudo install -m 0400 -o 65534 -g 65534 identity.json /opt/stacks/apiary/state/multipot/identity.json
+```
+
+The owner matters: the image runs as uid 65534 with group 0.
+
+A protocol whose section is missing or incomplete does not open its port and
+writes one `identity_missing` event. Elasticsearch and SOCKS need no section.
+
+## Files clients send
+
+They are kept as captures in `/opt/stacks/apiary/logs/multipot/uploads`, named by
+their SHA-256, mode 0440, and are never opened or run by the sensor. The
+`file_upload` event carries the hash in `honeypot.shasum`. Limits: 64 MiB per file
+(`UPLOAD_MAX_FILE`), 1 GiB in total (`UPLOAD_MAX_TOTAL`), a quarter of that per
+address. When the store is full, files are still hashed and logged, but not kept.
+
+## Limits
+
+All protocols share one process, so each has limits: 4096 connections in total, an
+eighth of them only for Elasticsearch, 64 per address (`MAX_CLIENTS_PER_SOURCE`;
+an IPv6 /64 counts as one address, Elasticsearch has no such limit) and one hour
+per connection. Memory for requests and for what a visitor changes is counted and
+capped per address and in total. Commands are answered by a model with a fixed
+amount of work and time; no process is started and no outgoing connection is made.
+
 ## Rollback
 
 The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),

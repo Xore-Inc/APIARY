@@ -25,6 +25,9 @@
 # - autoheal does not act on swarm tasks; the restart policy and the healthcheck
 #   replace it.
 #
+# /identity holds the settings of this installation. The directory must exist on
+# the homeserver before a deploy; see README.md next to this file.
+#
 # Reached from the VPS on the public ports (portbridge with a PROXY header on
 # every TCP rule, PROXY_PROTOCOL=1 as in Compose).
 services:
@@ -79,11 +82,17 @@ services:
       source: /opt/stacks/apiary/state/init-markers
       target: /markers
       read_only: true
+    - type: bind
+      source: /opt/stacks/apiary/state/multipot
+      target: /identity
+      read_only: true
     environment:
       LOG_FILE: /var/log/honeypot/multipot.json
       MULTIPOT_DISABLE: ftp,mysql,mssql,mongodb,smtp
       PROXY_PROTOCOL: '1'
       MAX_CLIENTS: '4096'
+      IDENTITY_FILE: /identity/identity.json
+      UPLOAD_DIR: /var/log/honeypot/uploads
       TZ: Europe/Berlin
     read_only: true
     cap_drop:
@@ -108,7 +117,7 @@ services:
       resources:
         limits:
           cpus: '1.0'
-          memory: 256M
+          memory: 640M
       restart_policy:
         condition: any
         delay: 5s

@@ -3,8 +3,19 @@ package main
 // Redis globs operate on bytes. Retry only the most recent star, at most
 // once per remaining fixture byte. Never recurse on caller-supplied patterns.
 func redisMatch(pattern, key string) bool {
+	left := redisMatchWork
+	return redisMatchIn(pattern, key, &left)
+}
+
+// redisMatchWork is the number of steps one command may spend on patterns.
+const redisMatchWork = 4 << 20
+
+func redisMatchIn(pattern, key string, left *int) bool {
 	star, retry := -1, 0
 	for p, k := 0, 0; ; {
+		if *left--; *left < 0 {
+			return false
+		}
 		if p < len(pattern) && pattern[p] == '*' {
 			p++
 			star, retry = p, k
@@ -14,7 +25,9 @@ func redisMatch(pattern, key string) bool {
 			return p == len(pattern)
 		}
 		if p < len(pattern) {
-			if next, ok := redisToken(pattern, p, key[k]); ok {
+			next, ok := redisToken(pattern, p, key[k])
+			*left -= next - p
+			if ok {
 				p, k = next, k+1
 				continue
 			}

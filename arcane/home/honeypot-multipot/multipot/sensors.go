@@ -18,6 +18,7 @@ type sensors struct {
 	id      *identity
 	log     *logger
 	uploads *uploadStore
+	mem     *byteBudget
 	docker  *dockerServer
 	redis   *redisServer
 	android *androidStore
@@ -25,12 +26,12 @@ type sensors struct {
 }
 
 func newSensors(id *identity, log *logger, uploads *uploadStore) *sensors {
-	s := &sensors{id: id, log: log, uploads: uploads, missing: id.problems()}
+	s := &sensors{id: id, log: log, uploads: uploads, mem: newByteBudget(memoryTotal, memoryPerSrc), missing: id.problems()}
 	if s.missing["docker"] == "" {
-		s.docker = newDockerServer(id.Docker, uploads)
+		s.docker = newDockerServer(id.Docker, uploads, s.mem)
 	}
 	if s.missing["redis"] == "" {
-		s.redis = newRedisServer(id.Redis)
+		s.redis = newRedisServer(id.Redis, s.mem)
 	}
 	if s.missing["adb"] == "" {
 		s.android = newAndroidStore(id.Android)
@@ -102,7 +103,7 @@ func (s *sensors) handlePostgres(c net.Conn, log *sessionLogger, port int) {
 		}
 		version = binary.BigEndian.Uint32(body)
 		if version == pgCancel {
-			log.emit(event{Proto: "postgres", Port: port, SrcIP: ip, Event: "command", Command: "CancelRequest"})
+			log.emit(event{Proto: "postgres", Port: port, SrcIP: ip, Event: "handshake", Data: "CancelRequest"})
 			return
 		}
 		if version == pgSSL && !sslDone {
@@ -274,7 +275,7 @@ func (s *sensors) handleVNC(c net.Conn, log *sessionLogger, port int) {
 		return
 	}
 	// With the challenge a weak password can be recovered offline.
-	log.emit(event{Proto: "vnc", Port: port, SrcIP: ip, Event: "auth_attempt", Data: fmt.Sprintf("%x", resp), Command: fmt.Sprintf("challenge=%x", challenge)})
+	log.emit(event{Proto: "vnc", Port: port, SrcIP: ip, Event: "auth_attempt", Data: fmt.Sprintf("%x", resp), Challenge: fmt.Sprintf("%x", challenge)})
 	out := []byte{0, 0, 0, 1}
 	if minor >= 8 {
 		out = binary.BigEndian.AppendUint32(out, uint32(len(s.id.VNC.FailureReason)))
@@ -520,9 +521,12 @@ const hl7Max = 256 << 10
 func (s *sensors) handleHL7(c net.Conn, log *sessionLogger, port int) {
 	ip := srcIP(c)
 	r := bufio.NewReader(c)
+	hold := &lease{b: s.mem, src: sourceKey(ip)}
+	defer hold.release()
 	for range 1000 {
 		setDeadline(c, streamIdle)
-		msg, framed, err := readMLLP(r)
+		hold.release()
+		msg, framed, err := readMLLP(r, hold)
 		if len(msg) > 0 {
 			if !strings.HasPrefix(string(msg), "MSH") || len(msg) < 8 {
 				log.emit(event{Proto: "hl7", Port: port, SrcIP: ip, Event: "data", Bytes: len(msg), Data: printable(msg)})
@@ -541,7 +545,7 @@ func (s *sensors) handleHL7(c net.Conn, log *sessionLogger, port int) {
 
 // readMLLP returns the next frame. Bytes outside a frame are returned too, once
 // the sender stops, because they are what a scanner sends.
-func readMLLP(r *bufio.Reader) (msg []byte, framed bool, err error) {
+func readMLLP(r *bufio.Reader, hold *lease) (msg []byte, framed bool, err error) {
 	for {
 		b, err := r.ReadByte()
 		if err != nil {
@@ -560,7 +564,7 @@ func readMLLP(r *bufio.Reader) (msg []byte, framed bool, err error) {
 			return msg, true, nil
 		default:
 			msg = append(msg, b)
-			if len(msg) > hl7Max {
+			if len(msg) > hl7Max || !hold.need(int64(2*len(msg))) {
 				return msg, false, io.ErrShortBuffer
 			}
 			if !framed && r.Buffered() == 0 {

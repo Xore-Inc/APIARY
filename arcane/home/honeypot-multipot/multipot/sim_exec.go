@@ -47,7 +47,12 @@ type simEnv struct {
 	clock time.Duration
 	steps int
 	bytes int
+	work  int       // characters handled, against simMaxWork
+	ticks int       // since the clock was last read
+	until time.Time // end of the run in real time
+	nest  int
 	depth int
+	kept  int64 // bytes an interactive session keeps between two lines
 	last  int
 	exit  bool
 	jump  byte // break, continue or return on its way out
@@ -65,6 +70,7 @@ type simOut struct {
 }
 
 func (o *simOut) write(b []byte) {
+	o.env.charge(len(b))
 	if o.null || len(b) == 0 {
 		return
 	}
@@ -80,6 +86,9 @@ func (o *simOut) write(b []byte) {
 		o.env.segs[n-1].Data = append(o.env.segs[n-1].Data, b...)
 		return
 	}
+	if len(o.env.segs) >= simMaxPieces {
+		return
+	}
 	o.env.segs = append(o.env.segs, simSegment{At: o.env.clock, Stream: o.stream, Data: append([]byte(nil), b...)})
 }
 
@@ -89,6 +98,55 @@ type simIO struct {
 	in       []byte
 	rd       *simReader // set inside loops and groups
 	out, err *simOut
+}
+
+// charge counts work: every character a program reads, builds or prints costs
+// one, and every call a little more. A run that needs more than any real script
+// just ends, and so does one that takes too long on the machine underneath.
+func (e *simEnv) charge(n int) {
+	if e.work += max(n, 0) + 48; e.work > simMaxWork {
+		panic(errSimBudget)
+	}
+	if e.ticks++; e.ticks&63 == 0 && !e.until.IsZero() && time.Now().After(e.until) {
+		panic(errSimBudget)
+	}
+}
+
+func (e *simEnv) step() {
+	if e.steps++; e.steps > simMaxSteps {
+		panic(errSimBudget)
+	}
+	e.charge(0)
+}
+
+func (e *simEnv) match(pattern, key string) bool {
+	left := redisMatchWork
+	ok := redisMatchIn(pattern, key, &left)
+	e.charge((redisMatchWork - left) / 4)
+	return ok
+}
+
+// simRunning keeps the machine free for the other protocols: two command lines
+// are worked out at a time, the next one waits for a moment.
+var simRunning = make(chan struct{}, 2)
+
+// bounded runs f within the limits of one command line. It reports whether f
+// ended on something that never ends.
+func (e *simEnv) bounded(f func()) (forever bool) {
+	simRunning <- struct{}{}
+	defer func() { <-simRunning }()
+	e.steps, e.bytes, e.work, e.ticks, e.nest, e.depth = 0, 0, 0, 0, 0, 0
+	e.until = time.Now().Add(simMaxTime)
+	defer func() {
+		if r := recover(); r != nil {
+			if r != errSimForever && r != errSimBudget {
+				panic(r)
+			}
+			forever = r == errSimForever
+		}
+	}()
+	f()
+	return false
 }
 
 func (e *simEnv) now() time.Time { return e.start.Add(e.clock) }
@@ -103,23 +161,13 @@ func (e *simEnv) runArgv(argv []string, stdin []byte) (res simResult, found bool
 		return simResult{Exit: 127}, false
 	}
 	io := simIO{in: stdin, out: &simOut{env: e, stream: 1}, err: &simOut{env: e, stream: 2}}
-	forever := false
 	code := 0
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				if r != errSimForever && r != errSimBudget {
-					panic(r)
-				}
-				forever = r == errSimForever
-			}
-		}()
-		code = e.command(argv, io)
-	}()
+	forever := e.bounded(func() { code = e.command(argv, io) })
 	return simResult{Segments: e.segs, Duration: e.clock, Exit: code, Forever: forever}, true
 }
 
 func (e *simEnv) script(src string, io simIO) int {
+	e.charge(16 * len(src))
 	n, err := simParse(src)
 	switch err {
 	case nil:
@@ -140,9 +188,16 @@ func (e *simEnv) shellName() string {
 }
 
 func (e *simEnv) run(n *simNode, io simIO) int {
-	if e.steps++; e.steps > simMaxSteps {
+	if e.nest++; e.nest > simMaxNest {
 		panic(errSimBudget)
 	}
+	code := e.runNode(n, io)
+	e.nest--
+	return code
+}
+
+func (e *simEnv) runNode(n *simNode, io simIO) int {
+	e.step()
 	switch n.kind {
 	case "seq":
 		for _, k := range n.kids {
@@ -398,7 +453,12 @@ func (e *simEnv) expandAll(words []simWord, io simIO) []string {
 
 func (e *simEnv) expand(w simWord, io simIO, split bool) []string {
 	var fields []string
-	cur, has := "", false
+	var cur strings.Builder
+	next := func() {
+		fields = append(fields, cur.String())
+		cur.Reset()
+	}
+	has := false
 	for i, p := range w {
 		v := p.text
 		switch p.kind {
@@ -424,8 +484,9 @@ func (e *simEnv) expand(w simWord, io simIO, split bool) []string {
 		if len(v) > simMaxFileSize {
 			v = v[:simMaxFileSize]
 		}
+		e.charge(len(v))
 		if p.quoted || p.kind == 'l' || !split {
-			cur += v
+			cur.WriteString(v)
 			has = has || p.quoted || v != ""
 			continue
 		}
@@ -433,19 +494,20 @@ func (e *simEnv) expand(w simWord, io simIO, split bool) []string {
 		if len(parts) == 0 {
 			continue
 		}
+		e.charge(32 * len(parts))
 		if has && strings.IndexAny(v[:1], " \t\n") == 0 {
-			fields, cur = append(fields, cur), ""
+			next()
 		}
 		for j, f := range parts {
 			if j > 0 {
-				fields, cur = append(fields, cur), ""
+				next()
 			}
-			cur += f
+			cur.WriteString(f)
 			has = true
 		}
 	}
 	if has || !split {
-		fields = append(fields, cur)
+		next()
 	}
 	return fields
 }
@@ -464,10 +526,12 @@ func (e *simEnv) variable(name string) string {
 	case "#":
 		return strconv.Itoa(len(e.args))
 	case "@", "*":
-		return strings.Join(e.args, " ")
+		all := strings.Join(e.args, " ")
+		e.charge(len(all))
+		return all
 	}
 	if name != "" && name[0] >= '0' && name[0] <= '9' {
-		if i := atoiSafe(name); i <= len(e.args) {
+		if i := smallInt(name); i >= 1 && i <= len(e.args) {
 			return e.args[i-1]
 		}
 		return ""
@@ -535,9 +599,12 @@ func (e *simEnv) exists(name string) bool {
 }
 
 func (e *simEnv) command(a []string, io simIO) int {
-	if e.steps++; e.steps > simMaxSteps {
-		panic(errSimBudget)
+	e.step()
+	size := 0
+	for _, w := range a {
+		size += len(w)
 	}
+	e.charge(size)
 	name := path.Base(a[0])
 	if (name == "busybox" || name == "toybox") && len(a) > 1 {
 		a = a[1:]
@@ -547,9 +614,11 @@ func (e *simEnv) command(a []string, io simIO) int {
 			return 127
 		}
 	}
-	if out, ok := e.say[strings.Join(append([]string{name}, a[1:]...), " ")]; ok {
-		io.out.write([]byte(out))
-		return 0
+	if len(e.say) > 0 && size < 1024 {
+		if out, ok := e.say[strings.Join(append([]string{name}, a[1:]...), " ")]; ok {
+			io.out.write([]byte(out))
+			return 0
+		}
 	}
 	if f, ok := simPrograms[name]; ok {
 		return f(e, a, io)
@@ -634,16 +703,19 @@ func (e *simEnv) cantOpen(cmd, file string, io simIO) {
 // input returns the content of the operands, or stdin without any.
 func (e *simEnv) input(cmd string, files []string, io simIO) ([]byte, int) {
 	if len(files) == 0 {
+		e.charge(len(io.in))
 		return io.in, 0
 	}
 	var out []byte
 	code := 0
 	for _, f := range files {
 		if f == "-" {
+			e.charge(len(io.in))
 			out = append(out, io.in...)
 			continue
 		}
 		if b, ok := e.device(e.abs(f)); ok {
+			e.charge(len(b))
 			out = append(out, b...)
 			continue
 		}
@@ -656,6 +728,7 @@ func (e *simEnv) input(cmd string, files []string, io simIO) ([]byte, int) {
 			io.err.printf("%s: read error: Is a directory\n", cmd)
 			code = 1
 		default:
+			e.charge(len(n.content))
 			out = append(out, n.content...)
 		}
 	}
@@ -729,6 +802,7 @@ func (e *simEnv) lines(b []byte) []string {
 	if s == "" && len(b) == 0 {
 		return nil
 	}
+	e.charge(len(s) + 32*strings.Count(s, "\n"))
 	return strings.Split(s, "\n")
 }
 
@@ -929,7 +1003,7 @@ func init() {
 		"exit": func(e *simEnv, a []string, io simIO) int {
 			e.exit = true
 			if len(a) > 1 {
-				e.last = atoiSafe(a[1]) & 0xff
+				e.last = smallInt(a[1]) & 0xff
 			}
 			return e.last
 		},
@@ -976,7 +1050,7 @@ func init() {
 			if len(a) < 2 {
 				return 2
 			}
-			io.out.write([]byte(simPrintf(a[1], a[2:])))
+			io.out.write([]byte(e.printf(a[1], a[2:])))
 			return 0
 		},
 		"export": func(e *simEnv, a []string, io simIO) int {
@@ -1010,6 +1084,9 @@ func init() {
 				}
 				f, _ := strconv.ParseFloat(strings.TrimRight(w, "smhd"), 64)
 				if f > 0 && f < 1e7 {
+					if f*float64(unit) > float64(366*24*time.Hour) {
+						panic(errSimForever)
+					}
 					e.clock += time.Duration(f * float64(unit))
 				}
 				if e.clock > 366*24*time.Hour {
@@ -1090,8 +1167,9 @@ func init() {
 				sep = f['d']
 			}
 			for _, l := range e.lines(b) {
+				e.charge(16 * len(l))
 				p := strings.Split(l, sep)
-				n := atoiSafe(f['f'])
+				n := smallInt(f['f'])
 				switch {
 				case has(f, 'f') && len(p) == 1:
 					io.out.printf("%s\n", l)
@@ -1290,6 +1368,7 @@ func init() {
 			code := 0
 			for _, d := range dirs {
 				p := e.abs(d)
+				e.charge(len(p))
 				if n := e.fs.stat(p); n != nil {
 					if !has(f, 'p') {
 						io.err.printf("mkdir: can't create directory '%s': File exists\n", d)
@@ -1303,7 +1382,7 @@ func init() {
 					continue
 				}
 				var missing []string
-				for q := p; q != "/" && e.fs.stat(q) == nil; q = path.Dir(q) {
+				for q := p; q != "/" && len(missing) <= simMaxFiles && e.fs.stat(q) == nil; q = path.Dir(q) {
 					missing = append(missing, q)
 				}
 				for _, q := range missing {
@@ -1371,9 +1450,9 @@ func init() {
 		"seq": func(e *simEnv, a []string, io simIO) int {
 			lo, hi := 1, 0
 			if len(a) == 2 {
-				hi = atoiSafe(a[1])
+				hi = smallInt(a[1])
 			} else if len(a) > 2 {
-				lo, hi = atoiSafe(a[1]), atoiSafe(a[2])
+				lo, hi = smallInt(a[1]), smallInt(a[2])
 			}
 			for i := lo; i <= hi && i-lo < 4096; i++ {
 				io.out.printf("%d\n", i)
@@ -1437,6 +1516,10 @@ func init() {
 			if len(argv) == 0 {
 				argv = []string{"/bin/sh"}
 			}
+			if e.depth++; e.depth > simMaxDepth {
+				panic(errSimBudget)
+			}
+			defer func() { e.depth-- }()
 			sub := *e
 			root := e.abs(a[1])
 			sub.fs = &simFS{base: map[string]*simFile{}, mounts: []simMount{{dst: "/", src: root, fs: e.fs}}, born: e.fs.born}
@@ -1455,7 +1538,7 @@ func init() {
 			swap := func(o *simOut) *simOut { c := *o; c.env = &sub; return &c }
 			inner := simIO{in: io.in, out: swap(io.out), err: swap(io.err)}
 			defer func() {
-				e.segs, e.clock, e.steps, e.bytes = sub.segs, sub.clock, sub.steps, sub.bytes
+				e.segs, e.clock, e.steps, e.bytes, e.work, e.ticks = sub.segs, sub.clock, sub.steps, sub.bytes, sub.work, sub.ticks
 			}()
 			return sub.command(argv, inner)
 		},
@@ -1472,7 +1555,7 @@ func init() {
 				return 1
 			}
 			wait := 127 * time.Second
-			if n := atoiSafe(f['T']); n > 0 && n < 900 {
+			if n := smallInt(f['T']); n > 0 && n < 900 {
 				wait = time.Duration(n) * time.Second
 			}
 			if !has(f, 'q') {
@@ -1511,7 +1594,7 @@ func init() {
 				return 6
 			}
 			wait := 130 * time.Second
-			if n := atoiSafe(f['m']); n > 0 && n < 900 {
+			if n := smallInt(f['m']); n > 0 && n < 900 {
 				wait = time.Duration(n) * time.Second
 			}
 			e.clock += wait
@@ -1621,7 +1704,8 @@ func simUnescape(s string) string {
 	return b.String()
 }
 
-func simPrintf(format string, args []string) string {
+func (e *simEnv) printf(format string, args []string) string {
+	e.charge(len(format))
 	format = simUnescape(format)
 	var b strings.Builder
 	next := 0
@@ -1635,6 +1719,9 @@ func simPrintf(format string, args []string) string {
 	for round := 0; round == 0 || next < len(args) && round < 64; round++ {
 		before := next
 		for i := 0; i < len(format); i++ {
+			if b.Len() > simMaxOutput {
+				return b.String()
+			}
 			if format[i] != '%' || i+1 >= len(format) {
 				b.WriteByte(format[i])
 				continue
@@ -1648,24 +1735,26 @@ func simPrintf(format string, args []string) string {
 			if len(flags) > 6 {
 				flags = ""
 			}
-			if width := atoiSafe(strings.TrimLeft(strings.SplitN(flags, ".", 2)[0], "-+ #0")); flags != "" && width <= 4096 {
+			e.charge(0)
+			wide, exact, _ := strings.Cut(flags, ".")
+			if flags != "" && smallInt(strings.TrimLeft(wide, "-+ #0")) <= 4096 && smallInt(exact) <= 4096 {
 				switch c := format[i]; c {
 				case 's':
 					fmt.Fprintf(&b, "%"+flags+"s", arg())
 					continue
 				case 'd', 'i', 'u':
-					fmt.Fprintf(&b, "%"+flags+"d", atoiSafe(arg()))
+					fmt.Fprintf(&b, "%"+flags+"d", smallInt(arg()))
 					continue
 				case 'x', 'X', 'o', 'c':
-					fmt.Fprintf(&b, "%"+flags+string(c), atoiSafe(arg()))
+					fmt.Fprintf(&b, "%"+flags+string(c), smallInt(arg()))
 					continue
 				}
 			}
 			switch format[i] {
 			case 'x', 'X', 'o':
-				fmt.Fprintf(&b, "%"+string(format[i]), atoiSafe(arg()))
+				fmt.Fprintf(&b, "%"+string(format[i]), smallInt(arg()))
 			case 'i', 'u':
-				b.WriteString(strconv.Itoa(atoiSafe(arg())))
+				b.WriteString(strconv.Itoa(smallInt(arg())))
 			case 'c':
 				if v := arg(); v != "" {
 					b.WriteByte(v[0])
@@ -1677,7 +1766,7 @@ func simPrintf(format string, args []string) string {
 			case 'b':
 				b.WriteString(simUnescape(arg()))
 			case 'd':
-				b.WriteString(strconv.Itoa(atoiSafe(arg())))
+				b.WriteString(strconv.Itoa(smallInt(arg())))
 			default:
 				b.WriteByte('%')
 				b.WriteByte(format[i])
@@ -1691,15 +1780,15 @@ func simPrintf(format string, args []string) string {
 }
 
 func simTrSet(s string) string {
-	s = simUnescape(s)
+	s = simUnescape(s[:min(len(s), 4096)])
 	for _, c := range [][2]string{{"[:space:]", " \t\n\r"}, {"[:upper:]", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}, {"[:lower:]", "abcdefghijklmnopqrstuvwxyz"}} {
 		s = strings.ReplaceAll(s, c[0], c[1])
 	}
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		if i+2 < len(s) && s[i+1] == '-' && s[i] < s[i+2] {
-			for c := s[i]; c <= s[i+2]; c++ {
-				b.WriteByte(c)
+			for c := int(s[i]); c <= int(s[i+2]); c++ {
+				b.WriteByte(byte(c))
 			}
 			i += 2
 			continue
@@ -1718,11 +1807,11 @@ func simHeadTail(e *simEnv, a []string, io simIO) int {
 		case (a[i] == "-n" || a[i] == "-c") && i+1 < len(a):
 			bytesMode = a[i] == "-c"
 			i++
-			n = max(0, atoiSafe(strings.TrimPrefix(a[i], "+")))
+			n = max(0, smallInt(strings.TrimPrefix(a[i], "+")))
 		case len(a[i]) > 1 && a[i][0] == '-' && a[i][1] >= '0' && a[i][1] <= '9':
-			n = atoiSafe(a[i][1:])
+			n = smallInt(a[i][1:])
 		case strings.HasPrefix(a[i], "-n"):
-			n = max(0, atoiSafe(a[i][2:]))
+			n = max(0, smallInt(a[i][2:]))
 		case a[i] == "-f" || a[i] == "-F":
 			panic(errSimForever)
 		default:
@@ -1766,7 +1855,7 @@ func simGrep(e *simEnv, a []string, io simIO) int {
 	}
 	b, code := e.input("grep", w, io)
 	re := simRegexp(pat, path.Base(a[0]) == "egrep" || has(f, 'E') || has(f, 'P'), has(f, 'i'), has(f, 'F'), has(f, 'w'))
-	match := func(l string) bool { return re != nil && re.MatchString(l) }
+	match := func(l string) bool { return re != nil && e.found(re, l) }
 	n := 0
 	for _, l := range e.lines(b) {
 		if match(l) == has(f, 'v') {
@@ -1786,17 +1875,17 @@ func simGrep(e *simEnv, a []string, io simIO) int {
 	return 0
 }
 
-// simAwk models one form: [/pattern/] {print $N}.
-// simAwkTerm joins the pieces of one expression: $1, $NF, NF, "text".
-func simAwkTerm(x, line string, fields []string) string {
+// awkTerm joins the pieces of one expression: $1, $NF, NF, "text".
+func (e *simEnv) awkTerm(x, line string, fields []string) string {
 	if x == "" {
 		return line
 	}
 	if strings.HasPrefix(x, "int($2/1024)") && len(fields) > 1 {
-		return strconv.Itoa(atoiSafe(fields[1]) / 1024)
+		return strconv.Itoa(smallInt(fields[1]) / 1024)
 	}
 	var b strings.Builder
 	for x != "" {
+		from := b.Len()
 		switch {
 		case x[0] == '"':
 			end := strings.IndexByte(x[1:], '"')
@@ -1818,7 +1907,7 @@ func simAwkTerm(x, line string, fields []string) string {
 			for n < len(x) && x[n] >= '0' && x[n] <= '9' {
 				n++
 			}
-			if k := atoiSafe(x[1:n]); n > 1 && k == 0 {
+			if k := smallInt(x[1:n]); n > 1 && k == 0 {
 				b.WriteString(line)
 			} else if k >= 1 && k <= len(fields) {
 				b.WriteString(fields[k-1])
@@ -1827,10 +1916,12 @@ func simAwkTerm(x, line string, fields []string) string {
 		default:
 			x = x[1:]
 		}
+		e.charge(b.Len() - from)
 	}
 	return b.String()
 }
 
+// simAwk models one form: [/pattern/] {print $N}.
 func simAwk(e *simEnv, a []string, io simIO) int {
 	f, w := simOpts(a, "Fv")
 	if len(w) == 0 {
@@ -1850,17 +1941,20 @@ func simAwk(e *simEnv, a []string, io simIO) int {
 		return code
 	}
 	arg = strings.TrimSpace(strings.SplitN(arg, ";", 2)[0])
+	terms := strings.Split(arg, ",")
 	for _, l := range e.lines(b) {
 		if pat != "" && !strings.Contains(l, strings.Trim(pat, "^$")) {
 			continue
 		}
+		e.charge(16 * len(l))
 		fields := strings.Fields(l)
 		if has(f, 'F') {
 			fields = strings.Split(l, f['F'])
 		}
 		var out []string
-		for _, x := range strings.Split(arg, ",") {
-			out = append(out, simAwkTerm(strings.TrimSpace(x), l, fields))
+		for _, x := range terms {
+			e.charge(len(x))
+			out = append(out, e.awkTerm(strings.TrimSpace(x), l, fields))
 		}
 		io.out.printf("%s\n", strings.Join(out, " "))
 	}
@@ -1871,6 +1965,7 @@ func simRm(e *simEnv, a []string, io simIO) int {
 	f, files := simOpts(a, "")
 	code := 0
 	for _, p := range files {
+		e.charge(len(p))
 		n := e.fs.stat(e.abs(p))
 		if n == nil {
 			if !has(f, 'f') {
@@ -1899,6 +1994,7 @@ func simCopy(e *simEnv, a []string, io simIO) int {
 	into := e.fs.stat(dst)
 	code := 0
 	for _, s := range w[:len(w)-1] {
+		e.charge(len(s))
 		n := e.fs.stat(e.abs(s))
 		if n == nil {
 			io.err.printf("%s: can't stat '%s': No such file or directory\n", a[0], s)

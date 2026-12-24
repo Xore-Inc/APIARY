@@ -132,7 +132,7 @@ func (e *simEnv) runLang(n *simNode, io simIO) int {
 		subject := strings.Join(e.expand(n.words[0], io, false), " ")
 		for _, arm := range n.kids {
 			for _, w := range arm.words {
-				if redisMatch(strings.Join(e.expand(w, io, false), " "), subject) {
+				if e.match(strings.Join(e.expand(w, io, false), " "), subject) {
 					return e.run(arm.kids[0], io)
 				}
 			}
@@ -222,10 +222,10 @@ func (e *simEnv) param(s string, io simIO) string {
 		}
 		if op[0] >= '0' && op[0] <= '9' {
 			from, size, ok := strings.Cut(rest, ":")
-			i := min(atoiSafe(from), len(v))
+			i := min(smallInt(from), len(v))
 			v = v[i:]
 			if ok {
-				v = v[:min(max(0, atoiSafe(size)), len(v))]
+				v = v[:min(max(0, smallInt(size)), len(v))]
 			}
 		}
 		return v
@@ -265,7 +265,7 @@ func (e *simEnv) param(s string, io simIO) string {
 			if op == "%" {
 				part = v[cut:]
 			}
-			if redisMatch(pattern, part) {
+			if e.match(pattern, part) {
 				best = cut
 				if !long {
 					break
@@ -285,7 +285,18 @@ func (e *simEnv) param(s string, io simIO) string {
 			count = -1
 		}
 		if from != "" {
-			return strings.Replace(v, word(from), word(to), count)
+			from, to = word(from), word(to)
+			n := 0
+			if from != "" {
+				n = strings.Count(v, from)
+			}
+			if count > 0 {
+				n = min(n, count)
+			}
+			if n > 0 {
+				e.charge(len(v) + n*len(to))
+				return strings.Replace(v, from, to, n)
+			}
 		}
 	}
 	return v
@@ -477,6 +488,11 @@ func (e *simEnv) arith(s string, io simIO) string {
 	if strings.TrimSpace(s) == "" {
 		return "0"
 	}
+	if e.depth++; e.depth > simMaxDepth {
+		panic(errSimBudget)
+	}
+	defer func() { e.depth-- }()
+	e.charge(len(s))
 	// Command substitutions and braces inside are expanded first.
 	if strings.ContainsAny(s, "`{") || strings.Contains(s, "$(") {
 		if toks, err := simLex(`"` + s + `"`); err == nil && len(toks) == 1 {
@@ -514,7 +530,7 @@ func init() {
 		return func(e *simEnv, a []string, _ simIO) int {
 			e.jump = k
 			if k == 'r' && len(a) > 1 {
-				e.last = atoiSafe(a[1]) & 0xff
+				e.last = smallInt(a[1]) & 0xff
 			}
 			if k != 'r' {
 				return 0
@@ -527,9 +543,9 @@ func init() {
 		"shift": func(e *simEnv, a []string, _ simIO) int {
 			n := 1
 			if len(a) > 1 {
-				n = atoiSafe(a[1])
+				n = smallInt(a[1])
 			}
-			if n > len(e.args) {
+			if n < 0 || n > len(e.args) {
 				return 1
 			}
 			e.args = e.args[n:]
@@ -561,6 +577,7 @@ func init() {
 				names = []string{"REPLY"}
 			}
 			l, ok := rd.line()
+			e.charge(16 * len(l))
 			words := strings.Fields(l)
 			for i, k := range names {
 				switch {

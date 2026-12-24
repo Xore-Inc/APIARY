@@ -9,11 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -65,7 +64,9 @@ type dockerImage struct {
 	// pulled, because the registry mirror has them.
 	Present bool `json:"present"`
 
-	base map[string]*simFile
+	base    map[string]*simFile
+	mine    bool
+	ownBase bool
 }
 
 type dockerStep struct {
@@ -91,6 +92,8 @@ type dockerNet struct {
 	Internal bool              `json:"internal"`
 	Options  map[string]string `json:"options"`
 	Labels   map[string]string `json:"labels"`
+
+	mine bool
 }
 
 type dockerVol struct {
@@ -98,6 +101,8 @@ type dockerVol struct {
 	Created fileTime          `json:"created"`
 	Labels  map[string]string `json:"labels"`
 	Size    int64             `json:"size"`
+
+	mine bool
 }
 
 type dockerPort struct {
@@ -359,11 +364,11 @@ func newDockerID() string {
    plus what that source changed. Nobody sees another visitor's changes. */
 
 const (
-	dockerMaxVisitors   = 1500
+	dockerMaxView       = 3 << 20
 	dockerMaxBytes      = 40 << 20
 	dockerMaxContainers = 40
 	dockerMaxExecs      = 200
-	dockerVisitorTTL    = 72 * time.Hour
+	dockerMaxVars       = 2048
 )
 
 type dockerExec struct {
@@ -385,50 +390,33 @@ type dockerExec struct {
 }
 
 type dockerView struct {
-	mu       sync.Mutex
-	seen     time.Time
+	visitor
 	ctrs     []*dockerCtr
 	images   []*dockerImage
 	nets     []*dockerNet
 	vols     []*dockerVol
 	execs    map[string]*dockerExec
 	host     *simFS
-	size     atomic.Int64
 	tagsGone map[string]bool
 }
 
 type dockerStore struct {
-	mu    sync.Mutex
 	id    *dockerIdentity
-	views map[string]*dockerView
+	views *visitors[*dockerView]
 }
 
+func newDockerStore(id *dockerIdentity) dockerStore {
+	return dockerStore{id: id, views: newVisitors[*dockerView](dockerMaxView, dockerMaxBytes)}
+}
+
+// view returns what one source sees; views.leave gives it back.
 func (s *dockerStore) view(ip string, now time.Time) *dockerView {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if v := s.views[ip]; v != nil && now.Sub(v.seen) < dockerVisitorTTL {
-		v.seen = now
-		return v
-	}
-	total := 0
-	for k, v := range s.views {
-		if now.Sub(v.seen) >= dockerVisitorTTL {
-			delete(s.views, k)
-			continue
-		}
-		total += v.bytes()
-	}
-	for len(s.views) >= dockerMaxVisitors || total > dockerMaxBytes && len(s.views) > 0 {
-		oldest := ""
-		for k, v := range s.views {
-			if oldest == "" || v.seen.Before(s.views[oldest].seen) {
-				oldest = k
-			}
-		}
-		total -= s.views[oldest].bytes()
-		delete(s.views, oldest)
-	}
-	v := &dockerView{seen: now, execs: map[string]*dockerExec{}, tagsGone: map[string]bool{}, host: &simFS{base: s.id.base, born: s.id.Host.BootedAt.Time}}
+	return s.views.enter(ip, now, s.fresh)
+}
+
+func (s *dockerStore) fresh() *dockerView {
+	v := &dockerView{execs: map[string]*dockerExec{}, tagsGone: map[string]bool{}}
+	v.host = &simFS{base: s.id.base, born: s.id.Host.BootedAt.Time, quota: &v.size}
 	for _, c := range s.id.Containers {
 		cp := *c
 		v.ctrs = append(v.ctrs, &cp)
@@ -440,39 +428,98 @@ func (s *dockerStore) view(ip string, now time.Time) *dockerView {
 	}
 	v.nets = append(v.nets, s.id.Networks...)
 	v.vols = append(v.vols, s.id.Volumes...)
-	s.views[ip] = v
 	return v
 }
 
-// bytes is an estimate of what a view holds beyond the shared identity. It is
-// read without the view's lock, so it only looks at a counter.
-func (v *dockerView) bytes() int { return int(v.size.Load()) }
+func textCost(lists ...[]string) int64 {
+	n := 0
+	for _, l := range lists {
+		for _, s := range l {
+			n += len(s) + 32
+		}
+	}
+	return int64(n)
+}
 
+func labelCost(m map[string]string) int64 {
+	n := 0
+	for k, v := range m {
+		n += len(k) + len(v) + 96
+	}
+	return int64(n)
+}
+
+func (c *dockerCtr) bytes() int64 {
+	n := int64(0)
+	if c.fs != nil {
+		n += c.fs.bytes()
+	}
+	if c.run != nil {
+		for _, s := range c.run.Segments {
+			n += int64(len(s.Data)) + 64
+		}
+	}
+	if !c.mine {
+		return n
+	}
+	n += 2048 + textCost(c.Cmd, c.Entrypoint, c.Env, c.exposed, []string{c.Name, c.Image, c.User, c.Workdir, c.Hostname, c.Network, c.Restart, c.pidMode}) + labelCost(c.Labels)
+	for _, m := range c.Mounts {
+		n += int64(len(m.Name)+len(m.Source)+len(m.Dest)) + 160
+	}
+	for _, p := range c.Ports {
+		n += int64(len(p.IP)+len(p.Proto)) + 80
+	}
+	for k, raw := range c.hostCfg {
+		n += int64(len(k)+len(raw)) + 96
+	}
+	return n
+}
+
+// account sets the size of a view after a request. What belongs to the identity
+// is shared and costs nothing.
 func (v *dockerView) account() {
-	n := 4096 + v.host.bytes()
+	n := v.host.bytes()
 	for _, c := range v.ctrs {
-		if c.fs != nil {
-			n += c.fs.bytes()
-		}
-		if c.mine {
-			n += 2048
-			for _, s := range append(append([]string{}, c.Cmd...), c.Env...) {
-				n += len(s)
-			}
-		}
-		if c.run != nil {
-			for _, s := range c.run.Segments {
-				n += len(s.Data) + 48
-			}
-		}
+		n += c.bytes()
 	}
 	for _, x := range v.execs {
-		n += 256
-		for _, a := range x.argv {
-			n += len(a)
+		n += 256 + textCost(x.argv, x.env, []string{x.user, x.workdir})
+	}
+	for _, im := range v.images {
+		if im.mine {
+			n += 512 + textCost(im.Tags)
+		}
+		if im.ownBase {
+			n += 60 << 10
 		}
 	}
-	v.size.Store(int64(n))
+	for _, x := range v.nets {
+		if x.mine {
+			n += 256 + int64(len(x.Name)+len(x.Driver)) + labelCost(x.Labels) + labelCost(x.Options)
+		}
+	}
+	for _, x := range v.vols {
+		if x.mine {
+			n += 128 + int64(len(x.Name)) + labelCost(x.Labels)
+		}
+	}
+	for t := range v.tagsGone {
+		n += int64(len(t)) + 64
+	}
+	v.size.set(n)
+}
+
+func (v *dockerView) drop(c *dockerCtr) {
+	v.ctrs = slices.DeleteFunc(v.ctrs, func(x *dockerCtr) bool { return x == c })
+	for id, x := range v.execs {
+		if x.ctr == c {
+			delete(v.execs, id)
+		}
+	}
+	if c.fs != nil {
+		// A session that is still open must not keep filling it.
+		c.fs.over, c.fs.gone = nil, true
+	}
 }
 
 func (v *dockerView) find(ref string) *dockerCtr {
@@ -639,7 +686,7 @@ func (c *dockerCtr) statusText(now time.Time) string {
 
 func (s *dockerStore) env(v *dockerView, c *dockerCtr, extraEnv []string, user, workdir string, now time.Time) *simEnv {
 	if c.fs == nil {
-		c.fs = &simFS{base: c.image.base, born: c.Created.Time}
+		c.fs = &simFS{base: c.image.base, born: c.Created.Time, quota: &v.size}
 		for _, m := range c.Mounts {
 			if m.Type == "bind" {
 				c.fs.mounts = append(c.fs.mounts, simMount{dst: path.Clean(m.Dest), src: m.Source, fs: v.host})
@@ -681,7 +728,7 @@ func (s *dockerStore) env(v *dockerView, c *dockerCtr, extraEnv []string, user, 
 		e.bins[b] = true
 	}
 	for _, kv := range append(append([]string{}, c.Env...), extraEnv...) {
-		if k, val, ok := strings.Cut(kv, "="); ok {
+		if k, val, ok := strings.Cut(kv, "="); ok && len(e.vars) < dockerMaxVars {
 			e.vars[k] = val
 		}
 	}

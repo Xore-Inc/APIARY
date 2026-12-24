@@ -40,6 +40,7 @@ type dockerServer struct {
 	http    *http.Server
 	conns   chan net.Conn
 	uploads *uploadStore
+	mem     *byteBudget
 	now     func() time.Time
 	perIP   map[string]int
 	mu      sync.Mutex
@@ -50,6 +51,7 @@ const (
 	dockerIdle           = 5 * time.Minute
 	dockerMaxBody        = 1 << 20
 	dockerStreamLimit    = 10 * time.Minute
+	dockerUploadLimit    = 20 * time.Minute
 )
 
 type dockerConnKey struct{}
@@ -65,16 +67,44 @@ type trackedConn struct {
 	mu    sync.Mutex
 	first []byte
 	valid bool
+	hold  *lease
+	got   int64 // bytes of the request that stay in memory
+	files bool  // the body goes to disk
 }
 
 func (c *trackedConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if !c.valid && len(c.first) < 2048 {
 		c.first = append(c.first, b[:min(n, 2048-len(c.first))]...)
 	}
-	c.mu.Unlock()
+	if !c.files {
+		if c.got += int64(n); !c.hold.need(2 * c.got) {
+			return 0, errBusy
+		}
+	}
 	return n, err
+}
+
+// Write gives a client that does not read a limited time.
+func (c *trackedConn) Write(b []byte) (int, error) {
+	c.Conn.SetWriteDeadline(time.Now().Add(dockerIdle))
+	return c.Conn.Write(b)
+}
+
+// keep makes sure n bytes are covered while a request is answered.
+func (c *trackedConn) keep(n int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.hold.need(n)
+}
+
+func (c *trackedConn) release() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.got, c.files = 0, false
+	c.hold.release()
 }
 
 func (c *trackedConn) Close() error {
@@ -91,8 +121,8 @@ func (l chanListener) Accept() (net.Conn, error) { return <-l.conns, nil }
 func (l chanListener) Close() error              { return nil }
 func (l chanListener) Addr() net.Addr            { return l.addr }
 
-func newDockerServer(id *dockerIdentity, uploads *uploadStore) *dockerServer {
-	s := &dockerServer{store: dockerStore{id: id, views: map[string]*dockerView{}}, conns: make(chan net.Conn), uploads: uploads, now: time.Now, perIP: map[string]int{}}
+func newDockerServer(id *dockerIdentity, uploads *uploadStore, mem *byteBudget) *dockerServer {
+	s := &dockerServer{store: newDockerStore(id), conns: make(chan net.Conn), uploads: uploads, mem: mem, now: time.Now, perIP: map[string]int{}}
 	s.http = &http.Server{
 		Handler:           s,
 		ReadHeaderTimeout: dockerIdle,
@@ -108,10 +138,11 @@ func newDockerServer(id *dockerIdentity, uploads *uploadStore) *dockerServer {
 
 func (s *dockerServer) handle(c net.Conn, log *sessionLogger, port int) {
 	ip := srcIP(c)
+	key := sourceKey(ip)
 	s.mu.Lock()
-	full := s.perIP[ip] >= dockerConnsPerSource
+	full := s.perIP[key] >= dockerConnsPerSource
 	if !full {
-		s.perIP[ip]++
+		s.perIP[key]++
 	}
 	s.mu.Unlock()
 	if full {
@@ -119,13 +150,14 @@ func (s *dockerServer) handle(c net.Conn, log *sessionLogger, port int) {
 	}
 	defer func() {
 		s.mu.Lock()
-		if s.perIP[ip]--; s.perIP[ip] <= 0 {
-			delete(s.perIP, ip)
+		if s.perIP[key]--; s.perIP[key] <= 0 {
+			delete(s.perIP, key)
 		}
 		s.mu.Unlock()
 	}()
 	c.SetDeadline(time.Time{}) // the HTTP server sets its own
-	t := &trackedConn{Conn: c, log: log, port: port, done: make(chan struct{})}
+	t := &trackedConn{Conn: c, log: log, port: port, done: make(chan struct{}), hold: &lease{b: s.mem, src: key}}
+	defer t.release()
 	s.conns <- t
 	<-t.done
 	t.mu.Lock()
@@ -139,6 +171,7 @@ func (s *dockerServer) handle(c net.Conn, log *sessionLogger, port int) {
 type dockerReq struct {
 	*http.Request
 	s    *dockerServer
+	tc   *trackedConn
 	w    http.ResponseWriter
 	log  *sessionLogger
 	ip   string
@@ -151,14 +184,40 @@ type dockerReq struct {
 	m    []string
 }
 
+// room reports whether the visitor's view may grow by about n bytes, and says so
+// if not. The caller holds the view's lock.
+func (d *dockerReq) room(n int64) bool {
+	d.v.account()
+	if d.v.size.fits(n) {
+		return true
+	}
+	d.fail(500, "write /var/lib/docker/tmp/"+newDockerID()[:12]+": no space left on device")
+	return false
+}
+
+// locked runs f under the view's lock, which is free again even if f panics.
+func (d *dockerReq) locked(f func()) {
+	d.v.mu.Lock()
+	defer d.v.mu.Unlock()
+	f()
+}
+
+const (
+	dockerMaxPath   = 8 << 10
+	dockerMaxParams = 10000
+)
+
 var dockerVersioned = regexp.MustCompile(`^/v([0-9.]+)(/.*)$`)
 
 func (s *dockerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tc := r.Context().Value(dockerConnKey{}).(*trackedConn)
 	tc.mu.Lock()
 	tc.valid, tc.first = true, nil
+	upload := isDockerUpload(r)
+	tc.files = upload
 	tc.mu.Unlock()
-	d := &dockerReq{Request: r, s: s, w: w, log: tc.log, ip: srcIP(tc), port: tc.port, now: s.now(), api: s.store.id.api}
+	defer tc.release()
+	d := &dockerReq{Request: r, s: s, tc: tc, w: w, log: tc.log, ip: srcIP(tc), port: tc.port, now: s.now(), api: s.store.id.api}
 	defer func() {
 		if p := recover(); p != nil {
 			if p != http.ErrAbortHandler {
@@ -168,9 +227,17 @@ func (s *dockerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	line := r.Method + " " + r.RequestURI + " " + r.Proto
-	upload := isDockerUpload(r)
-	if !upload {
+	rc := http.NewResponseController(w)
+	if upload {
+		_ = rc.SetReadDeadline(time.Now().Add(dockerUploadLimit))
+	} else {
+		_ = rc.SetReadDeadline(time.Now().Add(dockerIdle))
 		d.body, _ = io.ReadAll(io.LimitReader(r.Body, dockerMaxBody))
+		_ = rc.SetReadDeadline(time.Time{})
+		// Decoded, a body of many short values is far bigger than on the wire.
+		if !tc.keep(int64(4*len(d.body) + 100*bytes.Count(d.body, []byte(",")))) {
+			panic(http.ErrAbortHandler)
+		}
 	}
 	d.emit(event{Event: "http_request", Command: line, Data: logText(d.body), Bytes: len(d.body), Client: r.UserAgent()})
 
@@ -185,6 +252,10 @@ func (s *dockerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "OPTIONS" {
 		w.WriteHeader(200)
+		return
+	}
+	if len(p) > dockerMaxPath {
+		d.fail(404, "page not found")
 		return
 	}
 	if m := dockerVersioned.FindStringSubmatch(p); m != nil {
@@ -204,6 +275,10 @@ func (s *dockerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			d.api = v
 		}
 	}
+	if strings.Count(r.URL.RawQuery, "&") >= dockerMaxParams {
+		d.fail(400, "number of URL query parameters exceeded limit")
+		return
+	}
 	d.q = r.URL.Query()
 	if err := d.parseForm(); err != nil {
 		d.fail(400, err.Error())
@@ -216,10 +291,13 @@ func (s *dockerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.stamp(h)
 	h.Set("Docker-Experimental", "false")
 	d.v = s.store.view(d.ip, d.now)
+	defer s.store.views.leave(d.v)
+	defer d.locked(d.v.account)
+	// A document about everything a visitor keeps is a few times its size.
+	if !tc.keep(4 * d.v.size.used.Load()) {
+		panic(http.ErrAbortHandler)
+	}
 	s.route(d, p, false)
-	d.v.mu.Lock()
-	d.v.account()
-	d.v.mu.Unlock()
 }
 
 // stamp adds what the daemon says about itself; only its own routes do that.
@@ -289,6 +367,7 @@ func (d *dockerReq) fail(code int, msg string) {
 func (d *dockerReq) empty(code int) { d.w.WriteHeader(code) }
 
 func (d *dockerReq) stream() {
+	d.tc.release() // this one may take minutes
 	d.w.Header().Set("Content-Type", "application/json")
 	d.w.WriteHeader(200)
 	d.flush()
@@ -773,6 +852,10 @@ func (d *dockerReq) createContainer() {
 	if req.Image != nil {
 		ref = *req.Image
 	}
+	if len(hc.Binds)+len(hc.Mounts) > 256 || len(hc.PortBindings) > 1024 {
+		d.fail(400, "invalid argument: too many mounts or ports")
+		return
+	}
 	argv := append(append([]string{}, req.Entrypoint...), req.Cmd...)
 	what := []string{"container create", "image=" + ref}
 	if n := d.q.Get("name"); n != "" {
@@ -835,6 +918,9 @@ func (d *dockerReq) createContainer() {
 		d.fail(500, "failed to create shim task: mkdir /var/lib/docker/overlay2: no space left on device")
 		return
 	}
+	if !d.room(int64(2*len(d.body) + 100*bytes.Count(d.body, []byte(",")))) {
+		return
+	}
 	entry, cmd := []string(req.Entrypoint), []string(req.Cmd)
 	if req.Entrypoint == nil {
 		entry = im.Entrypoint
@@ -868,7 +954,7 @@ func (d *dockerReq) createContainer() {
 			proto = "tcp"
 		}
 		for _, b := range bs {
-			pub := atoiSafe(b.HostPort)
+			pub := smallInt(b.HostPort)
 			if pub == 0 {
 				pub = 32768 + d.s.store.id.pid(c.ID+k)%20000
 			}
@@ -876,7 +962,7 @@ func (d *dockerReq) createContainer() {
 			if ip == "" {
 				ip = "0.0.0.0"
 			}
-			c.Ports = append(c.Ports, dockerPort{IP: ip, Private: atoiSafe(n), Public: pub, Proto: proto})
+			c.Ports = append(c.Ports, dockerPort{IP: ip, Private: smallInt(n), Public: pub, Proto: proto})
 		}
 	}
 	for _, b := range hc.Binds {
@@ -921,8 +1007,8 @@ func (v *dockerView) addVolume(name string, now time.Time) *dockerVol {
 			return x
 		}
 	}
-	x := &dockerVol{Name: name, Created: fileTime{now}}
-	if len(v.vols) < 64 {
+	x := &dockerVol{Name: name, Created: fileTime{now}, mine: true}
+	if len(v.vols) < 64 && len(name) <= 255 {
 		v.vols = append(v.vols, x)
 	}
 	return x
@@ -963,6 +1049,11 @@ func (d *dockerReq) launch(c *dockerCtr) (string, int) {
 		if stdinShell(c) {
 			c.run = &simResult{Forever: true}
 		} else {
+			c.run = nil
+			d.v.account()
+			if !d.v.size.fits(simMaxOutput) {
+				return "failed to create task for container: write /run/containerd: no space left on device", 500
+			}
 			e := d.s.store.env(d.v, c, nil, "", "", at)
 			res, found := e.runArgv(c.argv(), nil)
 			if !found {
@@ -1041,10 +1132,6 @@ func (d *dockerReq) halt(code int, idle func(c *dockerCtr)) {
 		d.v.drop(c)
 	}
 	d.empty(204)
-}
-
-func (v *dockerView) drop(c *dockerCtr) {
-	v.ctrs = slices.DeleteFunc(v.ctrs, func(x *dockerCtr) bool { return x == c })
 }
 
 func (d *dockerReq) stop() { d.halt(137, func(*dockerCtr) { d.empty(304) }) }
@@ -1333,6 +1420,14 @@ func (d *dockerReq) logs() {
 		d.w.Header().Set("Content-Type", ct)
 	}
 	d.w.WriteHeader(200)
+	count := 0
+	for _, s := range segs {
+		count += 1 + bytes.Count(s.Data, []byte("\n"))
+	}
+	d.tc.release()
+	if !d.tc.keep(int64(64 * count)) {
+		return
+	}
 	type entry struct {
 		at     time.Time
 		stream byte
@@ -1355,7 +1450,7 @@ func (d *dockerReq) logs() {
 	}
 	from := 0
 	if t := d.q.Get("tail"); t != "" && t != "all" {
-		from = max(0, shown-max(0, atoiSafe(t)))
+		from = max(0, shown-max(0, smallInt(t)))
 	}
 	since := parseDockerTime(d.q.Get("since"))
 	write := func(e entry) bool {
@@ -1413,6 +1508,10 @@ func parseDockerTime(s string) time.Time {
 // hijack takes the connection over the way the daemon does for attach and exec.
 func (d *dockerReq) hijack(tty bool, header bool) (net.Conn, *bufio.Reader, bool) {
 	upgrade := d.Header.Get("Upgrade") != ""
+	d.tc.release()
+	d.tc.mu.Lock()
+	d.tc.files = true // a session is read bit by bit
+	d.tc.mu.Unlock()
 	conn, rw, err := http.NewResponseController(d.w).Hijack()
 	if err != nil {
 		return nil, nil, false
@@ -1500,9 +1599,8 @@ func (d *dockerReq) attach() {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if stdinShell(c) {
-		d.v.mu.Lock()
-		e := d.s.store.env(d.v, c, nil, "", "", d.s.now())
-		d.v.mu.Unlock()
+		var e *simEnv
+		d.locked(func() { e = d.s.store.env(d.v, c, nil, "", "", d.s.now()) })
 		code := d.interactive(conn, r, e, c.tty, "attach "+c.ID[:12])
 		d.v.mu.Lock()
 		c.stoppedAt, c.stopCode = d.s.now(), code
@@ -1598,11 +1696,15 @@ func (d *dockerReq) interactive(conn net.Conn, r *bufio.Reader, e *simEnv, tty b
 		if text != "" {
 			n++
 			d.emit(event{Event: "command", Command: logText([]byte(text)), Data: where})
-			d.v.mu.Lock()
-			e.start, e.clock, e.steps, e.bytes, e.segs, e.exit = d.s.now(), 0, 0, 0, nil, false
 			last := e.last
-			res, _ := e.runLine(text)
-			d.v.mu.Unlock()
+			var res simResult
+			d.locked(func() {
+				e.start, e.clock, e.segs, e.exit = d.s.now(), 0, nil, false
+				res, _ = e.runLine(text)
+			})
+			if !d.tc.keep(e.kept) {
+				return last
+			}
 			if res.Forever {
 				// A foreground program that does not end: the terminal just waits.
 				time.Sleep(30 * time.Second)
@@ -1633,21 +1735,60 @@ func (d *dockerReq) interactive(conn net.Conn, r *bufio.Reader, e *simEnv, tty b
 	return e.last
 }
 
+// trim keeps a session from collecting values: what does not fit any more is
+// forgotten.
+func (e *simEnv) trim() {
+	n := 0
+	for _, f := range e.funcs {
+		n += f.bytes()
+	}
+	if n > simMaxKept {
+		e.funcs, n = nil, 0
+	}
+	for k, v := range e.vars {
+		n += len(k) + len(v) + 96
+	}
+	for k, v := range e.vars {
+		if n <= simMaxKept {
+			break
+		}
+		n -= len(k) + len(v) + 96
+		delete(e.vars, k)
+	}
+	e.kept = int64(n)
+}
+
+// bytes is roughly what a parsed command takes in memory.
+func (n *simNode) bytes() int {
+	word := func(w simWord) int {
+		s := 0
+		for _, p := range w {
+			s += len(p.text) + 32
+		}
+		return s
+	}
+	size := 160
+	for _, w := range n.words {
+		size += 24 + word(w)
+	}
+	for _, a := range n.assign {
+		size += 64 + word(a.value)
+	}
+	for _, r := range n.redirs {
+		size += 64 + word(r.target)
+	}
+	for _, k := range n.kids {
+		size += 8 + k.bytes()
+	}
+	return size
+}
+
 // runLine walks one line of an interactive session and keeps the state.
 func (e *simEnv) runLine(text string) (res simResult, ok bool) {
 	io := simIO{out: &simOut{env: e, stream: 1}, err: &simOut{env: e, stream: 2}}
-	forever := false
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				if r != errSimForever && r != errSimBudget {
-					panic(r)
-				}
-				forever = r == errSimForever
-			}
-		}()
-		e.last = e.script(text, io)
-	}()
+	forever := e.bounded(func() { e.last = e.script(text, io) })
+	e.jump = 0
+	e.trim()
 	return simResult{Segments: e.segs, Duration: e.clock, Exit: e.last, Forever: forever}, true
 }
 
@@ -1689,6 +1830,9 @@ func (d *dockerReq) createExec() {
 				delete(d.v.execs, id)
 			}
 		}
+	}
+	if !d.room(int64(2*len(d.body) + 32*bytes.Count(d.body, []byte(",")))) {
+		return
 	}
 	x := &dockerExec{id: newDockerID(), ctr: c, argv: req.Cmd, env: req.Env, user: req.User, workdir: req.WorkingDir, tty: req.Tty, stdin: req.AttachStdin, stdout: req.AttachStdout, stderr: req.AttachStderr, priv: req.Privileged}
 	if len(d.v.execs) < 2*dockerMaxExecs {
@@ -1756,17 +1900,12 @@ func (d *dockerReq) startExec() {
 	if !d.decode(&req, false) {
 		return
 	}
-	d.v.mu.Lock()
-	x := d.v.execs[d.m[1]]
-	d.v.mu.Unlock()
+	x := d.exec()
 	if x == nil {
-		d.fail(404, "No such exec instance: "+d.m[1])
 		return
 	}
-	d.v.mu.Lock()
-	again := x.started
-	x.started = true
-	d.v.mu.Unlock()
+	again := false
+	d.locked(func() { again, x.started = x.started, true })
 	if again {
 		if req.Detach {
 			d.fail(409, fmt.Sprintf("exec command %s has already run", x.id))
@@ -1778,13 +1917,17 @@ func (d *dockerReq) startExec() {
 		}
 		return
 	}
-	d.v.mu.Lock()
-	e := d.s.store.env(d.v, x.ctr, x.env, x.user, x.workdir, d.now)
-	x.pid, e.pid = d.s.store.id.pid(x.id), ""
-	shell := x.stdin && isShellName(x.argv[0]) && !hasShellScript(x.argv) && e.exists(x.argv[0])
+	var e *simEnv
 	var res simResult
-	found := true
-	if !shell {
+	shell, found := false, true
+	d.locked(func() {
+		e = d.s.store.env(d.v, x.ctr, x.env, x.user, x.workdir, d.now)
+		x.pid, e.pid = d.s.store.id.pid(x.id), ""
+		shell = x.stdin && isShellName(x.argv[0]) && !hasShellScript(x.argv) && e.exists(x.argv[0])
+		if shell {
+			x.until = d.now.Add(dockerStreamLimit)
+			return
+		}
 		res, found = e.runArgv(x.argv, nil)
 		code := res.Exit
 		x.exit = &code
@@ -1792,10 +1935,7 @@ func (d *dockerReq) startExec() {
 		if res.Forever {
 			x.until = d.now.Add(365 * 24 * time.Hour)
 		}
-	} else {
-		x.until = d.now.Add(dockerStreamLimit)
-	}
-	d.v.mu.Unlock()
+	})
 	if !found {
 		msg := fmt.Sprintf("OCI runtime exec failed: exec failed: unable to start container process: exec: \"%s\": %s: unknown", x.argv[0], execReason(x.argv[0]))
 		if req.Detach {
@@ -1911,6 +2051,9 @@ func (d *dockerReq) imageHistory() {
 }
 
 var dockerRepoRE = regexp.MustCompile(`^[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*$`)
+
+const dockerMaxRepo = 255
+
 var dockerTagRE = regexp.MustCompile(`^[\w][\w.-]{0,127}$`)
 
 func (d *dockerReq) pull() {
@@ -1939,7 +2082,7 @@ func (d *dockerReq) pull() {
 		d.fail(400, "invalid reference format: repository name ("+name+") must be lowercase")
 		return
 	}
-	if !dockerRepoRE.MatchString(name) || tag != "" && !strings.HasPrefix(tag, "sha256:") && !dockerTagRE.MatchString(tag) {
+	if len(name) > dockerMaxRepo || !dockerRepoRE.MatchString(name) || tag != "" && !strings.HasPrefix(tag, "sha256:") && !dockerTagRE.MatchString(tag) {
 		d.fail(400, "invalid reference format")
 		return
 	}
@@ -2051,16 +2194,17 @@ func (d *dockerReq) tagImage() {
 		return
 	}
 	repo, tag := d.q.Get("repo"), d.q.Get("tag")
-	if !dockerRepoRE.MatchString(repo) {
-		d.fail(400, "invalid reference format")
-		return
-	}
 	if tag == "" {
 		tag = "latest"
+	}
+	if len(repo) > dockerMaxRepo || !dockerRepoRE.MatchString(repo) || !dockerTagRE.MatchString(tag) {
+		d.fail(400, "invalid reference format")
+		return
 	}
 	d.v.mu.Lock()
 	defer d.v.mu.Unlock()
 	c := *im
+	c.mine = true
 	c.Tags = append(append([]string{}, im.Tags...), normalizeRef(repo+":"+tag))
 	for i, x := range d.v.images {
 		if x == im && len(c.Tags) < 40 {
@@ -2141,10 +2285,9 @@ func (d *dockerReq) commit() {
 	}
 	im := *c.image
 	im.ID = "sha256:" + newDockerID()
-	im.Digest, im.Created, im.Tags = "", fileTime{d.now}, nil
-	if repo := d.q.Get("repo"); dockerRepoRE.MatchString(repo) {
-		t := d.q.Get("tag")
-		if t != "" {
+	im.Digest, im.Created, im.Tags, im.mine = "", fileTime{d.now}, nil, true
+	if repo := d.q.Get("repo"); len(repo) <= dockerMaxRepo && dockerRepoRE.MatchString(repo) {
+		if t := d.q.Get("tag"); dockerTagRE.MatchString(t) {
 			repo += ":" + t
 		}
 		im.Tags = []string{normalizeRef(repo)}
@@ -2210,7 +2353,10 @@ func (d *dockerReq) createNetwork() {
 	if req.Driver == "" {
 		req.Driver = "bridge"
 	}
-	n := &dockerNet{Name: req.Name, ID: newDockerID(), Created: fileTime{d.now}, Driver: req.Driver, Internal: req.Internal, Labels: req.Labels, Options: req.Options}
+	if !d.room(int64(2*len(d.body) + 100*bytes.Count(d.body, []byte(",")))) {
+		return
+	}
+	n := &dockerNet{mine: true, Name: req.Name, ID: newDockerID(), Created: fileTime{d.now}, Driver: req.Driver, Internal: req.Internal, Labels: req.Labels, Options: req.Options}
 	for i := 18; i < 32; i++ {
 		if s := fmt.Sprintf("172.%d.0.0/16", i); !used[s] {
 			n.Subnet, n.Gateway = s, fmt.Sprintf("172.%d.0.1", i)
@@ -2281,6 +2427,13 @@ func (d *dockerReq) createVolume() {
 	}
 	d.v.mu.Lock()
 	defer d.v.mu.Unlock()
+	if len(req.Name) > 255 {
+		d.fail(500, "mkdir /var/lib/docker/volumes/"+req.Name+": file name too long")
+		return
+	}
+	if !d.room(int64(2*len(d.body) + 100*bytes.Count(d.body, []byte(",")))) {
+		return
+	}
 	x := d.v.addVolume(req.Name, d.now)
 	if x.Labels == nil {
 		x.Labels = req.Labels
@@ -2385,17 +2538,18 @@ func (d *dockerReq) getArchive() {
 		d.fail(400, "Bad parameter: 'path' is empty")
 		return
 	}
-	d.v.mu.Lock()
-	e := d.s.store.env(d.v, c, nil, "", "", d.now)
-	f := e.fs.stat(p)
+	var e *simEnv
+	var f *simFile
 	var content []byte
-	if f != nil {
-		content = f.content
-		if b, ok := e.device(path.Clean(p)); ok {
-			content = b
+	d.locked(func() {
+		e = d.s.store.env(d.v, c, nil, "", "", d.now)
+		if f = e.fs.stat(p); f != nil {
+			content = f.content
+			if b, ok := e.device(path.Clean(p)); ok {
+				content = b
+			}
 		}
-	}
-	d.v.mu.Unlock()
+	})
 	if f == nil {
 		d.fail(404, fmt.Sprintf("Could not find the file %s in container %s", p, d.m[1]))
 		return
@@ -2425,7 +2579,7 @@ func (d *dockerReq) getArchive() {
 }
 
 func (d *dockerReq) putArchive() {
-	files, err := d.s.uploads.tar(d.Body)
+	files, err := d.s.uploads.tar(d.ip, d.Body)
 	c := d.ctr()
 	where := d.q.Get("path")
 	name := d.m[1]
@@ -2472,8 +2626,13 @@ func (d *dockerReq) logUploads(files []upload, where string) {
 	}
 }
 
+func shortImageID(id string) string {
+	id = strings.TrimPrefix(id, "sha256:")
+	return id[:min(12, len(id))]
+}
+
 func (d *dockerReq) build() {
-	files, _ := d.s.uploads.tar(d.Body)
+	files, _ := d.s.uploads.tar(d.ip, d.Body)
 	d.logUploads(files, "build context "+d.q.Get("t"))
 	want := d.q.Get("dockerfile")
 	if want == "" {
@@ -2506,6 +2665,7 @@ func (d *dockerReq) build() {
 		d.progress(jsonRaw(fmt.Sprintf(`{"errorDetail":{"message":%s},"error":%s}`, marshalJSON(msg), marshalJSON(msg))))
 	}
 	var im *dockerImage
+	var last string // the image the newest step left behind
 	for i, l := range steps {
 		if i > 60 {
 			break
@@ -2532,16 +2692,22 @@ func (d *dockerReq) build() {
 					return
 				}
 			}
+			last = im.ID
+			say(" ---> " + shortImageID(last) + "\n")
+			continue
+		case "COPY", "ADD": // no container of its own
 		case "RUN":
 			if im == nil {
 				stop("no build stage in current context", 0)
 				return
 			}
-			d.v.mu.Lock()
 			c := &dockerCtr{ID: newDockerID(), image: im, Env: im.Env, Created: fileTime{d.now}, Cmd: []string{"sh", "-c", arg}}
-			e := d.s.store.env(d.v, c, nil, "", "", d.s.now())
-			res, _ := e.runArgv(c.Cmd, nil)
-			d.v.mu.Unlock()
+			var res simResult
+			d.locked(func() {
+				e := d.s.store.env(d.v, c, nil, "", "", d.s.now())
+				res, _ = e.runArgv(c.Cmd, nil)
+				d.v.account() // the files of this step are gone again
+			})
 			say(" ---> Running in " + c.ID[:12] + "\n")
 			if !d.sleep(min(res.Duration, 60*time.Second)) {
 				return
@@ -2554,18 +2720,23 @@ func (d *dockerReq) build() {
 				return
 			}
 			say(" ---> Removed intermediate container " + c.ID[:12] + "\n")
+		default:
+			c := newDockerID()[:12]
+			say(" ---> Running in " + c + "\n")
+			say(" ---> Removed intermediate container " + c + "\n")
 		}
-		say(" ---> " + newDockerID()[:12] + "\n")
+		last = "sha256:" + newDockerID()
+		say(" ---> " + shortImageID(last) + "\n")
 	}
 	if im == nil {
 		stop("no build stage in current context", 0)
 		return
 	}
 	built := *im
-	built.ID = "sha256:" + newDockerID()
-	built.Digest, built.Created, built.Tags = "", fileTime{d.now}, nil
+	built.ID = last
+	built.Digest, built.Created, built.Tags, built.mine = "", fileTime{d.now}, nil, true
 	for _, t := range d.q["t"] {
-		if dockerRepoRE.MatchString(refName(t)) {
+		if len(t) <= dockerMaxRepo && len(built.Tags) < 16 && dockerRepoRE.MatchString(refName(t)) {
 			built.Tags = append(built.Tags, normalizeRef(t))
 		}
 	}
@@ -2575,14 +2746,14 @@ func (d *dockerReq) build() {
 	}
 	d.v.mu.Unlock()
 	d.progress(jsonRaw(`{"aux":{"ID":"` + built.ID + `"}}`))
-	say("Successfully built " + strings.TrimPrefix(built.ID, "sha256:")[:12] + "\n")
+	say("Successfully built " + shortImageID(built.ID) + "\n")
 	for _, t := range built.Tags {
 		say("Successfully tagged " + t + "\n")
 	}
 }
 
 func (d *dockerReq) load() {
-	files, _ := d.s.uploads.tar(d.Body)
+	files, _ := d.s.uploads.tar(d.ip, d.Body)
 	d.logUploads(files, "image load")
 	d.stream()
 	var tags []string
@@ -2601,12 +2772,15 @@ func (d *dockerReq) load() {
 		return
 	}
 	for _, t := range tags[:min(len(tags), 8)] {
-		im := &dockerImage{ID: "sha256:" + newDockerID(), Tags: []string{normalizeRef(t)}, Created: fileTime{d.now}, Size: 41 << 20, Layers: []dockerLayer{{Digest: "sha256:" + newDockerID(), DiffID: "sha256:" + newDockerID(), Size: 9 << 20}}, Cmd: []string{"/bin/sh"}, Family: "busybox", base: newSimBase(simRootDirs("busybox", false, fileTime{d.now}))}
-		d.v.mu.Lock()
-		if len(d.v.images) < 80 {
-			d.v.images = append(d.v.images, im)
+		if len(t) > dockerMaxRepo+129 {
+			continue
 		}
-		d.v.mu.Unlock()
+		im := &dockerImage{mine: true, ownBase: true, ID: "sha256:" + newDockerID(), Tags: []string{normalizeRef(t)}, Created: fileTime{d.now}, Size: 41 << 20, Layers: []dockerLayer{{Digest: "sha256:" + newDockerID(), DiffID: "sha256:" + newDockerID(), Size: 9 << 20}}, Cmd: []string{"/bin/sh"}, Family: "busybox", base: newSimBase(simRootDirs("busybox", false, fileTime{d.now}))}
+		d.locked(func() {
+			if d.v.account(); len(d.v.images) < 80 && d.v.size.fits(64<<10) {
+				d.v.images = append(d.v.images, im)
+			}
+		})
 		d.progress(map[string]string{"stream": "Loaded image: " + normalizeRef(t) + "\n"})
 	}
 }

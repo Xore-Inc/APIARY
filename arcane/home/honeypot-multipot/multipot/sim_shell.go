@@ -17,6 +17,11 @@ const (
 	simMaxOutput = 128 << 10
 	simMaxDepth  = 12
 	simMaxScript = 64 << 10
+	simMaxNest   = 400
+	simMaxPieces = 4096 // of output
+	simMaxWork   = 16 << 20
+	simMaxTime   = 500 * time.Millisecond // on the machine underneath, not on the clock shown
+	simMaxKept   = 128 << 10              // what one session keeps in variables and functions
 )
 
 var (

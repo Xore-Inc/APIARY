@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -24,7 +25,7 @@ func init() { loginDelay = func() time.Duration { return time.Millisecond } }
 
 const exampleIdentity = "testdata/identity.example.json"
 
-func testSensors(t *testing.T) *sensors {
+func testSensors(t testing.TB) *sensors {
 	t.Helper()
 	id, err := loadIdentity(exampleIdentity)
 	if err != nil {
@@ -125,11 +126,13 @@ type dockerClient struct {
 	t    *testing.T
 	base string
 	out  *lockedBuffer
+	s    *dockerServer
 }
 
 func newDockerClient(t *testing.T) *dockerClient {
-	addr, out := listen(t, testSensors(t).docker.handle)
-	return &dockerClient{t, "http://" + addr, out}
+	s := testSensors(t).docker
+	addr, out := listen(t, s.handle)
+	return &dockerClient{t, "http://" + addr, out, s}
 }
 
 func (d *dockerClient) do(method, path, body string) (int, http.Header, string) {
@@ -257,6 +260,26 @@ func TestDockerKeepsUploadedFiles(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("unexpected files: %v", entries)
 	}
+}
+
+func TestDockerBuildNamesItsImages(t *testing.T) {
+	d := newDockerClient(t)
+	base := d.s.store.id.imageByRef("busybox:latest")
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	text := "FROM busybox:latest\nENV A=1\nCOPY Dockerfile /f\nRUN echo marker\n"
+	_ = w.WriteHeader(&tar.Header{Name: "Dockerfile", Mode: 0o644, Size: int64(len(text))})
+	_, _ = w.Write([]byte(text))
+	_ = w.Close()
+	out := d.want("POST", "/build?t=x1", b.String(), 200, "marker")
+	ids := regexp.MustCompile(`---\\u003e ([0-9a-f]{12})\\n`).FindAllStringSubmatch(out, -1)
+	if len(ids) != 4 || ids[0][1] != shortImageID(base.ID) || !strings.Contains(out, "Successfully built "+ids[3][1]) {
+		t.Fatalf("%v\n%s", ids, out)
+	}
+	if n := strings.Count(out, "Running in"); n != 2 {
+		t.Errorf("%d steps have a container, want 2", n)
+	}
+	d.want("GET", "/images/x1/json", "", 200, `"Id":"sha256:`+ids[3][1])
 }
 
 func TestDockerLogsWhatIsNotHTTP(t *testing.T) {
@@ -393,7 +416,7 @@ func TestVNCVersions(t *testing.T) {
 		}
 		c.Close()
 	}
-	waitEvent(t, out, "challenge", func(e event) bool { return e.Event == "auth_attempt" && strings.HasPrefix(e.Command, "challenge=") })
+	waitEvent(t, out, "challenge", func(e event) bool { return e.Event == "auth_attempt" && e.Challenge != "" })
 }
 
 /* ---------------- mail ---------------- */
@@ -541,20 +564,42 @@ func TestADBShellPrintsAndPushKeepsTheFile(t *testing.T) {
 /* ---------------- uploads and the shell model ---------------- */
 
 func TestUploadLimits(t *testing.T) {
-	u := newUploadStore(t.TempDir(), 10, 15)
-	if _, _, _, kept := u.save(strings.NewReader("0123456789X")); kept {
-		t.Error("a file over the limit was kept")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".part-old"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if _, _, _, kept := u.save(strings.NewReader("0123456789")); !kept {
-		t.Error("a file at the limit was not kept")
-	}
-	_, _, _, _ = u.save(strings.NewReader("abcdefghij"))
-	if _, _, _, kept := u.save(strings.NewReader("klm")); kept {
-		t.Error("the store grew past its total")
+	u := newUploadStore(dir, 10, 25)
+	for i, tc := range []struct {
+		ip, text string
+		want     bool
+		why      string
+	}{
+		{"192.0.2.1", "0123456789X", false, "over the limit of one file"},
+		{"192.0.2.1", "0123456789", true, "at the limit"},
+		{"192.0.2.1", "0123456789", true, "the same file again"},
+		{"192.0.2.1", "abc", false, "one visitor's share is used up"},
+		{"192.0.2.2", "abcdefghij", true, "another visitor"},
+		{"192.0.2.3", "klmnop", false, "over the total"},
+		{"192.0.2.3", "klm", true, "still fits"},
+	} {
+		if _, _, _, kept := u.save(tc.ip, strings.NewReader(tc.text), u.maxFile); kept != tc.want {
+			t.Errorf("%d: kept=%v: %s", i, kept, tc.why)
+		}
 	}
 	entries, _ := os.ReadDir(u.dir)
-	if len(entries) != 2 {
-		t.Errorf("leftovers: %v", entries)
+	if len(entries) != 3 || u.used != 23 {
+		t.Errorf("used %d, files: %v", u.used, entries)
+	}
+	var done []func()
+	for range maxUploadsPerSrc {
+		done = append(done, u.begin("192.0.2.1"))
+	}
+	if u.begin("192.0.2.1") != nil || u.begin("192.0.2.2") == nil {
+		t.Error("the number of uploads of one visitor is not limited")
+	}
+	done[0]()
+	if u.begin("192.0.2.1") == nil {
+		t.Error("a place was not given back")
 	}
 }
 

@@ -175,7 +175,7 @@ func TestServeSkipsLoggingOwnHealthcheck(t *testing.T) {
 
 	go serve(service{proto: "test", port: testPort, handler: func(net.Conn, *sessionLogger, int) {
 		handlerCalled <- struct{}{}
-	}}, log, false, make(chan struct{}, 4096))
+	}}, log, false, newAdmission(4096, 64), nil)
 
 	// Give the listener a moment to come up before dialing it.
 	var conn net.Conn

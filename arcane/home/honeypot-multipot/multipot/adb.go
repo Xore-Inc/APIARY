@@ -12,7 +12,6 @@ import (
 	"path"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -29,7 +28,8 @@ const (
 	adbWRTE = 0x45545257
 
 	adbMaxData    = 4096
-	adbMaxStreams = 32
+	adbMaxStreams = 16
+	adbMaxWaiting = 1 << 20 // bytes the client has not asked for yet
 )
 
 type adbMessage struct {
@@ -87,39 +87,24 @@ func writeADBMessage(w io.Writer, command, arg0, arg1 uint32, data []byte) error
 type androidStore struct {
 	id    *androidIdentity
 	base  map[string]*simFile
-	mu    sync.Mutex
-	views map[string]*androidView
+	views *visitors[*androidView]
 }
 
 type androidView struct {
-	mu   sync.Mutex
-	fs   *simFS
-	seen time.Time
+	visitor
+	fs *simFS
 }
 
 func newAndroidStore(id *androidIdentity) *androidStore {
-	return &androidStore{id: id, base: newSimBase(id.Files), views: map[string]*androidView{}}
+	return &androidStore{id: id, base: newSimBase(id.Files), views: newVisitors[*androidView](1<<20, 16<<20)}
 }
 
 func (s *androidStore) view(ip string, now time.Time) *androidView {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if v := s.views[ip]; v != nil && now.Sub(v.seen) < redisTTL {
-		v.seen = now
+	return s.views.enter(ip, now, func() *androidView {
+		v := &androidView{fs: &simFS{base: s.base, born: s.id.Host.BootedAt.Time}}
+		v.fs.quota = &v.size
 		return v
-	}
-	if len(s.views) >= 500 {
-		oldest := ""
-		for k, v := range s.views {
-			if oldest == "" || v.seen.Before(s.views[oldest].seen) {
-				oldest = k
-			}
-		}
-		delete(s.views, oldest)
-	}
-	v := &androidView{fs: &simFS{base: s.base, born: s.id.Host.BootedAt.Time}, seen: now}
-	s.views[ip] = v
-	return v
+	})
 }
 
 func (s *androidStore) env(v *androidView, now time.Time) *simEnv {
@@ -157,6 +142,8 @@ type adbConn struct {
 	s       *sensors
 	c       net.Conn
 	v       *androidView
+	ip      string
+	hold    *lease
 	emit    func(event)
 	streams map[uint32]*adbStream
 	next    uint32
@@ -170,10 +157,12 @@ func (s *sensors) handleADB(c net.Conn, log *sessionLogger, port int) {
 	if err != nil || msg.Command != adbCNXN {
 		return
 	}
-	a := &adbConn{s: s, c: c, v: s.android.view(ip, time.Now()), streams: map[uint32]*adbStream{}, emit: func(e event) {
+	a := &adbConn{s: s, c: c, ip: ip, hold: &lease{b: s.mem, src: sourceKey(ip)}, v: s.android.view(ip, time.Now()), streams: map[uint32]*adbStream{}, emit: func(e event) {
 		e.Proto, e.Port, e.SrcIP = "adb", port, ip
 		log.emit(e)
 	}}
+	defer s.android.views.leave(a.v)
+	defer a.hold.release()
 	defer func() {
 		for _, st := range a.streams {
 			st.sync.abort()
@@ -252,23 +241,44 @@ func (a *adbConn) open(msg adbMessage) error {
 	case "reboot":
 		return io.EOF
 	}
-	a.v.mu.Lock()
 	e := a.s.android.env(a.v, time.Now())
-	a.v.mu.Unlock()
 	if arg == "" && service == "shell" {
 		st.env = e
 		st.out = append(st.out, []byte(a.s.id.Android.Prompt))
 		return a.push(st)
 	}
-	a.v.mu.Lock()
-	res := e.scriptResult(arg)
-	a.v.mu.Unlock()
+	var res simResult
+	a.locked(func() { res = e.scriptResult(arg) })
 	return a.answer(st, res, service == "shell", true)
+}
+
+// locked runs f under the view's lock, which is free again even if f panics.
+func (a *adbConn) locked(f func()) {
+	a.v.mu.Lock()
+	defer a.v.mu.Unlock()
+	f()
+}
+
+// waiting is what the open streams keep in memory.
+func (a *adbConn) waiting() int64 {
+	n := int64(0)
+	for _, st := range a.streams {
+		for _, b := range st.out {
+			n += int64(len(b)) + 24
+		}
+		if st.env != nil {
+			n += st.env.kept
+		}
+		if st.sync != nil {
+			n += int64(cap(st.sync.buf))
+		}
+	}
+	return n
 }
 
 // scriptResult runs one command line and returns what it prints and when.
 func (e *simEnv) scriptResult(text string) simResult {
-	e.start, e.clock, e.steps, e.bytes, e.segs, e.exit = time.Now(), 0, 0, 0, nil, false
+	e.start, e.clock, e.segs, e.exit = time.Now(), 0, nil, false
 	res, _ := e.runLine(text)
 	return res
 }
@@ -303,6 +313,9 @@ func (a *adbConn) answer(st *adbStream, res simResult, tty, last bool) error {
 // push sends the next block of a stream. The protocol allows one block at a
 // time; the client's OKAY asks for the following one.
 func (a *adbConn) push(st *adbStream) error {
+	if n := a.waiting(); n > adbMaxWaiting || !a.hold.need(n) {
+		return errBusy
+	}
 	if st.busy {
 		return nil
 	}
@@ -355,10 +368,9 @@ func (a *adbConn) input(st *adbStream, data []byte) error {
 		st.line = nil
 		if text != "" {
 			a.emit(event{Event: "command", Command: logText([]byte(text))})
-			a.v.mu.Lock()
-			res := st.env.scriptResult(text)
+			var res simResult
+			a.locked(func() { res = st.env.scriptResult(text) })
 			exit := st.env.exit
-			a.v.mu.Unlock()
 			if err := a.answer(st, res, true, exit); err != nil || exit || res.Forever {
 				return err
 			}
@@ -389,9 +401,16 @@ func adbSyncReply(id string, n uint32, data string) []byte {
 func (a *adbConn) syncInput(st *adbStream, data []byte) error {
 	y := st.sync
 	y.buf = append(y.buf, data...)
-	put := func(b []byte) { st.out = append(st.out, b) }
+	held := 0
+	put := func(b []byte) {
+		held += len(b)
+		st.out = append(st.out, b)
+	}
 	fail := func(msg string) { put(adbSyncReply("FAIL", uint32(len(msg)), msg)) }
 	for len(y.buf) >= 8 {
+		if held > adbMaxWaiting {
+			return errBusy
+		}
 		id, n := string(y.buf[:4]), int(binary.LittleEndian.Uint32(y.buf[4:8]))
 		if id == "DONE" {
 			y.buf = y.buf[8:]
@@ -407,9 +426,10 @@ func (a *adbConn) syncInput(st *adbStream, data []byte) error {
 				note = ", not kept"
 			}
 			a.emit(event{Event: "file_upload", Data: fmt.Sprintf("push to %s (%d bytes%s)", y.target, f.size, note), Bytes: int(f.size), Shasum: f.sha256})
-			a.v.mu.Lock()
-			err := a.v.fs.put(path.Clean("/"+y.target), &simFile{content: f.head, size: f.size, mode: uint32(y.mode) & 0o777, mtime: time.Now()})
-			a.v.mu.Unlock()
+			var err error
+			a.locked(func() {
+				err = a.v.fs.put(path.Clean("/"+y.target), &simFile{content: f.head, size: f.size, mode: uint32(y.mode) & 0o777, mtime: time.Now()})
+			})
 			if err != nil {
 				fail("couldn't create file: No space left on device")
 				continue
@@ -436,19 +456,24 @@ func (a *adbConn) syncInput(st *adbStream, data []byte) error {
 		case "SEND":
 			y.abort()
 			target, mode, _ := strings.Cut(arg, ",")
-			y.target, y.mode = target, int64(atoiSafe(mode))
+			y.target, y.mode = target, int64(smallInt(mode))
+			done := a.s.uploads.begin(a.ip)
+			if done == nil {
+				fail("couldn't create file: Too many open files")
+				continue
+			}
 			pr, pw := io.Pipe()
 			y.pipe, y.done = pw, make(chan upload, 1)
 			go func() {
+				defer done()
 				var u upload
-				u.sha256, u.size, u.head, u.kept = a.s.uploads.save(pr)
+				u.sha256, u.size, u.head, u.kept = a.s.uploads.save(a.ip, pr, a.s.uploads.maxFile)
 				pr.CloseWithError(io.ErrShortWrite)
 				y.done <- u
 			}()
 		case "STAT":
-			a.v.mu.Lock()
-			f := a.v.fs.stat(arg)
-			a.v.mu.Unlock()
+			var f *simFile
+			a.locked(func() { f = a.v.fs.stat(arg) })
 			b := []byte("STAT")
 			var mode, size, at uint32
 			if f != nil {
@@ -459,24 +484,26 @@ func (a *adbConn) syncInput(st *adbStream, data []byte) error {
 			}
 			put(b)
 		case "LIST":
-			a.v.mu.Lock()
-			for _, name := range a.v.fs.list(arg) {
-				f := a.v.fs.stat(path.Join(arg, name))
-				if f == nil {
-					continue
+			held += 1 << 10 // walking the tree is work as well
+			var all []byte
+			a.locked(func() {
+				for _, name := range a.v.fs.list(arg) {
+					f := a.v.fs.stat(path.Join(arg, name))
+					if f == nil {
+						continue
+					}
+					all = append(all, "DENT"...)
+					for _, x := range []uint32{adbMode(f), uint32(f.size), uint32(a.mtime(f).Unix()), uint32(len(name))} {
+						all = binary.LittleEndian.AppendUint32(all, x)
+					}
+					all = append(all, name...)
 				}
-				b := []byte("DENT")
-				for _, x := range []uint32{adbMode(f), uint32(f.size), uint32(a.mtime(f).Unix()), uint32(len(name))} {
-					b = binary.LittleEndian.AppendUint32(b, x)
-				}
-				put(append(b, name...))
-			}
-			a.v.mu.Unlock()
+			})
+			put(all)
 			put(append([]byte("DONE"), make([]byte, 16)...))
 		case "RECV":
-			a.v.mu.Lock()
-			f := a.v.fs.stat(arg)
-			a.v.mu.Unlock()
+			var f *simFile
+			a.locked(func() { f = a.v.fs.stat(arg) })
 			a.emit(event{Event: "command", Command: "pull " + logText([]byte(arg))})
 			if f == nil {
 				fail("open failed: No such file or directory")

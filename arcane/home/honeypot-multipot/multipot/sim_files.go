@@ -145,7 +145,7 @@ func simDate(e *simEnv, a []string, io simIO) int {
 			io.out.printf("%s\n", simStrftime(w[1:], t))
 			return 0
 		case w == "-d" && i+2 < len(a) && strings.HasPrefix(a[i+2], "@"):
-			t = time.Unix(int64(atoiSafe(a[i+2][1:])), 0).UTC()
+			t = time.Unix(int64(smallInt(a[i+2][1:])), 0).UTC()
 		case w == "-s" && !e.privileged:
 			io.err.printf("date: can't set date: Operation not permitted\n")
 			return 1
@@ -158,20 +158,21 @@ func simDate(e *simEnv, a []string, io simIO) int {
 /* ---------------- dd ---------------- */
 
 func simSize(s string) int64 {
-	n := int64(atoiSafe(s))
+	n := int64(smallInt(s))
 	if s == "" {
 		return n
 	}
 	unit := strings.TrimLeft(s, "0123456789")
+	n = min(n, 1<<30)
 	switch strings.ToUpper(strings.TrimSuffix(unit, "B")) {
 	case "K":
 		n <<= 10
 	case "M":
 		n <<= 20
 	case "G":
-		n <<= 30
+		n = min(n, 1<<10) << 30
 	}
-	return n
+	return n // at most 2^50
 }
 
 func simDD(e *simEnv, a []string, io simIO) int {
@@ -195,10 +196,10 @@ func simDD(e *simEnv, a []string, io simIO) int {
 			if count < 0 {
 				panic(errSimForever)
 			}
-			src, total = nil, bs*count
 			if count > 1<<40/bs {
 				panic(errSimForever)
 			}
+			src, total = nil, bs*count
 		case p == "/dev/null":
 			src, total = nil, 0
 		case f == nil:
@@ -212,7 +213,7 @@ func simDD(e *simEnv, a []string, io simIO) int {
 			src, total = f.content, f.size
 		}
 	}
-	if count >= 0 && total > bs*count {
+	if count >= 0 && count <= 1<<50/bs && total > bs*count {
 		total = bs * count
 	}
 	free := (e.host.DiskKB - e.diskUsed()) << 10
@@ -500,6 +501,7 @@ func simLs(e *simEnv, a []string, io simIO) int {
 	show := func(names []string, at string) {
 		rows, wl, ws := []row{}, 1, 1
 		for _, name := range names {
+			e.step()
 			p := path.Join(at, name)
 			n := e.fs.stat(p)
 			if n == nil {
@@ -551,6 +553,7 @@ func simLs(e *simEnv, a []string, io simIO) int {
 	}
 	code := 0
 	for i, d := range dirs {
+		e.step()
 		at := e.abs(d)
 		n := e.fs.stat(at)
 		if n == nil {

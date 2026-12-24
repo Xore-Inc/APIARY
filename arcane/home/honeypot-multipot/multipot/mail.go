@@ -246,7 +246,7 @@ func imapArgs(r *bufio.Reader, s string, goAhead func()) ([]string, error) {
 				return append(out, s), nil
 			}
 			num, now := strings.CutSuffix(spec, "+")
-			n := atoiSafe(num)
+			n := smallInt(num)
 			if n < 0 || n > imapMaxLiteral {
 				return out, errIMAPSize
 			}
