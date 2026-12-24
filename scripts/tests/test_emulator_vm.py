@@ -112,6 +112,33 @@ class CheckTests(unittest.TestCase):
                         vm.check()
                     self.assertEqual(run.call_count, expected)
 
+    def test_old_boot_files_fail_the_check_without_a_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                mock.patch.dict(os.environ, {"STATE_DIRECTORY": tmp}),
+                mock.patch.object(vm, "container_runs", return_value=True),
+                mock.patch.object(vm, "up_to_date", side_effect=[True, False]),
+                mock.patch.object(vm, "run") as run,
+            ):
+                vm.check()
+                with self.assertRaises(SystemExit):
+                    vm.check()
+                run.assert_not_called()
+
+    def test_a_failed_build_starts_the_previous_boot_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                mock.patch.object(vm, "ROOT", Path(tmp)),
+                mock.patch.object(vm, "build", side_effect=OSError("no image")),
+                mock.patch.object(vm, "domain_running", return_value=True),
+                mock.patch.object(vm, "vsock") as vsock,
+            ):
+                vsock.return_value.__enter__.return_value.recv.return_value = b"HTTP/1.0 200 OK"
+                with self.assertRaises(OSError):
+                    vm.start()
+                (Path(tmp) / "built.json").write_text("{}")
+                vm.start()
+
 
 if __name__ == "__main__":
     unittest.main()
