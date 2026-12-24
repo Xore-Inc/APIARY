@@ -34,6 +34,7 @@ os.environ["GPU_QUEUE_ES_HOST"] = CLOSED
 
 ROOT = tempfile.mkdtemp(prefix="ghidra-test-root-")
 for name, leaf in {
+    "APIARY_RULE_FEEDS": "upstream-rule-feeds.py",
     "APIARY_RULES_ROOT": "rules",
     "ES_CA_CERT": "es-ca.crt",
     "GHIDRA_COWRIE_DOWNLOADS_DIR": "cowrie-downloads",
