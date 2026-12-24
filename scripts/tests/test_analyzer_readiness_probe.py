@@ -18,6 +18,15 @@ SCRIPT = Path(__file__).resolve().parent.parent / "analyzer-readiness-probe.py"
 spec = importlib.util.spec_from_file_location("readiness_probe", SCRIPT)
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
+# Never the golden images of the machine the tests run on (#4172).
+probe.GOLDEN_EVAL = {
+    route: "/nonexistent/" + Path(p).name for route, p in probe.GOLDEN_EVAL.items()
+}
+probe.WINDOWS_IMAGES = {
+    image: (domain, "/nonexistent/" + Path(p).name)
+    for image, (domain, p) in probe.WINDOWS_IMAGES.items()
+}
+probe.ANDROID_UNAVAILABLE = "/nonexistent/android/UNAVAILABLE"
 
 
 CLEAN = {"route": "", "verified": True, "failures": [], "drops": {}, "alert": False, "reason": ""}

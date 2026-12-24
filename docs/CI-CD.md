@@ -416,6 +416,27 @@ just for tests to reach them. `go test` never ships in a built binary, so
 without a directory move. Go stays co-located; only Python and shell use
 `tests/`.
 
+### Tests never touch live paths (#4172)
+
+Some self-hosted runners share a machine with the stack. Two safeguards:
+
+- **CI guard.** `scripts/live_path_guard.py install` runs with the Python setup of
+  every job of `quality.yml` that sets up Python. It puts an audit
+  hook into that interpreter: a Python process (a test, a script it starts, `-I`
+  too) that opens, lists or changes a live spool, queue, result or state path, or
+  joins the store's docker network, raises, and the job's last step fails even if
+  the error was swallowed. It does not see what a shell, Go or Rust test does in
+  its own process.
+- **Workers refuse.** With `CI=true`, the spool and queue workers (Ghidra, CAPE,
+  the sandbox runners and web-request handlers, the GitHub analysis handler, the
+  purge jobs) refuse to start on a live path, and the GPU queue client talks only
+  to a local stand-in. `APIARY_ALLOW_LIVE_PATHS=1` overrides it for a CI job that
+  is meant to work on a host.
+
+A test therefore sets every spool, queue, result and state path to a temporary
+root; `analysis/ghidra/worker/tests/hermetic.py` does that for the Ghidra worker.
+To run the guard by hand, use a throwaway venv.
+
 ## Dependabot
 
 Dependabot checks GitHub Actions, Go modules, Cargo, npm, pip, and Docker base

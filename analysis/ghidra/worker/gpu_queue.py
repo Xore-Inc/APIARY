@@ -34,6 +34,7 @@ import ssl
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from typing import Any
@@ -103,6 +104,17 @@ def _ssl_context(url: str) -> ssl.SSLContext | None:
     return ctx
 
 
+# #4172: under CI (CI=true) the only queue is a local stand-in. The live one is
+# Elasticsearch on the host's docker network.
+def _refuse_live_queue(url: str) -> None:
+    if os.environ.get("CI") != "true" or os.environ.get("APIARY_ALLOW_LIVE_PATHS") == "1":
+        return
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if host in ("127.0.0.1", "::1", "localhost") or host.endswith((".invalid", ".test")):
+        return
+    raise RuntimeError(f"refusing the live job queue under CI=true (#4172): {host}")
+
+
 def _raw_request(es_host: str, method: str, path: str, data: bytes | None) -> tuple[int, bytes]:
     """Returns (http_status, body). Never raises on a non-2xx status -- the
     two call sites that care about a specific status (ensure_index's
@@ -111,6 +123,7 @@ def _raw_request(es_host: str, method: str, path: str, data: bytes | None) -> tu
     (curl doesn't) -- keeping one status-handling convention for both.
     """
     url = f"{es_host.rstrip('/')}{path}"
+    _refuse_live_queue(url)
     # GPU_QUEUE_TRANSPORT=direct (#2077): force the plain-urllib branch below
     # even outside a container. The docker bridge further down can only reach
     # hosts on the `honeynet` network -- never the runner's own loopback --

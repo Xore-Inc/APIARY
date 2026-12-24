@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""CI guard: a test that touches a live path or the live job queue fails (#4172).
+
+Some CI runners are accounts on machines that also run the stack. A test that
+leaves a spool, queue or results path at its default works against production.
+
+`install` puts an audit hook into the current interpreter's site-packages, so
+every Python process of that interpreter loads it: test runners, scripts and
+their children, with `-I` too. A touch raises, and is written to a log, so that
+code which swallows the error, or a child whose exit status nobody reads, still
+fails the job in `check`.
+
+Not covered: what a shell, Go or Rust test does in its own process.
+
+    live_path_guard.py install   # once per job, right after the venv exists
+    live_path_guard.py check     # last step of the job
+"""
+
+from __future__ import annotations
+
+import atexit
+import os
+import re
+import shutil
+import sys
+import sysconfig
+import traceback
+from pathlib import Path
+
+# The same pattern is in every worker that refuses to start on a live path
+# under CI; scripts/tests/test_4172_live_paths.py keeps them equal.
+LIVE_PATH = re.compile(
+    r"^((/opt/stacks/apiary|/var/dockge|/mnt/usb-recovery|/etc/apiary|/var/lib/apiary|/var/lib/apiary-uploads)(/|$)|/var/lib/honeypot|/etc/honeypot|/run/honeypot|/run/lock/honeypot|/(ghidra|cape|windows-sandbox)-(requests|results))"
+)
+# The networks a host-side tool joins to reach the live store and job queue.
+LIVE_NETWORKS = {"apiary-es", "honeynet"}
+
+# Audit event -> positions of its path arguments.
+_PATH_EVENTS = {
+    "open": (0,),
+    "os.chmod": (0,),
+    "os.chown": (0,),
+    "os.link": (0, 1),
+    "os.listdir": (0,),
+    "os.mkdir": (0,),
+    "os.remove": (0,),
+    "os.rename": (0, 1),
+    "os.rmdir": (0,),
+    "os.scandir": (0,),
+    "os.setxattr": (0,),
+    "os.symlink": (0, 1),
+    "os.truncate": (0,),
+    "os.utime": (0,),
+    "shutil.rmtree": (0,),
+    "sqlite3.connect": (0,),
+}
+
+
+class LivePathTouched(BaseException):
+    """Not an Exception: `except Exception` in the code under test lets it through."""
+
+
+def is_live(path: object) -> bool:
+    if isinstance(path, bytes):
+        path = os.fsdecode(path)
+    elif isinstance(path, os.PathLike):
+        path = os.fspath(path)
+    if not isinstance(path, str) or not path.startswith("/"):
+        return False
+    return bool(LIVE_PATH.match(os.path.normpath(path)))
+
+
+def _live_argument(argv: object) -> str:
+    """The first argument of a child process that names a live path or network."""
+    if not isinstance(argv, (list, tuple)):
+        return ""
+    words = [os.fsdecode(a) if isinstance(a, (bytes, os.PathLike)) else str(a) for a in argv]
+    for before, word in zip(["", *words], words, strict=False):
+        if before == "--network" and word in LIVE_NETWORKS:
+            return f"--network {word}"
+        # A path by itself, "--flag=/path", or the source of a mount.
+        if is_live(word.split("=", 1)[-1].split(":", 1)[0]):
+            return word
+    return ""
+
+
+def _log() -> Path:
+    return Path(__file__).resolve().with_name("apiary_live_path_guard.log")
+
+
+_touched: list[str] = []
+
+
+def _report(event: str, what: str) -> None:
+    where = "".join(traceback.format_stack(limit=12)[:-2])
+    line = f"live path touched in a test run (#4172): {event} {what}"
+    _touched.append(line)
+    try:
+        # os.open raises no "open" event for this path: it is not a live one.
+        fd = os.open(_log(), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, f"{line}\n  argv: {sys.argv}\n{where}".encode(errors="replace"))
+        finally:
+            os.close(fd)
+    except OSError:
+        pass  # the raise below and the exit status still report it
+    raise LivePathTouched(line)
+
+
+def _hook(event: str, args: tuple) -> None:
+    if event in _PATH_EVENTS:
+        for index in _PATH_EVENTS[event]:
+            if index < len(args) and is_live(args[index]):
+                _report(event, str(args[index]))
+    elif event == "subprocess.Popen" and len(args) > 1:
+        found = _live_argument(args[1])
+        if found:
+            _report(event, found)
+
+
+def _fail_at_exit() -> None:
+    if _touched:
+        sys.stdout.flush()
+        print("\n".join(_touched), file=sys.stderr, flush=True)
+        os._exit(70)
+
+
+def activate() -> None:
+    atexit.register(_fail_at_exit)
+    sys.addaudithook(_hook)
+
+
+def install(site_packages: Path) -> None:
+    shutil.copyfile(__file__, site_packages / "apiary_live_path_guard.py")
+    (site_packages / "apiary_live_path_guard.pth").write_text(
+        "import apiary_live_path_guard; apiary_live_path_guard.activate()\n", encoding="utf-8"
+    )
+    (site_packages / "apiary_live_path_guard.log").unlink(missing_ok=True)
+
+
+def check(site_packages: Path) -> int:
+    if not (site_packages / "apiary_live_path_guard.pth").is_file():
+        print("the live path guard is not installed in this interpreter", file=sys.stderr)
+        return 2
+    log = site_packages / "apiary_live_path_guard.log"
+    if not log.is_file():
+        print("no test touched a live path")
+        return 0
+    print(log.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
+    return 1
+
+
+def main(argv: list[str]) -> int:
+    site_packages = Path(sysconfig.get_paths()["purelib"])
+    if argv == ["install"]:
+        install(site_packages)
+        print(f"live path guard installed in {site_packages}")
+        return 0
+    if argv == ["check"]:
+        return check(site_packages)
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
