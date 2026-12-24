@@ -744,6 +744,11 @@ run on `main` every image has the tag `:sha-<short>` of that commit, and `:main`
 and `:latest` point at the same digests. A release tag builds everything and
 adds `:<tag>`.
 
+Some images come from another repository since #4111: `PUBLISHED_ELSEWHERE` in
+`scripts/check-swarm-images.py` names them, and a row for one of them here fails the
+check. The four sandbox images come from
+[apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox).
+
 ### Only changed images are built (#4995)
 
 The `scope` job (`scripts/container-image-plan.py plan`) decides which images a
@@ -871,7 +876,7 @@ reads it from the `Containers` run for the commit it pins, for example:
 ```sh
 gh run list --workflow containers.yml --branch main --status success -L 1
 gh run download <run-id> -n image-digests
-jq -r '.images["ghosts-api"].ref' image-digests.json
+jq -r '.images["cowrie"].ref' image-digests.json
 ```
 
 Sensor add-ons (#4112) that are cut over (`status: enabled` in `addons/<name>/addon.yaml`)
