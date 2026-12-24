@@ -1115,6 +1115,10 @@ jobs:
           # refuses a decoy banner while passing a secured or non-decoy cluster.
           python scripts/tests/test_4012_es_decoy_guard.py
 
+      - name: Pipeline latency tool reconciles and refuses the decoy (#3500)
+        if: ${{ !cancelled() }}
+        run: python scripts/tests/test_3500_pipeline_latency.py
+
       - name: Vendored YARA corpus is intact and loadable
         if: ${{ !cancelled() }}
         run: |

@@ -13,7 +13,8 @@ come from that host's clock; latency is only as fine as --poll.
     --count 1000 --rate 20
 
 Delete the events afterwards with the _delete_by_query it prints.
-NEVER point --es at a published decoy port.
+NEVER point --es at a published decoy port: the tool asks the cluster for its
+banner through the same command first and refuses the decoy, before it writes.
 """
 
 from __future__ import annotations
@@ -44,6 +45,16 @@ def event(run: str, number: int, now: float) -> str:
 
 def query(run: str) -> dict:
     return {"prefix": {"honeypot.path": f"/__latency/{run}/"}}
+
+
+def refuse_decoy(es: list[str]) -> None:
+    """Exit if --es answers as the multipot Elasticsearch decoy (#4012)."""
+    cmd = [*es[:-1], f"{es[-1]}/"]
+    out = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=60)
+    doc = json.loads(out.stdout)
+    number = doc.get("version", {}).get("number")
+    if number == "7.17.9" or doc.get("cluster_name") == "nexusai-logging-prod":
+        raise SystemExit("refusing --es: it answers as the multipot decoy, not the real cluster")
 
 
 def search(es: list[str], run: str, size: int) -> list[str]:
@@ -126,6 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     if not (0 < args.count <= 10000 and args.rate > 0 and args.poll > 0):
         ap.error("--count must be 1 to 10000, --rate and --poll positive")
     es, run = shlex.split(args.es), uuid.uuid4().hex[:12]
+    refuse_decoy(es)
     with open(args.log, "a", encoding="utf-8") as log:
 
         def append(line: str) -> None:

@@ -6,6 +6,7 @@ import importlib.util
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "pipeline-latency.py"
 _spec = importlib.util.spec_from_file_location("pipeline_latency", SCRIPT)
@@ -45,6 +46,19 @@ class LatencyTests(unittest.TestCase):
 
         out = self.run_with(deliver)
         self.assertEqual((out["indexed"], out["missing"], out["duplicates"]), (8, 2, 1))
+
+    def test_the_decoy_is_refused_and_a_real_cluster_is_not(self):
+        def answer(doc):
+            return mock.patch.object(
+                bench.subprocess, "run", return_value=mock.Mock(stdout=json.dumps(doc))
+            )
+
+        with answer({"cluster_name": "nexusai-logging-prod"}), self.assertRaises(SystemExit):
+            bench.refuse_decoy(["curl", "http://es"])
+        with answer({"version": {"number": "7.17.9"}}), self.assertRaises(SystemExit):
+            bench.refuse_decoy(["curl", "http://es"])
+        with answer({"cluster_name": "docker-cluster", "version": {"number": "9.6.0"}}):
+            bench.refuse_decoy(["curl", "http://es"])
 
 
 if __name__ == "__main__":

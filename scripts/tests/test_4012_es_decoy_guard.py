@@ -44,7 +44,15 @@ SH_USERS = ["backfill-source-ip.sh", "reset-logs.sh"]
 # address itself and only ever talks to that. boot-smoke-image.sh starts a stub
 # Elasticsearch of its own and points the image under test at that.
 # quickstart.py takes no URL: it only talks to the stack it started on `apiary-es`.
-EXEMPT = {"es-security-provision.py", "boot-smoke-image.sh", "quickstart.py"}
+# pipeline-latency.py takes a curl command (often through `docker exec`, where a
+# probe from here would reach the wrong machine): it asks for the banner through
+# that command and refuses the decoy itself.
+EXEMPT = {
+    "es-security-provision.py",
+    "boot-smoke-image.sh",
+    "quickstart.py",
+    "pipeline-latency.py",
+}
 
 DECOY = {
     "name": "es-logs-01",
