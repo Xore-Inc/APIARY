@@ -691,6 +691,8 @@ Under `enforce`, for requests on the BFF credential:
     are; a content type the backend does not know is not sent to a viewer.
     A value the request itself carries whole stays, so that the answer to a
     guess does not say whether the guess is a token.
+    Answers over 32 KiB are read outside the threads that answer requests,
+    two at once in each backend process and one for each account.
   - The read of the tokens has its own limit of 3 seconds; after that the
     values already known are used.
   - A generated report says when it is made whether it names a token. One

@@ -153,9 +153,10 @@ const TIME_FOR_A_PLACE: Duration = Duration::from_secs(5);
 const TOO_LONG: &str = "this search takes too long; use fewer words or a shorter time window";
 const TOO_MANY: &str = "too many searches are running; try again in a moment";
 
-/// The places one Elasticsearch has for searches with a viewer's text. An
-/// account takes one of them at a time, so that it does not keep the others
-/// waiting.
+/// The places for dear work of viewers: their searches with a text (one
+/// Elasticsearch has [`TEXTS_AT_ONCE`]), and reading long answers
+/// (`canary_values::aside`). An account takes one of them at a time, so that it
+/// does not keep the others waiting.
 pub struct Places {
     all: Semaphore,
     of_accounts: Mutex<HashMap<Arc<str>, Arc<Semaphore>>>,
@@ -163,13 +164,16 @@ pub struct Places {
 
 impl Default for Places {
     fn default() -> Self {
-        Places { all: Semaphore::new(TEXTS_AT_ONCE), of_accounts: Mutex::default() }
+        Places::new(TEXTS_AT_ONCE)
     }
 }
 
+/// Free again when dropped.
+pub type Place<'a> = (OwnedSemaphorePermit, SemaphorePermit<'a>);
+
 /// One search's place among those that run; it is free again when dropped.
 #[derive(Default)]
-pub struct Turn<'a>(Option<(OwnedSemaphorePermit, SemaphorePermit<'a>)>);
+pub struct Turn<'a>(Option<Place<'a>>);
 
 impl Turn<'_> {
     /// What the address of the search says besides.
@@ -192,6 +196,16 @@ impl Turn<'_> {
 }
 
 impl Places {
+    pub fn new(at_once: usize) -> Places {
+        Places { all: Semaphore::new(at_once), of_accounts: Mutex::default() }
+    }
+
+    /// Waits for a place for `account`.
+    pub async fn place(&self, account: Arc<str>) -> anyhow::Result<Place<'_>> {
+        let own = self.of_accounts.lock().unwrap_or_else(PoisonError::into_inner).entry(account).or_insert_with(|| Arc::new(Semaphore::new(1))).clone();
+        Ok((own.acquire_owned().await?, self.all.acquire().await?))
+    }
+
     /// The last step before a search is sent (`Es`), for every route and role:
     /// [`settle`], the search-time fields, and a viewer's place.
     pub async fn ready(&self, body: &mut Value) -> anyhow::Result<Turn<'_>> {
@@ -201,9 +215,7 @@ impl Places {
             return Ok(Turn::default());
         }
         let account = crate::canary_values::request().map(|own| own.account).unwrap_or_default();
-        let own = self.of_accounts.lock().unwrap_or_else(PoisonError::into_inner).entry(account).or_insert_with(|| Arc::new(Semaphore::new(1))).clone();
-        let place = async { anyhow::Ok((own.acquire_owned().await?, self.all.acquire().await?)) };
-        match tokio::time::timeout(TIME_FOR_A_PLACE, place).await {
+        match tokio::time::timeout(TIME_FOR_A_PLACE, self.place(account)).await {
             Ok(Ok(place)) => Ok(Turn(Some(place))),
             _ => {
                 crate::canary_values::explain(TOO_MANY);
@@ -491,7 +503,7 @@ impl Build<'_> {
         if is_hidden(name) {
             return Err(refused(name));
         }
-        if leaf.raw.starts_with(['[', '{', '>', '<']) && self.fields.ordered.iter().any(|ordered| ordered == name) {
+        if without_escapes(&leaf.raw).starts_with(['[', '{', '>', '<']) && self.fields.ordered.iter().any(|ordered| ordered == name) {
             return Ok(decides_nothing(self.leaf(leaf)?));
         }
         Err(part_refused())
@@ -996,15 +1008,20 @@ impl Leaf {
     /// Whether the part can match less than a whole value, so that what it
     /// matches depends on the letters of the value (or of a field's name): a
     /// wildcard, a prefix, a regular expression, a fuzzy word, a range or a
-    /// comparison. `*` alone asks only whether there is a value.
+    /// comparison. `*` alone asks only whether there is a value. Decided on the
+    /// text without its escapes, as Elasticsearch does.
     fn matches_in_part(&self) -> bool {
+        // The name asked for may be a pattern, also in quotation marks.
+        if self.field.as_deref() == Some("_exists_") && self.raw != "*" && without_escapes(&self.raw).contains('*') {
+            return true;
+        }
         if self.field.as_deref().is_some_and(|field| field != "*" && field.contains('*')) {
             return true;
         }
         match self.kind {
             Kind::Pattern => self.raw != "*",
             Kind::Other => true,
-            Kind::Words => self.raw.split_whitespace().any(|word| word.starts_with(['>', '<'])),
+            Kind::Words => without_escapes(&self.raw).split_whitespace().any(compares),
             Kind::Quoted => false,
         }
     }
@@ -1243,13 +1260,30 @@ fn range_end(chars: &[char], at: usize) -> Result<usize, String> {
     }
 }
 
+/// What Elasticsearch reads: `\x` is `x`, and `\u003e` is the letter of that
+/// number. It takes the escapes off once and then looks at the text again, for
+/// a comparison sign and for the name of a field.
 fn without_escapes(raw: &str) -> String {
-    let mut chars = raw.chars();
     let mut out = String::new();
-    while let Some(c) = chars.next() {
-        if c == '\\' { out.extend(chars.next()) } else { out.push(c) }
+    let mut rest = raw;
+    while let Some((before, after)) = rest.split_once('\\') {
+        out.push_str(before);
+        let numbered = after.strip_prefix('u').and_then(|digits| digits.get(..4)).filter(|digits| digits.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        if let Some(letter) = numbered.and_then(|digits| u32::from_str_radix(digits, 16).ok()) {
+            out.push(char::from_u32(letter).unwrap_or(char::REPLACEMENT_CHARACTER));
+            rest = &after[5..];
+        } else {
+            let mut chars = after.chars();
+            out.extend(chars.next());
+            rest = chars.as_str();
+        }
     }
-    out
+    out + rest
+}
+
+/// Whether Elasticsearch takes a word, without its escapes, for a comparison.
+fn compares(word: &str) -> bool {
+    word.starts_with(['>', '<'])
 }
 
 struct Parser {
@@ -1363,7 +1397,7 @@ impl Parser {
         let token = self.peek(0).cloned().ok_or("the text ends after an operator")?;
         self.at += 1;
         let (mut raw, mut kind) = match token {
-            Token::Term(word) if word.starts_with(['>', '<']) => (word, Kind::Other),
+            Token::Term(word) if compares(&without_escapes(&word)) => (word, Kind::Other),
             Token::Term(word) => (word, Kind::Words),
             Token::Sign(sign) => (format!("\\{sign}"), Kind::Words),
             Token::Pattern(word) => (word, Kind::Pattern),
@@ -1503,6 +1537,10 @@ mod tests {
                 "x*", "*x", "x?", "?", "**", "/x.*/", "x~", "x~1", "[a TO b]", "{a TO *}", ">a", ">=5", "[1 TO 5]", "x*^2", "a >b", "\"a\" b*", "NOT x*", "-(a (b OR c*))", "us*r:x", "us\\*r:x",
                 "\\*pass\\*:x", "_exists_:us*", "_exists_:?", "name:x*", "name:/x/", "name:x~", "name:[a TO b]", "name:>a", "credentials:r*", "url.path:/x*", "honeypot.path:*x",
                 "honeypot.dst_port:[1 TO 5]", "honeypot:x*", "+x -y*",
+                // Elasticsearch takes the escapes off before it looks for the sign.
+                "name:\\>=a", "name:\\>a", "name:\\<a", "name:\\<\\=a", "name:>\\=a", "name:\\u003e=a", "name:\\u003E=a", "name:\\u003ca", "name:(\\>=a)", "name:(x OR \\>=a)",
+                "name:(\\>=a x)", "name:(x \\u003ca)", "name:\\>=a^2", "(name:((\\>=a)))", "+name:\\>=a", "NOT name:\\>=a", "n\\u0061me:\\>=a", "\\>=a", "\\u003e=a", "x \\<a",
+                "name:[\\a TO b]", "na\\u002a:x", "n\\*:x", "_exists_:na\\*", "_exists_:na\\u002a", "_exists_:\"na*\"", "_exists\\u005f:na\\*",
             ] {
                 for language in [EVENTS, STORES] {
                     assert_eq!(viewer_clause(part, language, fields), Err((StatusCode::FORBIDDEN, WHOLE_WORDS.to_string())), "{part}");
@@ -1510,7 +1548,7 @@ mod tests {
             }
         }
         // Escaped, they are letters.
-        for text in ["x\\*", "\"x*\"", "\"a?b\"", "a-b", "\"a b\"~2"] {
+        for text in ["x\\*", "x\\u002a", "\"x*\"", "\"a?b\"", "a-b", "\"a b\"~2", "url.path:\">=a\"", "url.path:\"\\>=a\"", "url.path:\\\\>=a", "url.path:a\\>b", "url.path:a>=b"] {
             assert!(viewer_clause(text, EVENTS, &events()).is_ok(), "{text}");
         }
         assert_eq!(whole_words("a?b=1"), Ok("a?b=1"));
@@ -1518,7 +1556,23 @@ mod tests {
     }
 
     #[test]
+    fn escapes_are_read_as_elasticsearch_reads_them() {
+        for (typed, read) in [
+            ("a", "a"), ("\\>=a", ">=a"), ("\\\\>=a", "\\>=a"), ("\\u003e\\u003D7", ">=7"), ("\\\\u003e", "\\u003e"), ("\\u00e9\\é", "éé"), ("\\u3e", "u3e"), ("\\U003e", "U003e"), ("\\uD83D", "\u{fffd}"), ("a\\", "a"),
+        ] {
+            assert_eq!(without_escapes(typed), read, "{typed}");
+        }
+        // Whatever a hidden field's name is written with, it is that field.
+        for text in ["user.pass\\u0077ord:x", "_exists_:user.pass\\u0077ord", "_exists_:\"user.pass\\u0077ord\"", "honeypot.p\\u0061ssword:x"] {
+            assert!(viewer_clause(text, EVENTS, &events()).unwrap_err().1.starts_with("administrator role required"), "{text}");
+        }
+    }
+
+    #[test]
     fn numbers_dates_and_addresses_can_be_compared() {
+        for text in ["score:\\>=5", "score:\\u003e=5"] {
+            assert!(viewer_clause(text, STORES, &store(&[("name", "keyword"), ("score", "long")])).is_ok(), "{text}");
+        }
         let campaigns = store(&[("name", "keyword"), ("score", "long"), ("seen", "date")]);
         for (fields, text) in [
             (&events(), "@timestamp:[2026-01-01 TO now]"), (&events(), "source.ip:[192.0.2.0 TO 192.0.2.9]"), (&events(), "root AND NOT @timestamp:>=2026-01-01"),

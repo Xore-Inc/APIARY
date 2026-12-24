@@ -29,6 +29,7 @@ use serde_json::{json, Value};
 
 use crate::credential_view::CANARY_ID_MIN_LEN;
 use crate::secrets_boundary::REDACT_MARKER;
+use crate::viewer_search::Places;
 use crate::AppState;
 
 /// How long the ids read from the firings are used before they are read again.
@@ -510,6 +511,28 @@ pub fn request() -> Option<Request> {
     REQUEST.try_with(Clone::clone).ok()
 }
 
+/// A text up to this many bytes is read where the request is answered: a few
+/// milliseconds at most.
+const READ_AT_ONCE: usize = 32 << 10;
+
+static READERS: LazyLock<Places> = LazyLock::new(|| Places::new(2));
+
+/// Runs `work`, which reads `bytes` of an answer to a viewer. Coded text takes
+/// a second for 8 MB, so a long answer is read outside the threads that answer
+/// requests, two at once in a process and one for each account; the others wait.
+pub async fn aside<T: Send + 'static>(own: Option<&Request>, bytes: usize, work: impl FnOnce() -> T + Send + 'static) -> anyhow::Result<T> {
+    if bytes <= READ_AT_ONCE {
+        return Ok(work());
+    }
+    let place = READERS.place(own.map(|own| own.account.clone()).unwrap_or_default()).await?;
+    let read = move || {
+        // Held until the work is done, also when nobody waits for it any more.
+        let _place = place;
+        work()
+    };
+    Ok(tokio::task::spawn_blocking(read).await?)
+}
+
 /// `text` as this request reads it, for a place that cuts it: blanked first,
 /// so a cut leaves nothing to put together.
 pub fn blank_now(text: &str) -> std::borrow::Cow<'_, str> {
@@ -658,5 +681,40 @@ mod tests {
             record(&format!("{ID}.example.test")),
         ];
         assert_eq!(zones(&records), BTreeSet::from([ZONE.to_string()]));
+    }
+
+    /// On one thread: whoever waits for a long answer to be read does not keep
+    /// the thread, and an account reads one long answer at a time.
+    #[tokio::test]
+    async fn long_answers_are_read_aside() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let read = |account: &str| {
+            let own = Request { hidden: hidden().into(), asked: Default::default(), account: account.into(), reason: Default::default() };
+            let (running, most) = (running.clone(), most.clone());
+            async move {
+                let work = move || {
+                    most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
+                    std::thread::sleep(Duration::from_millis(200));
+                    running.fetch_sub(1, SeqCst);
+                    std::thread::current().id()
+                };
+                aside(Some(&own), READ_AT_ONCE + 1, work).await.expect("read")
+            }
+        };
+        let ticks = async {
+            let mut longest = Duration::ZERO;
+            for _ in 0..40 {
+                let began = Instant::now();
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                longest = longest.max(began.elapsed());
+            }
+            longest
+        };
+        let (threads, longest) = tokio::join!(futures::future::join_all(["one", "one", "one"].map(read)), ticks);
+        assert!(threads.iter().all(|thread| *thread != std::thread::current().id()));
+        assert!(longest < Duration::from_millis(150), "the thread was kept for {longest:?}");
+        assert_eq!(most.load(SeqCst), 1);
+        assert_eq!(aside(None, 10, || std::thread::current().id()).await.expect("read"), std::thread::current().id());
     }
 }

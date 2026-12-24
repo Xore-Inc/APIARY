@@ -685,6 +685,14 @@ async fn no_read_route_lets_a_viewer_ask_about_a_part_of_a_value() {
         }
     }
     assert!(wrong.is_empty(), "{} searches match in part:\n{}", wrong.len(), wrong.join("\n"));
+    // A comparison is one however its sign is written.
+    for route in ["/api/v1/events", "/api/v1/alerts", "/api/v1/campaigns", "/api/v1/clusters", "/api/v1/store/yara", "/api/v1/store/sandbox-runs", "/api/v1/store/llm-analysis", "/api/v1/store/intelligence", "/api/v1/store/agent-campaigns"] {
+        for text in ["Key:%3E%3Dqk7v", "Key:%5C%3E%3Dqk7v", "Key:(%5C%3E%3Dqk7v)", "Key:%5Cu003e%3Dqk7v", "Key:(zz%20OR%20%5C%3Cqk7v)"] {
+            walk.asked.lock().unwrap().clear();
+            assert_eq!(walk.get("viewer", &format!("{route}?q={text}")).await, (StatusCode::FORBIDDEN, crate::viewer_search::WHOLE_WORDS.to_string()), "{route} {text}");
+            assert!(!walk.asked.lock().unwrap().iter().any(|(_, body)| body.contains("qk7v")), "{route} {text}");
+        }
+    }
     // Whoever types a pattern is told, on every route that takes a search text.
     for route in [
         "/api/v1/events q", "/api/v1/facets/{kind} q", "/api/v1/export/events.csv q", "/api/v1/export/commands.csv q", "/api/v1/export/history.json q", "/api/v1/search q", "/api/v1/alerts q",

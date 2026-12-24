@@ -158,10 +158,16 @@ async fn fetch_ttylog(
     let mut raw = base64::engine::general_purpose::STANDARD
         .decode(&encoded)
         .map_err(|error| (StatusCode::BAD_GATEWAY, format!("ttylog decode: {error}")))?;
-    let encoded = match crate::canary_values::request() {
-        Some(own) if blank_streams(&mut raw, &own) => base64::engine::general_purpose::STANDARD.encode(&raw),
-        _ => encoded,
+    let Some(own) = crate::canary_values::request() else {
+        return Ok((source, raw, encoded));
     };
+    let reader = own.clone();
+    let read = crate::canary_values::aside(Some(&reader), raw.len(), move || {
+        let changed = blank_streams(&mut raw, &own);
+        let encoded = if changed { base64::engine::general_purpose::STANDARD.encode(&raw) } else { encoded };
+        (raw, encoded)
+    });
+    let (raw, encoded) = read.await.map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
     Ok((source, raw, encoded))
 }
 

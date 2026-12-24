@@ -221,8 +221,8 @@ pub fn detail_for(sensor: &str, src: &Value) -> String {
 pub fn headline_of(detail: &str) -> String {
     const HEADLINE_LIMIT: usize = 120;
     const METHODS: [&str; 9] = ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS", "PATCH", "CONNECT", "TRACE"];
-    let detail = crate::canary_values::blank_now(detail);
-    let first = detail.split("  ").next().unwrap_or("").trim();
+    // A name to blank holds no blank, so it is whole in the part before one.
+    let first = crate::canary_values::blank_now(detail.split("  ").next().unwrap_or("").trim());
     let head = match first.split_once(' ') {
         Some((verb, rest)) if METHODS.iter().any(|m| m.eq_ignore_ascii_case(verb)) => {
             format!("{} {}", verb.to_ascii_uppercase(), rest)

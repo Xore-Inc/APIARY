@@ -374,7 +374,13 @@ pub async fn redact_response(response: Response) -> Response {
     let canary = canary_values::request();
     if content_type.starts_with("text/event-stream") {
         let (parts, body) = response.into_parts();
-        let stream = body.into_data_stream().map(move |chunk| chunk.map(|bytes| redact_sse_chunk(&bytes, canary.as_ref())));
+        let stream = body.into_data_stream().then(move |chunk| {
+            let canary = canary.clone();
+            async move {
+                let bytes = chunk.map_err(anyhow::Error::from)?;
+                canary_values::aside(canary.clone().as_ref(), bytes.len(), move || redact_sse_chunk(&bytes, canary.as_ref())).await
+            }
+        });
         return Response::from_parts(parts, Body::from_stream(stream));
     }
     if response.status().is_server_error() && !content_type.starts_with("application/json") {
@@ -398,27 +404,33 @@ pub async fn redact_response(response: Response) -> Response {
         tracing::warn!("credential view: response too large to redact; refused to a viewer");
         return (axum::http::StatusCode::BAD_GATEWAY, "response too large to redact for this role").into_response();
     };
-    let parsed = if json { serde_json::from_slice::<Value>(&bytes).ok() } else { None };
-    let Some(mut value) = parsed else {
-        // A download, or labelled JSON but not JSON (an error text): nothing
-        // structured to strip, and a plain string cannot carry a password field.
-        let Some(own) = canary else {
-            return Response::from_parts(parts, Body::from(bytes));
-        };
-        let mut bytes = bytes.to_vec();
-        own.hidden.blank_bytes(&mut bytes, &own.asked);
-        return Response::from_parts(parts, Body::from(bytes));
+    let read = canary_values::aside(canary.clone().as_ref(), bytes.len(), move || redact_bytes(bytes, json, canary.as_ref())).await;
+    let Ok(body) = read else {
+        tracing::error!("credential view: an answer could not be redacted; refused to a viewer");
+        return (axum::http::StatusCode::BAD_GATEWAY, UPSTREAM_ERROR).into_response();
     };
-    strip_secrets(&mut value);
-    if let Some(own) = &canary {
-        own.hidden.blank_value(&mut value, &own.asked);
-    }
-    let body = serde_json::to_vec(&value).unwrap_or_default();
     parts.headers.remove(header::CONTENT_LENGTH);
     if let Ok(length) = HeaderValue::from_str(&body.len().to_string()) {
         parts.headers.insert(header::CONTENT_LENGTH, length);
     }
     Response::from_parts(parts, Body::from(body))
+}
+
+fn redact_bytes(bytes: Bytes, json: bool, canary: Option<&canary_values::Request>) -> Bytes {
+    let parsed = if json { serde_json::from_slice::<Value>(&bytes).ok() } else { None };
+    let Some(mut value) = parsed else {
+        // A download, or labelled JSON but not JSON (an error text): nothing
+        // structured to strip, and a plain string cannot carry a password field.
+        let Some(own) = canary else { return bytes };
+        let mut bytes = bytes.to_vec();
+        own.hidden.blank_bytes(&mut bytes, &own.asked);
+        return bytes.into();
+    };
+    strip_secrets(&mut value);
+    if let Some(own) = canary {
+        own.hidden.blank_value(&mut value, &own.asked);
+    }
+    serde_json::to_vec(&value).unwrap_or_default().into()
 }
 
 /// Pictures, video and packed files are sent on as they are.
