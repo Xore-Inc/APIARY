@@ -118,6 +118,7 @@ from `graphify update .`
 ## Records — audit trails
 
 [security fixes](security-fixes.md) ·
+[prompt-injection suite record](llm-injection-suite-record.md) ·
 [Cisco SD-WAN Manager coverage (#3488)](research/3488-cisco-sdwan-manager-kev.md) ·
 [approved local-model qualification](analysis/ghidra/models/approval-record.md) ·
 [manual ip-block design (#1662: kept for its still-binding decisions;
