@@ -707,6 +707,34 @@ async fn an_administrator_still_searches_for_parts() {
     }
 }
 
+/// A list of tokens that does not answer holds nobody up for longer than the
+/// one limit, whoever they waited behind.
+#[tokio::test]
+async fn a_token_list_that_hangs_holds_a_viewer_up_once() {
+    let hanging = Router::new().fallback(|| std::future::pending::<StatusCode>());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(listener, hanging).await.ok() });
+    let walk = Walk::over(url, Asked::default());
+    for known in [false, true] {
+        if known {
+            crate::canary_values::seed(&walk.state.es);
+        }
+        let waits = (0..4u64).map(|turn| {
+            let state = walk.state.clone();
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(turn * 900)).await;
+                let began = std::time::Instant::now();
+                (crate::canary_values::current(&state).await.is_ok(), began.elapsed())
+            }
+        });
+        for (answered, waited) in futures::future::join_all(waits).await {
+            assert_eq!(answered, known);
+            assert!(waited < std::time::Duration::from_millis(3500), "waited {waited:?}");
+        }
+    }
+}
+
 /// Without the token records nothing can be left out, so a viewer is not
 /// answered; an administrator's read does not depend on them.
 #[tokio::test]

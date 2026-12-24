@@ -383,6 +383,8 @@ struct Known {
     hidden: Option<Arc<Hidden>>,
     /// When the newest read began, whether or not it succeeded.
     read_from: Option<Instant>,
+    /// When the newest read ended, if it failed.
+    failed_at: Option<Instant>,
     /// When the ids of the firings were last read.
     fired_at: Option<Instant>,
 }
@@ -446,17 +448,23 @@ fn slot(cluster: &str) -> Slot {
 /// request did, so a token made before it is hidden from it, on every replica.
 /// Requests that wait together share one read. A failed read keeps the values
 /// already known; with none known it is an error, and the request is not
-/// answered. A read takes no longer than [`PATIENCE`].
+/// answered. No request waits longer than [`PATIENCE`]: the wait for a read
+/// under way counts, and one that failed is not tried again for those who
+/// waited for it.
 pub async fn current(state: &AppState) -> anyhow::Result<Arc<Hidden>> {
     let arrived = Instant::now();
     let slot = slot(state.es.cluster());
     let mut known = slot.lock().await;
-    if known.read_from.is_none_or(|from| from < arrived) {
+    if known.read_from.is_none_or(|from| from < arrived) && known.failed_at.is_none_or(|at| at < arrived) {
         known.read_from = Some(Instant::now());
-        match tokio::time::timeout(PATIENCE, known.read(state)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::warn!(error = %format!("{error:#}"), "the canarytoken records could not be read"),
-            Err(_) => tracing::warn!("the canarytoken records were not read in time"),
+        let failed = match tokio::time::timeout(PATIENCE.saturating_sub(arrived.elapsed()), known.read(state)).await {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(format!("{error:#}")),
+            Err(_) => Some("not read in time".to_string()),
+        };
+        known.failed_at = failed.as_ref().map(|_| Instant::now());
+        if let Some(error) = failed {
+            tracing::warn!(error, "the canarytoken records could not be read");
         }
     }
     known.hidden.clone().context("the canarytoken records could not be read")
