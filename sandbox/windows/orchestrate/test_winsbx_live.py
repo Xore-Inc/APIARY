@@ -8,6 +8,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import winsbx  # noqa: E402
 
+# The repository's live view, never the one installed on a sandbox host (#4172).
+winsbx.LIBEXEC = Path("/nonexistent/libexec")
+
 
 class LiveOptionTests(unittest.TestCase):
     def test_live_video_defaults_off(self):
