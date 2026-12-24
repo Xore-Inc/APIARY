@@ -28,7 +28,7 @@
 # - `security_opt` is not part of a stack spec; the homeserver runs
 #   daemon-wide no-new-privileges (#3760).
 x-backend-common: &backend-common
-  image: ghcr.io/xore-inc/honeypot-backend-service@sha256:f5b7b168728aae73646ed34f3b57de840272abfb7e44088a363ed39c6824627f
+  image: ghcr.io/xore-inc/honeypot-backend-service@sha256:d3c77da0bb4990cdee0cc1a486dc658b0de9367520bc120ae37f647fab3e72f1
   cap_drop: [ALL]
 
 x-deploy-common: &deploy-common

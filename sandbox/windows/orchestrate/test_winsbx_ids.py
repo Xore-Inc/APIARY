@@ -70,6 +70,21 @@ class IdsTests(unittest.TestCase):
             record["start_overhead_ms"],
         )
 
+    def test_the_record_is_not_written_through_a_link(self):
+        fake = self.tmp / "sbx_ids.py"
+        fake.write_text("")  # ends without a summary, like a killed follow
+        winsbx.IDS_PY = fake
+        outside = self.tmp / "outside.txt"
+        outside.write_text("untouched")
+        (self.tmp / "ids").mkdir()
+        (self.tmp / "ids" / "summary.json").symlink_to(outside)
+        ids = winsbx.Ids(self.tmp, self.tmp / "guest.pcap", "job")
+        self.assertEqual(ids.stop(timeout=20)["status"], "failed")
+        self.assertEqual(outside.read_text(), "untouched")
+        self.assertEqual(
+            json.loads((self.tmp / "ids" / "summary.json").read_text())["status"], "failed"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

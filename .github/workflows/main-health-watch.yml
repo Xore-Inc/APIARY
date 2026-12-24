@@ -25,7 +25,9 @@ concurrency:
 
 jobs:
   sweep:
-    runs-on: ubuntu-latest
+    # Where jobs run: see the plan job in quality.yml. ci-queue-watch.yml stays on
+    # GitHub-hosted machines and reports runs that wait too long for ours.
+    runs-on: ${{ vars.CI_OWN_RUNNERS != 'off' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -60,3 +62,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/nightly-image-build.py
+      # #2822: GitHub counts the caches of every ref against one 10 GB quota,
+      # and those of a closed pull request can never be read again.
+      - name: Delete the caches of closed pull requests
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          caches="$(gh cache list --repo "$REPO" --limit 1000 --json id,ref -q '.[] | select(.ref | startswith("refs/pull/")) | "\(.ref | split("/")[2]) \(.id)"')"
+          for pr in $(cut -d' ' -f1 <<<"$caches" | sort -u); do
+            [ "$(gh api "repos/$REPO/pulls/$pr" -q .state)" = closed ] || continue
+            echo "pull request $pr is closed"
+            for id in $(awk -v pr="$pr" '$1 == pr {print $2}' <<<"$caches"); do
+              gh api -X DELETE "repos/$REPO/actions/caches/$id" || true
+            done
+          done

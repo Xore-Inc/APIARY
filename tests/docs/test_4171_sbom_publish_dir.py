@@ -24,4 +24,4 @@ def test_publish_dir_is_conditional():
 def test_fallback_still_sets_an_empty_publish_dir():
     # The empty value on the fallback is intended (ephemeral /var); only the
     # way it is passed changed.
-    assert "needs.ci-target.outputs.homeserver == 'true' && '/var/image-sbom' || ''" in WORKFLOW
+    assert "needs.scope.outputs.build_on_own == 'true' && '/var/image-sbom' || ''" in WORKFLOW
