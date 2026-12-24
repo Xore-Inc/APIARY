@@ -326,6 +326,9 @@ def update(root: Path, repo: str, ref: str) -> None:
     (root / module_pins.LOCK).write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n")
     print(f"{repo} pinned at {commit}")
     write(root, render(root, old))
+    # The reference pages of the documentation read the same pins (#5071).
+    if (pages := root / "site/scripts/reference.py").is_file():
+        subprocess.run([sys.executable, str(pages)], check=True)
 
 
 def main(argv: list[str] | None = None) -> int:
