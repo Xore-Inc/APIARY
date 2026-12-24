@@ -121,6 +121,9 @@ pub async fn targets(State(state): State<AppState>, Query(q): Query<TargetsQuery
     let selected = sha256(q.selected.as_deref()).map_err(|m| (StatusCode::BAD_REQUEST, m))?;
     let size = q.size.unwrap_or(DEFAULT_SIZE).clamp(1, MAX_SIZE);
     let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    if crate::credential_view::accounts_only() {
+        crate::viewer_search::whole_words(text.unwrap_or_default())?;
+    }
     let bad = |error: anyhow::Error| {
         tracing::warn!(error = %error, "workbench targets: search failed");
         (StatusCode::BAD_GATEWAY, "the payload inventory could not be read".to_string())

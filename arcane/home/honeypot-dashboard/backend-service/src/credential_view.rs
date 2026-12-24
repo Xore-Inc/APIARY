@@ -25,10 +25,9 @@
 //!    and cowrie's `login attempt [user/pass]` message. A read added later
 //!    that forgets layer 1 still cannot hand a viewer a password field.
 //!
-//! A canarytoken's id is treated the same way: the minted tokens are an
-//! administrator's read, so a viewer's copy of a firing says what kind of
-//! token fired, its memo, when and from where, and neither the token's id nor
-//! its management link ([`strip_canary_ids`]).
+//! Canarytokens are an administrator's read. A viewer's copy of a firing says
+//! that a decoy was hit, when and from where, and nothing of the token
+//! ([`strip_canary_ids`]).
 //!
 //! What stays: usernames (`username`, `canonical_user`, username indicators,
 //! the account half of a pair). What is not covered: a password typed as a
@@ -340,8 +339,8 @@ pub fn redact_login_message(text: &str) -> Option<String> {
 }
 
 /// Runs a request whose answer is read without credentials and without
-/// canarytokens: the handler knows ([`accounts_only`]), its searches are
-/// narrowed ([`canary_values::narrow`]) and its answer is redacted.
+/// canarytokens: the handler knows ([`accounts_only`]), its searches match
+/// whole words and values only (`viewer_search`) and its answer is redacted.
 pub async fn viewer_answer(state: &AppState, request: Request, next: Next) -> Response {
     let hidden = match canary_values::current(state).await {
         Ok(hidden) => hidden,
@@ -350,7 +349,7 @@ pub async fn viewer_answer(state: &AppState, request: Request, next: Next) -> Re
             return (axum::http::StatusCode::BAD_GATEWAY, UPSTREAM_ERROR).into_response();
         }
     };
-    let asked = percent_decode(&request.uri().to_string().replace('+', " ")).to_ascii_lowercase();
+    let asked = canary_values::Asked::new(&percent_decode(&request.uri().to_string().replace('+', " ")));
     let own = canary_values::Request { hidden, asked: asked.into() };
     canary_values::scope(own, async { redact_response(scope(true, next.run(request)).await).await }).await
 }
@@ -624,7 +623,7 @@ mod tests {
     async fn a_viewer_is_sent_no_text_under_another_type() {
         const ID: &str = "exampletoken0123456789abc";
         let hidden = crate::canary_values::Hidden::new([ID.to_string()].into(), Default::default());
-        let own = crate::canary_values::Request { hidden: std::sync::Arc::new(hidden), asked: "".into() };
+        let own = crate::canary_values::Request { hidden: std::sync::Arc::new(hidden), asked: Default::default() };
         for (kind, sent) in [
             ("application/x-asciicast+json", true), ("application/x-ndjson", true), ("image/svg+xml", true), ("application/x-sh", true), ("", true),
             ("application/x-something-new", false),

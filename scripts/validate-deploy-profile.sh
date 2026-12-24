@@ -61,6 +61,7 @@ declare -A STACK_TO_SENSORS=(
   ["citrix-honeypot"]="citrix-honeypot"
   ["cisco-asa-honeypot"]="cisco-asa-honeypot"
   ["rdp-honeypot"]="rdp-honeypot"
+  ["sonicwall-sma"]="sonicwall-sma"
   [beelzebub]="beelzebub"
   [hellpot]="hellpot"
   [elasticpot]="elasticpot"

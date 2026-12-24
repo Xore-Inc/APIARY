@@ -414,10 +414,6 @@ async fn append_line(
     }
 }
 
-/// Outermost middleware: metrics + request-id echo/span + durable line for
-/// everything this tier serves, the liveness/readiness probes and metrics
-/// included (the probes' own behavior is part of the observability story
-/// too -- /readyz's 503s are the record of an Elasticsearch outage).
 /// The path as it is logged. A canarytoken's id is what a decoy is found by,
 /// so the route's template stands in its place.
 fn logged_path(path: &str) -> String {
@@ -430,6 +426,10 @@ fn logged_path(path: &str) -> String {
     path.to_string()
 }
 
+/// Outermost middleware: metrics + request-id echo/span + durable line for
+/// everything this tier serves, the liveness/readiness probes and metrics
+/// included (the probes' own behavior is part of the observability story
+/// too -- /readyz's 503s are the record of an Elasticsearch outage).
 pub async fn observe(
     State(state): State<AppState>,
     headers: HeaderMap,

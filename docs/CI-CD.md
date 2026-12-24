@@ -342,6 +342,9 @@ out, so its owner decides when. The run reports what its pin misses, but moves
 neither the pin nor the definition, and builds the image only when the definition
 changed or with `force`. Its pin is moved by hand. The same goes for every other
 pin in `swarm/stacks/keycloak/`, because its database stops the sign-ins too.
+Ollama is held as well: its digest is part of the approved model runtime
+(`analysis/ghidra/models/approved-models.json`, `bump_policy`) and moves with a
+model qualification.
 
 The Xore-Inc organization does not allow GitHub Actions to create pull
 requests (an organization setting; it is not changed for this), so the job
@@ -558,6 +561,18 @@ Not covered: a lane that exists only on a push (the digest-bound SBOM scan in
 `containers.yml` needs a pushed image, so a PR cannot run it). It is watched by
 the main alarm above and by this rule, not prevented.
 
+**Parity report (#4773):** `scripts/ci-parity.py <pr>` lists the jobs of a
+merged PR's checks and of its `main` commit that ran on one side only, or on
+another kind of runner. Mark each as intended or file the gap.
+
+**Owner of a failed post-publish check (#4773):** the digest-bound SBOM scan
+fails the Containers run on `main`, so the main health watch below opens the
+`main-red-alarm` issue naming the job, which carries the image. The exact
+digest is in that job's log. Whoever merged the commit that turned `main` red
+owns it; if the image did not change there (a new advisory), the agent or
+person triaging the alarm does. The image is not deployed until the run is
+green.
+
 ## Main health watch (#3324)
 
 `main-health-watch.yml` runs after every Quality, Containers, base-image scan
@@ -744,6 +759,11 @@ run on `main` every image has the tag `:sha-<short>` of that commit, and `:main`
 and `:latest` point at the same digests. A release tag builds everything and
 adds `:<tag>`.
 
+Some images come from another repository since #4111: `PUBLISHED_ELSEWHERE` in
+`scripts/check-swarm-images.py` names them, and a row for one of them here fails the
+check. The four sandbox images come from
+[apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox).
+
 ### Only changed images are built (#4995)
 
 The `scope` job (`scripts/container-image-plan.py plan`) decides which images a
@@ -871,7 +891,7 @@ reads it from the `Containers` run for the commit it pins, for example:
 ```sh
 gh run list --workflow containers.yml --branch main --status success -L 1
 gh run download <run-id> -n image-digests
-jq -r '.images["ghosts-api"].ref' image-digests.json
+jq -r '.images["cowrie"].ref' image-digests.json
 ```
 
 Sensor add-ons (#4112) that are cut over (`status: enabled` in `addons/<name>/addon.yaml`)
@@ -1449,6 +1469,15 @@ is stopped, or the job waits for a runner that never comes.
   releases (SHA-256 checked). Build caches (uv and its Pythons, the Actions
   tool cache, Go, cargo, bun, npm) sit on a cache image every VM gets a
   throwaway copy of; only a trusted seed run writes it back.
+
+- **Boot.** The namespace does not survive a reboot on its own (#4881). On
+  precision, install the script and its unit once:
+
+  ```bash
+  sudo install -m 0755 scripts/github-ci-runner/fc-netns.sh /usr/local/libexec/apiary-fc-netns.sh
+  sudo install -m 0644 scripts/github-ci-runner/apiary-fc-netns.service /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now apiary-fc-netns.service
+  ```
 
 Setup, the controller's run mode and the removal procedure are on #4460.
 

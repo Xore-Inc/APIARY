@@ -200,8 +200,11 @@ mod ollama_base_tests {
 }
 
 pub(crate) async fn embed(base: &str, model: &str, text: &str) -> anyhow::Result<Vec<f64>> {
+    // A cold load of the embedding model took about 21 s (#3881), and Ollama
+    // abandons the load when the client hangs up, so a shorter wait never
+    // succeeds. Stays under the dashboard's 30 s call limit.
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(28))
         .build()?;
     let response = client
         .post(format!("{base}/api/embed"))
@@ -266,7 +269,11 @@ pub async fn search(State(state): State<AppState>, Query(query): Query<SearchQue
                 .flatten()
                 .map(|hit| {
                     let mut doc = hit["_source"].clone();
-                    doc["score"] = hit["_score"].clone();
+                    // How near a summary is to the question depends on all of
+                    // its text, also on what a viewer reads replaced.
+                    if !crate::credential_view::accounts_only() {
+                        doc["score"] = hit["_score"].clone();
+                    }
                     doc
                 })
                 .collect();

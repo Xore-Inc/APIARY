@@ -591,11 +591,16 @@ pub async fn history_json(
     let filters = filters_for(&state, &q).await?;
     let body = json!({
         "size": 500,
-        "sort": [{"@timestamp": {"order": "desc"}}],
+        // Events of the same time come in the same order every time.
+        "sort": [{"@timestamp": {"order": "desc"}}, {"event.id": {"order": "asc", "unmapped_type": "keyword"}}, {"_doc": {"order": "asc"}}],
         "query": {"bool": {"filter": filters, "must_not": suricata_noise_exclusion()}}
     });
     let mut result = state.es.search(body).await.map_err(bad_gateway)?;
     scrub_history_hits(&mut result);
+    if crate::credential_view::accounts_only() {
+        // The events, without how the search went.
+        result = json!({"hits": result["hits"]});
+    }
     Ok((
         [
             (header::CONTENT_TYPE, "application/json".to_string()),

@@ -5,26 +5,25 @@
 //! sensors, DNS, command lines, payload text, recordings).
 //!
 //! The values come from the backend's own records: the minted tokens and the
-//! tokens that have fired. Two rules use them:
+//! tokens that have fired. They are used on the way out, where
+//! [`Hidden::blank_value`] and [`Hidden::blank_bytes`] replace them in a
+//! viewer's answer (`credential_view::redact_response`). A search does not
+//! need them: a viewer's matches whole words and values only
+//! (`viewer_search`), so what it finds says nothing about a part of a name.
 //!
-//! - on the way out, [`Hidden::blank_value`] and [`Hidden::blank_bytes`]
-//!   replace them in a viewer's answer (`credential_view::redact_response`);
-//! - in a search, [`guard`] stands around every part of a viewer's text that
-//!   matches less than a whole value (wildcard, prefix, regular expression,
-//!   fuzzy word, range). Such a part is true only in documents that name no
-//!   token, whatever was typed. A search written later that takes a viewer's
-//!   pattern goes through it too.
+//! An id is recognised by any [`SHARED`] of its letters in a row, and the whole
+//! run of letters and digits around them goes, so neither a cut nor letters
+//! written next to it leave a part of it to read.
 //!
-//! A value the request itself carries is left as it is: whether the answer
+//! A run the request itself carries is left as it is: whether the answer
 //! blanks it would otherwise say whether it is a token's id.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context};
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine as _;
 use regex::bytes::Regex;
 use serde_json::{json, Value};
 
@@ -40,49 +39,108 @@ const FRESH: Duration = Duration::from_secs(60);
 /// is left out without saying so.
 const MOST_RECORDS: usize = 10_000;
 
-/// How much of an id a search looks for. A document that holds the whole id
-/// holds its start, and six letters and digits stand by chance in none.
-const START: usize = 6;
+/// How many letters and digits in a row a text has to share with an id to name
+/// it. Nobody meets twelve by chance or by trying.
+const SHARED: usize = 12;
 
-/// How much of an id an answer is searched for, so that what a cut left of one
-/// is blanked too.
-const CUT_START: usize = 8;
+/// The shortest run of base64 or hexadecimal digits that can hold [`SHARED`]
+/// bytes of an id.
+const CODED: usize = 16;
 
-/// The longest regular expression one clause carries (Elasticsearch takes
-/// 1000 bytes).
-const EXPRESSION: usize = 900;
+/// How long the records are waited for before the known values are used.
+const PATIENCE: Duration = Duration::from_secs(3);
 
 /// What a viewer's answers leave out.
 #[derive(Default)]
 pub struct Hidden {
-    /// Token ids, lower case.
-    ids: BTreeSet<String>,
-    /// Zones of the DNS tokens, lower case.
-    zones: BTreeSet<String>,
-    /// The start of every id and every zone, in any case.
-    pattern: Option<Regex>,
-    /// True in the documents that name a token.
-    naming: Option<Value>,
+    /// Every [`SHARED`] letters in a row of every id, as numbers ([`digit`]).
+    shared: HashSet<u64>,
+    /// The zones of the DNS tokens, in any case.
+    zones: Option<Regex>,
 }
 
-/// One place in a text that names a token.
-struct Named {
-    start: usize,
-    end: usize,
-    /// The id (whole, though the text may hold only its start), or nothing for
-    /// a name under a zone.
-    id: Option<String>,
+/// A letter or digit, in any case, as a digit of base 36.
+fn digit(byte: u8) -> Option<u64> {
+    match byte {
+        b'0'..=b'9' => Some(u64::from(byte - b'0')),
+        b'a'..=b'z' => Some(u64::from(byte - b'a') + 10),
+        b'A'..=b'Z' => Some(u64::from(byte - b'A') + 10),
+        _ => None,
+    }
+}
+
+/// The numbers of every [`SHARED`] letters in a row of `run`. One of them fits
+/// (36^12 < 2^64).
+fn windows(run: &[u8]) -> impl Iterator<Item = u64> + '_ {
+    const TOP: u64 = 36u64.pow(SHARED as u32 - 1);
+    let mut number = 0;
+    run.iter().enumerate().filter_map(move |(at, byte)| {
+        number = number % TOP * 36 + digit(*byte).unwrap_or(0);
+        (at + 1 >= SHARED).then_some(number)
+    })
+}
+
+/// The runs of bytes that `member` is true of, at least `least` long.
+fn runs(text: &[u8], least: usize, member: impl Fn(u8) -> bool) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while from < text.len() {
+        let length = text[from..].iter().take_while(|byte| member(**byte)).count();
+        if length >= least {
+            out.push(from..from + length);
+        }
+        from += length + 1;
+    }
+    out
 }
 
 fn label(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
 }
 
+fn is_coded(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_')
+}
+
+fn is_line_end(byte: u8) -> bool {
+    matches!(byte, b'\r' | b'\n')
+}
+
+/// `run` without the line ends around it, and its bytes without any.
+fn without_line_ends(text: &[u8], run: Range<usize>) -> (Range<usize>, Vec<u8>) {
+    let all = &text[run.clone()];
+    let around = |bytes: &mut dyn Iterator<Item = &u8>| bytes.take_while(|byte| is_line_end(**byte)).count();
+    let (before, after) = (around(&mut all.iter()), around(&mut all.iter().rev()));
+    let digits: Vec<u8> = all.iter().copied().filter(|byte| !is_line_end(*byte)).collect();
+    if digits.is_empty() { (run.start..run.start, digits) } else { (run.start + before..run.end - after, digits) }
+}
+
+/// `run`, digits of base64, as the bytes it holds when read from its first
+/// digit on. What does not fill a byte at the end is left out.
+fn from_base64(run: &[u8]) -> Vec<u8> {
+    let value = |byte: u8| match byte {
+        b'A'..=b'Z' => u32::from(byte - b'A'),
+        b'a'..=b'z' => u32::from(byte - b'a') + 26,
+        b'0'..=b'9' => u32::from(byte - b'0') + 52,
+        b'+' | b'-' => 62,
+        _ => 63,
+    };
+    let mut out = Vec::with_capacity(run.len() * 3 / 4);
+    for four in run.chunks(4) {
+        let bits = four.iter().fold(0, |bits, byte| bits << 6 | value(*byte)) << (6 * (4 - four.len()));
+        out.extend_from_slice(&bits.to_be_bytes()[1..four.len().max(1)]);
+    }
+    out
+}
+
+fn from_hex(run: &[u8]) -> Vec<u8> {
+    run.as_chunks::<2>().0.iter().map(|two| (digit(two[0]).unwrap_or(0) * 16 + digit(two[1]).unwrap_or(0)) as u8).collect()
+}
+
 impl Hidden {
     pub fn new(ids: BTreeSet<String>, zones: BTreeSet<String>) -> Hidden {
-        let mut hidden = Hidden { ids, zones, pattern: None, naming: None };
-        let parts: Vec<String> = hidden.starts(CUT_START).iter().map(|value| regex::escape(value)).collect();
-        hidden.pattern = (!parts.is_empty()).then(|| {
+        let parts: Vec<String> = zones.iter().map(|zone| regex::escape(zone)).collect();
+        let zones = (!parts.is_empty()).then(|| {
             regex::bytes::RegexBuilder::new(&parts.join("|"))
                 .case_insensitive(true)
                 .unicode(false)
@@ -90,97 +148,123 @@ impl Hidden {
                 .build()
                 .expect("a pattern of escaped names")
         });
-        hidden.naming = naming(&hidden.words());
-        hidden
+        Hidden { shared: ids.iter().flat_map(|id| windows(id.as_bytes()).collect::<Vec<_>>()).collect(), zones }
     }
 
-    /// Texts of which at least one stands in everything that names a token.
-    fn words(&self) -> BTreeSet<String> {
-        self.starts(START)
+    fn holds_nothing(&self) -> bool {
+        self.shared.is_empty() && self.zones.is_none()
     }
 
-    /// The first `length` letters of every id, and every zone.
-    fn starts(&self, length: usize) -> BTreeSet<String> {
-        self.ids.iter().map(|id| id.chars().take(length).collect()).chain(self.zones.iter().cloned()).collect()
-    }
-
-    /// The id that `text` begins with the start of, and how far it does.
-    fn id_at(&self, start: &str, text: &[u8]) -> Option<(&String, usize)> {
-        let shared = |id: &&String| id.bytes().zip(text).take_while(|(a, b)| *a == b.to_ascii_lowercase()).count();
-        self.ids.range(start.to_string()..).take_while(|id| id.starts_with(start)).map(|id| (id, shared(&id))).max_by_key(|(_, length)| *length)
-    }
-
-    /// Where `text` names a token: an id, or what a cut left of one, with the
-    /// labels around it (a whole host name goes), or a zone with the labels in
-    /// front of it. The labels are walked by hand, so the time grows with the
-    /// text and not with its square.
-    fn named(&self, text: &[u8]) -> Vec<Named> {
-        let mut out: Vec<Named> = Vec::new();
-        let Some(pattern) = self.pattern.as_ref() else { return out };
-        for found in pattern.find_iter(text) {
-            let floor = out.last().map_or(0, |named| named.end);
-            let (mut start, mut end) = (found.start(), found.end());
-            if start < floor {
-                continue;
-            }
-            let core = String::from_utf8_lossy(found.as_bytes()).to_ascii_lowercase();
-            let id = self.id_at(&core, &text[start..]).map(|(id, length)| {
-                end = start + length;
-                id.clone()
-            });
-            while start >= floor + 2 && text[start - 1] == b'.' && label(text[start - 2]) {
-                start -= 1;
-                while start > floor && label(text[start - 1]) {
-                    start -= 1;
+    /// Where `text` names a token: the run of letters and digits an id stands
+    /// in with the labels around it (a whole host name goes), a zone with the
+    /// labels in front of it, and a run of base64 or hexadecimal digits that
+    /// holds either. `depth` is how many codes are looked through. In order,
+    /// none inside another.
+    fn named(&self, text: &[u8], depth: usize) -> Vec<Range<usize>> {
+        if self.holds_nothing() {
+            return Vec::new();
+        }
+        let mut found = if text.contains(&0) { self.spaced(text) } else { self.written(text) };
+        if depth > 0 {
+            // A long coded text is often broken into lines.
+            for run in runs(text, CODED, |byte| is_coded(byte) || is_line_end(byte)) {
+                let (run, digits) = without_line_ends(text, run);
+                if (0..4).any(|skipped| !self.named(&from_base64(&digits[skipped..]), depth - 1).is_empty()) {
+                    found.push(run);
                 }
             }
-            if id.is_some() {
-                while text.get(end) == Some(&b'.') && text.get(end + 1).copied().is_some_and(label) {
-                    end += 1;
-                    while text.get(end).copied().is_some_and(label) {
-                        end += 1;
-                    }
+            for run in runs(text, 2 * SHARED, |byte| byte.is_ascii_hexdigit() || is_line_end(byte)) {
+                let (run, digits) = without_line_ends(text, run);
+                if (0..2).any(|skipped| !self.named(&from_hex(&digits[skipped..]), depth - 1).is_empty()) {
+                    found.push(run);
                 }
-            } else if start == found.start() || text.get(end).is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_') {
-                // The zone alone, or the start of a longer name.
-                continue;
             }
-            out.push(Named { start, end, id });
+        }
+        found.sort_by_key(|range| range.start);
+        let mut out: Vec<Range<usize>> = Vec::new();
+        for range in found {
+            match out.last_mut() {
+                Some(last) if range.start < last.end => last.end = last.end.max(range.end),
+                _ => out.push(range),
+            }
         }
         out
+    }
+
+    /// [`Hidden::written`] for a text with zero bytes in it: letters of two
+    /// bytes each (UTF-16) are read as the letters they are.
+    fn spaced(&self, text: &[u8]) -> Vec<Range<usize>> {
+        let kept: Vec<usize> = (0..text.len()).filter(|at| text[*at] != 0).collect();
+        let letters: Vec<u8> = kept.iter().map(|at| text[*at]).collect();
+        self.written(&letters).into_iter().map(|range| kept[range.start]..kept[range.end - 1] + 1).collect()
+    }
+
+    fn written(&self, text: &[u8]) -> Vec<Range<usize>> {
+        let mut out: Vec<Range<usize>> = Vec::new();
+        for run in runs(text, SHARED, |byte| byte.is_ascii_alphanumeric()) {
+            let floor = out.last().map_or(0, |range| range.end);
+            if run.start < floor || !self.is_shared(&text[run.clone()]) {
+                continue;
+            }
+            let start = labels_before(text, run.start, floor);
+            let mut end = run.end;
+            while text.get(end) == Some(&b'.') && text.get(end + 1).copied().is_some_and(label) {
+                end += 1;
+                while text.get(end).copied().is_some_and(label) {
+                    end += 1;
+                }
+            }
+            out.push(start..end);
+        }
+        let mut floor = 0;
+        for zone in self.zones.iter().flat_map(|zones| zones.find_iter(text)) {
+            let start = labels_before(text, zone.start(), floor);
+            floor = zone.end();
+            // Not the zone alone, and not the start of a longer name.
+            if start < zone.start() && !text.get(zone.end()).is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_') {
+                out.push(start..zone.end());
+            }
+        }
+        out
+    }
+
+    fn is_shared(&self, run: &[u8]) -> bool {
+        windows(run).any(|window| self.shared.contains(&window))
     }
 
     /// Whether `text` names a token.
     pub fn mentioned(&self, text: &str) -> bool {
-        !self.named(text.as_bytes()).is_empty()
+        !self.named(text.as_bytes(), 2).is_empty()
     }
 
     /// What of `text` is to be blanked: all that names a token, except what the
-    /// request itself brought (`asked` is lower case).
-    fn unasked(&self, text: &[u8], asked: &str) -> Vec<Named> {
-        let mut out = self.named(text);
-        out.retain(|named| match &named.id {
-            Some(id) => !asked.contains(id.as_str()),
-            None => !asked.contains(&String::from_utf8_lossy(&text[named.start..named.end]).to_ascii_lowercase()),
+    /// request itself brought.
+    fn unasked(&self, text: &[u8], asked: &Asked) -> Vec<Range<usize>> {
+        let mut out = self.named(text, 2);
+        out.retain(|range| {
+            let name = &text[range.clone()];
+            let mut ids = runs(name, SHARED, |byte| byte.is_ascii_alphanumeric()).into_iter().map(|run| &name[run]).filter(|run| self.is_shared(run)).peekable();
+            let brought = asked.has(name) || (ids.peek().is_some() && ids.all(|id| asked.has(id)));
+            !brought
         });
         out
     }
 
-    fn blank_text(&self, text: &str, asked: &str) -> Option<String> {
+    fn blank_text(&self, text: &str, asked: &Asked) -> Option<String> {
         let mut out = String::new();
         let mut from = 0;
-        for named in self.unasked(text.as_bytes(), asked) {
-            // A match is ASCII, so both ends are character boundaries.
-            out.push_str(&text[from..named.start]);
+        for range in self.unasked(text.as_bytes(), asked) {
+            // A match begins and ends with ASCII, so both ends are character
+            // boundaries.
+            out.push_str(&text[from..range.start]);
             out.push_str(REDACT_MARKER);
-            from = named.end;
+            from = range.end;
         }
         (from > 0).then(|| out + &text[from..])
     }
 
-    /// Blanks every string and key below `value`, and what a base64 field
-    /// holds.
-    pub fn blank_value(&self, value: &mut Value, asked: &str) {
+    /// Blanks every string and key below `value`.
+    pub fn blank_value(&self, value: &mut Value, asked: &Asked) {
         match value {
             Value::String(text) => {
                 if let Some(clean) = self.blank_text(text, asked) {
@@ -189,12 +273,11 @@ impl Hidden {
             }
             Value::Array(items) => items.iter_mut().for_each(|item| self.blank_value(item, asked)),
             Value::Object(map) => {
-                let named: Vec<String> = map.keys().filter(|key| self.mentioned(key)).cloned().collect();
+                let named: Vec<(String, String)> = map.keys().filter_map(|key| Some((key.clone(), self.blank_text(key, asked)?))).collect();
                 // Two keys may be the same once blanked: the second and later
                 // ones are numbered, so no count is lost.
                 let mut taken: HashMap<String, usize> = HashMap::new();
-                for key in named {
-                    let Some(clean) = self.blank_text(&key, asked) else { continue };
+                for (key, clean) in named {
                     let Some(inner) = map.remove(&key) else { continue };
                     let mut number = *taken.get(&clean).unwrap_or(&1);
                     let mut name = clean.clone();
@@ -205,71 +288,56 @@ impl Hidden {
                     taken.insert(clean, number);
                     map.insert(name, inner);
                 }
-                for (key, inner) in map.iter_mut() {
-                    if key.ends_with("_b64") || key.ends_with("_base64") {
-                        self.blank_base64(inner, asked);
-                    }
-                    self.blank_value(inner, asked);
-                }
+                map.values_mut().for_each(|inner| self.blank_value(inner, asked));
             }
             _ => {}
-        }
-    }
-
-    /// A text that cannot be decoded cannot be checked, so it goes.
-    fn blank_base64(&self, value: &mut Value, asked: &str) {
-        let Value::String(text) = value else { return };
-        if self.pattern.is_none() {
-            return;
-        }
-        match BASE64.decode(text.as_bytes()) {
-            Ok(mut bytes) => {
-                if self.blank_bytes(&mut bytes, asked) {
-                    *text = BASE64.encode(bytes);
-                }
-            }
-            Err(_) => *text = REDACT_MARKER.to_string(),
         }
     }
 
     /// Overwrites matches in a body that is not JSON (a download, a CSV)
     /// without changing its length, so offsets and line structure stay. Says
     /// whether it found any.
-    pub fn blank_bytes(&self, body: &mut [u8], asked: &str) -> bool {
+    pub fn blank_bytes(&self, body: &mut [u8], asked: &Asked) -> bool {
         let found = self.unasked(body, asked);
-        for named in &found {
-            body[named.start..named.end].fill(b'x');
+        for range in &found {
+            body[range.clone()].iter_mut().filter(|byte| **byte != 0 && !is_line_end(**byte)).for_each(|byte| *byte = b'x');
         }
         !found.is_empty()
     }
 }
 
-/// A clause true in every document that holds one of `words`, in any case.
-fn naming(words: &BTreeSet<String>) -> Option<Value> {
-    let mut chunks: Vec<String> = Vec::new();
-    for word in words {
-        let any_case: String = word
-            .chars()
-            .map(|c| match c {
-                _ if c.is_ascii_alphabetic() => format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase()),
-                _ if c.is_ascii_digit() => c.to_string(),
-                _ => format!("\\{c}"),
-            })
-            .collect();
-        match chunks.last_mut() {
-            Some(chunk) if chunk.len() + any_case.len() < EXPRESSION => {
-                chunk.push('|');
-                chunk.push_str(&any_case);
-            }
-            _ => chunks.push(any_case),
+/// Where the labels that lead up to `start` begin, not before `floor`.
+fn labels_before(text: &[u8], mut start: usize, floor: usize) -> usize {
+    while start >= floor + 2 && text[start - 1] == b'.' && label(text[start - 2]) {
+        start -= 1;
+        while start > floor && label(text[start - 1]) {
+            start -= 1;
         }
     }
-    if chunks.is_empty() {
-        return None;
+    start
+}
+
+/// The names a request carries: its path and query, percent-decoded, cut into
+/// host names, words and coded runs, in lower case.
+#[derive(Debug, Default)]
+pub struct Asked(HashSet<Vec<u8>>);
+
+impl Asked {
+    pub fn new(request: &str) -> Asked {
+        let text = request.to_ascii_lowercase().into_bytes();
+        let mut names = HashSet::new();
+        let kinds: [fn(u8) -> bool; 3] =
+            [|byte| byte.is_ascii_alphanumeric(), |byte| label(byte) || byte == b'.', is_coded];
+        for kind in kinds {
+            names.extend(runs(&text, 1, kind).into_iter().map(|run| text[run].to_vec()));
+        }
+        Asked(names)
     }
-    let text: Vec<String> = chunks.iter().map(|chunk| format!("/.*({chunk}).*/")).collect();
-    // No field list: every field, the `flattened` records included.
-    Some(json!({"query_string": {"query": text.join(" "), "lenient": true}}))
+
+    /// Whether `name`, whole, came with the request.
+    fn has(&self, name: &[u8]) -> bool {
+        self.0.contains(&name.to_ascii_lowercase())
+    }
 }
 
 /// A token's zone is the host name of its DNS form without the id. The zone the
@@ -378,15 +446,17 @@ fn slot(cluster: &str) -> Slot {
 /// request did, so a token made before it is hidden from it, on every replica.
 /// Requests that wait together share one read. A failed read keeps the values
 /// already known; with none known it is an error, and the request is not
-/// answered.
+/// answered. A read takes no longer than [`PATIENCE`].
 pub async fn current(state: &AppState) -> anyhow::Result<Arc<Hidden>> {
     let arrived = Instant::now();
     let slot = slot(state.es.cluster());
     let mut known = slot.lock().await;
     if known.read_from.is_none_or(|from| from < arrived) {
         known.read_from = Some(Instant::now());
-        if let Err(error) = known.read(state).await {
-            tracing::warn!(error = %format!("{error:#}"), "the canarytoken records could not be read");
+        match tokio::time::timeout(PATIENCE, known.read(state)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(error = %format!("{error:#}"), "the canarytoken records could not be read"),
+            Err(_) => tracing::warn!("the canarytoken records were not read in time"),
         }
     }
     known.hidden.clone().context("the canarytoken records could not be read")
@@ -405,8 +475,7 @@ pub fn seed(es: &crate::es::Es) {
 #[derive(Clone)]
 pub struct Request {
     pub hidden: Arc<Hidden>,
-    /// Path and query, percent-decoded, lower case.
-    pub asked: Arc<str>,
+    pub asked: Arc<Asked>,
 }
 
 tokio::task_local! {
@@ -421,15 +490,6 @@ pub fn request() -> Option<Request> {
     REQUEST.try_with(Clone::clone).ok()
 }
 
-/// `clause`, which matches less than a whole value, as a viewer may ask it: it
-/// is true only in documents that name no token. Unchanged for anyone else.
-pub fn guard(clause: Value) -> Value {
-    match request().and_then(|request| request.hidden.naming.clone()) {
-        Some(naming) => json!({"bool": {"must": [clause], "must_not": [naming]}}),
-        None => clause,
-    }
-}
-
 /// `text` as this request reads it, for a place that cuts it: blanked first,
 /// so a cut leaves nothing to put together.
 pub fn blank_now(text: &str) -> std::borrow::Cow<'_, str> {
@@ -437,11 +497,6 @@ pub fn blank_now(text: &str) -> std::borrow::Cow<'_, str> {
         Some(clean) => clean.into(),
         None => text.into(),
     }
-}
-
-/// The texts a search-time script leaves a value out for (lower case).
-pub fn naming_words() -> Vec<String> {
-    request().map_or_else(Vec::new, |request| request.hidden.words().into_iter().collect())
 }
 
 #[cfg(test)]
@@ -456,8 +511,12 @@ mod tests {
     }
 
     fn blanked(mut value: Value, asked: &str) -> Value {
-        hidden().blank_value(&mut value, asked);
+        hidden().blank_value(&mut value, &Asked::new(asked));
         value
+    }
+
+    fn nothing() -> Asked {
+        Asked::default()
     }
 
     #[test]
@@ -489,74 +548,85 @@ mod tests {
         let other = "othertoken0123456789abcde";
         let hidden = Hidden::new(BTreeSet::from([ID.to_string(), other.to_string()]), BTreeSet::new());
         let mut counts = json!({format!("/x/{ID}"): 3, format!("/x/{other}"): 5, "/x/[redacted]": 7});
-        hidden.blank_value(&mut counts, "");
+        hidden.blank_value(&mut counts, &nothing());
         let mut found: Vec<u64> = counts.as_object().unwrap().values().filter_map(Value::as_u64).collect();
         found.sort_unstable();
         assert_eq!(found, [3, 5, 7], "{counts}");
     }
 
+    /// Nothing but whole runs goes or stays: letters written next to an id, or
+    /// next to a part of one, are no way to read the rest of it.
     #[test]
-    fn a_base64_field_is_read_before_it_is_sent() {
-        let coded = |text: &str| BASE64.encode(text);
-        assert_eq!(
-            blanked(json!({"body_b64": coded(&format!("see /x/{ID}")), "ttylog_base64": "not base64 {}", "data_base64": coded("plain")}), ""),
-            json!({"body_b64": coded(&format!("see /x/{}", "x".repeat(ID.len()))), "ttylog_base64": "[redacted]", "data_base64": coded("plain")})
-        );
+    fn the_whole_run_around_an_id_goes_however_much_of_it_stands_there() {
+        for part in [ID, &ID[..12], &ID[13..], &ID[5..17]] {
+            for (before, after) in [("", ""), ("abcde", ""), ("", "f0"), ("a", "b")] {
+                assert_eq!(blanked(json!(format!("GET /x/{before}{part}{after}?a=1")), ""), json!("GET /x/[redacted]?a=1"), "{before} {part} {after}");
+            }
+        }
+        // Fewer letters than that say nothing, and nobody meets twelve.
+        for text in [&ID[..11], "exampletaken01234567", "e.x.a.m.p.l.e"] {
+            assert_eq!(blanked(json!(text), ""), json!(text));
+        }
+    }
+
+    #[test]
+    fn an_id_is_read_through_the_codes_it_is_written_in() {
+        use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+        use base64::Engine as _;
+        let hex = |bytes: &[u8]| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let wide = |text: &str| text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        for lead in ["", "a", "ab", "abc"] {
+            let line = format!("{lead} curl https://example.test/x/{ID}/a.gif");
+            for coded in [
+                STANDARD.encode(&line), STANDARD_NO_PAD.encode(&line), URL_SAFE_NO_PAD.encode(&line), STANDARD.encode(wide(&line)), hex(line.as_bytes()),
+                hex(line.as_bytes()).to_uppercase(), STANDARD.encode(STANDARD.encode(&line)), STANDARD.encode(format!("{lead} ping abc.{ZONE}")),
+            ] {
+                let sign = if coded.ends_with('=') { coded.trim_start_matches(|c| c != '=') } else { "" };
+                assert_eq!(blanked(json!({"input": format!("echo {coded} | sh")}), ""), json!({"input": format!("echo [redacted]{sign} | sh")}), "{coded}");
+                let broken = coded.as_bytes().chunks(20).map(|line| String::from_utf8_lossy(line)).collect::<Vec<_>>().join("\r\n");
+                assert!(hidden().mentioned(&broken), "{broken}");
+            }
+            let spaced: String = line.chars().flat_map(|c| [c, '\0']).collect();
+            assert!(blanked(json!(spaced.clone()), "").as_str().unwrap().replace('\0', "").ends_with("/x/[redacted]/a.gif"), "{spaced:?}");
+        }
+        // Any other coded text stays.
+        for text in [STANDARD.encode("a plain sentence, long enough"), hex(b"a plain sentence, long enough"), "not base64 {}".into()] {
+            assert_eq!(blanked(json!({"body_b64": text}), ""), json!({"body_b64": text}));
+        }
     }
 
     #[test]
     fn what_the_request_brought_is_not_blanked() {
-        let value = json!({"path": format!("/x/{ID}"), "name": format!("abc.{ZONE}")});
-        assert_eq!(blanked(value.clone(), &format!("/api/v1/events?q={ID}+abc.{ZONE}")), value);
-        // Part of an id is not the id.
-        assert_eq!(blanked(json!(ID), &format!("q={}", &ID[..20])), json!("[redacted]"));
+        let value = json!({"path": format!("/x/{ID}"), "host": format!("{ID}.example.test"), "name": format!("abc.{ZONE}")});
+        assert_eq!(blanked(value.clone(), &format!("/api/v1/events?q={ID} abc.{ZONE}")), value);
+        // A part of an id is not the id: it stays as it was sent, and the
+        // whole one goes.
+        for part in [&ID[..20], &ID[..12], &ID[3..20]] {
+            let answer = blanked(json!({"query": part, "url": format!("/history?q={part}"), "path": format!("/x/{ID}")}), &format!("/api/v1/search?q={part}"));
+            assert_eq!(answer, json!({"query": part, "url": format!("/history?q={part}"), "path": "/x/[redacted]"}));
+        }
+        // Nor is the zone a name under it.
+        assert_eq!(blanked(json!(format!("abc.{ZONE}")), &format!("q={ZONE}")), json!("[redacted]"));
     }
 
     #[test]
-    fn what_a_cut_left_of_an_id_is_blanked() {
-        assert_eq!(blanked(json!(format!("GET /x/{}…", &ID[..17])), ""), json!("GET /x/[redacted]…"));
-        assert_eq!(blanked(json!(format!("GET /x/{}", &ID[..8])), ""), json!("GET /x/[redacted]"));
-        assert_eq!(blanked(json!(&ID[..7]), ""), json!(&ID[..7]));
-    }
-
-    #[test]
-    fn a_download_keeps_its_length() {
+    fn a_download_keeps_its_length_and_its_lines() {
         let mut body = format!("a,/x/{ID},b\n").into_bytes();
         let before = body.len();
-        assert!(hidden().blank_bytes(&mut body, ""));
+        assert!(hidden().blank_bytes(&mut body, &nothing()));
         assert_eq!(body.len(), before);
         assert_eq!(body, format!("a,/x/{},b\n", "x".repeat(ID.len())).into_bytes());
     }
 
-    /// A value that names a token many times costs what its length costs.
+    /// Texts that name a token many times, or nearly do, cost what their length
+    /// costs.
     #[test]
     fn blanking_time_grows_with_the_text() {
-        let text = vec![ID; 40_000].join("-");
-        let started = Instant::now();
-        hidden().blank_value(&mut json!(text), "");
-        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
-    }
-
-    #[tokio::test]
-    async fn a_guarded_clause_does_not_depend_on_what_it_asks() {
-        let own = Request { hidden: Arc::new(hidden()), asked: "".into() };
-        let clause = |text: &str| json!({"query_string": {"query": text}});
-        scope(own, async {
-            let (right, wrong) = (guard(clause("*xampletok*")), guard(clause("*zzzzz*")));
-            assert_eq!(right["bool"]["must_not"], wrong["bool"]["must_not"]);
-            assert_eq!(right["bool"]["must_not"][0]["query_string"]["query"], r"/.*([dD][nN][sS]\.[cC][aA][nN][aA][rR][yY]\.[eE][xX][aA][mM][pP][lL][eE]\.[tT][eE][sS][tT]|[eE][xX][aA][mM][pP][lL]).*/");
-        })
-        .await;
-        // Nobody but a viewer is narrowed.
-        assert_eq!(guard(clause("*x*")), clause("*x*"));
-    }
-
-    #[test]
-    fn many_tokens_are_split_over_several_expressions() {
-        let words = (0..300).map(|n| format!("abc{n:03}")).collect();
-        let text = naming(&words).unwrap()["query_string"]["query"].as_str().unwrap().to_string();
-        assert!(text.split(' ').count() > 1);
-        assert!(text.split(' ').all(|expression| expression.len() < 1000), "{text}");
+        for text in [vec![ID; 40_000].join("-"), vec![ID; 40_000].join("."), vec![ZONE; 40_000].join("."), "a.".repeat(500_000), "A1b/".repeat(250_000)] {
+            let started = Instant::now();
+            hidden().blank_value(&mut json!(text), &nothing());
+            assert!(started.elapsed() < Duration::from_secs(10), "{}: {:?}", &text[..30], started.elapsed());
+        }
     }
 
     #[test]

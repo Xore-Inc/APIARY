@@ -30,8 +30,6 @@ const TOKEN_ID: &str = "hushtoken0123456789abcdef";
 const VEILED: &str = "veiledtoken0123456789abcd";
 /// Under the zone of the DNS tokens, without being a minted one.
 const ZONE: &str = "dns.canary.test";
-/// How the start of [`VEILED`] stands in a search that leaves it out.
-const NAMING_VEILED: &str = "[vV][eE][iI][lL][eE][dD]";
 
 /// The documents of sources other than a firing that name a token.
 fn elsewhere() -> Vec<Value> {
@@ -239,7 +237,9 @@ async fn stub(asked: Asked) -> String {
         };
         let path = uri.path();
         let one = |source: Value| json!({"_index": "stub", "_id": "stored", "found": true, "_seq_no": 1, "_primary_term": 1, "_source": source});
-        let answer = if path.starts_with("/cowrie-ttylog-v1/") {
+        let answer = if path.ends_with("/_field_caps") {
+            json!({"fields": {"honeypot": {"flattened": {"type": "flattened", "searchable": true}}}})
+        } else if path.starts_with("/cowrie-ttylog-v1/") {
             let record = one(json!({"shasum": "a".repeat(64), "size_bytes": 1, "imported_at": "2026-12-01T10:00:00.000Z", "ttylog_base64": coded(&recording())}));
             json!({"hits": {"total": {"value": 1, "relation": "eq"}, "hits": [record]}})
         } else if path.starts_with("/dashboard-canarytokens-v1/") {
@@ -281,8 +281,6 @@ async fn stub(asked: Asked) -> String {
             json!({"docs": planted.iter().cloned().map(|mut doc| { doc["found"] = json!(true); doc }).collect::<Vec<_>>()})
         } else if path.ends_with("/_count") {
             json!({"count": planted.len()})
-        } else if path.ends_with("/_field_caps") {
-            json!({"fields": {"honeypot": {"flattened": {"type": "flattened", "searchable": true}}}})
         } else {
             let mut answer = search(&serde_json::from_str(&body).unwrap_or(Value::Null));
             answer["id"] = json!("pit");
@@ -481,6 +479,12 @@ async fn no_read_route_hands_a_viewer_what_a_stored_document_withholds() {
             }
             if status == StatusCode::OK {
                 answered.insert(path.as_str());
+                // How long a search took is not part of an answer.
+                if text.contains("\"took\"") {
+                    leaks.push(format!("{address}: says how long the search took"));
+                }
+            } else if status.is_server_error() && walk.get("admin", &address).await.0 == StatusCode::OK {
+                leaks.push(format!("{address}: {status} for a viewer only: {text}"));
             }
             if status == StatusCode::OK && text.contains("marigold") {
                 carried.insert(path.as_str());
@@ -596,53 +600,111 @@ async fn an_administrator_still_reads_the_token_names() {
     assert_eq!((status, text.as_str()), (StatusCode::FORBIDDEN, "this report is for administrators"));
 }
 
-/// A viewer's pattern that fits a token's id leaves the documents naming it out
-/// of the search itself, on every route that searches; the same answer would
-/// otherwise spell the id out letter by letter.
+/// The clauses of a search that match a part of a value, wherever they stand.
+fn partial_clauses(value: &Value, out: &mut Vec<String>) {
+    const PARTIAL: &[&str] = &["wildcard", "prefix", "regexp", "fuzzy", "match_phrase_prefix", "match_bool_prefix", "simple_query_string"];
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map {
+                // What stands in quotation marks or behind a backslash is a letter.
+                let pattern = |text: &str| {
+                    let unquoted: String = text.split('"').step_by(2).collect();
+                    let plain = regex::Regex::new(r"\\.").unwrap().replace_all(&unquoted, "").into_owned();
+                    plain.trim() != "*" && plain.contains(['*', '?', '~', '/', '[', '{', '<', '>'])
+                };
+                if PARTIAL.contains(&key.as_str()) || (key == "query_string" && inner["query"].as_str().is_some_and(pattern)) || (key == "include" && inner.is_string()) {
+                    out.push(format!("{key}: {inner}"));
+                }
+                partial_clauses(inner, out);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| partial_clauses(item, out)),
+        _ => {}
+    }
+}
+
+/// Every read route, as a viewer, with a part of a token's id in every place
+/// an address takes a text: as it is and as a pattern. No search it causes
+/// matches a part of anything but the backend's own fixed patterns.
 #[tokio::test]
-async fn a_viewer_s_pattern_cannot_ask_about_a_token_id() {
+async fn no_read_route_lets_a_viewer_ask_about_a_part_of_a_value() {
+    const PROBE: &str = "edtoken01";
     let walk = Walk::new().await;
-    for address in [
-        "/api/v1/events?q=url.path:*edtoken01*", "/api/v1/events?q=%2F.*edtoken01.*%2F", "/api/v1/export/events.csv?q=*edtoken01*",
-        "/api/v1/search?q=edtoken01", "/api/v1/store/yara?q=*edtoken01*",
-    ] {
-        for (role, narrowed) in [("viewer", true), ("admin", false)] {
+    let document = crate::openapi::document();
+    let (mut wrong, mut searched, mut refused) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
+    for (path, item) in document["paths"].as_object().expect("paths") {
+        let Some(operation) = item.get("get") else { continue };
+        if path.contains("/live") {
+            continue;
+        }
+        let mut probes = Vec::new();
+        let mut plain: Vec<String> = addresses(path, operation).into_iter().filter(|address| !address.contains("q=")).collect();
+        // `events` is the one kind some routes know.
+        plain.sort_by_key(|address| !address.contains("/events"));
+        plain.truncate(5);
+        for parameter in operation["parameters"].as_array().into_iter().flatten() {
+            let name = parameter["name"].as_str().unwrap();
+            for text in [PROBE.to_string(), format!("*{PROBE}*")] {
+                if parameter["in"] == "query" {
+                    probes.extend(plain.iter().map(|address| (name, text.clone(), format!("{address}{}{name}={text}", if address.contains('?') { "&" } else { "?" }))));
+                } else if parameter["in"] == "path" && !matches!(name, "kind" | "name" | "sensor") {
+                    let mut address = path.replace(&format!("{{{name}}}"), &text);
+                    while let (Some(from), Some(to)) = (address.find('{'), address.find('}')) {
+                        let other = values(&address[from + 1..to]).pop().unwrap();
+                        address.replace_range(from..=to, &other);
+                    }
+                    probes.push((name, text, address));
+                }
+            }
+        }
+        for (name, text, address) in probes {
             walk.asked.lock().unwrap().clear();
-            let (status, text) = walk.get(role, address).await;
-            assert_eq!(status, StatusCode::OK, "{role} {address}: {text}");
+            let (status, answer) = walk.get("viewer", &address).await;
             let asked = walk.asked.lock().unwrap().clone();
-            let patterns: Vec<Value> = asked
-                .iter()
-                .flat_map(|(_, body)| body.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()))
-                .filter(|body| body["query"].to_string().contains("edtoken01") || body["aggs"].to_string().contains("edtoken01"))
-                .collect();
-            assert!(!patterns.is_empty(), "{role} {address}: no search carried the pattern: {asked:?}");
-            for body in patterns {
-                assert_eq!(body.to_string().contains(NAMING_VEILED), narrowed, "{role} {address}: {body}");
+            let bodies = asked.iter().flat_map(|(_, body)| body.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()));
+            for body in bodies {
+                if body.to_string().contains(PROBE) {
+                    searched.insert(path.as_str());
+                }
+                let mut found = Vec::new();
+                partial_clauses(&body, &mut found);
+                let fixed = |clause: &String| !clause.contains(PROBE) && clause.starts_with("prefix: ") && ["127.", "169.254.", "192.168.", "172.", "\"10.", "\"f"].iter().any(|start| clause.contains(start));
+                wrong.extend(found.into_iter().filter(|clause| !fixed(clause)).map(|clause| format!("{address}: {clause}")));
+            }
+            if text.contains('*') && status == StatusCode::FORBIDDEN && answer == crate::viewer_search::WHOLE_WORDS {
+                refused.insert(format!("{path} {name}"));
+            }
+            if status.is_server_error() && walk.get("admin", &address).await.0 == StatusCode::OK {
+                wrong.push(format!("{address}: {status} for a viewer only"));
             }
         }
     }
-    // The same whatever is typed: letters that stand in an id or letters that
-    // do not. Whole words are asked as they are.
-    let asked = |address: &'static str| {
-        let walk = &walk;
-        async move {
-            walk.asked.lock().unwrap().clear();
-            walk.get("viewer", address).await;
-            walk.asked.lock().unwrap().iter().map(|(_, body)| body.matches(NAMING_VEILED).count()).sum::<usize>()
-        }
-    };
-    for (right, wrong) in [
-        ("/api/v1/events?q=url.path:*veiledt*", "/api/v1/events?q=url.path:*veiledz*"),
-        ("/api/v1/events?q=url.path:*veil%5Cedt*", "/api/v1/events?q=url.path:*veil%5Cedz*"),
-        ("/api/v1/events?q=dns.question.name:%5B7%20TO%208%5D", "/api/v1/events?q=dns.question.name:%5B6%20TO%207%5D"),
-        ("/api/v1/events?q=event.sensor:traefik%20OR%20*veiledt*", "/api/v1/events?q=event.sensor:traefik%20OR%20*veiledz*"),
-        ("/api/v1/events?q=event.sensor:traefik%20AND%20NOT%20*veiledt*", "/api/v1/events?q=event.sensor:traefik%20AND%20NOT%20*veiledz*"),
+    assert!(wrong.is_empty(), "{} searches match in part:\n{}", wrong.len(), wrong.join("\n"));
+    // Whoever types a pattern is told, on every route that takes a search text.
+    for route in [
+        "/api/v1/events q", "/api/v1/facets/{kind} q", "/api/v1/export/events.csv q", "/api/v1/export/commands.csv q", "/api/v1/export/history.json q", "/api/v1/search q", "/api/v1/alerts q",
+        "/api/v1/alerts text", "/api/v1/payloads q", "/api/v1/campaigns q", "/api/v1/clusters q", "/api/v1/attackers q", "/api/v1/store/{name} q", "/api/v1/ioc/catalog q", "/api/v1/workbench/targets q",
     ] {
-        let (right_count, wrong_count) = (asked(right).await, asked(wrong).await);
-        assert!(right_count > 0 && right_count == wrong_count, "{right}: {right_count}, {wrong}: {wrong_count}");
+        assert!(refused.contains(route), "{route} does not say why: {refused:?}");
     }
-    assert_eq!(asked("/api/v1/events?q=marigold%20url.path:marigold").await, 0);
+    assert!(searched.len() >= 25, "only {} routes searched for the text: {searched:?}", searched.len());
+}
+
+/// An administrator's searches are what they were.
+#[tokio::test]
+async fn an_administrator_still_searches_for_parts() {
+    let walk = Walk::new().await;
+    for (address, wanted) in [
+        ("/api/v1/events?q=url.path:*edtoken01*", "url.path:*edtoken01*"), ("/api/v1/search?q=edtoken01", "\"wildcard\":{\"url.path\""), ("/api/v1/search?q=edtoken01", "\"prefix\":{\"honeypot.session\":\"edtoken01\"}"),
+        ("/api/v1/store/yara?q=*edtoken01*", "*edtoken01*"), ("/api/v1/alerts?text=edtoken01", "\"wildcard\":{\"Key\""), ("/api/v1/payloads?q=edtoken01", "\"wildcard\":{\"Kind\""), ("/api/v1/ioc/catalog?kind=command&q=edtoken01", "\"wildcard\":{\"honeypot.canonical_command\""),
+    ] {
+        walk.asked.lock().unwrap().clear();
+        let (status, text) = walk.get("admin", address).await;
+        assert_eq!(status, StatusCode::OK, "{address}: {text}");
+        let asked = walk.asked.lock().unwrap().clone();
+        assert!(asked.iter().any(|(_, body)| body.contains(wanted)), "{address}: {asked:?}");
+        assert!(!asked.iter().any(|(_, body)| body.contains("decides_nothing")), "{address}: {asked:?}");
+    }
 }
 
 /// Without the token records nothing can be left out, so a viewer is not
@@ -718,7 +780,7 @@ async fn records_stub(records: Records) -> String {
             let documents: Vec<Value> = if minted {
                 ids.iter().map(|id| json!({"_id": id, "_source": {"id": id}, "sort": [1]})).collect()
             } else {
-                let path = ["hush", "veiledtoken0123456789abcd", "newtoken0123456789abcdefg"].map(|id| format!("/x/{id}")).join(" ");
+                let path = ["hush", "veiledtoken0123456789abcd", "newtoken9876543210gfedcba"].map(|id| format!("/x/{id}")).join(" ");
                 vec![json!({"_id": "p", "_index": "traefik-v1-r", "sort": [1], "_source": {"@timestamp": "2026-12-01T10:00:00.000Z", "event": {"sensor": "traefik"}, "source": {"ip": "192.0.2.7"}, "url": {"path": path}}})]
             };
             let failed = if minted { failed } else { 0 };
@@ -752,7 +814,7 @@ async fn the_token_records_are_read_whole_and_for_every_request() {
     assert_eq!(status, StatusCode::OK, "a later read that fails keeps the known ids: {text}");
     assert!(!text.contains(VEILED), "{text}");
 
-    *records.lock().unwrap() = (vec!["newtoken0123456789abcdefg"], 0);
+    *records.lock().unwrap() = (vec!["newtoken9876543210gfedcba"], 0);
     let (status, text) = walk.get("viewer", "/api/v1/events").await;
     assert_eq!(status, StatusCode::OK, "{text}");
     assert!(!text.contains("newtoken") && !text.contains(VEILED), "the new one is hidden at once, the gone one still: {text}");

@@ -20,12 +20,6 @@ import (
 // it doesn't model a custom containment check as a sanitizer. This proves
 // the containment actually holds rather than asserting it by inspection.
 func TestResolveHoneyfsPathRejectsEscapes(t *testing.T) {
-	s := &server{honeyfsDir: t.TempDir()}
-	root, err := filepath.Abs(s.honeyfsDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	malicious := []string{
 		"../etc/passwd",
 		"../../etc/passwd",
@@ -44,7 +38,7 @@ func TestResolveHoneyfsPathRejectsEscapes(t *testing.T) {
 	}
 	for _, raw := range malicious {
 		t.Run(raw, func(t *testing.T) {
-			resolved, err := s.resolveHoneyfsPath(raw)
+			resolved, err := resolveHoneyfsPath(raw)
 			if err == nil {
 				t.Fatalf("path %q was accepted, resolved to %q -- should have been rejected", raw, resolved)
 			}
@@ -54,14 +48,51 @@ func TestResolveHoneyfsPathRejectsEscapes(t *testing.T) {
 	// Sanity check the positive case isn't accidentally broken too.
 	for _, raw := range []string{"home/mwagner/.aws/credentials", "a/b/c.txt", "file.txt"} {
 		t.Run("valid/"+raw, func(t *testing.T) {
-			resolved, err := s.resolveHoneyfsPath(raw)
+			resolved, err := resolveHoneyfsPath(raw)
 			if err != nil {
 				t.Fatalf("legitimate path %q was rejected: %v", raw, err)
 			}
-			if !strings.HasPrefix(resolved, root+string(filepath.Separator)) {
-				t.Fatalf("resolved path %q escaped root %q", resolved, root)
+			if !filepath.IsLocal(resolved) {
+				t.Fatalf("resolved path %q is not local to the root", resolved)
 			}
 		})
+	}
+}
+
+// TestHandleImplantStaysInsideRootThroughSymlinks: a symbolic link inside the
+// honeyfs must not carry an implant out of it, whether it is a directory on the
+// way or the file itself.
+func TestHandleImplantStaysInsideRootThroughSymlinks(t *testing.T) {
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "victim")
+	if err := os.WriteFile(victim, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{honeyfsDir: t.TempDir(), markerPath: filepath.Join(t.TempDir(), "implant-pending")}
+	if err := os.Symlink(outside, filepath.Join(s.honeyfsDir, "linkdir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(s.honeyfsDir, "linkfile")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{"linkdir/planted", "linkdir/sub/planted", "linkfile"} {
+		body := fmt.Sprintf(`{"path":%q,"content_base64":"cGxhbnRlZA=="}`, path)
+		rec := httptest.NewRecorder()
+		s.handleImplant(rec, httptest.NewRequest(http.MethodPost, "/implant", strings.NewReader(body)))
+		if rec.Code == http.StatusOK {
+			t.Errorf("%s: accepted, want a refusal", path)
+		}
+	}
+	if got, err := os.ReadFile(victim); err != nil || string(got) != "original" {
+		t.Errorf("file outside the root = %q, %v; want it untouched", got, err)
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("%d entries outside the root, want only the victim", len(entries))
 	}
 }
 

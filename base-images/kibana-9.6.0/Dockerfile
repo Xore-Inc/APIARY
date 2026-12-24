@@ -5,7 +5,8 @@
 #   cross-spawn 7.0.6 -> 7.1.1, dompurify 3.4.17 -> 3.5.0, minimatch 11.0.4 -> 11.0.7,
 #   ws 8.22.0 -> 8.23.0, tedious 20.0.0 -> 20.4.1, mysql2 3.24.3 -> 3.25.0,
 #   axios 1.20.0 -> 1.22.0 (same majors),
-#   tar 7.5.22 -> 8.0.2 (the 7.x line has no fix for most of its findings; tar 8 has no
+#   zod 4.6.5 -> 4.6.7, brace-expansion 2.1.7 -> 2.1.8 (and 1.1.21 -> 1.1.22 below del),
+#   tar 7.5.22 -> 8.1.8 (the 7.x line has no fix for most of its findings; tar 8 has no
 #   dependencies of its own), parse5 7.3.0 -> 8.1.1 and domutils 3.2.2 -> 4.1.2
 #   (the 3.x line has no fix; both ship only as an ES module, which Kibana's
 #   node 24 can require()). Each package is
@@ -27,6 +28,16 @@
 #   released 4.1.2 unchanged. The build fails if the released module exports one
 #   of the names already, or if one is missing afterwards. The addition goes when
 #   cheerio and cheerio-select take domutils 4, or with the review trigger below.
+# - #5262: Node.js 24.22.3 -> 24.24.0. Elastic ships the official binary (the file in
+#   node/default is byte for byte the one of nodejs.org), so the official 24.24.0
+#   takes its place, checked against its published sha256. The build fails if the
+#   upstream image brings another version than 24.22.3. Kibana starts only with the
+#   exact version its package.json names, so that line moves too. node/glibc-217 stays: the
+#   start script takes it only where the default one does not run.
+# - zod-to-json-schema/dist-test-v3 and -v4 are removed: the test projects of that
+#   package, each with old zod copies. Its exports name only dist/.
+# - Left: undici 6 of @elastic/opamp-client-node and modern-tar 0.7 (fixed only in
+#   another major or incompatible line).
 # - the last step calls the users of domutils and axios with Kibana's own node, the
 #   way Kibana's server code does, and compares with the answers of the upstream
 #   image; then a feed of nested items and a find() below deeply nested elements,
@@ -39,12 +50,12 @@ FROM docker.elastic.co/kibana/kibana:9.6.0@sha256:3f5058edf5156bd99aa0c0fb0dac50
 
 FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54aff9ed7687af2a9d3e4ad09a62ff43c5d9a32f5 AS modules
 RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get -y install --no-install-recommends nodejs npm ca-certificates \
+    && DEBIAN_FRONTEND=noninteractive apt-get -y install --no-install-recommends nodejs npm ca-certificates curl xz-utils \
     && rm -rf /var/lib/apt/lists/*
 # every spec in the loop is pinned to an exact version
 # hadolint ignore=DL3016
 RUN set -eu; \
-    for spec in cross-spawn@7.1.1 dompurify@3.5.0 minimatch@11.0.7 ws@8.23.0 tedious@20.4.1 mysql2@3.25.0 parse5@8.1.1 tar@8.0.2 axios@1.22.0 domutils@4.1.2; do \
+    for spec in cross-spawn@7.1.1 dompurify@3.5.0 minimatch@11.0.7 ws@8.23.0 tedious@20.4.1 mysql2@3.25.0 parse5@8.1.1 tar@8.1.8 axios@1.22.0 domutils@4.1.2 zod@4.6.7 brace-expansion@2.1.8; do \
         name=${spec%@*}; \
         mkdir -p "/stage/$name"; cd "/stage/$name"; \
         npm install --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock --prefix . "$spec"; \
@@ -57,6 +68,20 @@ RUN set -eu; \
         done; \
     done; \
     ls /out
+# pinned to an exact version
+# hadolint ignore=DL3016
+RUN mkdir -p /stage/brace1 /out-del && cd /stage/brace1 \
+    && npm install --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock --prefix . brace-expansion@1.1.22 \
+    && cp -a node_modules/brace-expansion /out-del/
+ARG NODE_VERSION=24.24.0
+ARG NODE_SHA256=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
+# the pipe ends in `sha256sum -c -`, whose exit status already decides this step
+# hadolint ignore=DL4006
+RUN set -eu; \
+    curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"; \
+    echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c -; \
+    tar -xJf /tmp/node.tar.xz -C /tmp "node-v${NODE_VERSION}-linux-x64/bin/node"; \
+    mv "/tmp/node-v${NODE_VERSION}-linux-x64/bin/node" /out-node
 # The seven names domutils 3 passed on and 4 does not (see the header). The file
 # ends without a newline, after a comment: the addition starts on a line of its own.
 RUN set -eu; \
@@ -71,11 +96,20 @@ RUN set -eu; \
 FROM upstream
 USER root
 RUN microdnf -y upgrade && microdnf clean all
-RUN for p in cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils; do rm -rf "/usr/share/kibana/node_modules/$p"; done
+RUN for p in cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion; do rm -rf "/usr/share/kibana/node_modules/$p"; done
 COPY --from=modules --chown=root:root /out/ /usr/share/kibana/node_modules/
+COPY --from=modules --chown=root:root /out-del/ /usr/share/kibana/node_modules/del/node_modules/
+COPY --from=modules --chown=1000:0 --chmod=0775 /out-node /tmp/node
+RUN cd /usr/share/kibana/node/default/bin \
+    && [ "$(./node --version)" = v24.22.3 ] \
+    && mv /tmp/node node && ./node --version \
+    && sed -i 's/"node": "24\.22\.3"/"node": "24.24.0"/' /usr/share/kibana/package.json \
+    && grep -q '"node": "24.24.0"' /usr/share/kibana/package.json \
+    && rm -r /usr/share/kibana/node_modules/zod-to-json-schema/dist-test-v3 \
+        /usr/share/kibana/node_modules/zod-to-json-schema/dist-test-v4
 RUN cd /usr/share/kibana/node_modules \
-    && chown -R root:root cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils \
-    && chmod -R go-w,a+rX cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils
+    && chown -R root:root cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion \
+    && chmod -R go-w,a+rX cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion
 USER 1000:0
 # The users of the replaced domutils and axios, called with Kibana's own node.
 RUN cd /usr/share/kibana && node/default/bin/node - <<'EOF'

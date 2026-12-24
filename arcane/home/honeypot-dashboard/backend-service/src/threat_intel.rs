@@ -199,8 +199,9 @@ async fn run_classification(state: &AppState, prefixes: &[IntelPrefix]) {
         match tag_ips(state, &ips, label, &since).await {
             Ok(updated) => tagged += updated,
             // One document that cannot be written stops the whole update, so
-            // the addresses are then done one by one.
-            Err(error) => {
+            // the addresses are then done one by one. After any other failure
+            // the next cycle tries again: a busy cluster is not asked more.
+            Err(error) if error.downcast_ref::<crate::es::UpdateRefused>().is_some_and(crate::es::UpdateRefused::is_about_a_document) => {
                 tracing::warn!(%error, label, addresses = ips.len(), "threat-intel: tagging failed, trying each address");
                 for ip in ips {
                     match tag_ips(state, &[ip], label, &since).await {
@@ -209,6 +210,7 @@ async fn run_classification(state: &AppState, prefixes: &[IntelPrefix]) {
                     }
                 }
             }
+            Err(error) => tracing::warn!(%error, label, addresses = ips.len(), "threat-intel: tagging failed, left to the next cycle"),
         }
     }
     if tagged > 0 {
@@ -313,15 +315,23 @@ mod tests {
         assert_eq!(seen, [("blocklist:x".to_string(), 150), ("tor-exit".to_string(), 150)]);
     }
 
-    #[tokio::test]
-    async fn a_document_that_cannot_be_written_holds_back_its_own_address_only() {
-        let updates = Arc::new(Mutex::new(Vec::new()));
+    /// Runs one cycle over a store that refuses every update naming one
+    /// address with `status`; says how many updates it was sent and how many it
+    /// took.
+    async fn cycle_with_a_refusal(status: u16) -> (usize, usize) {
+        let (updates, sent) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(0)));
+        let counted = sent.clone();
         let app = Router::new()
-            .fallback(|state: State<Arc<Mutex<Vec<Value>>>>, uri: Uri, body: Bytes| async move {
-                if uri.path().ends_with("/_update_by_query") && String::from_utf8_lossy(&body).contains("\"198.51.100.7\"") {
-                    return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "bad document"})));
+            .fallback(move |state: State<Arc<Mutex<Vec<Value>>>>, uri: Uri, body: Bytes| {
+                let counted = counted.clone();
+                async move {
+                    let update = uri.path().ends_with("/_update_by_query");
+                    *counted.lock().unwrap() += usize::from(update);
+                    if update && String::from_utf8_lossy(&body).contains("\"198.51.100.7\"") {
+                        return (axum::http::StatusCode::from_u16(status).unwrap(), Json(json!({"error": "refused"})));
+                    }
+                    (axum::http::StatusCode::OK, answer(state, uri, body).await)
                 }
-                (axum::http::StatusCode::OK, answer(state, uri, body).await)
             })
             .with_state(updates.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -336,7 +346,21 @@ mod tests {
             observability: Arc::new(crate::obs::Obs::new(String::new())),
         };
         run_classification(&state, &[prefix("198.51.100.0/24", "tor-exit")]).await;
-        assert_eq!(updates.lock().unwrap().len(), 149, "every address but the one whose document fails");
+        let taken = updates.lock().unwrap().len();
+        let sent = *sent.lock().unwrap();
+        (sent, taken)
+    }
+
+    #[tokio::test]
+    async fn a_document_that_cannot_be_written_holds_back_its_own_address_only() {
+        assert_eq!(cycle_with_a_refusal(400).await, (151, 149), "every address but the one whose document fails");
+    }
+
+    #[tokio::test]
+    async fn a_busy_or_failing_store_is_not_asked_once_per_address() {
+        for status in [429, 500, 503] {
+            assert_eq!(cycle_with_a_refusal(status).await, (1, 0), "{status}");
+        }
     }
 
     #[test]

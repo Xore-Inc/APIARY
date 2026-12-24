@@ -143,6 +143,12 @@ pub async fn search(
         return Ok(Json(SearchResult { query: needle, redirect: None, groups: Vec::new(), total: 0 }));
     }
 
+    // A viewer's text is a whole value, or whole words of a signature
+    // (`viewer_search`).
+    let whole = crate::credential_view::accounts_only();
+    if whole {
+        crate::viewer_search::whole_words(&needle)?;
+    }
     let mut aggs = serde_json::Map::new();
     for spec in GROUPS {
         aggs.insert(
@@ -152,7 +158,7 @@ pub async fn search(
             // only surfaces prefix-matching values (no include-regex — not
             // supported on flattened leaves).
             json!({
-                "filter": crate::canary_values::guard(json!({"prefix": {spec.field: needle.clone()}})),
+                "filter": if whole { json!({"term": {spec.field: needle.clone()}}) } else { json!({"prefix": {spec.field: needle.clone()}}) },
                 "aggs": {"values": {"terms": {"field": spec.field, "size": GROUP_LIMIT}, "aggs": {"sample": sample_doc()}}}
             }),
         );
@@ -161,7 +167,11 @@ pub async fn search(
     aggs.insert(
         "signatures".to_string(),
         json!({
-            "filter": crate::canary_values::guard(json!({"wildcard": {"suricata.eve.alert.signature.keyword": {"value": format!("*{needle}*"), "case_insensitive": true}}})),
+            "filter": if whole {
+                json!({"match_phrase": {"suricata.eve.alert.signature": needle.clone()}})
+            } else {
+                json!({"wildcard": {"suricata.eve.alert.signature.keyword": {"value": format!("*{needle}*"), "case_insensitive": true}}})
+            },
             "aggs": {"values": {"terms": {"field": "suricata.eve.alert.signature.keyword", "size": GROUP_LIMIT}, "aggs": {"sample": sample_doc()}}}
         }),
     );
@@ -171,7 +181,11 @@ pub async fn search(
     aggs.insert(
         "paths".to_string(),
         json!({
-            "filter": crate::canary_values::guard(json!({"wildcard": {"url.path": {"value": format!("*{needle}*"), "case_insensitive": true}}})),
+            "filter": if whole {
+                json!({"term": {"url.path": needle.clone()}})
+            } else {
+                json!({"wildcard": {"url.path": {"value": format!("*{needle}*"), "case_insensitive": true}}})
+            },
             "aggs": {"values": {"terms": {"field": "url.path", "size": GROUP_LIMIT}, "aggs": {"sample": sample_doc()}}}
         }),
     );

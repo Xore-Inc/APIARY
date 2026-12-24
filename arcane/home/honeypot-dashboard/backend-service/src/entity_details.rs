@@ -389,7 +389,7 @@ fn fallback_exclusion(field: &str) -> Value {
     let mut own = crate::dashboard::self_addresses();
     own.extend(["0.0.0.0", "::1", "::"].map(String::from));
     let mut clauses = vec![json!({"terms": {field: own}})];
-    clauses.extend(fleet_prefixes().into_iter().map(|prefix| json!({"prefix": {field: prefix}})));
+    clauses.extend(fleet_prefixes().into_iter().map(|prefix| crate::viewer_search::decides_nothing(json!({"prefix": {field: prefix}}))));
     json!({"bool": {"must_not": clauses}})
 }
 
@@ -621,7 +621,12 @@ fn wildcard_escape(text: &str) -> String {
     })
 }
 
-fn wildcard(path: &str, text: &str) -> Value {
+/// The catalogue's text filter on one field: any part of a value, and for a
+/// viewer a whole value (`viewer_search`).
+fn holds_text(path: &str, text: &str) -> Value {
+    if crate::credential_view::accounts_only() {
+        return json!({"match": {path: {"query": text, "operator": "and", "lenient": true}}});
+    }
     json!({"wildcard": {path: {"value": format!("*{}*", wildcard_escape(text)), "case_insensitive": true}}})
 }
 
@@ -669,7 +674,7 @@ fn catalog_aggs(def: &IocKindDef, q: Option<&str>, size: u64) -> Vec<(String, Va
             .map(|(index, field)| {
                 let mut filters = field_presence(field);
                 if let Some(q) = q {
-                    filters.push(wildcard(field.path, q));
+                    filters.push(holds_text(field.path, q));
                 }
                 let mut must_not = secret.clone();
                 must_not.extend(field_exceptions(field));
@@ -683,7 +688,7 @@ fn catalog_aggs(def: &IocKindDef, q: Option<&str>, size: u64) -> Vec<(String, Va
         IocShape::Credential => {
             let mut filters = vec![json!({"bool": {"should": [{"exists": {"field": USER_FIELD}}, {"exists": {"field": PASS_FIELD}}], "minimum_should_match": 1}})];
             if let Some(q) = q {
-                filters.push(json!({"bool": {"should": [wildcard(USER_FIELD, q), wildcard(PASS_FIELD, q)], "minimum_should_match": 1}}));
+                filters.push(json!({"bool": {"should": [holds_text(USER_FIELD, q), holds_text(PASS_FIELD, q)], "minimum_should_match": 1}}));
             }
             let agg = json!({
                 "filter": {"bool": {"filter": filters, "must_not": secret}},
@@ -1105,6 +1110,7 @@ pub async fn ioc_catalog(State(state): State<AppState>, Query(query): Query<IocC
         // A viewer's answer has no credential and password rows, so a
         // viewer's text is not looked up in them either.
         defs.retain(|def| !def.secret);
+        crate::viewer_search::whole_words(q.unwrap_or_default())?;
     }
     let body = catalog_body(&range, &defs, q, size);
     // #3910: the dashboard's catalog request (every kind, `range=30d`,

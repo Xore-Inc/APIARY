@@ -67,7 +67,11 @@ NOT_CONSUMER_RE = re.compile(
 COMPILERS = ("golang",)
 # Images whose pin only a person moves, and why (#5240). The run reports what they
 # miss and never moves their pin or definition.
-HOLD = {"keycloak": "a restart signs people out: the owner decides when (swarm/stacks/keycloak)"}
+HOLD = {
+    "keycloak": "a restart signs people out: the owner decides when (swarm/stacks/keycloak)",
+    "ollama": "its pin moves together with a model qualification"
+    " (analysis/ghidra/models/approved-models.json, bump_policy)",
+}
 # The same for every pin in these files: without its database nobody can sign in.
 HELD_FILES = ("swarm/stacks/keycloak/",)
 FROM_RE = re.compile(r"^(FROM\s+(?:--platform=\S+\s+)?)(\S+)", re.M)

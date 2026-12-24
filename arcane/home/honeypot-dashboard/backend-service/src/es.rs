@@ -9,6 +9,30 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::time::Duration;
 
+/// An `_update_by_query` Elasticsearch answered with an error, as opposed to
+/// one that was not answered (a timeout, a connection that broke).
+#[derive(Debug)]
+pub struct UpdateRefused {
+    status: StatusCode,
+    body: String,
+}
+
+impl UpdateRefused {
+    /// Whether a document is at fault, so that the others can still be
+    /// updated without it. Not so for a cluster that is busy or down.
+    pub fn is_about_a_document(&self) -> bool {
+        self.status.is_client_error() && self.status != StatusCode::TOO_MANY_REQUESTS
+    }
+}
+
+impl std::fmt::Display for UpdateRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "elasticsearch update_by_query {}: {}", self.status, self.body)
+    }
+}
+
+impl std::error::Error for UpdateRefused {}
+
 /// Every index family that carries sensor events, keyed by `event.sensor`.
 ///
 /// This is what `Es::search` targets, so it decides what the whole dashboard
@@ -367,7 +391,8 @@ impl Es {
 
     /// Name and type of every field a query over `indices` can search. A
     /// field mapped differently between them has the type of the strictest
-    /// reading: `flattened` before any other.
+    /// reading: `flattened` before any other, and a type that holds text before
+    /// numbers, dates and addresses.
     pub(crate) async fn searchable_fields(&self, indices: &[&str]) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
         let options = [("fields", "*"), ("filters", "-metadata,-parent"), ("ignore_unavailable", "true"), ("allow_no_indices", "true")];
         let response = self.send(Method::GET, &[&indices.join(","), "_field_caps"], &options, None).await?;
@@ -384,7 +409,9 @@ impl Es {
                 let kind = if types.contains_key("flattened") {
                     "flattened"
                 } else {
-                    types.iter().find(|(_, caps)| caps["searchable"] == true).map(|(kind, _)| kind.as_str())?
+                    let searchable = || types.iter().filter(|(_, caps)| caps["searchable"] == true).map(|(kind, _)| kind.as_str());
+                    let holds_text = |kind: &&str| !crate::viewer_search::ORDERED_TYPES.contains(kind);
+                    searchable().find(holds_text).or_else(|| searchable().next())?
                 };
                 Some((name.clone(), kind.to_string()))
             })
@@ -805,7 +832,7 @@ impl Es {
         let status = response.status();
         let body = response.json::<Value>().await.unwrap_or_default();
         if !status.is_success() {
-            anyhow::bail!("elasticsearch update_by_query {}: {}", status, body);
+            return Err(UpdateRefused { status, body: body.to_string() }.into());
         }
         Ok(body["updated"].as_u64().unwrap_or(0))
     }
@@ -845,6 +872,7 @@ impl Es {
 
     async fn search_with_policy(&self, indices: &[&str], mut body: Value, strict: bool) -> anyhow::Result<Value> {
         absolute_time(&mut body, chrono::Utc::now());
+        crate::viewer_search::settle(&mut body)?;
         crate::viewer_search::define(&mut body);
         let aggregation_only = body.get("size").and_then(Value::as_u64) == Some(0);
         let aggregations = aggregation_names(&body);
@@ -906,6 +934,7 @@ impl Es {
                 (id.to_string(), None)
             }
         };
+        crate::viewer_search::settle(&mut body)?;
         crate::viewer_search::define(&mut body);
         body["size"] = Value::from(size);
         body["pit"] = json!({"id": pit, "keep_alive": crate::store_window::CURSOR_KEEP_ALIVE});
@@ -1155,6 +1184,7 @@ impl Es {
                 let mut body = body_fn(search_after.as_ref());
                 body["size"] = Value::from(page_size);
                 body["pit"] = serde_json::json!({"id": pit_id, "keep_alive": "2m"});
+                crate::viewer_search::settle(&mut body)?;
                 let response = self.send(Method::POST, &["_search"], &[], Some(&body)).await?;
                 let status = response.status();
                 let mut json = response.json::<Value>().await?;
