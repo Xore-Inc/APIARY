@@ -208,7 +208,7 @@ class WatchTest(unittest.TestCase):
             f"{name}{suffix}"
             for names, suffix in re.findall(r"scripts/\{([^}]+)\}(\S*?)\"? ", installer)
             for name in names.split(",")
-        }
+        } | set(re.findall(r"scripts/([\w.-]+\.(?:py|sh))\"", installer))
         started = set(re.findall(r"scripts/([\w.-]+\.(?:py|sh))", runner))
         self.assertTrue(started)
         self.assertLessEqual(started, copied)

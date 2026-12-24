@@ -13,6 +13,8 @@ import sys
 import unittest
 from pathlib import Path
 
+import hermetic  # noqa: F401 - closes every live default (#4172)
+
 WORKER_PATH = Path(__file__).resolve().parents[1] / "ghidra-worker.py"
 SPEC = importlib.util.spec_from_file_location("ghidra_worker", WORKER_PATH)
 WORKER = importlib.util.module_from_spec(SPEC)

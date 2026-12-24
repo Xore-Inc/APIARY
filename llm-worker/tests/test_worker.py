@@ -908,6 +908,9 @@ class StartupPreflightIntegrationTests(unittest.TestCase):
             # below would stop at "compose-route-missing" and assert nothing
             # about the ES probe this class exists to cover.
             patch.dict(os.environ, {"ES_HOST": "http://es.invalid:9200"}),
+            # The cycle asks the GPU queue whether to yield. Ask the dead test
+            # host, not the live queue over the host's docker network (#4172).
+            patch.dict(os.environ, {"GPU_QUEUE_TRANSPORT": "direct"}),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
