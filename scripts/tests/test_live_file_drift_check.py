@@ -127,6 +127,7 @@ class HostFileManifestTest(unittest.TestCase):
         got = ldc.parse_manifest(
             "# c\n\nhomeserver\t/opt/x/a.py\tanalysis/a.py\nvps\t/etc/b.service\tvps/b.service\n",
             "Xore-Inc/APIARY",
+            {},
         )
         self.assertEqual({w.repo for w in got}, {"Xore-Inc/APIARY"})
         self.assertEqual(
@@ -137,9 +138,17 @@ class HostFileManifestTest(unittest.TestCase):
             ],
         )
 
-    def test_a_row_can_name_a_file_of_another_repository(self) -> None:
-        (w,) = ldc.parse_manifest("homeserver\t/opt/a.py\to/n:feeds/a.py\n", "Xore-Inc/APIARY")
-        self.assertEqual((w.repo, w.repo_path), ("o/n", "feeds/a.py"))
+    def test_a_module_row_is_read_at_the_pinned_commit(self) -> None:
+        row = "homeserver\t/opt/a.py\to/n:feeds/a.py\n"
+        (w,) = ldc.parse_manifest(row, "Xore-Inc/APIARY", {"n": {"commit": "a" * 40}})
+        self.assertEqual((w.repo, w.repo_path, w.branch), ("o/n", "feeds/a.py", "a" * 40))
+        self.assertEqual(w.pinned_in, "Xore-Inc/APIARY")
+
+    def test_a_module_row_without_a_full_pin_is_refused(self) -> None:
+        row = "homeserver\t/opt/a.py\to/n:feeds/a.py\n"
+        for lock in ({}, {"n": {}}, {"n": {"commit": "main"}}, {"n": {"commit": "a" * 40 + "\n"}}):
+            with self.subTest(lock=lock), self.assertRaisesRegex(ValueError, "does not pin o/n"):
+                ldc.parse_manifest(row, "Xore-Inc/APIARY", lock)
 
     def test_a_malformed_row_is_refused_not_skipped(self) -> None:
         for bad in (
@@ -149,16 +158,60 @@ class HostFileManifestTest(unittest.TestCase):
             "homeserver\t/opt/a.py\t../a.py",
         ):
             with self.assertRaises(ValueError):
-                ldc.parse_manifest(bad, "Xore-Inc/APIARY")
+                ldc.parse_manifest(bad, "Xore-Inc/APIARY", {})
 
     def test_the_shipped_manifest_names_files_that_exist_and_no_duplicates(self) -> None:
         text = (ROOT / "scripts" / "host-files.manifest").read_text()
-        rows = ldc.parse_manifest(text, "Xore-Inc/APIARY")
+        lock = json.loads((ROOT / "modules/lock.json").read_text())
+        rows = ldc.parse_manifest(text, "Xore-Inc/APIARY", lock)
         self.assertGreater(len(rows), 100)
         self.assertEqual(len({(w.host, w.live_path) for w in rows}), len(rows))
         for w in rows:
             if w.repo == "Xore-Inc/APIARY":
                 self.assertTrue((ROOT / w.repo_path).is_file(), w.repo_path)
+
+
+class PinnedFileAgeTest(unittest.TestCase):
+    """The grace of a module's file starts when the pin brought its content."""
+
+    OLD, NEW = "a" * 40, "b" * 40
+    MERGED = NOW - timedelta(days=9)  # in the module, long before the pin moved
+    MOVED = NOW - timedelta(hours=2)
+
+    def changed(self, files: dict, pin_before: dict, moved: bool = True) -> datetime | None:
+        def last_commit(repo, path, ref, until=None):
+            if path != ldc.LOCK_PATH:
+                return "f" * 40, self.MERGED
+            before = ("1" * 40, NOW - timedelta(days=5))
+            return before if until or not moved else ("2" * 40, self.MOVED)
+
+        def github_file(repo, path, ref):
+            return json.dumps(pin_before).encode() if path == ldc.LOCK_PATH else files.get(ref)
+
+        watch = ldc.Watch(
+            "h", "/opt/a", "/opt/a", "o/n", "a", branch=self.NEW, pinned_in="Xore-Inc/APIARY"
+        )
+        with (
+            mock.patch.object(ldc, "last_commit", side_effect=last_commit),
+            mock.patch.object(ldc, "github_file", side_effect=github_file),
+        ):
+            return ldc.repo_last_change(watch, NOW - timedelta(hours=24))
+
+    def test_new_content_counts_from_the_pin(self) -> None:
+        pin = {"n": {"commit": self.OLD}}
+        self.assertEqual(self.changed({self.OLD: b"1", self.NEW: b"2"}, pin), self.MOVED)
+
+    def test_a_pin_that_moves_without_changing_the_file_gives_no_new_grace(self) -> None:
+        pin = {"n": {"commit": self.OLD}}
+        self.assertEqual(self.changed({self.OLD: b"2", self.NEW: b"2"}, pin), self.MERGED)
+
+    def test_an_old_pin_gives_no_grace(self) -> None:
+        pin = {"n": {"commit": self.OLD}}
+        got = self.changed({self.OLD: b"1", self.NEW: b"2"}, pin, moved=False)
+        self.assertEqual(got, self.MERGED)
+
+    def test_a_module_pinned_for_the_first_time_counts_from_its_pin(self) -> None:
+        self.assertEqual(self.changed({self.NEW: b"2"}, {}), self.MOVED)
 
 
 class ClassifyTest(unittest.TestCase):
