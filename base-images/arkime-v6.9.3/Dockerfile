@@ -46,3 +46,6 @@ RUN set -eux; \
         /opt/arkime/node_modules/node-gyp /opt/arkime/node_modules/tar \
         "$nodedir/lib/node_modules/npm" "$nodedir/lib/node_modules/corepack" \
         "$nodedir/bin/npm" "$nodedir/bin/npx" "$nodedir/bin/corepack" /tmp/.npm /root/.npm
+
+# Never as root (#5272): the stack runs capture and viewer as this user too.
+USER nobody:daemon
