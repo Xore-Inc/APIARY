@@ -1,27 +1,22 @@
-// rdp-honeypot — Go port of CommunityHoneyNetwork/rdphoney (#238, #412),
-// the RDP (3389/tcp) decoy T-Pot itself actually runs. Confirmed directly
-// against its real source before porting: despite RDP's reputation as a
-// heavy protocol (X.224/MCS/security-layer negotiation, TLS, CredSSP),
-// this honeypot does none of that. It's a bare TCP accept loop that reads
-// one packet (the client's initial X.224 Connection Request, which is
-// always sent in cleartext before any negotiation begins), regex-extracts
-// a username from the optional "Cookie: mstshash=<user>" token real RDP
-// clients send at this stage, logs it, sends back a single fixed string,
-// and closes. Not a "weekend project" scale item as #238's original
-// research summary assumed (that assessment was based on citronneur/rdpy,
-// a much larger vendored protocol library with its own bundled honeypot
-// script -- unmaintained since 2021, Python 2 only, and needing
-// pre-recorded fake-desktop session files) -- rdphoney is what real
-// deployments actually use, and it's this simple.
+// rdp-honeypot is the RDP (3389/tcp) decoy (#238, #412). It started as a port of
+// CommunityHoneyNetwork/rdphoney and keeps what that records: the client's first
+// packet, the "mstshash" user name in it and the security layers the client offers.
+//
+// It answers like a Windows server that requires Network Level Authentication
+// (negotiation.go). A client that offers CredSSP goes through the TLS handshake, and
+// the first CredSSP message it sends is recorded. The connection ends there: no
+// CredSSP exchange, no desktop.
 package main
 
 import (
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,14 +28,6 @@ import (
 // send in the X.224 Connection Request: "Cookie: mstshash=<username>\r\n".
 // Matches upstream's own regex exactly.
 var mstshashRe = regexp.MustCompile(`mstshash=([a-zA-Z0-9\-_@]+)`)
-
-// negFailure is the literal response upstream sends back to every
-// connection -- an ASCII string, not an actual RDP_Neg_Failure PDU
-// (RFC/MS-RDPBCGR's real wire format is binary, not text). Reproduced
-// byte-for-byte rather than "fixed" into a technically correct PDU: this
-// is what the real, currently-deployed honeypot this stack ports actually
-// sends, and inventing a more protocol-correct response wasn't asked for.
-const negFailure = "0x00000004 RDP_NEG_FAILURE"
 
 type event struct {
 	Time      string `json:"time"`
@@ -258,6 +245,10 @@ func handleConn(c net.Conn, proxy bool, log *logger, port int) {
 	serve(decodeProxy(c, proxy), log, port)
 }
 
+// tlsConfig is set once in main, before the first connection. Without it (no
+// certificate) the decoy stops after the connection confirm.
+var tlsConfig *tls.Config
+
 func serve(c net.Conn, log *logger, port int) {
 	defer c.Close()
 	host, portText, _ := net.SplitHostPort(c.RemoteAddr().String())
@@ -284,7 +275,23 @@ func serve(c net.Conn, log *logger, port int) {
 	}
 	log.emit(e)
 
-	c.Write([]byte(negFailure))
+	reply, startTLS := connectionConfirm(data)
+	if reply == nil {
+		return
+	}
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := c.Write(reply); err != nil || !startTLS || tlsConfig == nil {
+		return
+	}
+	conn := tls.Server(c, tlsConfig)
+	defer conn.Close()
+	n, err = conn.Read(buf)
+	if err != nil || n == 0 {
+		return
+	}
+	// The claimed name stays on the connect event alone, so it is counted once.
+	e.Event, e.Username, e.Data = "credssp", "", base64.StdEncoding.EncodeToString(buf[:n])
+	log.emit(e)
 }
 
 func main() {
@@ -315,6 +322,13 @@ func main() {
 	proxy := getenv("PROXY_PROTOCOL", "") == "1"
 
 	log := newLogger(getenv("LOG_FILE", "/var/log/honeypot/rdp-honeypot.json"))
+	keep := getenv("RDP_CERTIFICATE", filepath.Join(filepath.Dir(getenv("LOG_FILE", "/var/log/honeypot/rdp-honeypot.json")), "host.pem"))
+	cert, err := machineCertificate(keep, getenv("RDP_HOSTNAME", ""), time.Now())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "rdp-honeypot: no certificate, connections end before TLS: %v\n", err)
+	} else {
+		tlsConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12}
+	}
 	log.emit(event{Port: port, Event: "listening"})
 
 	// maxClients bounds concurrent held connections, mirroring

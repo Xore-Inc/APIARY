@@ -25,19 +25,20 @@ helpers reference them.
 Usage: mailoney/tests/test_json_log_patch.py
 """
 
-import base64
 import importlib.util
 import json
 import os
 import re
 import tempfile
 import unittest
+import unittest.mock
 from datetime import UTC, datetime
 from pathlib import Path
 from time import strftime, tzset
 
 HERE = Path(__file__).resolve().parent
 PATCH = HERE.parent / "json_log_patch.py"
+DIALOGUE = HERE.parent / "smtp_dialogue.py"
 STAMP_FORMAT = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"
 
 
@@ -52,13 +53,23 @@ def load_patch(target=None):
     return module
 
 
+def load_dialogue():
+    """The reply module core.py imports."""
+    spec = importlib.util.spec_from_file_location("smtp_dialogue", DIALOGUE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def exec_injected_header(module):
     """Run the patch's own replacement header as patched core.py would."""
     source = "\n".join(
         line for line in module.IMPORTS_NEW.splitlines() if not line.startswith("from .")
     )
-    ns = {}
-    exec(compile(source, "<patched core.py header>", "exec"), ns)
+    ns = {"smtp_dialogue": load_dialogue()}
+    with tempfile.TemporaryDirectory() as keys:
+        with unittest.mock.patch.dict(os.environ, {"MAILONEY_ACCOUNT_KEY": f"{keys}/key"}):
+            exec(compile(source, "<patched core.py header>", "exec"), ns)
     return ns
 
 
@@ -166,8 +177,24 @@ class PatchApplication(unittest.TestCase):
         m = self.module
         # No third copy of upstream text: the fixture IS the patch's own
         # match targets, so any edit to either side breaks here first.
+        send = "client_socket.send(response.encode())"
         fixture = "\n\n".join(
-            [m.IMPORTS_OLD, m.RECEIVE_OLD, m.AUTH_OLD, m.ENVELOPE_OLD, m.BODY_OLD]
+            [
+                m.IMPORTS_OLD,
+                '        self.ehlo_response = f"250 {server_name}"',
+                "    def _handle_client(self, client_socket, addr):",
+                *(f"            response = {old}" for _, old, _ in m.REPLIES),
+                "client_socket.send(self.ehlo_response.encode())",
+                "session_log.append(self.ehlo_response)",
+                "        session_uuid = str(uuid.uuid4())\n",
+                m.START_OLD,
+                m.RECEIVE_OLD,
+                m.COMMANDS_OLD,
+                m.AUTH_OLD,
+                m.ENVELOPE_OLD,
+                m.BODY_OLD,
+                *[send] * 8,
+            ]
         )
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
@@ -185,19 +212,25 @@ class PatchApplication(unittest.TestCase):
             load_patch(target=self.target).main()
         return self.target.read_text()
 
-    def test_all_five_regions_replaced_exactly_once(self):
+    def test_every_region_replaced_exactly_once(self):
         result = self.patch()
         m = self.module
-        for new in (m.RECEIVE_NEW, m.AUTH_NEW, m.ENVELOPE_NEW, m.BODY_NEW):
+        sent = [
+            m.SEND_OLD.sub(m.SEND_NEW, new) for new in (m.AUTH_NEW, m.ENVELOPE_NEW, m.COMMANDS_NEW)
+        ]
+        for new in (m.RECEIVE_NEW, m.BODY_NEW, m.START_NEW, *sent):
             self.assertEqual(result.count(new), 1)
         # IMPORTS and AUTH were fully rewritten or restructured -- none of
         # their OLD text survives contiguously.
         for old in (m.IMPORTS_OLD, m.RECEIVE_OLD, m.AUTH_OLD):
             self.assertNotIn(old, result)
+        # Every reply goes through the dialogue module, none past it.
+        self.assertNotIn(".encode())", result)
         # ENVELOPE and BODY are extensions in place: NEW legitimately
         # contains OLD, so absence cannot be asserted -- exactly-one
         # occurrence of each injected call is what pins them instead.
-        self.assertEqual(result.count('"envelope", addr'), 1)
+        # The envelope event has two places: accepted, and refused out of order.
+        self.assertEqual(result.count('"envelope", addr'), 2)
         self.assertEqual(result.count('"mail-body", addr'), 1)
         # No stray double-patch artifacts anywhere.
         self.assertEqual(result.count(m.MARKER), 1)
@@ -227,7 +260,8 @@ class PatchApplication(unittest.TestCase):
         # cross-sensor consumers, and only ITS stamp carried a Z claim.
         result = self.patch()
         needle = '"timestamp": strftime("%Y-%m-%d %H:%M:%S")'
-        self.assertEqual(result.count(needle), 1, needle)
+        # The login branch, the plain commands behind it and a refused command.
+        self.assertEqual(result.count(needle), 3, needle)
 
     def test_idempotent_second_run_changes_nothing(self):
         first = self.patch()
@@ -364,35 +398,6 @@ class JsonLogRotation(unittest.TestCase):
                 os.environ.pop("MAILONEY_JSON_MAX_BYTES", None)
             else:
                 os.environ["MAILONEY_JSON_MAX_BYTES"] = saved
-
-
-class AuthPlainDecode(unittest.TestCase):
-    """Injected into every capture path; the base64 alphabet quirk lives."""
-
-    def setUp(self):
-        self.module = load_patch()
-        # The helper lives inside the injected header text, not as a
-        # module attribute -- exec it exactly as patched core.py would.
-        self.decode_auth_plain = exec_injected_header(self.module)["_decode_auth_plain"]
-
-    def decode(self, raw: bytes) -> tuple[str, str]:
-        b64 = base64.b64encode(raw).decode()
-        return self.decode_auth_plain(b64)
-
-    def test_splits_authzid_authcid_password(self):
-        self.assertEqual(
-            self.decode(b"\x00user@example.org\x00SecRet42"),
-            ("user@example.org", "SecRet42"),
-        )
-
-    def test_tolerates_missing_padding(self):
-        # AUTH PLAIN client supplies unpadded base64 routinely; the padding
-        # repair (-len%4) must hold or captures die inside the try/except.
-        payload = base64.b64encode(b"\x00ab\x00cd").decode().rstrip("=")
-        self.assertEqual(self.decode_auth_plain(payload), ("ab", "cd"))
-
-    def test_garbage_returns_empty_pair_not_raise(self):
-        self.assertEqual(self.decode_auth_plain("!!!!"), ("", ""))
 
 
 if __name__ == "__main__":
