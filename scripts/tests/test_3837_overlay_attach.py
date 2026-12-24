@@ -25,6 +25,9 @@ VPS_CONFIG = ROOT / "ops/swarm/hosts/vps-overlay-attach.txt"
 UNIT = ROOT / "ops/swarm/apiary-overlay-attach.service"
 README = ROOT / "ops/swarm/README.md"
 
+sys.path.insert(0, str(ROOT / "ops/swarm"))
+import module_pins  # noqa: E402
+
 spec = importlib.util.spec_from_file_location("overlay_attach", SCRIPT)
 oa = importlib.util.module_from_spec(spec)
 sys.modules["overlay_attach"] = oa  # dataclasses look the module up

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 JOBS = yaml.safe_load((ROOT / ".github/workflows/quality.yml").read_text())["jobs"]
 SHARED = (
     *("scripts-and-compose", "python-checks", "repository-tests"),
-    *("elasticsearch-tests", "keycloak-tests", "sensor-golden", "benchmark-corpus"),
+    *("elasticsearch-tests", "keycloak-tests", "benchmark-corpus"),
 )
 SETUP = {"Set up uv", "Install Python 3.15.2 and put it on PATH"}
 CHECKS = [s for job in SHARED for s in JOBS[job]["steps"] if "run" in s and s["name"] not in SETUP]

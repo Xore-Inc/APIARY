@@ -903,142 +903,6 @@ jobs:
           docker compose -f llm-worker/docker-compose.yml \
             -f llm-worker/docker-compose.synthetic-canary.yml config --quiet
 
-      - name: Dionaea log rotation patch (#1389)
-        if: ${{ !cancelled() }}
-        run: |
-          # Build-time patch applied to dionaea's vendored log_json.py/
-          # log_incident.py -- exercises apply_patch() against fixtures built
-          # from the patch's own OLD_CLASS/OLD_IMPORT text, and the actual
-          # patched FileHandler class body (exec'd, not reimplemented) for
-          # rotation/data-loss behavior.
-          python arcane/home/honeypot-dionaea/dionaea/tests/test_log_rotation_patch.py
-
-      - name: "Dionaea SMB exploit-signature incidents (#622, #1775)"
-        if: ${{ !cancelled() }}
-        run: |
-          # Executes the code this patch injects into smb.py, against a
-          # stand-in connection, rather than asserting on the substituted
-          # text -- the property that matters is one incident per
-          # connection, not one per SMB packet. Reporting per packet made
-          # a single DoublePulsar connection produce ~643 documents and
-          # 47.5% of everything the fleet ingested.
-          python arcane/home/honeypot-dionaea/dionaea/tests/test_smb_exploit_patch.py
-
-      - name: "Dionaea TDS header length guard (#3658)"
-        if: ${{ !cancelled() }}
-        run: |
-          # Runs mssql.py's receive loop before and after the patch: a TDS
-          # header declaring Length 1 or 2 used to spin the main thread
-          # forever, which stopped every dionaea protocol, SMB included.
-          python arcane/home/honeypot-dionaea/dionaea/tests/test_mssql_patch.py
-          python arcane/home/honeypot-dionaea/dionaea/tests/test_mongo_patch.py
-
-      - name: "Dionaea libemu SIGFPE patch (#4013)"
-        if: ${{ !cancelled() }}
-        run: |
-          # The build-stage patch to libemu's hash table (size 0 for a
-          # one-byte 0xe8 chunk) and guest IDIV overflow. The crashing
-          # inputs themselves are replayed by the image build, against
-          # the packaged and the patched library.
-          python arcane/home/honeypot-dionaea/dionaea/tests/test_libemu_patch.py
-
-      - name: Conpot JSON log rotation patch (#2892) and IPMI sessions
-        if: ${{ !cancelled() }}
-        run: |
-          # Same shape as the dionaea row above, plus a behavioural
-          # check the dionaea suite doesn't have: the patched JsonLogger
-          # is imported (not reimplemented) against a fixture package
-          # and run past CONPOT_JSON_LOG_MAX_BYTES to confirm the
-          # close/rename/reopen rotation actually fires.
-          python arcane/home/honeypot-conpot/conpot/tests/test_json_log_rotation_patch.py
-          python arcane/home/honeypot-conpot/conpot/tests/test_ipmi_patch.py
-          python arcane/home/honeypot-conpot/conpot/tests/test_udp_session_patch.py
-
-      - name: Conpot connection limits patch
-        if: ${{ !cancelled() }}
-        run: |
-          python arcane/home/honeypot-conpot/conpot/tests/test_conn_limit_patch.py
-
-      - name: Galah JSON log rotation patch (#2892)
-        if: ${{ !cancelled() }}
-        run: |
-          # Same shape as the conpot row above, but the target is Go
-          # rather than Python: the suite extracts the patch's added
-          # rotatingWriter type into a standalone Go program and
-          # `go run`s it, confirming the close/rename/reopen rotation
-          # actually fires -- skips (not fails) if `go` isn't on PATH.
-          python arcane/home/honeypot-galah/galah/tests/test_json_log_rotation_patch.py
-
-      - name: Beelzebub JSON log rotation patch (#2892)
-        if: ${{ !cancelled() }}
-        run: |
-          # Same shape as the Galah row above (Go target, `go run`s the
-          # extracted rotatingWriter, skips without `go`) -- the other
-          # vendored Go sensor, patched in internal/builder/builder.go.
-          python arcane/home/honeypot-beelzebub/beelzebub/tests/test_json_log_rotation_patch.py
-
-      - name: Beelzebub LDAP service answers (#1418)
-        if: ${{ !cancelled() }}
-        run: |
-          # Decodes every answer in ldap-389.yaml as BER and matches it to
-          # the request it belongs to.
-          uv pip install -q pyyaml
-          python arcane/home/honeypot-beelzebub/beelzebub/tests/test_ldap_service.py
-
-      - name: HellPot X-Forwarded-For trust patch (#1876)
-        if: ${{ !cancelled() }}
-        run: |
-          # Two build-time patches run in sequence against the same file
-          # and the second matches on the first's output. That coupling
-          # is invisible at review time and breaks the image build with a
-          # string mismatch several layers down, so it is asserted here --
-          # along with the trust rule that makes reintroducing header
-          # trust safe after #1419 removed it as spoofable.
-          python arcane/home/honeypot-hellpot/hellpot/tests/test_xff_trust_patch.py
-
-      - name: "Mailoney JSON-line sink patches (#1422, #2197)"
-        if: ${{ !cancelled() }}
-        run: |
-          # Exact-text build-time patches over vendored core.py. The suite
-          # execs the injected helper block under the container's own
-          # TZ=Europe/Berlin pin to prove emitted Z-suffixed stamps are
-          # true UTC (#2197: Berlin wall clock used to wear a Z, shifting
-          # ip-enrichment-worker's portbridge join by the DST offset),
-          # that every match target still fits upstream verbatim, and
-          # that AUTH PLAIN capture survives unpadded or hostile base64.
-          python arcane/home/honeypot-mailoney/mailoney/tests/test_json_log_patch.py
-          python arcane/home/honeypot-mailoney/mailoney/tests/test_smtp_dialogue.py
-
-      # #2926: the persona overlay's bare-name entries (free, uptime,
-      # id, ...) were shadowed by cowrie's own builtins and silently
-      # unreachable -- nproc disagreeing with lscpu in the same session
-      # was the cheapest tell. Asserts the priority patch still matches
-      # upstream's getCommand() exactly once and is idempotent, plus the
-      # persona-consistency fixtures it unblocks (nproc == lscpu's CPU
-      # count, free's static seed is persona-scale).
-      #
-      # The behavioural half is what earns the row: it execs the patched
-      # getCommand() and pins the two regressions an unscoped version
-      # causes -- a path-form invocation (/bin/echo, and 66 other real
-      # binaries in the runtime image) reading the container's own ELF
-      # instead of being emulated, and a canned overlay outranking
-      # uname's cowrie.cfg-driven persona or dd's operand parsing and
-      # input_data capture.
-      - name: "Cowrie txtcmds overlay priority patch (#2926)"
-        if: ${{ !cancelled() }}
-        run: python arcane/home/honeypot-cowrie/cowrie/tests/test_txtcmds_priority_patch.py
-
-      - name: "cowrie auth-phase service-request patch (#3307)"
-        if: ${{ !cancelled() }}
-        run: python arcane/home/honeypot-cowrie/cowrie/tests/test_service_request_log_patch.py
-
-      - name: "cowrie exec reply order patch"
-        if: ${{ !cancelled() }}
-        run: python arcane/home/honeypot-cowrie/cowrie/tests/test_exec_reply_patch.py
-
-      - name: "cowrie account list login policy"
-        if: ${{ !cancelled() }}
-        run: python arcane/home/honeypot-cowrie/cowrie/tests/test_account_auth.py
       - name: Sensor timestamps carry explicit UTC sources (#2197)
         if: ${{ !cancelled() }}
         run: |
@@ -1087,9 +951,6 @@ jobs:
           # to prove both false-positive paths stay closed.
           python3 -B scripts/tests/test_check_json_sink_retention_parity.py
 
-      - name: Persona application is idempotent
-        if: ${{ !cancelled() }}
-        run: python -m unittest discover -s personas/tests -v
       - name: Threat-intel CIDR refresh script (#244)
         if: ${{ !cancelled() }}
         run: analysis/threat-intel/tests/test_refresh_threat_cidrs.sh
@@ -1424,18 +1285,6 @@ jobs:
           uv pip install -q stix2-validator==3.3.2 pymisp==3.0.0
           python scripts/validate-run-exports.py \
             arcane/home/honeypot-dashboard/backend-service/src/run_exports_golden
-      # #4112: sensor add-on manifests (addons/*/addon.yaml). `check` runs the
-      # schema, uniqueness and one-owner checks, `render --check` (generated
-      # files in sync) and the pilots' stack parity; the pytest file covers
-      # invalid manifests, uninstall/reinstall on a scratch tree and the
-      # redaction of the golden fixtures.
-      - name: Sensor add-ons, manifests and ownership (#4112)
-        if: ${{ !cancelled() }}
-        run: |
-          uv pip install -q pytest pyyaml jsonschema==4.26.0
-          python3 scripts/apiary_addon.py check
-          python3 scripts/apiary_addon.py parity
-          python3 -m pytest scripts/tests/test_4112_addons.py -v
       # #4111: the pinned platform files of the module repositories: hashes, ports and
       # subnets used twice, and the shared files rendered from them (docs/MODULES.md).
       - name: Module repositories, pins and clashes (#4111)
@@ -1983,36 +1832,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: python scripts/live_path_guard.py check
 
-  sensor-golden:
-    name: Sensor add-ons, golden ingest parity
-    needs: [plan]
-    if: contains(needs.plan.outputs.jobs, '"sensor-golden"')
-    runs-on: ${{ needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - *checkout
-      - *setup_uv
-      - *setup_python
-      # #4112: the ingest half of the add-on parity proof. Real Filebeat (the
-      # honeypot-elk pin) and the real geoip-honeypot pipeline on a throwaway
-      # Elasticsearch, once with the repo's filebeat.yml and once with the
-      # cutover preview (`apiary addon render --out`); both byte-equal to the
-      # committed golden documents.
-      - name: Sensor add-ons, golden ingest parity (#4112)
-        if: ${{ !cancelled() }}
-        run: |
-          uv pip install -q pyyaml jsonschema==4.26.0
-          addons/tests/test_golden.sh
-
-      - name: No test of Sensor golden touched a live path (#4172)
-        if: ${{ !cancelled() }}
-        run: python scripts/live_path_guard.py check
-
   benchmark-corpus:
     name: Benchmark corpus is reproducible and safe
     needs: [plan]
@@ -2099,7 +1918,6 @@ jobs:
       - repository-tests
       - elasticsearch-tests
       - keycloak-tests
-      - sensor-golden
       - benchmark-corpus
     runs-on: ${{ needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10

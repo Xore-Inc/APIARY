@@ -42,10 +42,7 @@ FILEBEAT = (
     "arcane/home/honeypot-elk/analysis/filebeat.yml",
 )
 ELK_STACK = "swarm/stacks/elk/stack.yml"
-CATALOGS = (
-    "addons/catalog.json",
-    "arcane/home/honeypot-dashboard/backend-service/src/generated/sensor-catalog.json",
-)
+CATALOGS = ("arcane/home/honeypot-dashboard/backend-service/src/generated/sensor-catalog.json",)
 RULES = re.compile(r'^(\s*-\s*"RULES=)([^"]*)(")', re.M)
 CONFIG_VERSION = re.compile(r"^(\s*name: elk_filebeat_config_v)(\d+)\s*$", re.M)
 

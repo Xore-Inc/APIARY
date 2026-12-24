@@ -138,9 +138,7 @@ class WhatAPullRequestRuns(unittest.TestCase):
         self.assertEqual(self.pick("vps/portbridge/go.sum"), {"go"})
         self.assertEqual(self.pick("vps/portbridge/testdata/x"), {"go"})
         self.assertEqual(self.pick(ci.BACKEND + "src/main.rs"), {"backend-service"})
-        self.assertEqual(
-            self.pick(ci.ES_SETUP), {"backend-service", "elasticsearch-tests", "sensor-golden"}
-        )
+        self.assertEqual(self.pick(ci.ES_SETUP), {"backend-service", "elasticsearch-tests"})
 
     def test_doubt_selects_everything(self) -> None:
         for path in (
@@ -208,7 +206,6 @@ class WhatAPullRequestRuns(unittest.TestCase):
                 ROOT / "scripts/test-keycloak-realm-rules.py",
                 ROOT / "scripts/test-oauth2-proxy-gateway-resilience.sh",
             ],
-            "sensor-golden": [ROOT / "addons/tests/test_golden.sh"],
         }
         for job, files in tests.items():
             used = "\n".join(str(s.get("run", "")) for s in QUALITY[job]["steps"])
@@ -221,9 +218,7 @@ class WhatAPullRequestRuns(unittest.TestCase):
                     for line in file.read_text().split("\n")
                     if not line.strip().startswith("#")
                 )
-                named = set(
-                    re.findall(r"(?:arcane|swarm|addons|analysis|scripts)/[\w./-]+\w", code)
-                )
+                named = set(re.findall(r"(?:arcane|swarm|analysis|scripts)/[\w./-]+\w", code))
                 for path in {name, *named}:
                     if not (ROOT / path).is_file():
                         continue

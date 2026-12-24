@@ -135,7 +135,7 @@ def test_doc_enumeration_matches_real_repo_inventory():
     # default-on, seven until #3923 removed `mitm`, six until #4806 moved
     # honeypot-init's two to the init stack, four now). The set
     # comparison below is what matters.
-    m = re.search(r"(?:four|five|six|seven|eight) distinct groups\s*\(([^)]*)\)", text)
+    m = re.search(r"(?:three|four|five|six|seven|eight) distinct groups\s*\(([^)]*)\)", text)
     assert m, (
         f"{DOC_PATH} no longer enumerates the profile groups it claims "
         "exist -- has the status-basis paragraph been reworded? If so, "
