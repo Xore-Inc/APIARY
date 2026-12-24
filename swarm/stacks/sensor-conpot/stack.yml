@@ -29,7 +29,7 @@
 # Docker's default tmpfs mode is 1777, writable for uid 2000.
 services:
   conpot:
-    image: ghcr.io/xore-inc/honeypot-conpot@sha256:d72ce0f9aa2ba726cd1d08d8bc6b56bec489fbb9306d13855df855b52adb9677
+    image: ghcr.io/xore-inc/honeypot-conpot@sha256:ff3145faefaae608a094c97984b3a330ba39779489595df75e2a148be57b959e
     ports:
     - target: 102
       published: 102

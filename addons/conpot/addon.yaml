@@ -9,7 +9,7 @@ description: >-
   Conpot, Siemens S7-200 persona: S7comm, Modbus, EtherNet/IP, SNMP, BACnet and IPMI.
 issues: [3587, 3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-conpot@sha256:d72ce0f9aa2ba726cd1d08d8bc6b56bec489fbb9306d13855df855b52adb9677
+  ref: ghcr.io/xore-inc/honeypot-conpot@sha256:ff3145faefaae608a094c97984b3a330ba39779489595df75e2a148be57b959e
   source: arcane/home/honeypot-conpot/conpot
 stack:
   name: sensor-conpot
