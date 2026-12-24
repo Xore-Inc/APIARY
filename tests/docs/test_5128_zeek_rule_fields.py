@@ -26,7 +26,8 @@ def test_every_copied_field_is_mapped():
         template = heredoc(f"_index_template/{name}")
         assert "apiary-zeek-fields-v1" in template["composed_of"], name
         own = template["template"]["mappings"]["properties"]["zeek_kw"]["properties"]
-        assert set(SCRIPT["params"]["fields"]) == (set(own) | set(COPIES)) - {"schema", "src_ip"}, name
+        mapped = (set(own) | set(COPIES)) - {"schema", "src_ip"}
+        assert set(SCRIPT["params"]["fields"]) == mapped, name
 
 
 def test_the_copies_can_be_searched_with_a_pattern_and_never_reject_an_event():
