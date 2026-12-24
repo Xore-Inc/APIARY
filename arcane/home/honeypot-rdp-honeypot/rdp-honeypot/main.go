@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -321,7 +322,8 @@ func main() {
 	proxy := getenv("PROXY_PROTOCOL", "") == "1"
 
 	log := newLogger(getenv("LOG_FILE", "/var/log/honeypot/rdp-honeypot.json"))
-	cert, err := remoteDesktopCertificate(getenv("RDP_HOSTNAME", defaultHostname()), time.Now())
+	keep := getenv("RDP_CERTIFICATE", filepath.Join(filepath.Dir(getenv("LOG_FILE", "/var/log/honeypot/rdp-honeypot.json")), "host.pem"))
+	cert, err := machineCertificate(keep, getenv("RDP_HOSTNAME", ""), time.Now())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "rdp-honeypot: no certificate, connections end before TLS: %v\n", err)
 	} else {

@@ -12,7 +12,10 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/binary"
+	"encoding/pem"
+	"fmt"
 	"math/big"
+	"os"
 	"time"
 )
 
@@ -101,4 +104,37 @@ func remoteDesktopCertificate(host string, now time.Time) (tls.Certificate, erro
 		return tls.Certificate{}, err
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+}
+
+// machineCertificate returns the certificate kept in path, or makes one there
+// (0600) when there is none, it has expired, or it names another host than the
+// configured one. A machine keeps its name and certificate over a restart.
+func machineCertificate(path, configured string, now time.Time) (tls.Certificate, error) {
+	host := configured
+	if cert, err := tls.LoadX509KeyPair(path, path); err == nil {
+		leaf, err := x509.ParseCertificate(cert.Certificate[0])
+		if err == nil && (configured == "" || configured == leaf.Subject.CommonName) {
+			if now.Before(leaf.NotAfter) {
+				return cert, nil
+			}
+			host = leaf.Subject.CommonName
+		}
+	}
+	if host == "" {
+		host = defaultHostname()
+	}
+	cert, err := remoteDesktopCertificate(host, now)
+	if err != nil {
+		return cert, err
+	}
+	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	if err != nil {
+		return cert, err
+	}
+	text := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})
+	text = append(text, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})...)
+	if err := os.WriteFile(path, text, 0o600); err != nil {
+		fmt.Fprintf(os.Stderr, "rdp-honeypot: certificate not kept: %v\n", err)
+	}
+	return cert, nil
 }

@@ -82,6 +82,38 @@ func TestCertificateLooksLikeTheMachinesOwn(t *testing.T) {
 	}
 }
 
+func TestTheMachineKeepsItsCertificateOverARestart(t *testing.T) {
+	path, now := t.TempDir()+"/host.pem", time.Now()
+	leaf := func(configured string, at time.Time) *x509.Certificate {
+		cert, err := machineCertificate(path, configured, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := x509.ParseCertificate(cert.Certificate[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
+	first := leaf("", now)
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("kept file: %v %v", info, err)
+	}
+	if !leaf("", now).Equal(first) {
+		t.Error("a restart made a new certificate")
+	}
+	renewed := leaf("", now.AddDate(0, 7, 0))
+	if renewed.Equal(first) || renewed.Subject.CommonName != first.Subject.CommonName {
+		t.Errorf("after expiry: %s, before %s", renewed.Subject, first.Subject)
+	}
+	if name := leaf("WIN-CONFIGURED0", now).Subject.CommonName; name != "WIN-CONFIGURED0" {
+		t.Errorf("configured name: %s", name)
+	}
+	if _, err := machineCertificate(t.TempDir()+"/missing/host.pem", "", now); err != nil {
+		t.Errorf("a folder that cannot be written: %v", err)
+	}
+}
+
 func TestServeRecordsTheFirstMessageInsideTLS(t *testing.T) {
 	cert, err := remoteDesktopCertificate("WIN-TEST0000000", time.Now())
 	if err != nil {

@@ -173,10 +173,37 @@ RECEIVE_OLD = (
 )
 
 RECEIVE_NEW = (
-    "                    request_raw = client_socket.recv(4096).decode().strip()\n"
+    '                    line = client_socket.line().decode("utf-8", "replace")\n'
+    "                    request_raw = line.strip()\n"
     "                    request = request_raw.lower()\n"
-    "                    if not request:\n"
+    "                    if not line:\n"
 )
+
+START_OLD = "            error_count = 0\n            while error_count < 10:\n"
+
+START_NEW = """            error_count = 0
+            conversation = smtp_dialogue.Conversation()
+            while error_count < 10:
+"""
+
+COMMANDS_OLD = """                    if request.startswith('ehlo') or request.startswith('helo'):
+"""
+
+COMMANDS_NEW = """                    refusal = conversation.refuse(request_raw)
+                    if refusal is not None:
+                        client_socket.send(refusal.encode())
+                        session_log.append({"timestamp": strftime("%Y-%m-%d %H:%M:%S"), "direction": "out", "data": refusal})
+                        if request.startswith(('mail', 'rcpt')):
+                            _emit_json_event(
+                                "envelope", addr, self.bind_ip, self.bind_port, self.server_name,
+                                session_id=str(session_record.id), command=request,
+                            )
+                        if refusal == smtp_dialogue.FORBIDDEN:
+                            break
+                        error_count += 1
+
+                    elif request.startswith('ehlo') or request.startswith('helo'):
+"""
 
 AUTH_OLD = (
     "                    elif request.startswith('auth plain'):\n"
@@ -195,11 +222,12 @@ AUTH_NEW = """                    # request_raw keeps the case (see the receive-
                     elif request.startswith('auth '):
                         def _ask(prompt):
                             client_socket.send(prompt.encode())
-                            return client_socket.recv(4096).decode("utf-8", "replace")
+                            return client_socket.line().decode("utf-8", "replace")
 
                         _username, _password, auth_string, response = smtp_dialogue.authenticate(
                             request_raw, _ask, _ACCOUNTS.accept
                         )
+                        conversation.authenticated = response == smtp_dialogue.ACCEPTED
                         if auth_string:
                             log_credential(session_record.id, auth_string)
                             _emit_json_event(
@@ -282,6 +310,12 @@ def apply_replies(text):
     )
     handler = handler.replace("self.ehlo_response", "response")
     handler, sends = SEND_OLD.subn(SEND_NEW, handler)
+    handler = _apply(
+        handler,
+        "        session_uuid = str(uuid.uuid4())\n",
+        "        client_socket = smtp_dialogue.Lines(client_socket)\n        session_uuid = str(uuid.uuid4())\n",
+        "client socket",
+    )
     if sends < 9:
         raise SystemExit(f"json_log_patch.py: only {sends} sends found")
     return f"{before}    def _handle_client({handler}"
@@ -293,6 +327,8 @@ def main():
         return  # already patched
     text = _apply(text, IMPORTS_OLD, IMPORTS_NEW, "imports/logger block")
     text = _apply(text, RECEIVE_OLD, RECEIVE_NEW, "raw request receive")
+    text = _apply(text, START_OLD, START_NEW, "conversation")
+    text = _apply(text, COMMANDS_OLD, COMMANDS_NEW, "order of commands")
     text = _apply(text, AUTH_OLD, AUTH_NEW, "AUTH PLAIN credential capture")
     text = _apply(text, ENVELOPE_OLD, ENVELOPE_NEW, "MAIL FROM/RCPT TO envelope")
     text = _apply(text, BODY_OLD, BODY_NEW, "DATA body capture")

@@ -37,8 +37,9 @@ def bind(message_id):
     return bytes([0x30, 0x0C, 2, 1, message_id, 0x60, 7, 2, 1, 3, 4, 0, 0x80, 0])
 
 
-def search(message_id):
-    op = bytes.fromhex("04000a01000a0100020100020100010100870b") + b"objectClass" + b"\x30\x00"
+def search(message_id, base=b"", scope=0):
+    op = b"\x04" + bytes([len(base)]) + base + b"\x0a\x01" + bytes([scope])
+    op += bytes.fromhex("0a0100020100020100010100870b") + b"objectClass" + b"\x30\x00"
     return bytes([0x30, 5 + len(op), 2, 1, message_id, 0x63, len(op)]) + op
 
 
@@ -83,6 +84,16 @@ class LdapService(unittest.TestCase):
                 values[key[1].decode()] = [value.decode() for _, value in elements(members[1])]
             self.assertIn(values["defaultNamingContext"][0], values["namingContexts"])
             self.assertEqual(values["dnsHostName"], [self.service["serverName"]])
+
+    def test_any_other_search_asks_for_a_login(self):
+        for message_id in (1, 2, 3):
+            for base, scope in ((b"DC=nexusai,DC=local", 2), (b"DC=nexusai,DC=local", 0), (b"", 2)):
+                ((_, body),) = elements(self.answer(search(message_id, base, scope)))
+                number, (tag, result) = elements(body)
+                self.assertEqual((number, tag), ((2, bytes([message_id])), 0x65))
+                code, _, text = elements(result)
+                self.assertEqual(code, (0x0A, b"\x01"))
+                self.assertTrue(text[1].startswith(b"000004DC: ") and text[1].endswith(b"\0"))
 
     def test_an_unbind_gets_no_answer(self):
         self.assertEqual(self.answer(bytes.fromhex("30050201034200")), b"")

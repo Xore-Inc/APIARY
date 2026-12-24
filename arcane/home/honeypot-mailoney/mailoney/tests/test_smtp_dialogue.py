@@ -58,6 +58,77 @@ class Replies(unittest.TestCase):
         self.assertIsNone(dialogue.simple("HELP"))
 
 
+class Socket:
+    """A client that sends these packets and closes."""
+
+    def __init__(self, *packets):
+        self.packets = list(packets)
+        self.sendall = self.close = self.settimeout = None
+
+    def recv(self, size):
+        packet = self.packets.pop(0) if self.packets else b""
+        if len(packet) > size:
+            self.packets.insert(0, packet[size:])
+        return packet[:size]
+
+
+class ReadingLines(unittest.TestCase):
+    def test_several_commands_in_one_packet_and_one_in_several(self):
+        lines = dialogue.Lines(Socket(b"MAIL FROM:<a>\r\nRCPT TO:<b>\r\nDA", b"TA\r\n", b"rest"))
+        read = [lines.line() for _ in range(5)]
+        self.assertEqual(
+            read, [b"MAIL FROM:<a>\r\n", b"RCPT TO:<b>\r\n", b"DATA\r\n", b"rest", b""]
+        )
+
+    def test_a_line_without_an_end_is_cut(self):
+        lines = dialogue.Lines(Socket(b"x" * 5000))
+        self.assertEqual([len(lines.line()) for _ in range(3)], [dialogue.MAX_LINE, 904, 0])
+
+    def test_what_follows_a_message_is_the_next_command(self):
+        message = b"Subject: x\r\n\r\n..\r\nhello\r\n.\r\n"
+        whole = b"DATA\r\n" + message + b"QUIT\r\n"
+        for size in range(1, len(whole) + 1):
+            packets = [whole[at : at + size] for at in range(0, len(whole), size)]
+            lines = dialogue.Lines(Socket(*packets))
+            self.assertEqual(lines.line(), b"DATA\r\n")
+            body = b""
+            while not body.endswith(b"\r\n.\r\n"):
+                body += lines.recv(4096)
+            self.assertEqual((body, lines.line()), (message, b"QUIT\r\n"), size)
+
+    def test_an_empty_message(self):
+        lines = dialogue.Lines(Socket(b"DATA\r\n.\r\nQUIT\r\n"))
+        self.assertEqual(
+            [lines.line(), lines.recv(4096), lines.line()], [b"DATA\r\n", b".\r\n", b"QUIT\r\n"]
+        )
+
+
+class OrderOfCommands(unittest.TestCase):
+    def codes(self, *requests):
+        talk = dialogue.Conversation()
+        return [(talk.refuse(request) or "ok").split()[0] for request in requests]
+
+    def test_a_complete_mail_and_a_second_one(self):
+        mail = ("MAIL FROM:<a>", "RCPT TO:<b>", "rcpt to:<c>", "DATA")
+        self.assertEqual(self.codes("EHLO x", *mail, *mail, "QUIT"), ["ok"] * 10)
+
+    def test_commands_out_of_order(self):
+        requests = ("RCPT TO:<a>", "DATA", "MAIL FROM:<a>", "MAIL FROM:<a>", "DATA", "AUTH PLAIN", "RSET", "RCPT TO:<a>")  # fmt: skip
+        self.assertEqual(self.codes(*requests), ["503", "503", "ok", "503", "554", "503", "ok", "503"])  # fmt: skip
+
+    def test_incomplete_commands(self):
+        self.assertEqual(
+            self.codes("", "EHLO", "HELO ", "MAIL", "AUTH", "STARTTLS", "GET / HTTP/1.1"),
+            ["500", "501", "501", "501", "501", "502", "221"],
+        )
+
+    def test_a_second_login_after_success(self):
+        talk = dialogue.Conversation()
+        self.assertIsNone(talk.refuse("AUTH LOGIN"))
+        talk.authenticated = True
+        self.assertIn("already authenticated", talk.refuse("AUTH LOGIN"))
+
+
 class Logins(unittest.TestCase):
     def login(self, request, *lines, accept=lambda *_: False):
         client = Client(*lines)

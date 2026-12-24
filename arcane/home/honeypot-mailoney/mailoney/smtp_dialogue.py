@@ -1,16 +1,17 @@
 """SMTP replies for the mail decoy, in the form a Postfix server gives them.
 
 mailoney's own dialogue ends lines with a bare LF, marks the wrong line of the EHLO
-reply as the last one, offers AUTH LOGIN and STARTTLS without implementing them, and
-answers every login with the success code 235 and the text of a refusal. Clients that check any of this leave
-before they send something worth recording. json_log_patch.py wires these functions into
-core.py at image build.
+reply as the last one, offers PIPELINING, AUTH LOGIN and STARTTLS without implementing
+them, and answers every login with the success code 235 and the text of a refusal.
+Clients that check any of this leave before they send something worth recording.
+json_log_patch.py wires these functions into core.py at image build.
 """
 
 import base64
 import binascii
 import hashlib
 import os
+import re
 import secrets
 from pathlib import Path
 
@@ -27,8 +28,11 @@ EXTENSIONS = (
 ACCEPTED = "235 2.7.0 Authentication successful\n"
 REFUSED = "535 5.7.8 Error: authentication failed: authentication failure\n"
 CANCELLED = "501 5.7.0 Authentication aborted\n"
-UNKNOWN_MECHANISM = "535 5.7.8 Error: authentication failed: Invalid authentication mechanism\n"
+UNKNOWN_MECHANISM = "535 5.7.8 Error: authentication failed: no mechanism available\n"
+FORBIDDEN = "221 2.7.0 Error: I can break rules, too. Goodbye.\n"  # and the server hangs up
 QUEUE_ALPHABET = "0123456789ABCDEF"
+MAX_LINE = 4096
+END_OF_MESSAGE = re.compile(rb"\r?\n\.\r?\n")
 
 
 def wire(text):
@@ -71,6 +75,96 @@ def simple(request):
             else "501 5.5.4 Syntax: VRFY address\n"
         )
     return None
+
+
+class Lines:
+    """A client socket that is read line by line, as PIPELINING needs: several commands
+    can arrive in one packet, and one command in several."""
+
+    def __init__(self, client):
+        self.client, self.buffer, self.tail = client, b"", b"\r\n"
+        self.send, self.close, self.settimeout = client.sendall, client.close, client.settimeout
+
+    def line(self):
+        """The next line with its end; what is there when the client closes; at most MAX_LINE."""
+        while b"\n" not in self.buffer and len(self.buffer) < MAX_LINE:
+            data = self.client.recv(MAX_LINE)
+            if not data:
+                break
+            self.buffer += data
+        end = self.buffer.find(b"\n") + 1 or MAX_LINE
+        line, self.buffer = self.buffer[: min(end, MAX_LINE)], self.buffer[min(end, MAX_LINE) :]
+        return line
+
+    def recv(self, size):
+        """The next part of a message body. What follows the end of the message stays."""
+        data = self.buffer[:size] or self.client.recv(size)
+        self.buffer = self.buffer[size:]
+        seen = self.tail + data
+        end = END_OF_MESSAGE.search(seen)
+        if end is None:
+            self.tail = seen[-4:]
+            return data
+        self.buffer = seen[end.end() :] + self.buffer
+        kept = seen[len(self.tail) : end.end()]
+        self.tail = b"\r\n"
+        return kept
+
+
+class Conversation:
+    """The order of commands Postfix insists on."""
+
+    def __init__(self):
+        self.authenticated = False
+        self.reset()
+
+    def reset(self):
+        self.sender = self.recipient = False
+
+    def refuse(self, request):
+        """The error for a command that is incomplete or out of order, otherwise None."""
+        verb, _, argument = request.strip().partition(" ")
+        verb, argument = verb.lower(), argument.strip().lower()
+        if verb == "":
+            return "500 5.5.2 Error: bad syntax\n"
+        if verb in ("get", "post", "connect"):
+            return FORBIDDEN
+        if verb in ("ehlo", "helo"):
+            if not argument:
+                return f"501 Syntax: {verb.upper()} hostname\n"
+            self.reset()
+        elif verb == "rset":
+            self.reset()
+        elif verb == "starttls":
+            return "502 5.5.1 Error: command not implemented\n"
+        elif verb == "auth":
+            if self.authenticated:
+                return "503 5.5.1 Error: already authenticated\n"
+            if self.sender:
+                return "503 5.5.1 Error: MAIL transaction in progress\n"
+            if not argument:
+                return "501 5.5.4 Syntax: AUTH mechanism\n"
+        elif verb == "mail":
+            if self.sender:
+                return "503 5.5.1 Error: nested MAIL command\n"
+            if not argument.startswith("from:"):
+                return "501 5.5.4 Syntax: MAIL FROM:<address>\n"
+            self.sender = True
+        elif verb == "rcpt":
+            if not self.sender:
+                return "503 5.5.1 Error: need MAIL command\n"
+            if not argument.startswith("to:"):
+                return "501 5.5.4 Syntax: RCPT TO:<address>\n"
+            self.recipient = True
+        elif verb == "data":
+            if not self.recipient:
+                return (
+                    "554 5.5.1 Error: no valid recipients\n"
+                    if self.sender
+                    else "503 5.5.1 Error: need RCPT command\n"
+                )
+            self.reset()
+        return None
 
 
 def _decode(text):

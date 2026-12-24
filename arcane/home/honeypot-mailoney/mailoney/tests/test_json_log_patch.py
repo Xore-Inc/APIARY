@@ -186,7 +186,10 @@ class PatchApplication(unittest.TestCase):
                 *(f"            response = {old}" for _, old, _ in m.REPLIES),
                 "client_socket.send(self.ehlo_response.encode())",
                 "session_log.append(self.ehlo_response)",
+                "        session_uuid = str(uuid.uuid4())\n",
+                m.START_OLD,
                 m.RECEIVE_OLD,
+                m.COMMANDS_OLD,
                 m.AUTH_OLD,
                 m.ENVELOPE_OLD,
                 m.BODY_OLD,
@@ -209,11 +212,13 @@ class PatchApplication(unittest.TestCase):
             load_patch(target=self.target).main()
         return self.target.read_text()
 
-    def test_all_five_regions_replaced_exactly_once(self):
+    def test_every_region_replaced_exactly_once(self):
         result = self.patch()
         m = self.module
-        sent = [m.SEND_OLD.sub(m.SEND_NEW, new) for new in (m.AUTH_NEW, m.ENVELOPE_NEW)]
-        for new in (m.RECEIVE_NEW, m.BODY_NEW, *sent):
+        sent = [
+            m.SEND_OLD.sub(m.SEND_NEW, new) for new in (m.AUTH_NEW, m.ENVELOPE_NEW, m.COMMANDS_NEW)
+        ]
+        for new in (m.RECEIVE_NEW, m.BODY_NEW, m.START_NEW, *sent):
             self.assertEqual(result.count(new), 1)
         # IMPORTS and AUTH were fully rewritten or restructured -- none of
         # their OLD text survives contiguously.
@@ -224,7 +229,8 @@ class PatchApplication(unittest.TestCase):
         # ENVELOPE and BODY are extensions in place: NEW legitimately
         # contains OLD, so absence cannot be asserted -- exactly-one
         # occurrence of each injected call is what pins them instead.
-        self.assertEqual(result.count('"envelope", addr'), 1)
+        # The envelope event has two places: accepted, and refused out of order.
+        self.assertEqual(result.count('"envelope", addr'), 2)
         self.assertEqual(result.count('"mail-body", addr'), 1)
         # No stray double-patch artifacts anywhere.
         self.assertEqual(result.count(m.MARKER), 1)
@@ -254,8 +260,8 @@ class PatchApplication(unittest.TestCase):
         # cross-sensor consumers, and only ITS stamp carried a Z claim.
         result = self.patch()
         needle = '"timestamp": strftime("%Y-%m-%d %H:%M:%S")'
-        # The login branch and the plain commands behind it.
-        self.assertEqual(result.count(needle), 2, needle)
+        # The login branch, the plain commands behind it and a refused command.
+        self.assertEqual(result.count(needle), 3, needle)
 
     def test_idempotent_second_run_changes_nothing(self):
         first = self.patch()
