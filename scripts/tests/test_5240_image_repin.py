@@ -99,7 +99,8 @@ def test_a_pin_that_stays(repo, change, said):
     assert (said in text) if said else ("pin not moved" not in text)
 
 
-def test_held_images_stay_and_are_named(repo):
+def test_held_images_stay_and_are_named(repo, monkeypatch):
+    monkeypatch.setitem(repin.HOLD, "multipot", "a person moves it")
     write(repo, "swarm/stacks/m/stack.yml", f"image: {repin.REPOSITORY}multipot@{OLD}\n")
     head = commit(repo, "first")
     moved, text = repin.apply([row("multipot", head, head)], {"multipot": "src/m"}, repo)

@@ -797,8 +797,8 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # apiary-backend publishes the backend and the services adapter.
         # #5272 added the threat-cidrs-refresh row: a script loop, whose stack
         # healthcheck covers boot as well.
-        # Eleven fewer: apiary-sensors publishes the first batch of sensors.
-        self.assertEqual(len(rows), 37, "the build matrix changed size")
+        # 29 fewer: apiary-sensors publishes the sensors.
+        self.assertEqual(len(rows), 19, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
         # ghidra-statictools since #4740: no long-lived HTTP contract to probe,
         # but its evidence is compared with a baseline in the built image.
