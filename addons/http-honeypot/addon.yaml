@@ -18,10 +18,7 @@ stack:
   subnet: 10.200.10.0/24
   header: |
     #3593 (phase 6): the web decoy hp-http (http-honeypot) as a sensor stack,
-    pinned to the homeserver. Same container as the http-honeypot service in
-    arcane/home/honeypot-http/compose.yml, which stays defined as the rollback
-    (see README.md next to this file). api-honeypot, the second service of that
-    project, stays on Compose for now (one sensor at a time).
+    pinned to the homeserver. Same container as under Compose before.
 
     Differences a stack forces, and what covers them:
     - The port publishes in `mode: host` on every node address (Compose bound

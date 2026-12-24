@@ -67,12 +67,13 @@ const BACKFILL_PER_CYCLE: usize = 24;
 
 const SENSOR_LIST_CAP: usize = 60;
 
-/// Marks an `_all` fleet doc as counted over `EVENT_INDICES_AGG`, i.e.
-/// without Zeek's per-PDU Modbus log (#3908). `missing_buckets` treats a
-/// fleet doc without it as absent, so the hours written before the change
-/// are recomputed by the ordinary backfill instead of mixing both scopes in
-/// one 48 h KPI window for a day.
-const FLEET_SCOPE_FIELD: &str = "modbus_detail_excluded";
+/// Marks an `_all` fleet doc as counted the current way: its `logins` leave
+/// out the names RDP connections claim, and those are in `claimed_names`
+/// (#5051). `missing_buckets` treats a fleet doc without the field as absent,
+/// so the hours written before the change are recomputed by the ordinary
+/// backfill instead of mixing both scopes in one window. A change of what is
+/// counted takes a new field name.
+const FLEET_SCOPE_FIELD: &str = "claimed_names_apart";
 
 /// The `bucket` format of the coverage scan's terms keys: `bucket` is
 /// mapped as a date, so without an explicit format the keys come back as
@@ -200,9 +201,8 @@ fn family_clause(families: &[&str]) -> Value {
 }
 
 /// The `_all` fleet docs of the current scope: the coverage scan's own filter
-/// ([`coverage_scan_body`]) on the read side. A fleet doc from before the
-/// Modbus exclusion (#3908) counted a different set of events, so it reads as
-/// absent (the window is then not covered and the reader answers live)
+/// ([`coverage_scan_body`]) on the read side. A fleet doc
+/// without its marker counted other events, so it reads as absent (the window is then not covered and the reader answers live)
 /// instead of mixing two scopes into one window (#3929).
 fn fleet_clause() -> Value {
     json!({"bool": {"filter": [family_clause(&[FAMILY_ALL]), {"term": {FLEET_SCOPE_FIELD: true}}]}})
@@ -285,8 +285,7 @@ fn clean_exclusions() -> Vec<Value> {
     .unwrap_or_default()
 }
 
-/// One search over `EVENT_INDICES_AGG` (#3908: no per-PDU Modbus log)
-/// producing everything the `_all` slice
+/// One search over `EVENT_INDICES` producing everything the `_all` slice
 /// needs for one bucket: the plain events count (KPI parity) plus the
 /// logins count, and the #1677-excluded events count + per-sensor counts
 /// (heatmap parity).
@@ -301,16 +300,18 @@ async fn compute_fleet_slice(
         "query": {"range": {"@timestamp": {"gte": range_gte, "lt": range_lt}}},
         "aggs": {
             "logins": {"filter": crate::es::logins_filter()},
+            "claimed_names": {"filter": crate::es::claimed_names_filter()},
             "clean": {
                 "filter": {"bool": {"must_not": clean_exclusions()}},
                 "aggs": {"sensors": {"terms": {"field": "event.sensor", "size": SENSOR_LIST_CAP}}}
             }
         }
     });
-    let result = state.es.search_agg(body).await?;
+    let result = state.es.search(body).await?;
     Ok(json!({
         "events": result["hits"]["total"]["value"].as_u64().unwrap_or(0),
         "logins": result["aggregations"]["logins"]["doc_count"].as_u64().unwrap_or(0),
+        "claimed_names": result["aggregations"]["claimed_names"]["doc_count"].as_u64().unwrap_or(0),
         "clean_events": result["aggregations"]["clean"]["doc_count"].as_u64().unwrap_or(0),
         "sensors": kv_list_to_json(kv_list_from_buckets(&result["aggregations"]["clean"]["sensors"])),
     }))
@@ -475,7 +476,7 @@ async fn write_attack_bucket(state: &AppState, hour: DateTime<Utc>) -> anyhow::R
         "aggs": {"techs":
             {"terms": {"field": "honeypot.canonical_attck_techniques", "size": TECH_TERMS_CAP}}}
     });
-    let techs = kv_list_from_buckets(&state.es.search_agg(tech_body).await?["aggregations"]["techs"]);
+    let techs = kv_list_from_buckets(&state.es.search(tech_body).await?["aggregations"]["techs"]);
 
     let updated = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let operations: Vec<(String, String, Value)> = techs
@@ -530,7 +531,7 @@ async fn prune_old_buckets(state: &AppState, now: DateTime<Utc>) {
 /// #3908 fixed two things here. The terms keys of a date field are epoch
 /// millis unless a format is given, so `existing` used to stay empty, every
 /// hour read as missing and each cycle recomputed the newest 24 complete
-/// hours in full. And a fleet doc from before the Modbus exclusion is not
+/// hours in full. And a fleet doc without the current marker is not
 /// current, so it is backfilled like a missing one.
 fn coverage_scan_body(since_key: &str) -> Value {
     json!({

@@ -39,12 +39,10 @@ concurrency:
 
 jobs:
   # Executor routing ("homeserver first, GitHub-hosted fallback") -- the
-  # same ci-target decision quality.yml documents in full: trusted events
-  # (push to main, tags, workflow_dispatch; same-repo pull_request only
-  # when repo variable CI_HOMESERVER_PRS=true) may run on the homeserver,
-  # and only if a fresh ci-heartbeat canary proves a honeypot-ci runner
-  # actually executable right now. Fork pull_request runs never reach the
-  # box and land on GitHub-hosted exactly as before.
+  # same ci-target decision quality.yml documents in full: runs on main
+  # and on a release tag may run on the homeserver, and only if a fresh
+  # ci-heartbeat canary proves a honeypot-ci runner actually executable
+  # right now. Other branches and pull requests land on GitHub-hosted.
   #
   # Unlike quality.yml there is a single matrix job rather than PAIR twins:
   # every row is executor-agnostic (buildx builds and -- on non-PR events
@@ -63,6 +61,12 @@ jobs:
       actions: write
     with:
       ci_homeserver_prs: ${{ vars.CI_HOMESERVER_PRS || '' }}
+      # #5184: images are built on GitHub-hosted runners, on main as on pull
+      # requests. The CI accounts' own engines run the tests' containers;
+      # package installs inside an image build do not work there, because the
+      # hosts' endpoint protection answers them with a certificate the build
+      # does not know. Way back: remove this line.
+      force_github_hosted: ${{ 'true' }}
 
   # #4995: which images this run builds. Only those whose build context, list
   # entry or CI scripts changed since the PR's base or, on main, since the last
@@ -581,6 +585,11 @@ jobs:
           # override's warning. Throwaway and loopback-only; generated so
           # the value is obviously not a credential in the tree.
           token=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          # The trust modes stay unset, so their defaults are what boots:
+          # they need the dashboard's public key and an audience. The private
+          # half is never written anywhere.
+          public_key=$(openssl genpkey -algorithm ed25519 -outform DER \
+            | openssl pkey -inform DER -pubout -outform DER | base64 -w0)
           # #3700: run-scoped names (both smokes), so concurrent runs on one
           # self-hosted runner never trip the script's refuse-to-reuse guard.
           scripts/boot-smoke-image.sh \
@@ -590,6 +599,8 @@ jobs:
             --health-timeout 120 \
             --stub-es-env ELASTICSEARCH_URL \
             --env "SERVICE_TOKEN=$token" \
+            --env "ACTOR_ASSERTION_PUBLIC_KEY=$public_key" \
+            --env "IDENTITY_AUDIENCE=apiary-backend:smoke" \
             --expect-status 'backend liveness (/healthz)' /healthz 200 \
             --expect-json 'backend readiness against the stub ES (/readyz)' /readyz \
               'd["ready"] is True and d["cluster"] == "green"'

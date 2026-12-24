@@ -124,6 +124,13 @@ for arg in "$@"; do
   esac
 done
 
+# #5075: the stop and start steps below only know Compose projects. On a Swarm
+# host the sensors would keep writing into the directories being wiped.
+if ! $DRY && [[ "$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null)" != inactive ]]; then
+  echo "Refusing: this host runs Swarm stacks (or Docker didn't answer), which this script can't stop (#5075). Nothing was changed. --dry-run still works." >&2
+  exit 3
+fi
+
 # Default to all when no target given. Not "${#TARGETS[@]} -eq 0" -- on a
 # freshly `declare -A`'d array with nothing ever assigned into it yet, this
 # bash version's `set -u` treats ${#TARGETS[@]} itself as an unbound

@@ -6,7 +6,7 @@ The canarytoken live-fire audit had no list of origins it accepts, so every
 anomaly -- and each escalation re-derived the same wrong conclusion from the
 same observation: "no Adobe/Foxit-class reader is installed here, so this
 event is unexplained". Three review passes went that way before the premise
-was found to be false. Niklas' recollection on 2026-09-28 (#3450, closing
+was found to be false. The maintainer's recollection on 2026-09-28 (#3450, closing
 #2136's reader link) is that the 2026-08-17 PDF fire was opened by a
 browser's built-in PDF viewer, and browser-class viewers deliberately do not
 execute embedded JavaScript and never open the tracking URL.

@@ -4,18 +4,11 @@
 # Memory-only by design (no RDB, no AOF): a new task starts empty and signs
 # every user out once. That is also why there is one replica and stop-first.
 #
-# The dashboard (Xore-Inc/apiary-dashboard, Compose) does not join this
-# overlay. Its project's homeserver override (compose.honeynet.yml) runs
-# `oidc-sessions-relay`, a socat that answers as `oidc-sessions` on the
-# dashboard's private bridge and forwards to `dashboard-sessions_valkey:6379`
-# here, so the dashboard never depends on the swarm at boot (#3837). The
-# relay is the only member besides the task (apiary-overlay-attach starts it
-# after a dockerd restart). 6379 is never published: portbridge forwards that
-# public port to 10.8.0.2 for the decoys.
+# The `dashboard` stack joins this overlay and connects to
+# `dashboard-sessions_valkey:6379`. 6379 is never published: portbridge
+# forwards that public port to 10.8.0.2 for the decoys.
 #
-# The Compose Valkey in that project stays as the rollback (profile legacy,
-# container hp-apiary-dashboard-oidc-sessions kept stopped). README.md has
-# the cutover and the rollback.
+# README.md has the way back.
 services:
   valkey:
     image: valkey/valkey:9.2.2-alpine3.25@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a

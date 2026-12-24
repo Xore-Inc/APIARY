@@ -1,8 +1,6 @@
 # #3587: CAPE's MongoDB as a stack pinned to the homeserver, in place of the
 # Compose project `cape` (sandbox/cape/compose.yml, container
-# cape-cape-mongo-1). Same image, same data volume, same host port; the
-# Compose service stays there as the rollback under the legacy profile
-# (README.md).
+# cape-cape-mongo-1).
 #
 # CAPE itself (cape.service, cape-processor, cape-web) runs on the host and
 # reaches MongoDB on 127.0.0.1:27018 (capev2-overrides/conf/reporting.conf.d/

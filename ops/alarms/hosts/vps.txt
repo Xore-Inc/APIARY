@@ -4,3 +4,7 @@
 apiary-cf-origin-refresh.service
 apiary-container-watchdog.service
 apiary-manual-blackhole-pull.service
+dnf-automatic.service
+apiary-file-integrity.service
+apiary-ssh-rate.service
+apiary-ssh-signins.service

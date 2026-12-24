@@ -53,7 +53,7 @@ tooling images meant to always be fresh).
 
 Known deliberate `:latest` exceptions (each justified inline at its own
 `image:` line — read the comment there before "fixing" it):
-- (none for Keycloak any more: since #3824 `arcane/home/honeypot-keycloak/compose.yml`
+- (none for Keycloak any more: since #3824 `swarm/stacks/keycloak/stack.yml`
   pins `quay.io/keycloak/keycloak:<version>@sha256:…` like every other
   image, and a security release is applied by moving that pin -- see
   docs/KEYCLOAK-OPERATIONS.md §7.)

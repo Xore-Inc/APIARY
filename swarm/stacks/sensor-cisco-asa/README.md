@@ -18,28 +18,7 @@ custom credential headers redacted before the event is written).
 Re-pinned to sha256:7b799d02 (`sha-435300f`, #4150: X-Anyconnect-Platform kept
 in events, credentials still redacted).
 
-## Cutover
-
-1. `home-swarm-host-guard` is active with `tcp 8443` and `udp 500` in
-   `/etc/apiary/homeserver-swarm-host-ports.txt`.
-2. Stop the Compose service and keep the container as the rollback copy:
-   `docker stop hp-cisco-asa-honeypot` on the homeserver.
-3. `ops/swarm/stackctl.py ensure sensor-cisco-asa` (creation deploys).
-4. Prove:
-   - the task runs on `supermicro`, `healthy`;
-   - a request through the VPS (public 8443, portbridge) and a UDP IKE probe
-     through the VPS (public 500) land in `honeypot-v2` with a public
-     `honeypot.src_ip` on the TCP side;
-   - from the LAN, `nmap -Pn -p 8443 <homeserver LAN address>` is `filtered`,
-     and the guard's LOG/DROP counters for 8443 increase.
-
 ## Rollback
 
-```bash
-ops/swarm/stackctl.py pause sensor-cisco-asa   # scale to 0, GitOps gate closed
-# on the homeserver:
-docker start hp-cisco-asa-honeypot
-```
-
-`stackctl.py remove sensor-cisco-asa --yes` deletes the stack and its sync once
-the Compose service is serving again.
+The previous image digest: [`docs/BACKEND-DEPLOY.md`](../../../docs/BACKEND-DEPLOY.md),
+"Rollback".

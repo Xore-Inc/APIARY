@@ -659,8 +659,32 @@ output.elasticsearch:
   # Suricata events are split per event type (suricata-alert-*, suricata-dns-*,
   # suricata-flow-*, ...). EveBox reads the whole suricata-v2-* set through one
   # index prefix; the generic suricata-* data view still matches all of them.
+  #
+  # #4336: the three types that write tens of MB a day keep one index a day.
+  # Every other type (0-9 MB a day, and any type added later) gets one a month:
+  # daily, they took two of every three Suricata shards for a
+  # few MB each. `.01` as for Zeek below; suricata-60d keeps a month 30-60 days.
+  # The daily rules must stay above the monthly one: the first match wins.
   indices:
-    - index: "suricata-v2-%{[suricata.eve.event_type]}-%{+yyyy.MM.dd}"
+    - index: "suricata-v2-alert-%{+yyyy.MM.dd}"
+      when.and:
+        - equals:
+            logset: "suricata"
+        - equals:
+            suricata.eve.event_type: "alert"
+    - index: "suricata-v2-dns-%{+yyyy.MM.dd}"
+      when.and:
+        - equals:
+            logset: "suricata"
+        - equals:
+            suricata.eve.event_type: "dns"
+    - index: "suricata-v2-tls-%{+yyyy.MM.dd}"
+      when.and:
+        - equals:
+            logset: "suricata"
+        - equals:
+            suricata.eve.event_type: "tls"
+    - index: "suricata-v2-%{[suricata.eve.event_type]}-%{+yyyy.MM}.01"
       when.equals:
         logset: "suricata"
     # APIARY#4522: a canarytoken benchmark fire (the adapter sets
@@ -687,8 +711,8 @@ output.elasticsearch:
     # request records with a field set that overlaps nothing else here, and
     # they need their own retention: the decoys behind Traefik are quiet
     # (96 of 14 164 connections in a measured sample) but every one of those
-    # requests is invisible to every other sensor.
-    - index: "traefik-v1-%{+yyyy.MM.dd}"
+    # requests is invisible to every other sensor. Monthly: 4 MB a day (#4336).
+    - index: "traefik-v1-%{+yyyy.MM}.01"
       when.equals:
         logset: "traefik"
     # #1742/S5: Zeek is split per log type the same way Suricata is, so a
@@ -746,14 +770,14 @@ output.elasticsearch:
     # logset value kept on each document still answers which instance
     # answered. The BFF's named-event stream gets its own family. HTTP
     # request records and app events, not sensor data -- traefik-v1-*'s
-    # #1739 reasoning applies to each.
-    - index: "dashboard-backend-v1-%{+yyyy.MM.dd}"
+    # #1739 reasoning applies to each. Monthly: under 5 MB a day (#4336).
+    - index: "dashboard-backend-v1-%{+yyyy.MM}.01"
       when.equals:
         logset: "dashboard-backend"
-    - index: "dashboard-backend-v1-%{+yyyy.MM.dd}"
+    - index: "dashboard-backend-v1-%{+yyyy.MM}.01"
       when.equals:
         logset: "dashboard-backend-mounted"
-    - index: "dashboard-bff-v1-%{+yyyy.MM.dd}"
+    - index: "dashboard-bff-v1-%{+yyyy.MM}.01"
       when.equals:
         logset: "dashboard-bff"
 

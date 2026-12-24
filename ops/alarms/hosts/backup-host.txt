@@ -9,3 +9,9 @@ apiary-watch@main-health.service
 apiary-watch@nightly-images.service
 apiary-watch@base-image-repin.service
 apiary-alarm-collect.service
+apiary-watch@host-updates.service
+apiary-backup-restore-test.service
+dnf-automatic.service
+apiary-file-integrity.service
+apiary-malware-scan.service
+apiary-malware-scan-full.service

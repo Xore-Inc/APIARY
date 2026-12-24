@@ -13,14 +13,14 @@ dashboard cutover (#1628, completed 2026-08-22) — the Go dashboard is
 deleted from compose, and the TanStack Start + Rust tiers serve traffic.
 There is no runtime fallback and no profile gating left on the dashboard
 serving path (the dashboard project and, since #3592, the `backend-api` swarm
-stack; the old backend Compose projects keep only `legacy` rollback copies).
+stack; the old backend Compose projects are gone, #3956).
 Since 2026-10-30 the UI is Xore-Inc/apiary-dashboard (its own
 Arcane project); the in-repo `frontend-next` was removed in #3749. Other compose
 profiles still exist for optional/on-demand jobs and deprecated services
 elsewhere in the repo — `grep -rn 'profiles:' --include='*.yml'` finds
 all of them rather than this sentence trying to enumerate them and
 rotting again; as of this writing that turns up four distinct groups
-(`test`, `blackhole`, `file-extract`, `legacy`). `geoip-update` and
+(`test`, `canary`, `file-extract`, `legacy`). `geoip-update` and
 `threat-intel` were two of them until #4806 moved honeypot-init to the swarm
 stack `init`. `revdeck` used to be one of them until #4078 made that service
 default-on, and `mitm` until #3923 removed the sandbox compose's mitmproxy.
@@ -166,10 +166,10 @@ malware, and is reached by the scoring loops — never by a browser.
 | Store | Written by | Read by |
 |---|---|---|
 | `honeypot-v2-*` (data stream), ILM `honeypot-30d` | Filebeat + `geoip-honeypot` | all workers, dashboard, Kibana |
-| `suricata-*`, ILM `suricata-7d` | Filebeat | dashboard, workers, EveBox |
+| `suricata-*`: `alert`, `dns` and `tls` daily with ILM `suricata-7d`, every other type monthly with `suricata-60d` | Filebeat | dashboard, workers, EveBox |
 | `portbridge-v2-*`, ILM `portbridge-30d` | Filebeat | dashboard, zeek-proxy-attribution |
 | `zeek-v1-*` / `zeek-proxy-v1-*`, ILM `zeek-60d` / `zeek-proxy-60d` (`zeek` is `flattened`; the charted sub-fields are also copied to keyword `zeek_kw.*` in indices created since #3911) | Filebeat + `geoip-honeypot` | dashboard, attribution loop |
-| `traefik-v1-*`, ILM `traefik-30d` | Filebeat | dashboard |
+| `traefik-v1-*` (monthly), ILM `traefik-30d` | Filebeat | dashboard |
 | `dead-letter-honeypot*`, ILM `dead-letter-60d` | Elasticsearch itself (rejected docs) | dead-letters page, source-health |
 | `*-analysis-v1` (ghidra/sandbox/cape/revdeck/github), ILM `analysis-results-180d` | `backend-worker-importer` (read-only mirror) | identity worker, workbench |
 | `attackers-v1`, `campaigns-v1`, `attacker-clusters-v1`, `agent-intrusion-campaigns` | the corresponding loops | dashboard pages |
@@ -190,6 +190,13 @@ The three ILM names are policy *names*, not durations: `suricata-7d`,
 window, dead letters twice it; `suricata-7d` is named for its old 7-day default,
 #4321), so shrinking the knob shrinks retention for all of them
 ([STORAGE.md](STORAGE.md#retention-and-lifecycle) has the full set).
+
+Small families get one index per month (#3283, #4336): the low-volume Suricata
+types, `traefik-v1-*`, `dashboard-backend-v1-*` and `dashboard-bff-v1-*`. Their
+policies delete at twice the window, because a month's index is created on its
+first day, so their records stay between one and two windows. That keeps the
+projection in `tests/docs/test_3283_shard_budget.py` under its 750-shard budget
+at 30 days too (680; it was 926).
 
 Zeek indexes one index per log type per month (#3283), except
 `zeek-v1-conn-*`, which is daily (#3912) so the part of it that a 5 s
@@ -223,12 +230,9 @@ Two structural facts the diagram encodes deliberately, because both were
 got wrong in an earlier draft:
 
 - Only `auth-events-worker`, `llm-worker`, `ml-worker` and `vault-worker`
-  are top-level directories. `arcane/home/honeypot-attacker-identity-worker/`,
-  `-correlator-worker/`, `-payload-inventory-worker/` and
-  `-agent-intrusion-worker/` still exist as Arcane sync entries, but every
-  service in all four is `profiles: ["legacy"]` — retired under #1649,
-  defined only for rollback. The loops run as `WORKER_LOOPS` roles on the
-  dashboard's backend image, not as those stacks.
+  are top-level directories. Attacker identity, correlation, payload inventory and
+  agent intrusion run as `WORKER_LOOPS` roles of the backend image
+  (`swarm/stacks/backend-workers`).
 - The property that holds about sensor networking is that **no sensor
   stack joins the shared `honeynet` network** — each keeps its own
   (`cowrie_net`, `dionaea_net`, six `conpot_*_net`, `tanner_local`, …). A

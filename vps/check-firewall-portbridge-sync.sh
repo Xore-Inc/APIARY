@@ -1,6 +1,6 @@
 #!/bin/sh
 # #152: statically compares the public TCP/UDP ports portbridge actually
-# forwards (docker-compose.yml's RULES env var) against the ports
+# forwards (RULES in swarm/stacks/vps-portbridge/stack.yml) against the ports
 # honeypot-firewall.sh opens in ufw. These two lists drifted silently once
 # already -- RULES picked up new sensors as they were added, honeypot-
 # firewall.sh didn't, and nothing caught it until a docs pass noticed by
@@ -17,7 +17,7 @@
 set -eu
 
 repo_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-compose_file="${1:-$repo_dir/docker-compose.yml}"
+stack_file="${1:-$repo_dir/../swarm/stacks/vps-portbridge/stack.yml}"
 firewall_script="${2:-$repo_dir/honeypot-firewall.sh}"
 
 EXCEPTIONS=""
@@ -27,7 +27,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 
 extract_rules_ports() {
   proto="$1"
-  grep -oE 'RULES=[^"]*' "$compose_file" |
+  grep -oE 'RULES=[^"]*' "$stack_file" |
     sed 's/^RULES=//' |
     tr ' ' '\n' |
     grep "^${proto}:" |

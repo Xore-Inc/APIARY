@@ -23,7 +23,7 @@ INSTALL_HOSTNAME="<HOSTNAME>"
 GIT_REPO_URL="<GIT_REMOTE_URL>"          # e.g. git@github.com:<org>/apiary.git
 GIT_REF="main"
 
-# #1019: Xore/auth-backend, checked out separately for its presentation-only
+# #1019: Xore-Inc/auth-backend, checked out separately for its presentation-only
 # themes/apiary/ (the Keycloak login theme) -- .github/workflows/deploy.yml's
 # CI path does the equivalent with a second `actions/checkout`; this is
 # install-homeserver.sh's from-scratch-install equivalent.

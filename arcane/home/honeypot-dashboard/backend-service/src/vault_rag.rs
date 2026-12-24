@@ -271,7 +271,8 @@ pub async fn ask(State(state): State<AppState>, axum::extract::Query(query): axu
     let vector = match embed(&base, &embedding_model, &bounded_question).await {
         Ok(vector) => vector,
         Err(error) => {
-            return Json(json!({"available": false, "reason": format!("embedding the query failed: {error}")}));
+            tracing::warn!(%error, "vault question: embedding the query failed");
+            return Json(json!({"available": false, "reason": "embedding the query failed"}));
         }
     };
 
@@ -280,7 +281,10 @@ pub async fn ask(State(state): State<AppState>, axum::extract::Query(query): axu
     body["knn"]["num_candidates"] = json!(RETRIEVE_CANDIDATES);
     let result = match state.es.search_index(&[VAULT_SOURCE.index], body).await {
         Ok(result) => result,
-        Err(error) => return Json(json!({"available": false, "reason": error.to_string()})),
+        Err(error) => {
+            tracing::error!(error = %error, "vault question: note search failed");
+            return Json(json!({"available": false, "reason": "the note store is unavailable"}));
+        }
     };
     let hits: Vec<Value> = result["hits"]["hits"].as_array().cloned().unwrap_or_default();
     if hits.is_empty() {
@@ -295,7 +299,10 @@ pub async fn ask(State(state): State<AppState>, axum::extract::Query(query): axu
         let reason = format!("GPU busy or unreadable: no confirmed headroom for a {generation_model} completion right now");
         return match enqueue(&state, &generation_model, question).await {
             Ok(job_id) => Json(json!({"available": false, "reason": reason, "queued": true, "job_id": job_id})),
-            Err(error) => Json(json!({"available": false, "reason": format!("{reason}; enqueue also failed: {error}")})),
+            Err(error) => {
+                tracing::error!(%error, "vault question could not be queued");
+                Json(json!({"available": false, "reason": format!("{reason}; it could not be queued either")}))
+            }
         };
     }
 
@@ -316,7 +323,10 @@ pub async fn ask(State(state): State<AppState>, axum::extract::Query(query): axu
 
     match generate(&base, &generation_model, &keep_alive, &context, question).await {
         Ok(answer) => Json(json!({"available": true, "answer": answer, "citations": citations})),
-        Err(error) => Json(json!({"available": false, "reason": format!("generation failed: {error}")})),
+        Err(error) => {
+            tracing::warn!(%error, "vault question: generation failed");
+            Json(json!({"available": false, "reason": "generation failed"}))
+        }
     }
 }
 

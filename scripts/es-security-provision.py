@@ -4,15 +4,11 @@
 Runs as root on the homeserver. Reads ops/elasticsearch/security.json (roles
 and users, never passwords), keeps one generated password per user in
 /etc/apiary/es-security/users/<user>.pass (0600, created when missing, never
-printed), and PUTs every role and user through the shim's end-to-end TLS port
-(hp-elasticsearch-shim:9243, verified against the APIARY CA with SNI
-`elasticsearch`). The shim's address is the one on `apiary-es-clients` (then
-`honeypot-llm-data`); the Swarm overlay address is tried last because the host
-cannot reach it (#4328), and ES_PROVISION_ADDR=<host>:<port> still overrides.
-Since #4892 the shim is a stopped rollback copy: when it is not running, the
-tool runs itself in a throwaway container on the `apiary-es` overlay and talks
-to https://elasticsearch:9200 there (`overlay_command`), with the same files
-bind-mounted, so the passwords and curl configs land where they always did.
+printed), and PUTs every role and user over TLS, verified against the APIARY CA.
+Elasticsearch has no host port, so the tool runs itself in a throwaway container
+on the `apiary-es` overlay and talks to https://elasticsearch:9200 there
+(`overlay_command`), with the same files bind-mounted, so the passwords and curl
+configs land on the host. ES_PROVISION_ADDR=<host>:<port> skips the container.
 Idempotent: re-running re-applies the same definitions and passwords.
 
 Users flagged host_curlrc also get /etc/apiary/es-clients/<user>.curlrc
@@ -45,64 +41,6 @@ CLIENTS_DIR = Path(os.environ.get("ES_CLIENTS_DIR", "/etc/apiary/es-clients"))
 CA = os.environ.get("ES_CA_CERT", "/etc/apiary/es-ca.crt")
 SNI = "elasticsearch"
 
-
-# Networks the shim sits on, in the order a host process should try them. The
-# host's root namespace reaches the bridges (`apiary-es-clients` is the one every
-# consumer uses, `honeypot-llm-data` the llm-worker's) but not the Swarm overlay
-# `apiary-es`, whose address is only routable from inside the overlay. Docker
-# lists networks alphabetically, so the first address is the overlay's: taking
-# it dials an address nothing on the host can reach and times out (#4328).
-SHIM_NETWORK_PREFERENCE = ("apiary-es-clients", "honeypot-llm-data")
-SHIM_PORT = 9243
-CONNECT_TIMEOUT = 5
-
-
-def shim_candidates(networks: dict[str, dict]) -> list[tuple[str, str]]:
-    """(network, ip) pairs from `docker inspect` network settings, best first.
-
-    The preferred bridges come first in SHIM_NETWORK_PREFERENCE order, then any
-    other network by name; the overlay goes last, since the host cannot dial it.
-    Networks without an address (stopped container) are skipped.
-    """
-    named = [(name, (cfg or {}).get("IPAddress", "")) for name, cfg in networks.items()]
-    named = [(name, ip) for name, ip in named if ip]
-
-    def rank(item: tuple[str, str]) -> tuple[int, str]:
-        name = item[0]
-        if name in SHIM_NETWORK_PREFERENCE:
-            return (0, f"{SHIM_NETWORK_PREFERENCE.index(name):02d}")
-        return (2, name) if name == "apiary-es" else (1, name)
-
-    return sorted(named, key=rank)
-
-
-def pick_address(candidates: list[tuple[str, str]], connect=None) -> tuple[str, int]:
-    """The first candidate that accepts a TCP connection on the shim's TLS port.
-
-    Raises SystemExit naming every network and address that was dialled and why
-    it failed, so a run that cannot reach the shim says which addresses it tried
-    instead of dying later with a bare TimeoutError.
-    """
-    if not candidates:
-        raise SystemExit("hp-elasticsearch-shim has no address on any network (is it running?)")
-    connect = connect or (
-        lambda addr: socket.create_connection(addr, timeout=CONNECT_TIMEOUT).close()
-    )
-    tried = []
-    for network, ip in candidates:
-        try:
-            connect((ip, SHIM_PORT))
-        except OSError as exc:
-            tried.append(f"{network} {ip}:{SHIM_PORT} ({type(exc).__name__}: {exc})")
-            continue
-        return ip, SHIM_PORT
-    raise SystemExit(
-        "cannot reach hp-elasticsearch-shim from this host; dialled "
-        + "; ".join(tried)
-        + ". Run on the homeserver as root, or set ES_PROVISION_ADDR=<ip>:9243."
-    )
-
-
 # #4892: the pinned image the other ES host tools use on apiary-es
 # (sensor-freshness-watch.service); internal network, nothing is fetched.
 OVERLAY_NETWORK = "apiary-es"
@@ -111,16 +49,6 @@ OVERLAY_IMAGE = (
     "ghcr.io/xore-inc/base-python:3.15-alpine"
     "@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165"
 )
-
-
-def shim_running() -> bool:
-    out = subprocess.run(
-        ["docker", "inspect", "-f", "{{.State.Running}}", "hp-elasticsearch-shim"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return out.returncode == 0 and out.stdout.strip() == "true"
 
 
 def overlay_command(config: Path, flags: list[str]) -> list[str]:
@@ -148,20 +76,6 @@ def overlay_command(config: Path, flags: list[str]) -> list[str]:
         OVERLAY_IMAGE,
         "python3", "-I", "/w/es-security-provision.py", "--config", "/w/security.json", *flags,
     ]  # fmt: skip
-
-
-def shim_address() -> tuple[str, int]:
-    override = os.environ.get("ES_PROVISION_ADDR", "")
-    if override:
-        host, _, port = override.rpartition(":")
-        return host, int(port)
-    out = subprocess.run(
-        ["docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", "hp-elasticsearch-shim"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return pick_address(shim_candidates(json.loads(out or "{}")))
 
 
 class Es:
@@ -237,15 +151,16 @@ def main(argv: list[str] | None = None) -> int:
     if os.geteuid() != 0 and not os.environ.get("ES_SECURITY_USERS_DIR"):
         raise SystemExit("run as root (the password files are root 0600)")
     spec = json.loads(Path(args.config).read_text())
-    if not os.environ.get("ES_PROVISION_ADDR") and not shim_running():
-        # #4892: no shim, so run where `elasticsearch` resolves.
+    override = os.environ.get("ES_PROVISION_ADDR", "")
+    if not override:
+        # Run where `elasticsearch` resolves.
         USERS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
         CLIENTS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
         flags = [f for f, on in (("--bootstrap", args.bootstrap), ("--check", args.check)) if on]
         return subprocess.run(overlay_command(Path(args.config), flags), check=False).returncode
-    addr = shim_address()
+    host, _, port = override.rpartition(":")
     admin = None if args.bootstrap else basic("apiary-admin", password_for("apiary-admin"))
-    es = Es(addr, admin)
+    es = Es((host, int(port)), admin)
     failures = 0
     if args.check:
         for user in spec["users"]:

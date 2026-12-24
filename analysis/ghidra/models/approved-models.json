@@ -11,7 +11,7 @@
   "benchmark_version": "honeypot-stack-issue-158-v2",
   "manifest_version": 1,
   "runtime": {
-    "bump_policy": "#2062: this block must be updated in the same change that bumps docker-compose.ghidra.yml's ollama image tag (a plain dependency bump, e.g. #1407, is not enough). Re-run analysis/ghidra/benchmarks/evaluate-models.py against the new runtime and promote the result with `model-governance.py promote` before or alongside the compose edit. model-governance.py check-runtime compares the live container against exactly these four fields and reports drift (ollama_version_changed / ollama_image_reference_changed / ollama_image_id_changed / ollama_repo_digest_unknown) on any mismatch -- that is the intended loud signal, not a bug to silence by hand-editing this block without a fresh qualification report.",
+    "bump_policy": "#2062: this block must be updated in the same change that bumps swarm/stacks/llm/stack.yml's ollama image tag (a plain dependency bump, e.g. #1407, is not enough). Re-run analysis/ghidra/benchmarks/evaluate-models.py against the new runtime and promote the result with `model-governance.py promote` before or alongside the stack edit. model-governance.py check-runtime compares the live container against exactly these four fields and reports drift (ollama_version_changed / ollama_image_reference_changed / ollama_image_id_changed / ollama_repo_digest_unknown) on any mismatch -- that is the intended loud signal, not a bug to silence by hand-editing this block without a fresh qualification report.",
     "environment": {
       "OLLAMA_CONTEXT_LENGTH": "32768",
       "OLLAMA_KEEP_ALIVE": "30m",

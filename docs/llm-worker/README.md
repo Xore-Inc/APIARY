@@ -14,27 +14,26 @@ or the Internet:
 
 ```bash
 cp llm-worker/.env.example llm-worker/.env
-docker compose -f llm-worker/docker-compose.yml up -d --build
-docker exec hp-llm-worker python worker.py --selftest
-docker port hp-llm-worker  # empty
+docker compose -f llm-worker/docker-compose.yml --profile canary \
+  run --rm --build llm-worker python worker.py --selftest
 ```
 
 `LLM_DRY_RUN=true` is not the only guard. Captured-data mode also requires
 `LLM_ENABLED=true`, `LLM_ALLOW_CAPTURED_DATA=true`, at least one job flag, and
-the separate `docker-compose.captured-data.yml` network/volume grant. Setting
+the network and volume grants of the `llm-worker` stack. Setting
 an environment variable in the base stack cannot create a network path it does
 not have.
 
 ## Synthetic real-model canary
 
 Issue #83's first phase is a one-shot test of the pinned local model. It joins
-only the internal `honeypot-llm` network and has no Elasticsearch route or
+only the overlay `llm_ollama` and has no Elasticsearch route or
 capture mount:
 
 ```bash
 docker compose \
   -f llm-worker/docker-compose.yml \
-  -f llm-worker/docker-compose.synthetic-canary.yml \
+  -f llm-worker/docker-compose.synthetic-canary.yml --profile canary \
   up --build --abort-on-container-exit --exit-code-from llm-worker
 ```
 
@@ -93,7 +92,7 @@ severity floor, reports under `control` in the report, and fails the run.
 ```bash
 docker compose \
   -f llm-worker/docker-compose.yml \
-  -f llm-worker/docker-compose.synthetic-canary.yml \
+  -f llm-worker/docker-compose.synthetic-canary.yml --profile canary \
   run --rm --build llm-worker python -u worker.py --injection-suite
 ```
 
@@ -120,56 +119,19 @@ instead of being skipped as "nothing changed". Reports land in
 `/var/lib/honeypot-ghidra/injection-suite/` and are summarised in
 [`llm-injection-suite-record.md`](../llm-injection-suite-record.md).
 
-## Captured-data canary
+## The deployed worker
 
-Issue [#83](https://github.com/Xore/APIARY/issues/83) uses a narrower
-one-shot override for its authorized production U1 acceptance. It permits
-Elasticsearch and Ollama access, mounts no captured-payload directory, forces
-U2 and reports off, writes at most one session result, and exits:
+The stack [`swarm/stacks/llm-worker`](../../swarm/stacks/llm-worker/README.md) is
+the only definition that reads captured data. It joins `apiary-es` for
+Elasticsearch and `llm_ollama` (alias `ollama`) for the one Ollama instance
+measured by #144 and requalified/pinned by #158. It publishes no port and has no
+route to the Internet. It mounts only Cowrie downloads and retained inline
+scripts, read-only. Version 1 accepts regular text files no larger than 1 MiB,
+refuses symlinks and NUL-containing/binary data, and hashes content itself
+instead of trusting a filename.
 
-```bash
-docker compose \
-  -f llm-worker/docker-compose.yml \
-  -f llm-worker/docker-compose.production-session-canary.yml \
-  up --build --abort-on-container-exit --exit-code-from llm-worker
-```
-
-The override uses a 30-second keep-alive so idle unload is observable during
-acceptance. The production record is
+The one-shot production acceptance of #83 is recorded in
 [`docs/llm-production-canary-record.md`](../llm-production-canary-record.md).
-The broader captured-data override remains a separately reviewed grant for
-later U2 work:
-
-```bash
-docker compose \
-  -f llm-worker/docker-compose.yml \
-  -f llm-worker/docker-compose.captured-data.yml \
-  config --quiet
-```
-
-The override attaches the worker to the internal `honeypot-llm-data` network
-for Elasticsearch and to the attachable `llm_ollama` Swarm overlay (alias `ollama`)
-for the one Ollama instance measured by #144 and requalified/pinned by #158. The
-Ollama service moved into the Swarm stack (#3706), so `honeypot-llm` no longer
-carries it; the worker joins `llm_ollama` directly (B5b, #3941). The worker never joins the Internet-routable `honeynet` bridge and
-publishes no port. The override mounts only Cowrie downloads and retained
-inline scripts read-only. Version 1 accepts regular text files no larger than
-1 MiB, refuses symlinks and NUL-containing/binary data, and hashes content
-itself instead of trusting a filename.
-
-**The deployed entry point is a third file, not this one.**
-`arcane/manifests/home-production.json` points the `llm-worker` stack at
-`llm-worker/docker-compose.captured-data-deploy.yml` (#1751), not at
-`docker-compose.captured-data.yml`. The deploy file is a thin `include:`
-wrapper listing `docker-compose.yml` then `docker-compose.captured-data.yml`
-in that order, so the behaviour described above is what actually runs — but the
-network/mount/volume grant lives in the included file, not the deployed one.
-It exists because the captured-data authorization had been applied by hand and
-was in no tracked file, so an Arcane sync silently reverted the container to
-`synthetic-only` while `LLM_ALLOW_CAPTURED_DATA=true` stayed set (#1751); the
-`include` list is a single two-file entry rather than two entries because
-`include` does not override the way repeated `-f` does (#2225). Deleting the
-file returns the deployment to synthetic-only by design.
 
 ## Guardrails
 
