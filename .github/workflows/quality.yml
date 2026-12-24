@@ -932,6 +932,7 @@ jobs:
           # forever, which stopped every dionaea protocol, SMB included.
           python arcane/home/honeypot-dionaea/dionaea/tests/test_mssql_patch.py
           python arcane/home/honeypot-dionaea/dionaea/tests/test_mongo_patch.py
+          python arcane/home/honeypot-dionaea/dionaea/tests/test_mqtt_patch.py
 
       - name: "Dionaea libemu SIGFPE patch (#4013)"
         if: ${{ !cancelled() }}
