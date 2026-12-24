@@ -10,7 +10,7 @@ description: >-
   classifies and records every request.
 issues: [3593, 4112]
 image:
-  ref: ghcr.io/xore-inc/honeypot-snare@sha256:2e31a27cfaf30f411ecf2e51b962bb693033e827e27f33e4f9b3da5ae62bc109
+  ref: ghcr.io/xore-inc/honeypot-snare@sha256:2ac7129524b3e65a6aae0be3f4e32bd336110469afbb795eba7c58028597d2f9
   source: arcane/home/honeypot-tanner/snare
 stack:
   name: sensor-snare

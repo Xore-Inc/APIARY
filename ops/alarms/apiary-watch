@@ -55,6 +55,7 @@ case ${1:-} in
   main-health) exec python3 scripts/main-health-watch.py ;;
   # Starts the nightly full image build and the full scan, alarms when they fail.
   nightly-images) exec python3 scripts/nightly-image-build.py ;;
+  host-updates) exec python3 scripts/host-updates-watch.py ;;
   # GitHub Actions may not open pull requests here, so this host does it, for every
   # repository whose workflows push digest bumps (apiary-build, tools/bump-pr.sh).
   digest-bumps)

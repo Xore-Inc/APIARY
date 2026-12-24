@@ -73,6 +73,10 @@ SWARM_STACK_GLOBS = (
 # error, so this cannot rot into a silent allowlist.
 EXEMPT_CONTEXTS: dict[str, str] = {}
 
+# Images of ours that another repository publishes (#4111). A row here as well would
+# make two repositories push the same image.
+PUBLISHED_ELSEWHERE = {"endlessh-honeypot": "Xore-Inc/apiary-sensors"}
+
 COMPOSE_NAME = re.compile(r"^(docker-)?compose([.-].+)?\.ya?ml$")
 SKIP_DIRS = {"node_modules", "vendor", "__pycache__"}
 IMAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
@@ -328,10 +332,15 @@ def check_completeness(
                     "CI would publish a different image than compose builds"
                 )
 
+    errors += [
+        f"{image} has a row in {images_file}, but {repo} publishes it; remove the row"
+        for image, repo in PUBLISHED_ELSEWHERE.items()
+        if image in seen_images
+    ]
     for path in stack_files(root):
         for name, image in stack_images(path):
             m = OWN_IMAGE.match(image)
-            if m and m.group(1) not in seen_images:
+            if m and m.group(1) not in seen_images and m.group(1) not in PUBLISHED_ELSEWHERE:
                 errors.append(
                     f"{path.relative_to(root).as_posix()} service {name}: {IMAGE_PREFIX}{m.group(1)} "
                     f"has no row in {images_file}; CI no longer builds it"

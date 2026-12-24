@@ -22,7 +22,7 @@
 #   stays read-only and the task runs as 10001.
 services:
   llm-worker:
-    image: ghcr.io/xore-inc/honeypot-llm-worker@sha256:78586d2308c11031724004c9c0f198cbdfb26b8a29587f842b1e7c045f44354f
+    image: ghcr.io/xore-inc/honeypot-llm-worker@sha256:b2e1ab88d05cd5a5b3b5eeeeeede6abe89f3dc23423cf9071c50ec1d43f1df6c
     environment:
       LLM_ENABLED: "true"
       LLM_DRY_RUN: "false"

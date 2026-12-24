@@ -26,7 +26,7 @@ mapfile -t rows < <(awk -v role="$role" '{sub(/#.*/, "")} $1 == role {print $2, 
 install -d -m 0755 "$root" "$root/bin" "$root/scripts" "$root/arcane/manifests"
 install -m 0755 "$here/apiary-watch" "$root/apiary-watch"
 install -m 0755 "$here/bin/gh" "$root/bin/gh"
-install -m 0644 "$repo"/scripts/{container-memory,disk-usage,compose-drift,es-doc-count,feed-freshness,pcap-flow,ci-queue,main-health}-watch.py "$root/scripts/"
+install -m 0644 "$repo"/scripts/{container-memory,disk-usage,compose-drift,es-doc-count,feed-freshness,pcap-flow,ci-queue,main-health,host-updates}-watch.py "$root/scripts/"
 install -m 0644 "$repo/scripts/nightly-image-build.py" "$root/scripts/"
 # From apiary-build, at the commit modules/lock.json pins.
 PYTHONPATH="$repo/ops/swarm" python3 - "$repo" >"$root/scripts/bump-pr.sh" <<'PY'

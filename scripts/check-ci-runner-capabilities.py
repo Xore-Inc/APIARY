@@ -4,10 +4,10 @@
 #2223: frontend-next's Docker lockfile step carried the same workflow_dispatch
 opt-in `runs-on:` as the toolchain-only jobs, back when the self-hosted runner
 deliberately had no Docker -- a dispatched opt-in run paid checkout+setup+cache
-on the homeserver only to die on `docker: command not found`. #2565 later
-retired that no-docker design and granted the runner user docker-group
-membership (scripts/github-ci-runner/install-ci-runner.sh) specifically so
-Docker-bound checks like this one could route there. That fixed today's file,
+on the homeserver only to die on `docker: command not found`. The runner
+accounts now have a rootless engine of their own (#5184,
+scripts/github-ci-runner/provision-rootless-docker.sh, called by
+install-ci-runner.sh), so Docker-bound checks can route there. That fixed today's file,
 but nothing stopped the same class of drift from recurring the next time a
 step is added to a self-hosted-eligible job/row -- this pins the invariant in
 code instead of trusting review to keep catching it.
@@ -24,9 +24,9 @@ trigger a false positive):
    tool it guards is preinstalled on the runner host (#2565's host-provision
    list) so that branch is provably dead there.
 2. No self-hosted-eligible step may invoke `docker` unless
-   install-ci-runner.sh still grants the runner user docker-group membership
+   install-ci-runner.sh still sets up the account's own engine
    -- ties the workflow's assumption to the actual provisioning script, so a
-   future revert of that grant fails this check instead of failing silently
+   future revert of that setup fails this check instead of failing silently
    on the next dispatched run.
 
 "Self-hosted-eligible" means: a plain job whose `runs-on:` is the literal
@@ -127,7 +127,7 @@ def bare_sudo_violations(code: str) -> list[str]:
 def main() -> int:
     quality_text = QUALITY.read_text(encoding="utf-8")
     install_text = INSTALL_CI_RUNNER.read_text(encoding="utf-8")
-    docker_granted = "usermod -aG docker" in install_text
+    docker_granted = '/provision-rootless-docker.sh" "$RUNNER_USER"' in install_text
 
     failures: list[str] = []
     blocks = eligible_blocks(quality_text)
@@ -139,8 +139,8 @@ def main() -> int:
         if DOCKER_RE.search(code) and not docker_granted:
             failures.append(
                 f"{label}: step invokes docker, but "
-                f"{INSTALL_CI_RUNNER.relative_to(ROOT)} no longer grants the "
-                "runner user docker-group membership -- the self-hosted "
+                f"{INSTALL_CI_RUNNER.relative_to(ROOT)} no longer sets "
+                "up the account's own engine -- the self-hosted "
                 "runner cannot run this job's docker step (#2223)"
             )
 
@@ -151,7 +151,7 @@ def main() -> int:
         print(
             "\nEvery job/matrix-row whose runs-on carries the self-hosted "
             "opt-in must only require capabilities the runner actually has "
-            f"(docker: {'granted' if docker_granted else 'NOT granted'} via "
+            f"(docker: {'own engine' if docker_granted else 'none'} via "
             f"{INSTALL_CI_RUNNER.relative_to(ROOT)}; sudo: never, by design). "
             "Route the job to ubuntu-latest instead, or guard the capability "
             "behind a `command -v ... || { ... }` presence check the way the "
@@ -162,7 +162,7 @@ def main() -> int:
 
     print(
         f"{len(blocks)} self-hosted-eligible job(s)/row(s) checked -- no "
-        f"capability mismatch (docker granted={docker_granted}, no "
+        f"capability mismatch (own engine={docker_granted}, no "
         "unconditional sudo)"
     )
     return 0

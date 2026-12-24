@@ -4,11 +4,9 @@
 # tanner_phpox) as a stack pinned to the homeserver. Same containers as under
 # Compose before.
 #
-# What stays Compose: tanner_docker, the disposable nested Docker daemon the
-# Docker-backed emulators use. It is `privileged`, which a swarm service can't
-# express, so it stays a service of the Arcane project honeypot-tanner and
-# joins this stack's attachable `sandbox` overlay as `tanner_docker`
-# (DOCKER_HOST below). Only tanner joins `sandbox`.
+# The containers of the Docker-backed emulators run in a small VM (#5201,
+# ops/emulator-vm); tanner reaches its engine over the mounted socket. The
+# `sandbox` overlay is still there for the Compose service it replaces.
 #
 # Names the services keep, so tanner/config.yaml is unchanged: in a stack, a
 # service answers by its own short name on every network it joins
@@ -38,7 +36,7 @@
 #   overlay only (#4629).
 services:
   tanner:
-    image: ghcr.io/xore-inc/honeypot-tanner@sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643
+    image: ghcr.io/xore-inc/honeypot-tanner@sha256:80a582a9279bca7fb7e6bb07394f6848aad25532d65ccf8b0594ea4fcb296a2b
     read_only: true
     cap_drop:
     - ALL
@@ -55,7 +53,7 @@ services:
 
       '
     environment:
-      DOCKER_HOST: tcp://tanner_docker:2375
+      DOCKER_HOST: unix:///run/apiary-emulator/docker.sock
     volumes:
     - type: bind
       source: /opt/stacks/apiary/logs/tanner
@@ -63,6 +61,10 @@ services:
     - type: bind
       source: /opt/stacks/apiary/state/init-markers
       target: /markers
+      read_only: true
+    - type: bind
+      source: /run/apiary-emulator/engine
+      target: /run/apiary-emulator
       read_only: true
     - type: tmpfs
       target: /tmp/tanner
@@ -119,7 +121,7 @@ services:
         apiary.pause: never
         apiary.pause.reason: event sink of snare, NEVER in scripts/honeypot-pause.sh
   tanner_api:
-    image: ghcr.io/xore-inc/honeypot-tanner@sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643
+    image: ghcr.io/xore-inc/honeypot-tanner@sha256:80a582a9279bca7fb7e6bb07394f6848aad25532d65ccf8b0594ea4fcb296a2b
     read_only: true
     cap_drop:
     - ALL
@@ -179,7 +181,7 @@ services:
         apiary.pause: never
         apiary.pause.reason: part of the tanner group, NEVER in scripts/honeypot-pause.sh
   tanner_web:
-    image: ghcr.io/xore-inc/honeypot-tanner@sha256:dd882c9e062d4da9513dd0f524c129fe140b10ea1e90a3503b4ffc90ec4aa643
+    image: ghcr.io/xore-inc/honeypot-tanner@sha256:80a582a9279bca7fb7e6bb07394f6848aad25532d65ccf8b0594ea4fcb296a2b
     read_only: true
     cap_drop:
     - ALL

@@ -46,7 +46,7 @@ docs/MODALS.md # retired by #2367; era plan citation
 analysis/ghidra/ghidra_analyze.py # deleted under #107; the roadmap row itself says so
 docs/DASHBOARD-UI-REDESIGN-GUIDE.md # retired; era roadmap citation
 analysis/scan_samples.py # removed; security-fixes narrates the deletion
-vps/forward-auth/ # moved to Xore/auth-backend; security-fixes narrates the move
+vps/forward-auth/ # moved to Xore-Inc/auth-backend; security-fixes narrates the move
 ml-worker/models/embedder.py # #67-era module no longer in the tree; acceleration record kept as era doc
 .github/workflows/analyze.yml # superseded section (#107); the workflow lived in a different repo
 .claude/settings.local.json # untracked local settings / content inside upstream release assets

@@ -467,6 +467,8 @@ fn portbridge_row(src: &Value) -> EventRow {
         proto: String::new(),
         headline: crate::event_detail::headline_of(&detail),
         detail,
+        // No rule reads the relay's own records.
+        reading: None,
         session: String::new(),
         // portbridge docs carry no honeypot.* namespace, so every pivot
         // extraction comes back empty — harmless and correct.

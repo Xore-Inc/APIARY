@@ -464,7 +464,7 @@ pub async fn get_definition(
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
         (status = 409, description = "The record changed since the revision the caller presented.", body = String, content_type = "text/plain"),
         (status = 415, description = "The `Content-Type` is not `application/json`; the extractor refused the body before the handler ran.", body = String, content_type = "text/plain"),
-        (status = 422, description = "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an unresolvable scope or an unexpected storage failure).", body = String, content_type = "text/plain"),
+        (status = 422, description = "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an invalid definition; a failing store is a 502).", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
@@ -497,7 +497,7 @@ pub async fn create_definition(
         (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
         (status = 409, description = "The record changed since the revision the caller presented.", body = String, content_type = "text/plain"),
         (status = 415, description = "The `Content-Type` is not `application/json`; the extractor refused the body before the handler ran.", body = String, content_type = "text/plain"),
-        (status = 422, description = "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an unresolvable scope or an unexpected storage failure).", body = String, content_type = "text/plain"),
+        (status = 422, description = "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an invalid definition; a failing store is a 502).", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
@@ -527,7 +527,7 @@ pub async fn replace_definition(
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
-        (status = 422, description = "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an unresolvable scope or an unexpected storage failure).", body = String, content_type = "text/plain"),
+        (status = 422, description = "Well-formed but unprocessable. Two causes, both text/plain: the Json<T> extractor refused the body before the handler ran, or the route's own domain check rejected the reference it was asked to resolve (the reports store answers this for an invalid definition; a failing store is a 502).", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
@@ -567,7 +567,9 @@ pub async fn delete_generated(
 }
 
 fn map_store_error(message: String) -> (StatusCode, String) {
-    if message.contains("no report definition with this id") {
+    if message == reports_store::STORE_UNAVAILABLE {
+        (StatusCode::BAD_GATEWAY, message)
+    } else if message.contains("no report definition with this id") {
         (StatusCode::NOT_FOUND, message)
     } else if message.contains("limit reached") || message.contains("changed concurrently") {
         (StatusCode::CONFLICT, message)

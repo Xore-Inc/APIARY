@@ -17,7 +17,8 @@ It also watches the dashboard's page snapshots (`page-rollup-v1`, #5000): the
 backend worker rewrites every one each 5 minutes, and a page whose snapshot
 stops being renewed fails quietly, with a warning in the worker's log and an
 ever older or slower page. A snapshot older than MAX_SNAPSHOT_AGE_MIN is a
-finding. If a page was retired on purpose, delete its document.
+finding. The worker removes the documents of pages it no longer has (#5132),
+so what is reported here is a page it still should be writing.
 
 Exit status: 0 all fresh; 1 at least one stale or missing
 sensor or snapshot, or Elasticsearch could not be read (a run that could not read the

@@ -789,6 +789,10 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # healthcheck covers boot); 53 since #3956 removed the
         # last three retired Go workers. If this fails, the matrix moved: check the
         # new row before bumping it.
+        # One fewer since #4111: apiary-sensors publishes endlessh. 53 since
+        # #5167 added the keycloak-relay row: long-lived, but one nginx with one
+        # configuration, which its own build loads (`nginx -t`); its stack
+        # healthcheck covers boot, so it is not smoked.
         self.assertEqual(len(rows), 53, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
         self.assertEqual(smoked, {"backend-service"})

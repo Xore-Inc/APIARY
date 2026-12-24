@@ -160,6 +160,35 @@ class RecorderTest(unittest.TestCase):
             recorder.record("../../etc/x.service", 0)
 
 
+class InstallerTest(unittest.TestCase):
+    def test_keeps_entries_of_other_installers_and_drops_its_own_old_ones(self) -> None:
+        script = (ALARMS / "install-unit-alarm.sh").read_text()
+        functions = script[script.index("services() {") : script.index("# systemd may not run")]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for unit in ("ours", "left"):
+                (root / f"{unit}.service.d").mkdir()
+                (root / f"{unit}.service.d/10-apiary-alarm.conf").touch()
+            (root / "wanted").write_text("# list\nours.service\nnew.service  # soon\n")
+            (root / "live").write_text(
+                "# list\nours.service\nleft.service\nnew.service\nother.service their.timer"
+            )
+            out = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", functions + '\nothers "$wanted"'],
+                env={
+                    **os.environ,
+                    "systemd": folder,
+                    "list": str(root / "live"),
+                    "wanted": str(root / "wanted"),
+                    "dropin": "10-apiary-alarm.conf",
+                },
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        self.assertEqual(out, "other.service their.timer\n")
+
+
 class WatchTest(unittest.TestCase):
     def rows(self) -> list[list[str]]:
         lines = (ALARMS / "watches.txt").read_text().splitlines()

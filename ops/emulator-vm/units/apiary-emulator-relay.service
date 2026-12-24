@@ -1,0 +1,25 @@
+[Unit]
+Description=Pass the emulator VM's engine socket on over vsock (ops/emulator-vm)
+Requires=apiary-emulator-relay.socket
+After=apiary-emulator-relay.socket
+
+[Service]
+ExecStart=/usr/local/libexec/apiary-emulator-vm relay
+Restart=always
+RestartSec=2
+DynamicUser=yes
+RestrictAddressFamilies=AF_UNIX AF_VSOCK
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+SystemCallFilter=@system-service
+MemoryMax=256M
+TasksMax=600

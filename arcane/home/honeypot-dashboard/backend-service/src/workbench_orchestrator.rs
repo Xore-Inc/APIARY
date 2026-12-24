@@ -38,8 +38,9 @@ use serde_json::{json, Value};
 
 use crate::host_fs::{host, ListFilter, Root};
 use crate::result_envelope;
-use crate::payload_kind::{classify_payload_sized, PayloadClassification};
+use crate::payload_kind::PayloadClassification;
 use crate::payload_paths::resolve_payload;
+use crate::caller_limits::ShareError;
 use crate::sandbox_submit::{create_request_marker_with, sandbox_request_root};
 use crate::workbench_domain::{self, WorkbenchChild, WorkbenchRun, WorkbenchSelection};
 use crate::AppState;
@@ -468,8 +469,11 @@ fn submit_child(
             Ok(())
         }
         "ghidra" => {
-            create_marker(Root::GhidraRequests, hash)
-                .map_err(|e| format!("Ghidra request spool unavailable: {e}"))?;
+            crate::caller_limits::queue_ghidra(&marker_run.owner, hash, || create_marker(Root::GhidraRequests, hash))
+                .map_err(|refused| match refused {
+                    ShareError::Full => refused.to_string(),
+                    ShareError::Queue(e) => format!("Ghidra request spool unavailable: {e}"),
+                })?;
             child.target_hash = hash.to_string();
             child.state = "queued".into();
             child.reason = "waiting for the host-side Ghidra worker".into();
@@ -525,8 +529,11 @@ fn submit_child(
             if classification.platform != "Windows" || !classification.dynamic {
                 return Err("payload is not compatible with the Windows detonation route".into());
             }
-            create_marker(sandbox_request_root("ghosts"), hash)
+            // The marker names its run, so a second run of the target is
+            // refused while it waits and a cancel removes this run's own.
+            create_marker_with_body(sandbox_request_root("ghosts"), hash, &run_body("windows-ghosts"))
                 .map_err(|e| format!("GHOSTS sandbox request spool unavailable: {e}"))?;
+            child.target_hash = hash.to_string();
             child.state = "queued".into();
             child.reason = "waiting for the WAN-permitted GHOSTS sandbox handoff".into();
             child.cancelable = true;
@@ -625,6 +632,8 @@ pub struct CreateRunRequest {
 
 pub enum CreateRunError {
     Validation(String),
+    /// The account has started as many runs as it may for now.
+    Limited(crate::caller_limits::Limited),
     NotFound,
     Storage(anyhow::Error),
 }
@@ -653,9 +662,9 @@ pub async fn create_run(
                 return Err(CreateRunError::Validation("invalid payload hash".into()));
             }
             let payload = resolve_payload(&hash).map_err(|_| CreateRunError::NotFound)?;
-            let (head, total_size) = crate::payload_paths::read_payload_head_with_size(&payload)
+            let (classification, ..) = crate::payload_paths::classify_captured(&payload)
                 .map_err(|_| CreateRunError::Validation("captured payload is unreadable".into()))?;
-            (hash, classify_payload_sized(&head, total_size))
+            (hash, classification)
         }
     };
     let url_run = url_target.is_some();
@@ -828,7 +837,7 @@ pub async fn create_run(
         .map_err(CreateRunError::Storage)?;
     if count >= workbench_domain::MAX_RUNS {
         return Err(CreateRunError::Validation(
-            "analysis run retention limit reached; archive old dashboard state before creating more runs".into(),
+            "analysis run retention limit reached; runs leave the store when their auto-delete date passes".into(),
         ));
     }
     let owned = crate::workbench_es::count_runs_for_owner(&state.es, &request.owner)
@@ -838,6 +847,19 @@ pub async fn create_run(
         return Err(CreateRunError::Validation(
             "this account has reached its analysis run limit; archive old runs before creating more".into(),
         ));
+    }
+
+    // Archived runs stay in the store, so they count toward the account's
+    // share of it: one account cannot take the whole store.
+    let retained = crate::workbench_es::count_retained_runs_for_owner(&state.es, &request.owner)
+        .await
+        .map_err(CreateRunError::Storage)?;
+    if retained >= workbench_domain::MAX_RETAINED_PER_OWNER {
+        return Err(CreateRunError::Validation(format!(
+            "this account holds {retained} stored runs, archived ones included, and may hold at most {}; \
+             runs leave the store when their auto-delete date passes",
+            workbench_domain::MAX_RETAINED_PER_OWNER
+        )));
     }
 
     let now = chrono::Utc::now().to_rfc3339();
@@ -866,6 +888,7 @@ pub async fn create_run(
     let mut marker_run = crate::run_options::MarkerRun::new(&run_id, &run_expires_at, chrono::Utc::now());
     marker_run.url = url_target.clone();
     marker_run.tools = tools.clone();
+    marker_run.owner = request.owner.clone();
     let mut children = Vec::with_capacity(selections.len());
     for selection in &selections {
         let analyzer = workbench_domain::analyzer_by_id(&registry, &selection.analyzer_id);
@@ -1694,9 +1717,7 @@ pub async fn child_action(
                 } else {
                     let payload = resolve_payload(&run.payload_sha256)
                         .map_err(|_| "captured payload not found".to_string())?;
-                    let (head, total_size) =
-                        crate::payload_paths::read_payload_head_with_size(&payload).map_err(|e| e.to_string())?;
-                    classify_payload_sized(&head, total_size)
+                    crate::payload_paths::classify_captured(&payload).map_err(|e| e.to_string())?.0
                 };
                 let now = chrono::Utc::now();
                 {
@@ -1717,9 +1738,7 @@ pub async fn child_action(
                     child.cancelable = false;
                 }
                 let hash = run.payload_sha256.clone();
-                let mut marker_run = crate::run_options::MarkerRun::new(&run.id, &run.expires_at, chrono::Utc::now());
-                marker_run.url = run.url.clone();
-                marker_run.tools = run.tools.clone();
+                let marker_run = retry_marker_run(run);
                 let child = &mut run.children[index];
                 // No YARA fetch on retry — see this file's module doc
                 // comment and fetch_yara_matches' own comment for why.
@@ -1735,6 +1754,15 @@ pub async fn child_action(
         Ok(true)
     })
     .await
+}
+
+/// The stored run as its retried child's request sees it.
+fn retry_marker_run(run: &WorkbenchRun) -> crate::run_options::MarkerRun {
+    let mut marker_run = crate::run_options::MarkerRun::new(&run.id, &run.expires_at, chrono::Utc::now());
+    marker_run.url = run.url.clone();
+    marker_run.tools = run.tools.clone();
+    marker_run.owner = run.owner.clone();
+    marker_run
 }
 
 /// How many runs one pass will reconcile.
@@ -2424,6 +2452,124 @@ mod tests {
             "summary did not reflect the YARA-boosted risk score: {}",
             child.summary
         );
+    }
+
+    fn spool(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("wb-spool-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn queued_child(analyzer_id: &str) -> WorkbenchChild {
+        WorkbenchChild { analyzer_id: analyzer_id.into(), state: "queued".into(), ..new_deterministic_child() }
+    }
+
+    fn marker_run(run_id: &str, owner: &str) -> crate::run_options::MarkerRun {
+        let mut run = crate::run_options::MarkerRun::new(run_id, "", chrono::Utc::now());
+        run.owner = owner.into();
+        run
+    }
+
+    #[test]
+    fn a_ghosts_request_belongs_to_one_run_and_names_its_target() {
+        let _guard = PAYLOAD_DIRS_LOCK.lock().unwrap();
+        let dir = spool("ghosts");
+        // SAFETY: serialized by PAYLOAD_DIRS_LOCK above.
+        unsafe { std::env::set_var("GHOSTS_SANDBOX_REQUEST_DIR", &dir) };
+        let hash = "e".repeat(64);
+        let classification = classify_payload(b"MZ\x90\x00");
+        let submit = |run_id: &str| {
+            let mut child = queued_child("windows-ghosts");
+            let result = submit_child(&hash, &classification, &mut child, &[], &marker_run(run_id, "alice"));
+            (result, child)
+        };
+        let (first, first_child) = submit("run_first");
+        let (second, second_child) = submit("run_second");
+        let marker = std::fs::read_to_string(dir.join(format!("{hash}.request"))).unwrap_or_default();
+        unsafe { std::env::remove_var("GHOSTS_SANDBOX_REQUEST_DIR") };
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert!(first.is_ok(), "{first:?}");
+        // The cancel guard matches on the child's target.
+        assert_eq!(first_child.target_hash, hash);
+        assert!(marker.contains("run_first"), "the marker names its run: {marker:?}");
+        // So a second run cannot come to depend on a request the first may remove.
+        assert!(second.unwrap_err().contains("already waiting"));
+        assert!(second_child.target_hash.is_empty());
+    }
+
+    #[test]
+    fn one_accounts_runs_cannot_take_the_whole_ghidra_queue() {
+        let _guard = PAYLOAD_DIRS_LOCK.lock().unwrap();
+        let dir = spool("ghidra-share");
+        // SAFETY: serialized by PAYLOAD_DIRS_LOCK above.
+        unsafe { std::env::set_var("GHIDRA_REQUEST_DIR", &dir) };
+        let classification = classify_payload(b"MZ\x90\x00");
+        let submit = |n: usize, owner: &str| {
+            let hash = format!("{n:064x}");
+            submit_child(&hash, &classification, &mut queued_child("ghidra"), &[], &marker_run("run_x", owner))
+        };
+        let share = crate::caller_limits::GHIDRA_WAITING_PER_CALLER;
+        for n in 0..share {
+            submit(n, "queue-filler").expect("within the share");
+        }
+        let refused = submit(share, "queue-filler");
+        let other = submit(share + 1, "another-account");
+        unsafe { std::env::remove_var("GHIDRA_REQUEST_DIR") };
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert!(refused.unwrap_err().contains("already waiting"));
+        assert!(other.is_ok(), "{other:?}");
+    }
+
+    /// A retried request is its owner's, like the first one: it counts toward
+    /// the same share of the queue.
+    #[test]
+    fn a_retried_request_keeps_the_runs_owner() {
+        let run = WorkbenchRun { id: "run_x".into(), owner: "alice".into(), ..Default::default() };
+        let marker_run = retry_marker_run(&run);
+        assert_eq!((marker_run.run_id.as_str(), marker_run.owner.as_str()), ("run_x", "alice"));
+    }
+
+    #[test]
+    fn archived_runs_count_toward_the_accounts_share_of_the_store() {
+        let _guard = PAYLOAD_DIRS_LOCK.lock().unwrap();
+        let dir = spool("retained");
+        let hash = "f".repeat(64);
+        std::fs::write(dir.join(&hash), b"#!/bin/sh\necho hi\n").unwrap();
+        // SAFETY: serialized by PAYLOAD_DIRS_LOCK above.
+        unsafe { std::env::set_var("PAYLOAD_DIRS", &dir) };
+        let limit = workbench_domain::MAX_RETAINED_PER_OWNER;
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let answer = runtime.block_on(async {
+            use crate::caller_limits_router_tests::{state, store};
+            let state = state(&store(limit as u64, limit).await);
+            let request = CreateRunRequest {
+                payload_sha256: hash.clone(),
+                target_url: String::new(),
+                url_mode: String::new(),
+                tools: Vec::new(),
+                owner: "archiver".into(),
+                recipe_id: String::new(),
+                recipe_revision: 0,
+                recipe_name: String::new(),
+                analyzers: vec![WorkbenchSelection { analyzer_id: "deterministic".into(), ..Default::default() }],
+                privacy: Default::default(),
+                repeats: None,
+            };
+            create_run(&state, request).await
+        });
+        unsafe { std::env::remove_var("PAYLOAD_DIRS") };
+        std::fs::remove_dir_all(&dir).ok();
+
+        match answer {
+            Err(CreateRunError::Validation(message)) => {
+                assert!(message.contains("archived ones included"), "{message}")
+            }
+            Err(CreateRunError::Storage(error)) => panic!("storage: {error}"),
+            Err(_) => panic!("refused for another reason"),
+            Ok((run, _)) => panic!("queued {}", run.id),
+        }
     }
 
     #[test]

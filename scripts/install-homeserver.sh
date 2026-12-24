@@ -1338,10 +1338,10 @@ step_arcane_import_stacks() {
 # #1019: arcane/home/honeypot-keycloak/compose.yml's realm-template mount was fixed to an
 # absolute /opt/stacks/apiary path, but the login theme
 # (KEYCLOAK_THEME_DIR, default /var/dockge/stacks/honeypot-keycloak/theme/
-# apiary) isn't part of this repo at all -- it's Xore/auth-backend's
+# apiary) isn't part of this repo at all -- it's Xore-Inc/auth-backend's
 # themes/apiary, presentation-only, checked out separately.
 # .github/workflows/deploy.yml's CI path already does this (a dedicated
-# `actions/checkout` of Xore/auth-backend, then `rsync --delete` into
+# `actions/checkout` of Xore-Inc/auth-backend, then `rsync --delete` into
 # theme/apiary); this step is install-homeserver.sh's equivalent for a
 # from-scratch homeserver rebuild, which has no CI runner to do it.
 step_stage_keycloak_theme() {
@@ -1726,6 +1726,11 @@ step_provision_keycloak_admin_client() {
     "$KEYCLOAK_PROVISION_DIR/provision-admin-client.sh"
   KEYCLOAK_STACK_DIR=/var/dockge/stacks/honeypot-keycloak \
     "$KEYCLOAK_PROVISION_DIR/provision-master-realm.sh"
+  # The import skips a realm that exists and cannot reach built-in clients.
+  # Rights of existing accounts are left to an operator (part `accounts`).
+  KEYCLOAK_STACK_DIR=/var/dockge/stacks/honeypot-keycloak \
+    "$KEYCLOAK_PROVISION_DIR/provision-apiary-realm.sh" --apply \
+    --only token-roles,admin-role,password-grant,second-factor,password-reset
 }
 
 step_provision_events_poller_secrets() {

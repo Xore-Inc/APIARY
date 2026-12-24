@@ -110,8 +110,10 @@ class VpsTraefikStackTest(unittest.TestCase):
         reachable: set[str] = set()
         for name in nets.values():
             st, _, net = name.partition("_")
-            reachable |= aliases_on(stack(st), net)
-            # Swarm answers tasks.<service> on every network of the service.
+            aliases = aliases_on(stack(st), net)
+            # Swarm answers tasks.<service> and tasks.<alias> on every network
+            # of the service.
+            reachable |= aliases | {f"tasks.{alias}" for alias in aliases}
             reachable |= {
                 f"tasks.{svc}"
                 for svc, spec in stack(st)["services"].items()
@@ -121,6 +123,10 @@ class VpsTraefikStackTest(unittest.TestCase):
         self.assertEqual(external_names(APPS), {"proxy": "vps-edge_proxy"})
         self.assertIn("vps-edge_proxy", nets.values())
         reachable |= {s["container_name"] for s in APPS["services"].values()}
+        # The front page's stack joins the same overlay from outside (#5167).
+        site = stack("website")
+        self.assertEqual(external_names(site), {"proxy": "vps-edge_proxy"})
+        reachable |= aliases_on(site, "proxy")
 
         http = DYNAMIC["http"]
         used = {r["service"] for r in http["routers"].values()}
