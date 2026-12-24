@@ -213,6 +213,63 @@ def test_temporary_files_of_earlier_jobs_are_removed(home, tmp_path):
     assert {p.name for p in temp.iterdir()} == {".dotnet", "clr-debug-pipe-1"}
 
 
+@pytest.fixture
+def stuck(tmp_path):
+    """A folder with a file that its cleaner cannot remove, as another account's would be."""
+    made = []
+
+    def make(path: Path) -> Path:
+        path.mkdir(parents=True)
+        (path / "foreign").write_text("x")
+        path.chmod(0o555)
+        made.append(path)
+        return path
+
+    yield make
+    for path in made:
+        path.chmod(0o755)
+
+
+@pytest.fixture
+def no_namespaces(tmp_path):
+    """PATH where unshare fails: root in a user namespace could chmod its way through."""
+    fake = tmp_path / "no-unshare"
+    fake.mkdir()
+    (fake / "unshare").write_text("#!/bin/sh\nexit 1\n")
+    (fake / "unshare").chmod(0o755)
+    return f"{fake}:{os.environ['PATH']}"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
+def test_a_foreign_leftover_in_the_shared_temp_folder_does_not_stop_a_job(
+    home, tmp_path, stuck, no_namespaces
+):
+    workspace, _ = _fill(home)
+    temp = tmp_path / "temp"
+    left = stuck(temp / "node-compile-cache" / "v22")
+    (temp / "own").write_text("x")
+    assert (
+        run_hook(
+            "push",
+            MAIN,
+            PATH=no_namespaces,
+            JOB_CLEAN_TEMP_DIR=str(temp),
+            GITHUB_WORKSPACE=str(workspace),
+        )
+        == 0
+    )
+    assert (left / "foreign").exists()
+    assert not (temp / "own").exists()
+    assert _files(home) == KEPT
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
+def test_a_leftover_in_the_work_folder_stops_the_job(home, stuck, no_namespaces):
+    workspace, _ = _fill(home)
+    stuck(workspace / "cache")
+    assert run_hook("push", MAIN, PATH=no_namespaces, GITHUB_WORKSPACE=str(workspace)) != 0
+
+
 def test_a_workspace_outside_a_runner_is_left_alone(home, tmp_path):
     other = tmp_path / "project"
     other.mkdir()

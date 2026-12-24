@@ -1356,8 +1356,9 @@ Controls that hold on every runner host:
 - **Every job starts on an empty work folder** (`job-clean.sh`, called by the job-started
   and the job-completed hook). Removed: the checkout with its `.git`, tool settings and
   logins in the home directory, commands installed for the user, the account's files in
-  `/tmp`, and the containers, networks and volumes of the account's engine. A job whose folder cannot be emptied does
-  not start. The hook then puts `main`'s git objects into the folder, from a copy the host
+  `/tmp`, and the containers, networks and volumes of the account's engine. A job whose work folder cannot be emptied
+  does not start; a leftover elsewhere (another account's file in the shared `/tmp`) is only
+  reported in the job's log. The hook then puts `main`'s git objects into the folder, from a copy the host
   keeps (`git-objects-update.sh`, hourly, an account of its own; the runner accounts can
   only read it), so the checkout fetches what is newer instead of the whole tree.
 - **The caches stay**, and they are most of the speed advantage (#2565, #3405): toolchains
