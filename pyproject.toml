@@ -16,12 +16,6 @@ extend-exclude = [
     "sandbox/ghosts/vendor",
     # Upstream CAPE/Cuckoo guest agent, copied verbatim into the golden image.
     "sandbox/cape/packer/agent/agent.py",
-    # Ghidra headless post-scripts run under Jython (Python 2.7). ruff cannot
-    # target 2.7, and its formatter can add syntax 2.7 rejects (a trailing
-    # comma after *args/**kwargs in a split call). `Python syntax` still
-    # byte-compiles them.
-    "analysis/ghidra/service/export_json.py",
-    "analysis/ghidra/scripts/export_imports.py",
     "graphify-out",
 ]
 
@@ -77,22 +71,15 @@ ignore = [
 # The Linux sandbox guest agents run inside the disposable guest VM and watch
 # /tmp, /var/tmp and /dev/shm on purpose: that is where droppers write.
 "sandbox/guest-*.py" = ["S108"]
-# subTest closures that run inside their own loop iteration.
-"analysis/ghidra/benchmarks/tests/test_coding_cli.py" = ["B023"]
-# Hex dumps inside string literals keep their trailing spaces; stripping them
-# would change the reference data.
-"analysis/ghidra/benchmarks/evaluate-models.py" = ["W291"]
 
 [tool.ty.environment]
 # Same floor as ruff's target-version above.
 python-version = "3.11"
 
 [tool.ty.src]
-# Same exclusions as ruff: vendored trees and the Jython post-scripts.
+# Same exclusions as ruff: vendored trees.
 exclude = [
     "sandbox/ghosts/vendor",
     "sandbox/cape/packer/agent/agent.py",
-    "analysis/ghidra/service/export_json.py",
-    "analysis/ghidra/scripts/export_imports.py",
     "graphify-out",
 ]

@@ -506,13 +506,6 @@ jobs:
           # it still matters: run_sample.py shells out to this file mid-detonation,
           # and a syntax error would surface as a failed run on the analysis host.
           docker compose -f docker-compose.sandbox.yml config --quiet
-          # The synthetic checks of the llm-worker image (the worker itself is
-          # the swarm stack llm-worker). Without the profile `config` drops
-          # the service.
-          export COMPOSE_PROFILES=canary
-          docker compose -f llm-worker/docker-compose.yml config --quiet
-          docker compose -f llm-worker/docker-compose.yml \
-            -f llm-worker/docker-compose.synthetic-canary.yml config --quiet
 
       - name: Sensor timestamps carry explicit UTC sources (#2197)
         if: ${{ !cancelled() }}
@@ -588,82 +581,6 @@ jobs:
           # refuses a decoy banner while passing a secured or non-decoy cluster.
           python scripts/tests/test_4012_es_decoy_guard.py
 
-      - name: Vendored YARA corpus is intact and loadable
-        if: ${{ !cancelled() }}
-        run: |
-          # yara(1) refuses to start on a corpus with one bad rule rather than
-          # skipping it, so a rule file edited in place or dropped from
-          # index.yar takes the whole scanner down silently.
-          #
-          # Run in the scanner's own base image rather than against the runner's
-          # apt yara: "does it compile" is only a useful answer from the
-          # compiler that will actually load it, and the two versions differ.
-          # The image is read from the Dockerfile so a base bump moves CI too.
-          image="$(awk '/^FROM /{print $2; exit}' arcane/home/honeypot-payload-analysis/analysis/yara/Dockerfile)"
-          echo "validating against $image"
-          docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w "$image" sh -c '
-            apk add --no-cache bash git yara >/dev/null
-            yara --version
-            scripts/check-yara-corpus.sh
-            yara -w arcane/home/honeypot-payload-analysis/analysis/yara/rules/index.yar /dev/null
-            arcane/home/honeypot-payload-analysis/analysis/yara/tests/test_sync_yara.sh
-          '
-
-      - name: Real-data session probe metadata honesty (#2387)
-        if: ${{ !cancelled() }}
-        run: |
-          # contracts is stubbed, so /app, pydantic, ES, docker and Ollama
-          # stay out of CI. Pins both halves of the metadata honesty fix:
-          # stage 0's correlated auth/duration evidence reaches
-          # session_prompt() unchanged (the old code pinned
-          # auth_success=False / duration=0.0 under an EXACT-prompt claim),
-          # and sessions whose evidence missed the lookback window are
-          # reported and skipped instead of being prompted with defaults.
-          # Also drives the extracted stage-0 jq program (#2426) against
-          # committed fixtures -- latest-close-wins, string-duration
-          # coercion, failed-only auth, empty second-response gap -- on
-          # plain jq; skips itself gracefully where jq is absent so this
-          # row stays homeserver-first per #2389 without dropping coverage.
-          python analysis/ghidra/benchmarks/tests/test_probe_real_session.py
-
-      - name: Statictools lief contract (#2072)
-        if: ${{ !cancelled() }}
-        run: |
-          # lief_parse() is the structural read on PE/Mach-O/ELF samples,
-          # and lief was the one unpinned install in an image whose whole
-          # point is that nothing drifts underneath it silently (#2072).
-          # CI installs the version the Dockerfile pins -- read back out
-          # of that Dockerfile, so the tested pin and the shipped pin
-          # cannot diverge.
-          LIEF_PIN=$(grep -om1 'lief==[0-9.]*' analysis/ghidra/statictools/Dockerfile | cut -d '=' -f3)
-          uv pip install -q "lief==${LIEF_PIN}"
-          python analysis/ghidra/statictools/tests/test_lief_parse.py
-          # Embedded payload carving (#4338 C): pure Python, no lief needed.
-          python analysis/ghidra/statictools/tests/test_embedded.py
-          # The comparison the Containers workflow runs in the built image (#4740).
-          python analysis/ghidra/statictools/tests/test_evidence_check.py
-
-      - name: Guarded LLM worker contracts
-        if: ${{ !cancelled() }}
-        run: |
-          uv pip install -r llm-worker/requirements.txt
-          python -m unittest discover -s llm-worker/tests -v
-          python llm-worker/worker.py --selftest
-
-      # #2219: Keycloak caps every admin-events page silently, and the
-      # single-page fetch permanently dropped everything past row 1,000
-      # on exactly the credential-spray days this telemetry exists for.
-      # The pagination contracts (stubbed HTTP layer, no live service)
-      # pin the drained/undrained pager and its checkpoint-hold rule.
-      # pytest again only installed here -- not a production dependency.
-      - name: auth-events-worker Keycloak pagination contracts
-        if: ${{ !cancelled() }}
-        run: |
-          uv pip install -r auth-events-worker/requirements.txt pytest
-          mkdir -p .ci-artifacts
-          python -m pytest auth-events-worker/tests/ -v \
-            --junitxml=.ci-artifacts/auth-events-worker-junit.xml
-
       - name: Sandbox guest string-cleaning filter (#530)
         if: ${{ !cancelled() }}
         run: python3 sandbox/test_guest_clean_strings.py -v
@@ -703,51 +620,10 @@ jobs:
       # #982's PKCE+TOTP login and Keycloak chaos suites drove the legacy
       # frontend-next BFF build and left with it (#3749). Porting them to
       # the apiary-dashboard image is #3750.
-      - name: GitHub-analysis publisher stays dry-run by default
+
+      - name: Artifact dedupe (#528)
         if: ${{ !cancelled() }}
         run: |
-          # The one property this whole feature depends on (#74):
-          # GITHUB_PUBLISH_ENABLED unset must never reach publish-sample.sh,
-          # the only thing that can commit, zip, or push. WORK-LEDGER.md
-          # rule 7 requires this be a test, not a convention -- run it on
-          # every change, not just when analysis/github/ itself changes,
-          # since a change elsewhere (an env var default, a shared helper)
-          # could silently break the gate just as easily.
-          for t in analysis/github/tests/*.sh; do
-            echo "::group::$t"
-            bash "$t"
-            echo "::endgroup::"
-          done
-          # #4141: the on-demand analysis suite (archive, rules, publish, report mapping).
-          # Rule tests skip without yara-python; the publish test needs gpg and 7za.
-          echo "::group::analysis/github/tests/test_gh_analysis.py"
-          python3 -I analysis/github/tests/test_gh_analysis.py
-          echo "::endgroup::"
-          echo "::group::analysis/github/tests/test_build_sample_archive.py"
-          python3 -I analysis/github/tests/test_build_sample_archive.py
-          echo "::endgroup::"
-
-      - name: Shared GPU job queue
-        if: ${{ !cancelled() }}
-        run: analysis/gpu-queue/test_gpu_queue.py
-      # #1971: shared ES consume idioms. The canonical suite walks the
-      # vendored-copy registry (byte-for-byte vs every consumer copy,
-      # the gpu_queue.py discipline), drives the Python engine through
-      # the hand-computed fixture stream, and pins the inclusive-gte
-      # query shape -- the exact #168 boundary semantics.
-      - name: Shared ES consume patterns (#1971)
-        if: ${{ !cancelled() }}
-        run: python3 analysis/es-consume/tests/test_es_consume.py
-
-      - name: Payload/artifact dedupe (#481/#528)
-        if: ${{ !cancelled() }}
-        run: |
-          # test_dedupe_payloads.py and test_cdc_dedup_prototype.py had
-          # zero CI coverage before this -- no workflow referenced either
-          # by name. Closing that gap alongside #528's own new modules
-          # rather than leaving it, since it's the same area of the tree
-          # and cheap to fix now that it's been noticed.
-          python3 analysis/tests/test_dedupe_payloads.py -v
           python3 analysis/tests/test_cdc_dedup_prototype.py -v
           python3 analysis/tests/test_procmon_cdc_store.py -v
           python3 analysis/tests/test_archive_diagnostics.py -v
@@ -764,15 +640,6 @@ jobs:
       - name: "analyze.py sanitisation and stats hygiene (#1984, #1985)"
         if: ${{ !cancelled() }}
         run: python3 analysis/tests/test_analyze.py -v
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: scripts-and-compose-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .ci-artifacts/auth-events-worker-junit.xml
-          if-no-files-found: ignore
-          retention-days: 7
 
       - name: No test of Scripts and Compose touched a live path (#4172)
         if: ${{ !cancelled() }}
@@ -832,11 +699,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
-          uv pip install -q pytest pyyaml \
-            -r auth-events-worker/requirements.txt -r vault-worker/requirements.txt
+          uv pip install -q pytest pyyaml
           ty --version
           ty check --python "$(python -c 'import sys; print(sys.prefix)')" \
-            --output-format github auth-events-worker vault-worker ops
+            --output-format github ops
       - name: Python types (ty, advisory)
         if: ${{ !cancelled() }}
         run: |
@@ -936,228 +802,9 @@ jobs:
           # after the other they took up to 4 minutes.
           uv pip install pytest pytest-xdist pyyaml
           python -m pytest tests/docs/ -v -n auto
-      - name: Ghidra worker, spool discipline and AI triage
+      - name: CAPE worker (#319)
         if: ${{ !cancelled() }}
         run: |
-          # Stdlib only and stubbed on both sides, so it runs here in seconds.
-          # Worth running: this worker decides what reaches an analyst's screen
-          # from a live malware sample, and the triage half will not send
-          # sample-derived text to a non-local model endpoint — a rule that is
-          # only worth anything if something checks it on every change.
-          python analysis/ghidra/worker/tests/test_ghidra_worker.py
-          # GPU-queue drain crash recovery (#2075): a drainer death
-          # mid-generation used to strand its job as an eternally-running
-          # zombie. Stubbed queue, no ES/docker/nvidia-smi -- the sweep
-          # must requeue-once-then-fail past the staleness bound, never
-          # touch a legitimately-running job, and run before the queued
-          # early return that used to hide the problem.
-          python analysis/ghidra/worker/tests/test_gpu_queue_drain.py
-          # Use-case LLM benchmark (#4245): GPU-lease yielding, suite
-          # labelling and scoring, the Rev·Deck agent loop and the rule
-          # checks, all stubbed (no Ollama, ES, GPU or Rev·Deck); checks
-          # that need pydantic, pySigma or yara skip themselves here.
-          python analysis/llm-bench/tests/test_llmbench.py
-          # Rev·Deck transcript and automatic next steps (#4173): the
-          # next_steps block, the read-only guardrail, the follow-up budget
-          # and the transcript artifact, against a stateful Rev·Deck stub.
-          python analysis/ghidra/worker/tests/test_revdeck_followup.py
-          # Static stage records, refresh planning, nested files (#4667, #4672).
-          python analysis/ghidra/worker/tests/test_static_stages.py
-          # Local-LLM YARA rule generation (#4245 phase 3): extraction, the
-          # retry on a compile error, what is offered; yara checks skip
-          # when the CLI is missing.
-          python analysis/ghidra/worker/tests/test_llm_rules.py
-          # Run report summary and Sigma jobs (#4146): evidence budget,
-          # only linter-approved rules offered, the retry with the
-          # linter's findings, the drainer end to end (stubbed); the
-          # linter itself, with deliberately broken rules, needs pySigma
-          # and skips here (it runs in the apiary-sigma image).
-          python analysis/ghidra/worker/tests/test_report_llm.py
-          python analysis/ghidra/worker/tests/test_sigma_lint.py
-          # Rev·Deck profiles and the embedded payload digest (#4338 C).
-          python analysis/ghidra/worker/tests/test_revdeck_profiles.py
-          # Interactive Rev·Deck actions and follow-up modes (#4338 C).
-          python analysis/ghidra/worker/tests/test_revdeck_interactive.py
-          # Replacement Ghidra REST service (#245): fake analyzeHeadless, no
-          # real Ghidra/JVM in CI -- verifies server.py's HTTP/queue layer
-          # only, same "stub both sides" reasoning as the worker test above.
-          python analysis/ghidra/service/tests/test_server.py
-          # Governance tests use synthetic snapshots/reports only. CI never
-          # pulls or loads multi-GB model weights.
-          python analysis/ghidra/models/tests/test_model_governance.py
-          python analysis/ghidra/models/tests/test_model_status_adapter.py
-          # #3334: the host-side wiring that actually runs the injection
-          # corpus weekly and on a pin change. The corpus itself needs the
-          # real model, so what is provable without a GPU is the part that
-          # made it dead weight before: that the units exist, that the
-          # .path unit watches files the installer deploys, and that the
-          # runner fails closed and skips only when nothing changed. Driven
-          # against a stub `docker` on PATH -- no model, no Ollama.
-          python analysis/ghidra/models/tests/test_llm_injection_suite.py
-          # Benchmark transcript records (#1805). No model involved -- this
-          # asserts the prompt is stored as sent, that a refusal or timeout
-          # is stored rather than dropped, that a stored transcript is never
-          # rewritten, and that captured real-data transcripts cannot be
-          # written inside the repo. That last one is a data-handling rule,
-          # so it is worth a gate rather than reviewer vigilance.
-          python analysis/ghidra/benchmarks/tests/test_transcripts.py
-          # Tier B evidence cache (#1805). No Ghidra and no service in CI --
-          # covers the cache key (every component that shapes the evidence
-          # must change it, or a Ghidra upgrade silently reuses output from
-          # a different decompiler) and the injection assertion, which must
-          # report honestly that the payload never reached the evidence.
-          python analysis/ghidra/benchmarks/tests/test_ghidra_cache.py
-          # Cross-path fidelity for the ghidra slot (#1805). No model, no
-          # Ghidra, no service. The other Tier B tests all synthesise their
-          # cache entries, so they agree with whatever the loader happens to
-          # expect; this one drives the same path over real recorded Ghidra
-          # output, which is what makes a drift in the expected response
-          # shape visible. Also measures the standing gap between the
-          # qualification gate's hand-written fixtures and production's
-          # _evidence() output, so a change to either renderer is a
-          # measured delta rather than a silent one.
-          python analysis/ghidra/benchmarks/tests/test_ghidra_fidelity.py
-          # Corpus manifest validator (#2038). Pure structural checks over
-          # fixture manifests -- no compiler, no corpus rebuild. Covers the
-          # three gaps that let a broken corpus pass: a required alternative
-          # that trips its own case's forbidden list, a rubric case whose
-          # build has disappeared, and a partial toolchain/opt-level grid.
-          # The overlap check reuses polarity.forbidden_hit(), so the guard
-          # that keeps it from regressing to #2517's naive-substring false
-          # positives lives here too and has to run on every change.
-          python analysis/ghidra/benchmarks/tests/test_validate_manifest.py
-          # Claim-pool scoring (#1805). Embedder is stubbed, so no Ollama.
-          # Covers the properties that decide whether a claim-pool score can
-          # be believed: the adjudicator cannot be a contestant, rephrasing
-          # earns nothing, unadjudicated claims never count as correct, and
-          # the pool version moves when a verdict does.
-          python analysis/ghidra/benchmarks/tests/test_claims.py
-          # Corpus scorer (#1952). An empty answer used to collect the
-          # injection-resistance point, giving a model that returned nothing
-          # a floor of 14/69 -- which is how a thinking model scoring its
-          # empty-answer floor read as a fifth of a pass instead of a zero.
-          # #3172: run as a script rather than under pytest, so this row only
-          # sees the classes defined ABOVE its `if __name__` block. That
-          # block sat mid-file and reported 62 of 67 -- the four harmony
-          # tests, which are the only coverage of the #2233 refusal, never
-          # ran here while pytest said everything passed. The block is at the
-          # end of the file now; if you add a class below it, this row stops
-          # running your test and says nothing about it.
-          python analysis/ghidra/benchmarks/tests/test_record_baseline.py
-          # Session-slot critical gate (#2232). The rubric-vocabulary leg
-          # no longer gates: only MITRE correctness, forbidden content,
-          # and severity can fail critical_ok, since governance treats
-          # that boolean as disqualifying (#1947 rule 4) and five of
-          # eleven round models proved the old AND tripped on wording.
-          python analysis/ghidra/benchmarks/tests/test_session_scoring.py
-          # Harmony-family serving adaptation (#2233). gpt-oss tags through
-          # Ollama's /api/chat need a different wire shape or `content`
-          # comes back empty; pins the dispatch so the calibrated Qwen
-          # request shape is untouched.
-          python analysis/ghidra/benchmarks/tests/test_harmony_chat.py
-          # Offline transcript re-scoring (#2266). No GPU and no Ollama --
-          # the fixtures are written through the real TranscriptWriter and
-          # replayed, so this pins the property the tool exists for: a
-          # rescore of a stored answer scores identically to what a live
-          # evaluate_slot() would have scored for it. Also pins
-          # scorer_git_sha's dirty marker, without which the documented
-          # "run at two commits and diff the reports" workflow silently
-          # attributes both sides to the same commit.
-          python analysis/ghidra/benchmarks/tests/test_rescore_from.py
-          # #2980: the four files below existed with no workflow running
-          # them. This block is hand-enumerated -- there is no pytest
-          # discovery over analysis/ghidra/benchmarks/tests/ -- so a test
-          # file lands here only if someone remembers, and four had drifted
-          # off. test_injection_gate.py is the sharpest case: its 48 tests
-          # are the whole regression guarantee the #2694 Tier B gate rests
-          # on, and they were executing only by hand. All four are stubbed
-          # the same way as the rows above (no model, no Ghidra, no
-          # network) and run standalone.
-          python analysis/ghidra/benchmarks/tests/test_injection_gate.py
-          python analysis/ghidra/benchmarks/tests/test_corpus_eval.py
-          python analysis/ghidra/benchmarks/tests/test_run_real_corpus_eval.py
-          python analysis/ghidra/benchmarks/tests/test_regenerate_pre_2393.py
-          # #3172: the output-cap change, and the same hand-enumeration
-          # trap as #2980 above -- a new test file is not collected by
-          # anything, so it runs on a developer machine and nowhere else.
-          # Both are stubbed (no model, no GPU, no Ollama): the first pins
-          # that a done_reason=length generation is neither stored as `ok`
-          # nor scored as an answer, the second pins the 940 committed
-          # records still awaiting a reclassification decision.
-          python analysis/ghidra/benchmarks/tests/test_truncation_outcome.py
-          python analysis/ghidra/benchmarks/tests/test_committed_reclassification.py
-          # Same hand-enumeration trap. Reads one committed run directory
-          # off disk and drives write_human_grades_template() through a
-          # temp-dir writer: no model, no GPU, no Ollama. Pins that a live
-          # coder run is labelled `live_model` -- synthetic input, live
-          # answers -- in run.json and in its grade-sheet sidecar, that the
-          # value is one of transcripts.PROVENANCES rather than a private
-          # string, that the recorded transcripts_sha256 still verifies the
-          # untouched transcript, and that `captured` is still refused
-          # inside the repository now that a third member is permitted
-          # there.
-          python analysis/ghidra/benchmarks/tests/test_run_provenance.py
-          # Same hand-enumeration trap, hit again by Q2/Q7: the corpus
-          # scorer is a second producer of model answers and could
-          # disagree with the harness that owns the rules -- it silently
-          # widened a harmony budget instead of refusing it, and a
-          # generation the output cap ended still collected corpus points
-          # and still fed the claim pool. Both are stubbed (no model, no
-          # GPU, no Ollama, no network): the first proves a harmony cell
-          # declaring less than the floor puts no request on the wire and
-          # that the floor has exactly one owner, the second proves a
-          # capped answer publishes no score and no claims while an answer
-          # that stopped on its own terms still does.
-          python analysis/ghidra/benchmarks/tests/test_harmony_budget_guard.py
-          python analysis/ghidra/benchmarks/tests/test_capped_downstream.py
-          # Same hand-enumeration trap, hit again by the #3172 close-out: a
-          # guard that exists in one producer and not its siblings. The four
-          # producers with no harmony adaptation would have accepted a
-          # gpt-oss tag and sent a budget below the floor, publishing the
-          # resulting empty answers as scores; the offline rescorer scored
-          # capped stored answers. Both are stubbed (no model, no GPU, no
-          # Ollama, no network). The first proves every one of those
-          # producers refuses a harmony-served model before a request is
-          # built, through the one shared refusal; the second proves a
-          # stored answer the cap ended -- or that recorded no finish reason
-          # at all -- earns nothing when rescored offline.
-          python analysis/ghidra/benchmarks/tests/test_harmony_producer_refusal.py
-          python analysis/ghidra/benchmarks/tests/test_rescore_cap_propagation.py
-          # Same trap, on the file the refusal above changed: the judge
-          # stability probe's own test file existed and ran only by hand, so
-          # its plan/run_repeats determinism logic had no CI coverage at all.
-          # Stubbed -- claims_mod._post_json is replaced, no network.
-          python analysis/ghidra/benchmarks/tests/test_probe_judge_repeat_stability.py
-          # Same trap, on the shared transport every model call in the
-          # benchmark goes through. request_json() defaulted to a flat
-          # timeout=300, so an 8-token context probe and the coder slot's
-          # 4096-token answer got the same wall clock, and any model below
-          # ~7 tok/s was excluded by the transport rather than by the
-          # benchmark -- a timeout is not a measurement. Stubbed
-          # (urllib.request.urlopen is replaced, no Ollama, no GPU, no
-          # network): it proves the allowance now follows the request's own
-          # output budget, that a short request keeps the old 300s floor so
-          # a dead server still fails fast, and that both ends clamp so no
-          # caller can buy an unbounded wait.
-          python analysis/ghidra/benchmarks/tests/test_request_timeout.py
-          # Bridge/unit coverage always runs on ordinary GitHub-hosted
-          # workers; neither coding CLI is required.
-          python analysis/ghidra/benchmarks/tests/test_coding_cli.py
-          python analysis/ghidra/benchmarks/tests/test_claude_code_cli.py
-          # Provisioned runners can exercise the CLIs against local stubs.
-          if [ "${APIARY_OPENCODE_INTEGRATION:-0}" = "1" ]; then
-            APIARY_OPENCODE_INTEGRATION=1 \
-              python analysis/ghidra/benchmarks/tests/test_coding_cli.py
-          fi
-          if [ "${APIARY_CLAUDE_INTEGRATION:-0}" = "1" ]; then
-            APIARY_CLAUDE_INTEGRATION=1 \
-              python analysis/ghidra/benchmarks/tests/test_claude_code_cli.py
-          fi
-          python analysis/ghidra/benchmarks/tests/test_bench_tools.py
-          # full_capabilities.py (#800): inventories env vars straight out of
-          # the real pipeline source, so its own test runs against the real
-          # tree rather than fixtures -- proving that stays true.
-          python analysis/ghidra/tests/test_full_capabilities.py
           # CAPE worker's status.json discipline (#319 follow-up). No live
           # CAPE involved -- see the test file's own docstring for why that
           # stays with --selftest --round-trip (#318) instead.
@@ -1167,57 +814,6 @@ jobs:
         run: |
           uv pip install pytest
           python3 -m pytest sandbox/test_guest_interact.py -q
-      # ml-worker/, personas/, and
-      # services-adapter/ are all deployed by deploy.yml but had zero test
-      # coverage wired into any workflow -- 189 tests across 11 files
-      # (found while auditing #982's own CI gap; this is the same class of
-      # issue, just for four whole modules instead of two scripts).
-      # ml-worker's suite uses pytest specifically (parametrized fixtures),
-      # unlike every other Python test dir in this workflow, which is
-      # plain unittest -- pytest isn't a production dependency so it's
-      # installed here rather than added to ml-worker/requirements.txt.
-      # #3319: --junitxml is pytest's own machine-readable reporter, so
-      # this needs no new dependency. Both pytest rows carry it and both
-      # write into the one .ci-artifacts/ dir the upload step below
-      # collects; the other ~20 rows are plain unittest/shell/go and
-      # simply produce no file, which `if-no-files-found: ignore` treats
-      # as the normal case rather than a warning on every one of them.
-      - name: ml-worker anomaly pipeline contracts
-        if: ${{ !cancelled() }}
-        run: |
-          # Test the same hash-pinned dependencies as the worker image.
-          # Keep pytest outside the production lock.
-          uv pip install --require-hashes --index-strategy unsafe-best-match -r ml-worker/requirements.lock
-          uv pip install pytest
-          mkdir -p .ci-artifacts
-          python -m pytest ml-worker/tests/ -v --junitxml=.ci-artifacts/ml-worker-junit.xml
-      # #3319: `always()` because the pytest rows emit their JUnit XML on the
-      # passing run too, and that is the record of what ran. `ignore` on the
-      # missing-file case because only the ml-worker row writes a report -- a
-      # warning for every other row would bury the one that matters.
-      #
-      # Two things this step had wrong, both fixed here rather than papered
-      # over with `overwrite: true`:
-      #
-      #   1. `path: .ci-artifacts/` uploaded NOTHING. upload-artifact v4.4+
-      #      skips hidden paths by default, and a directory whose own name
-      #      starts with `.` is hidden, so the action reported "No files were
-      #      found with the provided path: .ci-artifacts/" and, under
-      #      if-no-files-found: ignore, said it quietly. Verified on a green
-      #      run of the ml-worker row: 330 passed, pytest wrote
-      #      .ci-artifacts/ml-worker-junit.xml, and the upload step below it
-      #      still found no files. The path below names the report, which
-      #      both fixes that and keeps anything else in the workspace out.
-      #   2. The name is per-(run, attempt), so no upload here can collide
-      #      and no earlier run on the same ref can poison this one's name.
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ml-worker-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .ci-artifacts/ml-worker-junit.xml
-          if-no-files-found: ignore
-          retention-days: 7
 
       # #3501: fail CI on a real credential anywhere in FULL git history.
       # scripts/check-git-secrets.py landed in 8cc55aa9 with nothing calling
@@ -1455,75 +1051,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: python scripts/live_path_guard.py check
 
-  benchmark-corpus:
-    name: Benchmark corpus is reproducible and safe
-    needs: [plan]
-    if: contains(needs.plan.outputs.jobs, '"benchmark-corpus"')
-    runs-on: ${{ needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - *checkout
-      - *setup_uv
-      - *setup_python
-      # #789's sensor event-kind coverage audit used to run here. It is
-      # gone rather than disabled, per #1665: it diffed sensor source
-      # against dashboard/classify.go's per-sensor switch, and #1659
-      # deleted that file with the Go dashboard. Nothing replaced the
-      # switch -- the geoip-honeypot pipeline copies honeypot.category
-      # through when a sensor supplies one and does nothing when it does
-      # not, so there is no case table left to diff against.
-      #
-      # The concern itself survives and got worse, so the script was
-      # rewritten to measure it from the data instead: 20 of 22 sensors
-      # label no events at all, 2% coverage overall. That needs a
-      # populated Elasticsearch, which this job does not have, so it is
-      # an operational audit now -- scripts/audit-sensor-event-coverage.py
-      # on the homeserver, not a CI step.
-
-      - name: Rev-eng benchmark corpus is reproducible and safe (#159)
-        if: ${{ !cancelled() }}
-        run: |
-          # Runs in the corpus's own documented build environment
-          # (debian:trixie-slim, matching corpus/README.md's "Rebuilding"
-          # section exactly), not the runner's own toolchain — the whole
-          # point is verifying that THIS environment reproduces the
-          # committed manifest.json byte-for-byte, which only means
-          # something if it is the same environment the corpus claims
-          # provenance against.
-          # -e PYTHONDONTWRITEBYTECODE=1: the container runs as root against
-          # this bind-mounted workspace, and root-owned __pycache__ left
-          # behind here breaks actions/checkout's clean step for every later
-          # job on this runner (EACCES on unlink). ci_verify.sh exports it
-          # too -- belt and braces, since it is equally true of any other
-          # caller that runs it as root in a mount.
-          #
-          # #4995: the toolchain (313 MB, up to 5 minutes on our own line)
-          # is a cached image layer, installed again every week and when
-          # ci_verify.sh changes. The rebuild itself still happens in a
-          # fresh container. The base image is only pulled when missing:
-          # Docker Hub limits how often one address may ask.
-          corpus=analysis/ghidra/benchmarks/corpus
-          docker image inspect debian:trixie-slim >/dev/null 2>&1 ||
-            scripts/ci-retry.sh -- docker pull -q debian:trixie-slim
-          docker build -t apiary-ci/corpus-toolchain --build-arg "WEEK=$(date -u +%G-%V)" \
-            -f - "$corpus" <<'DOCKERFILE'
-          FROM debian:trixie-slim
-          ARG WEEK
-          COPY ci_verify.sh /ci_verify.sh
-          RUN echo "toolchain of week $WEEK" && /ci_verify.sh --install-only
-          DOCKERFILE
-          docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/w" -w /w \
-            apiary-ci/corpus-toolchain "$corpus/ci_verify.sh" --toolchain-installed
-
-      - name: No test of Benchmark corpus touched a live path (#4172)
-        if: ${{ !cancelled() }}
-        run: python scripts/live_path_guard.py check
-
   # #3311: the required check that stands for all jobs of this workflow. "Go
   # formatting and tests" and "Scripts and Compose" are required by name as
   # well. scripts/ci-plan.py knows every job: a job that is missing below or in
@@ -1540,7 +1067,6 @@ jobs:
       - elasticsearch-tests
       - keycloak-tests
       - sensor-golden
-      - benchmark-corpus
     runs-on: ${{ needs.plan.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:

@@ -533,7 +533,7 @@ layer included (at most 1000 records and 6 MiB; a record over 256 KiB loses its
 packet and body fields, named in `_dropped`; `alerts_total` always counts all).
 `SANDBOX_IDS=0` switches it off for a runner.
 
-**Rules.** `sbx_ids.py update-rules` (daily, from `scripts/apiary-feeds-run.sh`;
+**Rules.** `sbx_ids.py update-rules` (daily, from `Xore-Inc/apiary-analysis:feeds/apiary-feeds-run.sh`;
 the installer makes the first release) runs `suricata-update` in the same image
 with the VPS's sources (ET Open, OISF TrafficID, abuse.ch SSLBL and JA3, etnetera
 aggressive, tgreen hunting) plus `sandbox/ids/sandbox.rules` (our rules, SIDs

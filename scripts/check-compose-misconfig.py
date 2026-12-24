@@ -148,21 +148,10 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ): "the same proxy as a stack (#4806): the one holder of the socket; clients get a filtered API through it",
     # --- DAC_READ_SEARCH: root-owned result directories, read only, no write capability ---
     (
-        "swarm/stacks/payload-analysis/stack.yml",
-        "yara-scanner",
-        "C005",
-    ): "the same scanner as a stack (#4806): reads root-owned captured payloads; DAC_READ_SEARCH only",
-    (
         "swarm/stacks/utilities/stack.yml",
         "reporter",
         "C005",
     ): "the same reporter as a stack (#4806): reads root-owned logs for the report; DAC_READ_SEARCH only",
-    # --- not secrets ---
-    (
-        "swarm/stacks/llm-worker/stack.yml",
-        "llm-worker",
-        "C007",
-    ): "LLM_OUTPUT_TOKENS is the model's output-length limit (512), not a credential",
 }
 
 

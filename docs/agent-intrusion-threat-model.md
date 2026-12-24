@@ -137,7 +137,7 @@ Two explicit checks that source asked to add here:
 **Applies directly — this is the shape of a large fraction of this repo's
 own code.**
 
-- YARA rule/corpus loading (`scripts/check-yara-corpus.sh`, now `arcane/home/honeypot-payload-analysis/analysis/yara/` since #1502)
+- YARA rule/corpus loading (`Xore-Inc/apiary-analysis:payload-analysis/yara/check-corpus.sh`, now `Xore-Inc/apiary-analysis:payload-analysis/yara/` since #1502)
   processes rule files against untrusted sample bytes. CI (`quality.yml`)
   already runs the corpus through the scanner's own base image on every
   change specifically because a bad rule takes the whole scanner down
@@ -192,7 +192,7 @@ bounding discipline.
   reduces a secret's `/proc/*/environ` exposure.
 - Every other secret-shaped environment variable in this tree
   (`ARKIME_ADMIN_PASSWORD`, `ARKIME_PASSWORD_SECRET`, `GH_PAT` per
-  `analysis/github/github.env.example`, VPS SSH keys in `deploy.yml`'s
+  `Xore-Inc/apiary-analysis:github/github.env.example`, VPS SSH keys in `deploy.yml`'s
   `secrets.VPS_SSH_KEY`) is delivered as a **plain environment variable**,
   not file-based — readable via `/proc/<pid>/environ` by anything with
   ptrace/procfs access to that container's PID namespace, and visible in
@@ -368,13 +368,13 @@ covered elsewhere.
 path from analysis back into source control, worth treating as the
 reference implementation.**
 
-- `analysis/github/` (#74) is the one place this repo's own automation
+- `Xore-Inc/apiary-analysis:github/` (#74) is the one place this repo's own automation
   writes back to a GitHub repository (publishing scanner samples/results).
   `quality.yml`'s own test step exists specifically because "the one
   property this whole feature depends on... `GITHUB_PUBLISH_ENABLED` unset
   must never reach `publish-sample.sh`" — a deterministic, CI-enforced gate
   on the one write-capable path, tested on every change regardless of
-  whether `analysis/github/` itself changed.
+  whether `Xore-Inc/apiary-analysis:github/` itself changed.
 - `GH_PAT` (the credential that write path uses) lives in
   `/etc/honeypot-github.env` on the host, read only by the root-owned host
   publisher script — the dashboard/worker side never holds it directly
@@ -398,7 +398,7 @@ reference implementation.**
   — worth an explicit audit that every workflow's `permissions:` block is
   actually minimal, not just present, as a scoped follow-up.
 
-**Verdict:** the `analysis/github/` publish gate is a strong existing
+**Verdict:** the `Xore-Inc/apiary-analysis:github/` publish gate is a strong existing
 example of exactly the deterministic, CI-tested control phase 3 asks for
 ("Escalate independently of an LLM when... source-control token minting,
 workflow/build-script changes"). Container image digest pinning is the one
@@ -498,7 +498,7 @@ the old text. Paths below are in that repository unless they say APIARY.
   stripped before any handler runs (`stripIdentityHeaders.ts`), and the backend's
   headers are built by `src/data/api.ts` alone.
 - **10.4 (auth-failure telemetry):** unchanged by the dashboard move: it is the
-  worker (`auth-events-worker/worker.py`) and the index, not the BFF. Not
+  worker (`Xore-Inc/apiary-analysis:auth-events-worker/worker.py`) and the index, not the BFF. Not
   re-assessed here beyond noting that its page now renders in apiary-dashboard
   (`src/routes/_layout/auth-events.*`) under the same React escaping as 11.1.
 
@@ -591,12 +591,12 @@ the session derived from it, as it moves through
   service-account credentials. **Path:** `auth-events-worker` exchanges a
   client-credentials grant for an admin token each poll and writes
   `LOGIN_ERROR` docs to `auth-failure-events`
-  (`auth-events-worker/worker.py`). **Mitigation:** the worker's own client
+  (`Xore-Inc/apiary-analysis:auth-events-worker/worker.py`). **Mitigation:** the worker's own client
   secret is read from a mounted file, not an env var
   (`KEYCLOAK_CLIENT_SECRET_FILE` → `/run/secrets/client-secret`,
   `auth-events-worker/docker-compose.yml`), and — the substantive control —
   only an explicit six-field allowlist is persisted from Keycloak's
-  `details` object (`DETAILS_ALLOWLIST` in `auth-events-worker/worker.py`:
+  `details` object (`DETAILS_ALLOWLIST` in `Xore-Inc/apiary-analysis:auth-events-worker/worker.py`:
   `auth_method`, `auth_type`, `redirect_uri`, `code_id`, `username`,
   `selected_credential_id`). The module docstring records why the allowlist is
   explicit rather than "store whatever Keycloak sends": a future Keycloak
@@ -695,9 +695,9 @@ currently enforces the escaping.
 - **11.2 — Asset:** the YARA scanner's handling of rule files and sample
   bytes. **Attacker:** an attacker who can influence either side — the rule
   set or the corpus. **Path:** rules are loaded from
-  `arcane/home/honeypot-payload-analysis/analysis/yara/`; CI runs the whole
+  `Xore-Inc/apiary-analysis:payload-analysis/yara/`; CI runs the whole
   corpus through the scanner's own image on every change
-  (`scripts/check-yara-corpus.sh`, wired in `.github/workflows/quality.yml`).
+  (`Xore-Inc/apiary-analysis:payload-analysis/yara/check-corpus.sh`, wired in `.github/workflows/quality.yml`).
   **Mitigation:** that CI gate is the control, and it exists because a single
   malformed rule prevents `yara(1)` from starting rather than being skipped
   — the repo's own recorded failure mode. **Residual risk:** the gate proves
@@ -833,7 +833,7 @@ do. Entries 12.1–12.5.
   download directories and dashboard-retained script payloads read-only
   (`llm-worker/docker-compose.captured-data.yml`) and embeds/summarises them.
   **Mitigation:** the safe-by-default split is unusually well made — the base
-  `llm-worker/docker-compose.yml` has `ES_HOST: ''` forced empty so
+  `Xore-Inc/apiary-analysis:llm-worker/docker-compose.yml` has `ES_HOST: ''` forced empty so
   `compose_route_preflight()` refuses to start, mounts nothing, and joins an
   `internal: true` `synthetic-only` network; captured-data reach is a
   *separate* overlay file that the deployment entrypoint includes
@@ -858,7 +858,7 @@ do. Entries 12.1–12.5.
   document and deserves saying so — the Ollama image is pinned by digest
   (`ollama/ollama:0.34.4@sha256:8262851b…`), the approved model and its
   artifact digest are recorded in
-  `analysis/ghidra/models/approved-models.json` with per-slot approval
+  `Xore-Inc/apiary-analysis:ghidra/models/approved-models.json` with per-slot approval
   records and report hashes, `model-governance.py check-runtime` compares the
   live container against four runtime fields and reports drift, and the file's
   `bump_policy` states that a version bump is a re-qualification event
@@ -1135,7 +1135,7 @@ stated first.
 | 5 | Credential lifetime / workload identity | Yes | dashboard/services-adapter split (strong pattern, since carried into the backend-service/worker split); autoheal moved onto the same narrow-proxy shape by #592 | Proxy's `CONTAINERS=1` is still daemon-wide, not label-filtered |
 | 6 | Encoded/chunked C2 | Yes, as honeypot capture surface | Raw payload capture (tanner/Suricata); narrow fixed-destination outbound HTTP clients | No network-layer egress enforcement (folds into #538) |
 | 7 | Repeated recon / low-signal escalation | Yes — core motivating gap | ml-worker anomaly scoring; dashboard campaign clustering | No behavioral-phase correlation or combination-based severity escalation |
-| 8 | Source-control/CI write paths | Yes | `analysis/github/` publish gate (CI-tested); vendored-dep hash pinning | No image digest pinning for this repo's own built images |
+| 8 | Source-control/CI write paths | Yes | `Xore-Inc/apiary-analysis:github/` publish gate (CI-tested); vendored-dep hash pinning | No image digest pinning for this repo's own built images |
 | 9 | Cross-source alert correlation | Yes — core motivating gap | Multiple independent alert sources feed one sink, `llm-analysis` severity included | No trust-boundary-crossing correlation engine |
 | 10 | Authentication events | Yes | Fail-closed `SERVICE_TOKEN` boot gate + [`check-api-auth-tier.py`](https://github.com/Xore-Inc/apiary-backend/blob/main/scripts/check-api-auth-tier.py); header-only per-operator identity | No back-channel logout or token revalidation — revoked sessions live up to 12h |
 | 11 | Payload handling | Yes | React structural escaping; per-request CSP nonce; CI YARA corpus gate | Raw-HTML sink audit enumerates 3 files instead of scanning the tree |

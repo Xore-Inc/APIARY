@@ -215,7 +215,7 @@ own technique-to-tactic mapping, never from the source) and
 (`rejected_cve`, `rejected_attck`), so an invented or revoked id is auditable
 but never shown. The model's raw list stays untouched in `mitre_attack`.
 
-The knowledge indices are filled by `scripts/upstream-knowledge-sync.py`
+The knowledge indices are filled by `Xore-Inc/apiary-analysis:feeds/upstream-knowledge-sync.py`
 (below, and `docs/OPERATIONS.md`). `/api/v1/exploits` serves the Exploits
 view: every CVE with reach, KEV flag, CVSS and EPSS, the ATT&CK matrices, and
 the loaded versions. An ATT&CK technique is an indicator kind (`technique`), so a

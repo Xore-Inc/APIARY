@@ -179,5 +179,5 @@ the purge script and unit, the inventory tool, the golden-status unit, the
 Windows domain renderer (`windows/setup/render-domain.py`, #4859) and the
 CAPE worker, keeping a `.bak-runtargets-<stamp>` backup of every file it
 replaces. The statictools units come with
-`analysis/ghidra/install-analysis-host.sh --host-files-only`, and the probe with
+`Xore-Inc/apiary-analysis:ghidra/install-analysis-host.sh --host-files-only`, and the probe with
 `scripts/install-analyzer-readiness.sh`.

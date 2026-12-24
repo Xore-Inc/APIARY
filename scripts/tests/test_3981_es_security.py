@@ -74,20 +74,6 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class WorkerClientsCarryCredentialsTest(unittest.TestCase):
-    """Every Elasticsearch client a Python worker builds sends its own
-    credential: the llm-worker's startup probe once did not, and with the
-    worker on https it failed certificate verification and looped."""
-
-    def test_every_client_construction_passes_es_auth_kwargs(self) -> None:
-        for rel in ("llm-worker/worker.py", "ml-worker/worker.py", "auth-events-worker/worker.py"):
-            text = (ROOT / rel).read_text()
-            calls = re.findall(r"Elasticsearch\([^\n]*", text)
-            self.assertTrue(calls, rel)
-            for call in calls:
-                self.assertIn("**es_auth_kwargs()", call, f"{rel}: {call}")
-
-
 class CaMountedWhereItIsNamedTest(unittest.TestCase):
     """A consumer that names the CA must mount it: Arkime once had
     caTrustFile without the mount and its viewer could not start."""

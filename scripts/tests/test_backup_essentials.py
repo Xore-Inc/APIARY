@@ -85,7 +85,7 @@ def make_tar(dest: pathlib.Path, root: pathlib.Path) -> None:
             tf.add(p, arcname=str(p.relative_to(root)), recursive=False)
 
 
-MODULES = ("apiary-analysis", "apiary-backend")
+MODULES = ("apiary-analysis", "apiary-backend", "apiary-sandbox")
 
 
 class BackupEssentialsTest(unittest.TestCase):
@@ -254,11 +254,12 @@ class BackupEssentialsTest(unittest.TestCase):
     def _module(self, name: str) -> str:
         """A stand-in for a module repository; returns the commit to pin."""
         module = self.tmp / "org" / f"{name}.git"
-        for folder in ("docs", "ghidra", "scripts", "stacks"):
+        for folder in ("docs", "ghidra", "feeds", "scripts", "stacks"):
             (module / folder).mkdir(parents=True)
         (module / "README.md").write_text("module\n")
         (module / "docs" / "models.md").write_text("pinned\n")
         (module / "ghidra" / "install.sh").write_text("true\n")
+        (module / "feeds" / "install-feeds.sh").write_text("true\n")
         (module / "ghidra" / "weights.bin").write_text("not a runbook\n")
         (module / "scripts" / "smoke.sh").write_text("true\n")
         (module / "stacks" / "stack.yml").write_text("services: {}\n")
@@ -300,6 +301,8 @@ class BackupEssentialsTest(unittest.TestCase):
                     self.assertEqual(text, "pinned\n", name)
                 module = "./repo/modules/apiary-analysis"
                 self.assertEqual(self._read(f"{module}/ghidra/install.sh"), "true\n")
+                # Host installers live beside docs/ and ghidra/; the whole module is taken.
+                self.assertEqual(self._read(f"{module}/feeds/install-feeds.sh"), "true\n")
                 with self.assertRaises(KeyError):
                     self._read(f"{module}/ghidra/weights.bin")
 
@@ -307,9 +310,19 @@ class BackupEssentialsTest(unittest.TestCase):
         self._checkout("0" * 40)
         r = self._run(env_extra={"MODULE_ORG": str(self.tmp / "nowhere")})
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("REQUIRED item missing: runbooks of the analysis", r.stderr)
-        self.assertIn("REQUIRED item missing: runbooks of the backend", r.stderr)
-        self.assertIn("runbooks of the analysis", self._read("./MANIFEST.txt"))
+        for name in MODULES:
+            self.assertIn(f"REQUIRED item missing: runbooks of {name}", r.stderr)
+            self.assertIn(f"runbooks of {name}", self._read("./MANIFEST.txt"))
+
+    def test_working_tree_fallback_names_the_missing_modules(self) -> None:
+        checkout = self._checkout()
+        self._git(checkout, "update-ref", "-d", "refs/remotes/origin/main")
+        r = self._run(env_extra={"MODULE_ORG": str(self.tmp / "org")})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("runbooks taken from its working tree", r.stderr)
+        for name in MODULES:
+            self.assertIn(f"REQUIRED item missing: runbooks of {name}", r.stderr)
+        self.assertEqual(self._read("./repo/docs/BACKUP-ESSENTIALS.md"), "from main\n")
 
     def test_runbooks_come_from_origin_main_not_the_working_tree(self) -> None:
         checkout = self._checkout()

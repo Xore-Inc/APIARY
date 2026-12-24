@@ -49,7 +49,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # an exemption for a file nobody is reading any more -- and the next real
 # secret committed under that name sails through.
 
-# Files that left for the module repositories (#5342) or were deleted, and stay in history: the exemption
+# Files that left for the module repositories (#5342), or were deleted, and stay in history: the exemption
 # covers the one commit whose finding was reviewed, not the path. A finding
 # under the same name in any other commit is reported.
 HISTORY_ONLY: dict[str, tuple[str, str]] = {
@@ -87,16 +87,22 @@ HISTORY_ONLY: dict[str, tuple[str, str]] = {
         "04eef8bb87b662df9adbc30168a7ad5688c6ec96",
         "captured attacker command line, a scoring fixture for the criticality rules",
     ),
+    "auth-events-worker/requirements.txt": (
+        "1d0dde0aaa0eca168b12412244b10451344a16de",
+        "pinned dependency version line; no credential in this file",
+    ),
+    "analysis/ghidra/benchmarks/evaluate-models.py": (
+        "a9b7fad58b340a9d0cdcc576782e7dbf1fbf5556",
+        "benchmark prose mentioning a model name after the token= keyword",
+    ),
 }
 
 ALLOWED_FILES: dict[str, str] = {
     # Dependency pins and prose. `uec_key_fpr` is a CloudFormation instance
     # fingerprint (a 40-hex public key id), not a secret; the others are
-    # a requirements line and a docker image tag that gitleaks'
+    # prose and a docker image tag that gitleaks'
     # keyword+entropy heuristic reads as a key.
     "sandbox/prepare-linux-base.sh": "uec_key_fpr is a CloudFormation EC2 instance key FINGERPRINT (public half), not a credential",
-    "auth-events-worker/requirements.txt": "pinned dependency version line; no credential in this file",
-    "analysis/ghidra/benchmarks/evaluate-models.py": "benchmark prose mentioning a model name after the token= keyword",
     "docs/canarytoken-live-fire-checklist.md": "operator checklist documenting the CANARYTOKENS_REF variable by name",
     "tests/docs/test_2314_fix.py": "docs regression test fixture asserting on a compose image tag",
     "tests/docs/test_2433_fix.py": "docs regression test fixture asserting on an HP_BIND address",

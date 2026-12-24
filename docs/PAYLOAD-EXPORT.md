@@ -189,6 +189,6 @@ Identities and secrets:
 Build box tooling: `/opt/apiary-rules-tools` (a venv with yara-python and sigma-cli). The
 collect unit runs under it. `install-github-publisher.sh` refuses to install without it.
 
-Tests: `analysis/github/tests/test_gh_analysis.py` (rules, report mapping, and a publish run
+Tests: `Xore-Inc/apiary-analysis:github/tests/test_gh_analysis.py` (rules, report mapping, and a publish run
 against a local bare repo) and `test_build_sample_archive.py`. Both run in the quality
 workflow next to the bash gates.

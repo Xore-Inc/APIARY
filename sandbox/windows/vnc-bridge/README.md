@@ -38,7 +38,7 @@ To turn it on:
 
 1. Set `VNC_BRIDGE_BIND` in `/etc/default/honeypot-windows-sandbox` to this
    host's WireGuard address (same pattern as Rev·Deck's own "reaching it
-   remotely" section in `docs/analysis/ghidra/revdeck/README.md`) and
+   remotely" section in `Xore-Inc/apiary-analysis:docs/ghidra/revdeck/README.md`) and
    restart `honeypot-windows-vnc-bridge.service`.
 2. Set `SANDBOX_VNC_BRIDGE_WS` in the dashboard's own `.env` to
    `ws://<that-address>:6090/vnc` (or `wss://...` if fronted by Traefik +

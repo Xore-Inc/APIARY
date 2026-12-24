@@ -23,7 +23,7 @@ import module_pins  # noqa: E402
 
 
 def _stack(name):
-    return yaml.safe_load(module_pins.stack_text(ROOT, name) or "")
+    return yaml.safe_load(module_pins.stack_text(ROOT, name))
 
 
 def _network_names(stack_name, stack, service):

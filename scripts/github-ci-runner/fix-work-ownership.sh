@@ -14,7 +14,7 @@
 #
 #   1. The repo's own CI. quality.yml's #159 corpus job ran
 #        docker run --rm -v "$PWD:/w" -w /w debian:trixie-slim bash -c \
-#          'analysis/ghidra/benchmarks/corpus/ci_verify.sh'
+#          'Xore-Inc/apiary-analysis:ghidra/benchmarks/corpus/ci_verify.sh'
 #      as root (ci_verify.sh apt-installs its toolchain), so its python3
 #      calls wrote root-owned bytecode straight into the bind-mounted
 #      workspace. A root container needs no sudo, which is why grepping the

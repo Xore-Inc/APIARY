@@ -2715,7 +2715,7 @@ Nodes (30): #1947 benchmark — resume plan after the CPU swap and disk expansio
 
 ### Community 282 - "ML Worker — Implementation Plan"
 Cohesion: 0.06
-Nodes (31): 10. Docker Compose Integration, 11.1 The acceptance bar (defined first, per #65's own instruction), 11.2 Online learning (unchanged from the original draft, still accurate), 11.3 Model versioning & rollback, 11.4 Drift detection, 11.5 Operator-facing threshold controls, 11.6 New/changed constants (`ml-worker/models/isolation_forest.py`,, 11. Model Lifecycle & Retraining (#65) (+23 more)
+Nodes (31): 10. Docker Compose Integration, 11.1 The acceptance bar (defined first, per #65's own instruction), 11.2 Online learning (unchanged from the original draft, still accurate), 11.3 Model versioning & rollback, 11.4 Drift detection, 11.5 Operator-facing threshold controls, 11.6 New/changed constants (`Xore-Inc/apiary-analysis:ml-worker/models/isolation_forest.py`,, 11. Model Lifecycle & Retraining (#65) (+23 more)
 
 ### Community 283 - "skip_reason"
 Cohesion: 0.12
@@ -3443,7 +3443,7 @@ Nodes (20): 10. Dashboard Integration (Phase 2), 11. Acceptance Tests, 12. Rollb
 
 ### Community 478 - "GPU Acceleration for the ML Worker — Implementation Guide"
 Cohesion: 0.10
-Nodes (20): 10. Where the steps live, 1. Goal & Scope, 2. What the GPU Buys (and What It Doesn't), 3. Hardware & Compatibility Contract, 4.1 `ml-worker/requirements.txt`, 4.2 `ml-worker/Dockerfile`, 4.3 Device selection in code (`ml-worker/models/`), 4.4 GPU reservation — removed until Milestone H; do not add it inline (+12 more)
+Nodes (20): 10. Where the steps live, 1. Goal & Scope, 2. What the GPU Buys (and What It Doesn't), 3. Hardware & Compatibility Contract, 4.1 `Xore-Inc/apiary-analysis:ml-worker/requirements.txt`, 4.2 `Xore-Inc/apiary-analysis:ml-worker/Dockerfile`, 4.3 Device selection in code (`Xore-Inc/apiary-analysis:ml-worker/models/`), 4.4 GPU reservation — removed until Milestone H; do not add it inline (+12 more)
 
 ### Community 479 - "CycleStageIsolationTests"
 Cohesion: 0.18
@@ -3503,7 +3503,7 @@ Nodes (9): AppliesCleanly, handler_for(), header(), Logger, Parser, patched_loop
 
 ### Community 494 - "Research: Wiz AI-infrastructure honeypot telemetry — LiteLLM MCP RCE chain (CVE-2026-42271 / CVE-2026-48710) — APIARY sensor and detection coverage (#2777)"
 Cohesion: 0.11
-Nodes (18): 0.1 LiteLLM — absent, confirmed, 0.2 Starlette — present, at an affected version, and (as first written) believed internet-reachable, 0.3 What that does and does not mean for exposure, 0.4 The `analysis/ghidra` "FastAPI" strings are stale, not a second ASGI service, 0.5 How to read the rest of this document, 0. Which of the two components this fleet actually runs, 1.1 CVE-2026-42271 — confirmed, CVSS corrected, 1.2 CVE-2026-48710 — confirmed as "BadHost," but not the mechanism the issue implies (+10 more)
+Nodes (18): 0.1 LiteLLM — absent, confirmed, 0.2 Starlette — present, at an affected version, and (as first written) believed internet-reachable, 0.3 What that does and does not mean for exposure, 0.4 The `Xore-Inc/apiary-analysis:ghidra/` "FastAPI" strings are stale, not a second ASGI service, 0.5 How to read the rest of this document, 0. Which of the two components this fleet actually runs, 1.1 CVE-2026-42271 — confirmed, CVSS corrected, 1.2 CVE-2026-48710 — confirmed as "BadHost," but not the mechanism the issue implies (+10 more)
 
 ### Community 495 - "p0f_test.go"
 Cohesion: 0.23
@@ -6525,7 +6525,7 @@ _Questions this graph is uniquely positioned to answer:_
   _High betweenness centrality (0.116) - this node is a cross-community bridge._
 - **Why does `ZipArchive` connect `wt` to `runtime.js`, `ReportItem`?**
   _High betweenness centrality (0.079) - this node is a cross-community bridge._
-- **Why does `run_worker()` connect `ml-worker/worker.py` to `IsoForestModel`, `timedelta`, `compute_batch_session_features`, `LSTMAEModel`?**
+- **Why does `run_worker()` connect `Xore-Inc/apiary-analysis:ml-worker/worker.py` to `IsoForestModel`, `timedelta`, `compute_batch_session_features`, `LSTMAEModel`?**
   _High betweenness centrality (0.065) - this node is a cross-community bridge._
 - **Are the 4 inferred relationships involving `TimelineHandler` (e.g. with `.Step()` and `.BuildTimelineForNpc()`) actually correct?**
   _`TimelineHandler` has 4 INFERRED edges - model-reasoned connections that need verification._

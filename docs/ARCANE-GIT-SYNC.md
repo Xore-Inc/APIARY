@@ -86,7 +86,7 @@ that step as well (each confirmed to have no host-local state beyond
 installer provisions itself keep their dedicated steps for reasons specific
 to each: `technitium`'s non-`.env` host state (its `config/` directory needs
 non-root ownership, #2911 — this is the step `pihole` used to have),
-`analysis/ghidra`'s conditional GPU compose overlay, and `sandbox/ghosts`'
+`Xore-Inc/apiary-analysis:ghidra/`'s conditional GPU compose overlay, and `sandbox/ghosts`'
 s Arcane build-context limitation (#1506) — see the script's own Phase 8
 header comment for the reasoning behind each.
 
@@ -349,7 +349,7 @@ gap that re-verification is for.
   reservations are kept. Fixed upstream after v3.4.2
   (getarcaneapp/arcane#5730). Until that release is pinned here,
   `stackctl deploy` puts the reservation back; see
-  [`SWARM-GPU.md`](SWARM-GPU.md).
+  [`SWARM-GPU.md`](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/SWARM-GPU.md).
 - **A `:?required` compose variable used inside a port-binding host-IP
   position breaks Arcane's own compose validator.** The same `:?required`
   pattern works correctly inside an `environment:` block (Arcane surfaces
@@ -905,7 +905,7 @@ three-puller policy in this round either.** Reasoning:
   | `arcane/home/honeypot-init/compose.yml` (6×) | **this is an exposed one** |
   | `arcane/home/honeypot-elk/compose.yml:540` | **the other exposed one** — `arkime-pcap-init`, a `chown`/`chmod` one-shot added by #3128, not profile-gated, in a manifest entry Arcane syncs and starts like any other |
   | `sandbox/ghosts/compose.yml:162` | `ghosts` *is* an Arcane project, but the service is `ghosts-client-test`, gated behind `profiles: ["test"]`, so a default `up` never creates it |
-  | `llm-worker/docker-compose.yml`, `llm-worker/docker-compose.synthetic-canary.yml` | one-shot canaries, not an Arcane project |
+  | `Xore-Inc/apiary-analysis:llm-worker/docker-compose.yml`, `Xore-Inc/apiary-analysis:llm-worker/docker-compose.synthetic-canary.yml` | one-shot canaries, not an Arcane project |
   | `docker-compose.sandbox.yml:48` | per-detonation sandbox lifecycle, not an Arcane manifest entry |
   | `vps/docker-compose.yml:966` | the VPS stack, deployed by a different mechanism entirely |
   | `sandbox/ghosts/vendor/ghosts-src/Ghosts.Api/docker-compose.yml:85` | vendored upstream source, never deployed (trimmed from the vendored copy in #3923) |
