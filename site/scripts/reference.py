@@ -4,7 +4,7 @@
 The add-on manifests are read from apiary-sensors at the commit in modules/lock.json,
 the stack files from swarm/stacks/ and, for stacks only a module has, from that module.
 
-    reference.py            write docs/reference/{sensors/*,ports,stacks}.md
+    reference.py            write docs/reference/{sensors/*,stacks}.md
     reference.py --check    write nothing, fail if a page no longer matches
 
 Needs PyYAML. Without an install: uvx --with pyyaml python site/scripts/reference.py
@@ -12,6 +12,7 @@ Needs PyYAML. Without an install: uvx --with pyyaml python site/scripts/referenc
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +25,7 @@ import module_pins  # noqa: E402
 
 OUT = ROOT / "docs" / "reference"
 SENSORS = "apiary-sensors"
+NAME = "[a-z][a-z0-9-]{1,40}"  # as in apiary-sensors' schema/addon.schema.json
 
 # What each stack that isn't a sensor is for. A new stack needs a line here.
 STACKS = {
@@ -129,10 +131,6 @@ def summary(addon: dict) -> str:
     return sentence(what)
 
 
-def public(addon: dict) -> list[str]:
-    return [f"{p['public']}/{p['proto']}" for p in addon.get("ports") or [] if p.get("public")]
-
-
 def link(repo: str, path: str) -> str:
     return f"{module_pins.ORG}/{repo}/blob/main/{path}"
 
@@ -149,11 +147,15 @@ def manifests() -> list[dict]:
     files = subprocess.run(
         [*command, commit, "addons/"], check=True, capture_output=True, text=True
     ).stdout.split()
-    return [
+    addons = [
         pinned(SENSORS, path)
         for path in files
         if path.count("/") == 2 and path.endswith("/addon.yaml") and not path.startswith("addons/_")
     ]
+    for addon in addons:  # the name becomes a file name below docs/
+        if not re.fullmatch(NAME, str(addon.get("name"))):
+            raise SystemExit(f"not a sensor name: {addon.get('name')!r}")
+    return addons
 
 
 def sensor(addon: dict, stack_file: str) -> str:
@@ -236,20 +238,6 @@ def sensor(addon: dict, stack_file: str) -> str:
     return page(title(addon), summary(addon), source, body)
 
 
-def home_ports(stacks: dict[str, dict], sensors: set[str]) -> list[list[str]]:
-    rows = []
-    for name, doc in stacks.items():
-        if name in sensors or place(doc) == "Public server":
-            continue
-        for service, spec in doc["services"].items():
-            for port in spec.get("ports") or []:
-                rows.append([port["published"], port.get("protocol", "tcp"), name, service])
-    return [
-        [f"{p}/{proto}", f"`{n}`", f"`{s}`"]
-        for p, proto, n, s in sorted(rows, key=lambda r: (int(r[0]), r[1]))
-    ]
-
-
 def place(doc: dict) -> str:
     rules = " ".join(
         rule
@@ -284,41 +272,14 @@ def render() -> dict[Path, str]:
     }
     pages[OUT / "sensors" / "index.md"] = page(
         "Sensors",
-        "All sensors with the ports they answer on.",
+        "All sensors and what each one records.",
         f"the files `addons/*/addon.yaml` in {SENSORS}",
         [
             f"{len(addons)} sensors are switched on. Each one has a page with its ports, fields and limits.\n",
             table(
-                ["Sensor", "Public ports", "What it records"],
-                [
-                    [f"[{title(a)}]({a['name']}.md)", ", ".join(public(a)) or "None", summary(a)]
-                    for a in addons
-                ],
+                ["Sensor", "What it records"],
+                [[f"[{title(a)}]({a['name']}.md)", summary(a)] for a in addons],
             ),
-        ],
-    )
-    rows = [
-        (p["public"], p["proto"], f"[{title(a)}](sensors/{a['name']}.md)", p["host"])
-        for a in addons
-        for p in a.get("ports") or []
-        if p.get("public")
-    ]
-    pages[OUT / "ports.md"] = page(
-        "Ports",
-        "Which port leads to which sensor, and which ports the home server uses itself.",
-        f"`addons/*/addon.yaml` in {SENSORS} and the stack files",
-        [
-            "## Public ports\n",
-            "These ports of the public server lead through the tunnel to a sensor.\n",
-            table(
-                ["Public", "Sensor", "Home server"],
-                [[f"{p}/{proto}", s, str(h)] for p, proto, s, h in sorted(rows)],
-            ),
-            "Web requests on 80 and 443 go to Traefik first, which sorts them by name. That is how the "
-            "sensors without a port of their own are reached.\n",
-            "## Other ports on the home server\n",
-            "The internet can't open these directly. Some have a web page behind a sign-in on the public server.\n",
-            table(["Port", "Stack", "Service"], home_ports(stacks, owned)),
         ],
     )
     others = [name for name in stacks if name not in owned]

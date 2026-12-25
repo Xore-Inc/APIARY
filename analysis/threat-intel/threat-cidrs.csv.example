@@ -8,7 +8,7 @@
 # list, and AWS/GCP published ranges. When more than one CIDR matches the
 # same address, the highest-severity label wins (blocklist:* > tor-exit >
 # everything else), not file order -- see category_rank() in
-# arcane/home/honeypot-dashboard/backend-service/src/threat_intel.rs
+# backend-service/src/threat_intel.rs in apiary-backend
 # (successor of the Go dashboard's intelCategoryRank, removed with it).
 #
 # 192.0.2.0/24,scanner

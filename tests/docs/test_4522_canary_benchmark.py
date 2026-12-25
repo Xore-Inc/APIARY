@@ -4,12 +4,15 @@ import http.client
 import importlib.util
 import pathlib
 import socket
+import sys
 import threading
 
 import pytest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "ops/swarm"))
+import module_pins  # noqa: E402
 
 
 def load(name):
@@ -181,7 +184,9 @@ def test_the_sweep_retires_only_old_live_benchmark_tokens(monkeypatch):
 
 
 def test_the_sweep_prefix_is_the_backends():
-    src = (ROOT / "arcane/home/honeypot-dashboard/backend-service/src/canarytokens.rs").read_text()
+    commit = module_pins.lock(ROOT)["apiary-backend"]["commit"]
+    path = "backend-service/src/canarytokens.rs"
+    src = module_pins.show("apiary-backend", commit, path).decode()
     assert f'SELF_TEST_MEMO_PREFIX: &str = "{bench.SELF_TEST_MEMO_PREFIX}";' in src
 
 
@@ -198,7 +203,7 @@ def test_a_stopped_unit_lets_the_benchmark_retire_its_token():
 def test_the_scheduled_run_reaches_the_backend_stack():
     """#5003: the timer looked up the stopped Compose backend."""
     timer = (ROOT / "scripts" / "canary-benchmark-timer.sh").read_text()
-    stack = yaml.safe_load((ROOT / "swarm" / "stacks" / "backend-api" / "stack.yml").read_text())
+    stack = yaml.safe_load(module_pins.stack_text(ROOT, "backend-api") or "")
     for service in ("api", "mounted"):
         port = stack["services"][service]["environment"]["LISTEN_ADDR"].rsplit(":", 1)[1]
         assert f"forward {service} backend-api_{service} {port}" in timer

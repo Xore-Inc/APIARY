@@ -12,7 +12,7 @@
 > `routes.go`); that dashboard was deleted in #1628 on 2026-08-22, five days
 > after this review, and none of those files exist in the repository any more.
 > The current route authority is the Rust `axum` service at
-> `arcane/home/honeypot-dashboard/backend-service/src/main.rs`, so re-locate a
+> `backend-service/src/main.rs`, so re-locate a
 > finding's code there before acting on it.
 ## Findings (running)
 - Overview (light): loads fast, authenticated. Heatmap "Activity — last 24h" dominates; lower rows (multipot, conpot-kamstrup, endlessh) appear near-empty/pale — visual weight wasted?

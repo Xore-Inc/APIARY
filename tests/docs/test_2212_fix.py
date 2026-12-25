@@ -49,16 +49,6 @@ EXCLUDED_DIR_NAMES = {
 SCAN_SUFFIXES = {".yaml", ".yml", ".rs", ".go", ".md", ".conf", ".sh", ".py"}
 
 SURICATA_YAML = REPO_ROOT / "vps" / "suricata" / "suricata.yaml"
-ROTATE_RS = (
-    REPO_ROOT
-    / "arcane"
-    / "home"
-    / "honeypot-dashboard"
-    / "backend-service"
-    / "src"
-    / "ip_enrichment"
-    / "rotate.rs"
-)
 FILEBEAT_YML = REPO_ROOT / "arcane" / "home" / "honeypot-elk" / "analysis" / "filebeat.yml"
 
 
@@ -97,15 +87,6 @@ def test_suricata_yaml_cites_fingerprint_not_inode_default():
         "suricata.yaml's eve-log comment should point at the "
         "file_identity.fingerprint pin in analysis/filebeat.yml, not "
         "describe an implicit default"
-    )
-
-
-def test_rotate_rs_doc_comment_cites_fingerprint_not_inode_default():
-    text = ROTATE_RS.read_text(encoding="utf-8")
-    assert STALE_PHRASE not in text
-    assert "fingerprint" in text, (
-        "rotate.rs's module doc comment should reflect Filebeat 9's "
-        "fingerprint default, not the pre-FB9 inode/device claim"
     )
 
 

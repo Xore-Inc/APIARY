@@ -32,19 +32,6 @@ updates:
         group-by: dependency-name
     labels: [dependencies, go]
 
-  - package-ecosystem: cargo
-    directory: /arcane/home/honeypot-dashboard/backend-service
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:35"
-      timezone: Europe/Berlin
-    groups:
-      backend-compatible:
-        patterns: ["*"]
-        update-types: [minor, patch]
-    labels: [dependencies]
-
   # #154 phase 4: was only these 7 (a leftover of gomod's own directory
   # list above, never extended past it) -- every other Dockerfile in this
   # tree got zero automated base-image update coverage at all. Now every
@@ -55,10 +42,8 @@ updates:
     # whose stack migrated there. portbridge/vps/p0f/
     # vps/portbridge are VPS-side, out of scope, unchanged.
     directories:
-      - /arcane/home/honeypot-dashboard/backend-service
       - /portbridge
       - /arcane/home/honeypot-utilities/reporter
-      - /arcane/home/honeypot-dashboard/services-adapter
       - /vps/p0f
       - /vps/portbridge
     schedule:

@@ -48,7 +48,7 @@ Do this before you replace a disk, reinstall a host or change accounts. To see w
 | `homeserver/technitium/` | Settings and zones of the DNS server |
 | `homeserver/installer/` | Your answers for the installer |
 | `vps/env/`, `vps/secrets/`, `vps/traefik/` | Settings, sign-in keys and certificates of the public server |
-| `repo/` | This documentation and the scripts, so you can read them without GitHub. `repo/modules/` adds the runbooks of the analysis and sandbox parts |
+| `repo/` | This documentation and the scripts, so you can read them without GitHub. `repo/modules/` adds the runbooks of the backend, analysis and sandbox parts |
 
 `MANIFEST.txt` in the archive says whether it is complete, and which Swarm secrets it lacks. Those belong to jobs that weren't running.
 

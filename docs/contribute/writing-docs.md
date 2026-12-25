@@ -27,7 +27,7 @@ Open the address it prints. The page updates while you write. Search works only 
 | `reference/` | What exactly is the value? | One line on scope, tables, link to the source. Generated where possible |
 | `contribute/` | How do I change it? | Like `operate/` |
 
-The pages on sensors, ports and stacks are generated. Change the add-on in apiary-sensors or the stack file here and run `python3 site/scripts/reference.py` (it needs PyYAML). `scripts/apiary_modules.py update` does that for you.
+The pages on sensors and stacks are generated. Change the add-on in apiary-sensors or the stack file here and run `python3 site/scripts/reference.py` (it needs PyYAML). `scripts/apiary_modules.py update` does that for you.
 
 Notes that belong to one tool stay beside its code, as a README. They aren't on the site.
 

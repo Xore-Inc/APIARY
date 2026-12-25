@@ -131,22 +131,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "docker-socket-proxy",
         "C004",
     ): "the same proxy as a stack (#4806): the one holder of the socket; clients get a filtered API through it",
-    (
-        "swarm/stacks/backend-workers/stack.yml",
-        "services-adapter",
-        "C004",
-    ): "the same adapter as a stack (#3592): container state for the services page (docker.sock, read side)",
     # --- DAC_READ_SEARCH: root-owned result directories, read only, no write capability ---
-    (
-        "swarm/stacks/backend-workers/stack.yml",
-        "worker",
-        "C005",
-    ): "the same worker as a stack (#3592): reads root-owned result directories, DAC_READ_SEARCH only",
-    (
-        "swarm/stacks/backend-workers/stack.yml",
-        "importer",
-        "C005",
-    ): "the same importer as a stack (#3592): reads root-owned result directories, DAC_READ_SEARCH only",
     (
         "swarm/stacks/utilities/stack.yml",
         "reporter",

@@ -13,8 +13,8 @@ generated: true
 | Stack | What it does | Services | Runs on |
 | --- | --- | --- | --- |
 | [auth-events-worker](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/auth-events-worker/stack.yml) | Counts failed sign-ins and raises alerts | `auth-events-worker` | Home server |
-| [backend-api](../../swarm/stacks/backend-api/stack.yml) | The backend: every read and write of the dashboard goes through it | `api`, `mounted` | Home server |
-| [backend-workers](../../swarm/stacks/backend-workers/stack.yml) | Background jobs: alerts, reports, enrichment, list of captured files | `worker`, `importer`, `enrichment`, `payload-inventory`, `cowrie-download-readable`, `services-adapter` | Home server |
+| [backend-api](https://github.com/Xore-Inc/apiary-backend/blob/main/stacks/backend-api/stack.yml) | The backend: every read and write of the dashboard goes through it | `api`, `mounted` | Home server |
+| [backend-workers](https://github.com/Xore-Inc/apiary-backend/blob/main/stacks/backend-workers/stack.yml) | Background jobs: alerts, reports, enrichment, list of captured files | `worker`, `importer`, `enrichment`, `payload-inventory`, `cowrie-download-readable`, `services-adapter` | Home server |
 | [canary](../../swarm/stacks/canary/stack.yml) | Test page without any rights, to check that a deployment works | `web` | Any manager |
 | [canarytokens-redis](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/canarytokens/companions/canarytokens-redis/stack.yml) | Storage for the bait links and files | `redis` | Home server |
 | [cape-mongo](https://github.com/Xore-Inc/apiary-sandbox/blob/main/swarm/stacks/cape-mongo/stack.yml) | Database of the CAPE sandbox | `mongo` | Home server |
@@ -31,7 +31,7 @@ generated: true
 | [galah-broker](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/galah/companions/galah-broker/stack.yml) | Lets the galah sensor ask the AI model, and nothing else | `broker` | Any manager |
 | [ghidra](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/ghidra/stack.yml) | Reads the code of captured files, without running them | `ghidra`, `statictools`, `revdeck`, `ollama-loopback` | Home server |
 | [honeyfs-implant](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/cowrie/companions/honeyfs-implant/stack.yml) | Puts bait accounts from the dashboard into the files of the SSH sensor | `implant` | Home server |
-| [host-gateway](../../swarm/stacks/host-gateway/stack.yml) | Gives other machines controlled access to captured files | `gateway` | Home server |
+| [host-gateway](https://github.com/Xore-Inc/apiary-backend/blob/main/stacks/host-gateway/stack.yml) | Gives other machines controlled access to captured files | `gateway` | Home server |
 | [init](../../swarm/stacks/init/stack.yml) | Keeps the location database and the list of known scanners current | `geoipupdate`, `threat-cidrs-refresh` | Home server |
 | [keycloak](../../swarm/stacks/keycloak/stack.yml) | Accounts and sign-in | `postgres`, `keycloak` | Home server |
 | [kibana](../../swarm/stacks/kibana/stack.yml) | Free search in the database | `kibana` | Home server |
