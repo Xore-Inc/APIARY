@@ -70,7 +70,9 @@ set -eu
 #
 # #4930: the export now starts with "# apiary manual blackhole: N active", so
 # "no block is active" has a body of its own: a list of comments only, which is
-# written and clears $dest. A 0-byte 200 is still refused.
+# written and clears $dest. A 0-byte 200 is still refused, and so is a list
+# whose first line does not give exactly the number of addresses that follow, or
+# whose last line has no end: the answer was cut off or is not the export.
 #
 # #4432: the unsigned bearer is retired. The pull now signs every request with
 # the VPS's own Ed25519 service identity (caller vps-export), and runs on the
@@ -206,11 +208,14 @@ while true; do
       # line itself, since in the case this change exists for the offending
       # line is a login page.
       refuse E-NOT-A-BLOCKLIST "$url answered 200 with text/plain, but line $(grep -nvE "$valid_line_re" "$tmp" | head -n 1 | cut -d: -f1) of the body is neither blank, a '#' comment, nor an address. That is not the format blackhole.go reads."
-    else
-      # grep -c exits 1 on a body that is valid but all comments; the body
-      # is already proven to be a list, so a zero count is a fact to log,
-      # not a failure to trip over.
+    # grep -c exits 1 on a body that is valid but all comments; a zero count
+    # is a fact to compare, not a failure to trip over.
+    elif
       count=$(grep -cE "$address_re" "$tmp" || true)
+      [ "$(head -n 1 "$tmp")" != "# apiary manual blackhole: $count active" ] || [ -n "$(tail -c 1 "$tmp")" ]
+    then
+      refuse E-INCOMPLETE-LIST "$url answered 200 with $count addresses, but the first line does not say '# apiary manual blackhole: $count active' or the last line is cut off. The whole list is needed (#4930)."
+    else
       # mktemp makes the staged file 0600; the list is not a secret, and
       # portbridge (or anyone inspecting the volume) reads it as before.
       chmod 0644 "$tmp"
