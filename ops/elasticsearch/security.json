@@ -352,6 +352,20 @@
         }
       ]
     },
+    "apiary_rules_publish": {
+      "cluster": [],
+      "indices": [
+        {
+          "names": [
+            "honeypot-v2-*",
+            "suricata-v2-*"
+          ],
+          "privileges": [
+            "read"
+          ]
+        }
+      ]
+    },
     "apiary_operator_backup": {
       "cluster": [
         "monitor"
@@ -662,6 +676,13 @@
         "apiary_payload_store"
       ],
       "consumer": "payload-samples-store sync (host timer)",
+      "host_curlrc": true
+    },
+    "apiary-rules-publish": {
+      "roles": [
+        "apiary_rules_publish"
+      ],
+      "consumer": "weekly counts of the rules publisher (host timer, private repo apiary-rules-publisher)",
       "host_curlrc": true
     },
     "apiary-operator-backup": {

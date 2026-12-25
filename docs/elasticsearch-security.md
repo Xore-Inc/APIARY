@@ -128,7 +128,8 @@ Every stack also takes `APIARY_ES_CA_CERT=/etc/apiary/es-ca/ca.crt`. Host
 tools read `/etc/apiary/es-clients/<user>.curlrc`: the GPU queue
 (`GPU_QUEUE_ES_CURL_CONFIG`), the freshness watch (its unit mounts it), the
 payload store sync (`PAYLOAD_STORE_ES_CURLRC`) and the operator-state export
-(`ES_CURL_CONFIG`).
+(`ES_CURL_CONFIG`). The rules publisher (private repository, switched off) reads
+`apiary-rules-publish.curlrc`: read on `honeypot-v2-*` and `suricata-v2-*` only.
 
 ## Stages (done 2026-12-01) and rollback
 
