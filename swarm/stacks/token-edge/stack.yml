@@ -15,7 +15,7 @@
 
 services:
   edge:
-    image: ghcr.io/xore-inc/honeypot-canarytokens-http-router@sha256:4fb781003556396136bcd8ab4b7460ce7f7ddd8b3cf81fc4c526f2d5f8d6b605
+    image: ghcr.io/xore-inc/honeypot-canarytokens-http-router@sha256:64e1a8792d5c71bb1dafa59c8dacb07fbf71fa382bf1133e0fb6359b9916b25d
     command: [-edge]
     networks: [hostnet]
     user: "0:0"
