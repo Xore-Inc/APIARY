@@ -72,7 +72,14 @@ update is not reported: it still matches its package. Where `rpm` compares
 nothing (`%ghost` files such as `fstab`, `hostname`, `crypttab` or the PAM links,
 and configuration it skips, such as the account files), a change is reported
 even after an update. The extracted certificate bundles are the exception: they
-are taken on the package's word, and a new trust anchor is reported as a new file. The scanner never deletes,
+are taken on the package's word, and a new trust anchor is reported as a new file.
+A hash-named link there counts only while it points into those bundles.
+
+Under `/boot` the kernel files are compared with the copies their package verifies
+under `/lib/modules`. An initramfs and `grub.cfg` are made on the machine: a
+change is accepted only within 15 minutes after a kernel or dracut install in the
+package log, and reported otherwise. So a kernel update may still raise one such
+finding. Not covered: the boot loader entries (`/boot/loader` is not watched). The scanner never deletes,
 moves or changes a file. Do not delete a finding either before it is clear what it
 is ([`docs/INCIDENT-PLAN.md`](../../docs/INCIDENT-PLAN.md)).
 
