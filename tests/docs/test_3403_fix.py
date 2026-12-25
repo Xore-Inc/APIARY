@@ -78,7 +78,8 @@ OLD_BFF_PATH = "/bff/api/v1/ip-block-export"
 # What an operator's working list looks like before the sidecar runs. Any
 # refusal must leave exactly this, byte for byte.
 WORKING_LIST = "203.0.113.5\n203.0.113.6\n"
-A_REAL_EXPORT = "192.0.2.10\n198.51.100.7\n"
+PROOF = "# apiary manual blackhole: {} active\n"
+A_REAL_EXPORT = PROOF.format(2) + "192.0.2.10\n198.51.100.7\n"
 
 # The dashboard's own answer to an unauthenticated request for the export
 # route: 307, no body, and a Location that serves the login page. #3403 is
@@ -440,7 +441,7 @@ def test_a_real_export_is_written_and_counted(tmp_path, export_server):
         f"a valid export was not written to the list (#3403); manual.txt is {contents!r}"
     )
     assert "updated" in stderr, f"a successful refresh must say so; stderr was: {stderr!r}"
-    assert f"{len(A_REAL_EXPORT.splitlines())} addresses" in stderr, (
+    assert "(2 addresses)" in stderr, (
         "the logged address count must match the addresses written, or the log "
         f"lies about the list's contents: {stderr!r}"
     )
@@ -454,9 +455,7 @@ def test_comments_and_trailing_annotations_are_still_accepted(tmp_path, export_s
     mass_scanner.txt's "<ip> # host" annotation shape. A format check that
     rejected those would refuse a legitimate list and silently stop
     delivering operator blocks -- a new #3403 rather than the end of one."""
-    annotated = (
-        "# operator blocks, exported by ip_block::export\n192.0.2.10 # first\n\n203.0.113.9\n"
-    )
+    annotated = PROOF.format(2) + "# operator blocks\n192.0.2.10 # first\n\n203.0.113.9\n"
     server = export_server("export")
     server.export_body = annotated.encode()
 
@@ -474,6 +473,31 @@ def test_comments_and_trailing_annotations_are_still_accepted(tmp_path, export_s
     )
 
 
+@needs_sh
+@needs_curl
+@pytest.mark.parametrize(
+    "body",
+    [
+        "\n",
+        "# maintenance\n",
+        "192.0.2.10\n",
+        PROOF.format(3) + "192.0.2.10\n",
+        PROOF.format(1),
+        PROOF.format(0) + "192.0.2.10\n",
+        PROOF.format(2) + "192.0.2.10\n198.51.100.7",
+        "\n" + PROOF.format(1) + "192.0.2.10\n",
+        PROOF.format(0).strip(),
+    ],
+)
+def test_a_list_that_does_not_prove_its_length_is_refused(tmp_path, export_server, body):
+    """#4930: only a list as long as its first line says may replace this one."""
+    server = export_server("export")
+    server.export_body = body.encode()
+    stderr, contents, stray = _run_sidecar(tmp_path, server.server_address[1], "test-export-token")
+    assert contents == WORKING_LIST and stray == []
+    assert "[E-INCOMPLETE-LIST]" in stderr, stderr
+
+
 # --------------------------------------------------- 3. the request authenticates ----
 
 
@@ -487,7 +511,7 @@ def test_an_ipv6_entry_is_delivered_not_refused(tmp_path, export_server):
     entry -- which stops every operator block being delivered. That is #3403
     again wearing a fix's clothes, and it is the reason the check is written
     against what readOne accepts rather than against the sample list."""
-    mixed = "192.0.2.10\n2001:db8::dead:beef\n"
+    mixed = PROOF.format(2) + "192.0.2.10\n2001:db8::dead:beef\n"
     server = export_server("export")
     server.export_body = mixed.encode()
 
