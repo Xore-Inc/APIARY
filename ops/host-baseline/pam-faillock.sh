@@ -34,7 +34,14 @@ changed=()
 for name in system-auth password-auth; do
   file=$pam/$name
   [[ -f $file && ! -L $file ]] || stop "$file is not a plain file"
-  ! grep -q 'pam_faillock\.so' "$file" || continue
+  # Only the three live lines count as done; a comment does not.
+  live=$(awk '!/pam_faillock\.so/ { next }
+    $1 == "auth" && /preauth/ { p = 1 }
+    $1 == "auth" && /authfail/ { f = 1 }
+    $1 == "account" { a = 1 }
+    END { print p + f + a }' "$file")
+  [[ $live != 3 ]] || continue
+  [[ $live == 0 ]] || stop "$file has only some of the pam_faillock lines"
   tmp=$(mktemp "$pam/.$name.XXXXXX")
   new+=("$tmp")
   # pam_unix `sufficient` has to be followed by pam_deny: another sign-in

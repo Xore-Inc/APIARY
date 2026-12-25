@@ -362,6 +362,12 @@ class LockoutWithoutAuthselect(unittest.TestCase):
             self.assertEqual(Path(folder, "system-auth.before-apiary").read_text(), PAM_FILE)
             self.assertEqual(self.run_on(folder), (0, text), "a second run changes nothing")
 
+    def test_a_comment_is_not_the_rule(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code, text = self.run_on(folder, text="# pam_faillock.so\n" + PAM_FILE)
+            self.assertEqual(code, 0)
+            self.assertEqual(text.count("required      pam_faillock.so"), 3)
+
     def test_refuses_and_touches_nothing(self):
         other = PAM_FILE.replace(
             "auth        required      pam_deny.so", "auth sufficient pam_sss.so"
@@ -371,6 +377,7 @@ class LockoutWithoutAuthselect(unittest.TestCase):
             {"conf": "root_unlock_time = 60\n"},
             {"module": False},
             {"text": other},
+            {"text": PAM_FILE + "account     required      pam_faillock.so\n"},
             {"text": PAM_FILE.replace("account     required      pam_unix.so\n", "")},
         ):
             with tempfile.TemporaryDirectory() as folder:
