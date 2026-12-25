@@ -95,7 +95,7 @@ import subprocess
 import sys
 import time
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -514,18 +514,22 @@ def _write_manifest(dest: Path, results: list[IndexResult], source: str) -> None
 # --- restore ----------------------------------------------------------------
 
 
-def parse_bulk(text: str) -> list[tuple[str, dict]]:
-    lines = [line for line in text.splitlines() if line.strip()]
-    if len(lines) % 2:
-        raise ValueError(
-            f"bulk body has {len(lines)} lines -- not whole action/document pairs (truncated file?)"
-        )
-    pairs = []
-    for action, source in zip(lines[0::2], lines[1::2], strict=False):
-        parsed = json.loads(action)
-        operation, metadata = next(iter(parsed.items()))
-        pairs.append((metadata["_id"], json.loads(source)))
-    return pairs
+def read_pairs(docs: Path) -> Iterator[tuple[str, dict]]:
+    """(id, document) of a bulk body, read line by line: an index is not held in memory."""
+    opened = gzip.open if docs.suffix == ".gz" else open
+    with opened(docs, "rt", encoding="utf-8") as lines:
+        action = None
+        for line in lines:
+            if not line.strip():
+                continue
+            if action is None:
+                action = line
+                continue
+            _, metadata = next(iter(json.loads(action).items()))
+            yield metadata["_id"], json.loads(line)
+            action = None
+        if action is not None:
+            raise ValueError("not whole action/document pairs (truncated file?)")
 
 
 def documents_file(source: Path, index: str) -> Path | None:
@@ -536,7 +540,7 @@ def documents_file(source: Path, index: str) -> Path | None:
     return None
 
 
-def bulk_bodies(pairs: list[tuple[str, dict]]) -> Iterator[bytes]:
+def bulk_bodies(pairs: Iterable[tuple[str, dict]]) -> Iterator[bytes]:
     """The documents as `_bulk` bodies of at most BULK_BYTES each."""
     batch: list[bytes] = []
     size = 0
@@ -560,14 +564,11 @@ def restore_one(es: Es, index: str, source: Path, template: str) -> tuple[str, i
     docs = documents_file(source, index)
     if docs is None:
         return target, 0, f"no {index}.docs.ndjson.gz in {source}"
-    # Parse before creating anything: a malformed body must not leave a
-    # freshly-created empty index behind, which reads as a successful
+    # Read through once before creating anything: a malformed body must not
+    # leave a freshly-created empty index behind, which reads as a successful
     # restore of an index that holds nothing.
     try:
-        raw = docs.read_bytes()
-        if docs.suffix == ".gz":
-            raw = gzip.decompress(raw)
-        pairs = parse_bulk(raw.decode("utf-8"))
+        count = sum(1 for _ in read_pairs(docs))
     except (OSError, EOFError, zlib.error, ValueError) as exc:
         return target, 0, f"{docs.name} is not a usable bulk body: {exc}"
 
@@ -585,7 +586,7 @@ def restore_one(es: Es, index: str, source: Path, template: str) -> tuple[str, i
                 ),
             )
 
-    for body in bulk_bodies(pairs):
+    for body in bulk_bodies(read_pairs(docs)):
         response = es.request("POST", f"/{target}/_bulk", body=body, content_type=NDJSON)
         if response.status >= 400:
             return (
@@ -603,7 +604,7 @@ def restore_one(es: Es, index: str, source: Path, template: str) -> tuple[str, i
                 f"bulk index into {target} reported failures: {_bulk_failure(response.document)}",
             )
     es.json_request("POST", f"/{target}/_refresh")
-    return target, len(pairs), ""
+    return target, count, ""
 
 
 def _bulk_failure(document: dict) -> str:
