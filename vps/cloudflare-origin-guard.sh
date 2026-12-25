@@ -30,6 +30,9 @@
 #   edge (DIRECT_PORTS, swarm/stacks/token-edge, #4861), which answers the DNS
 #   token names and nothing else. The drop rules stay behind it, for the time
 #   when Docker has put its own jump first or the second chain is missing.
+# - The token edge's own ports take only connections handed over that way. A
+#   third chain, in INPUT, refuses a visitor who calls them directly, as
+#   firewalld refuses any other closed port.
 #
 # The chain is replaced in one iptables-restore transaction, so a refresh never
 # leaves a window without the filter.
@@ -47,6 +50,7 @@ set -eu
 
 chain=APIARY-CF-ORIGIN
 direct_chain=APIARY-CF-DIRECT
+input_chain=APIARY-CF-EDGE
 # public port:port of the token edge
 direct_ports=${DIRECT_PORTS:-80:18480 443:18443}
 list_file=${CF_LIST_FILE:-/etc/apiary/cloudflare-ips-v4.txt}
@@ -115,9 +119,14 @@ render() {
       ;;
     esac
   done
+  for pair in $direct_ports; do
+    if ! printf '%s\n' "$pair" | grep -Eq '^[0-9]{1,5}:[0-9]{1,5}$'; then
+      echo "invalid port pair: $pair" >&2; exit 2
+    fi
+  done
   checksum=$({
     printf '%s\n' "$cidrs"
-    echo "$iface|$ports"
+    echo "$iface|$ports|$direct_ports"
   } | sha256sum | cut -c1-12)
   echo '*filter'
   # Declaring the chain in a --noflush restore empties it, so the new rules
@@ -133,6 +142,10 @@ render() {
     echo "-A $chain -p tcp -m conntrack --ctstate NEW --ctproto tcp --ctorigdstport $port -m conntrack --ctstate DNAT -j DROP"
   done
   echo "-A $chain -m comment --comment \"cf-origin $checksum\" -j RETURN"
+  echo ":$input_chain - [0:0]"
+  for pair in $direct_ports; do
+    echo "-A $input_chain -i $iface -p tcp --dport ${pair#*:} -m conntrack ! --ctstate DNAT -j REJECT --reject-with icmp-admin-prohibited"
+  done
   echo 'COMMIT'
   echo '*nat'
   echo ":$direct_chain - [0:0]"
@@ -160,6 +173,9 @@ apply() {
   printf '%s\n' "$payload" | iptables-restore -w --noflush
   if ! iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; then
     iptables -w -I DOCKER-USER 1 -j "$chain"
+  fi
+  if ! iptables -w -C INPUT -j "$input_chain" 2>/dev/null; then
+    iptables -w -I INPUT 1 -j "$input_chain"
   fi
   # Before Docker's own jump, which would send the connection to Traefik.
   if [ "$(iptables -w -t nat -S PREROUTING 1)" != "-A PREROUTING -j $direct_chain" ]; then
@@ -213,6 +229,13 @@ case "$1" in
       iptables -w -F "$chain"
       iptables -w -X "$chain"
     fi
+    while iptables -w -C INPUT -j "$input_chain" 2>/dev/null; do
+      iptables -w -D INPUT -j "$input_chain"
+    done
+    if iptables -w -n -L "$input_chain" >/dev/null 2>&1; then
+      iptables -w -F "$input_chain"
+      iptables -w -X "$input_chain"
+    fi
     while iptables -w -t nat -C PREROUTING -j "$direct_chain" 2>/dev/null; do
       iptables -w -t nat -D PREROUTING -j "$direct_chain"
     done
@@ -224,6 +247,7 @@ case "$1" in
   status)
     iptables -w -S DOCKER-USER
     iptables -w -S "$chain"
+    iptables -w -S "$input_chain"
     iptables -w -t nat -S PREROUTING
     iptables -w -t nat -S "$direct_chain"
     ;;

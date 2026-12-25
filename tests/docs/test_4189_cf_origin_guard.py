@@ -73,6 +73,17 @@ def test_everyone_else_is_sent_to_the_token_edge(tmp_path):
     ]
 
 
+def test_the_token_edge_ports_take_only_redirected_connections(tmp_path):
+    out = _render(_bootstrap(), tmp_path).stdout
+    for port in ("18480", "18443"):
+        assert (
+            f"-A APIARY-CF-EDGE -i eth0 -p tcp --dport {port} -m conntrack ! --ctstate DNAT"
+            " -j REJECT --reject-with icmp-admin-prohibited"
+        ) in out
+    for pairs in ("80", "80:x", "80:18480;443:18443", "a80:18480"):
+        assert _render(_bootstrap(), tmp_path, DIRECT_PORTS=pairs).returncode == 2
+
+
 def test_guard_ports_are_configurable(tmp_path):
     out = _render(_bootstrap(), tmp_path, GUARD_PORTS="443").stdout
     assert out.count("-j DROP") == 1 and "--ctorigdstport 443" in out
