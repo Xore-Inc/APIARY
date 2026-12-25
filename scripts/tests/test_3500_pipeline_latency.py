@@ -15,6 +15,8 @@ _spec = importlib.util.spec_from_file_location("pipeline_latency", SCRIPT)
 bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bench)
 
+ARGS = ["--es", "curl http://es", "--cluster", "throwaway-test"]
+
 
 class LatencyTests(unittest.TestCase):
     def run_with(self, deliver):
@@ -58,27 +60,47 @@ class LatencyTests(unittest.TestCase):
 
         out, err = io.StringIO(), io.StringIO()
         with (
-            mock.patch.object(bench, "refuse_decoy"),
+            mock.patch.object(bench, "check_cluster"),
+            mock.patch.object(bench, "search", return_value=[]),
             mock.patch.object(bench, "measure", one_event),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
-            self.assertEqual(bench.main(["--es", "curl http://es"]), 0)
+            self.assertEqual(bench.main(ARGS), 0)
         self.assertEqual(out.getvalue(), '{"path": "/x"}\n')
         self.assertIn('"indexed": 1', err.getvalue())
 
-    def test_the_decoy_is_refused_and_a_real_cluster_is_not(self):
-        def answer(doc):
-            return mock.patch.object(
-                bench.subprocess, "run", return_value=mock.Mock(stdout=json.dumps(doc))
-            )
+    def test_events_carry_the_probe_mark_and_cleanup_asks_for_it(self):
+        self.assertIs(json.loads(bench.event("r", 0, 0))["internal_probe"], True)
+        self.assertIn(
+            {"term": {"honeypot.internal_probe": True}}, bench.query("r")["bool"]["filter"]
+        )
 
-        with answer({"cluster_name": "nexusai-logging-prod"}), self.assertRaises(SystemExit):
-            bench.refuse_decoy(["curl", "http://es"])
-        with answer({"version": {"number": "7.17.9"}}), self.assertRaises(SystemExit):
-            bench.refuse_decoy(["curl", "http://es"])
-        with answer({"cluster_name": "docker-cluster", "version": {"number": "9.6.0"}}):
-            bench.refuse_decoy(["curl", "http://es"])
+    def refused(self, banner, search_answer=None):
+        """Run main against these answers; it must stop without writing a line."""
+        answers = [banner, search_answer or {"hits": {"hits": []}}]
+        run = mock.patch.object(
+            bench.subprocess,
+            "run",
+            side_effect=[mock.Mock(stdout=json.dumps(doc)) for doc in answers],
+        )
+        out = io.StringIO()
+        with run, contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as stop:
+            bench.main(ARGS)
+        self.assertEqual(out.getvalue(), "")
+        return str(stop.exception)
+
+    def test_nothing_is_written_to_a_cluster_that_was_not_named(self):
+        self.assertIn("decoy", self.refused({"cluster_name": "nexusai-logging-prod"}))
+        self.assertIn("decoy", self.refused({"version": {"number": "7.17.9"}}))
+        self.assertIn("--cluster", self.refused({"cluster_name": "elasticsearch"}))
+        self.assertIn("--cluster", self.refused({"error": {"type": "security_exception"}}))
+
+    def test_nothing_is_written_when_the_search_does_not_work(self):
+        message = self.refused(
+            {"cluster_name": "throwaway-test"}, {"error": {"type": "security_exception"}}
+        )
+        self.assertIn("search failed", message)
 
 
 if __name__ == "__main__":
