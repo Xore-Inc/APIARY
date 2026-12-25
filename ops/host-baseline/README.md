@@ -11,12 +11,17 @@ sudo ops/alarms/install-unit-alarm.sh ops/alarms/hosts/<host>.txt
 
 SSH is in [`ops/ssh`](../ssh/README.md).
 
+On a host whose PAM files no authselect profile manages, `passwords` adds the
+lockout lines itself ([`pam-faillock.sh`](pam-faillock.sh)). It changes nothing
+and fails when a file is not the package's, when the module is missing, or when
+`faillock.conf` would lock root too.
+
 | Part | When | Does | Off |
 |---|---|---|---|
 | security updates | nightly, about 04:15 | installs them, never restarts the host | `systemctl disable --now dnf-automatic.timer` |
 | file integrity | nightly, about 05:15 | compares system files with the baseline | `… apiary-file-integrity.timer` |
 | malware scan | nightly, about 02:15; Sunday everything | scans what changed, reports only | `… apiary-malware-scan.timer apiary-malware-scan-full.timer` |
-| password rules | always | length for a new password; several wrong ones pause the account for a moment | `authselect disable-feature with-faillock` |
+| password rules | always | length for a new password; several wrong ones pause the account for a moment (root is never paused, SSH keys are not affected) | `authselect disable-feature with-faillock`; without an authselect profile, put `system-auth.before-apiary` and `password-auth.before-apiary` back |
 
 ## Updates that stay planned
 

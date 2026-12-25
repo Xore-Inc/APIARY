@@ -314,6 +314,72 @@ class AnnouncedInstalls(unittest.TestCase):
             self.assertEqual([len(json.loads(x)["findings"]) for x in lines], [1, 0])
 
 
+PAM_FILE = """auth        required      pam_env.so
+auth        sufficient    pam_unix.so try_first_pass nullok
+auth        required      pam_deny.so
+account     required      pam_unix.so
+password    required      pam_deny.so
+session     required      pam_unix.so
+"""
+
+
+class LockoutWithoutAuthselect(unittest.TestCase):
+    def run_on(self, folder, conf="deny = 5\n", text=PAM_FILE, module=True):
+        pam = Path(folder)
+        for name in ("system-auth", "password-auth"):
+            if not (pam / name).exists():
+                (pam / name).write_text(text)
+        (pam / "faillock.conf").write_text(conf)
+        if module:
+            (pam / "pam_faillock.so").touch()
+        out = subprocess.run(
+            [ROOT / "ops/host-baseline/pam-faillock.sh", folder],
+            env={
+                **os.environ,
+                "APIARY_FAILLOCK_CONF": str(pam / "faillock.conf"),
+                "APIARY_FAILLOCK_MODULE": str(pam / "pam_faillock.so"),
+            },
+            capture_output=True,
+            text=True,
+        )
+        return out.returncode, (pam / "system-auth").read_text()
+
+    def test_the_three_lines_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code, text = self.run_on(folder)
+            self.assertEqual(code, 0)
+            lines = [" ".join(line.split()) for line in text.splitlines()]
+            self.assertEqual(
+                lines[1:6],
+                [
+                    "auth required pam_faillock.so preauth silent",
+                    "auth sufficient pam_unix.so try_first_pass nullok",
+                    "auth required pam_faillock.so authfail",
+                    "auth required pam_deny.so",
+                    "account required pam_faillock.so",
+                ],
+            )
+            self.assertEqual(Path(folder, "system-auth.before-apiary").read_text(), PAM_FILE)
+            self.assertEqual(self.run_on(folder), (0, text), "a second run changes nothing")
+
+    def test_refuses_and_touches_nothing(self):
+        other = PAM_FILE.replace(
+            "auth        required      pam_deny.so", "auth sufficient pam_sss.so"
+        )
+        for kwargs in (
+            {"conf": "even_deny_root\n"},
+            {"conf": "root_unlock_time = 60\n"},
+            {"module": False},
+            {"text": other},
+            {"text": PAM_FILE.replace("account     required      pam_unix.so\n", "")},
+        ):
+            with tempfile.TemporaryDirectory() as folder:
+                code, text = self.run_on(folder, **kwargs)
+                self.assertNotEqual(code, 0, kwargs)
+                self.assertEqual(text, kwargs.get("text", PAM_FILE), kwargs)
+                self.assertEqual(list(Path(folder).glob("*.before-apiary")), [], kwargs)
+
+
 class WeeklyReport(unittest.TestCase):
     def test_only_yes_and_no_are_published(self):
         reports = {"a": {"restart": True, "waiting": 0}, "b": {"restart": False, "waiting": 7}}
