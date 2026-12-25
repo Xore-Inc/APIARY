@@ -83,9 +83,8 @@ installer/`deploy.yml`-managed rather than becoming a self-referential sync
 -- syncing the thing that has to already be running before any sync can
 happen would be a bootstrap loop.
 
-One more home-hosted folder keeps its path at the repository root:
-[`technitium/`](technitium/). The stacks of the
-analysis live in [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis), GHOSTS in
+The stacks of the analysis live in
+[apiary-analysis](https://github.com/Xore-Inc/apiary-analysis), GHOSTS in
 [apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox).
 
 The root [`docker-compose.yml`](docker-compose.yml) is an empty marker kept

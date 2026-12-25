@@ -180,7 +180,7 @@ jobs:
       - name: Validate every Arcane-managed stack's compose file
         shell: bash
         run: |
-          # A project with a genuinely required secret (ghosts, technitium,
+          # A project with a genuinely required secret (ghosts,
           # ...) makes `docker compose config`
           # fail on purpose when nothing provides a real value -- that's
           # the fail-closed behavior #1502's own migration deliberately

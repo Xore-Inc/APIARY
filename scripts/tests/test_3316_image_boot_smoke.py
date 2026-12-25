@@ -721,7 +721,8 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # healthcheck covers boot as well.
         # 29 fewer: apiary-sensors publishes the sensors.
         # Eight fewer: apiary-analysis publishes its images, and smokes them itself.
-        self.assertEqual(len(rows), 11, "the build matrix changed size")
+        # One fewer: the DNS server's stack left this repository (#5404).
+        self.assertEqual(len(rows), 10, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
         self.assertEqual(smoked, set())
 

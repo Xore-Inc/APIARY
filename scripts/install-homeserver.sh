@@ -122,7 +122,7 @@ for var in GIT_REPO_URL GIT_REF REPO_DIR HOME_WG_ADDRESS \
   VPS_WG_ADDRESS VPS_WG_ENDPOINT VPS_WG_PUBLIC_KEY \
   VPS_SSH_HOST VPS_SSH_PORT VPS_SSH_USER VPS_SSH_KEY ENABLE_GPU_STACK \
   INSTALL_TIMEZONE \
-  TECHNITIUM_LAN_IP ENABLE_SANDBOX_RESTORE AUTH_THEME_REPO_URL \
+  ENABLE_SANDBOX_RESTORE AUTH_THEME_REPO_URL \
   KEYCLOAK_PUBLIC_DOMAIN ARCANE_URL ARCANE_API_TOKEN; do
   if [[ -z "${!var:-}" || "${!var}" == *'<'*'>'* ]]; then
     echo "Config value $var is unset or still a <PLACEHOLDER> in $CONFIG_FILE." >&2
@@ -130,6 +130,23 @@ for var in GIT_REPO_URL GIT_REF REPO_DIR HOME_WG_ADDRESS \
     exit 1
   fi
 done
+
+# The DNS server for the home network is optional, and its Compose file is not part
+# of this repository (#5404). With an address, the folder has to be there up front:
+# failing in phase 8b would be hours into the run.
+TECHNITIUM_LAN_IP="${TECHNITIUM_LAN_IP:-}"
+TECHNITIUM_STACK_DIR="${TECHNITIUM_STACK_DIR:-}"
+if [[ -n "$TECHNITIUM_LAN_IP" ]]; then
+  if [[ "$TECHNITIUM_LAN_IP" == *'<'*'>'* ]]; then
+    echo "TECHNITIUM_LAN_IP is still a <PLACEHOLDER> in $CONFIG_FILE. Leave it empty for no DNS server." >&2
+    exit 1
+  fi
+  if [[ ! -f "$TECHNITIUM_STACK_DIR/compose.yml" ]]; then
+    echo "TECHNITIUM_LAN_IP is set, but TECHNITIUM_STACK_DIR ('$TECHNITIUM_STACK_DIR') has no compose.yml." >&2
+    echo "Name the folder with the DNS server's Compose file; the backup has it in homeserver/technitium-stack/." >&2
+    exit 1
+  fi
+fi
 
 # KEYCLOAK_PUBLIC_DOMAIN is the BASE domain -- every public hostname is derived
 # from it by prefixing a service label (auth.<domain>, kibana.<domain>,
@@ -1079,9 +1096,6 @@ EOF
 # Maps Dockge stack name -> "<name>.env" file directly under BACKUP_HOST_PATH
 # (a flat directory, not "<name>/.env" subdirectories -- confirmed against
 # the real backup host live during #787's homeserver reinstall, 2026-08-09).
-# 1:1 for everything except the DNS stack, which the backup captured a bare .env for
-# (no compose file was ever backed up for it -- see step_technitium_provision,
-# which reconstructs a minimal one since it isn't part of this git repo).
 # env_restore_stacks [stage]: every .env in the unpacked archive, or, for the
 # scp fallback, the projects known to hold one. The stack READMEs create swarm
 # secrets from these files, so projects without a Compose file count too.
@@ -2074,7 +2088,8 @@ step_sshfs_boot_ordering() {
 
 # ---------------------------------------------------------------------------
 # Phase 8b — Technitium DNS (replaced Pi-hole 2026-09-03). The LAN backup only
-# captured the DNS stack .env; the deployment definition lives under technitium/.
+# captured the DNS stack .env; the deployment definition comes from
+# TECHNITIUM_STACK_DIR. Without TECHNITIUM_LAN_IP none of these steps run.
 # ---------------------------------------------------------------------------
 step_technitium_provision() {
   local dir="/var/dockge/stacks/technitium"
@@ -2090,18 +2105,22 @@ step_technitium_provision() {
   # not inferred from the default route (auto-detection picked the wrong one
   # of two NICs on this box, confirmed live #518).
   local lan_ip="$TECHNITIUM_LAN_IP"
-  install -m 0644 "$REPO_DIR/technitium/compose.yml" "$dir/compose.yml"
-  # #3923: the image is built from source on this host (compose `build: ./image`).
-  install -d -m 0755 "$dir/image"
-  install -m 0644 "$REPO_DIR/technitium/image/Dockerfile" "$dir/image/Dockerfile"
+  if [[ ! "$TECHNITIUM_STACK_DIR" -ef "$dir" ]]; then
+    install -m 0644 "$TECHNITIUM_STACK_DIR/compose.yml" "$dir/compose.yml"
+    # A Compose file that builds its image brings the build folder along.
+    if [[ -f "$TECHNITIUM_STACK_DIR/image/Dockerfile" ]]; then
+      install -d -m 0755 "$dir/image"
+      install -m 0644 "$TECHNITIUM_STACK_DIR/image/Dockerfile" "$dir/image/Dockerfile"
+    fi
+  fi
 
   # Same ${LAN_IP} interpolation mechanism the old pihole stack used since #1502
   # (a `:?required` var in a port-binding host-IP position broke Arcane's
   # own pre-flight check, see docs/ARCANE-GIT-SYNC.md). Written explicitly so
   # a genuinely fresh install gets the operator-configured address rather
   # than silently falling back to compose's 127.0.0.1 default.
-  if [[ ! -f "$dir/.env" && -f "$REPO_DIR/technitium/.env.example" ]]; then
-    install -m 0644 "$REPO_DIR/technitium/.env.example" "$dir/.env"
+  if [[ ! -f "$dir/.env" && -f "$TECHNITIUM_STACK_DIR/.env.example" ]]; then
+    install -m 0600 "$TECHNITIUM_STACK_DIR/.env.example" "$dir/.env"
   fi
   if [[ -f "$dir/.env" ]]; then
     if grep -q '^LAN_IP=' "$dir/.env"; then
@@ -3034,11 +3053,13 @@ run_step provision-arcane-oidc-secret "Sync Arcane's real OIDC client secret fro
 run_step provision-account-console-scopes "Give Keycloak's account-console client its default scopes (#1697)" step_provision_account_console_scopes
 run_step auth-events-worker-start "Check the auth-events-worker stack" step_auth_events_worker_start
 
-run_step technitium-provision "Install Technitium DNS config" step_technitium_provision
-run_step technitium-lan-route "Assert LAN NIC owns lowest-metric route" step_technitium_lan_route
-run_step technitium-start "Start Technitium DNS" step_technitium_start
-run_step technitium-verify "Resolve container and LAN" step_technitium_verify
-run_step host-resolver-order "Point host resolver at Technitium before public DNS" step_host_resolver_order
+if [[ -n "$TECHNITIUM_LAN_IP" ]]; then
+  run_step technitium-provision "Install Technitium DNS config" step_technitium_provision
+  run_step technitium-lan-route "Assert LAN NIC owns lowest-metric route" step_technitium_lan_route
+  run_step technitium-start "Start Technitium DNS" step_technitium_start
+  run_step technitium-verify "Resolve container and LAN" step_technitium_verify
+  run_step host-resolver-order "Point host resolver at Technitium before public DNS" step_host_resolver_order
+fi
 
 if [[ "$ENABLE_GPU_STACK" == "true" ]]; then
   run_step analysis-checkout "Check out apiary-analysis beside $REPO_DIR" step_module_checkout apiary-analysis

@@ -29,6 +29,7 @@ example is #3708).
 | `homeserver/swarm-secrets/`, `vps/swarm-secrets/` | the values of the Swarm secrets, one file each, named like the secret. `MANIFEST.txt` lists those no running service used, which aren't in it |
 | `homeserver/installer/` | the installer's answers file(s), which exist only on the root filesystem a reinstall wipes. Collected from every place it lives (`/etc/apiary/install-home.conf`, `/root/apiary-install/`, `/home/*/install/`, and the older `/root/`, `/home/*/`), named after the full source path with `_` for `/`, mtimes kept — restore the newest |
 | `homeserver/technitium/` | hand-maintained Technitium DNS config (not the `blocklists/` download cache or `cache.bin`, which Technitium rebuilds) |
+| `homeserver/technitium-stack/` | the DNS server's `compose.yml` and `image/Dockerfile`, which aren't in this repository. The installer reads the folder as `TECHNITIUM_STACK_DIR` |
 | `homeserver/keycloak/keycloak.sql.gz` | `pg_dump` of the identity DB — realm, clients, client secrets, users |
 | `homeserver/es-operator-state/` | the dashboard's operator-authored Elasticsearch documents, as mapping + compressed NDJSON — see [Operator state](#operator-state) |
 | `homeserver/volumes/` | `dashboard-state`, `honeypot-arcane_arcane-data`, `honeypot-elk_evebox-config`, `honeypot-canarytokens_canarytokens-redis-data`, `honeypot-dashboard_es-importer-state` — the Arcane-prefixed names are the real volume names |
@@ -471,7 +472,7 @@ repository — `install-homeserver.conf.example` carries only placeholders.
    made this way carry no Compose labels, so Compose later warns `already
    exists but was not created by Docker Compose`; that is harmless.
 6. **Technitium DNS.** `homeserver/technitium/*` back into the stack's
-   `config/`. Query logs and stats DBs are not in the archive by design —
+   `config/`, and `homeserver/technitium-stack/*` into the stack's folder. Query logs and stats DBs are not in the archive by design —
    they rebuild themselves as the server runs. Re-apply the admin password
    and upstream (DoH/DoT) settings if the config dir was not captured.
 7. **Dashboard operator state.** Only if `MANIFEST.txt` lists

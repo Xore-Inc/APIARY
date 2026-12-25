@@ -12,7 +12,7 @@ were synced this way.
 | Project | Why Swarm doesn't run it |
 |---|---|
 | `honeypot-arcane` | deploys everything else, so it has to start without itself |
-| `technitium` | the DNS server the hosts need before the Swarm is up |
+| `technitium` | the DNS server the hosts need before the Swarm is up. Its Compose file isn't in this repository, and Arcane doesn't deploy it |
 | `honeypot-init`, and the setup jobs of `honeypot-elk` and `vps/docker-compose.yml` | they run once per deploy. Swarm jobs repeat without end on this cluster (#4910): a manager that loses the leader role keeps its job scheduler running ([moby/moby#53632](https://github.com/moby/moby/issues/53632), open as of Docker 29.10.2) |
 | `sandbox/*` | one set of containers per run, started by the workers on the host |
 | `vps-apps` | bridges for services that aren't part of APIARY |
@@ -35,7 +35,7 @@ CI, and this doc all read from it rather than maintaining separate lists.
   stay on Compose (#3956). `honeypot-init` and
   `honeypot-elk` hold one-time setup jobs.
   Every other stack is a Swarm stack in `swarm/stacks/`.
-- The 2 other stacks ([`sandbox/ghosts`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/ghosts), `technitium`) stay at their own path.
+- [`sandbox/ghosts`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/ghosts) stays at its own path in apiary-sandbox.
 - `honeypot-arcane` itself is **not** in the manifest and never will be —
   syncing the thing that has to already be running before any sync can
   happen is a bootstrap loop, not a simplification. It stays
@@ -360,8 +360,8 @@ gap that re-verification is for.
   placeholder — the resulting error (`invalid IP address:
   /placeholder-undefined`) doesn't point at the real cause. Workaround:
   don't use `:?required` for a variable in that position; use `:-` with a
-  safe, non-functional default instead (see `technitium/compose.yml`'s
-  `LAN_IP` — defaults to `127.0.0.1`, deliberately not the real LAN
+  safe, non-functional default instead (such as a
+  `LAN_IP` that defaults to `127.0.0.1`, deliberately not the real LAN
   address, since a real deployment-specific address in a public compose
   file would also trip `scripts/check-public-leaks.py`).
 - **The build-context git-ref resolver only understands `refs/heads/`.** A
