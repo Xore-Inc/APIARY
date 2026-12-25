@@ -529,6 +529,18 @@ class CompressedExportTests(Harness):
         self.assertTrue(all(len(body) <= TOOL.BULK_BYTES for body in bodies))
         self.assertEqual(sum(body.count(b"\n") for body in bodies), 40)
 
+    def test_an_action_line_without_an_id_is_refused_without_a_traceback(self):
+        for action in ('{"index":{}}', "{}", "[1]", '{"index":5}'):
+            with tempfile.TemporaryDirectory() as tmp:
+                (pathlib.Path(tmp) / "dashboard-users-v1.docs.ndjson").write_text(
+                    action + '\n{"subject":"s"}\n'
+                )
+                result = self.run_tool("--restore", tmp, "--into", "check-{index}")
+            self.assertEqual(result.returncode, 1, action + result.stderr)
+            self.assertIn("without a document id", result.stderr, action)
+            self.assertNotIn("Traceback", result.stderr, action)
+            self.assertNotIn("check-dashboard-users-v1", self.cluster.documents, action)
+
     def test_the_documents_are_read_one_pair_at_a_time(self):
         """The restore of the acknowledged alerts must not need the whole file in memory."""
         with tempfile.TemporaryDirectory() as tmp:
