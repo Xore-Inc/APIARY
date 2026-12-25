@@ -133,7 +133,7 @@ sed -n "${body_start},${body_end}p" "$src_root/arcane/home/honeypot-init/analysi
 # same real TEST-NET-2 convention as the rest of this file's fixtures below,
 # not a real address, so this test's own "home_net" IS the address the
 # simulate fixtures below deliberately trigger the swap against.
-sed 's#__ES_HOME_NET_JSON__#["198.51.100.1"]#; s#__ES_PROBE_IPS__#203.0.113.250#' "$tmp/pipeline.json.tmpl" >"$tmp/pipeline.json"
+sed 's#__ES_HOME_NET_JSON__#["198.51.100.1", "203.0.113.250"]#; s#__ES_PROBE_IPS__#203.0.113.250#' "$tmp/pipeline.json.tmpl" >"$tmp/pipeline.json"
 
 python3 -c "import json; json.load(open('$tmp/pipeline.json'))" ||
   fail "extracted pipeline body is not valid JSON -- extraction line range needs updating"
@@ -727,7 +727,7 @@ for shipped in \
   '"honeypot":{"sensor":"multipot","src_ip":"203.0.113.250","port":6379}' \
   '"suricata":{"eve":{"event_type":"flow","src_ip":"203.0.113.250","src_port":4000,"dest_ip":"198.51.100.1","dest_port":502}}' \
   '"portbridge":{"src_ip":"203.0.113.250","port":502}' \
-  '"honeypot":{"sensor":"cowrie","src_ip":"203.0.113.250","dst_port":2222}'; do
+  '"honeypot":{"sensor":"cowrie","eventid":"cowrie.session.connect","src_ip":"203.0.113.250","src_port":40000,"dst_ip":"10.8.0.2","dst_port":2222,"fleet_peer":"10.8.0.1","tunnel_attribution":"portbridge"}'; do
   result="$(simulate_index "{$when,$shipped}")"
   [ "$result" = "$own" ] || fail "an event of the decoy check was not moved (got: '$result')"
 done

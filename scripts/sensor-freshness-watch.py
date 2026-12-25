@@ -318,10 +318,15 @@ def old_enough(sends: list[dict], now: datetime) -> list[dict]:
 
 
 def unrecorded(state: dict, now: datetime) -> list[str]:
-    """The decoys that answered since the last check that left an event."""
+    """The decoys that answered since the last check that left an event.
+
+    Not the UDP ones: their source address is joined less reliably (dns: 10 of
+    66 relayed events without one in a day), so a miss there says little.
+    """
     answered = [
         (send["at"], name)
         for name, check in state.get("decoys", {}).items()
+        if not check.get("udp")
         for send in old_enough(check["sends"], now)
         if send["ok"]
     ]
@@ -432,10 +437,13 @@ def main() -> int:
         snapshots = page_snapshots()
         kinds = [(index, kind_hours(index, field)) for index, field in KIND_SOURCES]
         writers = dead_writers(zeek_errors())
-        missed = decoy_findings(datetime.now(UTC))
     except Exception as exc:  # noqa: BLE001 -- surfaced as a failure, never a clean run
         print(f"sensor-freshness-watch: FAILED: cannot read Elasticsearch: {exc}")
         return 1
+    try:
+        missed = decoy_findings(datetime.now(UTC))
+    except Exception as exc:  # noqa: BLE001 -- its own finding, the others still count
+        missed = [f"decoy check: could not be judged: {exc}"]
 
     now = datetime.now(UTC)
     limit = timedelta(minutes=MAX_SILENCE_MIN)

@@ -284,11 +284,14 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
   address to a decoy port lands there, a hand-made test included; its traffic
   to other ports stays in the usual indices.
 
-  When two different decoys answer but leave no event, the watch puts
+  When two different TCP decoys answer but leave no event, the watch puts
   `/var/lib/apiary-decoy-check/hold` and the sender stops, because the usual
   cause is that our public address changed and the requests would be counted as
-  a visitor's. Look at the finding, update the address in both places below if
-  it changed, then remove the `hold` file.
+  a visitor's. Up to about a dozen requests can go out before that. If the
+  address changed: a new version of the `self_ips` secret (the backend and the
+  utilities stack both name it), `APIARY_PROBE_IPS` and `ES_HOME_NET` in the
+  `honeypot-init` `.env`, then the `elasticsearch-setup` job. Then remove the
+  `hold` file.
 
   Switch on, in this order:
   1. Roles: `scripts/es-security-provision.py` from the current

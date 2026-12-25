@@ -296,3 +296,23 @@ def test_a_held_sender_sends_nothing_and_starts_clean(tmp_path):
         conf.unlink()
         check.main()
     assert not state.exists() and not (tmp_path / "hold").exists()
+
+
+def test_a_udp_decoy_does_not_count_towards_the_hold(tmp_path):
+    state = two_decoys(("modbus", 20), ("ssh", 40))
+    state["decoys"]["ssh"]["udp"] = True
+    findings(tmp_path, state, lambda ago: False)
+    assert not (tmp_path / "hold").exists()
+
+
+def test_a_broken_record_does_not_hide_the_other_findings(tmp_path, capsys):
+    with (
+        mock.patch.object(watch, "refuse_es_decoy"),
+        mock.patch.object(watch, "newest_per_sensor", return_value={}),
+        mock.patch.object(watch, "page_snapshots", return_value={}),
+        mock.patch.object(watch, "kind_hours", return_value={}),
+        mock.patch.object(watch, "zeek_errors", return_value=[]),
+        mock.patch.object(watch, "decoy_findings", side_effect=ValueError("bad state")),
+    ):
+        watch.main()
+    assert "could not be judged: bad state" in capsys.readouterr().out

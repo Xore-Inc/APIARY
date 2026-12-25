@@ -429,6 +429,7 @@ def main() -> int:
             "port": decoy.port,
             "sensor": decoy.sensor,
             "event_port": decoy.event_port,
+            "udp": decoy.udp,
             "expected": decoy.expected,
         }
     now = datetime.now(UTC)
