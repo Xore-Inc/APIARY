@@ -31,7 +31,7 @@ TIMER = REPO / "vps/apiary-manual-blackhole-pull.timer"
 INSTALLER = REPO / "vps/install-manual-blackhole-pull.sh"
 EXPORT_ROUTE = "/export/portbridge-manual-blackhole.txt"
 FAKE_JWS = "aGVhZA.Y2xhaW1z.c2ln"
-LIST = "192.0.2.10\n198.51.100.7\n"
+LIST = "# apiary manual blackhole: 2 active\n192.0.2.10\n198.51.100.7\n"
 
 needs_tools = pytest.mark.skipif(
     not (shutil.which("curl") and shutil.which("sh")), reason="needs sh and curl"

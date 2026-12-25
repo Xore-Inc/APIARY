@@ -372,6 +372,11 @@ def show(commit: str, path: str, root: Path = REPO_ROOT) -> bytes:
     ).stdout
 
 
+def has_commit(commit: str, root: Path = REPO_ROOT) -> bool:
+    command = ["git", "-C", str(root), "cat-file", "-e", f"{commit}^{{commit}}"]
+    return subprocess.run(command, capture_output=True).returncode == 0
+
+
 def reader_of(root: Path) -> Callable[[str, str], bytes]:
     return lambda commit, path: show(commit, path, root)
 
@@ -679,7 +684,14 @@ def ensure_reservations(api: Arcane, sync: dict, args, root: Path = REPO_ROOT) -
     if not sync.get("lastSyncCommit"):
         return EXIT_OK
     stack = sync["projectName"]
-    wanted = stack_reservations(stack, sync["composePath"], sync["lastSyncCommit"], reader_of(root))
+    commit = sync["lastSyncCommit"]
+    try:
+        wanted = stack_reservations(stack, sync["composePath"], commit, reader_of(root))
+    except subprocess.CalledProcessError:
+        if has_commit(commit, root):
+            raise
+        # The source moved (#5388): report only, a repair would restart tasks.
+        return report_reservations(api, stack)
     if not any(wanted.values()):
         return EXIT_OK
     if args.dry_run:
@@ -838,8 +850,18 @@ def report_reservations(api: Arcane, stack: str) -> int:
     if not sync.get("lastSyncCommit"):
         return EXIT_OK
     root = sync_checkout(api, sync)
-    fetch_ref(sync["branch"], root)  # the deployed commit may be newer than this checkout
-    wanted = stack_reservations(stack, sync["composePath"], sync["lastSyncCommit"], reader_of(root))
+    head = fetch_ref(sync["branch"], root)  # the deployed commit may be newer than this checkout
+    commit = sync["lastSyncCommit"]
+    try:
+        wanted = stack_reservations(stack, sync["composePath"], commit, reader_of(root))
+    except subprocess.CalledProcessError:
+        if has_commit(commit, root):
+            raise
+        log(
+            f"{stack}: source moved, not deployed from there yet (commit {commit[:8]} is not in "
+            "that repository); the running services are compared with its branch head"
+        )
+        wanted = stack_reservations(stack, sync["composePath"], head, reader_of(root))
     drift = reservation_drift(api, stack, wanted)
     for row, detail, want in drift:
         have = spec_reservations(detail.get("spec") or {})

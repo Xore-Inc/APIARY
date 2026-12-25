@@ -79,19 +79,23 @@ Env:
                        /etc/apiary/es-ca.crt when it exists, #3981)
   ES_CURL_TIMEOUT      seconds per request          (default 120)
   ES_PAGE_SIZE         documents per scroll page    (default 500)
-  ES_MAX_INDEX_BYTES   per-index cap; a page that
-                       crosses it is dropped whole   (default 33554432)
+  ES_MAX_INDEX_BYTES   per-index cap on the uncompressed documents; the page
+                       that crosses it is the last one written and the index
+                       is marked truncated     (default 178257920)
 """
 
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import shlex
 import subprocess
 import sys
 import time
+import zlib
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -161,6 +165,11 @@ LEDGER_INDEXES = tuple(name for name, _ in LEDGER)
 # bare tag would make the backup's HTTP client an unowned mutable input.
 CURL_IMAGE = "ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e"
 
+# Three times the acknowledged alerts of 2026-12-25 (94,326 documents).
+MAX_INDEX_BYTES = 170 * 1024 * 1024
+# One _bulk request on restore; Elasticsearch refuses more than 100 MB.
+BULK_BYTES = 8 * 1024 * 1024
+
 SCROLL_KEEPALIVE = "5m"
 NDJSON = "application/x-ndjson"
 JSON_CT = "application/json"
@@ -217,10 +226,7 @@ class Es:
         *,
         body: bytes | None = None,
         content_type: str = JSON_CT,
-        body_file: Path | None = None,
     ) -> Response:
-        if body_file is not None:
-            body = body_file.read_bytes()
         argv = list(self.command) + [
             "-sS",
             "-X",
@@ -261,9 +267,6 @@ class Es:
         return self.request(
             method, path, body=json.dumps(body).encode() if body is not None else None
         )
-
-    def file_request(self, method: str, path: str, body_file: Path) -> Response:
-        return self.request(method, path, body_file=body_file, content_type=NDJSON)
 
     def alive(self) -> bool:
         try:
@@ -349,12 +352,12 @@ def export_index(es: Es, index: str, dest: Path, page_size: int, max_bytes: int)
         json.dumps({"mappings": mappings}, indent=2, sort_keys=True).encode() + b"\n"
     )
 
-    docs = dest / f"{index}.docs.ndjson"
+    docs = dest / f"{index}.docs.ndjson.gz"
     total = 0
     written = 0
     truncated = False
     scroll_id = None
-    with docs.open("wb") as out:
+    with gzip.open(docs, "wb") as out:
         while True:
             if scroll_id is None:
                 page = es.json_request(
@@ -403,7 +406,7 @@ def export_index(es: Es, index: str, dest: Path, page_size: int, max_bytes: int)
 
     if total == 0:
         # An index that exists with no documents still gets its mapping
-        # recorded -- an empty .ndjson is noise in every archive.
+        # recorded -- an empty documents file is noise in every archive.
         docs.unlink(missing_ok=True)
         return IndexResult(index, "empty", detail="index exists, no documents")
     return IndexResult(index, "truncated" if truncated else "ok", total, written)
@@ -511,32 +514,66 @@ def _write_manifest(dest: Path, results: list[IndexResult], source: str) -> None
 # --- restore ----------------------------------------------------------------
 
 
-def parse_bulk(text: str) -> list[tuple[str, dict]]:
-    lines = [line for line in text.splitlines() if line.strip()]
-    if len(lines) % 2:
-        raise ValueError(
-            f"bulk body has {len(lines)} lines -- not whole action/document pairs (truncated file?)"
+def read_pairs(docs: Path) -> Iterator[tuple[str, dict]]:
+    """(id, document) of a bulk body, read line by line: an index is not held in memory."""
+    opened = gzip.open if docs.suffix == ".gz" else open
+    with opened(docs, "rt", encoding="utf-8") as lines:
+        action = None
+        for line in lines:
+            if not line.strip():
+                continue
+            if action is None:
+                action = line
+                continue
+            try:
+                _, metadata = next(iter(json.loads(action).items()))
+                doc_id = metadata["_id"]
+            except (AttributeError, KeyError, StopIteration, TypeError) as exc:
+                raise ValueError("an action line without a document id") from exc
+            yield doc_id, json.loads(line)
+            action = None
+        if action is not None:
+            raise ValueError("not whole action/document pairs (truncated file?)")
+
+
+def documents_file(source: Path, index: str) -> Path | None:
+    """The index's documents; archives made before #5385 hold them uncompressed."""
+    for name in (f"{index}.docs.ndjson.gz", f"{index}.docs.ndjson"):
+        if (source / name).is_file():
+            return source / name
+    return None
+
+
+def bulk_bodies(pairs: Iterable[tuple[str, dict]]) -> Iterator[bytes]:
+    """The documents as `_bulk` bodies of at most BULK_BYTES each."""
+    batch: list[bytes] = []
+    size = 0
+    for doc_id, source in pairs:
+        lines = b"".join(
+            json.dumps(line, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+            for line in ({"index": {"_id": doc_id}}, source)
         )
-    pairs = []
-    for action, source in zip(lines[0::2], lines[1::2], strict=False):
-        parsed = json.loads(action)
-        operation, metadata = next(iter(parsed.items()))
-        pairs.append((metadata["_id"], json.loads(source)))
-    return pairs
+        if batch and size + len(lines) > BULK_BYTES:
+            yield b"".join(batch)
+            batch, size = [], 0
+        batch.append(lines)
+        size += len(lines)
+    if batch:
+        yield b"".join(batch)
 
 
 def restore_one(es: Es, index: str, source: Path, template: str) -> tuple[str, int, str]:
     target = template.format(index=index)
     mapping = source / f"{index}.mapping.json"
-    docs = source / f"{index}.docs.ndjson"
-    if not docs.is_file():
-        return target, 0, f"no {index}.docs.ndjson in {source}"
-    # Parse before creating anything: a malformed body must not leave a
-    # freshly-created empty index behind, which reads as a successful
+    docs = documents_file(source, index)
+    if docs is None:
+        return target, 0, f"no {index}.docs.ndjson.gz in {source}"
+    # Read through once before creating anything: a malformed body must not
+    # leave a freshly-created empty index behind, which reads as a successful
     # restore of an index that holds nothing.
     try:
-        pairs = parse_bulk(docs.read_text(encoding="utf-8"))
-    except (ValueError, json.JSONDecodeError) as exc:
+        count = sum(1 for _ in read_pairs(docs))
+    except (OSError, EOFError, zlib.error, ValueError) as exc:
         return target, 0, f"{docs.name} is not a usable bulk body: {exc}"
 
     if mapping.is_file():
@@ -553,24 +590,25 @@ def restore_one(es: Es, index: str, source: Path, template: str) -> tuple[str, i
                 ),
             )
 
-    response = es.file_request("POST", f"/{target}/_bulk", docs)
-    if response.status >= 400:
-        return (
-            target,
-            0,
-            (
-                f"bulk index into {target} failed: HTTP "
-                f"{response.status}: {_brief(response.document.get('error'))}"
-            ),
-        )
-    if response.document.get("errors"):
-        return (
-            target,
-            0,
-            f"bulk index into {target} reported failures: {_bulk_failure(response.document)}",
-        )
+    for body in bulk_bodies(read_pairs(docs)):
+        response = es.request("POST", f"/{target}/_bulk", body=body, content_type=NDJSON)
+        if response.status >= 400:
+            return (
+                target,
+                0,
+                (
+                    f"bulk index into {target} failed: HTTP "
+                    f"{response.status}: {_brief(response.document.get('error'))}"
+                ),
+            )
+        if response.document.get("errors"):
+            return (
+                target,
+                0,
+                f"bulk index into {target} reported failures: {_bulk_failure(response.document)}",
+            )
     es.json_request("POST", f"/{target}/_refresh")
-    return target, len(pairs), ""
+    return target, count, ""
 
 
 def _bulk_failure(document: dict) -> str:
@@ -594,7 +632,7 @@ def run_restore(es: Es, source: Path, template: str, only: tuple[str, ...]) -> i
         )
         return 3
 
-    found = sorted(path.name[: -len(".docs.ndjson")] for path in source.glob("*.docs.ndjson"))
+    found = sorted({path.name.split(".docs.ndjson")[0] for path in source.glob("*.docs.ndjson*")})
     if only:
         found = [name for name in found if name in only]
     if not found:
@@ -774,7 +812,7 @@ def main(argv: list[str] | None = None) -> int:
         args.dest,
         indexes,
         positive_int("ES_PAGE_SIZE", 500),
-        positive_int("ES_MAX_INDEX_BYTES", 32 * 1024 * 1024),
+        positive_int("ES_MAX_INDEX_BYTES", MAX_INDEX_BYTES),
     )
 
 

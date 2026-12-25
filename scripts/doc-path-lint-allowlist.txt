@@ -18,6 +18,8 @@ vps/secrets/ # host-side VPS deploy state, untracked by design
 vps/secrets/oidc/ # host-side VPS deploy state, untracked by design
 vps/owners.txt # a file in the essentials archive, not in the repository
 vps/swarm-secrets/ # a folder in the essentials archive, not in the repository
+vps/swarm-secrets # same folder, cited in the restore page
+vps/env/ # a folder in the essentials archive, not in the repository
 vps/wireguard/ # host-side VPS deploy state, untracked by design
 vps/wireguard/wg0.conf # host-side VPS deploy state, untracked by design
 
@@ -87,6 +89,7 @@ analysis/ghidra/docker-compose.ghidra.gpu.yml # removed in #3956; cited in era r
 analysis/ghidra/docker-compose.ghidra.yml # removed in #3956; cited in era records
 arcane/home/honeypot-attacker-identity-worker # removed in #3956; cited in era records
 arcane/home/honeypot-dashboard-backend/compose.yml # removed in #3956; cited in era records
+arcane/home/honeypot-agent-intrusion-worker/ # moved to apiary-backend (#5342); DASHBOARD-CUTOVER lists the step of that time
 arcane/home/honeypot-dashboard/compose.yml # removed in #3956; cited in era records
 arcane/home/honeypot-galah/compose.yml # removed in #3956; cited in era records
 arcane/home/honeypot-keycloak/compose.yml # removed in #3956; cited in era records

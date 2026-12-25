@@ -5,7 +5,7 @@
 > mechanics it proposed shipped in the Rust worker loop instead:
 > `backend-service/src/agent_intrusion.rs`, `criticality_rules.rs`,
 > `campaign_correlator.rs`, with the labelled corpus and Tier 1 contract
-> benchmark under `arcane/home/honeypot-agent-intrusion-worker/`. Kept as
+> benchmark in `corpus/agent-intrusion/` of apiary-backend. Kept as
 > the threat-model rationale; verify current behavior against the Rust
 > modules, not the file names below.
 
@@ -184,7 +184,7 @@ bounding discipline.
   retired), and `AUTH_INTROSPECTION_TOKEN` survives only as a comment in
   `docs/KEYCLOAK-CUTOVER.md:125`. Nothing implements that convention now.
 - The nearest **live** precedent for file-path-delivered configuration is
-  `arcane/home/honeypot-dashboard/backend-service/src/threat_intel.rs:135` —
+  `backend-service/src/threat_intel.rs:135` —
   `std::env::var("THREAT_CIDRS_FILE")`, which reads a path from the
   environment and loads its contents from disk. It is the same shape a
   `<NAME>_FILE` secret indirection would take, but it delivers **CIDR
@@ -477,7 +477,7 @@ the old text. Paths below are in that repository unless they say APIARY.
   when unset outside the dev override, `src/server/serviceToken.ts`, `policy.ts`) is
   no longer enough alone. The production backend runs `IDENTITY_MODE=strict` and
   `ACTOR_ASSERTION_MODE=enforce` (checked on the running containers 2026-12-12; the
-  contract is `docs/BACKEND-TRUST-BOUNDARY.md`): a request on the token must carry
+  contract is [BACKEND-TRUST-BOUNDARY.md](https://github.com/Xore-Inc/apiary-backend/blob/main/docs/BACKEND-TRUST-BOUNDARY.md)): a request on the token must carry
   an operator assertion, and the dashboard's own calls with no operator (the event
   stream outside a request, share-link opens, the blocklist export) carry a service
   assertion instead, sent alone. The scoped export credential (#4432) is a separate
@@ -545,17 +545,17 @@ the session derived from it, as it moves through
   `x-service-token` on every outbound call
   (`arcane/home/honeypot-dashboard/frontend-next/src/lib/backend.server.ts`),
   and `require_service_token` in
-  `arcane/home/honeypot-dashboard/backend-service/src/lib.rs` compares it in
+  `backend-service/src/lib.rs` compares it in
   constant time and 401s the whole `/api/v1` router layer.
   **Mitigation:** fail-closed boot gate — `resolve_service_token` refuses to
   start with `[E-SERVICE-TOKEN]` when `SERVICE_TOKEN` is unset and
   `APIARY_ALLOW_UNAUTH_DEV` is not exactly `"1"`
-  (`arcane/home/honeypot-dashboard/backend-service/src/lib.rs`,
+  (`backend-service/src/lib.rs`,
   `arcane/home/honeypot-dashboard-backend/compose.yml`'s
   `SERVICE_TOKEN=${DASHBOARD_SERVICE_TOKEN:-}`); the same refusal is mirrored
   on the BFF's proxy path (`backend.server.ts`, `SERVICE_TOKEN_GATE_CODE`) and
   on `/metrics`, which is internet-facing through Traefik and would otherwise
-  leak request volumes. `scripts/check-api-auth-tier.py` probes the *running*
+  leak request volumes. [`check-api-auth-tier.py`](https://github.com/Xore-Inc/apiary-backend/blob/main/scripts/check-api-auth-tier.py) probes the *running*
   service with no token and fails if any operation the OpenAPI contract
   publishes as secured answers 200 instead of 401/403.
   **Residual risk:** the token is a single shared bearer secret, so it is an
@@ -571,7 +571,7 @@ the session derived from it, as it moves through
   is not the operator they claim to be. **Path:** the BFF forwards
   `x-actor-username`/`x-actor-role` from its own verified session
   (`backend.server.ts`), and `require_actor` in
-  `arcane/home/honeypot-dashboard/backend-service/src/workbench_api.rs`
+  `backend-service/src/workbench_api.rs`
   rejects a missing or blank value. **Mitigation:** identity is taken from
   the header only — the wire-level `owner` field is deliberately *not*
   deserialized anywhere in that module, so no handler can make an
@@ -774,7 +774,7 @@ do. Entries 12.1–12.5.
   additionally re-validates its own `OLLAMA_URL` at runtime, accepting only
   plain `http`, no credentials, no query, empty path, and a host that is the
   literal `ollama`/`localhost` or a loopback/private/link-local address
-  (`arcane/home/honeypot-dashboard/backend-service/src/llm_search.rs`,
+  (`backend-service/src/llm_search.rs`,
   `ollama_url()`), so a misconfigured URL cannot turn the embedding call
   into a general-purpose outbound request. **Residual risk:** this is a
   *network-membership* control, not an authentication control. There is no
@@ -1137,7 +1137,7 @@ stated first.
 | 7 | Repeated recon / low-signal escalation | Yes — core motivating gap | ml-worker anomaly scoring; dashboard campaign clustering | No behavioral-phase correlation or combination-based severity escalation |
 | 8 | Source-control/CI write paths | Yes | `Xore-Inc/apiary-analysis:github/` publish gate (CI-tested); vendored-dep hash pinning | No image digest pinning for this repo's own built images |
 | 9 | Cross-source alert correlation | Yes — core motivating gap | Multiple independent alert sources feed one sink, `llm-analysis` severity included | No trust-boundary-crossing correlation engine |
-| 10 | Authentication events | Yes | Fail-closed `SERVICE_TOKEN` boot gate + `scripts/check-api-auth-tier.py`; header-only per-operator identity | No back-channel logout or token revalidation — revoked sessions live up to 12h |
+| 10 | Authentication events | Yes | Fail-closed `SERVICE_TOKEN` boot gate + [`check-api-auth-tier.py`](https://github.com/Xore-Inc/apiary-backend/blob/main/scripts/check-api-auth-tier.py); header-only per-operator identity | No back-channel logout or token revalidation — revoked sessions live up to 12h |
 | 11 | Payload handling | Yes | React structural escaping; per-request CSP nonce; CI YARA corpus gate | Raw-HTML sink audit enumerates 3 files instead of scanning the tree |
 | 12 | Model access | Yes — largest genuine gap | Ollama off `honeynet`, loopback-only, `internal: true` network; broker path allowlist + body cap; injection detection (log-only) | A crafted conversation *can* drive the model as an oracle — by design; no rate limit on the shared GPU slot |
 | 13 | Sandbox escape | Yes | Three independent barriers on the Windows route; fail-closed iptables policy + in-guest verification on GHOSTS | GHOSTS's `network-filter.sh` is a documented manual procedure, not an enforced property |

@@ -44,7 +44,7 @@ FILEBEAT = (
 )
 ELK_STACK = "swarm/stacks/elk/stack.yml"
 INIT_COMMIT = "arcane/home/honeypot-init/apiary-sensors.commit"
-CATALOGS = ("arcane/home/honeypot-dashboard/backend-service/src/generated/sensor-catalog.json",)
+CATALOG = "modules/sensor-catalog.json"
 RULES = re.compile(r'^(\s*-\s*"RULES=)([^"]*)(")', re.M)
 CONFIG_VERSION = re.compile(r"^(\s*name: elk_filebeat_config_v)(\d+)\s*$", re.M)
 
@@ -198,8 +198,7 @@ def render(root: Path, old: dict[str, dict] | None = None) -> dict[str, str]:
     if FILEBEAT[0] in out:
         # Swarm configs are immutable: changed content needs a new name.
         edit(ELK_STACK, lambda t: CONFIG_VERSION.sub(lambda m: f"{m[1]}{int(m[2]) + 1}", t))
-    for path in CATALOGS:
-        edit(path, lambda _: catalog(docs), must_exist=False)
+    edit(CATALOG, lambda _: catalog(docs), must_exist=False)
     if "apiary-sensors" in docs:
         commit = module_pins.lock(root)["apiary-sensors"]["commit"]
         edit(INIT_COMMIT, lambda _: commit + "\n", must_exist=False)
@@ -326,6 +325,9 @@ def update(root: Path, repo: str, ref: str) -> None:
     (root / module_pins.LOCK).write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n")
     print(f"{repo} pinned at {commit}")
     write(root, render(root, old))
+    # The reference pages of the documentation read the same pins (#5071).
+    if (pages := root / "site/scripts/reference.py").is_file():
+        subprocess.run([sys.executable, str(pages)], check=True)
 
 
 def main(argv: list[str] | None = None) -> int:

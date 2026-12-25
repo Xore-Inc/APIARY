@@ -97,6 +97,10 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "#4779/#3595: binds [::]:53/udp v6-only on the VPS's public IPv6 (the token zone's nameserver), "
         "which only the host namespace has, and relays to canarytokens over WireGuard"
     ),
+    ("swarm/stacks/token-edge/stack.yml", "edge", "C002"): (
+        "#4861: answers the DNS token names on the VPS's public addresses and has to see "
+        "the visitor's own address; one capability, one read-only folder"
+    ),
     ("swarm/stacks/vps-portbridge/stack.yml", "blackhole-refresh", "C002"): (
         "fetches the mass-scanner list over the VPS's own network path, as the Compose service did (#3595)"
     ),
@@ -131,22 +135,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "docker-socket-proxy",
         "C004",
     ): "the same proxy as a stack (#4806): the one holder of the socket; clients get a filtered API through it",
-    (
-        "swarm/stacks/backend-workers/stack.yml",
-        "services-adapter",
-        "C004",
-    ): "the same adapter as a stack (#3592): container state for the services page (docker.sock, read side)",
     # --- DAC_READ_SEARCH: root-owned result directories, read only, no write capability ---
-    (
-        "swarm/stacks/backend-workers/stack.yml",
-        "worker",
-        "C005",
-    ): "the same worker as a stack (#3592): reads root-owned result directories, DAC_READ_SEARCH only",
-    (
-        "swarm/stacks/backend-workers/stack.yml",
-        "importer",
-        "C005",
-    ): "the same importer as a stack (#3592): reads root-owned result directories, DAC_READ_SEARCH only",
     (
         "swarm/stacks/utilities/stack.yml",
         "reporter",

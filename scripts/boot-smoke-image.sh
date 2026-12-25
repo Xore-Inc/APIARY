@@ -62,7 +62,7 @@
 #                     containing <substring>.
 #   --expect-json     repeatable. GET <path>, parse as JSON, assert the
 #                     python expression over it. Same idiom as
-#                     arcane/home/honeypot-dashboard/port-tests/lib.sh.
+#                     port-tests/lib.sh in apiary-backend.
 #   --keep-image      do not `docker rmi` the image afterwards.
 #
 # Exit status: 0 only if the image reached healthy AND every assertion

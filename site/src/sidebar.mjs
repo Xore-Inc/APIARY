@@ -14,5 +14,11 @@ export function section(label, folder, first = [], collapsed = false) {
   const items = [...first, ...pages.filter((name) => !first.includes(name))].map((name) =>
     name === 'index' ? folder : `${folder}/${name}`,
   )
+  // A folder inside becomes a closed group of its own, with its index page first.
+  for (const file of fs.globSync(`${folder}/*/index.md`, { cwd: docs }).sort()) {
+    const inner = file.slice(0, -'/index.md'.length)
+    const name = inner.slice(folder.length + 1)
+    items.push(...section(name[0].toUpperCase() + name.slice(1), inner, ['index'], true))
+  }
   return items.length > 0 ? [{ label, collapsed, items }] : []
 }

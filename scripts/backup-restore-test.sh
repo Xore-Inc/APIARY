@@ -85,9 +85,14 @@ archives() {
 }
 check "volume archives are whole" archives
 documents() { python3 -I - "$hs/es-operator-state" <<'PY'
-import json, pathlib, sys
-files = list(pathlib.Path(sys.argv[1]).rglob("*.ndjson"))
-rows = sum(1 for f in files for line in f.open() if line.strip() and json.loads(line) is not None)
+import gzip, json, pathlib, sys
+files = list(pathlib.Path(sys.argv[1]).rglob("*.ndjson*"))
+rows = sum(
+    1
+    for f in files
+    for line in (gzip.open if f.suffix == ".gz" else open)(f, "rt")
+    if line.strip() and json.loads(line) is not None
+)
 sys.exit(0 if files and rows else 1)
 PY
 }

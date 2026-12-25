@@ -13,6 +13,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -865,6 +866,68 @@ class ReservationTest(unittest.TestCase):
         with mock.patch.object(stackctl, "checkout", return_value=Path("/module.git")):
             self.ensure(api, dry_run=True)
         self.assertEqual({call.args[2] for call in self.show.call_args_list}, {Path("/module.git")})
+
+
+@unittest.skipUnless(HAVE_YAML, "PyYAML missing")
+class MovedSourceTest(unittest.TestCase):
+    """#5388: a sync moved to another repository keeps the commit it last deployed from
+    the old one until the next deploy. `status` and `ensure` crashed on it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        stack = self.repo / "swarm/stacks/probe/stack.yml"
+        stack.parent.mkdir(parents=True)
+        stack.write_bytes(GPU_STACK)
+        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "stack"]):
+            subprocess.run([*git, *args], check=True)
+        head = subprocess.run(
+            [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+        )
+        self.head = head.stdout.strip()
+        self.sync = {
+            "id": "s1",
+            "targetType": "swarm_stack",
+            "projectName": "probe",
+            "branch": "main",
+            "composePath": "swarm/stacks/probe/stack.yml",
+            "repositoryId": "repo",
+            "lastSyncCommit": "23d727a4" + "0" * 32,
+        }
+
+    def run_command(self, api, command, args):
+        api.syncs_rows = [self.sync]
+        messages = []
+        with (
+            mock.patch.object(stackctl, "checkout", return_value=self.repo),
+            mock.patch.object(stackctl, "fetch_ref", return_value=self.head),
+            mock.patch.object(stackctl, "resolve_repository", return_value="repo"),
+            mock.patch.object(
+                stackctl, "stack_homes", return_value={"apiary": {"probe": "unused"}}
+            ),
+            mock.patch.object(
+                stackctl, "plan_syncs", return_value=[stackctl.SyncPlan("probe", "ok", {}, "s1")]
+            ),
+            mock.patch.object(stackctl, "log", side_effect=messages.append),
+            redirect_stdout(io.StringIO()),
+        ):
+            rc = command(api, args)
+        self.assertTrue(any("source moved" in m for m in messages), messages)
+        return rc
+
+    def test_status_and_ensure_report_and_change_nothing(self):
+        ensure = argparse.Namespace(
+            stacks=["probe"], repository="apiary", branch="main", dry_run=False, timeout=30
+        )
+        for command, args in (
+            (stackctl.cmd_status, argparse.Namespace(stack="probe")),
+            (stackctl.cmd_ensure, ensure),
+        ):
+            api = DroppingArcane({"a": svc(), "b": svc(name="probe_relay")})
+            self.assertEqual(self.run_command(api, command, args), 1, "the dropped GPU shows")
+            self.assertEqual([c for c in api.calls if c[0] == "PUT"], [])
 
 
 class ListTest(unittest.TestCase):

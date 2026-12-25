@@ -21,13 +21,6 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 
-try:
-    import yaml
-
-    HAVE_YAML = True
-except ImportError:  # pragma: no cover - CI installs PyYAML
-    HAVE_YAML = False
-
 
 def load(name: str, rel: str):
     spec = importlib.util.spec_from_file_location(name, ROOT / rel)
@@ -35,57 +28,6 @@ def load(name: str, rel: str):
     sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
-
-
-@unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
-class SwarmBackendStackIdentities(unittest.TestCase):
-    def setUp(self):
-        self.stack = yaml.safe_load((ROOT / "swarm/stacks/backend-api/stack.yml").read_text())
-
-    def test_both_services_enforce_strict_identities_with_their_own_audience(self):
-        audiences = set()
-        for name in ("api", "mounted"):
-            env = self.stack["services"][name]["environment"]
-            self.assertEqual(env["ACTOR_ASSERTION_MODE"], "enforce", name)
-            self.assertEqual(env["IDENTITY_MODE"], "strict", name)
-            self.assertEqual(
-                env["SERVICE_IDENTITIES_FILE"], "/etc/apiary/backend-identities/registry", name
-            )
-            self.assertEqual(
-                env["IDENTITY_DENYLIST_FILE"], "/etc/apiary/backend-identities/denylist", name
-            )
-            self.assertRegex(env["IDENTITY_AUDIENCE"], r"^[A-Za-z0-9._:-]{1,64}$", name)
-            self.assertNotEqual(env["IDENTITY_AUDIENCE"], "apiary-backend", name)
-            audiences.add(env["IDENTITY_AUDIENCE"])
-            for retired in (
-                "EXPORT_TOKEN",
-                "EXPORT_TOKEN_FILE",
-                "DIAGNOSTICS_TOKEN",
-                "DIAGNOSTICS_TOKEN_FILE",
-            ):
-                self.assertNotIn(retired, env, f"{name}: {retired}")
-        self.assertEqual(len(audiences), 2, "each instance needs its own audience")
-
-    def test_the_identity_files_are_mounted_read_only_and_no_private_key_is(self):
-        for name in ("api", "mounted"):
-            mounts = [
-                v
-                for v in self.stack["services"][name]["volumes"]
-                if isinstance(v, dict) and v.get("type") == "bind"
-            ]
-            identity = [v for v in mounts if v["target"] == "/etc/apiary/backend-identities"]
-            self.assertEqual(len(identity), 1, name)
-            self.assertEqual(identity[0]["source"], "/etc/apiary/backend-identities", name)
-            self.assertIs(identity[0].get("read_only"), True, name)
-            for v in mounts:
-                self.assertNotIn(
-                    "service-identities", v["source"], f"{name}: a private key directory is mounted"
-                )
-
-    def test_one_replica_per_service_while_replay_is_per_process(self):
-        # A second replica shares the audience; the README says a shared
-        # replay store comes first.
-        self.assertEqual(self.stack["x-deploy-common"]["replicas"], 1)
 
 
 class VerifyStackSignsWithTheDiagnosticsIdentity(unittest.TestCase):

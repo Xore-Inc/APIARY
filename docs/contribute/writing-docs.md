@@ -27,6 +27,8 @@ Open the address it prints. The page updates while you write. Search works only 
 | `reference/` | What exactly is the value? | One line on scope, tables, link to the source. Generated where possible |
 | `contribute/` | How do I change it? | Like `operate/` |
 
+The pages on sensors and stacks are generated. Change the add-on in apiary-sensors or the stack file here and run `python3 site/scripts/reference.py` (it needs PyYAML). `scripts/apiary_modules.py update` does that for you.
+
 Notes that belong to one tool stay beside its code, as a README. They aren't on the site.
 
 ## Write it
@@ -76,4 +78,5 @@ python3 site/scripts/diagrams.py --archify <folder of archify> <name>
 | Every page can be found | `python3 scripts/check-docs-reachable.py` | Link the page from `docs/index.md` or a page near it |
 | Site builds, links to headings | `npm run build`, then `npm run check`, in `site/` | The message names the page |
 | Accessibility | `npm run a11y` in `site/` | The message names the rule and the element |
+| Generated pages match their source | `python3 site/scripts/reference.py --check` | Run it without `--check` |
 | Pictures match their source | `python3 site/scripts/diagrams.py --check` | Draw them again |

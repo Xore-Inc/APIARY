@@ -2,5 +2,8 @@
 locale = "en-gb"
 
 [default.extend-words]
+# HTTP 401 is called "Unauthorized".
+Unauthorized = "Unauthorized"
+unauthorized = "unauthorized"
 # Names of tools and protocols
 hashi = "hashi"
