@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/elasticpot/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/elasticpot/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/elasticpot/addon.yaml) in apiary-sensors. Change that, not this page.
 
 Elasticsearch emulation: the queries and URLs attackers sent.
 

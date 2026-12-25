@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/conpot/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/conpot/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/conpot/addon.yaml) in apiary-sensors. Change that, not this page.
 
 Industrial control protocol: the request an attacker sent and the response the emulated device served.
 

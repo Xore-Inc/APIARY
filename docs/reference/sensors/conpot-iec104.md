@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/conpot-iec104/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/conpot-iec104/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/conpot-iec104/addon.yaml) in apiary-sensors. Change that, not this page.
 
 IEC 60870-5-104 substation emulation: telecontrol start/stop and interrogation commands.
 

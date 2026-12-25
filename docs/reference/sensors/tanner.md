@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/tanner/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/tanner/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/tanner/addon.yaml) in apiary-sensors. Change that, not this page.
 
 Web application honeypot: requests classified by attack type (LFI, RFI, SQLi, XSS, command execution).
 

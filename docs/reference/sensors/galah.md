@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/galah/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/galah/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/galah/addon.yaml) in apiary-sensors. Change that, not this page.
 
 LLM-generated web responses: the full request received and the response served back.
 

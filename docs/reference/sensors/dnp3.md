@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/dnp3/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/dnp3/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/dnp3/addon.yaml) in apiary-sensors. Change that, not this page.
 
 DNP3: the function codes requested against the emulated outstation.
 

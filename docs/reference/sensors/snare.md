@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/snare/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/snare/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/snare/addon.yaml) in apiary-sensors. Change that, not this page.
 
 Web front end of the tanner group (vendored snare). It ships no events itself: tanner classifies and records every request.
 

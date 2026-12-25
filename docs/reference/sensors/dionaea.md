@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/dionaea/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/dionaea/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/dionaea/addon.yaml) in apiary-sensors. Change that, not this page.
 
 Service emulation: SMB, FTP, MSSQL, MySQL, SIP and PPTP exchanges, and the malware they drop.
 

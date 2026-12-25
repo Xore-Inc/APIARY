@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/cowrie/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/cowrie/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/cowrie/addon.yaml) in apiary-sensors. Change that, not this page.
 
 SSH and telnet sessions: the credentials tried and the commands run.
 

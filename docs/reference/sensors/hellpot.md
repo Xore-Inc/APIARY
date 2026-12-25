@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/hellpot/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/hellpot/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/hellpot/addon.yaml) in apiary-sensors. Change that, not this page.
 
 Tarpit: how long a crawler stayed and how many bytes it swallowed.
 

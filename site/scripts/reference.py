@@ -152,9 +152,7 @@ def manifests() -> list[dict]:
     return [
         pinned(SENSORS, path)
         for path in files
-        if path.count("/") == 2
-        and path.endswith("/addon.yaml")
-        and not path.startswith("addons/_")
+        if path.count("/") == 2 and path.endswith("/addon.yaml") and not path.startswith("addons/_")
     ]
 
 
@@ -232,7 +230,10 @@ def sensor(addon: dict, stack_file: str) -> str:
         f"- [Stack file]({stack_file})\n"
         f"- [Source code]({link(SENSORS, addon['image']['source'])})\n",
     ]
-    return page(title(addon), summary(addon), f"`addons/{name}/addon.yaml` in {SENSORS}", body)
+    source = (
+        f"[`addons/{name}/addon.yaml`]({link(SENSORS, f'addons/{name}/addon.yaml')}) in {SENSORS}"
+    )
+    return page(title(addon), summary(addon), source, body)
 
 
 def home_ports(stacks: dict[str, dict], sensors: set[str]) -> list[list[str]]:

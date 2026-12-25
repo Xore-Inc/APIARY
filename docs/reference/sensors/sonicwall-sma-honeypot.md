@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/sonicwall-sma-honeypot/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/sonicwall-sma-honeypot/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/sonicwall-sma-honeypot/addon.yaml) in apiary-sensors. Change that, not this page.
 
 HTTP requests against an emulated SonicWall SMA1000 appliance and its management console relay.
 

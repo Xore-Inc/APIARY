@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/conpot-guardian/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/conpot-guardian/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/conpot-guardian/addon.yaml) in apiary-sensors. Change that, not this page.
 
 Guardian AST tank-gauge emulation: the fuel inventory commands a scanner sends.
 

@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/dicompot/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/dicompot/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/dicompot/addon.yaml) in apiary-sensors. Change that, not this page.
 
 DICOM: which application entities tried to talk to the emulated imaging node.
 

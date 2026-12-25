@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/multipot/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/multipot/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/multipot/addon.yaml) in apiary-sensors. Change that, not this page.
 
 Low-interaction catch-all: the bytes a client sent before anything answered.
 

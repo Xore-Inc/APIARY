@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/conpot-kamstrup/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/conpot-kamstrup/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/conpot-kamstrup/addon.yaml) in apiary-sensors. Change that, not this page.
 
 Kamstrup smart-meter emulation: meter register reads and management-protocol commands.
 

@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/api-honeypot/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/api-honeypot/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/api-honeypot/addon.yaml) in apiary-sensors. Change that, not this page.
 
 Fake API surface: the calls made against it and the status each got.
 

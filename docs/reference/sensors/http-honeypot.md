@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/http-honeypot/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/http-honeypot/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/http-honeypot/addon.yaml) in apiary-sensors. Change that, not this page.
 
 Web honeypot behind the reverse proxy: landing pages, logins and exploit paths, with tarpitting.
 

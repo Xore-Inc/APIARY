@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/conpot-s7-1500/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/conpot-s7-1500/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/conpot-s7-1500/addon.yaml) in apiary-sensors. Change that, not this page.
 
 Siemens S7-1500 PLC emulation: S7comm and Modbus against a large controller.
 

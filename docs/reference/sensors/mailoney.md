@@ -6,7 +6,7 @@ generated: true
 ---
 
 > [!NOTE]
-> This page is generated from `addons/mailoney/addon.yaml` in apiary-sensors. Change that, not this page.
+> This page is generated from [`addons/mailoney/addon.yaml`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/mailoney/addon.yaml) in apiary-sensors. Change that, not this page.
 
 SMTP: the envelopes and messages spammers and relay testers send.
 
