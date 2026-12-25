@@ -13,7 +13,7 @@ is still broken, and must not get new exposure until the check passes.
 | `rollback-only` | No | No | No: kept under the `legacy` Compose profile | Nobody; removed once the replacement has proved itself |
 | `research-only` | No | No | No: started by hand | Nobody; may stop working between uses |
 
-Components that no longer exist have no label: the `unsloth` training stack (#3092) was removed in #4072 (2026-12-05), and its sync and gateway went with it (see [ARCANE-GIT-SYNC.md](ARCANE-GIT-SYNC.md)).
+Components that no longer exist have no label: the `unsloth` training stack (#3092) was removed in #4072 (2026-12-05), and its sync and gateway went with it (see [ARCANE-GIT-SYNC.md](ARCANE-GIT-SYNC.md)). The Compose copies of the Python and Go workers, kept for rollback while the backend's worker loops and the analysis stacks replaced them, are gone too (#4006, #5115): no component is labelled `rollback-only` today.
 
 "Backed up" means what [BACKUP-ESSENTIALS.md](BACKUP-ESSENTIALS.md) covers:
 secrets, keys, the identity database and operator-authored documents. Events,
