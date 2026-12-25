@@ -27,7 +27,7 @@ indices were in no backup at all.
 
 An SLM policy into the `honeypot-fs` repository would NOT fix that. That
 repository is `state/elasticsearch-snapshots` on the same host as `es-data`
--- a snapshot there dies with the disk, and `analysis/backup-honeypot.sh`
+-- a snapshot there dies with the disk, and `scripts/backup-honeypot.sh`
 excludes that path from its archive, so the snapshot would not be backed up
 either. It would also reintroduce exactly the coupling
 `docs/BACKUP-ESSENTIALS.md` §History blames for taking the config backup

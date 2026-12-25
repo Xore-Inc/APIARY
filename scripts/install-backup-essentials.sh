@@ -6,7 +6,7 @@
 # Xore-Inc/apiary-analysis:github/install-github-publisher.sh's unit-install shape: the script
 # is copied out to /usr/local/libexec rather than run in place.
 #
-# analysis/install-backup-timer.sh deliberately does the opposite, because
+# scripts/install-backup-timer.sh deliberately does the opposite, because
 # backup-honeypot.sh tars up the very checkout it lives in and a copied-out
 # version would silently drift from what it backs up. backup-essentials.sh has
 # no such coupling -- it only talks to remote hosts over SSH -- so copying it

@@ -109,12 +109,6 @@ Analysis and sandbox components:
 [GHOSTS sandbox plan](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/ghosts/IMPLEMENTATION_PLAN.md) ·
 [living analysis workstation research](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/windows_kimi/RESEARCH.md)
 
-## Maps — generated views of the tree
-
-[knowledge graph](architecture/graph-report.md) — auto-generated map of every
-file, function and community in this repo, with an explorable viewer; indexed
-from `graphify update .`
-
 ## Records — audit trails
 
 [security fixes](security-fixes.md) ·

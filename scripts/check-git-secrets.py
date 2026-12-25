@@ -49,10 +49,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # an exemption for a file nobody is reading any more -- and the next real
 # secret committed under that name sails through.
 
-# Files that left for the module repositories (#5342), or were deleted, and stay in history: the exemption
-# covers the one commit whose finding was reviewed, not the path. A finding
-# under the same name in any other commit is reported.
-HISTORY_ONLY: dict[str, tuple[str, str]] = {
+# path -> the commits whose finding was reviewed, then the reason. The path itself
+# is never exempt: a finding under the same name in any other commit is reported.
+REVIEWED: dict[str, tuple[str, ...]] = {
     "sandbox/prepare-linux-base.sh": (
         "4bdad0ac5dfb08f4ea9d9ca56ab50032d7e67804",
         "uec_key_fpr is the FINGERPRINT of a public signing key (40 hex), not a credential",
@@ -99,45 +98,44 @@ HISTORY_ONLY: dict[str, tuple[str, str]] = {
         "a9b7fad58b340a9d0cdcc576782e7dbf1fbf5556",
         "benchmark prose mentioning a model name after the token= keyword",
     ),
-}
-
-ALLOWED_FILES: dict[str, str] = {
-    # Prose and a docker image tag that gitleaks' keyword+entropy heuristic
-    # reads as a key.
-    "docs/canarytoken-live-fire-checklist.md": "operator checklist documenting the CANARYTOKENS_REF variable by name",
-    "tests/docs/test_2314_fix.py": "docs regression test fixture asserting on a compose image tag",
-    "tests/docs/test_2433_fix.py": "docs regression test fixture asserting on an HP_BIND address",
-    # Historical-only findings. These files were deleted from the tree but a
-    # full-history scan still reads the commits that carried them, so they
-    # need an entry to stay reachable. Each is a build artifact or a
-    # vendored minified bundle, not source.
-    #
-    # `graphify-out/cache/stat-index.json` and
-    # `dash-shots/f2-follow-up/preserved-sha256.json` used to sit here too.
-    # They are gone: both were only reachable through refs the scan should
-    # never have read (the deleted `design/shadcn-migration` branch and
-    # whichever runner happened to reuse a workspace), so with the ref set
-    # pinned to the commit under scan the scan reports 0 findings under either
-    # path and the entries covered nothing. A rot entry is worse than no entry:
-    # it fails the gate on every run while protecting nothing.
-    "dashboard/static/xterm.js": "vendored minified xterm.js bundle, superseded by the npm package (74005ba3); entropy heuristic on minified code",
-    "dashboard/scanner_fingerprints_test.go": "deleted with the old dashboard tree; fixture asserting on scanner fingerprint constants",
-    "dashboard/problem_reports_test.go": "deleted with the old dashboard tree; fixture asserting on problem-report field names",
-    "canarytokens/Dockerfile": "pre-migration copy of the canarytokens Dockerfile; build ARG default naming the service, not a credential",
-    "docs/research/2777-litellm-mcp-starlette.md": "deleted research note; its prose quotes a CANARYTOKENS_REF= assignment as an example",
-    "pihole/dnscrypt-proxy.toml": "deleted with the old pihole stack; a minisign PUBLIC verification key, which is public by definition",
-    # ponytail: this is the ONE allowlist entry that is path-wide rather than
-    # value-specific, and it is a real ceiling worth stating. The finding is
-    # not in the working tree -- REPORT.md:1354 was redacted in 175800d4 -- but
-    # commit a7cb77e5, already on the remote branch, carries a real Keycloak
-    # AUTH_SESSION_ID cookie value pasted verbatim from a curl debug trace.
-    # This script keys ALLOWED_FILES by path (line 258 skips the path outright),
-    # so there is no narrower key available without a rewrite. Xore reviewed the
-    # exposure and will rotate the Keycloak session; the cookie is a test-harness
-    # session against a local Keycloak, not a production credential.
-    # If a future secret lands in REPORT.md, this entry hides it. If that starts
-    # to matter, replace this with commit-pinned allowlisting.
-    "REPORT.md": "unreachable test-harness Keycloak cookie in commit a7cb77e5 only; redacted in 175800d4 and the session is rotated",
+    "docs/canarytoken-live-fire-checklist.md": (
+        "685a3fe7ac261f76fff2edbfaef4dbcbbc6af029",
+        "operator checklist documenting the CANARYTOKENS_REF variable by name",
+    ),
+    "tests/docs/test_2314_fix.py": (
+        "8336882aae0df1af0cb522a216d514fc3de1a1ab",
+        "606cd504792b8719cfd600ebddf0959847e1e90d",
+        "fb57023ec69d18708e3e3273fa3440427ee2e47e",
+        "docs regression test fixture asserting on a compose image tag",
+    ),
+    "tests/docs/test_2433_fix.py": (
+        "d39c3f6c16589d87084c27d2d4591a9f47e02876",
+        "docs regression test fixture asserting on an HP_BIND address",
+    ),
+    "dashboard/static/xterm.js": (
+        "63bfe52a022c4d0e4cd18a210919a69b5aa78977",
+        "vendored minified xterm.js bundle; entropy heuristic on minified code",
+    ),
+    "dashboard/scanner_fingerprints_test.go": (
+        "1b25efa621246e330233ed6bdcc524c6fcabac4f",
+        "fixture asserting on scanner fingerprint constants",
+    ),
+    "dashboard/problem_reports_test.go": (
+        "1660ce043427d37693ce8afcf61f7d2bbd64a32c",
+        "fixture asserting on problem-report field names",
+    ),
+    "canarytokens/Dockerfile": (
+        "0ef6a83250078f2bb2c14240cc19f099983b339e",
+        "build ARG default naming the service, not a credential",
+    ),
+    "docs/research/2777-litellm-mcp-starlette.md": (
+        "3df2363b53e2ab4140355667108413bc8397731b",
+        "prose quoting a CANARYTOKENS_REF= assignment as an example",
+    ),
+    "pihole/dnscrypt-proxy.toml": (
+        "b240e451bb6aef016d8e3d699481f0e31a116a54",
+        "a minisign PUBLIC verification key, which is public by definition",
+    ),
 }
 
 
@@ -183,7 +181,7 @@ def _verify_allowlist() -> list[str]:
             "reason and for presence in the working tree. Run "
             "`git fetch --unshallow` to get the full check."
         )
-    for relative, reason in ALLOWED_FILES.items():
+    for relative, (*_, reason) in REVIEWED.items():
         if not reason.strip():
             problems.append(f"{relative}: allowlist entry carries no reason")
             continue
@@ -284,8 +282,8 @@ def main() -> int:
     allowed_hits = 0
     for finding in findings:
         path = finding.get("File", "")
-        reviewed = HISTORY_ONLY.get(path)
-        if path in ALLOWED_FILES or (reviewed and finding.get("Commit") == reviewed[0]):
+        reviewed = REVIEWED.get(path, ())[:-1]
+        if finding.get("Commit") in reviewed:
             allowed_hits += 1
             continue
         unallowed.append(
@@ -302,7 +300,7 @@ def main() -> int:
         for line in sorted(set(unallowed)):
             print(f"  - {line}", file=sys.stderr)
         print(
-            "\nIf a finding is a genuine false positive, add it to ALLOWED_FILES in "
+            "\nIf a finding is a genuine false positive, add its commit to REVIEWED in "
             "scripts/check-git-secrets.py with a written reason -- not a wildcard, and "
             "the path must exist.",
             file=sys.stderr,
@@ -314,7 +312,7 @@ def main() -> int:
 
     print(
         f"Secret scan passed: {len(findings)} finding(s) over full history, all "
-        f"covered by ALLOWED_FILES or HISTORY_ONLY. "
+        f"reviewed one by one (REVIEWED). "
         f"Report: {report_path}"
     )
     return 0

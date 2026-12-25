@@ -46,10 +46,7 @@ jobs:
       # arcane/home/<name>/) or one of the 6 stacks that were already
       # self-contained and are provisioned by scripts/install-homeserver.sh
       # instead of this file. Kept rather than removed: still the simplest
-      # way to give the ghidra-worker.py step a fresh checkout, and
-      # `docker compose -f compose.yml config --quiet` below is a cheap
-      # sanity check that the (deliberately empty, see its own header)
-      # root docker-compose.yml is still valid YAML/Compose syntax.
+      # way to give the ghidra-worker.py step a fresh checkout.
       #
       # Historical note this comment used to carry: an earlier version of
       # this step ran near the end of the job and every stack above it
@@ -84,10 +81,7 @@ jobs:
             --exclude 'analysis/geoip/' \
             --exclude 'analysis/ghidra/revdeck/' \
             ./ "$destination/"
-          cp "$destination/docker-compose.yml" "$destination/compose.yml"
-          cd "$destination"
-          test ! -f .env || chmod 600 .env
-          docker compose -f compose.yml config --quiet
+          test ! -f "$destination/.env" || chmod 600 "$destination/.env"
 
       # #1406: ghidra-worker.py and its siblings are a host-level systemd
       # service (apiary-analysis' ghidra/install-analysis-host.sh), not a Docker

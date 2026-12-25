@@ -96,7 +96,7 @@ homeserver	/opt/honeypot-ghidra/worker/static_stages.py	Xore-Inc/apiary-analysis
 homeserver	/usr/local/libexec/apiary-admin-tls/check	ops/lan-access/apiary-admin-tls-check.sh
 homeserver	/usr/local/libexec/apiary-admin-tls/token-tls	ops/lan-access/apiary-token-tls.sh
 homeserver	/usr/local/libexec/apiary-analyzer-readiness-probe.py	scripts/analyzer-readiness-probe.py
-homeserver	/usr/local/libexec/apiary-backup-honeypot.sh	analysis/backup-honeypot.sh
+homeserver	/usr/local/libexec/apiary-backup-honeypot.sh	scripts/backup-honeypot.sh
 homeserver	/usr/local/libexec/apiary-emulator-vm	ops/emulator-vm/emulator-vm.py
 homeserver	/usr/local/libexec/apiary-es-operator-state-backup.py	scripts/es-operator-state-backup.py
 homeserver	/usr/local/libexec/apiary-feeds/apiary-feeds-run.sh	Xore-Inc/apiary-analysis:feeds/apiary-feeds-run.sh

@@ -15,7 +15,7 @@ Every tracked file in the repository is scanned for an Elastic image pin
 (#3995), not just two Compose files. The Compose files (honeypot-elk and
 honeypot-init) are only part of it: the live Swarm stacks
 (swarm/stacks/elasticsearch, swarm/stacks/kibana)
-and the analysis/tests harnesses each pin the image too, and the
+and the tests/elasticsearch harnesses each pin the image too, and the
 watcher used to see none of them. A pin that drifts in any of those places
 must be seen here, not discovered by accident. All pins for one image must be
 byte-identical (tag *and* digest); a divergence is reported as a failure, not
@@ -274,7 +274,7 @@ def main(dry_run: bool = False) -> int:
         + "\n\nMust-move-together: elasticsearch/kibana/filebeat may not lead or lag each other -- "
         "bump all three in one change even if only one moved, in every file named above. Follow "
         "`docs/CONTAINER-UPDATES.md`'s checklist, including the Arkime-as-second-ES-consumer check "
-        "and running the ES_IMAGE-hardcoding tests under `analysis/tests/` for real against the new "
+        "and running the ES_IMAGE-hardcoding tests under `tests/elasticsearch/` for real against the new "
         "digest before merging."
     )
     if unchecked:

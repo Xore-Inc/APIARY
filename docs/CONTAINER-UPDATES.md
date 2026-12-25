@@ -23,7 +23,7 @@ checked one image must never look like a run that checked three.
 The verification half stays a person's job, every time the watch files an
 issue: work through this document's checklist (real release notes, the
 Arkime-as-second-consumer check, running the `ES_IMAGE`-hardcoding tests
-under `analysis/tests/` for real) before merging. The rest of the pinned
+under `tests/elasticsearch/` for real) before merging. The rest of the pinned
 fleet (postgres, ollama, arkime, the base images, etc.) has no automated
 watch yet — still a manual pass, same as #1402's.
 
@@ -136,8 +136,8 @@ against this repo's own logic before pinning it:
   end-to-end against a real instance of the new version, not just
   `docker run` and check it starts.
 - **Existing integration tests written against a specific pinned version**
-  (`analysis/tests/test_*.sh` hardcode an `ES_IMAGE`) — point them at the
-  new digest and run them for real (`sudo bash analysis/tests/test_*.sh`
+  (`tests/elasticsearch/test_*.sh` hardcode an `ES_IMAGE`) — point them at the
+  new digest and run them for real (`sudo bash tests/elasticsearch/test_*.sh`
   — these spin up real containers, not fakes) before changing the actual
   pin. If they still pass unmodified, that's real evidence, not a guess.
 - **A daemon something else connects to** (the `docker:*-dind` bump) —

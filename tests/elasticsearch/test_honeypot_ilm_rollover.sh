@@ -13,7 +13,7 @@
 # either is unavailable, same convention as
 # analysis/yara/tests/test_sync_yara.sh.
 #
-# Usage: analysis/tests/test_honeypot_ilm_rollover.sh
+# Usage: tests/elasticsearch/test_honeypot_ilm_rollover.sh
 set -euo pipefail
 
 ES_IMAGE="docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17"

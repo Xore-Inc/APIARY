@@ -10,10 +10,10 @@ Two backups cover this, with the same scope and the same exclusions:
   the workstation and fans an encrypted archive out to three locations. This
   is the one that survives the homeserver dying. Full restore procedure:
   [`docs/BACKUP-ESSENTIALS.md`](../BACKUP-ESSENTIALS.md).
-- `sudo analysis/backup-honeypot.sh` runs on the homeserver itself, into a
+- `sudo scripts/backup-honeypot.sh` runs on the homeserver itself, into a
   timestamped mode-0700 directory beneath `/opt/backups/honeypot`. Faster to
   reach, useless if the box is gone. Validate with
-  `analysis/verify-backup.sh <directory>`.
+  `scripts/verify-backup.sh <directory>`.
 
 Both capture configuration, secrets, the Keycloak identity database and small
 config-bearing volumes. Neither captures Elasticsearch data, captured payloads,
@@ -25,7 +25,7 @@ and the sizes behind it.
 Recovery is intentionally not automatic because overwriting live volumes is
 destructive.
 
-**Which archive the steps below apply to**: an `analysis/backup-honeypot.sh`
+**Which archive the steps below apply to**: an `scripts/backup-honeypot.sh`
 directory — that script's on-host layout of `SHA256SUMS`,
 `stack-config-state.tar.gz`, `keycloak.sql.gz` and `volumes/<name>.tar.gz`.
 Those names resolve nowhere else, and that archive only exists if the
@@ -48,7 +48,7 @@ On a replacement host:
 3. Create the named volumes with `docker compose -f compose.yml create`, keep all
    services stopped, and restore each matching volume archive using a temporary
    networkless BusyBox container.
-4. Start setup jobs and sensors, then run `sudo python3 analysis/verify-stack.py`. It
+4. Start setup jobs and sensors, then run `sudo python3 scripts/verify-stack.py`. It
    signs with the `diagnostics` service identity (#4424, root-only key under
    `/etc/apiary/service-identities`), reads the backend's source-health
    directly (`docker exec` into the `backend-api_api` task) and exits nonzero on any

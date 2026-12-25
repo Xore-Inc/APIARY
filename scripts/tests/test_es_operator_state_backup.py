@@ -731,10 +731,10 @@ class DocumentationTests(unittest.TestCase):
 
     def test_both_backup_scripts_export_operator_state(self):
         essentials = (REPO_ROOT / "scripts" / "backup-essentials.sh").read_text()
-        onhost = (REPO_ROOT / "analysis" / "backup-honeypot.sh").read_text()
+        onhost = (REPO_ROOT / "scripts" / "backup-honeypot.sh").read_text()
         for name, text in (
             ("scripts/backup-essentials.sh", essentials),
-            ("analysis/backup-honeypot.sh", onhost),
+            ("scripts/backup-honeypot.sh", onhost),
         ):
             self.assertIn(
                 "es-operator-state-backup.py",

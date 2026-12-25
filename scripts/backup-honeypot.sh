@@ -45,10 +45,10 @@ stack_dir=${STACK_DIR:-/opt/stacks/apiary}
 backup_root=${BACKUP_ROOT:-/opt/backups/honeypot}
 retention_days=${RETENTION_DAYS:-14}
 # This script and its two helpers run from a maintained copy (#4250):
-# analysis/install-backup-timer.sh puts them in /usr/local/libexec, beside each
+# scripts/install-backup-timer.sh puts them in /usr/local/libexec, beside each
 # other, because the checkout under $stack_dir is the 2026-10-18 tree and
 # nothing updates it. The helpers are looked for beside this script first, then
-# in the checkout layout (analysis/ -> ../scripts) a repo run uses.
+# in the checkout.
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 # The container resolver (#3596).
 if [ -n "${TASK_CONTAINER_LIB:-}" ]; then
@@ -78,7 +78,7 @@ stale=0
 check_staleness() {
   repo_dir=${REPO_DIR:-}
   stale_after=${STALE_AFTER_DAYS:-45}
-  for pair in "$script_dir/apiary-backup-honeypot.sh:analysis/backup-honeypot.sh" \
+  for pair in "$script_dir/apiary-backup-honeypot.sh:scripts/backup-honeypot.sh" \
     "$script_dir/apiary-es-operator-state-backup.py:scripts/es-operator-state-backup.py" \
     "$script_dir/apiary-task-container.sh:scripts/lib/task-container.sh"; do
     installed=${pair%%:*}
@@ -88,11 +88,11 @@ check_staleness() {
     if [ -n "$repo_dir" ] && [ -f "$repo_dir/$source_rel" ] && [ -f "$stamp" ]; then
       want=$(sha256sum "$repo_dir/$source_rel" | cut -d' ' -f1)
       if [ "$want" != "$(cat "$stamp")" ]; then
-        echo "backup-honeypot: WARNING: $installed differs from $repo_dir/$source_rel -- re-run analysis/install-backup-timer.sh" >&2
+        echo "backup-honeypot: WARNING: $installed differs from $repo_dir/$source_rel -- re-run scripts/install-backup-timer.sh" >&2
         stale=1
       fi
     elif [ -f "$stamp" ] && [ -n "$(find "$stamp" -mtime "+$stale_after" 2>/dev/null)" ]; then
-      echo "backup-honeypot: WARNING: $installed was installed more than $stale_after days ago and no REPO_DIR checkout is set to compare against -- re-run analysis/install-backup-timer.sh from a current checkout" >&2
+      echo "backup-honeypot: WARNING: $installed was installed more than $stale_after days ago and no REPO_DIR checkout is set to compare against -- re-run scripts/install-backup-timer.sh from a current checkout" >&2
       stale=1
     fi
   done

@@ -19,7 +19,7 @@ below. The traps below still apply to it.
 
 [`../factory-reset.sh`](../factory-reset.sh) (see [`RECOVERY.md`](RECOVERY.md))
 automates the homeserver-side steps below (stop, back up via
-`analysis/backup-honeypot.sh`, optionally wipe, restart) as one command. This
+`scripts/backup-honeypot.sh`, optionally wipe, restart) as one command. This
 doc remains the source of truth for *why* each step exists and the ordering
 traps hit on the first live run — read it before trusting the script blind,
 and definitely before doing any of this by hand on the VPS side, which the

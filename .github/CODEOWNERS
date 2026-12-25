@@ -2,7 +2,6 @@
 
 /.github/ @Xore
 /vps/ @Xore
-/docker-compose.yml @Xore
 
 # Security-sensitive code outside the directories above (#3513). Review is
 # routed to @Xore. Enforcement stays as the repository rulesets define it.

@@ -4,7 +4,7 @@ set -euo pipefail
 # #262: this repo had no documented "the stack is in a bad state, how do I
 # get back to clean" path -- T-Pot's README has one (stop, back up data/,
 # wipe it, git reset --hard, reinstall). This repo already has the pieces
-# T-Pot's single script covers (analysis/backup-honeypot.sh for the backup,
+# T-Pot's single script covers (scripts/backup-honeypot.sh for the backup,
 # docs/STACK-REBUILD.md's runbook for the stop/wipe/restart sequence across
 # the ~13 independent Dockge stacks #258 split this into), but nothing tied
 # them into one entry point the way T-Pot's is. This is that entry point --
@@ -12,7 +12,7 @@ set -euo pipefail
 #
 # Every destructive step is opt-in and requires --apply, matching this
 # repo's own git-safety conventions (never a blind --hard/-f by default).
-# Run with no flags and this only takes a backup -- analysis/backup-honeypot.sh
+# Run with no flags and this only takes a backup -- scripts/backup-honeypot.sh
 # runs against the live stack with no downtime, so a routine "get me a
 # snapshot" run never has to stop anything.
 #
@@ -121,8 +121,8 @@ WIPE_VOLUMES=(
 )
 
 run_backup() {
-  log "backing up via analysis/backup-honeypot.sh (config/secrets/identity, stack stays live)"
-  "$STACK_DIR"/analysis/backup-honeypot.sh
+  log "backing up via scripts/backup-honeypot.sh (config/secrets/identity, stack stays live)"
+  "$STACK_DIR"/scripts/backup-honeypot.sh
 }
 
 stop_stacks() {

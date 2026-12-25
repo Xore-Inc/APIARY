@@ -2406,12 +2406,12 @@ step_llm_worker_selftest() {
 }
 
 step_backup_timer_install() {
-  # #1413: analysis/backup-honeypot.sh existed but was never actually wired
+  # #1413: scripts/backup-honeypot.sh existed but was never actually wired
   # into anything that would run it -- no systemd timer, no cron entry, zero
   # snapshots in the live honeypot-fs repository despite it being registered
   # on the cluster. Same class of "the script exists but nothing invokes it"
   # gap as ghidra-worker-install above.
-  "$REPO_DIR/analysis/install-backup-timer.sh"
+  "$REPO_DIR/scripts/install-backup-timer.sh"
 }
 
 step_analyzer_readiness_install() {

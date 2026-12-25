@@ -6,7 +6,7 @@ set -eu
 # dashboards/visualizations/index-patterns an operator built in Kibana,
 # same shape as T-Pot's own export/import pair.
 #
-# Usage: analysis/kibana-import.sh [input-file]
+# Usage: scripts/kibana-import.sh [input-file]
 # overwrite=true replaces an existing saved object of the same id rather
 # than erroring on it -- the expected case for "restore after a reset" or
 # "reapply the baseline after an upgrade", not a one-time-only import.

@@ -9,7 +9,7 @@ just want a safety-net snapshot before trying something risky.
 
 This repo already has the individual pieces T-Pot's single documented
 "Factory Reset" sequence (stop, back up `data/`, wipe it, `git reset
---hard`, reinstall) covers -- [`analysis/backup-honeypot.sh`](../analysis/backup-honeypot.sh)
+--hard`, reinstall) covers -- [`scripts/backup-honeypot.sh`](../scripts/backup-honeypot.sh)
 for the backup, [`docs/STACK-REBUILD.md`](STACK-REBUILD.md)'s live-verified
 runbook for the stop/wipe/restart sequence across the 33 independent
 Arcane-managed stacks [#258](https://github.com/Xore/APIARY/issues/258)
@@ -32,7 +32,7 @@ Dockge's symlinks used to point at), same as every script it composes.
 
 Every destructive step is opt-in and requires `--apply`, matching this
 repo's own git-safety conventions (never a blind `--hard`/`-f` by default).
-Run with no flags and it only takes a backup -- `analysis/backup-honeypot.sh`
+Run with no flags and it only takes a backup -- `scripts/backup-honeypot.sh`
 runs against the *live* stack with no downtime needed, so a routine "get me a
 snapshot" run never has to stop anything.
 
@@ -54,7 +54,7 @@ sudo ./factory-reset.sh --apply --wipe --no-restart   # backup, stop, wipe, leav
 
 | Flag | Effect |
 | --- | --- |
-| *(none)* | Back up via `analysis/backup-honeypot.sh` (config/secrets/identity only, not ES data). Nothing is stopped. |
+| *(none)* | Back up via `scripts/backup-honeypot.sh` (config/secrets/identity only, not ES data). Nothing is stopped. |
 | `--apply --wipe` | Also stop every stack and wipe state -- sensor logs via `scripts/reset-logs.sh all` (per-sensor ownership already worked out there, see its own header for why), Filebeat's registry, the dedupe cache, init-markers, and every named Docker volume `docs/STACK-REBUILD.md` documents as wiped (`es-data`, `dionaea-lib`, `dashboard-state`, `yara-results`, `evebox-config`, `arkime-pcap`, `snare-pages`, `reporter-data`) -- all **after** the backup step already ran. |
 | `--apply --git-ref <ref>` | Also `git fetch` and `git reset --hard <ref>` against `/opt/stacks/apiary` -- never a bare `--hard` against whatever `HEAD` happens to be. |
 | `--no-restart` | Leave every stack stopped instead of starting it back up at the end. |
