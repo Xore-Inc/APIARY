@@ -15,7 +15,7 @@
 
 services:
   edge:
-    image: ghcr.io/xore-inc/honeypot-canarytokens-http-router@sha256:@@DIGEST@@
+    image: ghcr.io/xore-inc/honeypot-canarytokens-http-router@sha256:0000000000000000000000000000000000000000000000000000000000000000
     command: [-edge]
     networks: [hostnet]
     user: "0:0"
@@ -25,6 +25,9 @@ services:
     security_opt: [no-new-privileges:true]
     environment:
       TZ: Europe/Berlin
+      # IPv4 on the ports of the guard's redirect, IPv6 directly.
+      EDGE_HTTP: "tcp6/[::]:80,tcp4/0.0.0.0:18480"
+      EDGE_HTTPS: "tcp6/[::]:443,tcp4/0.0.0.0:18443"
       HEALTH_ADDR: 127.0.0.1:18480
     volumes:
       - type: bind
@@ -65,7 +68,7 @@ services:
       resources:
         limits:
           cpus: "0.25"
-          memory: 64M
+          memory: 128M
       labels:
         apiary.pause: safe
         apiary.pause.reason: "stateless listener: a pause only leaves the token names without a web answer"

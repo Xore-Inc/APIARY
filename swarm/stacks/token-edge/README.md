@@ -10,6 +10,10 @@ to the token router on the homeserver. Any other name gets no certificate and no
 | IPv4, from anywhere else | `vps/cloudflare-origin-guard.sh` redirects 80 and 443 to 18480 and 18443 here |
 | IPv6 | 80 and 443 here directly |
 
+One source (an IPv4 address or an IPv6 /64) gets 8 connections at once and 60 new ones, then one per
+second; all together 1024. More are closed, and the log says once a minute how many. From outside,
+18480 and 18443 take only connections the guard has redirected.
+
 ## Switching it on
 
 1. Certificate: `TOKEN_TLS_ZONE` on the homeserver, see

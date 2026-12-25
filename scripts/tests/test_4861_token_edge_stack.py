@@ -18,7 +18,7 @@ def test_ports_match_the_guard_and_nothing_else_is_reachable():
     assert "@sha256:" in edge["image"]
     guard = (ROOT / "vps/cloudflare-origin-guard.sh").read_text()
     redirect = re.search(r"DIRECT_PORTS:-80:(\d+) 443:(\d+)", guard).groups()
-    source = (
-        ROOT / "arcane/home/honeypot-canarytokens/canarytokens-http-router/edge.go"
-    ).read_text()
-    assert all(f"tcp4/0.0.0.0:{port}" in source for port in redirect)
+    listen = (edge["environment"]["EDGE_HTTP"], edge["environment"]["EDGE_HTTPS"])
+    assert all(
+        spec.endswith(f",tcp4/0.0.0.0:{port}") for spec, port in zip(listen, redirect, strict=True)
+    )
