@@ -101,17 +101,17 @@ commands/credentials, payloads, enriched IDS alerts, and ingest failures.
 - **Safe payload triage** — `yara-scanner` inventories all mounted Dionaea,
   Cowrie, and script captures without network access or execution. Its results
   enrich `/payloads`, static-analysis reports, risk scores, alerts, and health.
-- **Backups** — run `sudo analysis/backup-honeypot.sh`; Elasticsearch uses its
+- **Backups** — run `sudo scripts/backup-honeypot.sh`; Elasticsearch uses its
   snapshot API and other named volumes are archived separately. Test and restore
   procedures are in [`docs/analysis/RECOVERY.md`](analysis/RECOVERY.md).
 - **Kibana saved objects** (dashboards, visualizations, data views you build
   by hand) live only in Elasticsearch's Kibana saved-objects index — on this
   stack's Kibana 9.5.x that is `.kibana_<n>`, not a bare `.kibana` — so an ES
   reset, migration, or upgrade loses them with no recovery path unless you've
-  exported first. Run `analysis/kibana-export.sh` before any ES-affecting
+  exported first. Run `scripts/kibana-export.sh` before any ES-affecting
   change (matching `KIBANA_URL` to how you reach Kibana — defaults to
   `http://kibana:5601`, the in-cluster address); restore with
-  `analysis/kibana-import.sh`. **Export first, the same way you'd back up
+  `scripts/kibana-import.sh`. **Export first, the same way you'd back up
   anything else you'd be upset to lose** — `backup-honeypot.sh` above
   doesn't cover these, only the raw Elasticsearch data.
 - **Hard-isolated sandbox** — the optional [`sandbox/`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox) host setup
@@ -137,7 +137,7 @@ commands/credentials, payloads, enriched IDS alerts, and ingest failures.
   unwanted L2 traffic.
 - **analyze.py** — summarize the bind-mounted logs directly on the home server:
   ```bash
-  python3 analysis/analyze.py /opt/stacks/apiary/logs --top 20
+  python3 scripts/analyze.py /opt/stacks/apiary/logs --top 20
   ```
 - **Kibana** → `https://kibana.<domain>` (Keycloak via the oauth2-proxy gateway). Data views already exist:
   `honeypot-v2-*` and `suricata-*` (time field `@timestamp`) plus

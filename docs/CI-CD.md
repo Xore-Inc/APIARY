@@ -271,7 +271,7 @@ Compose and stack files, shell, units and Python outside docs and tests. A pin m
 new image has another package or another recipe (its Dockerfile without the digests in it): a plain
 rebuild restarts nothing. The run pushes a branch `bump/base-<run id>`. The organization doesn't let
 workflows open pull requests, so the backup host does it within the hour (`apiary-watch@digest-bumps`,
-ops/alarms/README.md), with the label `digest-bump`; a newer bump closes the older one.
+ops/alarms/README.md); a newer bump closes the older one.
 
 The input `hold` in `base-pins.yml` names the pins a person moves. The bump names what is newer.
 
@@ -701,8 +701,8 @@ nothing that runs until that pin moves, so every nightly build compares:
 2. The job `repin` moves the pins of all images whose packages differ, in one
    commit on the branch `bump/images-<run id>`, and gives each new digest the
    tag `nightly-<run id>`.
-3. The backup host opens one pull request for it (timer `apiary-watch@digest-bumps`)
-   with the label `digest-bump`. It closes the one of the day before.
+3. The backup host opens one pull request for it (timer `apiary-watch@digest-bumps`).
+   It closes the one of the day before.
 
 The text lists the packages per image, the fixable CRITICAL/HIGH findings before
 and after, and the commits an image also brings because its source changed since
@@ -1030,15 +1030,8 @@ SSH connection to the home network:
 2. `actions/checkout` downloads the selected repository commit into the
    runner's temporary work directory.
 3. Local `rsync` copies that checkout into `/opt/stacks/apiary`.
-4. The same step copies the root `docker-compose.yml` to `compose.yml`
-   (the filename Arcane manages) and tightens `.env`'s mode to `0600`
-   if the file exists.
-5. `docker compose -f compose.yml config --quiet` validates the root
-   configuration — a pure syntax gate, not a deploy: the root file has
-   carried `services: {}` since the last monolith service moved out
-   (#258, updated by #1502).
-6. Nothing comes up here. With zero services under the root file there is
-   no stack this workflow could reconcile — what actually deploys a changed
+4. The same step tightens `.env`'s mode to `0600` if the file exists.
+5. Nothing comes up here: this folder is not a stack. What actually deploys a changed
    stack is Arcane's Git-sync machinery ([ARCANE-GIT-SYNC.md](ARCANE-GIT-SYNC.md),
    "The model" above), plus this workflow's one remaining deployment-adjacent
    action: the conditional host-level nsenter re-sync of the ghidra worker's
@@ -1563,7 +1556,7 @@ cancelled a run and cost 16 jobs a re-run). Drain first:
 3. `sudo systemctl stop actions.runner.Xore-APIARY.<name>.service`, then do
    the maintenance.
 4. Afterwards, look for what a killed job can leave behind. That means
-   the throwaway Elasticsearch test containers from `analysis/tests/`
+   the throwaway Elasticsearch test containers from `tests/elasticsearch/`
    (named `<test>-test-<pid>`, published on `127.0.0.1:19000-19899`, where live
    services use `10.8.0.2`):
    `docker ps -a --format '{{.Names}}' | grep -E -- '-test-[0-9]+$'`.

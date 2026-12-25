@@ -4,7 +4,7 @@ Elastic image pin in the repository, not only the two Compose files.
 
 It used to scan arcane/home/honeypot-elk and honeypot-init only, so the live
 Swarm stacks (elasticsearch, kibana), and the
-analysis/tests harnesses could drift unseen. This test loads the watcher and
+tests/elasticsearch harnesses could drift unseen. This test loads the watcher and
 asserts those places are in its scan, and that every elasticsearch pin in the
 repo agrees (a divergence is what the watcher reports as a failure).
 """
@@ -32,7 +32,7 @@ def test_scan_covers_swarm_stacks_workflows_and_test_harnesses():
     scanned = _rel(watch.pin_files())
     assert "swarm/stacks/elasticsearch/stack.yml" in scanned
     assert "swarm/stacks/kibana/stack.yml" in scanned
-    assert "analysis/tests/test_geoip_pipeline.sh" in scanned
+    assert "tests/elasticsearch/test_geoip_pipeline.sh" in scanned
     assert "arcane/home/honeypot-init/compose.yml" in scanned
 
 

@@ -136,9 +136,7 @@ the only internet-facing component.
    `install -d -m 777 /opt/stacks/apiary/state/init-markers` — its
    jobs run as several different container UIDs, and a root-owned 755
    directory 403's the non-root ones.
-6. Ensure the repository `docker-compose.yml` is also present as
-   `/opt/stacks/apiary/compose.yml`.
-7. In Arcane, validate and deploy **`honeypot-init` first**, then
+6. In Arcane, validate and deploy **`honeypot-init` first**, then
    `APIARY`. `APIARY`'s sensors wait on `honeypot-init`'s
    completion markers at their own entrypoint rather than a Compose-level
    dependency (they can't cross a Compose project boundary) — deploying
@@ -146,7 +144,7 @@ the only internet-facing component.
    (log paths, Elasticsearch templates, Arkime schema) until `honeypot-init`
    has run at least once. See the root `README.md`'s "Home container
    interaction map" for why these are two stacks.
-8. Run `sudo python3 analysis/verify-stack.py` (it signs with the
+7. Run `sudo python3 scripts/verify-stack.py` (it signs with the
    `diagnostics` service identity, #4424) and inspect `/source-health`.
 
 Each stack is a folder under your Arcane stacks dir (`/var/dockge/stacks`;

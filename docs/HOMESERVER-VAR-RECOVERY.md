@@ -874,7 +874,7 @@ Details in [#3712](https://github.com/Xore-Inc/APIARY/issues/3712).
    honeypot-init one-shots with status 0. Compare to the pre-incident list.
 2. **End-to-end gate.**
    ```bash
-   sudo python3 /var/dockge/stacks/apiary/analysis/verify-stack.py
+   sudo python3 /var/dockge/stacks/apiary/scripts/verify-stack.py
    ```
    It signs with the `diagnostics` service identity (#4424), never the
    dashboard's token.

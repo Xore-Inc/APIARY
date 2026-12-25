@@ -104,8 +104,8 @@ class KibanaStackTest(unittest.TestCase):
         init = load("arcane/home/honeypot-init/compose.yml")["services"]["honeypot-kibana-setup"]
         self.assertIn("KIBANA_URL=http://10.8.0.2:19601", init["environment"])
         for rel in (
-            "analysis/kibana-import.sh",
-            "analysis/kibana-export.sh",
+            "scripts/kibana-import.sh",
+            "scripts/kibana-export.sh",
             "arcane/home/honeypot-init/analysis/honeypot-kibana-setup.sh",
         ):
             text = (ROOT / rel).read_text()

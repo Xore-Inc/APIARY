@@ -87,10 +87,6 @@ The stacks of the analysis live in
 [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis), GHOSTS in
 [apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox).
 
-The root [`docker-compose.yml`](docker-compose.yml) is an empty marker kept
-only so `docker compose config` has something to validate against in this
-directory — it is not itself an Arcane-managed stack and isn't counted
-above.
 ML, LLM, the Windows sandbox, and CAPE run their own independently managed
 services outside this count — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 for where those fit.

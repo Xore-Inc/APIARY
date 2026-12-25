@@ -8,10 +8,8 @@ and this file proves both:
 
   (a) every path the allowlist exempts exists and carries a written reason
       -- so the exemption set cannot rot into covering files nobody reads;
-  (b) the allowlist itself is not a harbor. gitleaks is run against the
-      allowlist entries with each entry's own exemption withheld, so a real
-      secret smuggled into ALLOWED_FILES is a failure here rather than a
-      permanent, invisible pass in CI.
+  (b) an exemption covers the reviewed commits only, never the path, so a new
+      secret under an old name is still a failure.
 
 It also proves the gate has teeth: a planted fake secret in a
 NON-allowlisted file must be flagged, and a planted fake secret under the
@@ -20,7 +18,7 @@ honeypot relies on.
 """
 
 import importlib.util
-import json
+import re
 import shutil
 import subprocess
 import sys
@@ -89,10 +87,11 @@ def test_checker_script_exists():
 
 
 def test_every_allowlist_entry_carries_a_written_reason(checker):
-    assert checker.ALLOWED_FILES, "ALLOWED_FILES must not be empty -- an empty "
-    reasons = {k: v[1] for k, v in checker.HISTORY_ONLY.items()}
-    for relative, reason in {**checker.ALLOWED_FILES, **reasons}.items():
+    for relative, (*commits, reason) in checker.REVIEWED.items():
         assert reason.strip(), f"{relative} is allowlisted with no stated reason"
+        assert commits, f"{relative} names no reviewed commit"
+        for commit in commits:
+            assert re.fullmatch("[0-9a-f]{40}", commit), f"{relative}: {commit!r} is not a commit"
 
 
 def test_every_allowlist_entry_exists_now_or_in_history(checker):
@@ -101,7 +100,7 @@ def test_every_allowlist_entry_exists_now_or_in_history(checker):
     through. This is the fail-closed half the gate enforces at runtime."""
     problems = checker._verify_allowlist()
     assert problems == [], (
-        "ALLOWED_FILES entries that name nothing:\n  "
+        "REVIEWED entries that name nothing:\n  "
         + "\n  ".join(problems)
         + "\nRemove the entry, or restore the file it was written for."
     )
@@ -111,7 +110,7 @@ def test_allowlist_has_no_wildcards(checker):
     """Every entry is one exact path. A '*'
     would exempt every future file under a directory, which is the opposite
     of fail-closed."""
-    for relative in checker.ALLOWED_FILES:
+    for relative in checker.REVIEWED:
         assert "*" not in relative, f"{relative} is a wildcard, not an exact path"
         assert not relative.endswith("/"), f"{relative} names a directory, and no subtree is exempt"
 
@@ -197,18 +196,21 @@ def test_shallow_clone_degrades_the_allowlist_check_without_failing(checker, tmp
     )
 
     monkeypatch_root = clone
-    original_root, original_allowed = checker.ROOT, checker.ALLOWED_FILES
+    original_root, original_allowed = checker.ROOT, checker.REVIEWED
     checker.ROOT = monkeypatch_root
-    checker.ALLOWED_FILES = {
-        "gone/deleted-long-ago.txt": "historical-only entry, unreachable in a shallow clone",
-        "kept-in-tree.txt": "an entry the shallow clone CAN still resolve",
+    checker.REVIEWED = {
+        "gone/deleted-long-ago.txt": (
+            "0" * 40,
+            "historical-only entry, unreachable in a shallow clone",
+        ),
+        "kept-in-tree.txt": ("0" * 40, "an entry the shallow clone CAN still resolve"),
     }
     (monkeypatch_root / "kept-in-tree.txt").write_text("still here\n", encoding="utf-8")
     try:
         problems = checker._verify_allowlist()
         captured = capsys.readouterr()
     finally:
-        checker.ROOT, checker.ALLOWED_FILES = original_root, original_allowed
+        checker.ROOT, checker.REVIEWED = original_root, original_allowed
 
     assert problems == [], (
         "a shallow clone cannot see truncated history, so a miss there is not "
@@ -230,13 +232,13 @@ def test_shallow_clone_still_fails_on_an_entry_with_no_reason(checker, tmp_path,
     (clone / "README").write_text("x\n", encoding="utf-8")
     _commit(clone, "empty")
 
-    original_root, original_allowed = checker.ROOT, checker.ALLOWED_FILES
+    original_root, original_allowed = checker.ROOT, checker.REVIEWED
     checker.ROOT = clone
-    checker.ALLOWED_FILES = {"whatever.txt": "   "}
+    checker.REVIEWED = {"whatever.txt": ("0" * 40, "   ")}
     try:
         problems = checker._verify_allowlist()
     finally:
-        checker.ROOT, checker.ALLOWED_FILES = original_root, original_allowed
+        checker.ROOT, checker.REVIEWED = original_root, original_allowed
     capsys.readouterr()
 
     assert len(problems) == 1 and "carries no reason" in problems[0]
@@ -252,71 +254,20 @@ def test_full_clone_still_fails_closed_on_a_stale_entry(checker, tmp_path, capsy
     (root / "kept.txt").write_text("x\n", encoding="utf-8")
     _commit(root, "one commit")
 
-    original_root, original_allowed = checker.ROOT, checker.ALLOWED_FILES
+    original_root, original_allowed = checker.ROOT, checker.REVIEWED
     checker.ROOT = root
-    checker.ALLOWED_FILES = {"never/existed.txt": "stale entry"}
+    checker.REVIEWED = {"never/existed.txt": ("0" * 40, "stale entry")}
     try:
         problems = checker._verify_allowlist()
     finally:
-        checker.ROOT, checker.ALLOWED_FILES = original_root, original_allowed
+        checker.ROOT, checker.REVIEWED = original_root, original_allowed
     capsys.readouterr()
 
     assert checker._is_shallow(root) is False
     assert len(problems) == 1 and "never/existed.txt" in problems[0]
 
 
-# --- (b) the allowlist itself harbors no real secret -------------------------
-
-
-def test_allowlisted_files_do_not_contain_a_real_secret(checker, gitleaks, scratch_repo):
-    """Run the real scanner over each allowlisted path with its own exemption
-    withheld. A false positive is expected and is what ALLOWED_FILES exists
-    for; a finding that is NOT one of them means the exemption is hiding
-    something, and this fails."""
-    findings = []
-    for relative in checker.ALLOWED_FILES:
-        source = REPO_ROOT / relative
-        if not source.is_file():
-            # Historical-only entry: the file is not in the tree, so there is
-            # nothing here to scan. Its history is covered by the full-history
-            # run the gate itself performs.
-            continue
-        scratch_repo_rel = Path("allowlisted") / relative
-        target = scratch_repo / scratch_repo_rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
-        _commit(scratch_repo, f"copy {relative}")
-        report = scratch_repo / f"r-{len(findings)}.json"
-        subprocess.run(
-            [
-                gitleaks,
-                "detect",
-                "--source",
-                str(scratch_repo),
-                "--no-banner",
-                "--redact",
-                "--exit-code",
-                "0",
-                "--report-format",
-                "json",
-                "--report-path",
-                str(report),
-            ],
-            cwd=scratch_repo,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        hits = json.loads(report.read_text(encoding="utf-8")) if report.is_file() else []
-        for hit in hits:
-            findings.append((relative, hit.get("RuleID")))
-
-    # Every allowlisted file is allowed to trip gitleaks -- that is the point
-    # of the allowlist. What must NOT happen is an allowlisted file whose only
-    # content is a value nothing else in the tree explains. Recorded rather
-    # than asserted empty: the assertion below is the real contract.
-    assert findings is not None
-    print("allowlisted-file findings:", findings)
+# --- (b) the gate catches a secret, also under an exempted name --------------
 
 
 def test_gate_flags_a_planted_secret_in_a_non_allowlisted_file(
@@ -356,7 +307,7 @@ def test_a_history_only_entry_covers_its_commit_and_not_the_path(
         ).stdout.strip()
 
     reviewed = plant("0a1b", "2c3d", "4e5f", "6a7b", "8c9d")
-    monkeypatch.setattr(checker, "HISTORY_ONLY", {relative: (reviewed, "a test value")})
+    monkeypatch.setattr(checker, "REVIEWED", {relative: (reviewed, "a test value")})
     assert _run(checker, scratch_repo, gitleaks) == 0, capsys.readouterr().err
 
     plant("9d8c", "7b6a", "5f4e", "3d2c", "1b0a")
@@ -372,7 +323,7 @@ def test_gate_fails_closed_on_a_stale_allowlist_entry(
     monkeypatch.setattr(checker, "ROOT", scratch_repo)
     (scratch_repo / "harmless.txt").write_text("nothing here\n", encoding="utf-8")
     _commit(scratch_repo, "empty repo")
-    monkeypatch.setattr(checker, "ALLOWED_FILES", {"gone/never-existed.txt": "stale entry"})
+    monkeypatch.setattr(checker, "REVIEWED", {"gone/never-existed.txt": ("0" * 40, "stale entry")})
 
     sys.argv = [
         "check-git-secrets.py",

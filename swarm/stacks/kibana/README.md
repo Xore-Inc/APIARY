@@ -9,7 +9,7 @@ image digest as the Compose `kibana` in `arcane/home/honeypot-elk`.
 |---|---|---|
 | VPS `oidc-kibana` | Kibana | `edge-kibana_socat` → `10.8.0.2:19601` over `wg0` (unchanged) |
 | `honeypot-init` `honeypot-kibana-setup` (one-shot) | Kibana | `KIBANA_URL=http://10.8.0.2:19601` from its bridge (the guard's local-bridge exemption) |
-| homeserver host tools (`analysis/kibana-export.sh`, `kibana-import.sh`, `stackctl` probe) | Kibana | `http://10.8.0.2:19601` |
+| homeserver host tools (`scripts/kibana-export.sh`, `kibana-import.sh`, `stackctl` probe) | Kibana | `http://10.8.0.2:19601` |
 | Kibana | Elasticsearch | `elasticsearch:9200` on the D2 overlay `apiary-es` |
 
 `19601` is a host-mode port, so it binds every homeserver address. It is in

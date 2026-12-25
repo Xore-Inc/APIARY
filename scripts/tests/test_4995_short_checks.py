@@ -19,7 +19,7 @@ CHECKS = [s for job in SHARED for s in JOBS[job]["steps"] if "run" in s and s["n
 
 class SharedJobTests(unittest.TestCase):
     def test_every_check_runs_even_after_a_failed_one(self) -> None:
-        self.assertGreater(len(CHECKS), 40)
+        self.assertGreaterEqual(len(CHECKS), 48)
         for step in CHECKS:
             self.assertEqual(step["if"], "${{ !cancelled() }}", step["name"])
             self.assertNotIn("continue-on-error", step)

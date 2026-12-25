@@ -20,7 +20,7 @@
 # directory.
 #
 # Stdlib/tooling only (sh, gzip, sha256sum, grep); runs plain
-# `sh analysis/tests/test_backup_honeypot.sh`.
+# `sh scripts/tests/test_backup_honeypot.sh`.
 
 set -u
 cd "$(dirname "$0")/.."
@@ -276,12 +276,12 @@ echo "# case 11: a copy that differs from REPO_DIR is reported, not fatal (#4250
 
 D11="$TD/case11"
 rm -rf "$D11"
-mkdir -p "$D11/libexec" "$D11/repo/analysis" "$D11/repo/scripts/lib" "$D11/stack" "$D11/bin"
+mkdir -p "$D11/libexec" "$D11/repo/scripts/lib" "$D11/stack" "$D11/bin"
 cp "$SCRIPT" "$D11/libexec/apiary-backup-honeypot.sh"
 echo "old" >"$D11/libexec/apiary-es-operator-state-backup.py"
 echo "new" >"$D11/repo/scripts/es-operator-state-backup.py"
-cp "$SCRIPT" "$D11/repo/analysis/backup-honeypot.sh"
-sha256sum "$D11/repo/analysis/backup-honeypot.sh" | cut -d' ' -f1 >"$D11/libexec/apiary-backup-honeypot.sh.src-sha256"
+cp "$SCRIPT" "$D11/repo/scripts/backup-honeypot.sh"
+sha256sum "$D11/repo/scripts/backup-honeypot.sh" | cut -d' ' -f1 >"$D11/libexec/apiary-backup-honeypot.sh.src-sha256"
 echo "stale-sha" >"$D11/libexec/apiary-es-operator-state-backup.py.src-sha256"
 REPO_DIR="$D11/repo" sh "$D11/libexec/apiary-backup-honeypot.sh" --check >"$D11/out.txt" 2>"$D11/err.txt"
 RC11=$?

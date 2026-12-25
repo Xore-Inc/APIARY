@@ -9,9 +9,9 @@
 # Docker and the ability to pull docker.elastic.co/elasticsearch; skips
 # cleanly if either is unavailable, same convention as
 # analysis/yara/tests/test_sync_yara.sh and
-# analysis/tests/test_geoip_pipeline.sh.
+# tests/elasticsearch/test_geoip_pipeline.sh.
 #
-# Usage: analysis/tests/test_dionaea_incidents_index.sh
+# Usage: tests/elasticsearch/test_dionaea_incidents_index.sh
 set -euo pipefail
 
 ES_IMAGE="docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17"
