@@ -82,7 +82,7 @@ canarytoken somebody deployed, a manual IP block, a workbench recipe — none of
 those exist anywhere but Elasticsearch, and nothing in the pipeline can
 regenerate any of them.
 
-They are exported as mapping + NDJSON by
+They are exported as mapping + compressed NDJSON by
 [`scripts/es-operator-state-backup.py`](../scripts/es-operator-state-backup.py)
 into `homeserver/es-operator-state/` (and, from the on-host copy,
 `es-operator-state/` at the top of that backup directory). That script's
@@ -92,7 +92,7 @@ into `homeserver/es-operator-state/` (and, from the on-host copy,
 |---|---|---|
 | `dashboard-config-v1` | an admin save | the configuration singleton |
 | `dashboard-users-v1` | a user | user projections + per-user preferences |
-| `dashboard-alert-state-v1` | an operator's ack | only the acknowledged alerts; the pipeline writes the others (#5105) |
+| `dashboard-alert-state-v1` | an operator's ack | only the acknowledged alerts, the pipeline writes the others (#5105); of those without message and link (#5385) |
 | `dashboard-canarytokens-v1` | the canarytokens page | deployed decoy token definitions |
 | `dashboard-credentials-v1` | the credentials page | bait credentials provisioned into honeypot filesystems, with the ids needed to manage them |
 | `dashboard-ip-block-v1` | the manual block list | the list the VPS firewall puller consumes every 5 minutes |
@@ -487,7 +487,9 @@ repository — `install-homeserver.conf.example` carries only placeholders.
    documents, and refreshes. It refuses a bulk body it cannot parse rather
    than half-restoring an index, and it leaves an existing index alone
    apart from the documents named in the file — so running it against a live
-   cluster is safe, but there is no reason to. Rehearse it with
+   cluster is safe, but there is no reason to. An alert that is already there
+   keeps its message and link; a restored one shows its key as message until
+   it is seen again. Rehearse it with
    `--into 'check-{index}'` first, which writes scratch indices you can count
    and then delete. See [Operator state](#operator-state) for what is in
    there and what is deliberately not.

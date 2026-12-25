@@ -18,6 +18,7 @@ mentions fails here instead of on the homeserver.
 
 from __future__ import annotations
 
+import gzip
 import importlib.util
 import json
 import os
@@ -111,14 +112,14 @@ class FakeEs:
                 "payload": {"revision": number, "note": f"row {number}"},
             }
 
-    def open_cursor(self, index: str, size: int) -> str:
+    def open_cursor(self, index: str, size: int, only: list | None = None) -> str:
         self._next += 1
         cursor = f"scroll-{self._next}"
-        self.cursors[cursor] = [index, size, 0]
+        self.cursors[cursor] = [index, size, 0, only]
         return cursor
 
     def page(self, cursor: str) -> dict:
-        index, size, offset = self.cursors[cursor]
+        index, size, offset, only = self.cursors[cursor]
         documents = self.documents.get(index, {})
         ids = list(documents)[offset : offset + size]
         self.cursors[cursor][2] = offset + len(ids)
@@ -127,7 +128,14 @@ class FakeEs:
             "hits": {
                 "total": {"value": len(documents)},
                 "hits": [
-                    {"_index": index, "_id": doc_id, "_source": documents[doc_id]} for doc_id in ids
+                    {
+                        "_index": index,
+                        "_id": doc_id,
+                        "_source": {
+                            k: v for k, v in documents[doc_id].items() if not only or k in only
+                        },
+                    }
+                    for doc_id in ids
                 ],
             },
         }
@@ -142,6 +150,10 @@ class FakeEs:
                 "status": 404,
             }
         return self.page(cursor)
+
+
+def read_text(path: pathlib.Path) -> str:
+    return gzip.decompress(path.read_bytes()).decode()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -260,11 +272,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if segments[-1] == "_search" and len(segments) == 2:
             index = segments[0]
-            self.cluster.queries[index] = json.loads(body)["query"]
+            request = json.loads(body)
+            self.cluster.queries[index] = request["query"]
             if self._unknown(index):
                 return
             size = int(query.get("size", ["500"])[0])
-            self._send(200, self.cluster.page(self.cluster.open_cursor(index, size)))
+            cursor = self.cluster.open_cursor(index, size, request.get("_source"))
+            self._send(200, self.cluster.page(cursor))
             return
         if segments == ["_search", "scroll"]:
             request = json.loads(body or b"{}")
@@ -328,9 +342,14 @@ class Handler(BaseHTTPRequestHandler):
         self.cluster.indices.setdefault(index, {})
         items = []
         for action, source in zip(lines[0::2], lines[1::2], strict=False):
-            doc_id = json.loads(action)["index"]["_id"]
-            self.cluster.documents.setdefault(index, {})[doc_id] = json.loads(source)
-            items.append({"index": {"_id": doc_id, "status": 201}})
+            ((operation, meta),) = json.loads(action).items()
+            doc_id, document = meta["_id"], json.loads(source)
+            stored = self.cluster.documents.setdefault(index, {})
+            if operation == "update":
+                old = stored.get(doc_id)
+                document = document["upsert"] if old is None else {**old, **document["doc"]}
+            stored[doc_id] = document
+            items.append({operation: {"_id": doc_id, "status": 201}})
         self._send(200, {"took": 1, "errors": False, "items": items})
 
 
@@ -394,7 +413,7 @@ class Harness(unittest.TestCase):
         return result
 
     def bulk_pairs(self, path: pathlib.Path) -> list:
-        lines = [line for line in path.read_text().splitlines() if line.strip()]
+        lines = [line for line in read_text(path).splitlines() if line.strip()]
         self.assertEqual(len(lines) % 2, 0, f"{path} is not whole action/document pairs")
         return [
             (json.loads(action)["index"]["_id"], json.loads(source))
@@ -410,11 +429,13 @@ class ExportTests(Harness):
             self.export(dest)
             for index in PRESENT:
                 self.assertTrue((dest / f"{index}.mapping.json").is_file(), index)
-                self.assertTrue((dest / f"{index}.docs.ndjson").is_file(), index)
+                self.assertTrue((dest / f"{index}.docs.ndjson.gz").is_file(), index)
             self.assertEqual(
                 [
                     doc_id
-                    for doc_id, _ in self.bulk_pairs(dest / "dashboard-alert-state-v1.docs.ndjson")
+                    for doc_id, _ in self.bulk_pairs(
+                        dest / "dashboard-alert-state-v1.docs.ndjson.gz"
+                    )
                 ],
                 ["doc-0", "doc-1", "doc-2"],
             )
@@ -430,7 +451,7 @@ class ExportTests(Harness):
         with tempfile.TemporaryDirectory() as tmp:
             dest = pathlib.Path(tmp) / "out"
             self.export(dest)
-            for line in (dest / "dashboard-config-v1.docs.ndjson").read_text().splitlines():
+            for line in read_text(dest / "dashboard-config-v1.docs.ndjson.gz").splitlines():
                 parsed = json.loads(line)
                 if "index" in parsed:
                     self.assertNotIn("_index", parsed["index"])
@@ -453,7 +474,7 @@ class ExportTests(Harness):
         with tempfile.TemporaryDirectory() as tmp:
             dest = pathlib.Path(tmp) / "out"
             self.export(dest, env={"ES_PAGE_SIZE": "2"})
-            pairs = self.bulk_pairs(dest / "dashboard-alert-state-v1.docs.ndjson")
+            pairs = self.bulk_pairs(dest / "dashboard-alert-state-v1.docs.ndjson.gz")
             self.assertEqual(len(pairs), 7)
             calls = " ".join(self.cluster.calls)
             self.assertIn("/_search/scroll", calls)
@@ -465,7 +486,7 @@ class ExportTests(Harness):
         with tempfile.TemporaryDirectory() as tmp:
             dest = pathlib.Path(tmp) / "out"
             self.export(dest)
-            self.assertFalse((dest / "dashboard-canarytokens-v1.docs.ndjson").exists())
+            self.assertFalse((dest / "dashboard-canarytokens-v1.docs.ndjson.gz").exists())
             manifest = (dest / "MANIFEST.txt").read_text()
             self.assertIn("absent", manifest)
             for index, _ in LEDGER:
@@ -477,7 +498,7 @@ class ExportTests(Harness):
         with tempfile.TemporaryDirectory() as tmp:
             dest = pathlib.Path(tmp) / "out"
             self.export(dest)
-            self.assertTrue((dest / "dashboard-config-v1.docs.ndjson").is_file())
+            self.assertTrue((dest / "dashboard-config-v1.docs.ndjson.gz").is_file())
             self.assertIn("failed", (dest / "MANIFEST.txt").read_text())
             self.assertIn("FAILED", self.export(dest).stderr)
 
@@ -500,13 +521,96 @@ class ExportTests(Harness):
             # Three documents per page and a cap below a full page's worth,
             # so the cap has to bite partway through the scroll.
             self.export(dest, env={"ES_PAGE_SIZE": "3", "ES_MAX_INDEX_BYTES": "400"})
-            pairs = self.bulk_pairs(dest / "dashboard-alert-state-v1.docs.ndjson")
+            pairs = self.bulk_pairs(dest / "dashboard-alert-state-v1.docs.ndjson.gz")
             self.assertGreater(len(pairs), 0)
             self.assertLess(len(pairs), 20)
             self.assertEqual(len(pairs) % 1, 0)
             manifest = (dest / "MANIFEST.txt").read_text()
             self.assertIn("truncated", manifest)
             self.assertIn("ES_MAX_INDEX_BYTES", manifest)
+
+
+@unittest.skipUnless(shutil.which("curl"), "curl not installed")
+class AlertStateTests(Harness):
+    """#5385: of an acknowledged alert only what the next observation cannot write again."""
+
+    INDEX = "dashboard-alert-state-v1"
+
+    def seed_alerts(self, count: int) -> None:
+        self.cluster.seed(self.INDEX, 0)
+        for number in range(count):
+            key = f"kind:{number}"
+            self.cluster.documents[self.INDEX][key] = {
+                "Key": key,
+                "Message": "a long text " * 20,
+                "Link": "/events",
+                "FirstSeen": "2026-12-01T00:00:00Z",
+                "LastSeen": "2026-12-02T00:00:00Z",
+                "LastNotified": None,
+                "Count": number,
+                "Acknowledged": True,
+            }
+
+    def test_message_and_link_are_neither_fetched_nor_kept(self):
+        self.seed_alerts(3)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp) / "out"
+            self.export(dest)
+            pairs = self.bulk_pairs(dest / f"{self.INDEX}.docs.ndjson.gz")
+        self.assertEqual(len(pairs), 3)
+        for _, source in pairs:
+            self.assertEqual(sorted(source), sorted(TOOL.FIELDS[self.INDEX]))
+
+    def test_a_restore_fills_a_new_alert_and_keeps_the_text_of_one_that_is_there(self):
+        self.seed_alerts(2)
+        scratch = f"check-{self.INDEX}"
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp) / "out"
+            self.export(dest)
+            self.cluster.indices[scratch] = {}
+            self.cluster.documents[scratch] = {
+                "kind:1": {"Key": "kind:1", "Message": "seen since", "Acknowledged": False}
+            }
+            result = self.run_tool("--restore", str(dest), "--into", "check-{index}")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        restored = self.cluster.documents[scratch]
+        self.assertEqual(restored["kind:0"]["Message"], "kind:0")
+        self.assertEqual(restored["kind:0"]["Link"], "")
+        self.assertEqual(restored["kind:1"]["Message"], "seen since")
+        self.assertTrue(restored["kind:1"]["Acknowledged"])
+
+    def test_a_large_restore_goes_in_several_requests(self):
+        pairs = [(f"id-{n}", {"payload": "x" * 1_000_000}) for n in range(20)]
+        bodies = list(TOOL.bulk_bodies("dashboard-config-v1", pairs))
+        self.assertGreater(len(bodies), 2)
+        self.assertTrue(all(len(body) <= TOOL.BULK_BYTES for body in bodies))
+        self.assertEqual(sum(body.count(b"\n") for body in bodies), 40)
+
+    def test_an_archive_from_before_the_compression_still_restores(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp)
+            (dest / "dashboard-users-v1.docs.ndjson").write_text(
+                '{"index":{"_id":"u"}}\n{"subject":"s"}\n'
+            )
+            result = self.run_tool("--restore", tmp, "--into", "check-{index}")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            self.cluster.documents["check-dashboard-users-v1"], {"u": {"subject": "s"}}
+        )
+
+    def test_a_cut_off_compressed_file_is_refused(self):
+        self.seed_alerts(2)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp) / "out"
+            self.export(dest)
+            docs = dest / f"{self.INDEX}.docs.ndjson.gz"
+            docs.write_bytes(docs.read_bytes()[:-9])
+            result = self.run_tool(
+                "--restore", str(dest), "--into", "check-{index}", "--index", self.INDEX
+            )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("not a usable bulk body", result.stderr)
+        self.assertNotIn(f"check-{self.INDEX}", self.cluster.documents)
 
 
 @unittest.skipUnless(shutil.which("curl"), "curl not installed")
@@ -523,11 +627,10 @@ class RestoreTests(Harness):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             for index in PRESENT:
                 target = self.SCRATCH.format(index=index)
-                self.assertEqual(
-                    self.cluster.documents[target],
-                    self.cluster.documents[index],
-                    f"{index} did not survive the round trip",
-                )
+                restored, source = self.cluster.documents[target], self.cluster.documents[index]
+                if index in TOOL.FIELDS:  # fields are left out on purpose (#5385)
+                    restored, source = sorted(restored), sorted(source)
+                self.assertEqual(restored, source, f"{index} did not survive the round trip")
 
     def test_the_restore_creates_its_target_and_reflects_it(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -559,8 +662,8 @@ class RestoreTests(Harness):
         with tempfile.TemporaryDirectory() as tmp:
             dest = pathlib.Path(tmp) / "out"
             self.export(dest)
-            broken = dest / "dashboard-config-v1.docs.ndjson"
-            broken.write_text(broken.read_text() + '{"partial":\n')
+            broken = dest / "dashboard-config-v1.docs.ndjson.gz"
+            broken.write_bytes(gzip.compress((read_text(broken) + '{"partial":\n').encode()))
             scratch = self.SCRATCH.format(index="dashboard-config-v1")
             result = self.run_tool(
                 "--restore", str(dest), "--into", self.SCRATCH, "--index", "dashboard-config-v1"
@@ -746,15 +849,13 @@ class TransportTest(unittest.TestCase):
         original = self.mod.subprocess.run
         self.mod.subprocess.run = fake_run
         self.addCleanup(setattr, self.mod.subprocess, "run", original)
-        body = self.tmp / "bulk.ndjson"
-        body.write_bytes(b'{"index":{}}\n{"a":1}\n')
-        response = es.file_request("POST", "/x/_bulk", body)
+        body = b'{"index":{}}\n{"a":1}\n'
+        response = es.request("POST", "/x/_bulk", body=body, content_type=self.mod.NDJSON)
         self.assertEqual(response.status, 200)
         argv = captured["argv"]
         self.assertEqual(argv[argv.index("-o") + 1], "-")
         self.assertIn("@-", argv)
-        self.assertNotIn(str(body), " ".join(argv))
-        self.assertEqual(captured["input"], body.read_bytes())
+        self.assertEqual(captured["input"], body)
 
 
 if __name__ == "__main__":
