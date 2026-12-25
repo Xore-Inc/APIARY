@@ -216,6 +216,9 @@ class HostGuard(unittest.TestCase):
             altered.clear()
             copy.unlink()
             copy.symlink_to("vmlinuz")
+            self.assertTrue(g.boot_explained(str(copy)), "the same, relative")
+            copy.unlink()
+            copy.symlink_to("other")
             self.assertFalse(g.boot_explained(str(copy)), "points somewhere else")
 
     def test_boot_loader_entries_need_an_install_too(self):
@@ -223,10 +226,38 @@ class HostGuard(unittest.TestCase):
         entry = f"/boot/loader/entries/{'a' * 32}-6.1.x86_64.conf"
         self.assertEqual(g.MADE_HERE.fullmatch(entry)[2], "6.1.x86_64")
         g.run = lambda cmd, ok=0: subprocess.CompletedProcess(cmd, 1, "not owned")
-        for explained, found in ((False, {entry}), (True, set())):
-            g.boot_explained = lambda p, explained=explained: explained
-            self.assertEqual(g.package_broken([entry]), found)
+        with tempfile.TemporaryDirectory() as folder:
+            here = str(Path(folder).resolve() / "entry.conf")
+            Path(here).touch()
+            g.LOADER_ENTRIES = os.path.dirname(here) + "/"
+            for explained, found in ((False, {here}), (True, set())):
+                g.boot_explained = lambda p, explained=explained: explained
+                self.assertEqual(g.package_broken([here]), found)
         self.assertNotIn("loader", (ROOT / "ops/host-baseline/aide.conf").read_text())
+
+    def test_a_file_has_one_name_in_both_spellings(self):
+        g = load("ops/host-baseline/apiary-host-guard")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "usr/lib").mkdir(parents=True)
+            (root / "lib").symlink_to("usr/lib")
+            (root / "loop").symlink_to("loop")
+            for name in ("swapped", "same"):
+                (root / "usr/lib" / name).touch()
+            said = {}
+
+            def run(cmd, ok=0):
+                out = {"-qf": "kernel\n", "-q": "", "-V": said["-V"]}[cmd[1]]
+                return subprocess.CompletedProcess(cmd, 0, out)
+
+            g.run = run
+            for recorded, asked in (("lib", "usr/lib"), ("usr/lib", "lib")):
+                said["-V"] = f"S.5......    {root}/{recorded}/swapped\n"
+                paths = [f"{root}/{asked}/swapped", f"{root}/{asked}/same"]
+                self.assertEqual(g.package_broken(paths), {paths[0]}, recorded)
+            said["-V"] = ""
+            for gone in (f"{root}/lib/gone", f"{root}/loop/same"):
+                self.assertEqual(g.package_broken([gone]), {gone}, gone)
 
     def test_no_command_can_change_a_scanned_file(self):
         source = (ROOT / "ops/host-baseline/apiary-host-guard").read_text()

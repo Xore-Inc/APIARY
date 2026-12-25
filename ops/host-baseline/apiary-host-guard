@@ -178,6 +178,14 @@ def kernel_installs(version=None):
     return times
 
 
+def canonical(path):
+    """The one name of a file. rpm records some under /lib, /lib64, /bin or
+    /sbin and aide sees them under /usr, where those links lead. Only the folder
+    is resolved: a link stays itself."""
+    folder, name = os.path.split(path)
+    return os.path.join(os.path.realpath(folder), name)
+
+
 def boot_source(path):
     """The file a /boot entry is a copy of, or None."""
     if match := BOOT_COPY.fullmatch(path):
@@ -195,7 +203,8 @@ def boot_explained(path):
     regular = stat.S_ISREG(info.st_mode)
     if source := boot_source(path):
         if stat.S_ISLNK(info.st_mode):
-            same = os.readlink(path) == source
+            target = os.path.join(os.path.dirname(path), os.readlink(path))
+            same = canonical(target) == canonical(source)
         else:
             same = regular and os.path.isfile(source)
             same = same and checksum(Path(path).read_bytes()) == checksum(Path(source).read_bytes())
@@ -222,17 +231,22 @@ def package_broken(paths):
             owner[path] = out.stdout.split()[0]
     differs, blind = set(), set()
     for package in sorted(set(owner.values())):
-        blind |= unchecked(package)
+        blind |= {canonical(name) for name in unchecked(package)}
         for line in run(
             ["rpm", "-V", "--nomtime", "--nodeps", package], ok=None
         ).stdout.splitlines():
-            differs.add(line[line.index("/") :] if "/" in line else line)
+            if "/" in line:
+                differs.add(canonical(line[line.index("/") :]))
 
     def unvouched(p):
-        if p in differs or real(p) in differs:
+        # A name that leads to no file is never taken on a package's word.
+        if not os.path.lexists(p):
+            return True
+        names = {canonical(p), real(p)}
+        if names & differs:
             return True
         # Boot loader entries belong to no package and are made here as well.
-        if p in blind or real(p) in blind or p.startswith(LOADER_ENTRIES):
+        if names & blind or p.startswith(LOADER_ENTRIES):
             return not boot_explained(p)
         return p not in owner
 
