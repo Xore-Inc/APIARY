@@ -277,8 +277,9 @@ The input `hold` in `base-pins.yml` names the pins a person moves. The bump name
 
 - **Keycloak:** its stack folder, the database's pin with it, and the two scripts that test the same
   image. A restart signs people out, so its owner decides when.
-- **Ollama** (`base-ollama`): its digest is part of the approved model runtime
-  (`Xore-Inc/apiary-analysis:ghidra/models/approved-models.json`, `bump_policy`) and moves with a model qualification.
+
+Ollama isn't pinned here any more. `apiary-analysis` pins and holds it: its digest is part of the approved model runtime
+(`ghidra/models/approved-models.json`, `bump_policy`) and moves with a model qualification.
 
 By hand, from a clone of apiary-build:
 
