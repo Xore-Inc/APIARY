@@ -12,6 +12,8 @@ New here? Read [What APIARY is](start/overview.md). It takes five minutes.
 | I want to ... | Page |
 |---|---|
 | understand what this is | [What APIARY is](start/overview.md) |
+| look up a sensor or stack | [Sensors](reference/sensors/index.md), [Stacks](reference/stacks.md) |
+| back up the system, or bring it back | [Back up](operate/back-up.md), [Restore](operate/restore.md) |
 | look up a word | [Glossary](start/glossary.md) |
 | know what protects the system | [Security model](understand/security-model.md) |
 | know why something was built this way | [Decisions](understand/decisions.md) |

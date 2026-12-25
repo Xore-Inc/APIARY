@@ -271,7 +271,7 @@ Compose and stack files, shell, units and Python outside docs and tests. A pin m
 new image has another package or another recipe (its Dockerfile without the digests in it): a plain
 rebuild restarts nothing. The run pushes a branch `bump/base-<run id>`. The organization doesn't let
 workflows open pull requests, so the backup host does it within the hour (`apiary-watch@digest-bumps`,
-ops/alarms/README.md), with the label `digest-bump`; a newer bump closes the older one.
+ops/alarms/README.md); a newer bump closes the older one.
 
 The input `hold` in `base-pins.yml` names the pins a person moves. The bump names what is newer.
 
@@ -701,8 +701,8 @@ nothing that runs until that pin moves, so every nightly build compares:
 2. The job `repin` moves the pins of all images whose packages differ, in one
    commit on the branch `bump/images-<run id>`, and gives each new digest the
    tag `nightly-<run id>`.
-3. The backup host opens one pull request for it (timer `apiary-watch@digest-bumps`)
-   with the label `digest-bump`. It closes the one of the day before.
+3. The backup host opens one pull request for it (timer `apiary-watch@digest-bumps`).
+   It closes the one of the day before.
 
 The text lists the packages per image, the fixable CRITICAL/HIGH findings before
 and after, and the commits an image also brings because its source changed since
