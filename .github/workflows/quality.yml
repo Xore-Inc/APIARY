@@ -570,6 +570,10 @@ jobs:
           # refuses a decoy banner while passing a secured or non-decoy cluster.
           python scripts/tests/test_4012_es_decoy_guard.py
 
+      - name: Pipeline latency tool reconciles and refuses the decoy (#3500)
+        if: ${{ !cancelled() }}
+        run: python scripts/tests/test_3500_pipeline_latency.py
+
       # #982's PKCE+TOTP login and Keycloak chaos suites drove the legacy
       # frontend-next BFF build and left with it (#3749). Porting them to
       # the apiary-dashboard image is #3750.
@@ -690,6 +694,9 @@ jobs:
         run: |
           uv pip install -q pytest pyyaml
           python3 scripts/apiary_modules.py check
+          # #5071: the sensor, port and stack pages are written from the pinned
+          # manifests and the stack files.
+          python3 site/scripts/reference.py --check
           python3 -m pytest scripts/tests/test_4111_modules.py -v
 
       - name: No test of Python checks touched a live path (#4172)

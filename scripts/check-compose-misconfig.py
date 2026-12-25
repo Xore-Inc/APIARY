@@ -97,6 +97,10 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "#4779/#3595: binds [::]:53/udp v6-only on the VPS's public IPv6 (the token zone's nameserver), "
         "which only the host namespace has, and relays to canarytokens over WireGuard"
     ),
+    ("swarm/stacks/token-edge/stack.yml", "edge", "C002"): (
+        "#4861: answers the DNS token names on the VPS's public addresses and has to see "
+        "the visitor's own address; one capability, one read-only folder"
+    ),
     ("swarm/stacks/vps-portbridge/stack.yml", "blackhole-refresh", "C002"): (
         "fetches the mass-scanner list over the VPS's own network path, as the Compose service did (#3595)"
     ),
