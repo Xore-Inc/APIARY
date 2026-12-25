@@ -59,7 +59,7 @@ the status banner above.)
 **Applies, partially — this repo's closest analogue is the malware
 detonation sandbox, not an LLM eval harness.**
 
-- `sandbox/windows/` (win11-sandbox) and the planned `cape-sandbox` (#314-322)
+- [`sandbox/windows/`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/windows) (win11-sandbox) and the planned `cape-sandbox` (#314-322)
   are the actual "run untrusted code in a controlled environment" surfaces
   here — not an LLM code-eval sandbox, but the same escape-path shape: an
   untrusted binary/script runs inside a guest, and the question is what it
@@ -70,7 +70,7 @@ detonation sandbox, not an LLM eval harness.**
   iptables DROP pair, and an `honeypot-sandbox-strict` nwfilter. **Untested
   by anything in this tree** — #88 exists precisely because no automated
   check confirms these invariants still hold after a config change.
-- `docker-compose.sandbox.yml`'s INetSim/Zeek/Suricata/tcpdump containers use
+- [`docker-compose.sandbox.yml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml)'s INetSim/Zeek/Suricata/tcpdump containers use
   `network_mode: host` (three services, confirmed by grep) — a deliberate
   choice for full-spectrum traffic capture of the isolated sandbox network,
   but it means those specific containers are not themselves network-namespaced
@@ -119,8 +119,8 @@ Two explicit checks that source asked to add here:
   covers)? This is the sharper, distinct question: could a compromised
   sandbox guest, *during* its own detonation, read back any prior
   analysis result data that would let it detect it's being evaluated and
-  adapt? Checked directly against `docs/kvm-network-traffic-analysis.md`
-  and `docker-compose.sandbox.yml`: the Ghidra/sandbox/GitHub-analysis
+  adapt? Checked directly against [`docs/kvm-network-traffic-analysis.md`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/kvm-network-traffic-analysis.md)
+  and [`docker-compose.sandbox.yml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml): the Ghidra/sandbox/GitHub-analysis
   result spools are host-side directories, written by the analysis pipeline
   **after** a detonation completes and the guest is torn down — nothing
   mounts them into the guest's own filesystem, and the guest's isolated
@@ -137,7 +137,7 @@ Two explicit checks that source asked to add here:
 **Applies directly — this is the shape of a large fraction of this repo's
 own code.**
 
-- YARA rule/corpus loading (`scripts/check-yara-corpus.sh`, now `arcane/home/honeypot-payload-analysis/analysis/yara/` since #1502)
+- YARA rule/corpus loading (`Xore-Inc/apiary-analysis:payload-analysis/yara/check-corpus.sh`, now `Xore-Inc/apiary-analysis:payload-analysis/yara/` since #1502)
   processes rule files against untrusted sample bytes. CI (`quality.yml`)
   already runs the corpus through the scanner's own base image on every
   change specifically because a bad rule takes the whole scanner down
@@ -192,7 +192,7 @@ bounding discipline.
   reduces a secret's `/proc/*/environ` exposure.
 - Every other secret-shaped environment variable in this tree
   (`ARKIME_ADMIN_PASSWORD`, `ARKIME_PASSWORD_SECRET`, `GH_PAT` per
-  `analysis/github/github.env.example`, VPS SSH keys in `deploy.yml`'s
+  `Xore-Inc/apiary-analysis:github/github.env.example`, VPS SSH keys in `deploy.yml`'s
   `secrets.VPS_SSH_KEY`) is delivered as a **plain environment variable**,
   not file-based — readable via `/proc/<pid>/environ` by anything with
   ptrace/procfs access to that container's PID namespace, and visible in
@@ -368,13 +368,13 @@ covered elsewhere.
 path from analysis back into source control, worth treating as the
 reference implementation.**
 
-- `analysis/github/` (#74) is the one place this repo's own automation
+- `Xore-Inc/apiary-analysis:github/` (#74) is the one place this repo's own automation
   writes back to a GitHub repository (publishing scanner samples/results).
   `quality.yml`'s own test step exists specifically because "the one
   property this whole feature depends on... `GITHUB_PUBLISH_ENABLED` unset
   must never reach `publish-sample.sh`" — a deterministic, CI-enforced gate
   on the one write-capable path, tested on every change regardless of
-  whether `analysis/github/` itself changed.
+  whether `Xore-Inc/apiary-analysis:github/` itself changed.
 - `GH_PAT` (the credential that write path uses) lives in
   `/etc/honeypot-github.env` on the host, read only by the root-owned host
   publisher script — the dashboard/worker side never holds it directly
@@ -398,7 +398,7 @@ reference implementation.**
   — worth an explicit audit that every workflow's `permissions:` block is
   actually minimal, not just present, as a scoped follow-up.
 
-**Verdict:** the `analysis/github/` publish gate is a strong existing
+**Verdict:** the `Xore-Inc/apiary-analysis:github/` publish gate is a strong existing
 example of exactly the deterministic, CI-tested control phase 3 asks for
 ("Escalate independently of an LLM when... source-control token minting,
 workflow/build-script changes"). Container image digest pinning is the one
@@ -498,7 +498,7 @@ the old text. Paths below are in that repository unless they say APIARY.
   stripped before any handler runs (`stripIdentityHeaders.ts`), and the backend's
   headers are built by `src/data/api.ts` alone.
 - **10.4 (auth-failure telemetry):** unchanged by the dashboard move: it is the
-  worker (`auth-events-worker/worker.py`) and the index, not the BFF. Not
+  worker (`Xore-Inc/apiary-analysis:auth-events-worker/worker.py`) and the index, not the BFF. Not
   re-assessed here beyond noting that its page now renders in apiary-dashboard
   (`src/routes/_layout/auth-events.*`) under the same React escaping as 11.1.
 
@@ -591,12 +591,12 @@ the session derived from it, as it moves through
   service-account credentials. **Path:** `auth-events-worker` exchanges a
   client-credentials grant for an admin token each poll and writes
   `LOGIN_ERROR` docs to `auth-failure-events`
-  (`auth-events-worker/worker.py`). **Mitigation:** the worker's own client
+  (`Xore-Inc/apiary-analysis:auth-events-worker/worker.py`). **Mitigation:** the worker's own client
   secret is read from a mounted file, not an env var
   (`KEYCLOAK_CLIENT_SECRET_FILE` → `/run/secrets/client-secret`,
   `auth-events-worker/docker-compose.yml`), and — the substantive control —
   only an explicit six-field allowlist is persisted from Keycloak's
-  `details` object (`DETAILS_ALLOWLIST` in `auth-events-worker/worker.py`:
+  `details` object (`DETAILS_ALLOWLIST` in `Xore-Inc/apiary-analysis:auth-events-worker/worker.py`:
   `auth_method`, `auth_type`, `redirect_uri`, `code_id`, `username`,
   `selected_credential_id`). The module docstring records why the allowlist is
   explicit rather than "store whatever Keycloak sends": a future Keycloak
@@ -695,9 +695,9 @@ currently enforces the escaping.
 - **11.2 — Asset:** the YARA scanner's handling of rule files and sample
   bytes. **Attacker:** an attacker who can influence either side — the rule
   set or the corpus. **Path:** rules are loaded from
-  `arcane/home/honeypot-payload-analysis/analysis/yara/`; CI runs the whole
+  `Xore-Inc/apiary-analysis:payload-analysis/yara/`; CI runs the whole
   corpus through the scanner's own image on every change
-  (`scripts/check-yara-corpus.sh`, wired in `.github/workflows/quality.yml`).
+  (`Xore-Inc/apiary-analysis:payload-analysis/yara/check-corpus.sh`, wired in `.github/workflows/quality.yml`).
   **Mitigation:** that CI gate is the control, and it exists because a single
   malformed rule prevents `yara(1)` from starting rather than being skipped
   — the repo's own recorded failure mode. **Residual risk:** the gate proves
@@ -713,7 +713,7 @@ currently enforces the escaping.
   (`arcane/home/honeypot-dashboard-backend/compose.yml`'s
   `PAYLOAD_DIRS=/dionaea-lib/binaries,/cowrie-downloads`, both mounted `:ro`)
   and detonation is driven by
-  `sandbox/windows/orchestrate/run_sample.py`, which destroys and re-clones
+  [`sandbox/windows/orchestrate/run_sample.py`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/windows/orchestrate/run_sample.py), which destroys and re-clones
   the domain rather than using snapshot-revert (its own module comments
   record why snapshot-revert is unusable on this path). **Mitigation:** the
   capture mounts are read-only into the serving tier, and the detonation
@@ -766,7 +766,7 @@ do. Entries 12.1–12.5.
   can resolve or reach it at all; the file states this as an invariant
   ("sensors must never be able to submit prompts or observe model traffic").
   Membership is a short, enumerable list: the Ghidra analysis stack,
-  `hp-galah-llm-broker` (`arcane/home/honeypot-galah/compose.yml`),
+  `hp-galah-llm-broker` (`Xore-Inc/apiary-sensors:addons/galah/stack.yml`),
   `llm-worker` under its captured-data overlay
   (`llm-worker/docker-compose.captured-data.yml`), `vault-worker`, and
   `backend-service` (for `/api/v1/llm-search`'s embedding call only —
@@ -795,11 +795,11 @@ do. Entries 12.1–12.5.
   — no sanitising step between attacker and model, as both the broker's and
   `injection.go`'s own module comments state in full. **Mitigation:** the
   broker caps the body at 65 536 bytes
-  (`MAX_BODY_BYTES`, `arcane/home/honeypot-galah/compose.yml`), bounds the
+  (`MAX_BODY_BYTES`, `Xore-Inc/apiary-sensors:addons/galah/stack.yml`), bounds the
   upstream call with an 8→90s timeout (raised from 8s after a measured cold
   load, #1513), and forwards the body byte-for-byte unmodified. The prompt
   injection is **detected and logged, not blocked** —
-  `arcane/home/honeypot-galah/galah-llm-broker/injection.go` runs five
+  `Xore-Inc/apiary-sensors:addons/galah/images/galah-llm-broker/injection.go` runs five
   precedence-ordered shapes over the attacker-controlled fields only, gated
   structurally on `role == "user"` (the decoy's own system prompt is out of
   scope by construction rather than by pattern luck), and `main.go`'s handler
@@ -833,7 +833,7 @@ do. Entries 12.1–12.5.
   download directories and dashboard-retained script payloads read-only
   (`llm-worker/docker-compose.captured-data.yml`) and embeds/summarises them.
   **Mitigation:** the safe-by-default split is unusually well made — the base
-  `llm-worker/docker-compose.yml` has `ES_HOST: ''` forced empty so
+  `Xore-Inc/apiary-analysis:llm-worker/docker-compose.yml` has `ES_HOST: ''` forced empty so
   `compose_route_preflight()` refuses to start, mounts nothing, and joins an
   `internal: true` `synthetic-only` network; captured-data reach is a
   *separate* overlay file that the deployment entrypoint includes
@@ -858,7 +858,7 @@ do. Entries 12.1–12.5.
   document and deserves saying so — the Ollama image is pinned by digest
   (`ollama/ollama:0.34.4@sha256:8262851b…`), the approved model and its
   artifact digest are recorded in
-  `analysis/ghidra/models/approved-models.json` with per-slot approval
+  `Xore-Inc/apiary-analysis:ghidra/models/approved-models.json` with per-slot approval
   records and report hashes, `model-governance.py check-runtime` compares the
   live container against four runtime fields and reports drift, and the file's
   `bump_policy` states that a version bump is a re-qualification event
@@ -878,7 +878,7 @@ do. Entries 12.1–12.5.
   `hp-galah`. **Path:** each request occupies the single
   `OLLAMA_NUM_PARALLEL: 1` slot for up to 90 seconds. **Mitigation:** the
   broker's body cap, timeout, and `cpus: "0.5"` / `memory: 128M` limits
-  (`arcane/home/honeypot-galah/compose.yml`), and Ollama's own serialisation
+  (`Xore-Inc/apiary-sensors:addons/galah/stack.yml`), and Ollama's own serialisation
   settings. **Residual risk:** there is no per-source rate limit or
   concurrency control at the broker, and `injection.go` explains why a rate
   gate was deliberately *not* added — but that reasoning is about the
@@ -904,15 +904,15 @@ boundary, and what is one misconfiguration away from not holding. Entries
 
 - **13.1 — Asset:** the analysis host itself, from a compromised detonation
   guest. **Attacker:** malware executing inside the guest. **Path:** the
-  guest sits on a libvirt bridge (`sandbox/windows/setup/sandbox-network.xml`
-  for the Windows detonation route; `sandbox/network.xml` for the Linux
-  runner; `sandbox/ghosts/network.xml` for GHOSTS). **Mitigation — and the
+  guest sits on a libvirt bridge ([`sandbox/windows/setup/sandbox-network.xml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/windows/setup/sandbox-network.xml)
+  for the Windows detonation route; [`sandbox/network.xml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/network.xml) for the Linux
+  runner; [`sandbox/ghosts/network.xml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ghosts/network.xml) for GHOSTS). **Mitigation — and the
   header is unusually explicit that it is the whole point:** "Isolation,
   restated because it is the whole point: the macvlan below is `internal`,
   the libvirt network has no `<forward>`, and Phase 0 adds an iptables DROP
   pair across virbr-sandbox. Three independent barriers. Removing any one of
   them because 'the container needs to pull something' puts live malware on
-  the internet" (`docker-compose.sandbox.yml`). The absence of `<forward>`
+  the internet" ([`docker-compose.sandbox.yml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml)). The absence of `<forward>`
   is the structural one — the file records that adding `<forward mode='nat'/>`
   would give live malware a route out. **Residual risk:** these are
   configuration properties, and §1's own verdict already records that no
@@ -925,7 +925,7 @@ boundary, and what is one misconfiguration away from not holding. Entries
   explicit that an unmeasured check "is an unanswered question, not a pass."
 
 - **13.2 — Asset:** the three `network_mode: host` capture containers in
-  `docker-compose.sandbox.yml`. **Attacker:** anything that can execute in or
+  [`docker-compose.sandbox.yml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml). **Attacker:** anything that can execute in or
   reach those containers, and — the part worth stating plainly — **the
   containers themselves are not network-namespaced away from the host.**
   `network_mode: host` means Zeek, Suricata, and tcpdump share the host's
@@ -950,21 +950,21 @@ boundary, and what is one misconfiguration away from not holding. Entries
   controls. §1 already records the adjacent lifecycle gap: these containers
   are not reliably started and stopped per detonation (#510), so a
   host-networked container with packet-capture capabilities can be up when no
-  detonation is running. `docker-compose.sandbox.yml`'s `restart: "no"` is the
+  detonation is running. [`docker-compose.sandbox.yml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml)'s `restart: "no"` is the
   mitigation for the orphan case and it does hold for an exited container —
   what it does not cover is a container left *running* across a crash of the
   orchestrator that would have stopped it.
 
 - **13.3 — Asset:** the GHOSTS detonation host, which is deliberately *not*
   isolated the same way. **Attacker:** malware in the GHOSTS guest, which by
-  design has real WAN egress. **Path:** `sandbox/ghosts/network.xml` — the
+  design has real WAN egress. **Path:** [`sandbox/ghosts/network.xml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ghosts/network.xml) — the
   one detonation network in this repo that *does* carry a `<forward>`, and
   the file's header is emphatic that this is intentional and must not be
   "fixed": "Do not 'fix' this network by removing the `<forward>` — that
   would break GHOSTS entirely … the containment for this network is the
   iptables policy in network-filter.sh, not the absence of a route out."
   **Mitigation:** the containment that replaces the missing route is
-  `sandbox/ghosts/network-filter.sh` — a `GHOSTS-FWD` chain jumped to first
+  [`sandbox/ghosts/network-filter.sh`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ghosts/network-filter.sh) — a `GHOSTS-FWD` chain jumped to first
   in `FORWARD` for the bridge that admits only the enrolled client's traffic
   to the GHOSTS API backend and then DROPs every RFC1918 destination, plus
   `198.18.0.0/24` (IANA benchmarking space, which the RFC1918 rules alone
@@ -977,12 +977,12 @@ boundary, and what is one misconfiguration away from not holding. Entries
   ordering, including that the enrolled-client ACCEPT precedes the
   fail-closed backend DROP. **This is stronger than §13.1's posture, not
   weaker — and it is worth saying so, because the request's framing might
-  suggest otherwise.** `sandbox/ghosts/verify-network-isolation.sh` goes
+  suggest otherwise.** [`sandbox/ghosts/verify-network-isolation.sh`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ghosts/verify-network-isolation.sh) goes
   further still: it boots a throwaway guest on the network and proves the
   policy from *inside* the guest, "not just by reading the firewall rules."
   **Residual risk — the one misconfiguration away from not holding:** the
   entire network's containment is a shell script applied by
-  `sandbox/ghosts/install-network.sh` and re-applied by hand. There is no
+  [`sandbox/ghosts/install-network.sh`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ghosts/install-network.sh) and re-applied by hand. There is no
   CI gate in this tree asserting that `network-filter.sh` was run, and
   libvirt's own `net-setup` will happily (re)create the bridge with
   forwarding and no filter at all. The file says so in its own header — "Re-apply
@@ -992,11 +992,11 @@ boundary, and what is one misconfiguration away from not holding. Entries
   one is one `install-network.sh` invocation away from not holding.
 
 - **13.4 — Asset:** the CAPE detonation path. **Attacker:** malware in the
-  CAPE guest; anything reaching CAPE's database. **Path:** `sandbox/cape/`
+  CAPE guest; anything reaching CAPE's database. **Path:** [`sandbox/cape/`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/cape)
   — MongoDB only, in Docker, deliberately isolated from this repo's own
   stacks; the CAPE application itself runs on the host, "same as
-  sandbox/windows's own orchestrator," because it talks to libvirt directly.
-  **Mitigation:** `sandbox/cape/network.xml` also has no `<forward>`
+  the Windows sandbox's own orchestrator," because it talks to libvirt directly.
+  **Mitigation:** [`sandbox/cape/network.xml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/cape/network.xml) also has no `<forward>`
   (verified in the file's own header), `cape-mongo` is published
   `127.0.0.1:27017` only, and the compose file's rationale for keeping
   PostgreSQL out is explicit that the default SQLite task DB is sufficient.
@@ -1036,20 +1036,20 @@ stated first.
 - **14.1 — Asset:** the decoy-credential surface — the fake files
   attackers are meant to find. **Attacker:** nobody internal; the "attacker"
   here is the CI gate, which must distinguish bait from a leak without being
-  told the difference each time. **Path:** `arcane/home/honeypot-cowrie/cowrie/honeyfs/**`
+  told the difference each time. **Path:** `Xore-Inc/apiary-sensors:addons/cowrie/images/cowrie/honeyfs/**`
   ships 54 tracked files that are *supposed* to look like a
   credential-bearing filesystem — `etc/shadow` with sha512crypt hashes,
   `etc/passwd`, `home/*/.ssh/authorized_keys`, NTFS policy scripts under
   `mnt/ad/SysVol/`. Cowrie serves these to whoever logs in; that is the
   product. **Mitigation:** `scripts/check-public-leaks.py`'s
   `ALLOWED_DOTENV` set carries exactly one honeyfs entry
-  (`arcane/home/honeypot-cowrie/cowrie/honeyfs/opt/nexusai-inference/.env`),
+  (`Xore-Inc/apiary-sensors:addons/cowrie/images/cowrie/honeyfs/opt/nexusai-inference/.env`),
   with a comment stating why it is there — it "is still a decoy honeyfs file
   for attackers to find, not a real credential." Everything else in that tree
   is caught by the generic rules without exemption, because the gate's
   literal-credential-assignment pattern exempts `DECOY_ONLY` as a value
   alongside `change-me` variants. Separately,
-  `scripts/check-cowrie-honeyfs-realism.py` guards the *quality* of the bait
+  `Xore-Inc/apiary-sensors:addons/cowrie/tests/check_honeyfs.py` guards the *quality* of the bait
   in the opposite direction — it fails if a tracked SSH key does not parse,
   if a `$6$` shadow hash is not exactly 86 characters, if a passwd primary
   GID has no matching group entry, if an account has no shadow row, or if
@@ -1135,7 +1135,7 @@ stated first.
 | 5 | Credential lifetime / workload identity | Yes | dashboard/services-adapter split (strong pattern, since carried into the backend-service/worker split); autoheal moved onto the same narrow-proxy shape by #592 | Proxy's `CONTAINERS=1` is still daemon-wide, not label-filtered |
 | 6 | Encoded/chunked C2 | Yes, as honeypot capture surface | Raw payload capture (tanner/Suricata); narrow fixed-destination outbound HTTP clients | No network-layer egress enforcement (folds into #538) |
 | 7 | Repeated recon / low-signal escalation | Yes — core motivating gap | ml-worker anomaly scoring; dashboard campaign clustering | No behavioral-phase correlation or combination-based severity escalation |
-| 8 | Source-control/CI write paths | Yes | `analysis/github/` publish gate (CI-tested); vendored-dep hash pinning | No image digest pinning for this repo's own built images |
+| 8 | Source-control/CI write paths | Yes | `Xore-Inc/apiary-analysis:github/` publish gate (CI-tested); vendored-dep hash pinning | No image digest pinning for this repo's own built images |
 | 9 | Cross-source alert correlation | Yes — core motivating gap | Multiple independent alert sources feed one sink, `llm-analysis` severity included | No trust-boundary-crossing correlation engine |
 | 10 | Authentication events | Yes | Fail-closed `SERVICE_TOKEN` boot gate + `scripts/check-api-auth-tier.py`; header-only per-operator identity | No back-channel logout or token revalidation — revoked sessions live up to 12h |
 | 11 | Payload handling | Yes | React structural escaping; per-request CSP nonce; CI YARA corpus gate | Raw-HTML sink audit enumerates 3 files instead of scanning the tree |

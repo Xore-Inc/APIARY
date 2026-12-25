@@ -9,15 +9,6 @@ licence, whose text is kept next to it and must stay intact.
 Third-party source vendored in this repository
 ----------------------------------------------
 
-sandbox/ghosts/vendor/ghosts-src/
-  GHOSTS NPC Automation Platform v9.0.0 (cmu-sei/GHOSTS), trimmed copy.
-  Copyright 2017-2026 Carnegie Mellon University. MIT-style licence with
-  Carnegie Mellon notices: sandbox/ghosts/vendor/ghosts-src/LICENSE.md, which
-  also lists GHOSTS' own third-party components (Npgsql, AutoMapper,
-  Newtonsoft.Json, NLog). Font Awesome Free under
-  Ghosts.Api/wwwroot/lib/fontawesome/LICENSE.txt (icons CC BY 4.0, fonts
-  SIL OFL 1.1, code MIT). Vendoring notes: VENDORED.md in the same directory.
-
 arcane/home/honeypot-dashboard/backend-service/assets_pdf/fonts/
   The two typefaces of the PDF reports, as static instances without layout
   tables, embedded in every report.
@@ -44,11 +35,11 @@ kept next to that file. Their licences apply to those images; they are
 separate programs and do not change the licence of this repository.
 
   SentryPeer           GPL-2.0-only OR GPL-3.0-only
-                       arcane/home/honeypot-sentrypeer/sentrypeer/Dockerfile
+                       Xore-Inc/apiary-sensors: addons/sentrypeer/images/sentrypeer/Dockerfile
   Dionaea              GPL-2.0-or-later (dinotools/dionaea base image)
-                       arcane/home/honeypot-dionaea/dionaea/Dockerfile
+                       Xore-Inc/apiary-sensors: addons/dionaea/images/dionaea/Dockerfile
   nsmfoo/dicompot      Apache-2.0 (Go module, pinned in go.mod)
-                       arcane/home/honeypot-dicompot/dicompot/go.mod
+                       Xore-Inc/apiary-sensors: addons/dicompot/images/dicompot/go.mod
 
 Other dependencies (Go modules, Cargo crates, Python and npm packages,
 container base images) are used under their own licences as published by

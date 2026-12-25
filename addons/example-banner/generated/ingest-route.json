@@ -1,9 +1,0 @@
-{
-  "index": "honeypot-v2-%{+yyyy.MM.dd}",
-  "logset": "sensors",
-  "default_pipeline": "geoip-honeypot",
-  "ilm_policy": "honeypot-30d",
-  "filebeat_input": "honeypot-json",
-  "reads": "/logs/example-banner/example-banner.json",
-  "enrichment": "none"
-}

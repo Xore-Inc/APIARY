@@ -16,7 +16,7 @@
 > in the tree), and the `:z`/`:Z` label gap below is still real — none of the
 > 35 compose files tracked under `arcane/home/` carries an SELinux relabel (34
 > stack-level `compose.yml` files, plus the decoy honeyfs compose nested inside
-> `arcane/home/honeypot-cowrie/cowrie/`, which is an attacker-facing artifact
+> `Xore-Inc/apiary-sensors:addons/cowrie/images/cowrie/`, which is an attacker-facing artifact
 > rather than a deployed stack).
 >
 > Everything else in this document was re-checked against

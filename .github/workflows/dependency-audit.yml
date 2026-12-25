@@ -11,9 +11,7 @@ name: Dependency audit
 # image scans (scripts/install-trivy.sh).
 #
 # Policy (docs/CI-CD.md, "Dependency audit"): a fixable HIGH or CRITICAL
-# advisory in our own dependencies fails the run. Vendored upstream source
-# (sandbox/ghosts/vendor, kept verbatim per ghosts-src/VENDORED.md) is reported in the
-# job summary but does not fail the run: we cannot patch it in place.
+# advisory in our own dependencies fails the run.
 
 on:
   schedule:
@@ -48,7 +46,6 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/dependency-audit"
           mkdir -p "$out"
-          # One scan, then split by path, so the vendored set is measured too.
           trivy fs --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
             --skip-dirs .git --skip-dirs node_modules \
             --format json --output "$out/all.json" .

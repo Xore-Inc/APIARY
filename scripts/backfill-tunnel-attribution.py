@@ -17,7 +17,7 @@ The rule is the worker's rule (backend-service ip_enrichment/viamap.rs
 
 * The join key is the sensor-observed source port, which is portbridge's
   `via_port`, and the time the *connection* started -- the earliest line of
-  the session for sensors that name sessions (cowrie `session`, conpot `id`,
+  the session for sensors that name sessions (cowrie `session`, conpot TCP `session_id`,
   mailoney `src_port` + `session_id`, dionaea's connection `id`), otherwise the line's own time.
 * A dial matches when it was stamped up to DIAL_LEAD_SECONDS (galah:
   GALAH_DIAL_LEAD_SECONDS) before that start or CLOCK_SKEW_SECONDS after it, on a compatible transport, and on the
@@ -27,6 +27,9 @@ The rule is the worker's rule (backend-service ip_enrichment/viamap.rs
   different client on the port in the RIVAL_LOOKBACK_SECONDS before the line
   also makes it AMBIGUOUS. UDP: the newest dial up to UDP_SESSION_MAX_AGE_SECONDS back is
   the session, unless a rival sits too close to the line to order.
+* conpot UDP (#5101): the port is that of the client that opened the session.
+  A later line of the session is AMBIGUOUS when another client was on the same
+  service from UDP_RELAY_IDLE_SECONDS before the session to the line.
 * Backfill only: a window that overlaps a gap in portbridge-v2 (no dial at all
   for more than GAP_SECONDS) is NO_COVERAGE, never attributed -- the dial that
   would have made it ambiguous may be in the gap.
@@ -51,21 +54,19 @@ Writes (--apply only): one throttled `_update_by_query` per batch on the
 document's own backing index, through the `geoip-honeypot` pipeline, so
 `source.ip` and geo/ASN are derived exactly as at ingest. The script sets the
 sensor's own address fields as the worker would have, plus
-`honeypot.fleet_peer` and `honeypot.tunnel_attribution`. Each field is only
-written while it still holds the tunnel value and while `source.ip` is still
+`honeypot.fleet_peer`, `honeypot.tunnel_attribution` and
+`honeypot.tunnel_attribution_by: backfill`. --save-before keeps the documents
+as they were, --restore puts them back. Each field is only written while it still holds the tunnel value and while `source.ip` is still
 absent, so a re-run or a concurrent writer is never clobbered. With
 --mark-unattributed, ambiguous/unmatched/no_coverage documents get only
 `honeypot.tunnel_attribution`, so they stay countable in Elasticsearch.
 
-Elasticsearch has no host-published port, so run it from a throwaway
-container on the honeynet network (full runbook: docs/TUNNEL-ATTRIBUTION.md):
-
-    docker run --rm --network honeynet -v "$PWD/scripts:/s:ro" \\
-      python:3-alpine python /s/backfill-tunnel-attribution.py              # dry run
-    docker run ... python /s/backfill-tunnel-attribution.py --apply --mark-unattributed
+Elasticsearch has no host-published port and wants a login, so run it from a
+throwaway container on its network. docs/TUNNEL-ATTRIBUTION.md has the command.
 
 Env:
     ES_URL   Elasticsearch base URL (default: http://elasticsearch:9200)
+    ES_CURL_CONFIG, ES_CA_CERT   login and CA (scripts/es_login.py)
 """
 
 from __future__ import annotations
@@ -83,6 +84,8 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+
+import es_login
 
 # -- the join rule; keep in step with backend-service ip_enrichment/viamap.rs
 TUNNEL_PEER_IP = "10.8.0.1"
@@ -132,6 +135,10 @@ LABELS = {
     NO_TIME: "unmatched",
 }
 
+# honeypot.tunnel_attribution_by: tells a corrected event from one the worker
+# attributed while it was indexed.
+CORRECTED_BY = "backfill"
+
 TCP, UDP, UNKNOWN = "tcp", "udp", ""
 
 # Sensors whose listen port equals portbridge's target port (live RULES,
@@ -149,6 +156,15 @@ COWRIE_TARGETS = {2222: 19022, 2223: 19023}
 ELASTICPOT_TARGETS = {9200: 9201}
 CONPOT_UDP_KINDS = ("snmp", "bacnet", "ipmi", "tftp")
 CONPOT_UDP_PORTS = (161, 623, 47808, 69)
+# What portbridge dials for a conpot UDP service.
+CONPOT_UDP_TARGETS = {161: 19161, 623: 623, 47808: 47808}
+# Until #5101 conpot kept one UDP session for every client behind the relay,
+# and logged all of them with the port of the first. Only the datagram that
+# opened the session surely has the right port; for a later line no other
+# client may have been on that service. portbridge forgets a UDP client two
+# minutes after its last reply (udpReplyWindow).
+CONPOT_SESSION_OPENING_SECONDS = 0.05
+UDP_RELAY_IDLE_SECONDS = 120
 GALAH_PROXIED_PORT = "8890"
 HELLPOT_PROXIED_PORT = "8090"
 
@@ -225,6 +241,8 @@ class Portbridge:
     """via_port -> dials, plus where portbridge-v2 has no data at all."""
 
     by_port: dict = field(default_factory=lambda: collections.defaultdict(list))
+    # every dial to one of CONPOT_UDP_TARGETS, by target port
+    conpot_udp: dict = field(default_factory=lambda: collections.defaultdict(list))
     times: list = field(default_factory=list)
     gaps: list = field(default_factory=list)  # (start, end): no dial strictly between
     _gap_starts: list = field(default_factory=list)
@@ -243,7 +261,10 @@ class Portbridge:
         if key in self._seen:  # #1776 shipped some lines twice
             return
         self._seen.add(key)
-        self.by_port[via].append(Dial(at, ip, target_port, transport_of(pb.get("proto"))))
+        dial = Dial(at, ip, target_port, transport_of(pb.get("proto")))
+        self.by_port[via].append(dial)
+        if dial.transport == UDP and target_port in CONPOT_UDP_TARGETS.values():
+            self.conpot_udp[target_port].append(dial)
         self.times.append(at)
 
     def finish(self, gap_seconds: int = GAP_SECONDS) -> None:
@@ -331,6 +352,8 @@ class Need:
     # (honeypot-relative path, value it must still hold, new value with {ip})
     writes: tuple = ()
     lead: int = DIAL_LEAD_SECONDS
+    # conpot UDP: the line's own time, when its session may have been shared
+    shared_until: float = 0
 
 
 def sensor_of(source: dict) -> str:
@@ -442,16 +465,15 @@ def classify(source: dict) -> tuple[str | None, list]:
             if sensor in ("cowrie", "elasticpot", "mailoney"):
                 transport = TCP
             elif conpot:
-                udp = (
-                    h.get("data_type") in CONPOT_UDP_KINDS
-                    or as_port(h.get("dst_port")) in CONPOT_UDP_PORTS
-                )
+                udp = (h.get("protocol") or h.get("data_type")) in CONPOT_UDP_KINDS or as_port(
+                    h.get("dst_port")
+                ) in CONPOT_UDP_PORTS
                 transport = UDP if udp else TCP
         session = None
         if sensor == "cowrie" and h.get("session"):
             session = (sensor, str(h["session"]))
-        elif conpot and h.get("id"):
-            session = (sensor, str(h["id"]))
+        elif conpot and transport == TCP and (h.get("session_id") or h.get("id")):
+            session = (sensor, str(h.get("session_id") or h["id"]))
         elif (
             sensor == "mailoney"
             and h.get("session_id") not in (None, "")
@@ -467,11 +489,23 @@ def classify(source: dict) -> tuple[str | None, list]:
             want = ELASTICPOT_TARGETS.get(as_port(h.get("dst_port")), 0)
         elif conpot and transport == TCP:
             want = as_port(h.get("dst_port"))
+        elif conpot:
+            want = CONPOT_UDP_TARGETS.get(as_port(h.get("dst_port")), 0)
         else:
             want = 0
         line_at = parse_time(
-            h.get("timestamp") or h.get("time") or h.get("event_timestamp") or h.get("eventTime")
+            h.get("timestamp")
+            or h.get("time")
+            or h.get("event_timestamp")
+            or h.get("eventTime")
+            or h.get("event_time")
         )
+        shared_until = 0.0
+        if conpot and transport == UDP and (opened := parse_time(h.get("session_time"))):
+            # The port is the one of the client that opened the session.
+            if line_at - opened > CONPOT_SESSION_OPENING_SECONDS:
+                shared_until = line_at
+            line_at = opened
         return None, [
             Need(
                 as_port(h.get("src_port")),
@@ -480,6 +514,7 @@ def classify(source: dict) -> tuple[str | None, list]:
                 want,
                 transport,
                 (("src_ip", TUNNEL_PEER_IP, "{ip}"),),
+                shared_until=shared_until,
             )
         ]
 
@@ -540,6 +575,13 @@ def decide(source: dict, pb: Portbridge, starts: dict) -> Decision:
         outcome, ip, dial_at = resolve(
             pb, need.via_port, at, need.want_port, need.transport, need.lead
         )
+        if outcome == ATTRIBUTED and need.shared_until:
+            lo, hi = at - UDP_RELAY_IDLE_SECONDS, need.shared_until + CLOCK_SKEW_SECONDS
+            others = pb.conpot_udp.get(need.want_port, ())
+            if not need.want_port or any(d.ip != ip and lo <= d.at <= hi for d in others):
+                outcome = AMBIGUOUS
+            elif not pb.covered(lo, hi):
+                outcome = NO_COVERAGE
         outcomes.append(outcome)
         if outcome == ATTRIBUTED:
             lags.append(round(at - dial_at))
@@ -552,6 +594,7 @@ def decide(source: dict, pb: Portbridge, starts: dict) -> Decision:
     # The live worker has usually labelled the document "unmatched" already;
     # that label is what an attribution replaces (ambiguous stays final).
     writes["tunnel_attribution"] = [[None, LABELS[UNMATCHED]], LABELS[ATTRIBUTED]]
+    writes["tunnel_attribution_by"] = [None, CORRECTED_BY]
     return Decision(ATTRIBUTED, writes, lags)
 
 
@@ -608,8 +651,10 @@ class Elasticsearch:
     def __init__(self, url: str):
         self.url = url.rstrip("/")
 
-    def request(self, method: str, path: str, body: dict | None = None, timeout: int = 300) -> dict:
-        data = json.dumps(body).encode() if body is not None else None
+    def request(
+        self, method: str, path: str, body: dict | bytes | None = None, timeout: int = 300
+    ) -> dict:
+        data = body if isinstance(body, bytes) or body is None else json.dumps(body).encode()
         req = urllib.request.Request(
             f"{self.url}{path}",
             data=data,
@@ -662,6 +707,8 @@ HONEYPOT_SOURCE = [
     "honeypot.time",
     "honeypot.event_timestamp",
     "honeypot.eventTime",
+    "honeypot.event_time",
+    "honeypot.session_time",
     "honeypot.session",
     "honeypot.id",
     "honeypot.session_id",
@@ -669,6 +716,7 @@ HONEYPOT_SOURCE = [
     "honeypot.port",
     "honeypot.transport",
     "honeypot.data_type",
+    "honeypot.protocol",
     "honeypot.connection.transport",
     "honeypot.REMOTE_ADDR",
     "honeypot.DST_PORT",
@@ -705,9 +753,11 @@ def unattributed_query(since: str | None, until: str | None, sensors: list[str])
     return {"bool": {"filter": filters, "must_not": [{"exists": {"field": "source.ip"}}]}}
 
 
-def sessions_query(since: str | None, until: str | None) -> dict:
+def sessions_query(since: str | None, until: str | None, sensors: list[str]) -> dict:
     """Every document that can carry a session start, attributed or not."""
     filters = time_filter(since, until)
+    if sensors:  # a session never spans two sensors
+        filters.append({"terms": {"event.sensor": sensors}})
     return {
         "bool": {
             "filter": filters,
@@ -763,6 +813,40 @@ def apply_batch(es: Elasticsearch, index: str, docs: dict, rps: float) -> dict:
     return es.request("POST", path, body, timeout=3600)
 
 
+def save_before(es: Elasticsearch, index: str, ids: list[str], handle) -> None:
+    """The whole documents as they are now, one JSON line each, for --restore."""
+    result = es.request("POST", f"/{index}/_mget", {"ids": ids})
+    for doc in result["docs"]:
+        if not doc.get("found"):
+            continue
+        kept = {k: doc[k] for k in ("_index", "_id", "_source")}
+        handle.write(json.dumps(kept) + "\n")
+    handle.flush()
+
+
+def restore(es: Elasticsearch, lines: Iterable[str], batch: int = 500) -> dict:
+    """Put documents saved by --save-before back, byte for byte, no pipeline."""
+    counts: collections.Counter = collections.Counter()
+    chunk: list[str] = []
+
+    def flush() -> None:
+        if not chunk:
+            return
+        body = ("\n".join(chunk) + "\n").encode()
+        for item in es.request("POST", "/_bulk?pipeline=_none", body)["items"]:
+            counts["restored" if item["index"]["status"] < 300 else "failed"] += 1
+        chunk.clear()
+
+    for line in lines:
+        doc = json.loads(line)
+        action = {"index": {"_index": doc["_index"], "_id": doc["_id"]}}
+        chunk.extend((json.dumps(action), json.dumps(doc["_source"])))
+        if len(chunk) >= 2 * batch:
+            flush()
+    flush()
+    return dict(counts)
+
+
 # -- the run ------------------------------------------------------------------
 
 
@@ -778,6 +862,7 @@ def run(
     gap_seconds=GAP_SECONDS,
     log=print,
     limit=0,
+    before=None,
 ) -> dict:
     log(f"loading {PORTBRIDGE_INDEX} ...")
     pb = Portbridge()
@@ -798,7 +883,7 @@ def run(
 
     log("pass 1: session start times ...")
     starts: dict = {}
-    for hit in es.scan(HONEYPOT_INDEX, sessions_query(since, until), HONEYPOT_SOURCE):
+    for hit in es.scan(HONEYPOT_INDEX, sessions_query(since, until, sensors), HONEYPOT_SOURCE):
         record_start(starts, hit["_source"])
     log(f"  {len(starts)} sessions")
 
@@ -813,6 +898,8 @@ def run(
         docs = pending.pop(index, None)
         if not docs:
             return
+        if before is not None:
+            save_before(es, index, list(docs), before)
         result = apply_batch(es, index, docs, rps)
         written["updated"] += result.get("updated", 0)
         written["noops"] += result.get("noops", 0)
@@ -950,13 +1037,27 @@ def main(argv: Iterable[str] | None = None) -> int:
     )
     ap.add_argument("--limit", type=int, default=0, help="stop after this many documents (testing)")
     ap.add_argument("--report-json", help="also write the report as JSON to this path")
+    ap.add_argument(
+        "--save-before",
+        metavar="FILE",
+        help="with --apply: keep every document as it was before the change (new file)",
+    )
+    ap.add_argument(
+        "--restore", metavar="FILE", help="undo: put the documents of a --save-before file back"
+    )
     args = ap.parse_args(list(argv) if argv is not None else None)
+    es_login.install()
     if args.mark_unattributed and not args.apply:
         ap.error("--mark-unattributed only makes sense with --apply")
 
     es_url = os.environ.get("ES_URL", "http://elasticsearch:9200")
     refuse_es_decoy(es_url)
     es = Elasticsearch(es_url)
+    if args.restore:
+        with open(args.restore, encoding="utf-8") as saved:
+            print(f"restore: {restore(es, saved)}")
+        return 0
+    before = open(args.save_before, "x", encoding="utf-8") if args.save_before else None  # noqa: SIM115
     started = time.monotonic()
     report = run(
         es,
@@ -970,7 +1071,10 @@ def main(argv: Iterable[str] | None = None) -> int:
         gap_seconds=args.gap_seconds,
         log=lambda m: print(m, file=sys.stderr, flush=True),
         limit=args.limit,
+        before=before,
     )
+    if before is not None:
+        before.close()
     report["elapsed_seconds"] = round(time.monotonic() - started)
     print(render(report))
     if args.report_json:

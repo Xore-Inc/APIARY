@@ -55,6 +55,8 @@ import sys
 import urllib.error
 import urllib.request
 
+import es_login
+
 ES_URL = os.environ.get("ES_URL", "http://elasticsearch:9200").rstrip("/")
 TTYLOG_INDEX = "cowrie-ttylog-v1"
 
@@ -160,6 +162,7 @@ def main() -> int:
         help="delete #1696 phantom documents keyed by a temporary filename",
     )
     args = parser.parse_args()
+    es_login.install()
 
     if not args.purge_temp_names:
         parser.error(

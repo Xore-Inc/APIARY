@@ -58,6 +58,8 @@ import urllib.request
 from collections import Counter
 from collections.abc import Iterable, Iterator
 
+import es_login
+
 TUNNEL_PEER_IP = "10.8.0.1"
 FLOW_INDICES = "zeek-v1-*,zeek-proxy-v1-*"
 RECOVERED_BY = "portbridge-join"
@@ -452,6 +454,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     )
     ap.add_argument("--batch", type=int, default=500)
     args = ap.parse_args(list(argv) if argv is not None else None)
+    es_login.install()
     since = parse_time(args.since if "T" in args.since else args.since + "T00:00:00Z")
     until = (
         parse_time(

@@ -389,7 +389,7 @@ fn fallback_exclusion(field: &str) -> Value {
     let mut own = crate::dashboard::self_addresses();
     own.extend(["0.0.0.0", "::1", "::"].map(String::from));
     let mut clauses = vec![json!({"terms": {field: own}})];
-    clauses.extend(fleet_prefixes().into_iter().map(|prefix| json!({"prefix": {field: prefix}})));
+    clauses.extend(fleet_prefixes().into_iter().map(|prefix| crate::viewer_search::decides_nothing(json!({"prefix": {field: prefix}}))));
     json!({"bool": {"must_not": clauses}})
 }
 
@@ -621,7 +621,12 @@ fn wildcard_escape(text: &str) -> String {
     })
 }
 
-fn wildcard(path: &str, text: &str) -> Value {
+/// The catalogue's text filter on one field: any part of a value, and for a
+/// viewer a whole value (`viewer_search`).
+fn holds_text(path: &str, text: &str) -> Value {
+    if crate::credential_view::accounts_only() {
+        return json!({"match": {path: {"query": text, "operator": "and", "lenient": true}}});
+    }
     json!({"wildcard": {path: {"value": format!("*{}*", wildcard_escape(text)), "case_insensitive": true}}})
 }
 
@@ -669,7 +674,7 @@ fn catalog_aggs(def: &IocKindDef, q: Option<&str>, size: u64) -> Vec<(String, Va
             .map(|(index, field)| {
                 let mut filters = field_presence(field);
                 if let Some(q) = q {
-                    filters.push(wildcard(field.path, q));
+                    filters.push(holds_text(field.path, q));
                 }
                 let mut must_not = secret.clone();
                 must_not.extend(field_exceptions(field));
@@ -683,7 +688,7 @@ fn catalog_aggs(def: &IocKindDef, q: Option<&str>, size: u64) -> Vec<(String, Va
         IocShape::Credential => {
             let mut filters = vec![json!({"bool": {"should": [{"exists": {"field": USER_FIELD}}, {"exists": {"field": PASS_FIELD}}], "minimum_should_match": 1}})];
             if let Some(q) = q {
-                filters.push(json!({"bool": {"should": [wildcard(USER_FIELD, q), wildcard(PASS_FIELD, q)], "minimum_should_match": 1}}));
+                filters.push(json!({"bool": {"should": [holds_text(USER_FIELD, q), holds_text(PASS_FIELD, q)], "minimum_should_match": 1}}));
             }
             let agg = json!({
                 "filter": {"bool": {"filter": filters, "must_not": secret}},
@@ -1078,13 +1083,15 @@ fn ioc_detail_response(def: &IocKindDef, value: &str, range: &str, result: &Valu
 #[utoipa::path(get, path = "/api/v1/ioc/catalog", summary = "Indicators seen, by kind, aggregated from the event indices.",
     params(
         ("kind" = inline(Option<String>), Query, description = "Only this kind: hash, domain, url, credential, command, fingerprint, cve, technique, signature, username or password. Default all eleven."),
-        ("q" = inline(Option<String>), Query, description = "Case-insensitive substring filter on the indicator value."),
+        ("q" = inline(Option<String>), Query, description = "Case-insensitive substring filter on the indicator value; for a viewer, whole words of it or the whole value."),
         ("size" = inline(Option<u64>), Query, description = "Values per kind, 1-100 (default 25)."),
         ("range" = inline(Option<String>), Query, description = "1h, 6h, 24h, 7d (default) or 30d.")
     ),
     responses(
         (status = 200, description = "{range, size, kinds: {<kind>: [{id, kind, value, events, sources, sessions, first_seen, last_seen}]}, truncated: [kind]}, busiest value first. Every kind is present (empty list when nothing was seen); `truncated` names kinds with more values than `size`. `sources` counts distinct source.ip. Credential values are `user:password` (password-only is `:password`); sensors whose stored passwords are scrubbed (http-honeypot, cisco-asa-honeypot) are excluded from credential and password rows. Fleet addresses are excluded.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Unknown kind, bad size or bad range.", body = String),
+        (status = 403, description = "A viewer: the search text asks for a part of a word (`*`, `?`); the text says so.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which.", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch failed.", body = String)
     ), security(("serviceToken" = [])))]
 pub async fn ioc_catalog(State(state): State<AppState>, Query(query): Query<IocCatalogQuery>) -> Response {
@@ -1105,6 +1112,7 @@ pub async fn ioc_catalog(State(state): State<AppState>, Query(query): Query<IocC
         // A viewer's answer has no credential and password rows, so a
         // viewer's text is not looked up in them either.
         defs.retain(|def| !def.secret);
+        crate::viewer_search::whole_words(q.unwrap_or_default())?;
     }
     let body = catalog_body(&range, &defs, q, size);
     // #3910: the dashboard's catalog request (every kind, `range=30d`,

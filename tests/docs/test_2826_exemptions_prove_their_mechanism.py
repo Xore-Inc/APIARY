@@ -64,7 +64,7 @@ def build_root(tmp_path: pathlib.Path, *, maintenance_text: str | None = None) -
             (local / "analysis" / "log-maintenance.sh").write_text(maintenance_text)
         else:
             (home / stack.name).symlink_to(stack)
-    for name in ("swarm", "vps"):
+    for name in ("swarm", "vps", "ops", "modules"):
         (root / name).symlink_to(REPO_ROOT / name)
 
     return root

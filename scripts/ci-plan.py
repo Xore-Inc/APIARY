@@ -42,7 +42,6 @@ AREAS: dict[str, tuple[str, ...]] = {
         BACKEND,
         ES_SETUP,
         "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/",
-        "arcane/home/honeypot-dnp3/dnp3-honeypot/main.go",
         "scripts/service-identity",
         "swarm/stacks/vps-portbridge/",
     ),
@@ -57,17 +56,10 @@ AREAS: dict[str, tuple[str, ...]] = {
         "swarm/stacks/vps-edge/",
     ),
     "sensor-golden": (
-        "addons/",
-        "arcane/home/honeypot-elk/",
-        "arcane/home/honeypot-utilities/analysis/log-maintenance.sh",
         ES_SETUP,
-        "scripts/apiary",
+        "modules/apiary-sensors.json",
+        "modules/lock.json",
         "swarm/stacks/elk/",
-        "vps/honeypot-firewall.sh",
-    ),
-    "benchmark-corpus": (
-        "analysis/ghidra/benchmarks/corpus/",
-        "analysis/ghidra/benchmarks/polarity.py",
     ),
 }
 
@@ -76,10 +68,10 @@ CI = (".github/", "scripts/ci-", "scripts/github-ci-runner/")
 
 # Places whose changes the quick jobs cover, apart from what AREAS lists.
 KNOWN = (
-    *("addons/", "analysis/", "arcane/", "auth-events-worker/", "base-images/", "branding/"),
-    *("deploy-profiles/", "dev/", "docs/", "llm-worker/", "ml-worker/", "modules/", "ops/"),
-    *("personas/", "portbridge/", "sandbox/", "scripts/", "swarm/", "technitium/", "tests/"),
-    *("vault-worker/", "vps/"),
+    *("analysis/", "arcane/", "base-images/", "branding/"),
+    *("deploy-profiles/", "dev/", "docs/", "modules/", "ops/"),
+    *("portbridge/", "scripts/", "swarm/", "technitium/", "tests/"),
+    "vps/",
 )
 
 

@@ -1,4 +1,4 @@
-"""Swarm phase 9 leg C (#3596): the valkey/redis stores as homeserver stacks.
+"""Swarm phase 9 leg C (#3596): the dashboard's Valkey store as a homeserver stack.
 
 Pins what each redeploy relies on: the homeserver pin, dnsrr, a
 single stop-first replica, an internal attachable overlay and no published
@@ -7,6 +7,7 @@ port (6379 is a decoy port portbridge forwards to 10.8.0.2).
 
 from __future__ import annotations
 
+import shlex
 import unittest
 from pathlib import Path
 
@@ -68,104 +69,22 @@ class DashboardSessionsTest(StoreStackMixin, unittest.TestCase):
     relay_container = "hp-apiary-dashboard-oidc-sessions-relay"
 
     def test_memory_only_on_a_long_syntax_tmpfs(self) -> None:
-        cmd = self.svc["command"]
+        # The server is started by a shell line that hands it the password.
+        (line,) = [ln for ln in self.svc["command"][0].splitlines() if ln.startswith("exec ")]
+        cmd = shlex.split(line)
+        self.assertEqual(cmd[1:3], ["valkey-server", "-"])
         self.assertEqual(cmd[cmd.index("--save") + 1], "")
         self.assertEqual(cmd[cmd.index("--appendonly") + 1], "no")
-        (tmpfs,) = [v for v in self.svc["volumes"] if v["type"] == "tmpfs"]
-        self.assertEqual(tmpfs["target"], "/data")
-        self.assertEqual(tmpfs["tmpfs"]["mode"], 0o700)
+        self.assertEqual(self.svc["user"], "999:1000")
+        (mount,) = self.svc["volumes"]
+        self.assertEqual((mount["type"], mount["target"]), ("tmpfs", "/data"))
+        # The server's user does not own the mount, as nothing can chown it.
+        self.assertEqual(mount["tmpfs"]["mode"], 0o1777)
 
     def test_old_session_overlay_is_gone(self) -> None:
         self.assertNotIn("session", self.stack["networks"])
         subnet = self.stack["networks"]["store"]["ipam"]["config"][0]["subnet"]
         self.assertEqual(subnet, "10.200.34.0/24")
-
-
-@unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
-class CanarytokensRedisTest(StoreStackMixin, unittest.TestCase):
-    stack_name = "canarytokens-redis"
-    service = "redis"
-    pause = "unit"  # honeypot-canarytokens pauses as a unit
-    relay_container = "hp-canarytokens-redis-relay"
-    compose_rel = "arcane/home/honeypot-canarytokens/compose.yml"
-    relay_service = "canarytokens-redis-relay"
-    compose_store = "canarytokens-redis"
-    bridge = "canarytokens_net"
-    alias = "canarytokens-redis"
-
-    def test_canarytokens_stack_joins_the_store(self) -> None:
-        stack = load("swarm/stacks/canarytokens/stack.yml")
-        self.assertEqual(
-            stack["networks"]["redis_store"],
-            {"external": True, "name": "canarytokens-redis_store"},
-        )
-        for name in ("frontend", "switchboard", "http-router"):
-            self.assertIn("redis_store", stack["services"][name]["networks"], name)
-        self.assertNotIn("redis_store", stack["services"]["adapter"]["networks"])
-        env = stack["services"]["http-router"]["environment"]
-        self.assertEqual(env["REDIS_ADDR"], "canarytokens-redis_redis:6379")
-        # Every webhook name an issued token can carry must resolve.
-        aliases = stack["services"]["adapter"]["networks"]["canary"]["aliases"]
-        self.assertEqual(set(aliases), {"canarytokens-adapter", "canarytokens-adapter.internal"})
-
-
-@unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
-class TannerRedisTest(StoreStackMixin, unittest.TestCase):
-    stack_name = "tanner-redis"
-    service = "redis"
-    pause = "never"  # the tanner group is NEVER in honeypot-pause.sh
-    relay_container = "hp-tanner-redis-relay"
-    compose_rel = "arcane/home/honeypot-tanner/compose.yml"
-    relay_service = "tanner_redis_relay"
-    compose_store = "tanner_redis"
-    bridge = "tanner_local"
-    alias = "tanner_redis"
-
-    def test_same_base_image_and_redis_conf_as_flags(self) -> None:
-        dockerfile = (ROOT / "arcane/home/honeypot-tanner/tanner/redis/Dockerfile").read_text()
-        (base,) = [ln.split()[1] for ln in dockerfile.splitlines() if ln.startswith("FROM ")]
-        self.assertEqual(self.svc["image"], base)
-        self.assertEqual(self.svc["user"], "redis")
-        conf = {}
-        for line in (
-            (ROOT / "arcane/home/honeypot-tanner/tanner/redis/redis.conf").read_text().splitlines()
-        ):
-            line = line.strip()
-            if line and not line.startswith("#"):
-                key, _, value = line.partition(" ")
-                conf[key] = value.strip().strip('"')
-        cmd = self.svc["command"]
-        self.assertEqual(cmd[0], "redis-server")
-        flags = dict(zip([c[2:] for c in cmd[1::2]], cmd[2::2], strict=False))
-        self.assertEqual(flags, conf)
-
-    def test_ephemeral_no_volume(self) -> None:
-        self.assertNotIn("volumes", self.svc)
-        self.assertNotIn("volumes", self.stack)
-
-    def test_consumers_keep_the_name(self) -> None:
-        cfg = yaml.safe_load(
-            (ROOT / "arcane/home/honeypot-tanner/tanner/tanner/config.yaml").read_text()
-        )
-        self.assertEqual(cfg["REDIS"]["host"], self.alias)
-
-    # #4838 (#3587 phase F): the tanner group runs as the `tanner` stack and
-    # joins `store` itself; the store answers there as `tanner_redis`.
-    def test_no_port_and_internal_attachable_store_overlay(self) -> None:
-        self.assertNotIn("ports", self.svc)
-        self.assertEqual(self.svc["networks"], {"store": {"aliases": [self.alias]}})
-        net = self.stack["networks"]["store"]
-        self.assertTrue(net["internal"])
-        self.assertIn("encrypted", net["driver_opts"])
-
-    def test_tanner_stack_joins_the_store(self) -> None:
-        tanner = load("swarm/stacks/tanner/stack.yml")
-        self.assertEqual(
-            tanner["networks"]["redis_store"], {"external": True, "name": "tanner-redis_store"}
-        )
-        for name in ("tanner", "tanner_api", "tanner_web"):
-            self.assertIn("redis_store", tanner["services"][name]["networks"], name)
-        self.assertNotIn("redis_store", tanner["services"]["tanner_phpox"]["networks"])
 
 
 if __name__ == "__main__":

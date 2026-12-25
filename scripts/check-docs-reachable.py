@@ -11,16 +11,13 @@ Reachability is transitive: a doc counts if any chain of relative markdown
 links from docs/README.md leads to it, so a component README can index its
 own subtree. Only git-tracked files are considered, as in #2458.
 
-Record trees are exempt as a whole -- they accumulate dated entries by design
-and are read by date or by issue, not browsed from the map:
+One tree is exempt as a whole: it accumulates dated entries by design and is
+read by date or by issue, not browsed from the map:
 
-  docs/research/                            per-CVE / per-topic research notes
-  docs/benchmarks/                          dated benchmark plans, runs, claim pools
-  docs/sandbox/windows/vm-detection-results/ per-run VM-detection captures
-  docs/archive/                             retired docs kept for history
+  docs/benchmarks/                          benchmark runs and claim pools
 
 Anything else unreachable fails: link it from the map (or from a README the
-map reaches), or move it into a record tree if that is what it is.
+map reaches), or delete it if nobody needs it: git keeps it.
 
 The design lab is not listed here because it is no longer a docs/ tree at all:
 #3310 removed the duplicate copy this exemption used to name, leaving
@@ -40,12 +37,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 START = ROOT / "docs" / "README.md"
-EXEMPT = (
-    "docs/research/",
-    "docs/benchmarks/",
-    "docs/sandbox/windows/vm-detection-results/",
-    "docs/archive/",
-)
+EXEMPT = ("docs/benchmarks/",)
 # Relative link targets ending in .md, anchors allowed and ignored.
 LINK = re.compile(r"\]\(\s*<?([^)\s>#]+\.md)>?(?:#[^)]*)?\s*\)")
 

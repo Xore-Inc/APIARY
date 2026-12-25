@@ -38,7 +38,7 @@ JSON
 put_object search hp-enriched-recent /tmp/recent.json
 
 cat >/tmp/ot.json <<'JSON'
-{"attributes":{"title":"Honeypot — industrial OT activity","description":"Conpot PLC, S7, IEC-104, Guardian and Kamstrup personas","columns":["event.sensor","honeypot.persona_id","honeypot.site_id","honeypot.asset_id","ot.persona","ot.protocol","source.ip","source.geo.country_iso_code","source.as.organization_name","destination.port","network.protocol","honeypot.data_type","honeypot.request"],"sort":[["@timestamp","desc"]],"kibanaSavedObjectMeta":{"searchSourceJSON":"{\"query\":{\"query\":\"event.sensor: conpot* or ot.persona: *\",\"language\":\"kuery\"},\"filter\":[]}"}},"references":[{"name":"kibanaSavedObjectMeta.searchSourceJSON.index","type":"index-pattern","id":"honeypot-events"}]}
+{"attributes":{"title":"Honeypot — industrial OT activity","description":"Conpot PLC, S7, IEC-104, Guardian and Kamstrup personas","columns":["event.sensor","honeypot.persona_id","honeypot.site_id","honeypot.asset_id","ot.persona","ot.protocol","source.ip","source.geo.country_iso_code","source.as.organization_name","destination.port","network.protocol","honeypot.protocol","honeypot.request"],"sort":[["@timestamp","desc"]],"kibanaSavedObjectMeta":{"searchSourceJSON":"{\"query\":{\"query\":\"event.sensor: conpot* or ot.persona: *\",\"language\":\"kuery\"},\"filter\":[]}"}},"references":[{"name":"kibanaSavedObjectMeta.searchSourceJSON.index","type":"index-pattern","id":"honeypot-events"}]}
 JSON
 put_object search hp-ot-activity /tmp/ot.json
 

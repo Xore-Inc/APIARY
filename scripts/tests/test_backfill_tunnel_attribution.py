@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))  # es_login
 _spec = importlib.util.spec_from_file_location(
     "backfill_tunnel", ROOT / "scripts" / "backfill-tunnel-attribution.py"
 )
@@ -154,6 +155,59 @@ class Shapes(unittest.TestCase):
         doc = {"event": {"sensor": "conpot"}, "honeypot": {"src_ip": "127.0.0.1", "src_port": 1}}
         self.assertEqual(bt.classify(doc)[0], bt.LOOPBACK)
 
+    def test_conpots_newer_names_are_read(self):
+        """#5101: event_time, protocol and session_id since 2026-12-02."""
+        doc = {
+            "event": {"sensor": "conpot"},
+            "honeypot": {
+                "src_ip": PEER,
+                "src_port": 57405,
+                "dst_port": 1161,
+                "protocol": "snmp",
+                "session_id": "84ce",
+                "event_time": iso(T + 1),
+            },
+        }
+        need = bt.classify(doc)[1][0]
+        self.assertEqual((need.transport, need.session), (bt.UDP, None))
+        self.assertAlmostEqual(need.line_at, T + 1, delta=1)
+        doc["honeypot"] |= {"protocol": "modbus", "dst_port": 502}
+        need = bt.classify(doc)[1][0]
+        self.assertEqual((need.transport, need.session), (bt.TCP, ("conpot", "84ce")))
+
+    def test_a_shared_conpot_udp_session_names_nobody_it_cannot_prove(self):
+        """#5101: every client in the session was logged with the first one's port."""
+
+        def outcome(line_after, *more):
+            doc = {
+                "event": {"sensor": "conpot"},
+                "honeypot": {
+                    "src_ip": PEER,
+                    "src_port": 57405,
+                    "dst_port": 161,
+                    "protocol": "snmp",
+                    "session_time": iso(T + 1),
+                    "event_time": iso(T + 1 + line_after),
+                },
+            }
+            first = dial("203.0.113.20", 57405, T, "10.8.0.2:19161", "udp")
+            decision = bt.decide(doc, portbridge(first, *more), {})
+            return decision.outcome, decision.writes.get("src_ip", [None, None])[1]
+
+        def other(at, target="10.8.0.2:19161"):
+            return dial("198.51.100.30", 40001, at, target, "udp")
+
+        first = (bt.ATTRIBUTED, "203.0.113.20")
+        self.assertEqual(outcome(0, other(T)), first)  # the datagram that opened it
+        self.assertEqual(outcome(60), first)
+        self.assertEqual(outcome(60, other(T + 30))[0], bt.AMBIGUOUS)
+        self.assertEqual(outcome(60, other(T - 60))[0], bt.AMBIGUOUS)
+        self.assertEqual(outcome(60, other(T - 300)), first)
+        self.assertEqual(outcome(60, other(T + 30, "10.8.0.2:623")), first)
+        # the same relay port, dialled for another service, is not this client
+        sip = dial("198.51.100.30", 57405, T + 1, "10.8.0.2:5060", "udp")
+        self.assertEqual(outcome(0, sip), first)
+
     def test_a_slow_galah_answer_is_joined_within_its_write_timeout(self):
         def outcome(answered):
             doc = {
@@ -198,6 +252,7 @@ class Shapes(unittest.TestCase):
         self.assertEqual(d.writes["src_ip"], [PEER, "203.0.113.21"])
         self.assertEqual(d.writes["fleet_peer"], [None, PEER])
         self.assertEqual(d.writes["tunnel_attribution"], [[None, "unmatched"], "portbridge"])
+        self.assertEqual(d.writes["tunnel_attribution_by"], [None, "backfill"])
 
     def test_dionaea_incident_rewrites_the_nested_connection(self):
         pb = portbridge(dial("203.0.113.22", 50556, T, "10.8.0.2:445"))
@@ -504,6 +559,27 @@ class Run(unittest.TestCase):
         self.assertEqual(body["query"]["ids"]["values"], ["d0"])
         self.assertEqual(body["script"]["params"]["docs"]["d0"]["src_ip"], [PEER, "203.0.113.30"])
         self.assertEqual(report["written"]["updated"], 1)
+
+    def test_what_was_saved_before_is_what_restore_puts_back(self):
+        import io
+        import json
+
+        saved = io.StringIO()
+        before = {"_index": ".ds-a", "_id": "1", "_source": {"honeypot": {"src_ip": PEER}}}
+
+        class ES:
+            def request(self, method, path, body=None, timeout=300):
+                self.path = path
+                if path.endswith("/_mget"):
+                    return {"docs": [{**before, "found": True, "_version": 3}, {"found": False}]}
+                self.lines = [json.loads(line) for line in body.decode().splitlines()]
+                return {"items": [{"index": {"status": 200}}]}
+
+        es = ES()
+        bt.save_before(es, ".ds-a", ["1", "2"], saved)
+        self.assertEqual(bt.restore(es, saved.getvalue().splitlines()), {"restored": 1})
+        self.assertEqual(es.path, "/_bulk?pipeline=_none")
+        self.assertEqual(es.lines, [{"index": {"_index": ".ds-a", "_id": "1"}}, before["_source"]])
 
     def test_mark_unattributed_labels_the_ambiguous_and_unmatched_too(self):
         es = self.fixture()

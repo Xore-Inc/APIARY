@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-const PREVIEW_BYTES: usize = 512;
+const PREVIEW_BYTES: usize = crate::canary_values::DUMPED;
 /// Matches Go's payloadBytesRawCap (payload_bytes_es.go) — the same
 /// dashboard-payload-bytes-v1 documents this crate's payload_bytes.rs
 /// mirrors, capped at the same 32MB.
@@ -137,7 +137,10 @@ pub(crate) async fn has_other_analysis(
     Ok(crate::payload_sandbox::overview(state, hash, scope).await?.is_some())
 }
 
+/// The first bytes of a sample as lines, as the request being answered reads
+/// them.
 pub(crate) fn hexdump(bytes: &[u8]) -> Vec<String> {
+    let bytes = crate::canary_values::head_now(bytes);
     bytes
         .chunks(16)
         .enumerate()

@@ -18,18 +18,9 @@
     "syncInterval": 300
   },
   {
-    "syncName": "honeypot-dionaea",
-    "gitRepo": "apiary",
-    "branch": "production",
-    "dockerComposePath": "arcane/home/honeypot-dionaea/compose.yml",
-    "autoSync": false,
-    "syncDirectory": true,
-    "syncInterval": 300
-  },
-  {
     "syncName": "ghosts",
-    "gitRepo": "apiary",
-    "branch": "production",
+    "gitRepo": "apiary-sandbox",
+    "branch": "main",
     "dockerComposePath": "sandbox/ghosts/compose.yml",
     "autoSync": false,
     "syncDirectory": true,

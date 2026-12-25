@@ -16,7 +16,6 @@ were synced this way.
 | `honeypot-init`, and the setup jobs of `honeypot-elk` and `vps/docker-compose.yml` | they run once per deploy. Swarm jobs repeat without end on this cluster (#4910): a manager that loses the leader role keeps its job scheduler running ([moby/moby#53632](https://github.com/moby/moby/issues/53632), open as of Docker 29.10.2) |
 | `sandbox/*` | one set of containers per run, started by the workers on the host |
 | `vps-apps` | bridges for services that aren't part of APIARY |
-| `honeypot-dionaea` | only until the Swarm service is proven (#4800) |
 
 A test rejects jobs in `swarm/stacks/`. Before moving a setup job there, run a bare
 `busybox` job on the cluster and check that it runs once.
@@ -32,11 +31,11 @@ is the single source of truth for which Compose projects exist, what branch/path
 each syncs from, and any per-stack sync limits — `scripts/install-homeserver.sh`,
 CI, and this doc all read from it rather than maintaining separate lists.
 
-- The 3 `honeypot-*` stacks live under `arcane/home/<name>/`: the ones that
+- The 2 `honeypot-*` stacks live under `arcane/home/<name>/`: the ones that
   stay on Compose (#3956). `honeypot-init` and
-  `honeypot-elk` hold one-time setup jobs; `honeypot-dionaea` goes once its Swarm service is proven (#4800).
+  `honeypot-elk` hold one-time setup jobs.
   Every other stack is a Swarm stack in `swarm/stacks/`.
-- The 2 other stacks (`sandbox/ghosts`, `technitium`) stay at their own path.
+- The 2 other stacks ([`sandbox/ghosts`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/ghosts), `technitium`) stay at their own path.
 - `honeypot-arcane` itself is **not** in the manifest and never will be —
   syncing the thing that has to already be running before any sync can
   happen is a bootstrap loop, not a simplification. It stays
@@ -87,7 +86,7 @@ that step as well (each confirmed to have no host-local state beyond
 installer provisions itself keep their dedicated steps for reasons specific
 to each: `technitium`'s non-`.env` host state (its `config/` directory needs
 non-root ownership, #2911 — this is the step `pihole` used to have),
-`analysis/ghidra`'s conditional GPU compose overlay, and `sandbox/ghosts`'
+`Xore-Inc/apiary-analysis:ghidra/`'s conditional GPU compose overlay, and [`sandbox/ghosts`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/ghosts)'
 s Arcane build-context limitation (#1506) — see the script's own Phase 8
 header comment for the reasoning behind each.
 
@@ -350,7 +349,7 @@ gap that re-verification is for.
   reservations are kept. Fixed upstream after v3.4.2
   (getarcaneapp/arcane#5730). Until that release is pinned here,
   `stackctl deploy` puts the reservation back; see
-  [`SWARM-GPU.md`](SWARM-GPU.md).
+  [`SWARM-GPU.md`](https://github.com/Xore-Inc/apiary-analysis/blob/main/docs/SWARM-GPU.md).
 - **A `:?required` compose variable used inside a port-binding host-IP
   position breaks Arcane's own compose validator.** The same `:?required`
   pattern works correctly inside an `environment:` block (Arcane surfaces
@@ -398,12 +397,12 @@ gap that re-verification is for.
   confirmed against the source (`pkg/gitutil/git.go`'s `WalkDirectory`):
   it walks everything under `filepath.Dir(composePath)` except `.git` and
   symlinks, with no glob, no `.gitopsignore`, no sub-path option. #2711:
-  `ghosts`'s sync (`sandbox/ghosts/compose.yml`) always failed — either a
+  `ghosts`'s sync ([`sandbox/ghosts/compose.yml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ghosts/compose.yml)) always failed — either a
   ~40s-then-500 with no detail, or (once `maxSyncTotalSize` alone was
   raised) a fast `file count limit exceeded` — because
-  `sandbox/ghosts/vendor/ghosts-src/` (935 tracked files, 135,601,433 bytes)
+  [`sandbox/ghosts/vendor/ghosts-src/`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/ghosts/vendor/ghosts-src) (935 tracked files, 135,601,433 bytes)
   sits in the same directory tree as the compose file, so the sync's
-  whole-directory walk of `sandbox/ghosts/` (962 files, 135,748,394 bytes —
+  whole-directory walk of [`sandbox/ghosts/`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/ghosts) (962 files, 135,748,394 bytes —
   both re-counted 2026-09-27; the 2026-08-31 live walk quoted below measured
   989/135,789,139) blows
   past *both* defaults (`maxSyncFiles: 500`, `maxSyncTotalSize: 50MB`), not
@@ -914,11 +913,11 @@ three-puller policy in this round either.** Reasoning:
   |---|---|
   | `arcane/home/honeypot-init/compose.yml` (6×) | **this is an exposed one** |
   | `arcane/home/honeypot-elk/compose.yml:540` | **the other exposed one** — `arkime-pcap-init`, a `chown`/`chmod` one-shot added by #3128, not profile-gated, in a manifest entry Arcane syncs and starts like any other |
-  | `sandbox/ghosts/compose.yml:162` | `ghosts` *is* an Arcane project, but the service is `ghosts-client-test`, gated behind `profiles: ["test"]`, so a default `up` never creates it |
-  | `llm-worker/docker-compose.yml`, `llm-worker/docker-compose.synthetic-canary.yml` | one-shot canaries, not an Arcane project |
-  | `docker-compose.sandbox.yml:48` | per-detonation sandbox lifecycle, not an Arcane manifest entry |
+  | [`sandbox/ghosts/compose.yml:162`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ghosts/compose.yml) | `ghosts` *is* an Arcane project, but the service is `ghosts-client-test`, gated behind `profiles: ["test"]`, so a default `up` never creates it |
+  | `Xore-Inc/apiary-analysis:llm-worker/docker-compose.yml`, `Xore-Inc/apiary-analysis:llm-worker/docker-compose.synthetic-canary.yml` | one-shot canaries, not an Arcane project |
+  | [`docker-compose.sandbox.yml:48`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml) | per-detonation sandbox lifecycle, not an Arcane manifest entry |
   | `vps/docker-compose.yml:966` | the VPS stack, deployed by a different mechanism entirely |
-  | `sandbox/ghosts/vendor/ghosts-src/Ghosts.Api/docker-compose.yml:85` | vendored upstream source, never deployed (trimmed from the vendored copy in #3923) |
+  | GHOSTS' own `docker-compose.yml:85` (vendored in apiary-sandbox) | vendored upstream source, never deployed (trimmed from the vendored copy in #3923) |
 
   All seven excluded files were checked against
   `arcane/manifests/home-production.json`'s 39 entries and their

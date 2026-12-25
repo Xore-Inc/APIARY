@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import pathlib
 import shutil
@@ -247,16 +248,85 @@ class BackupEssentialsTest(unittest.TestCase):
             self.assertNotIn(gone, text)
         self.assertIn("mountpoint -q", text)
 
-    def test_runbooks_come_from_origin_main_not_the_working_tree(self) -> None:
+    def _module(self) -> str:
+        """A stand-in for both modules; returns the commit to pin."""
+        module = self.tmp / "org" / "apiary-analysis.git"
+        (module / "docs").mkdir(parents=True)
+        (module / "ghidra").mkdir()
+        (module / "feeds").mkdir()
+        (module / "README.md").write_text("module\n")
+        (module / "docs" / "models.md").write_text("pinned\n")
+        (module / "ghidra" / "install.sh").write_text("true\n")
+        (module / "feeds" / "install-feeds.sh").write_text("true\n")
+        (module / "ghidra" / "weights.bin").write_text("not a runbook\n")
+        self._git(module, "init", "-q")
+        self._git(module, "add", "-A")
+        self._git(module, "commit", "-q", "-m", "pinned")
+        commit = subprocess.check_output(["git", "-C", str(module), "rev-parse", "HEAD"], text=True)
+        (module / "docs" / "models.md").write_text("newer than the pin\n")
+        self._git(module, "commit", "-q", "-a", "-m", "newer")
+        shutil.copytree(module, self.tmp / "org" / "apiary-sandbox.git")
+        return commit.strip()
+
+    def _checkout(self, commit: str) -> pathlib.Path:
         checkout = self.tmp / "no-checkout"
         (checkout / "docs").mkdir(parents=True)
         (checkout / "docs" / "BACKUP-ESSENTIALS.md").write_text("from main\n")
+        (checkout / "modules").mkdir()
+        lock = {
+            "apiary-analysis": {"commit": commit},
+            "apiary-build": {"commit": "f" * 40},
+            "apiary-sandbox": {"commit": commit},
+        }
+        (checkout / "modules" / "lock.json").write_text(json.dumps(lock, indent=2))
         self._git(checkout, "init", "-q")
         self._git(checkout, "add", "-A")
         self._git(checkout, "commit", "-q", "-m", "main")
         self._git(checkout, "update-ref", "refs/remotes/origin/main", "HEAD")
+        return checkout
+
+    def test_module_runbooks_come_from_the_pinned_commit_and_survive_an_outage(self) -> None:
+        self._checkout(self._module())
+        org = {"MODULE_ORG": str(self.tmp / "org")}
+        for outage in (False, True):
+            with self.subTest(outage=outage):
+                if outage:
+                    shutil.rmtree(self.tmp / "org")
+                    shutil.rmtree(self.dest["srv"])
+                r = self._run(env_extra=org)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                module = "./repo/modules/apiary-analysis"
+                self.assertEqual(self._read(f"{module}/docs/models.md"), "pinned\n")
+                sandbox = "./repo/modules/apiary-sandbox/docs/models.md"
+                self.assertEqual(self._read(sandbox), "pinned\n")
+                self.assertEqual(self._read(f"{module}/ghidra/install.sh"), "true\n")
+                # Host installers live beside docs/ and ghidra/; the whole module is taken.
+                self.assertEqual(self._read(f"{module}/feeds/install-feeds.sh"), "true\n")
+                with self.assertRaises(KeyError):
+                    self._read(f"{module}/ghidra/weights.bin")
+
+    def test_missing_module_runbooks_fail_the_run_but_not_the_archive(self) -> None:
+        self._checkout("0" * 40)
+        r = self._run(env_extra={"MODULE_ORG": str(self.tmp / "nowhere")})
+        self.assertNotEqual(r.returncode, 0)
+        for name in ("apiary-analysis", "apiary-sandbox"):
+            self.assertIn(f"REQUIRED item missing: runbooks of {name}", r.stderr)
+            self.assertIn(f"runbooks of {name}", self._read("./MANIFEST.txt"))
+
+    def test_working_tree_fallback_names_the_missing_modules(self) -> None:
+        checkout = self._checkout(self._module())
+        self._git(checkout, "update-ref", "-d", "refs/remotes/origin/main")
+        r = self._run(env_extra={"MODULE_ORG": str(self.tmp / "org")})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("runbooks taken from its working tree", r.stderr)
+        for name in ("apiary-analysis", "apiary-sandbox"):
+            self.assertIn(f"REQUIRED item missing: runbooks of {name}", r.stderr)
+        self.assertEqual(self._read("./repo/docs/BACKUP-ESSENTIALS.md"), "from main\n")
+
+    def test_runbooks_come_from_origin_main_not_the_working_tree(self) -> None:
+        checkout = self._checkout(self._module())
         (checkout / "docs" / "BACKUP-ESSENTIALS.md").write_text("dirty working tree\n")
-        r = self._run()
+        r = self._run(env_extra={"MODULE_ORG": str(self.tmp / "org")})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("runbooks from origin/main", r.stderr)
         body = self._read("./repo/docs/BACKUP-ESSENTIALS.md")

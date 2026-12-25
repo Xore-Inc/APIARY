@@ -43,10 +43,10 @@ are scanned by the workflow that builds them.
 One directory is excluded from the compose walk: `**/honeyfs/**`. That is
 cowrie's fake filesystem, served to attackers as bait -- its
 `docker-compose.yml` under
-`arcane/home/honeypot-cowrie/cowrie/honeyfs/opt/nexusai-inference/` names a
+`Xore-Inc/apiary-sensors:addons/cowrie/images/cowrie/honeyfs/opt/nexusai-inference/` names a
 fictional internal registry (`registry.nexusai.local`) that was never meant
 to resolve, on purpose. Nothing else in the repo is excluded by path:
-vendored upstream compose/Dockerfiles (e.g. sandbox/ghosts/vendor/ghosts-src/)
+vendored upstream compose/Dockerfiles
 are deliberately included, matching this workflow's own stated design for
 the Dockerfile walk of scanning whatever a vendored file currently resolves
 to rather than special-casing it out.
@@ -105,16 +105,7 @@ EXCLUDED_PATH_RE = re.compile(r"(^|/)honeyfs/")
 # from "this image has CRITICAL CVEs" -- both are a non-zero trivy exit. One
 # unresolvable reference otherwise sits in the report permanently, labelled
 # as a vulnerability finding, which trains the reader to ignore the report.
-UNSCANNABLE: dict[str, str] = {
-    "dustinupdyke/ghosts-client-universal": (
-        "never published: the Docker Hub v2 API returns 404 for this "
-        "repository (the same query for dustinupdyke/ghosts returns 200, so "
-        "this is the image's absence, not an API failure). The vendored "
-        "upstream compose names it, but nothing pulls it -- this repo builds "
-        "that image itself from "
-        "sandbox/ghosts/vendor/ghosts-src/Dockerfile-client-universal"
-    ),
-}
+UNSCANNABLE: dict[str, str] = {}
 
 
 def is_scannable(ref: str) -> bool:

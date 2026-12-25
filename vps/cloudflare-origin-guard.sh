@@ -25,6 +25,11 @@
 #   published, so they are not in GUARD_PORTS.
 # - IPv4 only: Docker publishes these ports on 0.0.0.0 only (no IPv6 bridge),
 #   so there is no IPv6 path to guard.
+# - A connection to 80 or 443 from anywhere else does not reach Traefik at all:
+#   a second chain, in the nat table before Docker's, hands it to the token
+#   edge (DIRECT_PORTS, swarm/stacks/token-edge, #4861), which answers the DNS
+#   token names and nothing else. The drop rules stay behind it, for the time
+#   when Docker has put its own jump first or the second chain is missing.
 #
 # The chain is replaced in one iptables-restore transaction, so a refresh never
 # leaves a window without the filter.
@@ -36,11 +41,14 @@
 #                                             validate it, keep it as the last
 #                                             good list, apply it
 #   cloudflare-origin-guard.sh render LIST    print the iptables-restore input
-#   cloudflare-origin-guard.sh rollback       remove the chain and its jump
+#   cloudflare-origin-guard.sh rollback       remove the chains and their jumps
 #   cloudflare-origin-guard.sh status
 set -eu
 
 chain=APIARY-CF-ORIGIN
+direct_chain=APIARY-CF-DIRECT
+# public port:port of the token edge
+direct_ports=${DIRECT_PORTS:-80:18480 443:18443}
 list_file=${CF_LIST_FILE:-/etc/apiary/cloudflare-ips-v4.txt}
 url=${CF_LIST_URL:-https://www.cloudflare.com/ips-v4}
 ports=${GUARD_PORTS:-80 443}
@@ -126,6 +134,17 @@ render() {
   done
   echo "-A $chain -m comment --comment \"cf-origin $checksum\" -j RETURN"
   echo 'COMMIT'
+  echo '*nat'
+  echo ":$direct_chain - [0:0]"
+  echo "-A $direct_chain ! -i $iface -j RETURN"
+  echo "-A $direct_chain -m addrtype ! --dst-type LOCAL -j RETURN"
+  printf '%s\n' "$cidrs" | while read -r cidr; do
+    echo "-A $direct_chain -s $cidr -j RETURN"
+  done
+  for pair in $direct_ports; do
+    echo "-A $direct_chain -p tcp --dport ${pair%%:*} -j REDIRECT --to-ports ${pair#*:}"
+  done
+  echo 'COMMIT'
 }
 
 apply() {
@@ -141,6 +160,11 @@ apply() {
   printf '%s\n' "$payload" | iptables-restore -w --noflush
   if ! iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; then
     iptables -w -I DOCKER-USER 1 -j "$chain"
+  fi
+  # Before Docker's own jump, which would send the connection to Traefik.
+  if [ "$(iptables -w -t nat -S PREROUTING 1)" != "-A PREROUTING -j $direct_chain" ]; then
+    iptables -w -t nat -D PREROUTING -j "$direct_chain" 2>/dev/null || true
+    iptables -w -t nat -I PREROUTING 1 -j "$direct_chain"
   fi
 }
 
@@ -189,10 +213,19 @@ case "$1" in
       iptables -w -F "$chain"
       iptables -w -X "$chain"
     fi
+    while iptables -w -t nat -C PREROUTING -j "$direct_chain" 2>/dev/null; do
+      iptables -w -t nat -D PREROUTING -j "$direct_chain"
+    done
+    if iptables -w -t nat -n -L "$direct_chain" >/dev/null 2>&1; then
+      iptables -w -t nat -F "$direct_chain"
+      iptables -w -t nat -X "$direct_chain"
+    fi
     ;;
   status)
     iptables -w -S DOCKER-USER
     iptables -w -S "$chain"
+    iptables -w -t nat -S PREROUTING
+    iptables -w -t nat -S "$direct_chain"
     ;;
   *) usage ;;
 esac

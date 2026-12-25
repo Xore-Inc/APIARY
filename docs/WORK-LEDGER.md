@@ -43,7 +43,9 @@ with a link to it.
 
 ## How to work an issue
 
-1. Read [`ROADMAP.md`](ROADMAP.md) for sequencing, then the issue.
+1. When several issues are ready, take them in this order: recovery of the
+   live system or its data, security and isolation, shared work that unblocks
+   others, everything else. Then read the issue.
 2. Assign yourself before starting. An unassigned issue is unclaimed; do not
    start one someone else holds.
 3. Keep changes inside the issue's scope. Materially different work gets a new
@@ -66,7 +68,7 @@ with a link to it.
 |---|---|
 | `dashboard` | The Go dashboard, its routes, templates and CSS |
 | `vps` | The VPS edge — portbridge, socat, Suricata |
-| `windows-sandbox` | `sandbox/windows` and the detonation guest |
+| `windows-sandbox` | [`sandbox/windows`](https://github.com/Xore-Inc/apiary-sandbox/tree/main/sandbox/windows) and the detonation guest |
 | `ghidra` | Static-analysis integration |
 | `analysis` | The payload analysis pipeline |
 | `ml` / `llm` | The enrichment workers |

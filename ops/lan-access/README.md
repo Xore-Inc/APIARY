@@ -61,3 +61,19 @@ know the names; switch that off for `DOMAIN`.
 
 Way back: remove `ADMIN_TLS_REDIRECT`, run `install.sh`, and set the plain addresses in
 both services again.
+
+## The certificate of the DNS token names
+
+DNS tokens have names like `<token>.t.DOMAIN`. For HTTPS on them the VPS needs a
+certificate for `*.t.DOMAIN`, and only a DNS challenge gives a wildcard. The DNS
+credential must not be on the VPS, so this host's Traefik gets and renews the
+certificate, and `apiary-token-tls.timer` copies it and its key to
+`/root/vps/secrets/token-edge/` on the VPS (0600, over root's own SSH access).
+
+The token zone is answered by the token server, not by Cloudflare. It answers
+`_acme-challenge.t.DOMAIN` with a CNAME to `_acme-challenge.t-acme.DOMAIN`, and
+Traefik writes the challenge there.
+
+Switch it on with `TOKEN_TLS_ZONE=t.DOMAIN` in `/etc/apiary/admin-tls.env` and
+`install-admin-tls.sh`. The timer also checks what the VPS serves, and a failure
+opens an alarm issue.

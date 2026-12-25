@@ -36,8 +36,6 @@ PY_USERS = [
     "workbench-owner-migration.py",
     "es-operator-state-backup.py",
     "es-doc-count-watch.py",
-    "upstream-knowledge-sync.py",
-    "sigma_feeds.py",
 ]
 SH_USERS = ["backfill-source-ip.sh", "reset-logs.sh"]
 # Takes no ES URL from the operator: es-security-provision.py derives the shim

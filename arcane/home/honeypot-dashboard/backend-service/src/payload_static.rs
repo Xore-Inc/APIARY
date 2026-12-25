@@ -50,7 +50,7 @@ const STRINGS_KEEP: usize = 100_000;
 /// A string longer than this is shown cut, with its length.
 const STRING_SHOWN: usize = 400;
 /// Hex preview bytes.
-const PREVIEW_BYTES: usize = 512;
+const PREVIEW_BYTES: usize = crate::canary_values::DUMPED;
 /// The Ghidra document's fields this page never shows (large and served by
 /// the Ghidra tab): the function bodies, memory, types and globals.
 const GHIDRA_EXCLUDES: [&str; 6] =
@@ -109,9 +109,10 @@ fn hex_offset(offset: u64) -> String {
 }
 
 /// A string from the sample as a cell shows it: cut past STRING_SHOWN characters.
-fn shown_string(value: &str) -> String {
+pub(crate) fn shown_string(value: &str) -> String {
+    let value = crate::canary_values::blank_now(value);
     if value.chars().count() <= STRING_SHOWN {
-        return value.to_string();
+        return value.into_owned();
     }
     let cut: String = value.chars().take(STRING_SHOWN).collect();
     format!("{cut}… ({} characters)", display::count(value.chars().count() as u64))

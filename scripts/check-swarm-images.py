@@ -71,16 +71,51 @@ SWARM_STACK_GLOBS = (
 # Build contexts a compose file references that CI cannot build, with the
 # reason. An entry that no compose file references any more is itself an
 # error, so this cannot rot into a silent allowlist.
-EXEMPT_CONTEXTS: dict[str, str] = {
-    "sandbox/ghosts": "Xore-Inc/apiary-sandbox publishes both images",
-    "sandbox/windows/gateway/inetsim": "Xore-Inc/apiary-sandbox publishes it",
-    "sandbox/windows/gateway/tcpdump": "Xore-Inc/apiary-sandbox publishes it",
-}
+EXEMPT_CONTEXTS: dict[str, str] = {}
 
 # Images of ours that another repository publishes (#4111). A row here as well would
 # make two repositories push the same image.
 PUBLISHED_ELSEWHERE = {
+    "beelzebub": "Xore-Inc/apiary-sensors",
+    "cisco-asa-honeypot": "Xore-Inc/apiary-sensors",
+    "citrix-honeypot": "Xore-Inc/apiary-sensors",
+    "dnp3-honeypot": "Xore-Inc/apiary-sensors",
     "endlessh-honeypot": "Xore-Inc/apiary-sensors",
+    "galah": "Xore-Inc/apiary-sensors",
+    "galah-llm-broker": "Xore-Inc/apiary-sensors",
+    "hellpot": "Xore-Inc/apiary-sensors",
+    "http-honeypot": "Xore-Inc/apiary-sensors",
+    "rdp-honeypot": "Xore-Inc/apiary-sensors",
+    "sentrypeer": "Xore-Inc/apiary-sensors",
+    "sonicwall-sma-honeypot": "Xore-Inc/apiary-sensors",
+    "canarytokens": "Xore-Inc/apiary-sensors",
+    "canarytokens-adapter": "Xore-Inc/apiary-sensors",
+    "canarytokens-http-router": "Xore-Inc/apiary-sensors",
+    "conpot": "Xore-Inc/apiary-sensors",
+    "cowrie": "Xore-Inc/apiary-sensors",
+    "dicompot": "Xore-Inc/apiary-sensors",
+    "dionaea": "Xore-Inc/apiary-sensors",
+    "dns-honeypot": "Xore-Inc/apiary-sensors",
+    "elasticpot": "Xore-Inc/apiary-sensors",
+    "honeyfs-implant": "Xore-Inc/apiary-sensors",
+    "mailoney": "Xore-Inc/apiary-sensors",
+    "multipot": "Xore-Inc/apiary-sensors",
+    "snare": "Xore-Inc/apiary-sensors",
+    "tanner": "Xore-Inc/apiary-sensors",
+    "tanner-phpox": "Xore-Inc/apiary-sensors",
+    "tanner-redis": "Xore-Inc/apiary-sensors",
+    "tanner-sandbox": "Xore-Inc/apiary-sensors",
+    "tftp-relay": "Xore-Inc/apiary-sensors",
+    "auth-events-worker": "Xore-Inc/apiary-analysis",
+    "ghidra": "Xore-Inc/apiary-analysis",
+    "ghidra-statictools": "Xore-Inc/apiary-analysis",
+    "llm-worker": "Xore-Inc/apiary-analysis",
+    "ml-worker": "Xore-Inc/apiary-analysis",
+    "revdeck": "Xore-Inc/apiary-analysis",
+    "vault-worker": "Xore-Inc/apiary-analysis",
+    "yara-scanner": "Xore-Inc/apiary-analysis",
+    "backend-service": "Xore-Inc/apiary-backend",
+    "services-adapter": "Xore-Inc/apiary-backend",
     "ghosts-api": "Xore-Inc/apiary-sandbox",
     "ghosts-client": "Xore-Inc/apiary-sandbox",
     "inetsim": "Xore-Inc/apiary-sandbox",
@@ -309,6 +344,9 @@ def check_completeness(
             report.append(f"exempt {where}: {b.context} ({exempt[b.context]})")
             continue
         row = by_context.get((b.context, b.dockerfile))
+        if row is None and Path(b.context).name in PUBLISHED_ELSEWHERE:
+            report.append(f"skip   {where}: another repository publishes it")
+            continue
         if row is None:
             errors.append(
                 f"{where}: build context {b.context} ({b.dockerfile}) has no row in {images_file}. "

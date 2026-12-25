@@ -30,7 +30,7 @@ the shared modules, the first audit), [#1977](https://github.com/Xore/APIARY/iss
 For consumers whose output would be wrong or expensive to recompute from
 scratch when they fall behind, and which therefore persist position across
 cycles. ml-worker/worker.py is the reference implementation; its mechanics
-are extracted into the vendored module `analysis/es-consume/es_consume.py`
+are extracted into the vendored module `Xore-Inc/apiary-analysis:es-consume/es_consume.py`
 (stdlib-only, zero imports) with behavioural-parity tests.
 
 The contract, in five parts:
@@ -97,7 +97,7 @@ determined purely by content, so replays overwrite instead of duplicate:
 
 | Consumer | Language | Pattern | Why / evidence |
 |---|---|---|---|
-| `ml-worker/worker.py` | Python | **1** | Scores every event independently; losing one is a lost detection. `{last_timestamp, seen_ids}` checkpoint + gte/exclude (`worker.py` `advance_checkpoint`/`fetch_new_events`, delegating to vendored `es_consume.py`); `(events, ok)` + sustained-outage counter (#188); `MAX_POLL_BATCH` earliest-prefix cap (#190); `anomaly_doc_id()` deterministic writes (#168). |
+| `Xore-Inc/apiary-analysis:ml-worker/worker.py` | Python | **1** | Scores every event independently; losing one is a lost detection. `{last_timestamp, seen_ids}` checkpoint + gte/exclude (`worker.py` `advance_checkpoint`/`fetch_new_events`, delegating to vendored `es_consume.py`); `(events, ok)` + sustained-outage counter (#188); `MAX_POLL_BATCH` earliest-prefix cap (#190); `anomaly_doc_id()` deterministic writes (#168). |
 | the retired Python agent-intrusion worker (`worker.py`, removed in #4006; the Rust loop `WORKER_LOOPS=agent-intrusion` in `backend-service/src/agent_intrusion.rs` replaces it with the same index and ids) | Python (historical) | **2** | Campaigns recomputed per cycle: `FETCH_WINDOW_DAYS=10` full refetch (`worker.py:51`, query `:93`), verdicts upserted under `campaign_id = sha256(sorted event_ids)[:16]` (`:177`, `:224`) -- content-derived ID makes refetch idempotent. Audited in #2377: **verified-correct** -- its scroll cursor is a server-side snapshot iterator never resumed across cycles, so the scalar-desc sort has no search_after page seam; interrupted-mid-write convergence proven in the removed worker's TestInterruptedCycleUpsert. |
 | the retired Go attacker-identity worker (removed in #3956; `WORKER_LOOPS=attacker-identity` replaces it) | Go (historical) | **2** | Wall-clock `EVIDENCE_WINDOW` (default 6h) refetched every `RUN_INTERVAL` (`main.go:52`, `runCycle ... start.Add(-window)` at `:66`), no persisted position; merges fold set-wise into entities written by deterministic-ID upsert (`newEntityID` sha256 at `identity.go:296`, `docIndex(e.ID)` at `main.go:96`). Audited against #168 in this PR: **verified-correct**, characterization tests in `fetch_boundary_test.go`. |
 | the retired Go correlator worker (removed in #3956; `WORKER_LOOPS=correlator` replaces it) | Go (historical) | **2** | Rolling `CORRELATION_WINDOW` (default 7d) recomputed per cycle via ES-native aggregations instead of raw-document consumption (`main.go:70`, `fetch.go` aggregation queries at `:208`/`:279`/`:398`) -- aggregations make the refetch affordable (measured ~6.7s live, same file). No state, nothing to skip. Audited in #2377: **verified-correct** -- all three fetchers are single-round-trip `size: 0` aggregations with an inclusive `gte` window edge and no sort/search_after seam; failure-vs-empty is pinned by `fetch_test.go`, deterministic-ID upserts (`clusterDocID`) by `main_test.go`. |
@@ -113,7 +113,7 @@ there).
 ## Shared modules
 
 ```
-analysis/es-consume/
+Xore-Inc/apiary-analysis:es-consume/
 ├── es_consume.py                  # canonical, stdlib-only (zero imports)
 │                                  # advance_checkpoint / build_since_query /
 │                                  # fetch_events_since(pattern 1 engine)
@@ -126,8 +126,8 @@ ml-worker/es_consume.py            # vendored copy (byte-for-byte asserted)
 Tests, run in CI (`.github/workflows/quality.yml`):
 
 - Canonical suite: parity fixtures + query-shape + registry walk
-  (`python3 analysis/es-consume/tests/test_es_consume.py`).
-- Per-consumer copy guard: `ml-worker/tests/test_es_consume_vendoring.py`
+  (`python3 es-consume/tests/test_es_consume.py` in apiary-analysis).
+- Per-consumer copy guard: `Xore-Inc/apiary-analysis:ml-worker/tests/test_es_consume_vendoring.py`
   (byte-equality; the gpu_queue.py discipline in miniature).
 - Go half: `go test ./...` in the attacker-identity module runs
   `TestParityFixtures` over the SAME fixture file (located by upward search,

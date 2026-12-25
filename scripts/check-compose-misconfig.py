@@ -75,21 +75,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "zeek-proxy",
         "C002",
     ): "the same Zeek as a stack (#4806): sniffs the host's capture interface",
-    (
-        "docker-compose.sandbox.yml",
-        "zeek",
-        "C002",
-    ): "sandbox sniffers watch the sandbox bridge, which lives in the host's network namespace",
-    (
-        "docker-compose.sandbox.yml",
-        "suricata",
-        "C002",
-    ): "sandbox sniffers watch the sandbox bridge, which lives in the host's network namespace",
-    (
-        "docker-compose.sandbox.yml",
-        "tcpdump",
-        "C002",
-    ): "sandbox sniffers watch the sandbox bridge, which lives in the host's network namespace",
     ("swarm/stacks/vps-capture/stack.yml", "zeek", "C002"): (
         "the VPS sensor captures the public interface (#3595)"
     ),
@@ -163,21 +148,10 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "C005",
     ): "the same importer as a stack (#3592): reads root-owned result directories, DAC_READ_SEARCH only",
     (
-        "swarm/stacks/payload-analysis/stack.yml",
-        "yara-scanner",
-        "C005",
-    ): "the same scanner as a stack (#4806): reads root-owned captured payloads; DAC_READ_SEARCH only",
-    (
         "swarm/stacks/utilities/stack.yml",
         "reporter",
         "C005",
     ): "the same reporter as a stack (#4806): reads root-owned logs for the report; DAC_READ_SEARCH only",
-    # --- not secrets ---
-    (
-        "swarm/stacks/llm-worker/stack.yml",
-        "llm-worker",
-        "C007",
-    ): "LLM_OUTPUT_TOKENS is the model's output-length limit (512), not a credential",
 }
 
 

@@ -7,9 +7,14 @@
 //! The text is parsed here ([`parse`], the grammar of Elasticsearch's
 //! `query_string`) and put together again as a `bool` of its parts. A part is
 //! handed to Elasticsearch as its own small `query_string`, so analysis,
-//! wildcards, ranges and phrases stay Elasticsearch's; what changes is the
-//! list of fields it runs over:
+//! ranges and phrases stay Elasticsearch's; what changes is the list of fields
+//! it runs over:
 //!
+//! - A part that matches less than a whole word or value (a wildcard, a
+//!   regular expression, a fuzzy word, a comparison of texts, a pattern for
+//!   field names) is refused (403). Numbers, dates and addresses can be
+//!   compared. [`settle`] holds every search of a viewer to this, whoever
+//!   built it.
 //! - A part that names a field a viewer is not shown is refused (403).
 //! - A part without a field runs over the mapped fields a viewer is shown,
 //!   and over the `flattened` records (`honeypot`, `zeek`, ...). Those are one
@@ -22,16 +27,18 @@
 //!   of it, in a clause that does not read the stored form. A request body
 //!   with a replaced part does not match by its text.
 //!
-//! The rule behind all three: whether a document matches depends on nothing
+//! The rule behind all of them: whether a document matches depends on nothing
 //! but what the viewer reads of it. A new clause here has to keep that, also
 //! for counts.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, LazyLock, RwLock};
+use std::future::Future;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 
 use crate::credential_view::{accounts_only, is_secret_key, CANARY_ID_MIN_LEN, FIRING_KEYS, PAIR_LIST_KEYS, SECRET_KINDS};
 use crate::secrets_boundary::{BODY_FIELDS, CREDENTIAL_SENSORS, ENVELOPE_FIELDS, REDACT_KEYS, REDACT_MARKER, SECRET_HEADERS};
@@ -76,14 +83,208 @@ pub fn as_typed(text: &str, language: Language) -> Value {
 }
 
 fn viewer_clause(text: &str, language: Language, fields: &Fields) -> Result<Value, Refusal> {
-    if fields.holds_nothing_hidden() {
-        return Ok(as_typed(text, language));
-    }
     match parse(text, language.all_words) {
-        Ok(node) => Build { language, fields }.node(&node),
+        Ok(node) if fields.holds_nothing_hidden() && !node.matches_in_part() => Ok(as_typed(text, language)),
+        Ok(node) if fields.events => {
+            let of = |kind| Build { language, fields, of: Some(kind) }.node(&node);
+            let (plain_ones, firings, others) = (of(Documents::Plain)?, of(Documents::Firings)?, of(Documents::Others)?);
+            // What a document is does not depend on the text, and finding out
+            // is dear: it is asked once and not beside every part.
+            Ok(if plain_ones == firings && plain_ones == others {
+                others
+            } else {
+                any(vec![
+                    json!({"bool": {"filter": [plain(), plain_ones], "must_not": [firing()]}}),
+                    json!({"bool": {"filter": [firing(), firings]}}),
+                    json!({"bool": {"filter": [others], "must_not": [firing(), plain()]}}),
+                ])
+            })
+        }
+        Ok(node) => Build { language, fields, of: None }.node(&node),
+        // `us*r:x` is no search text at all, but what is meant is a part.
+        Err(_) if text.contains(['*', '?']) => Err(part_refused()),
         Err(_) if language.lenient => Ok(json!({"match_none": {}})),
         Err(reason) => Err((StatusCode::BAD_REQUEST, format!("the search text cannot be read: {reason}"))),
     }
+}
+
+/// What a viewer is told who searches for a part of a word.
+pub const WHOLE_WORDS: &str = "searching for parts of words needs administrator rights; type whole words or whole values, without * or ?";
+
+fn part_refused() -> Refusal {
+    (StatusCode::FORBIDDEN, WHOLE_WORDS.to_string())
+}
+
+/// The text of a list's own search field, which looks for it inside the stored
+/// values, as a viewer may ask it: for whole words and values.
+pub fn whole_words(text: &str) -> Result<&str, Refusal> {
+    if text.contains('*') { Err(part_refused()) } else { Ok(text) }
+}
+
+// ---------------------------------------------------------------------------
+// The check of every search a viewer's request sends
+// ---------------------------------------------------------------------------
+
+/// Stands around a clause that matches in part and decides nothing about a
+/// text: a fixed pattern of the backend's own, a comparison of numbers, or a
+/// first pass whose matches are all checked again as a whole. Elasticsearch
+/// does not know it; [`settle`] takes it off.
+const DECIDES_NOTHING: &str = "decides_nothing_about_a_text";
+
+pub fn decides_nothing(clause: Value) -> Value {
+    json!({DECIDES_NOTHING: clause})
+}
+
+/// Clauses that match a part of a value.
+const PARTIAL: &[&str] = &[
+    "wildcard", "prefix", "regexp", "fuzzy", "fuzziness", "match_phrase_prefix", "match_bool_prefix", "more_like_this", "intervals", "span_multi",
+    "simple_query_string", "percolate", "suggest", "highlight",
+];
+
+/// How many searches with a viewer's text run at once, each on this many
+/// shards at a time; an administrator's do not count. A text can be as dear as
+/// its writer likes (each match in a record is checked on the document's
+/// source), so what bounds the load on Elasticsearch is these numbers and
+/// [`TIME_FOR_A_TEXT`], not the text.
+const TEXTS_AT_ONCE: usize = 2;
+const SHARDS_AT_ONCE: &str = "2";
+const TIME_FOR_A_TEXT: Duration = Duration::from_secs(10);
+const TIME_FOR_A_PLACE: Duration = Duration::from_secs(5);
+const TOO_LONG: &str = "this search takes too long; use fewer words or a shorter time window";
+const TOO_MANY: &str = "too many searches are running; try again in a moment";
+
+/// The places for dear work of viewers: their searches with a text (one
+/// Elasticsearch has [`TEXTS_AT_ONCE`]), and reading long answers
+/// (`canary_values::aside`). An account takes one of them at a time, so that it
+/// does not keep the others waiting.
+pub struct Places {
+    all: Semaphore,
+    of_accounts: Mutex<HashMap<Arc<str>, Arc<Semaphore>>>,
+}
+
+impl Default for Places {
+    fn default() -> Self {
+        Places::new(TEXTS_AT_ONCE)
+    }
+}
+
+/// Free again when dropped.
+pub type Place<'a> = (OwnedSemaphorePermit, SemaphorePermit<'a>);
+
+/// One search's place among those that run; it is free again when dropped.
+#[derive(Default)]
+pub struct Turn<'a>(Option<Place<'a>>);
+
+impl Turn<'_> {
+    /// What the address of the search says besides.
+    pub fn params(&self) -> &'static [(&'static str, &'static str)] {
+        if self.0.is_some() { &[("max_concurrent_shard_requests", SHARDS_AT_ONCE)] } else { &[] }
+    }
+
+    /// The answer to the search, in the time a viewer's text has. After that
+    /// the connection is closed, which ends the search in Elasticsearch too:
+    /// its own `timeout` counts for each shard anew.
+    pub async fn answer<T>(&self, search: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+        if self.0.is_none() {
+            return search.await;
+        }
+        tokio::time::timeout(TIME_FOR_A_TEXT, search).await.unwrap_or_else(|_| {
+            crate::canary_values::explain(TOO_LONG);
+            anyhow::bail!(TOO_LONG)
+        })
+    }
+}
+
+impl Places {
+    pub fn new(at_once: usize) -> Places {
+        Places { all: Semaphore::new(at_once), of_accounts: Mutex::default() }
+    }
+
+    /// Waits for a place for `account`.
+    pub async fn place(&self, account: Arc<str>) -> anyhow::Result<Place<'_>> {
+        let own = self.of_accounts.lock().unwrap_or_else(PoisonError::into_inner).entry(account).or_insert_with(|| Arc::new(Semaphore::new(1))).clone();
+        Ok((own.acquire_owned().await?, self.all.acquire().await?))
+    }
+
+    /// The last step before a search is sent (`Es`), for every route and role:
+    /// [`settle`], the search-time fields, and a viewer's place.
+    pub async fn ready(&self, body: &mut Value) -> anyhow::Result<Turn<'_>> {
+        settle(body)?;
+        define(body);
+        if !accounts_only() || !holds_a_text(body) {
+            return Ok(Turn::default());
+        }
+        let account = crate::canary_values::request().map(|own| own.account).unwrap_or_default();
+        match tokio::time::timeout(TIME_FOR_A_PLACE, self.place(account)).await {
+            Ok(Ok(place)) => Ok(Turn(Some(place))),
+            _ => {
+                crate::canary_values::explain(TOO_MANY);
+                anyhow::bail!(TOO_MANY)
+            }
+        }
+    }
+}
+
+/// Whether a typed text is in the search: all of them end in a `query_string`.
+fn holds_a_text(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, inner)| key == "query_string" || holds_a_text(inner)),
+        Value::Array(items) => items.iter().any(holds_a_text),
+        _ => false,
+    }
+}
+
+/// Before a search is sent, for every role: takes [`decides_nothing`] off. A search that answers a viewer is refused when
+/// anything else in it matches a part of a value, so a route that forgets the
+/// rule answers nothing rather than too much.
+fn settle(body: &mut Value) -> anyhow::Result<()> {
+    settled(body, accounts_only()).map_err(|part| {
+        tracing::error!(part, "a viewer's search matches parts of values; not sent");
+        anyhow::anyhow!("a viewer's search matches parts of values ({part}); not sent")
+    })
+}
+
+fn settled(value: &mut Value, viewer: bool) -> Result<(), String> {
+    match value {
+        Value::Object(map) => {
+            if let Some(mut inner) = map.remove(DECIDES_NOTHING) {
+                settled(&mut inner, false)?;
+                *value = inner;
+                return Ok(());
+            }
+            if viewer {
+                for (key, inner) in map.iter() {
+                    let partial = match key.as_str() {
+                        "query_string" => !inner["query"].as_str().is_some_and(|text| parse(text, false).is_ok_and(|node| !node.matches_in_part())),
+                        "include" | "exclude" => inner.is_string(),
+                        // The aggregation of that name has fixed borders between numbers.
+                        "range" if inner["ranges"].is_array() => false,
+                        "range" => inner.as_object().is_some_and(|fields| fields.values().any(|bounds| !compares_numbers(bounds))),
+                        key => PARTIAL.contains(&key),
+                    };
+                    if partial {
+                        return Err(key.clone());
+                    }
+                }
+            }
+            map.values_mut().try_for_each(|inner| settled(inner, viewer))
+        }
+        Value::Array(items) => items.iter_mut().try_for_each(|item| settled(item, viewer)),
+        _ => Ok(()),
+    }
+}
+
+/// Whether every bound of a `range` is a number, a time or an address.
+fn compares_numbers(bounds: &Value) -> bool {
+    let is_time = |text: &str| {
+        text.starts_with("now") || chrono::DateTime::parse_from_rfc3339(text).is_ok() || chrono::NaiveDate::parse_from_str(text.get(..10).unwrap_or(""), "%Y-%m-%d").is_ok()
+    };
+    bounds.as_object().is_some_and(|bounds| {
+        ["gte", "gt", "lte", "lt", "from", "to"].iter().filter_map(|side| bounds.get(*side)).all(|bound| match bound {
+            Value::String(text) => is_time(text) || text.parse::<std::net::IpAddr>().is_ok(),
+            other => other.is_number() || other.is_null(),
+        })
+    })
 }
 
 fn refused(field: &str) -> Refusal {
@@ -108,8 +309,8 @@ struct Fields {
     shown: Vec<String>,
     /// Those of them a canarytoken firing repeats its token's id in.
     repeating: Vec<String>,
-    /// Every shown field by name, for a part that names a field pattern.
-    names: Vec<String>,
+    /// Fields whose values are numbers, dates or addresses in every index.
+    ordered: Vec<String>,
     /// `flattened` fields: one field to Elasticsearch, any keys inside.
     flattened: Vec<String>,
     /// Lists of `account / password` pairs, shown as the account.
@@ -127,11 +328,16 @@ fn below(path: &str, parents: &[&str]) -> bool {
     parents.iter().any(|parent| path == *parent || path.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')))
 }
 
+/// Types whose values can be compared without saying anything about a text.
+pub(crate) const ORDERED_TYPES: &[&str] = &[
+    "long", "integer", "short", "byte", "unsigned_long", "double", "float", "half_float", "scaled_float", "date", "date_nanos", "ip", "boolean",
+];
+
 impl Fields {
     /// From `(name, type)` of every searchable field.
     fn new(mapped: &BTreeMap<String, String>, events: bool) -> Fields {
         let mut fields = Fields { events, ..Fields::default() };
-        let mut left_out = Vec::new();
+        let (mut left_out, mut kept) = (Vec::new(), Vec::new());
         for (name, kind) in mapped {
             let base = name.strip_suffix(".keyword").unwrap_or(name);
             let last = base.rsplit('.').next().unwrap_or(base).to_ascii_lowercase();
@@ -144,13 +350,16 @@ impl Fields {
                     fields.pairs.push(name.clone());
                 }
             } else {
-                fields.names.push(name.clone());
+                kept.push(name.as_str());
+                if ORDERED_TYPES.contains(&kind.as_str()) {
+                    fields.ordered.push(name.clone());
+                }
                 continue;
             }
             left_out.push(name.as_str());
         }
         let names = |repeating: bool| -> Vec<&str> {
-            fields.names.iter().map(String::as_str).filter(|name| (events && below(name, REPEATING_FIELDS)) == repeating).collect()
+            kept.iter().copied().filter(|name| (events && below(name, REPEATING_FIELDS)) == repeating).collect()
         };
         let (shown, repeating) = (names(false), names(true));
         let without = |others: &[&'_ str]| -> Vec<String> { others.iter().chain(&left_out).map(|name| name.to_string()).collect() };
@@ -212,14 +421,32 @@ async fn shown_fields(state: &AppState, indices: &[&str]) -> Result<Arc<Fields>,
 // From the parsed text to clauses
 // ---------------------------------------------------------------------------
 
+/// Every event is one of these, and a part of a text is looked for in each of
+/// them in its own way.
+#[derive(Clone, Copy, PartialEq)]
+enum Documents {
+    /// Every value is shown as it is stored ([`plain`]).
+    Plain,
+    /// Of a canarytoken ([`firing`]).
+    Firings,
+    /// A match in a record is checked on the document's source.
+    Others,
+}
+
 struct Build<'a> {
     language: Language,
     fields: &'a Fields,
+    /// The events the clause is for; none for a store's documents.
+    of: Option<Documents>,
+}
+
+fn nothing() -> Value {
+    json!({"match_none": {}})
 }
 
 fn any(mut clauses: Vec<Value>) -> Value {
     match clauses.len() {
-        0 => json!({"match_none": {}}),
+        0 => nothing(),
         1 => clauses.remove(0),
         _ => json!({"bool": {"should": clauses, "minimum_should_match": 1}}),
     }
@@ -239,6 +466,7 @@ fn firing() -> Value {
 impl Build<'_> {
     fn node(&self, node: &Node) -> Result<Value, Refusal> {
         match node {
+            Node::Leaf(leaf) if leaf.matches_in_part() => self.compared(leaf),
             Node::Leaf(leaf) => self.leaf(leaf),
             Node::Group(parts) => {
                 let (mut must, mut should, mut must_not) = (Vec::new(), Vec::new(), Vec::new());
@@ -265,7 +493,26 @@ impl Build<'_> {
     fn over<S: AsRef<str>>(&self, raw: &str, fields: &[S], lenient: bool) -> Value {
         let fields: Vec<&str> = fields.iter().map(AsRef::as_ref).collect();
         let operator = if self.language.all_words { "AND" } else { "OR" };
+        if let ([field], true) = (&fields[..], compares(&without_escapes(raw))) {
+            // Elasticsearch reads the sign only behind a field that stands in
+            // the text. In brackets, or a second word would leave the field.
+            let name: String = field.chars().flat_map(|c| (!c.is_alphanumeric() && !"._@".contains(c)).then_some('\\').into_iter().chain([c])).collect();
+            return json!({"query_string": {"query": format!("{name}:({raw})"), "default_operator": operator, "lenient": lenient}});
+        }
         json!({"query_string": {"query": raw, "fields": fields, "default_operator": operator, "lenient": lenient}})
+    }
+
+    /// A part that matches less than a whole value: a comparison of numbers,
+    /// dates or addresses, or nothing a viewer may ask.
+    fn compared(&self, leaf: &Leaf) -> Result<Value, Refusal> {
+        let name = leaf.field.as_deref().unwrap_or("*");
+        if is_hidden(name) {
+            return Err(refused(name));
+        }
+        if without_escapes(&leaf.raw).starts_with(['[', '{', '>', '<']) && self.fields.ordered.iter().any(|ordered| ordered == name) {
+            return Ok(decides_nothing(self.leaf(leaf)?));
+        }
+        Err(part_refused())
     }
 
     fn leaf(&self, leaf: &Leaf) -> Result<Value, Refusal> {
@@ -277,17 +524,14 @@ impl Build<'_> {
             if is_hidden(&asked) {
                 return Err(refused(&asked));
             }
-            if leaf.kind == Kind::Pattern && leaf.raw != "*" {
-                let shown = self.fields.names.iter().filter(|name| glob(&leaf.raw, name));
-                return Ok(any(shown.map(|name| json!({"exists": {"field": name}})).collect()));
-            }
-            return Ok(json!({"query_string": {"query": format!("_exists_:{}", leaf.raw)}}));
+            let clause = json!({"query_string": {"query": format!("_exists_:{}", leaf.raw)}});
+            // What a firing's record holds beside its time and source is not
+            // shown, and neither is that it is there.
+            let of_a_firing = below(&asked, REPEATING_FIELDS) || asked.strip_prefix("honeypot.").is_some_and(|key| !FIRING_KEYS.contains(&key));
+            return Ok(if of_a_firing && self.of == Some(Documents::Firings) { nothing() } else { clause });
         }
         if name == "*" {
             return Ok(self.without_field(leaf));
-        }
-        if name.contains('*') {
-            return Ok(self.named_by_pattern(leaf, name));
         }
         if is_hidden(name) {
             return Err(refused(name));
@@ -303,30 +547,7 @@ impl Build<'_> {
             return Ok(self.account_clause(leaf, base));
         }
         let clause = self.over(&leaf.raw, &[name], self.language.lenient);
-        if self.fields.events && below(name, REPEATING_FIELDS) {
-            return Ok(json!({"bool": {"filter": [clause], "must_not": [firing()]}}));
-        }
-        Ok(clause)
-    }
-
-    /// `us*r.name:x`: the shown fields the pattern covers.
-    fn named_by_pattern(&self, leaf: &Leaf, pattern: &str) -> Value {
-        let covered = |name: &&String| glob(pattern, name);
-        let (repeating, shown): (Vec<&String>, Vec<&String>) =
-            self.fields.names.iter().filter(covered).partition(|name| self.fields.events && below(name, REPEATING_FIELDS));
-        let mut clauses = Vec::new();
-        if !shown.is_empty() {
-            clauses.push(self.over(&leaf.raw, &shown, true));
-        }
-        if !repeating.is_empty() {
-            clauses.push(json!({"bool": {"filter": [self.over(&leaf.raw, &repeating, true)], "must_not": [firing()]}}));
-        }
-        let records: Vec<String> = self.fields.flattened.iter().filter(covered).cloned().collect();
-        if !records.is_empty() {
-            clauses.push(self.records(leaf, &records));
-        }
-        clauses.extend(self.fields.pairs.iter().filter(covered).map(|pair| self.account_clause(leaf, pair)));
-        any(clauses)
+        Ok(if below(name, REPEATING_FIELDS) && self.of == Some(Documents::Firings) { nothing() } else { clause })
     }
 
     fn without_field(&self, leaf: &Leaf) -> Value {
@@ -337,8 +558,8 @@ impl Build<'_> {
         if !self.fields.shown.is_empty() {
             clauses.push(self.over(&leaf.raw, &self.fields.shown, true));
         }
-        if !self.fields.repeating.is_empty() {
-            clauses.push(json!({"bool": {"filter": [self.over(&leaf.raw, &self.fields.repeating, true)], "must_not": [firing()]}}));
+        if !self.fields.repeating.is_empty() && self.of != Some(Documents::Firings) {
+            clauses.push(self.over(&leaf.raw, &self.fields.repeating, true));
         }
         if !self.fields.flattened.is_empty() {
             clauses.push(self.records(leaf, &self.fields.flattened));
@@ -349,60 +570,52 @@ impl Build<'_> {
 
     /// A match on any value of the flattened records `roots`.
     fn records(&self, leaf: &Leaf, roots: &[String]) -> Value {
-        let shown_values = self.over(&leaf.raw, &[value_field(Holds::AsStored, roots, None, &leaf.needle())], true);
-        let mut proof = Vec::new();
-        if self.fields.events {
-            let keys: Vec<String> = SHOWN_KEYS.iter().filter(|_| roots.iter().any(|root| root == "honeypot")).map(|key| format!("honeypot.{key}")).collect();
-            if !keys.is_empty() {
-                let at_keys = if leaf.ignores_the_key() { self.over(&leaf.raw, &[key_field(&keys)], true) } else { self.over(&leaf.raw, &keys, true) };
-                proof.push(json!({"bool": {"filter": [at_keys], "must_not": [firing()]}}));
+        let matched = self.over(&leaf.raw, roots, true);
+        let checked = || self.over(&leaf.raw, &[value_field(Holds::AsStored, roots, None, &leaf.needle())], true);
+        let honeypot = roots.iter().any(|root| root == "honeypot");
+        let mut clauses = match self.of {
+            Some(Documents::Plain) => vec![matched],
+            Some(Documents::Others) if honeypot => {
+                let keys: Vec<String> = SHOWN_KEYS.iter().map(|key| format!("honeypot.{key}")).collect();
+                vec![all(vec![matched, any(vec![self.over(&leaf.raw, &keys, true), checked()])])]
             }
-            proof.push(plain());
-            proof.push(unless_plain(shown_values));
-        } else {
-            proof.push(shown_values);
-        }
-        let mut clauses = vec![json!({"bool": {"filter": [self.over(&leaf.raw, roots, true), any(proof)]}})];
-        if self.fields.events && roots.iter().any(|root| root == "honeypot") {
-            clauses.push(self.firing_clause(leaf, None));
-            if leaf.may_be_login_message() {
-                clauses.push(self.login_clause(leaf));
-            }
+            _ => vec![all(vec![matched, checked()])],
+        };
+        if honeypot {
+            clauses.extend(self.replaced(leaf, None));
         }
         any(clauses)
     }
 
     /// A match on one key of a flattened record (`honeypot.path:x`).
     fn key_of_record(&self, leaf: &Leaf, path: &str, root: &str) -> Value {
-        let pattern = leaf.ignores_the_key();
-        let keyed = self.over(&leaf.raw, &[if pattern { root } else { path }], self.language.lenient);
-        let at_key = |clause: Value| if pattern { all(vec![clause, self.over(&leaf.raw, &[key_field(&[path.to_string()])], true)]) } else { clause };
-        let shown_value = self.over(&leaf.raw, &[value_field(Holds::AsStored, &[root.to_string()], Some(path), &leaf.needle())], true);
-        if !self.fields.events {
-            return all(vec![keyed, shown_value]);
-        }
-        if root != "honeypot" {
-            return at_key(keyed);
-        }
-        let message = path == "honeypot.message";
-        let as_stored = if SHOWN_KEYS.iter().any(|key| path.strip_prefix("honeypot.") == Some(*key)) {
-            json!({"bool": {"must_not": [firing()]}})
-        } else {
-            plain()
+        let keyed = self.over(&leaf.raw, &[path], self.language.lenient);
+        let checked = || self.over(&leaf.raw, &[value_field(Holds::AsStored, &[root.to_string()], Some(path), &leaf.needle())], true);
+        let Some(of) = self.of else {
+            return all(vec![keyed, checked()]);
         };
-        let mut clauses = vec![json!({"bool": {"filter": [keyed, any(vec![at_key(as_stored), unless_plain(shown_value)])]}}), self.firing_clause(leaf, Some(path))];
-        if message && leaf.may_be_login_message() {
-            clauses.push(self.login_clause(leaf));
+        if root != "honeypot" {
+            return keyed;
         }
+        let as_stored = SHOWN_KEYS.iter().any(|key| path.strip_prefix("honeypot.") == Some(*key));
+        let mut clauses = match of {
+            Documents::Firings => Vec::new(),
+            Documents::Others if !as_stored => vec![all(vec![keyed, checked()])],
+            _ => vec![keyed],
+        };
+        clauses.extend(self.replaced(leaf, Some(path)));
         any(clauses)
     }
 
-    /// A canarytoken firing as a viewer reads it: every text without the
-    /// token's id. Not joined with a match on the stored text, which a pattern
-    /// with alternatives could use to ask about the id.
-    fn firing_clause(&self, leaf: &Leaf, path: Option<&str>) -> Value {
-        let values = value_field(Holds::Firing, &["honeypot".to_string()], path, &leaf.needle());
-        json!({"bool": {"filter": [firing(), self.over(&leaf.raw, &[values], true)]}})
+    /// Texts of the sensors' record that a viewer reads changed: those of a
+    /// firing without its token's id, and the login message with the account
+    /// and the outcome. `path` is the one key the part names.
+    fn replaced(&self, leaf: &Leaf, path: Option<&str>) -> Option<Value> {
+        match self.of? {
+            Documents::Firings => Some(self.over(&leaf.raw, &[value_field(Holds::Firing, &["honeypot".to_string()], path, &leaf.needle())], true)),
+            _ if path.is_none_or(|path| path == "honeypot.message") && leaf.may_be_login_message() => Some(self.login_clause(leaf)),
+            _ => None,
+        }
     }
 
     /// The login message as a viewer reads it: the account and the outcome.
@@ -417,34 +630,23 @@ impl Build<'_> {
     fn account_clause(&self, leaf: &Leaf, pair: &str) -> Value {
         let words = leaf.words();
         if words.is_empty() {
-            return json!({"match_none": {}});
+            return nothing();
         }
         let top = pair.split('.').next().unwrap_or(pair);
         let clauses: Vec<Value> = words
             .iter()
-            .map(|(word, pieces)| {
-                let mut clauses: Vec<Value> = pieces
-                    .iter()
-                    .flat_map(|piece| piece.split(|c: char| !c.is_alphanumeric()))
+            .map(|word| {
+                let mut clauses: Vec<Value> = word
+                    .split(|c: char| !c.is_alphanumeric())
                     .filter(|run| !run.is_empty())
-                    .map(|run| json!({"wildcard": {pair: {"value": format!("*{run}*"), "case_insensitive": true}}}))
+                    .map(|run| decides_nothing(json!({"wildcard": {pair: {"value": format!("*{run}*"), "case_insensitive": true}}})))
                     .collect();
-                let needle = longest(pieces);
-                clauses.push(self.over(word, &[value_field(Holds::Accounts, &[top.to_string()], Some(pair), &needle)], true));
+                let accounts = value_field(Holds::Accounts, &[top.to_string()], Some(pair), &start(word));
+                clauses.push(json!({"term": {accounts: word}}));
                 all(clauses)
             })
             .collect();
         if self.language.all_words { all(clauses) } else { any(clauses) }
-    }
-}
-
-/// `*` in a field pattern stands for any run of characters.
-fn glob(pattern: &str, name: &str) -> bool {
-    match pattern.split_once('*') {
-        None => pattern == name,
-        Some((head, tail)) => name.strip_prefix(head).is_some_and(|rest| {
-            rest.char_indices().map(|(at, _)| at).chain([rest.len()]).any(|at| glob(tail, &rest[at..]))
-        }),
     }
 }
 
@@ -477,13 +679,6 @@ fn plain() -> Value {
     json!({"bool": {"filter": [{"terms": {"event.sensor": FIXED_KEY_SENSORS}}], "must_not": telling}})
 }
 
-/// The check of a document's source, for the documents that need it. It is by
-/// far the dearest clause, and Elasticsearch does not run the cheap ones beside
-/// it first.
-fn unless_plain(shown_values: Value) -> Value {
-    json!({"bool": {"filter": [shown_values], "must_not": [plain()]}})
-}
-
 /// Keys of the sensors' record that are shown as they are stored in every
 /// document (a canarytoken firing excepted). Only a shortcut: a match on
 /// another key is checked on the document's source.
@@ -501,10 +696,9 @@ const LOGIN_OPEN: &str = "login attempt [";
 
 /// A search-time field's name starts with this. What follows is its
 /// definition, so a clause is complete by itself: [`define`] reads the
-/// definitions out of the finished request.
+/// definitions out of the finished request and gives the fields short names.
 const VALUE_FIELD: &str = "shown_values.";
 const LOGIN_FIELD: &str = "shown_login_message";
-const KEY_FIELD: &str = "shown_keys.";
 
 /// Which of a document's values a search-time field holds.
 #[derive(Clone, Copy)]
@@ -526,79 +720,103 @@ fn value_field(holds: Holds, roots: &[String], path: Option<&str>, needle: &str)
         Holds::Firing => "firing",
         Holds::Accounts => "accounts",
     };
-    named(VALUE_FIELD, &json!({"holds": holds, "roots": roots, "path": path.unwrap_or(""), "needle": needle}))
+    let hex = |text: &str| text.bytes().map(|byte| format!("{byte:02x}")).collect::<String>();
+    format!("{VALUE_FIELD}{}.{}", hex(&json!({"holds": holds, "roots": roots, "path": path.unwrap_or("")}).to_string()), hex(needle))
 }
 
-/// The name of the field that holds the values of these keys of a flattened
-/// record, for a pattern: see [`Leaf::ignores_the_key`].
-fn key_field(paths: &[String]) -> String {
-    named(KEY_FIELD, &json!({"paths": paths}))
+/// The definition and the needle a [`value_field`]'s name carries.
+fn definition(name: &str) -> Option<(Value, String)> {
+    let text = |hex: &str| {
+        let bytes: Option<Vec<u8>> = hex.as_bytes().chunks(2).map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()).collect();
+        String::from_utf8(bytes?).ok()
+    };
+    let (holds, needle) = name.strip_prefix(VALUE_FIELD)?.split_once('.')?;
+    Some((serde_json::from_str(&text(holds)?).ok()?, text(needle)?))
 }
 
-fn named(prefix: &str, definition: &Value) -> String {
-    let mut name = String::from(prefix);
-    for byte in definition.to_string().bytes() {
-        name.push_str(&format!("{byte:02x}"));
-    }
-    name
+/// The search-time fields of one request.
+#[derive(Default)]
+struct Used {
+    /// Each definition once, with the needles of all parts that use it.
+    values: Vec<(Value, Vec<String>)>,
+    login: bool,
 }
 
 /// Adds the definition of every search-time field a request's clauses use.
-/// Called for each search (`Es`), so no route has to remember it.
-pub fn define(body: &mut Value) {
-    let mut names = Vec::new();
+/// The parts of a text share a field, whose name is then a short one: a text
+/// of many parts would otherwise define, compile and run one for each.
+fn define(body: &mut Value) {
+    let mut used = Used::default();
     for part in ["query", "post_filter", "aggs"] {
-        used_fields(&body[part], &mut names);
+        if let Some(clauses) = body.get_mut(part) {
+            used.collect(clauses);
+        }
     }
-    for name in names {
-        let field = if name == LOGIN_FIELD {
-            json!({"type": "keyword", "script": {"source": LOGIN_MESSAGE}})
-        } else if name.starts_with(KEY_FIELD) {
-            json!({"type": "keyword", "script": {"source": KEY_VALUES, "params": definition(&name)}})
-        } else {
-            let Some(mut params) = definition(&name) else { continue };
-            params["hidden_kinds"] = json!(SECRET_KINDS);
-            params["pair_lists"] = json!(PAIR_LIST_KEYS);
-            params["token_length"] = json!(CANARY_ID_MIN_LEN);
-            params["decoys"] = json!(CREDENTIAL_SENSORS);
-            params["envelope"] = json!(ENVELOPE_FIELDS);
-            params["replaced"] = json!(REDACT_KEYS);
-            params["headers"] = json!(SECRET_HEADERS);
-            params["bodies"] = json!(BODY_FIELDS);
-            params["marker"] = json!(REDACT_MARKER);
-            params["login"] = json!(LOGIN_OPEN);
-            params["firing_keys"] = json!(FIRING_KEYS);
-            json!({"type": "keyword", "script": {"source": SHOWN_VALUES, "params": params}})
-        };
-        body["runtime_mappings"][name] = field;
+    if used.login {
+        body["runtime_mappings"][LOGIN_FIELD] = json!({"type": "keyword", "script": {"source": LOGIN_MESSAGE}});
+    }
+    for (n, (mut params, needles)) in used.values.into_iter().enumerate() {
+        params["needles"] = if needles.iter().any(String::is_empty) { json!([]) } else { json!(needles) };
+        params["hidden_kinds"] = json!(SECRET_KINDS);
+        params["pair_lists"] = json!(PAIR_LIST_KEYS);
+        params["token_length"] = json!(CANARY_ID_MIN_LEN);
+        params["decoys"] = json!(CREDENTIAL_SENSORS);
+        params["envelope"] = json!(ENVELOPE_FIELDS);
+        params["replaced"] = json!(REDACT_KEYS);
+        params["headers"] = json!(SECRET_HEADERS);
+        params["bodies"] = json!(BODY_FIELDS);
+        params["marker"] = json!(REDACT_MARKER);
+        params["login"] = json!(LOGIN_OPEN);
+        params["firing_keys"] = json!(FIRING_KEYS);
+        body["runtime_mappings"][format!("{VALUE_FIELD}{n}")] = json!({"type": "keyword", "script": {"source": SHOWN_VALUES, "params": params}});
     }
 }
 
-fn used_fields(value: &Value, names: &mut Vec<String>) {
-    match value {
-        Value::Object(map) => {
-            if let Some(fields) = map.get("query_string").and_then(|query| query["fields"].as_array()) {
-                for name in fields.iter().filter_map(Value::as_str).filter(|name| [VALUE_FIELD, KEY_FIELD, LOGIN_FIELD].iter().any(|own| name.starts_with(own))) {
-                    if !names.iter().any(|known| known == name) {
-                        names.push(name.to_string());
+impl Used {
+    fn collect(&mut self, value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                if let Some(fields) = map.get_mut("query_string").and_then(|query| query.get_mut("fields")).and_then(Value::as_array_mut) {
+                    for field in fields {
+                        match field.as_str() {
+                            Some(LOGIN_FIELD) => self.login = true,
+                            Some(name) => {
+                                if let Some(short) = self.short(name) {
+                                    *field = json!(short);
+                                }
+                            }
+                            None => {}
+                        }
                     }
                 }
+                if let Some(term) = map.get_mut("term").and_then(Value::as_object_mut) {
+                    let named: Vec<(String, String)> = term.keys().filter_map(|name| Some((name.clone(), self.short(name)?))).collect();
+                    for (name, short) in named {
+                        let wanted = term.remove(&name).unwrap_or_default();
+                        term.insert(short, wanted);
+                    }
+                }
+                map.values_mut().for_each(|child| self.collect(child));
             }
-            map.values().for_each(|child| used_fields(child, names));
+            Value::Array(items) => items.iter_mut().for_each(|child| self.collect(child)),
+            _ => {}
         }
-        Value::Array(items) => items.iter().for_each(|child| used_fields(child, names)),
-        _ => {}
+    }
+
+    /// The name the field has in this request.
+    fn short(&mut self, name: &str) -> Option<String> {
+        let (wanted, needle) = definition(name)?;
+        let at = self.values.iter().position(|(known, _)| *known == wanted).unwrap_or_else(|| {
+            self.values.push((wanted, Vec::new()));
+            self.values.len() - 1
+        });
+        let needles = &mut self.values[at].1;
+        if !needles.contains(&needle) {
+            needles.push(needle);
+        }
+        Some(format!("{VALUE_FIELD}{at}"))
     }
 }
-
-fn definition(name: &str) -> Option<Value> {
-    let hex = name.split_once('.')?.1.as_bytes();
-    let bytes: Option<Vec<u8>> = hex.chunks(2).map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()).collect();
-    serde_json::from_slice(&bytes?).ok()
-}
-
-/// The values of some keys of a flattened record, read from its index.
-const KEY_VALUES: &str = "for (def path : params.paths) { if (doc.containsKey(path)) { for (def value : doc[path]) { emit(value); } } }";
 
 /// cowrie's login message with the password replaced, from the account and the
 /// outcome (`credential_view::redact_login_message`). Reads no password.
@@ -668,20 +886,23 @@ boolean unchanged(String raw, Map p) {
   }
   return true;
 }
-void account(String v, String needle, Set out) { if (out.size() < 100 && v.contains(needle)) { out.add(v); } }
-void accounts(String s, String needle, Set out) {
+boolean wanted(String v, List needles) { if (needles.size() == 0) { return true; } for (def needle : needles) { if (v.contains(needle)) { return true; } } return false; }
+void account(String v, List needles, Set out) { if (out.size() < 100 && wanted(v, needles)) { out.add(v); } }
+void accounts(String s, List needles, Set out) {
   int cut = s.indexOf(' / '); String user = (cut < 0 ? s : s.substring(0, cut)).toLowerCase();
-  account(user, needle, out);
+  account(user, needles, out);
   StringBuilder word = new StringBuilder();
   for (int i = 0; i <= user.length(); i++) {
     if (i < user.length() && Character.isLetterOrDigit(user.charAt(i))) { word.append(user.charAt(i)); }
-    else if (word.length() > 0) { account(word.toString(), needle, out); word.setLength(0); }
+    else if (word.length() > 0) { account(word.toString(), needles, out); word.setLength(0); }
   }
 }
 void leaf(String v, String path, String key, boolean pairs, Map s, Map p, Set out) {
   if (p.path != '' && path != p.path) { return; }
   if (v.length() > 32000) { return; }
-  if (s.pairMode) { accounts(v, p.needle, out); return; }
+  if (s.pairMode) {
+    accounts(v, p.needles, out); return;
+  }
   if (out.size() >= 100) { return; }
   if (pairs && v.contains(' / ')) { return; }
   int login = v.indexOf(p.login); if (login >= 0 && v.indexOf('/', login) >= 0) { return; }
@@ -695,7 +916,7 @@ void leaf(String v, String path, String key, boolean pairs, Map s, Map p, Set ou
       v = b.append(v, from, v.length()).toString(); low = v.toLowerCase();
     }
   }
-  if (p.needle != '' && !v.contains(p.needle)) { return; }
+  if (!wanted(v, p.needles)) { return; }
   if (s.decoy && p.bodies.contains(key)) {
     if (key == 'body_b64') { String text; try { text = v.decodeBase64(); } catch (Exception e) { return; } if (!unchanged(text, p)) { return; } }
     else if (!unchanged(v, p)) { return; }
@@ -777,93 +998,85 @@ enum Node {
     Group(Vec<(Occur, Node)>),
 }
 
+impl Node {
+    fn matches_in_part(&self) -> bool {
+        match self {
+            Node::Leaf(leaf) => leaf.matches_in_part(),
+            Node::Group(parts) => parts.iter().any(|(_, part)| part.matches_in_part()),
+        }
+    }
+}
+
 /// The longest part of a text a value has to contain, in bytes.
 const NEEDLE_MAX: usize = 64;
 
 impl Leaf {
-    /// `raw` cut at its wildcards, without escapes.
-    fn pieces(&self) -> Vec<String> {
+    /// Whether the part can match less than a whole value, so that what it
+    /// matches depends on the letters of the value (or of a field's name): a
+    /// wildcard, a prefix, a regular expression, a fuzzy word, a range or a
+    /// comparison. `*` alone asks only whether there is a value. Decided on the
+    /// text without its escapes, as Elasticsearch does.
+    fn matches_in_part(&self) -> bool {
+        // The name asked for may be a pattern, also in quotation marks.
+        if self.field.as_deref() == Some("_exists_") && self.raw != "*" && without_escapes(&self.raw).contains('*') {
+            return true;
+        }
+        if self.field.as_deref().is_some_and(|field| field != "*" && field.contains('*')) {
+            return true;
+        }
+        match self.kind {
+            Kind::Pattern => self.raw != "*",
+            Kind::Other => true,
+            Kind::Words => without_escapes(&self.raw).split_whitespace().any(compares),
+            Kind::Quoted => false,
+        }
+    }
+
+    /// What the part says, without its quotation marks and escapes.
+    fn literal(&self) -> String {
         let text = if self.kind == Kind::Quoted {
             let end = self.raw.rfind('"').unwrap_or(self.raw.len());
             &self.raw[1.min(end)..end]
         } else {
             self.raw.split('^').next().unwrap_or("")
         };
-        let mut pieces = vec![String::new()];
-        let mut chars = text.chars();
-        while let Some(c) = chars.next() {
-            let piece = pieces.last_mut().expect("never empty");
-            match c {
-                '\\' => piece.extend(chars.next()),
-                '*' | '?' if self.kind == Kind::Pattern => pieces.push(String::new()),
-                _ => piece.push(c),
-            }
-        }
-        pieces
-    }
-
-    /// What the part says when it is a plain word or phrase.
-    fn literal(&self) -> String {
-        self.pieces().concat()
+        without_escapes(text)
     }
 
     /// A text every matching value contains. Empty when that cannot be said.
     fn needle(&self) -> String {
         let after_phrase = self.raw.rsplit('"').next().unwrap_or("");
-        if self.kind == Kind::Other || (self.kind == Kind::Quoted && after_phrase.contains('~')) {
+        if self.kind == Kind::Other || self.raw == "*" || (self.kind == Kind::Quoted && after_phrase.contains('~')) {
             return String::new();
         }
-        longest(&self.pieces())
-    }
-
-    /// Whether Elasticsearch would match the part on every key of a flattened
-    /// record although the search names one. It does for a pattern, unless its
-    /// only wildcard is a `*` at the end; `key:*` asks whether the key exists.
-    fn ignores_the_key(&self) -> bool {
-        self.kind == Kind::Pattern && self.raw != "*" && !matches!(self.pieces().as_slice(), [_, end] if end.is_empty() && !self.raw.contains(['?', '^']))
+        start(&self.literal())
     }
 
     /// Whether the part could match a login message, so that those are read.
     fn may_be_login_message(&self) -> bool {
-        let head = self.pieces().into_iter().next().unwrap_or_default();
-        match self.kind {
-            Kind::Other => false,
-            Kind::Pattern => head.starts_with(LOGIN_OPEN) || LOGIN_OPEN.starts_with(&head),
-            _ => head.starts_with(LOGIN_OPEN),
-        }
+        self.kind != Kind::Other && self.literal().starts_with(LOGIN_OPEN)
     }
 
-    /// The part's words in lower case, each ready to be a `query_string` of
-    /// its own, with the texts it is made of. A comparison or a range has none.
-    fn words(&self) -> Vec<(String, Vec<String>)> {
-        let escape = |word: &str| -> String { word.chars().flat_map(|c| (!c.is_alphanumeric()).then_some('\\').into_iter().chain([c])).collect() };
-        match self.kind {
-            Kind::Other if self.raw.starts_with(['[', '{', '>', '<']) => Vec::new(),
-            Kind::Other => vec![(self.raw.to_lowercase(), Vec::new())],
-            Kind::Pattern => vec![(self.raw.to_lowercase(), self.pieces().iter().map(|piece| piece.to_lowercase()).collect())],
-            _ => {
-                let text = self.literal().to_lowercase();
-                // A phrase stays together, and so does a word like `a-b`: both
-                // are looked for inside an account. A plain word is one of the
-                // account's words.
-                let words: Vec<&str> = if self.kind == Kind::Quoted { vec![text.trim()] } else { text.split_whitespace().collect() };
-                let is_text = |word: &&str| word.chars().any(char::is_alphanumeric);
-                let query = |word: &str| if word.chars().all(char::is_alphanumeric) { word.to_string() } else { format!("*{}*", escape(word)) };
-                words.into_iter().filter(is_text).map(|word| (query(word), vec![word.to_string()])).collect()
-            }
-        }
+    /// The words to look for among the accounts of a pair list, in lower case.
+    /// A phrase is one, and so is a word like `a-b`. A comparison has none.
+    fn words(&self) -> Vec<String> {
+        let text = self.literal().to_lowercase();
+        let words: Vec<&str> = match self.kind {
+            Kind::Other | Kind::Pattern => Vec::new(),
+            Kind::Quoted => vec![text.trim()],
+            Kind::Words => text.split_whitespace().collect(),
+        };
+        words.into_iter().filter(|word| word.chars().any(char::is_alphanumeric)).map(str::to_string).collect()
     }
 }
 
-/// The longest of `pieces`, cut to [`NEEDLE_MAX`].
-fn longest(pieces: &[String]) -> String {
-    let mut needle = pieces.iter().max_by_key(|piece| piece.len()).cloned().unwrap_or_default();
-    let mut end = needle.len().min(NEEDLE_MAX);
-    while !needle.is_char_boundary(end) {
+/// `text`, cut to [`NEEDLE_MAX`].
+fn start(text: &str) -> String {
+    let mut end = text.len().min(NEEDLE_MAX);
+    while !text.is_char_boundary(end) {
         end -= 1;
     }
-    needle.truncate(end);
-    needle
+    text[..end].to_string()
 }
 
 const DEPTH_MAX: usize = 32;
@@ -1053,13 +1266,30 @@ fn range_end(chars: &[char], at: usize) -> Result<usize, String> {
     }
 }
 
+/// What Elasticsearch reads: `\x` is `x`, and `\u003e` is the letter of that
+/// number. It takes the escapes off once and then looks at the text again, for
+/// a comparison sign and for the name of a field.
 fn without_escapes(raw: &str) -> String {
-    let mut chars = raw.chars();
     let mut out = String::new();
-    while let Some(c) = chars.next() {
-        if c == '\\' { out.extend(chars.next()) } else { out.push(c) }
+    let mut rest = raw;
+    while let Some((before, after)) = rest.split_once('\\') {
+        out.push_str(before);
+        let numbered = after.strip_prefix('u').and_then(|digits| digits.get(..4)).filter(|digits| digits.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        if let Some(letter) = numbered.and_then(|digits| u32::from_str_radix(digits, 16).ok()) {
+            out.push(char::from_u32(letter).unwrap_or(char::REPLACEMENT_CHARACTER));
+            rest = &after[5..];
+        } else {
+            let mut chars = after.chars();
+            out.extend(chars.next());
+            rest = chars.as_str();
+        }
     }
-    out
+    out + rest
+}
+
+/// Whether Elasticsearch takes a word, without its escapes, for a comparison.
+fn compares(word: &str) -> bool {
+    word.starts_with(['>', '<'])
 }
 
 struct Parser {
@@ -1173,7 +1403,7 @@ impl Parser {
         let token = self.peek(0).cloned().ok_or("the text ends after an operator")?;
         self.at += 1;
         let (mut raw, mut kind) = match token {
-            Token::Term(word) if word.starts_with(['>', '<']) => (word, Kind::Other),
+            Token::Term(word) if compares(&without_escapes(&word)) => (word, Kind::Other),
             Token::Term(word) => (word, Kind::Words),
             Token::Sign(sign) => (format!("\\{sign}"), Kind::Words),
             Token::Pattern(word) => (word, Kind::Pattern),
@@ -1303,41 +1533,161 @@ mod tests {
             assert_eq!(refusal.0, StatusCode::FORBIDDEN, "{text}");
             assert!(refusal.1.starts_with("administrator role required"), "{}", refusal.1);
         }
-        // A pattern covers the shown fields only.
-        for text in ["user.\\*:x", "\\*pass\\*:x", "\\*:x", "_exists_:user.*"] {
-            let clause = viewer_clause(text, EVENTS, &events()).unwrap();
-            assert!(!searches(&clause).iter().flat_map(|(_, fields)| fields).any(|field| is_hidden(field) || field == "user.*"), "{text}: a hidden field is searched");
+    }
+
+    #[test]
+    fn a_part_of_a_word_is_refused_and_says_why() {
+        let stores = [events(), store(&[("name", "keyword"), ("score", "long")]), store(&[("ip", "keyword"), ("credentials", "text")])];
+        for fields in &stores {
+            for part in [
+                "x*", "*x", "x?", "?", "**", "/x.*/", "x~", "x~1", "[a TO b]", "{a TO *}", ">a", ">=5", "[1 TO 5]", "x*^2", "a >b", "\"a\" b*", "NOT x*", "-(a (b OR c*))", "us*r:x", "us\\*r:x",
+                "\\*pass\\*:x", "_exists_:us*", "_exists_:?", "name:x*", "name:/x/", "name:x~", "name:[a TO b]", "name:>a", "credentials:r*", "url.path:/x*", "honeypot.path:*x",
+                "honeypot.dst_port:[1 TO 5]", "honeypot:x*", "+x -y*",
+                // Elasticsearch takes the escapes off before it looks for the sign.
+                "name:\\>=a", "name:\\>a", "name:\\<a", "name:\\<\\=a", "name:>\\=a", "name:\\u003e=a", "name:\\u003E=a", "name:\\u003ca", "name:(\\>=a)", "name:(x OR \\>=a)",
+                "name:(\\>=a x)", "name:(x \\u003ca)", "name:\\>=a^2", "(name:((\\>=a)))", "+name:\\>=a", "NOT name:\\>=a", "n\\u0061me:\\>=a", "\\>=a", "\\u003e=a", "x \\<a",
+                "name:[\\a TO b]", "na\\u002a:x", "n\\*:x", "_exists_:na\\*", "_exists_:na\\u002a", "_exists_:\"na*\"", "_exists\\u005f:na\\*",
+            ] {
+                for language in [EVENTS, STORES] {
+                    assert_eq!(viewer_clause(part, language, fields), Err((StatusCode::FORBIDDEN, WHOLE_WORDS.to_string())), "{part}");
+                }
+            }
         }
-        assert_eq!(viewer_clause("user.pass\\*:x", EVENTS, &events()).unwrap(), json!({"match_none": {}}));
+        // Escaped, they are letters.
+        for text in ["x\\*", "x\\u002a", "\"x*\"", "\"a?b\"", "a-b", "\"a b\"~2", "url.path:\">=a\"", "url.path:\"\\>=a\"", "url.path:\\\\>=a", "url.path:a\\>b", "url.path:a>=b"] {
+            assert!(viewer_clause(text, EVENTS, &events()).is_ok(), "{text}");
+        }
+        assert_eq!(whole_words("a?b=1"), Ok("a?b=1"));
+        assert!(whole_words("a*").is_err());
+    }
+
+    #[test]
+    fn escapes_are_read_as_elasticsearch_reads_them() {
+        for (typed, read) in [
+            ("a", "a"), ("\\>=a", ">=a"), ("\\\\>=a", "\\>=a"), ("\\u003e\\u003D7", ">=7"), ("\\\\u003e", "\\u003e"), ("\\u00e9\\é", "éé"), ("\\u3e", "u3e"), ("\\U003e", "U003e"), ("\\uD83D", "\u{fffd}"), ("a\\", "a"),
+        ] {
+            assert_eq!(without_escapes(typed), read, "{typed}");
+        }
+        // Whatever a hidden field's name is written with, it is that field.
+        for text in ["user.pass\\u0077ord:x", "_exists_:user.pass\\u0077ord", "_exists_:\"user.pass\\u0077ord\"", "honeypot.p\\u0061ssword:x"] {
+            assert!(viewer_clause(text, EVENTS, &events()).unwrap_err().1.starts_with("administrator role required"), "{text}");
+        }
+    }
+
+    #[test]
+    fn numbers_dates_and_addresses_can_be_compared() {
+        for text in ["score:\\>=5", "score:\\u003e=5"] {
+            assert!(viewer_clause(text, STORES, &store(&[("name", "keyword"), ("score", "long")])).is_ok(), "{text}");
+        }
+        let campaigns = store(&[("name", "keyword"), ("score", "long"), ("seen", "date")]);
+        for (fields, text) in [
+            (&events(), "@timestamp:[2026-01-01 TO now]"), (&events(), "source.ip:[192.0.2.0 TO 192.0.2.9]"), (&events(), "root AND NOT @timestamp:>=2026-01-01"),
+            (&campaigns, "score:>5"), (&campaigns, "score:[1 TO 5} seen:<2026-01-01"),
+        ] {
+            let mut clause = viewer_clause(text, EVENTS, fields).unwrap_or_else(|refusal| panic!("{text}: {refusal:?}"));
+            assert_eq!(settled(&mut clause, true), Ok(()), "{text}");
+            assert!(!clause.to_string().contains(DECIDES_NOTHING), "{clause}");
+        }
+    }
+
+    /// Elasticsearch reads `>` and `<` only behind a field in the text, and
+    /// every word of the part stays in that field.
+    #[test]
+    fn a_comparison_goes_out_with_its_field() {
+        let runs = store(&[("name", "keyword"), ("password", "keyword"), ("score", "long"), ("a b-c", "long")]);
+        for (fields, text, sent) in [
+            (&runs, "score:>=5", "score:(>=5)"), (&runs, "score:<5^2", "score:(<5^2)"), (&runs, "score:\\>=5", "score:(\\>=5)"), (&runs, "score:\\u003c5", "score:(\\u003c5)"),
+            (&runs, "score:(>=5 hunter2)", "score:(>=5 hunter2)"), (&runs, "a\\ b\\-c:>5", "a\\ b\\-c:(>5)"), (&events(), "source.ip:>=192.0.2.3", "source.ip:(>=192.0.2.3)"),
+            (&events(), "@timestamp:>=2026\\-01\\-01", "@timestamp:(>=2026\\-01\\-01)"),
+        ] {
+            for language in [EVENTS, STORES] {
+                let clause = viewer_clause(text, language, fields).unwrap_or_else(|refusal| panic!("{text}: {refusal:?}"));
+                assert!(clause.to_string().contains(&json!(sent).to_string()), "{text}: {clause}");
+                assert!(searches(&clause).iter().all(|(query, _)| query == sent), "{text}: {clause}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_firing_holds_is_not_told_by_asking_whether_it_is_there() {
+        for (text, narrowed) in [("honeypot.memo", true), ("honeypot.token_type", true), ("url.path", true), ("honeypot.src_ip", false), ("source.ip", false), ("honeypot", false)] {
+            let clause = viewer_clause(&format!("_exists_:{text}"), EVENTS, &events()).unwrap();
+            let of_firings = json!({"bool": {"filter": [firing(), nothing()]}});
+            assert_eq!(clause["bool"]["should"][1] == of_firings, narrowed, "{text}: {clause}");
+            assert_eq!(clause["query_string"].is_object(), !narrowed, "{text}: {clause}");
+        }
+    }
+
+    /// Whatever builds it, a search that answers a viewer is not sent with a
+    /// clause that matches a part of a value.
+    #[test]
+    fn a_search_that_matches_in_part_is_not_sent_for_a_viewer() {
+        let anywhere = |clause: &Value| {
+            vec![
+                json!({"query": clause}),
+                json!({"query": {"bool": {"must_not": [{"bool": {"should": [clause]}}]}}}),
+                json!({"size": 0, "aggs": {"a": {"filter": clause, "aggs": {}}}}),
+                json!({"post_filter": clause}),
+                json!({"knn": {"filter": [clause]}}),
+            ]
+        };
+        for clause in [
+            json!({"wildcard": {"a": "x*"}}), json!({"prefix": {"a": "x"}}), json!({"regexp": {"a": "x.*"}}), json!({"fuzzy": {"a": "x"}}), json!({"match": {"a": {"query": "x", "fuzziness": 1}}}),
+            json!({"match_phrase_prefix": {"a": "x"}}), json!({"query_string": {"query": "a:x*"}}), json!({"query_string": {"query": "(("}}), json!({"query_string": {"query": "x", "fields": ["a"]}, "prefix": {"a": "x"}}),
+            json!({"simple_query_string": {"query": "x*"}}), json!({"range": {"a": {"gte": "m"}}}), json!({"range": {"a": {"lt": "5f"}}}), json!({"terms": {"field": "a", "include": "x.*"}}),
+        ] {
+            for mut body in anywhere(&clause) {
+                assert!(settled(&mut body.clone(), true).is_err(), "{body}");
+                let before = body.clone();
+                assert_eq!(settled(&mut body, false), Ok(()));
+                assert_eq!(body, before, "an administrator's search is sent as it is");
+            }
+            for mut body in anywhere(&decides_nothing(clause.clone())) {
+                assert_eq!(settled(&mut body, true), Ok(()), "{body}");
+                assert!(anywhere(&clause).contains(&body), "{body}");
+            }
+        }
+        for clause in [
+            json!({"term": {"a": "x*"}}), json!({"match_phrase": {"a": "x"}}), json!({"query_string": {"query": "a:x \"y z\""}}), json!({"exists": {"field": "a"}}),
+            json!({"range": {"@timestamp": {"gte": "now-7d", "lt": "2026-12-01T10:00:00.000Z"}}}), json!({"range": {"n": {"gte": 1, "lte": null}}}), json!({"range": {"ip": {"gte": "192.0.2.1"}}}),
+            json!({"range": {"@timestamp": {"gte": "2026-12-01"}}}), json!({"terms": {"field": "a", "include": ["x"]}}),
+        ] {
+            for mut body in anywhere(&clause) {
+                assert_eq!(settled(&mut body, true), Ok(()), "{body}");
+            }
+        }
     }
 
     #[test]
     fn a_text_without_a_field_never_runs_over_a_record_alone() {
-        for text in ["x", "x*", "\"x y\"", "/x.*/", "x~1", "[a TO b]", "*:x", "honeypot:x", "hon\\*:x"] {
+        for text in ["x", "\"x y\"", "x-y", "*:x", "honeypot:x"] {
             let clause = viewer_clause(text, EVENTS, &events()).unwrap();
             for (_, fields) in searches(&clause) {
                 assert!(!fields.is_empty(), "{text}: every search names its fields");
-                assert!(!fields.iter().any(|field| glob(field, "user.password")), "{text}: {fields:?}");
+                assert!(!fields.iter().any(|field| field.ends_with('*') && "user.password".starts_with(field.trim_end_matches('*'))), "{text}: {fields:?}");
                 assert!(!fields.iter().any(|field| is_hidden(field)), "{text}: {fields:?}");
             }
-            // The search over the records stands beside the proof.
-            let over_records = |clause: &Value| searches(clause).iter().any(|(_, fields)| fields.iter().any(|field| field == "honeypot"));
-            fn find<'a>(value: &'a Value, wanted: &dyn Fn(&Value) -> bool, out: &mut Vec<&'a Value>) {
+            // A search over the records is for the events that are shown as
+            // they are stored, or stands beside the check.
+            let kinds = clause["bool"]["should"].as_array().unwrap();
+            assert_eq!((&kinds[0]["bool"]["filter"][0], &kinds[0]["bool"]["must_not"]), (&plain(), &json!([firing()])), "{text}");
+            assert_eq!((&kinds[1]["bool"]["filter"][0], &kinds[2]["bool"]["must_not"]), (&firing(), &json!([firing(), plain()])), "{text}");
+            fn unchecked(value: &Value) -> usize {
+                let over = |part: &Value, start: &str| searches(part).iter().any(|(_, fields)| fields.iter().any(|field| field.starts_with(start)));
                 match value {
                     Value::Object(map) => {
-                        if let Some(filter) = map.get("filter").and_then(Value::as_array).filter(|filter| filter.iter().any(|part| part["query_string"].is_object() && wanted(part))) {
-                            out.extend(filter.iter());
+                        let parts = map.get("filter").and_then(Value::as_array);
+                        if parts.is_some_and(|parts| parts.iter().any(|part| part["query_string"].is_object()) && parts.iter().any(|part| over(part, VALUE_FIELD))) {
+                            return 0;
                         }
-                        map.values().for_each(|child| find(child, wanted, out));
+                        let own = map.get("query_string").is_some_and(|query| query["fields"].as_array().unwrap().iter().any(|field| field == "honeypot"));
+                        usize::from(own) + map.values().map(unchecked).sum::<usize>()
                     }
-                    Value::Array(items) => items.iter().for_each(|child| find(child, wanted, out)),
-                    _ => {}
+                    Value::Array(items) => items.iter().map(unchecked).sum(),
+                    _ => 0,
                 }
             }
-            let mut beside = Vec::new();
-            find(&clause, &over_records, &mut beside);
-            assert_eq!(beside.len(), 2, "{text}: the search and its proof");
-            assert!(beside[1]["bool"]["should"].as_array().is_some_and(|proof| proof.contains(&plain())), "{text}");
+            assert_eq!(kinds.iter().map(unchecked).collect::<Vec<_>>(), [1, 0, 0], "{text}: {clause}");
         }
         assert_eq!(viewer_clause("*", EVENTS, &events()).unwrap(), json!({"match_all": {}}));
         assert_eq!(viewer_clause("*:*", EVENTS, &events()).unwrap(), json!({"match_all": {}}));
@@ -1351,14 +1701,14 @@ mod tests {
         assert_eq!(events().repeating, ["url.*"]);
         // A store without anything withheld takes the text as it is.
         let campaigns = store(&[("name", "keyword"), ("score", "long")]);
-        assert_eq!(viewer_clause("a AND (b", STORES, &campaigns).unwrap(), as_typed("a AND (b", STORES));
+        assert_eq!(viewer_clause("a AND (b OR c)", STORES, &campaigns).unwrap(), as_typed("a AND (b OR c)", STORES));
     }
 
     #[test]
     fn a_pair_list_is_searched_by_its_accounts() {
         let attackers = store(&[("ip", "keyword"), ("credentials", "text"), ("credentials.keyword", "keyword")]);
         assert_eq!((attackers.pairs.as_slice(), attackers.shown.as_slice()), (&["credentials".to_string()][..], &["ip".to_string()][..]));
-        for text in ["root", "credentials:root", "credentials.keyword:root", "cred\\*:root", "credentials:/r.*/"] {
+        for text in ["root", "credentials:root", "credentials.keyword:root", "credentials:\"a b\"", "credentials:a-b"] {
             let clause = viewer_clause(text, STORES, &attackers).unwrap();
             for (_, fields) in searches(&clause) {
                 assert!(fields.iter().all(|field| field == "ip" || field.starts_with(VALUE_FIELD)), "{text}: {fields:?}");
@@ -1373,7 +1723,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         for (text, wanted) in [
-            ("root", "root"), ("\"a b\"", "a b"), ("ab*cdef?g", "cdef"), ("a\\*b*", "a*b"), ("root^2", "root"),
+            ("root", "root"), ("\"a b\"", "a b"), ("a\\*b", "a*b"), ("root^2", "root"), ("*", ""),
             ("root~1", ""), ("\"a b\"~2", ""), ("/ab+/", ""), ("[a TO b]", ""), (">5", ""),
         ] {
             assert_eq!(needle(text), wanted, "{text}");
@@ -1397,6 +1747,17 @@ mod tests {
         let before = plain_body.clone();
         define(&mut plain_body);
         assert_eq!(plain_body, before);
+    }
+
+    #[test]
+    fn the_parts_of_a_text_share_their_fields() {
+        let text = (0..100).map(|n| format!("word{n}")).collect::<Vec<_>>().join(" OR ");
+        let mut body = json!({"query": viewer_clause(&text, EVENTS, &events()).unwrap()});
+        define(&mut body);
+        let fields = body["runtime_mappings"].as_object().unwrap();
+        assert_eq!(fields.len(), 2, "{:?}", fields.keys());
+        assert_eq!(fields["shown_values.0"]["script"]["params"]["needles"].as_array().unwrap().len(), 100);
+        assert!(body.to_string().len() < 500_000, "{}", body.to_string().len());
     }
 
     #[test]
@@ -1512,7 +1873,7 @@ mod tests {
                 }
                 if let Some(at) = value.find("hush") {
                     let hidden: String = value[at..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
-                    for form in ["*X*", "*X", "X*", "?X*", "*hush*", "pass*X", "p*X*", "/.*X.*/", "X~1", "[X TO X]"] {
+                    for form in ["X", "\"X\"", "\"X\"~2", "X^2"] {
                         let text = form.replace('X', &hidden);
                         for field in ["", "honeypot:", "honeypot.command:", "honeypot.username:", "honeypot.message:", "zeek.uri:", "honeypot.absent:"] {
                             texts.push((format!("{field}{text}"), false));
@@ -1525,6 +1886,7 @@ mod tests {
                         Err(refusal) => panic!("{text}: {refusal:?}"),
                     };
                     let mut body = json!({"size": 0, "query": {"bool": {"filter": [{"ids": {"values": [n.to_string()]}}, clause]}}});
+                    settle(&mut body).unwrap();
                     define(&mut body);
                     let answer = send(reqwest::Method::POST, format!("/{INDEX}/_search"), body).await;
                     let got = answer["hits"]["total"]["value"].as_u64().unwrap_or_else(|| panic!("{text}: {answer}")) == 1;
@@ -1537,9 +1899,11 @@ mod tests {
         }
         // Changed values are found by what is left of them.
         // Of a canarytoken firing nothing but its time and source is read.
-        for (text, wanted) in [("honeypot.path:\\/maple*i.gif", 0), ("\"login attempt [amber/[redacted]] failed\"", 1), ("*abcdefghij0123*", 0), ("honeypot.command:*birch", 1), ("honeypot.command:*at*ch", 1), ("*irch*", 1), ("zeek.uri:*arrow", 1),
-            ("honeypot.username:*ettl?", 1), ("honeypot.username:amb*", 1), ("honeypot.many.k149:*e149", 1), ("honeypot.many.k148:*e149", 0), ("*value149", 1), ("/.*(redacted|abcdefghi).*i.gif/", 0)] {
+        for (text, wanted) in [("\"login attempt [amber/[redacted]] failed\"", 1), ("honeypot.command:\"cat birch\"", 1), ("zeek.uri:\"/yarrow\"", 1), ("honeypot.username:amber", 1),
+            ("honeypot.many.k149:value149", 1), ("honeypot.many.k148:value149", 0), ("value149", 1), ("larch", 0), ("_exists_:honeypot.memo", 0), ("_exists_:honeypot.command", 1),
+            ("@timestamp:[2026-01-01 TO 2026-01-02]", docs.len()), ("@timestamp:>2026-01-02", 0)] {
             let mut body = json!({"query": viewer_clause(text, EVENTS, &fields).unwrap()});
+            settle(&mut body).unwrap();
             define(&mut body);
             let answer = send(reqwest::Method::POST, format!("/{INDEX}/_search"), body).await;
             if answer["hits"]["total"]["value"] != wanted {

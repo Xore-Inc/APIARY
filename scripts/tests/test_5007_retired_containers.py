@@ -22,7 +22,7 @@ CALL = re.compile(
     r"\bdocker[\s\",']+(?:container[\s\",']+)?(?:exec|logs|inspect|stop|start|restart|top|cp)\b"
     rf"[^\n#|;]*(?<![\w-])(?:{RETIRED})(?![\w-])"
 )
-DIRS = ("scripts", "sandbox", "analysis", "ops", "llm-worker", "ml-worker", ".github")
+DIRS = ("scripts", "analysis", "ops", ".github")
 
 
 class RetiredContainerTest(unittest.TestCase):

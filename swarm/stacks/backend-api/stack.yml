@@ -28,7 +28,7 @@
 # - `security_opt` is not part of a stack spec; the homeserver runs
 #   daemon-wide no-new-privileges (#3760).
 x-backend-common: &backend-common
-  image: ghcr.io/xore-inc/honeypot-backend-service@sha256:c0959fc64798237426266e1d72691ca783bca60d5d5680000110ce399ccc69d6
+  image: ghcr.io/xore-inc/honeypot-backend-service@sha256:993d6872453d2908cd2799ad6eb42390e7375f9718255dc9b39a5b1b3cf6ecf2
   cap_drop: [ALL]
 
 x-deploy-common: &deploy-common
@@ -215,7 +215,6 @@ services:
       CAPE_RESULTS_DIR: /cape-results
       GHIDRA_REQUEST_DIR: /ghidra-requests
       GHIDRA_RESULTS_DIR: /ghidra-results
-      GITHUB_ANALYSIS_REQUEST_DIR: /github-analysis-requests
       REVDECK_REQUEST_DIR: /revdeck-requests
       REVDECK_RESULTS_DIR: /revdeck-results
       PAYLOAD_DIRS: /dionaea-lib/binaries,/cowrie-downloads
@@ -248,7 +247,6 @@ services:
       - {type: bind, source: /var/lib/honeypot-cape/results, target: /cape-results, read_only: true}
       - {type: bind, source: /var/lib/honeypot-ghidra/requests/pending, target: /ghidra-requests}
       - {type: bind, source: /var/lib/honeypot-ghidra/results, target: /ghidra-results, read_only: true}
-      - {type: bind, source: /var/lib/honeypot-github/requests/pending, target: /github-analysis-requests}
       - {type: bind, source: /var/lib/honeypot-revdeck/requests/pending, target: /revdeck-requests}
       - {type: bind, source: /var/lib/honeypot-revdeck/results, target: /revdeck-results, read_only: true}
       - {type: bind, source: /var/lib/honeypot-sandbox/export, target: /sandbox-results, read_only: true}

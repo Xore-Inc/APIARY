@@ -44,13 +44,8 @@ REVISION = "org.opencontainers.image.revision"
 
 # Images whose pin a person moves, and why. The text names them while their
 # packages are behind, so that they are not forgotten.
-HOLD = {
-    "backend-service": "has its own digest pull request and deploy order (docs/BACKEND-DEPLOY.md)",
-    "services-adapter": "is deployed together with backend-service (docs/BACKEND-DEPLOY.md)",
-    "elasticpot": "an Elasticsearch decoy: a restart needs the owner's yes",
-    "multipot": "an Elasticsearch decoy: a restart needs the owner's yes",
-    "tanner-sandbox": "runs inside the emulator VM, whose installer moves it (ops/emulator-vm)",
-}
+# Empty since the sensors moved to apiary-sensors, whose images.yml has `hold` (#4111).
+HOLD: dict[str, str] = {}
 
 
 def git(*args: str, root: Path = REPO_ROOT) -> str:

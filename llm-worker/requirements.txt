@@ -1,9 +1,0 @@
-# Elasticsearch client, 9.5.1 (B5b, #3941): same pin as ml-worker/requirements.txt.
-elasticsearch==9.6.2
-
-# Strict output contracts and JSON Schema sent to Ollama structured output.
-pydantic==2.14.4
-
-# Local-only Ollama client. The worker disables environment proxy use and
-# redirects before sending attacker-derived text.
-requests==2.34.2

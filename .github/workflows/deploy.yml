@@ -26,9 +26,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The worker files come from apiary-analysis (#4111), at the commit modules/lock.json pins.
+      - name: Read the pinned commit of apiary-analysis
+        id: analysis
+        run: echo "commit=$(jq -er '."apiary-analysis".commit' modules/lock.json)" >>"$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-analysis
+          ref: ${{ steps.analysis.outputs.commit }}
+          path: .modules/apiary-analysis
+          persist-credentials: false
       # #258, updated by #1502: this rsync's only remaining direct consumer
       # in THIS workflow is the ghidra-worker.py host-level re-sync step
-      # right below it (bash /opt/stacks/apiary/analysis/ghidra/
+      # right below it (.modules/apiary-analysis/ghidra/
       # install-analysis-host.sh --host-files-only) -- every stack that
       # used to build from or bind-mount an absolute path under
       # /opt/stacks/apiary is now either an Arcane-managed directory-aware
@@ -51,13 +61,12 @@ jobs:
         shell: bash
         run: |
           destination=/opt/stacks/apiary
-          # analysis/ghidra/revdeck/ and sandbox/windows/packer/pxe/ipxe*
-          # are hand-vendored/build-generated on the host, not tracked in
-          # this repo (see analysis/ghidra/revdeck-proxyfix/'s own doc
-          # comment and prepare-pxe.sh respectively) -- without excluding
-          # them, --delete-delay either fails outright (a populated
-          # directory rsync can't recursively delete under this call) or,
-          # worse, silently deletes a hand-built ipxe.efi/webui checkout on
+          # analysis/ghidra/revdeck/ (an old build folder) is hand-vendored on the
+          # host, not tracked in this repo (see
+          # Xore-Inc/apiary-analysis:ghidra/revdeck-proxyfix/'s own doc
+          # comment) -- without excluding it, --delete-delay either fails
+          # outright (a populated directory rsync can't recursively delete
+          # under this call) or, worse, silently deletes the webui checkout on
           # every future deploy. Found live: this rsync step failed here
           # once these existed on disk, exit 23.
           #
@@ -72,11 +81,8 @@ jobs:
           rsync -a --delete-delay \
             --exclude '.git/' --exclude '.github/' --exclude '.env' \
             --exclude 'logs/' --exclude 'state/' --exclude 'dashboard-state/' \
-            --exclude 'analysis/geoip/' --exclude 'sandbox/results/' \
+            --exclude 'analysis/geoip/' \
             --exclude 'analysis/ghidra/revdeck/' \
-            --exclude 'sandbox/windows/packer/pxe/ipxe/' \
-            --exclude 'sandbox/windows/packer/pxe/ipxe.efi' \
-            --exclude 'sandbox/windows/packer/pxe/ipxe.efi.unsigned' \
             ./ "$destination/"
           cp "$destination/docker-compose.yml" "$destination/compose.yml"
           cd "$destination"
@@ -84,7 +90,7 @@ jobs:
           docker compose -f compose.yml config --quiet
 
       # #1406: ghidra-worker.py and its siblings are a host-level systemd
-      # service (analysis/ghidra/install-analysis-host.sh), not a Docker
+      # service (apiary-analysis' ghidra/install-analysis-host.sh), not a Docker
       # Compose service the sync loops below touch -- the rsync step above
       # only updates the /opt/stacks/apiary checkout those files are
       # installed FROM, it never re-runs the installer that actually copies
@@ -112,7 +118,7 @@ jobs:
                >/dev/null 2>&1; then
             docker run --rm --privileged --pid=host debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c \
               nsenter --target 1 --mount --uts --ipc --net --pid -- \
-              bash /opt/stacks/apiary/analysis/ghidra/install-analysis-host.sh --host-files-only
+              bash /opt/stacks/apiary/.modules/apiary-analysis/ghidra/install-analysis-host.sh --host-files-only
           else
             echo "honeypot-ghidra-worker.path not installed on this host -- skipping re-sync (ENABLE_GPU_STACK=false at provisioning time, or not yet provisioned)"
           fi

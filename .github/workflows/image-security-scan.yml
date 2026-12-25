@@ -13,10 +13,7 @@ name: Container base image security scan
 # scripts/list-docker-base-images.py walks every Dockerfile/Containerfile in
 # the tree itself (not dependabot.yml's `directories:` list), so this also
 # covers every directory #2316 found missing from dependabot's docker
-# section, and the vendored/floating-tag cases (sandbox/ghosts's vendored
-# dotnet SDK images) that a tag-based updater cannot pin without breaking
-# VENDORED.md's verbatim-upstream protocol -- scanning whatever they
-# currently resolve to still catches a known CVE in wide use.
+# section.
 
 on:
   push:

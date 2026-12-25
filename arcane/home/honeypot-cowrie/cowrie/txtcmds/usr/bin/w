@@ -1,3 +1,0 @@
- 09:14:32 up 47 days, 14:22,  1 user,  load average: 2.31, 2.18, 2.09
-USER     TTY      FROM             LOGIN@   IDLE JCPU   PCPU WHAT
-root     pts/0    10.0.0.14        08:51    0.00s  0.12s  0.03s w

@@ -361,7 +361,7 @@ fn store_row(hit: &Value) -> Value {
     params(
         ("offset" = inline(Option<contract::NonNegativeInt>), Query, description = "Result window start."),
         ("size" = inline(Option<contract::PositiveInt>), Query, description = "Page size."),
-        ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string."),
+        ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string. A viewer's text finds whole words and values; parts of words need administrator rights."),
         ("ip" = inline(Option<String>), Query, description = "Narrow to one source address."),
         ("aggs" = inline(Option<String>), Query, description = "`sources` adds the payload-inventory source buckets; anything else is ignored."),
     ),
@@ -369,7 +369,8 @@ fn store_row(hit: &Value) -> Value {
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
-        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads, or asks for a part of a word (`*`, `?`, a regular expression, a fuzzy word, a comparison of texts); the text says which.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -390,7 +391,7 @@ pub async fn campaigns(
     params(
         ("offset" = inline(Option<contract::NonNegativeInt>), Query, description = "Result window start."),
         ("size" = inline(Option<contract::PositiveInt>), Query, description = "Page size."),
-        ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string."),
+        ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string. A viewer's text finds whole words and values; parts of words need administrator rights."),
         ("ip" = inline(Option<String>), Query, description = "Narrow to one source address."),
         ("aggs" = inline(Option<String>), Query, description = "`sources` adds the payload-inventory source buckets; anything else is ignored."),
     ),
@@ -398,7 +399,8 @@ pub async fn campaigns(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
-        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads, or asks for a part of a word (`*`, `?`, a regular expression, a fuzzy word, a comparison of texts); the text says which.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -419,7 +421,7 @@ pub async fn clusters(
     params(
         ("offset" = inline(Option<contract::NonNegativeInt>), Query, description = "Result window start."),
         ("size" = inline(Option<contract::PositiveInt>), Query, description = "Page size."),
-        ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string."),
+        ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string. A viewer's text finds whole words and values; parts of words need administrator rights."),
         ("ip" = inline(Option<String>), Query, description = "Narrow to one source address."),
         ("aggs" = inline(Option<String>), Query, description = "`sources` adds the payload-inventory source buckets; anything else is ignored."),
     ),
@@ -427,7 +429,8 @@ pub async fn clusters(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
-        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads, or asks for a part of a word (`*`, `?`, a regular expression, a fuzzy word, a comparison of texts); the text says which.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -468,7 +471,7 @@ pub async fn attackers(
     params(
         ("offset" = inline(Option<contract::NonNegativeInt>), Query, description = "Result window start."),
         ("size" = inline(Option<contract::PositiveInt>), Query, description = "Page size."),
-        ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string."),
+        ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string. A viewer's text finds whole words and values; parts of words need administrator rights."),
         ("ip" = inline(Option<String>), Query, description = "Narrow to one source address."),
         ("aggs" = inline(Option<String>), Query, description = "`sources` adds the payload-inventory source buckets; anything else is ignored."),
     ),
@@ -608,11 +611,20 @@ fn contains_pattern(text: &str) -> Value {
 /// `text` inside one of its words, which the index answers. (A run cannot be
 /// split over two words: the analyzer never cuts between two letters or
 /// digits, except in a word of more than 255 characters.)
+///
+/// A viewer's text is the whole key, or whole words of the message in their
+/// order (`viewer_search`).
 pub(crate) fn alert_text_filter(text: Option<&str>) -> Option<Value> {
     let needle: String = text?.trim().chars().take(ALERT_TEXT_MAX).collect();
     let needle = needle.trim_end();
     if needle.is_empty() {
         return None;
+    }
+    if crate::credential_view::accounts_only() {
+        return Some(json!({"bool": {
+            "should": [{"term": {"Key": {"value": needle, "case_insensitive": true}}}, {"match_phrase": {"Message": needle}}],
+            "minimum_should_match": 1
+        }}));
     }
     let mut message: Vec<Value> = needle
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -676,8 +688,8 @@ fn alert_counts(aggs: &Value) -> Value {
     params(
         ("offset" = inline(Option<contract::NonNegativeInt>), Query, description = "Result window start."),
         ("size" = inline(Option<contract::PositiveInt>), Query, description = "Page size."),
-        ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string."),
-        ("text" = inline(Option<String>), Query, description = "Keeps the alerts whose message or key contains this text, in any case. Plain text, not a Lucene query; the first 120 characters count."),
+        ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string. A viewer's text finds whole words and values; parts of words need administrator rights."),
+        ("text" = inline(Option<String>), Query, description = "Keeps the alerts whose message or key contains this text, in any case. Plain text, not a Lucene query; the first 120 characters count. A viewer's text is the whole message or key."),
         ("state" = inline(Option<String>), Query, description = "`new` (not acknowledged), `acknowledged`, or `all` (the default)."),
         ("ip" = inline(Option<String>), Query, description = "Narrow to one source address."),
         ("aggs" = inline(Option<String>), Query, description = "`counts` adds the counts by state over the whole window; anything else is ignored."),
@@ -691,7 +703,8 @@ fn alert_counts(aggs: &Value) -> Value {
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
-        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads, or asks for a part of a word (`*`, `?`, a regular expression, a fuzzy word, a comparison of texts); the text says which.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which.", body = String, content_type = "text/plain"),
         (status = 410, description = "The cursor's snapshot has expired; start the list again.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
@@ -703,6 +716,9 @@ pub async fn alerts(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     check_store_query(&q, "LastSeen")?;
     let by_state = alert_state_clause(filters.state.as_deref()).map_err(bad_request)?;
+    if crate::credential_view::accounts_only() {
+        viewer_search::whole_words(filters.text.as_deref().unwrap_or_default())?;
+    }
     let text = alert_text_filter(filters.text.as_deref());
     let window = crate::store_window::window_clause("LastSeen", q.since.as_deref(), q.from.as_deref(), q.to.as_deref()).map_err(bad_request)?;
     let lucene = store_text(&state, &[ALERT_INDEX], &q).await.map_err(store_error)?;
@@ -737,6 +753,9 @@ pub async fn alerts(
 /// so the operator's text can never widen a wildcard or break the query.
 /// Blank input (nothing left after stripping) returns `None`, so the route
 /// lists the inventory unfiltered.
+///
+/// A viewer's text is a whole value, or whole words of the analysis path
+/// (`viewer_search`).
 pub(crate) fn payload_search_filter(text: &str) -> Option<Value> {
     let needle: String = text
         .chars()
@@ -748,17 +767,24 @@ pub(crate) fn payload_search_filter(text: &str) -> Option<Value> {
     if needle.is_empty() {
         return None;
     }
-    let wildcard = |field: &str| json!({"wildcard": {field: {"value": format!("*{needle}*"), "case_insensitive": true}}});
+    let whole = crate::credential_view::accounts_only();
+    let holds = |field: &str| {
+        if whole {
+            json!({"term": {field: {"value": needle, "case_insensitive": true}}})
+        } else {
+            json!({"wildcard": {field: {"value": format!("*{needle}*"), "case_insensitive": true}}})
+        }
+    };
     let mut should = vec![
-        wildcard("Kind"),
-        wildcard("KindCode"),
-        wildcard("Platform"),
-        wildcard("MIME"),
-        wildcard("Sources"),
+        holds("Kind"),
+        holds("KindCode"),
+        holds("Platform"),
+        holds("MIME"),
+        holds("Sources"),
         json!({"match": {"AnalysisPath": needle}}),
     ];
     if needle.chars().all(|c| c.is_ascii_hexdigit()) {
-        should.push(json!({"prefix": {"Hash": needle}}));
+        should.push(if whole { json!({"term": {"Hash": needle}}) } else { json!({"prefix": {"Hash": needle}}) });
     }
     Some(json!({"bool": {"should": should, "minimum_should_match": 1}}))
 }
@@ -770,7 +796,7 @@ pub(crate) fn payload_search_filter(text: &str) -> Option<Value> {
     params(
         ("offset" = inline(Option<contract::NonNegativeInt>), Query, description = "Result window start."),
         ("size" = inline(Option<contract::PositiveInt>), Query, description = "Page size."),
-        ("q" = inline(Option<String>), Query, description = "Free text, matched case-insensitively against the hash prefix, kind, kind code, platform, MIME type, source and analysis path. Not a Lucene query on this route."),
+        ("q" = inline(Option<String>), Query, description = "Free text, matched case-insensitively against the hash prefix, kind, kind code, platform, MIME type, source and analysis path. Not a Lucene query on this route. A viewer's text is a whole value."),
         ("ip" = inline(Option<String>), Query, description = "Narrow to one source address."),
         ("aggs" = inline(Option<String>), Query, description = "Comma list of counts over the window: `sources` (the source buckets), `kinds` (kind_buckets: key = KindCode, label, count), `platforms` (platform_buckets: key, count). Anything else is ignored."),
         ("kind" = inline(Option<String>), Query, description = "Comma list of KindCode values to keep (for example `pe-dll,elf-exe`). Multi-select, combined with the other filters and the window (#430)."),
@@ -783,6 +809,8 @@ pub(crate) fn payload_search_filter(text: &str) -> Option<Value> {
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 403, description = "A viewer: the search text asks for a part of a word (`*`, `?`); the text says so.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which.", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
         (status = 410, description = "The cursor's snapshot has expired; start the list again.", body = String, content_type = "text/plain"),
@@ -798,6 +826,9 @@ pub async fn payloads(
     // page it loads, so `q` here is free text rather than the generic
     // Lucene string every other store takes (see payload_search_filter).
     // Blank input is the unfiltered inventory, not the raw text as Lucene.
+    if crate::credential_view::accounts_only() {
+        viewer_search::whole_words(q.q.as_deref().unwrap_or_default())?;
+    }
     let text = q.q.as_deref().and_then(payload_search_filter).unwrap_or_else(|| json!({"match_all": {}}));
     // #430: kind and platform narrow the same list, and the cursor pages it.
     let filter = match facet_filter(&facets).map_err(bad_request)? {
@@ -1057,7 +1088,7 @@ pub(crate) fn store_config(name: &str) -> Option<StoreConfig> {
         ("name" = inline(contract::StoreName), Path, description = "Allowlisted generic store. Anything else is a 404 -- this route is not an arbitrary index read."),
         ("offset" = inline(Option<contract::NonNegativeInt>), Query, description = "Result window start."),
         ("size" = inline(Option<contract::PositiveInt>), Query, description = "Page size."),
-        ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string."),
+        ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string. A viewer's text finds whole words and values; parts of words need administrator rights."),
         ("ip" = inline(Option<String>), Query, description = "Narrow to one source address."),
         ("aggs" = inline(Option<String>), Query, description = "`counts` adds `counts`: the documents per value of the store's counted field (`agent-campaigns`: category, `problem-reports`: status), whatever `facet` is."),
         ("facet" = inline(Option<String>), Query, description = "One value of the counted field; the list and its total hold only those documents."),
@@ -1072,7 +1103,8 @@ pub(crate) fn store_config(name: &str) -> Option<StoreConfig> {
         (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
-        (status = 403, description = "A viewer: the search text names a field only an administrator reads.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text names a field only an administrator reads, or asks for a part of a word (`*`, `?`, a regular expression, a fuzzy word, a comparison of texts); the text says which.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which.", body = String, content_type = "text/plain"),
         (status = 410, description = "The cursor's snapshot has expired; start the list again.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),

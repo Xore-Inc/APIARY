@@ -54,7 +54,7 @@ either file.
 ## 2. Sandbox isolation
 
 This is where the isolation has teeth, and it is documented in full in
-[`kvm-network-traffic-analysis.md`](kvm-network-traffic-analysis.md). In short:
+[`kvm-network-traffic-analysis.md`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/kvm-network-traffic-analysis.md). In short:
 two libvirt networks — `virbr-sandbox` (Windows, `10.10.10.0/24`, gateway `.254`,
 INetSim at `.1`) and `virbr-hpsbx` (Linux, no IP, no DHCP at all).
 
@@ -72,8 +72,8 @@ from inside the guest.
 
 ## 3. Container isolation
 
-Each honeypot's own stack file (`swarm/stacks/sensor-cowrie/stack.yml`,
-`swarm/stacks/sensor-dionaea/stack.yml`, `swarm/stacks/sensor-conpot/stack.yml`, etc. — split out
+Each honeypot's own stack file (`Xore-Inc/apiary-sensors:addons/cowrie/stack.yml`,
+`Xore-Inc/apiary-sensors:addons/dionaea/stack.yml`, `Xore-Inc/apiary-sensors:addons/conpot/stack.yml`, etc. — split out
 of `docker-compose.yml` under #258, which is now an empty stub) gives it its
 own single-member Docker network (`cowrie_net`, `dionaea_net`, `conpot_net`,
 `conpot_s7_1200_net`, and so on) —
@@ -123,7 +123,7 @@ which has no network card.
   the per-service measurement passes referenced next to `dionaea`'s and
   `conpot`'s own `cap_add` lists closed the gap this section used to describe.
 - `NET_ADMIN`/`NET_RAW` are confined to sniffers that need the bridge device
-  or a raw socket, never to a decoy. Three sit in `docker-compose.sandbox.yml`
+  or a raw socket, never to a decoy. Three sit in [`docker-compose.sandbox.yml`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docker-compose.sandbox.yml)
   (`zeek`, `suricata`, `tcpdump`), a separate file brought up around a single
   detonation that must never be merged into `docker-compose.yml`. The rest are
   the passive-capture services that cannot sniff without them:
@@ -240,10 +240,10 @@ having it.
 
 - [Security model](understand/security-model.md): the barriers between an attacker
   and the data
-- [`kvm-network-traffic-analysis.md`](kvm-network-traffic-analysis.md) — the
+- [`kvm-network-traffic-analysis.md`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/kvm-network-traffic-analysis.md) — the
   sandbox capture and isolation model in full
 - [`vps/suricata/README.md`](vps/suricata/README.md) — VPS sensor,
   `HOME_NET`, and log retention
-- [`sandbox/README.md`](sandbox/README.md) — the Linux runner
+- [`sandbox/README.md`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/README.md) — the Linux runner
 - [libvirt nwfilter](https://libvirt.org/formatnwfilter.html)
 - [Docker network drivers](https://docs.docker.com/network/)

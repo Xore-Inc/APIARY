@@ -82,6 +82,7 @@ HOMESERVER_SSH=${HOMESERVER_SSH:-homeserver}
 VPS_SSH=${VPS_SSH:-vps}
 DEST_SERVER_USB=${DEST_SERVER_USB:-/mnt/usb-recovery/apiary-backups}
 REPO_DIR=${REPO_DIR:-$HOME/Github/APIARY-grit}
+MODULE_ORG=${MODULE_ORG:-https://github.com/Xore-Inc}
 RETENTION=${RETENTION:-30}
 RETENTION_MONTHS=${RETENTION_MONTHS:-12}
 PASSPHRASE_FILE=${PASSPHRASE_FILE:-/etc/apiary-backup.pass}
@@ -655,6 +656,30 @@ done
 # build contexts, vendored assets) are reproducible from git and are not the
 # point of this copy.
 
+# The runbooks of a part that has its own repository (docs/MODULES.md), at the commit
+# modules/lock.json pins on origin/main. The bare clone stays in the cache, so a run without
+# GitHub still has them.
+module_runbooks() { # <repository> [<path>...], without a path all of it
+  local repo=$1 commit clone
+  shift
+  commit=$(git -C "$REPO_DIR" show origin/main:modules/lock.json 2>/dev/null |
+    sed -n "/\"$repo\"/,/}/s/.*\"commit\": \"\([0-9a-f]\{40\}\)\".*/\1/p")
+  [ -n "$commit" ] || return 1
+  clone=${XDG_CACHE_HOME:-$HOME/.cache}/apiary/repos/$repo.git
+  [ -d "$clone" ] || git init -q --bare "$clone" || return 1
+  git -C "$clone" cat-file -e "$commit^{commit}" 2>/dev/null ||
+    timeout 120 git -C "$clone" fetch -q --depth 1 "$MODULE_ORG/$repo.git" "$commit" || return 1
+  mkdir -p "$staging/repo/modules/$repo"
+  git -C "$clone" archive "$commit" -- "$@" | tar -C "$staging/repo/modules/$repo" -xf - || return 1
+  log "runbooks of $repo from its pinned commit ${commit:0:9}"
+}
+
+require_runbooks() { # as module_runbooks; a missing part fails the run, not the archive
+  module_runbooks "$@" && return
+  missing+=("runbooks of $1 (repo/modules/$1/)")
+  log "ERROR: REQUIRED item missing: ${missing[-1]}"
+}
+
 if [ -d "$REPO_DIR/docs" ]; then
   log "collecting runbooks from $REPO_DIR"
   mkdir -p "$staging/repo"
@@ -687,6 +712,9 @@ if [ -d "$REPO_DIR/docs" ]; then
   else
     log "runbooks from $runbook_src"
   fi
+  # Also after the fallback: the working tree holds no copy of a module.
+  require_runbooks apiary-analysis
+  require_runbooks apiary-sandbox README.md docs
   # Keep only what a human reads or runs during a rebuild.
   find "$staging/repo" -type f \
     ! -name '*.md' ! -name '*.sh' ! -name '*.py' ! -name '*.yml' ! -name '*.yaml' \
@@ -755,6 +783,11 @@ Layout:
   repo/docs/                  the runbooks -- start with BACKUP-ESSENTIALS.md
   repo/scripts/, repo/analysis/
                               the operational scripts those runbooks invoke
+  repo/modules/apiary-analysis/
+                              the analysis part: runbooks, installers and stacks,
+                              at the commit repo/ pins
+  repo/modules/apiary-sandbox/
+                              the sandbox runbooks, at the commit repo/ pins
 
 Swarm secrets this archive does NOT hold (no running service used them):
 $(printf '  %s\n' "${secrets_not_copied[@]:-none}")

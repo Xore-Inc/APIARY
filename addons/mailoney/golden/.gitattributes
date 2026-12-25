@@ -1,2 +1,0 @@
-# The mail fixtures are byte-exact SMTP DATA (CRLF line ends); never normalise them.
-mail/** -text

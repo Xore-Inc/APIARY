@@ -2,7 +2,7 @@
 # Unattended homeserver provisioning for APIARY — the Linux-side
 # equivalent of a Windows autounattend.xml. This is the single entry point
 # described in issue #518; it covers everything smoke-test-verified so far
-# (see docs/research/518-smoke-test-research.md) and is expected to grow.
+# (see #518) and is expected to grow.
 #
 # Scope: this script provisions a MANUALLY installed base Ubuntu Server or
 # Rocky Linux 10 system into a running APIARY homeserver (Docker, NVIDIA/GPU
@@ -924,6 +924,51 @@ step_clone_repo() {
   fi
 }
 
+MODULE_ORG="https://github.com/Xore-Inc"
+ANALYSIS_DIR="$(dirname "$REPO_DIR")/apiary-analysis"
+SANDBOX_DIR="$(dirname "$REPO_DIR")/apiary-sandbox"
+
+# A module repository (docs/MODULES.md), checked out beside REPO_DIR at the
+# commit modules/lock.json pins. Its installers run from there as root, so the
+# checkout is made new every time and is put in place only when it is exactly
+# the pinned commit. The old folder is moved away first, to <repo>.previous:
+# the installer goes on after a failed step, and must not find it then. Nothing
+# may keep its state in either folder.
+step_module_checkout() {
+  local repo="$1" commit dir new
+  dir="$(dirname "$REPO_DIR")/$repo"
+  if [[ -e "$dir" ]]; then
+    rm -rf "$dir.previous" && mv -T "$dir" "$dir.previous" || return 1
+  fi
+  commit=$(jq -er --arg repo "$repo" '.[$repo].commit' "$REPO_DIR/modules/lock.json") || {
+    echo "modules/lock.json does not pin $repo" >&2; return 1
+  }
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || {
+    echo "modules/lock.json pins $repo at something that is not a full commit" >&2; return 1
+  }
+  new=$(mktemp -d "$dir.new.XXXXXX") || return 1
+  if module_checkout_at "$repo" "$commit" "$new" && chmod 0755 "$new" && mv -T "$new" "$dir"; then
+    echo "$repo at $commit in $dir"
+    return 0
+  fi
+  rm -rf "$new"
+  echo "could not check out $repo at its pinned commit $commit" >&2
+  return 1
+}
+
+# Fills an empty folder with exactly this commit. No template, so no hooks.
+# `set -e` does nothing inside a step, so every command stops it by itself.
+module_checkout_at() { # <repository> <commit> <empty folder>
+  local head changed git=(git -c core.hooksPath=/dev/null -C "$3")
+  "${git[@]}" init -q --template= || return 1
+  "${git[@]}" remote add origin "$MODULE_ORG/$1.git" || return 1
+  with_retry 3 10 "${git[@]}" fetch -q --depth 1 --no-tags origin "$2" || return 1
+  "${git[@]}" checkout -q --detach "$2" || return 1
+  head=$("${git[@]}" rev-parse HEAD) || return 1
+  changed=$("${git[@]}" status --porcelain --ignored) || return 1
+  [[ "$head" == "$2" && -z "$changed" ]]
+}
+
 step_host_guards() {
   # The port guards must exist before the first stack publishes a port: a
   # swarm `mode: host` port and docker-proxy's IPv6 listener bind every
@@ -1215,6 +1260,7 @@ arcane_repo_id() {
   case "$repo" in
     apiary) url="$GIT_REPO_URL" ;;
     apiary-dashboard) url="https://github.com/Xore/apiary-dashboard.git" ;;
+    apiary-sandbox) url="https://github.com/Xore-Inc/apiary-sandbox.git" ;;
     *)
       echo "unknown gitRepo '$repo' in $ARCANE_STACK_MANIFEST" >&2; return 1
       ;;
@@ -1648,6 +1694,8 @@ step_start_init() {
   # (geoipupdate, threat-cidrs-refresh) are the init stack (#4806); it needs
   # MaxMind credentials as secrets, see swarm/stacks/init/README.md.
   require_stack elasticsearch || return 1
+  # persona-apply reads the personas from this checkout and refuses any other commit.
+  step_module_checkout apiary-sensors || return 1
   if ! (cd /var/dockge/stacks/honeypot-init && with_retry 3 15 docker compose -f compose.yml up -d); then
     echo "honeypot-init: docker compose up -d failed" >&2
     return 1
@@ -2270,30 +2318,30 @@ step_ghidra_stack_start() {
 
 step_ollama_model_pull() {
   # #4981: the models live in the `llm` swarm stack's Ollama (#3594,
-  # swarm/stacks/llm), whose overlay has no egress, so nothing can be pulled
-  # here. Its volume llm_ollama_models is seeded once (swarm/stacks/llm/
+  # Xore-Inc/apiary-analysis:stacks/llm), whose overlay has no egress, so nothing can be pulled
+  # here. Its volume llm_ollama_models is seeded once (Xore-Inc/apiary-analysis:stacks/llm/
   # README.md, "Model volume"). Check through the ghidra stack's
   # relay on 127.0.0.1:11434 that every consumer's model is present and warn
   # about a gap; a missing model does not fail the install.
   #
-  # The models: the ghidra slot of analysis/ghidra/models/approved-models.json
+  # The models: the ghidra slot of apiary-analysis' ghidra/models/approved-models.json
   # (triage), nomic-embed-text:latest (the dashboard's semantic search,
-  # #1236) and galah's LLM_MODEL (swarm/stacks/sensor-galah/stack.yml;
+  # #1236) and galah's LLM_MODEL (Xore-Inc/apiary-sensors:addons/galah/stack.yml;
   # without it galah answers HTTP 500 to every request).
   local tags model galah_model missing=0
   if ! tags=$(curl -sf -m 10 http://127.0.0.1:11434/api/tags); then
     echo "the llm stack's Ollama does not answer on 127.0.0.1:11434 (ghidra stack relay) -- models not checked"
     return 0
   fi
-  model=$(jq -r '.slots.ghidra.artifact.tag // empty' "$REPO_DIR/analysis/ghidra/models/approved-models.json" 2>/dev/null)
+  model=$(jq -r '.slots.ghidra.artifact.tag // empty' "$ANALYSIS_DIR/ghidra/models/approved-models.json" 2>/dev/null)
   galah_model=$(sed -n 's/^[[:space:]]*-\{0,1\}[[:space:]]*LLM_MODEL[=:][[:space:]]*\(.*\)$/\1/p' \
-    "$REPO_DIR/swarm/stacks/sensor-galah/stack.yml" 2>/dev/null | head -1)
+    "$(dirname "$REPO_DIR")/apiary-sensors/addons/galah/stack.yml" 2>/dev/null | head -1)
   for m in "$model" nomic-embed-text:latest "$galah_model"; do
     [[ -n "$m" ]] || continue
     if jq -e --arg m "$m" '.models[] | select(.name == $m)' <<<"$tags" >/dev/null; then
       echo "llm stack has $m"
     else
-      echo "WARNING: the llm stack's Ollama has no $m -- seed llm_ollama_models per swarm/stacks/llm/README.md"
+      echo "WARNING: the llm stack's Ollama has no $m -- seed llm_ollama_models per Xore-Inc/apiary-analysis:stacks/llm/README.md"
       missing=1
     fi
   done
@@ -2322,7 +2370,11 @@ step_ghidra_worker_install() {
   # --skip-pull: step_ollama_model_pull above already pulled the pinned
   # model; re-pulling here would just be a redundant round trip to verify a
   # manifest that's already known current.
-  "$REPO_DIR/analysis/ghidra/install-analysis-host.sh" --stack-dir "" --skip-pull
+  #
+  # The checkout is made again: analysis-checkout is skipped once it is done,
+  # also when the pin has moved since.
+  step_module_checkout apiary-analysis || return 1
+  "$ANALYSIS_DIR/ghidra/install-analysis-host.sh" --stack-dir "" --skip-pull
 }
 
 step_ml_worker_start() {
@@ -2332,7 +2384,7 @@ step_ml_worker_start() {
 
 step_llm_worker_selftest() {
   # The image has no ENTRYPOINT, so the selftest runs inside the task
-  # (docs/llm-worker/README.md).
+  # (Xore-Inc/apiary-analysis:docs/llm-worker/README.md).
   require_stack llm-worker || return 1
   local task
   task=$(docker ps -q --filter label=com.docker.swarm.service.name=llm-worker_llm-worker | head -1)
@@ -2670,12 +2722,12 @@ ensure_nvram_vars() {
   # uses, so the installer and a hand-run kvm_manage.sh cannot disagree about
   # which firmware a domain got.
   # shellcheck source=/dev/null
-  . "$REPO_DIR/sandbox/windows/setup/host-paths.sh"
+  . "$SANDBOX_DIR/sandbox/windows/setup/host-paths.sh"
   sandbox_ensure_nvram "$(sandbox_nvram_raw_path "$target")"
 }
 
 step_ghosts_network_setup() {
-  bash "$REPO_DIR/sandbox/ghosts/install-network.sh" net-setup
+  bash "$SANDBOX_DIR/sandbox/ghosts/install-network.sh" net-setup
 }
 
 step_ghosts_host_install() {
@@ -2685,7 +2737,7 @@ step_ghosts_host_install() {
   # step already follows a `dotnet publish`-from-source container build --
   # run the enrollment test manually after a restore, not on every
   # unattended run.
-  bash "$REPO_DIR/sandbox/ghosts/install-host.sh" --skip-enroll-test
+  bash "$SANDBOX_DIR/sandbox/ghosts/install-host.sh" --skip-enroll-test
 }
 
 step_ghosts_vm_start() {
@@ -2717,15 +2769,15 @@ step_ghosts_vm_start() {
   # at define, then "conversion of the nvram template to another target format
   # is not supported" at start.
   # shellcheck source=/dev/null
-  . "$REPO_DIR/sandbox/windows/setup/host-paths.sh"
+  . "$SANDBOX_DIR/sandbox/windows/setup/host-paths.sh"
   virsh list --all --name | grep -qx win11-ghosts ||
-    sandbox_define_domain "$REPO_DIR/sandbox/ghosts/win11-ghosts-kvm.xml" ||
+    sandbox_define_domain "$SANDBOX_DIR/sandbox/ghosts/win11-ghosts-kvm.xml" ||
     return 1
   virsh domstate win11-ghosts | grep -q running || virsh start win11-ghosts
 }
 
 step_windows_sandbox_network_setup() {
-  bash "$REPO_DIR/sandbox/windows/setup/kvm_manage.sh" net-setup
+  bash "$SANDBOX_DIR/sandbox/windows/setup/kvm_manage.sh" net-setup
 }
 
 step_windows_sandbox_vm_create() {
@@ -2740,7 +2792,7 @@ step_windows_sandbox_vm_create() {
   # detonation. Confirmed live (#518): safe to clear before a first-time
   # restore create, since the domain isn't defined yet at that point.
   rm -f /var/dockge/sandbox/vms/win11-sandbox.qcow2
-  bash "$REPO_DIR/sandbox/windows/setup/kvm_manage.sh" create
+  bash "$SANDBOX_DIR/sandbox/windows/setup/kvm_manage.sh" create
 }
 
 step_windows_sandbox_vm_start() {
@@ -2767,12 +2819,12 @@ step_cape_network_setup() {
   # and resolver) and its host isolation are set up by sandbox/cape/install-host.sh
   # in step_cape_vm_create; defining it here first keeps the order of the
   # Windows steps above. redefine_idle_network never restarts a busy bridge.
-  local net_xml="$REPO_DIR/sandbox/cape/network.xml"
+  local net_xml="$SANDBOX_DIR/sandbox/cape/network.xml"
   [[ -f "$net_xml" ]] || {
     echo "missing $net_xml"; return 1
   }
-  # shellcheck source=../sandbox/isolation-lib.sh
-  . "$REPO_DIR/sandbox/isolation-lib.sh"
+  # shellcheck source=/dev/null
+  . "$SANDBOX_DIR/sandbox/isolation-lib.sh"
   redefine_idle_network cape "$net_xml" virbr-cape
 }
 
@@ -2787,7 +2839,7 @@ step_cape_vm_create() {
   # #4049: CAPE itself (EL10, uv + CPython 3.14), its INetSim and MongoDB,
   # the read-only golden image, the win11-cape domain and the spool worker.
   # Needs sandbox/install-worker.sh's bridge isolation (step linux-sandbox-worker).
-  bash "$REPO_DIR/sandbox/cape/install-host.sh"
+  bash "$SANDBOX_DIR/sandbox/cape/install-host.sh"
 }
 
 step_cape_vm_start() {
@@ -2798,7 +2850,7 @@ step_cape_vm_start() {
     echo "win11-cape not defined (golden image absent?) -- nothing to prove"
     return 0
   }
-  python3 -I "$REPO_DIR/sandbox/cape/verify-cape-isolation.py" --guest \
+  python3 -I "$SANDBOX_DIR/sandbox/cape/verify-cape-isolation.py" --guest \
     --evidence "/var/tmp/cape-isolation-$(date -u +%Y%m%dT%H%M%SZ)"
 }
 
@@ -2865,7 +2917,7 @@ step_sandbox_host_foundation() {
   # network as unnecessary and dangerous for malware VMs -- confirmed safe
   # to run after win11-ghosts/win11-sandbox already exist, since it only
   # touches the `default` and `honeypot-sandbox` networks, not theirs.
-  bash "$REPO_DIR/sandbox/install-host.sh"
+  bash "$SANDBOX_DIR/sandbox/install-host.sh"
 }
 
 step_linux_sandbox_base() {
@@ -2876,7 +2928,7 @@ step_linux_sandbox_base() {
   [[ -f /var/lib/honeypot-sandbox/base/ubuntu-noble.qcow2 ]] && {
     echo "base image already present"; return 0
   }
-  bash "$REPO_DIR/sandbox/prepare-linux-base.sh"
+  bash "$SANDBOX_DIR/sandbox/prepare-linux-base.sh"
 }
 
 step_linux_sandbox_isolation() {
@@ -2884,24 +2936,24 @@ step_linux_sandbox_isolation() {
   # prove the isolation with a root-capable probe namespace and a benign probe
   # guest. Any FAIL stops the install here, before the queue is armed.
   if ! docker image inspect honeypot-sandbox-inetsim:local >/dev/null 2>&1; then
-    docker build -t honeypot-sandbox-inetsim:local "$REPO_DIR/sandbox/windows/gateway/inetsim"
+    docker build -t honeypot-sandbox-inetsim:local "$SANDBOX_DIR/sandbox/windows/gateway/inetsim"
   fi
   # #4047: the gate also checks the bridge sysctls (from this drop-in) and
   # firewalld's drop zone, which `apply` sets at runtime.
-  install -m 0644 -o root -g root "$REPO_DIR/sandbox/90-apiary-sandbox-bridges.conf" /etc/sysctl.d/90-apiary-sandbox-bridges.conf
-  bash "$REPO_DIR/sandbox/linux-isolation.sh" apply
-  bash "$REPO_DIR/sandbox/verify-linux-isolation.sh" --guest \
+  install -m 0644 -o root -g root "$SANDBOX_DIR/sandbox/90-apiary-sandbox-bridges.conf" /etc/sysctl.d/90-apiary-sandbox-bridges.conf
+  bash "$SANDBOX_DIR/sandbox/linux-isolation.sh" apply
+  bash "$SANDBOX_DIR/sandbox/verify-linux-isolation.sh" --guest \
     --evidence "/var/tmp/linux-isolation-$(date -u +%Y%m%dT%H%M%SZ)"
 }
 
 step_linux_sandbox_worker() {
   # Installs the queue worker, the dashboard handoff and the isolation unit
   # (docs/sandbox/README.md, "Linux sandbox: install, isolation, re-verification").
-  bash "$REPO_DIR/sandbox/install-worker.sh"
+  bash "$SANDBOX_DIR/sandbox/install-worker.sh"
 }
 
 step_linux_sandbox_verify() {
-  bash "$REPO_DIR/sandbox/verify-linux-sandbox.sh"
+  bash "$SANDBOX_DIR/sandbox/verify-linux-sandbox.sh"
 }
 
 # ---------------------------------------------------------------------------
@@ -2978,12 +3030,14 @@ run_step technitium-verify "Resolve container and LAN" step_technitium_verify
 run_step host-resolver-order "Point host resolver at Technitium before public DNS" step_host_resolver_order
 
 if [[ "$ENABLE_GPU_STACK" == "true" ]]; then
+  run_step analysis-checkout "Check out apiary-analysis beside $REPO_DIR" step_module_checkout apiary-analysis
   run_step ghidra-start "Check the ghidra stack (#4974)" step_ghidra_stack_start
   run_step ollama-model-pull "Check the llm stack has the pinned models" step_ollama_model_pull
   run_step ghidra-worker-install "Install ghidra-worker.py systemd service" step_ghidra_worker_install
   run_step ml-worker-start "Check the ml-worker stack" step_ml_worker_start
   run_step llm-worker-selftest "Run llm-worker --selftest" step_llm_worker_selftest
 else
+  skip_step analysis-checkout "Check out apiary-analysis beside $REPO_DIR" "ENABLE_GPU_STACK=false"
   skip_step ghidra-start "Check the ghidra stack (#4974)" "ENABLE_GPU_STACK=false"
   skip_step ollama-model-pull "Check the llm stack has the pinned models" "ENABLE_GPU_STACK=false"
   skip_step ghidra-worker-install "Install ghidra-worker.py systemd service" "ENABLE_GPU_STACK=false"
@@ -2999,6 +3053,9 @@ run_step verify-exited "Check for non-zero-exit containers" step_verify_exited
 run_step verify-es-events "Check Elasticsearch is reachable" step_verify_elasticsearch_events
 
 if [[ "$ENABLE_SANDBOX_RESTORE" == "true" ]]; then
+  # Never "already done": a rerun must take the commit that is pinned now, whichever step it repeats.
+  rm -f "$MARKER_DIR/sandbox-checkout.done"
+  run_step sandbox-checkout "Check out apiary-sandbox beside $REPO_DIR" step_module_checkout apiary-sandbox
   run_step libvirt-install "Install libvirt/KVM/QEMU" step_libvirt_install
   run_step vfio-gpu-passthrough "Bind the sandbox GPU to vfio-pci (#1609 Phase 7)" step_vfio_gpu_passthrough
   run_step sandbox-restore "Pull sandbox backup from LAN host" step_sandbox_backup_restore
@@ -3022,6 +3079,7 @@ if [[ "$ENABLE_SANDBOX_RESTORE" == "true" ]]; then
   run_step cape-vm-create "Install CAPE host stack + win11-cape (#4049)" step_cape_vm_create
   run_step cape-vm-start "Prove CAPE isolation from inside win11-cape (#4049)" step_cape_vm_start
 else
+  skip_step sandbox-checkout "Check out apiary-sandbox beside $REPO_DIR" "ENABLE_SANDBOX_RESTORE=false"
   skip_step libvirt-install "Install libvirt/KVM/QEMU" "ENABLE_SANDBOX_RESTORE=false"
   skip_step vfio-gpu-passthrough "Bind the sandbox GPU to vfio-pci (#1609 Phase 7)" "ENABLE_SANDBOX_RESTORE=false"
   skip_step sandbox-restore "Pull sandbox backup from LAN host" "ENABLE_SANDBOX_RESTORE=false"

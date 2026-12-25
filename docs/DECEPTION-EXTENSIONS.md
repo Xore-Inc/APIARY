@@ -37,8 +37,8 @@ original adoption ticket.
 
 | Project | Status | Live location | Decision record |
 |---|---|---|---|
-| Cowrie | Integrated | `arcane/home/honeypot-cowrie/` | pre-tracker baseline; split out by #258 |
-| Endlessh | Integrated | `arcane/home/honeypot-endlessh/` | evaluated with #246 |
+| Cowrie | Integrated | `Xore-Inc/apiary-sensors:addons/cowrie/` | pre-tracker baseline; split out by #258 |
+| Endlessh | Integrated | `Xore-Inc/apiary-sensors:addons/endlessh/` | evaluated with #246 |
 
 Still under consideration:
 
@@ -57,10 +57,10 @@ Still under consideration:
 
 | Project | Status | Live location | Decision record |
 |---|---|---|---|
-| Galah | Integrated | `arcane/home/honeypot-galah/` | #1420; routed-path decision in #1511 |
-| HellPot | Integrated | `arcane/home/honeypot-hellpot/` | #1419 |
+| Galah | Integrated | `Xore-Inc/apiary-sensors:addons/galah/` | #1420; routed-path decision in #1511 |
+| HellPot | Integrated | `Xore-Inc/apiary-sensors:addons/hellpot/` | #1419 |
 | WordPot | Retired 2026-08-27 (#2381) — attacker-facing Python 2.7 runtime, noise-floor traffic; its WordPress/CMS probe duty stays covered by http-honeypot's wp-login/readme/xmlrpc pages and beelzebub's HTTP decoy | removed (`arcane/home/honeypot-wordpot/` deleted) | #1421; routed-path decision in #1512; retirement in #2381 |
-| Canarytokens | Integrated | `arcane/home/honeypot-canarytokens/` | #1426; the token-creation design record was retired by #2367 and its live contract is `backend-service/src/canarytokens.rs`; per-type live-fire status is tracked manually in [`docs/canarytoken-live-fire-checklist.md`](canarytoken-live-fire-checklist.md) (#2848) |
+| Canarytokens | Integrated | `Xore-Inc/apiary-sensors:addons/canarytokens/` | #1426; the token-creation design record was retired by #2367 and its live contract is `backend-service/src/canarytokens.rs`; per-type live-fire status is tracked manually in [`docs/canarytoken-live-fire-checklist.md`](canarytoken-live-fire-checklist.md) (#2848) |
 
 Still under consideration:
 
@@ -71,18 +71,18 @@ Still under consideration:
 
 | Project | Status | Live location | Decision record |
 |---|---|---|---|
-| Conpot | Integrated | `arcane/home/honeypot-conpot/` | pre-tracker; six personas split out by #258 |
-| Dionaea | Integrated | `arcane/home/honeypot-dionaea/` | pre-tracker malware-capture sensor; split by #258 |
-| SNARE/TANNER | Integrated | `arcane/home/honeypot-tanner/` | pre-tracker web-app group; split by #258 |
-| DNP3 protocol sensor | Integrated | `arcane/home/honeypot-dnp3/` | pre-tracker; split by #258 |
-| dicompot (DICOM) | Integrated | `arcane/home/honeypot-dicompot/` | #238 batch, per-decoy plan #413; #3155 fingerprint-tell audit closed 3/5 tells in the wrapper, remaining 2 (vendored DIMSE handling) tracked as a fork-vs-accept decision in the issue linked from #3155 |
+| Conpot | Integrated | `Xore-Inc/apiary-sensors:addons/conpot/` | pre-tracker; six personas split out by #258 |
+| Dionaea | Integrated | `Xore-Inc/apiary-sensors:addons/dionaea/` | pre-tracker malware-capture sensor; split by #258 |
+| SNARE/TANNER | Integrated | `Xore-Inc/apiary-sensors:addons/tanner/` | pre-tracker web-app group; split by #258 |
+| DNP3 protocol sensor | Integrated | `Xore-Inc/apiary-sensors:addons/dnp3/` | pre-tracker; split by #258 |
+| dicompot (DICOM) | Integrated | `Xore-Inc/apiary-sensors:addons/dicompot/` | #238 batch, per-decoy plan #413; #3155 fingerprint-tell audit closed 3/5 tells in the wrapper, remaining 2 (vendored DIMSE handling) tracked as a fork-vs-accept decision in the issue linked from #3155 |
 
 ## Cloud, database and API deception
 
 | Project | Status | Live location | Decision record |
 |---|---|---|---|
-| Beelzebub | Integrated | `arcane/home/honeypot-beelzebub/` | #1418 (multi-protocol by its own description) via epic #1415 |
-| Elasticpot | Integrated | `arcane/home/honeypot-elasticpot/` | #1423 |
+| Beelzebub | Integrated | `Xore-Inc/apiary-sensors:addons/beelzebub/` | #1418 (multi-protocol by its own description) via epic #1415 |
+| Elasticpot | Integrated | `Xore-Inc/apiary-sensors:addons/elasticpot/` | #1423 |
 
 Still under consideration:
 
@@ -104,15 +104,15 @@ traces back to at least one decision.
 
 | Project | Status | Live location | Decision record |
 |---|---|---|---|
-| Multipot (multi-service single binary) | Integrated | `arcane/home/honeypot-multipot/` | pre-tracker; split by #258 |
-| HTTP + API honeypot pair | Integrated | `arcane/home/honeypot-http/` | pre-tracker; split by #258 |
-| RDP decoy (rdphoneypot lineage) | Integrated | `arcane/home/honeypot-rdp-honeypot/` | #238 batch, per-decoy plan #412 |
-| Cisco ASA VPN gateway decoy | Integrated | `arcane/home/honeypot-cisco-asa-honeypot/` | #238 batch, CVE context #414 |
-| Citrix ADC gateway decoy | Integrated | `arcane/home/honeypot-citrix-honeypot/` | #238 batch, CVE context #414 |
-| SonicWall SMA1000 Work Place/AMC decoy | Integrated | `arcane/home/honeypot-sonicwall-sma/` | #3033; CVE-2026-83548 SSRF / CVE-2026-83549 AMC command-injection chain |
-| DNS amplification bait | Integrated | `arcane/home/honeypot-dns-honeypot/` | #238 batch, safety-sensitive design #415 |
-| Mailoney (SMTP) | Integrated | `arcane/home/honeypot-mailoney/` | #1422 |
-| SentryPeer (VoIP/SIP) | Integrated | `arcane/home/honeypot-sentrypeer/` | #1424 |
+| Multipot (multi-service single binary) | Integrated | `Xore-Inc/apiary-sensors:addons/multipot/` | pre-tracker; split by #258 |
+| HTTP + API honeypot pair | Integrated | `Xore-Inc/apiary-sensors:addons/http-honeypot/` | pre-tracker; split by #258 |
+| RDP decoy (rdphoneypot lineage) | Integrated | `Xore-Inc/apiary-sensors:addons/rdp-honeypot/` | #238 batch, per-decoy plan #412 |
+| Cisco ASA VPN gateway decoy | Integrated | `Xore-Inc/apiary-sensors:addons/cisco-asa-honeypot/` | #238 batch, CVE context #414 |
+| Citrix ADC gateway decoy | Integrated | `Xore-Inc/apiary-sensors:addons/citrix-honeypot/` | #238 batch, CVE context #414 |
+| SonicWall SMA1000 Work Place/AMC decoy | Integrated | `Xore-Inc/apiary-sensors:addons/sonicwall-sma-honeypot/` | #3033; CVE-2026-83548 SSRF / CVE-2026-83549 AMC command-injection chain |
+| DNS amplification bait | Integrated | `Xore-Inc/apiary-sensors:addons/dns-honeypot/` | #238 batch, safety-sensitive design #415 |
+| Mailoney (SMTP) | Integrated | `Xore-Inc/apiary-sensors:addons/mailoney/` | #1422 |
+| SentryPeer (VoIP/SIP) | Integrated | `Xore-Inc/apiary-sensors:addons/sentrypeer/` | #1424 |
 
 One candidate was evaluated and **not adopted**, and is recorded here rather
 than left to be re-derived:
@@ -121,14 +121,10 @@ than left to be re-derived:
   F3 row of #3180's disposition). No FMC persona, port, compose entry or
   decoy exists in this stack, and none is authorized; the Cisco row above is
   the **ASA** firewall persona and stays ASA (FMC is a different product —
-  per #3180's verified matrix, ASA/FTD/FDM are not it). What an optional
-  non-vulnerable FMC persona would have to satisfy — surface inventory,
-  fidelity, isolation, provenance, maintenance cost, and an explicit
-  out-of-scope list (no auth bypass, no deserialization, no command execution,
-  no network callbacks, no vulnerable FMC image) — is documented in
-  [`docs/research/3214-fmc-inert-persona.md`](research/3214-fmc-inert-persona.md).
-  The build is undecided and the note deliberately does not argue for one: the
-  coverage it would add is attraction and product context, and it
+  per #3180's verified matrix, ASA/FTD/FDM are not it). The rules an
+  optional one would have to follow are in
+  [Decisions](understand/decisions.md). The coverage it would add is attraction
+  and product context, and it
   structurally cannot add bypass-success or policy-change evidence.
 
 ---

@@ -52,7 +52,6 @@ jobs:
       count: ${{ steps.plan.outputs.count }}
       matrix: ${{ steps.plan.outputs.matrix }}
       copies: ${{ steps.plan.outputs.copies }}
-      sandbox: ${{ steps.plan.outputs.sandbox }}
       own: ${{ runner.environment == 'self-hosted' }}
       # #5184: images are built on GitHub-hosted machines, on main as on pull
       # requests. The CI accounts' own engines run the tests' containers;
@@ -548,53 +547,6 @@ jobs:
           echo "boot-smoke target for $IMAGE: $image_id"
           echo "image_id=$image_id" >>"$GITHUB_OUTPUT"
 
-      - name: "Boot-smoke backend-service (#3316)"
-        if: matrix.boot_smoke == true && matrix.image == 'backend-service'
-        env:
-          IMAGE_ID: ${{ steps.bootsmoke.outputs.image_id }}
-        run: |
-          set -euo pipefail
-          # A real token rather than APIARY_ALLOW_UNAUTH_DEV=1, so the smoke
-          # walks the production boot path -- the #2183 gate satisfied the
-          # way a deployment satisfies it -- and the log is not full of the
-          # override's warning. Throwaway and loopback-only; generated so
-          # the value is obviously not a credential in the tree.
-          token=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-          # The trust modes stay unset, so their defaults are what boots:
-          # they need the dashboard's public key and an audience. The private
-          # half is never written anywhere.
-          public_key=$(openssl genpkey -algorithm ed25519 -outform DER \
-            | openssl pkey -inform DER -pubout -outform DER | base64 -w0)
-          # #3700: run-scoped names (both smokes), so concurrent runs on one
-          # self-hosted runner never trip the script's refuse-to-reuse guard.
-          scripts/boot-smoke-image.sh \
-            --image-id "$IMAGE_ID" \
-            --name "ci-bootsmoke-backend-service-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            --container-port 8081 \
-            --health-timeout 120 \
-            --stub-es-env ELASTICSEARCH_URL \
-            --env "SERVICE_TOKEN=$token" \
-            --env "ACTOR_ASSERTION_PUBLIC_KEY=$public_key" \
-            --env "IDENTITY_AUDIENCE=apiary-backend:smoke" \
-            --expect-status 'backend liveness (/healthz)' /healthz 200 \
-            --expect-json 'backend readiness against the stub ES (/readyz)' /readyz \
-              'd["ready"] is True and d["cluster"] == "green"'
-
-      # #4740: an analyzer upgrade can lose evidence while the service stays
-      # healthy. Generated harmless files only, and no network.
-      - name: "Compare the static tools' evidence with the baseline (#4740)"
-        if: matrix.boot_smoke == true && matrix.image == 'ghidra-statictools'
-        env:
-          IMAGE_ID: ${{ steps.bootsmoke.outputs.image_id }}
-        run: |
-          set -euo pipefail
-          docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp \
-            --env PYTHONDONTWRITEBYTECODE=1 --cap-drop ALL \
-            --security-opt no-new-privileges --memory 4g \
-            --volume "$PWD/analysis/ghidra/statictools/regression:/regression:ro,z" \
-            --entrypoint python3 "$IMAGE_ID" /regression/evidence_check.py \
-            | tee -a "$GITHUB_STEP_SUMMARY"
-
       # ---------------------------------------------------------------------
       # #3321: digest-bound SBOM for the dashboard images (backend-service
       # only since #3749).
@@ -772,68 +724,10 @@ jobs:
   # carry a "(GitHub-hosted)" suffix on fallback days, so no row is a stable
   # context for main's ruleset; this job is. always() so a failed router or
   # row still reports a red gate instead of leaving the check pending.
-  # Two checks of the sandbox that need a disposable machine: the gateway images
-  # are built and tried under load, and the shell tests drive guest-runner.sh's
-  # `systemctl poweroff` (through a stub) and the shared KVM lock. On main the
-  # comparison starts at the last published commit and a failure here publishes
-  # nothing, so a red result is not forgotten by the next push.
-  sandbox:
-    name: Sandbox gateway images and shell tests
-    needs: [scope]
-    if: needs.scope.outputs.sandbox == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # #4363: the two gateway images are rebuilt on the host after every base-image re-pin,
-      # and the per-mode proofs are tied to their IDs. A rebuild that changes behaviour (the
-      # INetSim DNS patch left a zombie per query and the resolver died after ~220 queries,
-      # which only a Windows guest's PTR burst showed) must fail here, on the PR that moves
-      # the pin, not days later in a gate. Builds both images exactly as the host does and
-      # runs them with the gateway's own limits (sandbox/netgw/image-smoke.sh). The guest
-      # probes of the mode gates need KVM and run in sandbox/rebuild-netgw-images.sh.
-      # Not `home`: an image build with package installs, see containers.yml.
-      - name: Sandbox gateway images behave under load (#4363)
-        if: ${{ !cancelled() }}
-        run: |
-          tag="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          trap 'docker rmi -f "apiary-ci/sandbox-inetsim:$tag" "apiary-ci/sandbox-netgw:$tag" >/dev/null 2>&1 || true' EXIT
-          docker build -q -t "apiary-ci/sandbox-inetsim:$tag" sandbox/windows/gateway/inetsim
-          docker build -q -t "apiary-ci/sandbox-netgw:$tag" sandbox/netgw
-          sandbox/netgw/image-smoke.sh --inetsim "apiary-ci/sandbox-inetsim:$tag" --netgw "apiary-ci/sandbox-netgw:$tag"
-
-      # #2962: the orphaned-script sweep (#1609 Phase 6) found these two
-      # regression tests describe real coverage in their own headers
-      # (guest-runner.sh's post-detonation poweroff-on-artifact-failure
-      # path, #2268; run_pending.sh's stale-claim reconciliation, #2253)
-      # but were never referenced by name, glob, or doc anywhere in the
-      # tree -- unlike analysis/github/tests/*.sh, nothing ran them.
-      # Neither needs a hypervisor or network (both stub the
-      # orchestrator/guest side per their own headers), so plain
-      # ubuntu-latest is enough -- not the self-hosted KVM host
-      # guest-runner.sh and run_pending.sh actually run on in
-      # production. Fixed here as part of wiring them in:
-      # run_pending.sh's ${VAR:-default} treated the stale-claims test's
-      # explicit `export WINDOWS_SANDBOX_KVM_SHARED_LOCK=""` (meant to
-      # disable the shared lock, per the script's own "Empty disables
-      # it" comment) the same as unset, so the never-run test would
-      # have flocked the real production lock path the first time it
-      # ran anywhere with permission to.
-      - name: "Sandbox shell tests (#2268, #2253)"
-        if: ${{ !cancelled() }}
-        run: |
-          for t in sandbox/windows/tests/*.sh; do
-            echo "=== $t ==="; bash "$t" || exit 1
-          done
-
   containers-gate:
     name: Containers gate
     if: always()
-    needs: [scope, build, publish, attest, sandbox]
+    needs: [scope, build, publish, attest]
     runs-on: ${{ needs.scope.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     # No permissions block on purpose (#3313): this job only reads the
@@ -841,25 +735,20 @@ jobs:
     # call, so it inherits the workflow's empty envelope and runs with no
     # token at all.
     steps:
-      # `build` and `sandbox` are skipped, not successful, when nothing they
-      # depend on changed.
-      - name: Fail unless the plan, every image row and the sandbox checks succeeded
+      # `build` is skipped, not successful, when no image changed.
+      - name: Fail unless the plan and every image row succeeded
         env:
           SCOPE: ${{ needs.scope.result }}
           COUNT: ${{ needs.scope.outputs.count }}
           # Exactly one of the two image jobs runs: `build` on a pull request.
           BUILD: ${{ github.event_name == 'pull_request' && needs.build.result || needs.publish.result }}
           ATTEST: ${{ needs.attest.result }}
-          SANDBOX_CHANGED: ${{ needs.scope.outputs.sandbox }}
-          SANDBOX: ${{ needs.sandbox.result }}
         run: |
           want=success
           [ "$COUNT" != "0" ] || want=skipped
-          want_sandbox=success
-          [ "$SANDBOX_CHANGED" != "false" ] || want_sandbox=skipped
-          if [ "$SCOPE" != "success" ] || [ "$BUILD" != "$want" ] || [ "$SANDBOX" != "$want_sandbox" ] ||
+          if [ "$SCOPE" != "success" ] || [ "$BUILD" != "$want" ] ||
             [ "$ATTEST" = failure ] || [ "$ATTEST" = cancelled ]; then
-            echo "::error::scope=$SCOPE images=$COUNT build=$BUILD (expected $want) attest=$ATTEST sandbox=$SANDBOX (expected $want_sandbox)"
+            echo "::error::scope=$SCOPE images=$COUNT build=$BUILD (expected $want) attest=$ATTEST"
             exit 1
           fi
 
@@ -872,12 +761,11 @@ jobs:
   # from, the last commit that has one.
   digest-manifest:
     name: Image digest manifest
-    needs: [scope, publish, attest, sandbox]
+    needs: [scope, publish, attest]
     # A digest whose attestation failed is not published (#3512).
     if: >-
       !cancelled() && github.event_name != 'pull_request' && !inputs.full && needs.scope.result == 'success' &&
       needs.attest.result != 'failure' &&
-      needs.sandbox.result != 'failure' && needs.sandbox.result != 'cancelled' &&
       (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && needs.scope.outputs.count == '0'))
     runs-on: ${{ needs.scope.outputs.own == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 30

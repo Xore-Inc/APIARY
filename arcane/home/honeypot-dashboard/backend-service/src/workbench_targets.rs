@@ -106,13 +106,15 @@ fn answer(result: &Value, selected: Option<(&str, Option<Value>)>, searched: boo
     path = "/api/v1/workbench/targets",
     summary = "The captured samples the new-run dialog offers: the newest matches of the operator's text as picker options, labels written out (apiary-dashboard#578).",
     params(
-        ("q" = inline(Option<String>), Query, description = "Free text, matched like the payload list's: hash prefix, kind, platform, MIME type, source, analysis path."),
+        ("q" = inline(Option<String>), Query, description = "Free text, matched like the payload list's: hash prefix, kind, platform, MIME type, source, analysis path. A viewer's text is a whole value."),
         ("selected" = inline(Option<String>), Query, description = "The SHA-256 the dialog has selected: its option is included even when the search does not list it."),
         ("size" = inline(Option<contract::PositiveCount>), Query, description = "Options per answer, default 20, at most 50."),
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A viewer: the search text asks for a part of a word (`*`, `?`); the text says so.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A viewer: the search took longer than 10 seconds, or too many viewers' searches are running; the text says which.", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
@@ -121,6 +123,9 @@ pub async fn targets(State(state): State<AppState>, Query(q): Query<TargetsQuery
     let selected = sha256(q.selected.as_deref()).map_err(|m| (StatusCode::BAD_REQUEST, m))?;
     let size = q.size.unwrap_or(DEFAULT_SIZE).clamp(1, MAX_SIZE);
     let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    if crate::credential_view::accounts_only() {
+        crate::viewer_search::whole_words(text.unwrap_or_default())?;
+    }
     let bad = |error: anyhow::Error| {
         tracing::warn!(error = %error, "workbench targets: search failed");
         (StatusCode::BAD_GATEWAY, "the payload inventory could not be read".to_string())

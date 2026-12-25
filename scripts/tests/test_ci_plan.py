@@ -98,7 +98,7 @@ class WhereJobsRun(unittest.TestCase):
                     self.assertIn(jobs[source[1]]["runs-on"], allowed)
 
     def test_no_job_of_main_waits_for_a_hosted_machine(self) -> None:
-        """Image builds and the sandbox checks need one; both run only for what changed."""
+        """Image builds need one, and run only for what changed."""
         hosted = [
             f"{file}:{name}"
             for file in (
@@ -116,7 +116,6 @@ class WhereJobsRun(unittest.TestCase):
             # attest: apiary-build's signing workflow, on a GitHub machine like the image builds (#3512).
             [
                 "containers.yml:attest",
-                "containers.yml:sandbox",
                 "quality.yml:backend-service-cloud",
             ],
         )
@@ -193,13 +192,6 @@ class WhatAPullRequestRuns(unittest.TestCase):
                         gaps[f"{job}: {path}"] = user
         self.assertEqual(gaps, {})
 
-    def test_the_search_for_used_files_finds_an_import_of_the_parent_folder(self) -> None:
-        folder = "analysis/ghidra/benchmarks/"
-        script, corpus = folder + "corpus/ci_verify.sh", folder + "corpus/validate_manifest.py"
-        polarity = folder + "polarity.py"
-        self.assertEqual(used_files(script, {corpus, polarity}), {corpus})
-        self.assertEqual(used_files(corpus, {corpus, polarity}), {polarity})
-
     def test_every_file_a_slow_test_names_selects_it(self) -> None:
         tests = {
             "elasticsearch-tests": sorted((ROOT / "analysis/tests").glob("test_*.sh")),
@@ -208,7 +200,6 @@ class WhatAPullRequestRuns(unittest.TestCase):
                 ROOT / "scripts/test-keycloak-realm-rules.py",
                 ROOT / "scripts/test-oauth2-proxy-gateway-resilience.sh",
             ],
-            "sensor-golden": [ROOT / "addons/tests/test_golden.sh"],
         }
         for job, files in tests.items():
             used = "\n".join(str(s.get("run", "")) for s in QUALITY[job]["steps"])
@@ -221,9 +212,7 @@ class WhatAPullRequestRuns(unittest.TestCase):
                     for line in file.read_text().split("\n")
                     if not line.strip().startswith("#")
                 )
-                named = set(
-                    re.findall(r"(?:arcane|swarm|addons|analysis|scripts)/[\w./-]+\w", code)
-                )
+                named = set(re.findall(r"(?:arcane|swarm|analysis|scripts)/[\w./-]+\w", code))
                 for path in {name, *named}:
                     if not (ROOT / path).is_file():
                         continue
