@@ -30,7 +30,7 @@ example is #3708).
 | `homeserver/installer/` | the installer's answers file(s), which exist only on the root filesystem a reinstall wipes. Collected from every place it lives (`/etc/apiary/install-home.conf`, `/root/apiary-install/`, `/home/*/install/`, and the older `/root/`, `/home/*/`), named after the full source path with `_` for `/`, mtimes kept — restore the newest |
 | `homeserver/technitium/` | hand-maintained Technitium DNS config (not the `blocklists/` download cache or `cache.bin`, which Technitium rebuilds) |
 | `homeserver/keycloak/keycloak.sql.gz` | `pg_dump` of the identity DB — realm, clients, client secrets, users |
-| `homeserver/es-operator-state/` | the dashboard's operator-authored Elasticsearch documents, as mapping + NDJSON — see [Operator state](#operator-state) |
+| `homeserver/es-operator-state/` | the dashboard's operator-authored Elasticsearch documents, as mapping + compressed NDJSON — see [Operator state](#operator-state) |
 | `homeserver/volumes/` | `dashboard-state`, `honeypot-arcane_arcane-data`, `honeypot-elk_evebox-config`, `honeypot-canarytokens_canarytokens-redis-data`, `honeypot-dashboard_es-importer-state` — the Arcane-prefixed names are the real volume names |
 | `vps/env/vps.env`, `vps/secrets/`, `vps/traefik/`, `vps/wireguard/` | the VPS's entire config surface, including the Traefik origin certificates |
 | `*/manifest/` | host reference notes — disks, volumes, containers, WireGuard, nftables |
@@ -92,7 +92,7 @@ into `homeserver/es-operator-state/` (and, from the on-host copy,
 |---|---|---|
 | `dashboard-config-v1` | an admin save | the configuration singleton |
 | `dashboard-users-v1` | a user | user projections + per-user preferences |
-| `dashboard-alert-state-v1` | an operator's ack | only the acknowledged alerts, the pipeline writes the others (#5105); of those without message and link (#5385) |
+| `dashboard-alert-state-v1` | an operator's ack | only the acknowledged alerts; the pipeline writes the others (#5105) |
 | `dashboard-canarytokens-v1` | the canarytokens page | deployed decoy token definitions |
 | `dashboard-credentials-v1` | the credentials page | bait credentials provisioned into honeypot filesystems, with the ids needed to manage them |
 | `dashboard-ip-block-v1` | the manual block list | the list the VPS firewall puller consumes every 5 minutes |
@@ -115,7 +115,8 @@ Each export writes its own `MANIFEST.txt` beside the documents, one row per
 ledger index with the document count and size, and `absent`/`failed` for
 anything it did not capture — so a truncated or unreachable cluster is visible
 in the archive rather than looking like a clean run. Sizes are kilobytes per
-index; `ES_MAX_INDEX_BYTES` (32 MiB by default) caps any single index, and an
+index, except the acknowledged alerts (56 MiB, 7 MB compressed, on 25 December);
+`ES_MAX_INDEX_BYTES` (170 MiB of uncompressed documents by default) caps any single index, and an
 index that hits the cap is truncated *between documents* and flagged
 `truncated` in the manifest. A cut-off or failed index makes the
 run exit 1 (#5105).
@@ -487,9 +488,7 @@ repository — `install-homeserver.conf.example` carries only placeholders.
    documents, and refreshes. It refuses a bulk body it cannot parse rather
    than half-restoring an index, and it leaves an existing index alone
    apart from the documents named in the file — so running it against a live
-   cluster is safe, but there is no reason to. An alert that is already there
-   keeps its message and link; a restored one shows its key as message until
-   it is seen again. Rehearse it with
+   cluster is safe, but there is no reason to. Rehearse it with
    `--into 'check-{index}'` first, which writes scratch indices you can count
    and then delete. See [Operator state](#operator-state) for what is in
    there and what is deliberately not.
@@ -594,7 +593,7 @@ the 153 MB went (2026-12-11, compressed sizes inside the outer archive):
 |---|---|---|
 | `homeserver/volumes/honeypot-arcane_arcane-data.tar.gz` | 108 MB | Arcane's SQLite database (435 MB raw). The project and gitops-sync definitions are a small part of it; 129 MB is `vulnerability_reports`, 38 MB `activity_messages`, 33 MB `vulnerability_scan_items`, 27 MB `vulnerability_scans`, 20 MB `events` |
 | `homeserver/technitium/` | ~119 MB raw | 107 MB `blocklists/` downloads and 8 MB `cache.bin`; no longer collected (this change) |
-| `homeserver/es-operator-state/` | under 1 MB raw since only acknowledged alerts are exported (#5105); it was 33 MB | |
+| `homeserver/es-operator-state/` | 7 MB compressed, nearly all of it the acknowledged alerts (#5385) | |
 | canarytokens redis data | 8 MB | the token definitions |
 | everything else (env, keycloak, repo, vps) | ~15 MB | |
 

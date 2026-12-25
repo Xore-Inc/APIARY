@@ -481,7 +481,7 @@ fi
 # settings runbook claimed a snapshot policy covered them, and no SLM
 # policy has ever existed (docs/BACKUP-ESSENTIALS.md, History).
 #
-# Kilobytes, exported as mapping + NDJSON, so they ride along in an archive
+# A few megabytes, exported as mapping + compressed NDJSON, so they ride along in an archive
 # that already goes to the homeserver USB disk, off this host. The index list and
 # its deliberate exclusions live in the tool, not here.
 #
@@ -767,7 +767,7 @@ Layout:
   homeserver/es-operator-state/
                                dashboard config/users/alert acks and the rest
                                of the operator-state ledger, as mapping +
-                               NDJSON; its own MANIFEST.txt lists what was
+                               compressed NDJSON; its own MANIFEST.txt lists what was
                                captured. Restore with the
                                es-operator-state-backup.py that rides along
                                in repo/scripts/.
@@ -867,7 +867,7 @@ Then read, in this order:
     homeserver/manifest/             what the host looked like
 
 Dashboard state (config, users, alert acknowledgements, the manual IP block
-list) lives in homeserver/es-operator-state/ as NDJSON. Put it back with the
+list) lives in homeserver/es-operator-state/ as compressed NDJSON. Put it back with the
 tool that rides along in the archive, once honeypot-elk is up:
 
     python3 repo/scripts/es-operator-state-backup.py \

@@ -81,7 +81,7 @@ Env:
   ES_PAGE_SIZE         documents per scroll page    (default 500)
   ES_MAX_INDEX_BYTES   per-index cap on the uncompressed documents; the page
                        that crosses it is the last one written and the index
-                       is marked truncated     (default 109051904)
+                       is marked truncated     (default 178257920)
 """
 
 from __future__ import annotations
@@ -165,22 +165,8 @@ LEDGER_INDEXES = tuple(name for name, _ in LEDGER)
 # bare tag would make the backup's HTTP client an unowned mutable input.
 CURL_IMAGE = "ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e"
 
-# Indices of which only the named fields are exported. An alert's message and
-# link are written again by its next observation, the acknowledgement is not;
-# the document holds no name or time of who acknowledged (#5385).
-FIELDS: dict[str, tuple[str, ...]] = {
-    "dashboard-alert-state-v1": (
-        "Acknowledged",
-        "Count",
-        "FirstSeen",
-        "Key",
-        "LastNotified",
-        "LastSeen",
-    ),
-}
-
-# Three times the acknowledged alerts of 2026-12-25 (94,326 documents, 36 MB).
-MAX_INDEX_BYTES = 104 * 1024 * 1024
+# Three times the acknowledged alerts of 2026-12-25 (94,326 documents).
+MAX_INDEX_BYTES = 170 * 1024 * 1024
 # One _bulk request on restore; Elasticsearch refuses more than 100 MB.
 BULK_BYTES = 8 * 1024 * 1024
 
@@ -367,9 +353,6 @@ def export_index(es: Es, index: str, dest: Path, page_size: int, max_bytes: int)
     )
 
     docs = dest / f"{index}.docs.ndjson.gz"
-    search: dict = {"query": ONLY.get(index, {"match_all": {}})}
-    if index in FIELDS:
-        search["_source"] = list(FIELDS[index])
     total = 0
     written = 0
     truncated = False
@@ -380,7 +363,7 @@ def export_index(es: Es, index: str, dest: Path, page_size: int, max_bytes: int)
                 page = es.json_request(
                     "POST",
                     f"/{index}/_search?scroll={SCROLL_KEEPALIVE}&size={page_size}",
-                    search,
+                    {"query": ONLY.get(index, {"match_all": {}})},
                 )
             else:
                 page = es.json_request(
@@ -553,20 +536,14 @@ def documents_file(source: Path, index: str) -> Path | None:
     return None
 
 
-def bulk_bodies(index: str, pairs: list[tuple[str, dict]]) -> Iterator[bytes]:
+def bulk_bodies(pairs: list[tuple[str, dict]]) -> Iterator[bytes]:
     """The documents as `_bulk` bodies of at most BULK_BYTES each."""
     batch: list[bytes] = []
     size = 0
     for doc_id, source in pairs:
-        operation, body = "index", source
-        if index in FIELDS:
-            # An upsert: a document that is there keeps the fields the export
-            # left out; a new one gets them until the alert is seen again.
-            filled = {"Message": source.get("Key", doc_id), "Link": "", **source}
-            operation, body = "update", {"doc": source, "upsert": filled}
         lines = b"".join(
             json.dumps(line, separators=(",", ":"), sort_keys=True).encode() + b"\n"
-            for line in ({operation: {"_id": doc_id}}, body)
+            for line in ({"index": {"_id": doc_id}}, source)
         )
         if batch and size + len(lines) > BULK_BYTES:
             yield b"".join(batch)
@@ -608,7 +585,7 @@ def restore_one(es: Es, index: str, source: Path, template: str) -> tuple[str, i
                 ),
             )
 
-    for body in bulk_bodies(index, pairs):
+    for body in bulk_bodies(pairs):
         response = es.request("POST", f"/{target}/_bulk", body=body, content_type=NDJSON)
         if response.status >= 400:
             return (
