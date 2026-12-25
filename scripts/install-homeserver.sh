@@ -1812,10 +1812,21 @@ step_deploy_runner_group() {
 
   # The stacks carry the number (enrichment's primary group, the dashboard's
   # group_add); a host whose GID differs needs it changed there.
-  local stacks="$REPO_DIR/swarm/stacks"
-  if ! grep -q "user: \"65534:${gid}\"" "$stacks/backend-workers/stack.yml" ||
-    ! grep -q "group_add: \[\"${gid}\"" "$stacks/dashboard/stack.yml"; then
-    echo "$group is GID $gid on this host, but swarm/stacks/backend-workers and swarm/stacks/dashboard name another one; fix them before deploying" >&2
+  # backend-workers is read from apiary-backend, at the commit in modules/lock.json.
+  local workers
+  workers="$(PYTHONPATH="$REPO_DIR/ops/swarm" python3 -B -c '
+import sys
+from pathlib import Path
+
+import module_pins
+
+print(module_pins.stack_text(Path(sys.argv[1]), "backend-workers") or "")' "$REPO_DIR")" || {
+    echo "cannot read the backend-workers stack of apiary-backend at its pinned commit" >&2
+    return 1
+  }
+  if ! grep -q "user: \"65534:${gid}\"" <<<"$workers" ||
+    ! grep -q "group_add: \[\"${gid}\"" "$REPO_DIR/swarm/stacks/dashboard/stack.yml"; then
+    echo "$group is GID $gid on this host, but the stacks backend-workers (apiary-backend) and dashboard name another one; fix them before deploying" >&2
     return 1
   fi
   echo "both stacks use GID $gid ($group)"

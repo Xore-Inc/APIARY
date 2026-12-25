@@ -379,17 +379,8 @@ gap that re-verification is for.
   cd /var/dockge/stacks/ghosts && docker compose up -d ghosts-api
   ```
 - **The default sync file-count limit (500) is easy to exceed with a
-  vendored dependency tree.** `honeypot-dashboard`'s manifest entry sets
-  `maxSyncFiles: 2500` explicitly — headroom carried over from when its
-  build context still included the Go dashboard's vendored tree
-  (`dashboard/vendor/`, exactly 650 tracked files at the #1502 move,
-  re-counted from git history), which exceeded the default back then. That
-  tree is gone with the Go tier itself (#1659) and the synced directory is
-  down to 279 tracked files (re-counted 2026-09-27,
-  `git ls-files arcane/home/honeypot-dashboard`) — under the default
-  again, so the bump is dormant headroom, kept because raising it is an
-  Arcane-side change rather than a repo one. The failure mode itself
-  remains: if a future stack's build context grows a large
+  vendored dependency tree.** It happened with the
+  Go dashboard's vendored tree (650 files), gone since #1659. If a future stack's build context grows a large
   vendored/generated tree, expect the same `file count limit exceeded`
   failure and raise that stack's own `maxSyncFiles` rather than assuming
   the default is enough.

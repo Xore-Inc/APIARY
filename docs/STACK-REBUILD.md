@@ -231,7 +231,7 @@ by the host timer `apiary-manual-blackhole-pull.timer`, signed with the VPS's
 `vps-export` identity, and a reset leaves it alone. On a clean rebuild, issue
 the identity (`issue-service-identity.sh vps-export`), add its line to the
 dashboard's `export-identities`, `--activate` it, then run
-`vps/install-manual-blackhole-pull.sh` (docs/BACKEND-TRUST-BOUNDARY.md, "The
+`vps/install-manual-blackhole-pull.sh` ([BACKEND-TRUST-BOUNDARY.md](https://github.com/Xore-Inc/apiary-backend/blob/main/docs/BACKEND-TRUST-BOUNDARY.md), "The
 VPS export pull's identity"). `suricata-update` is covered separately,
 just below.
 

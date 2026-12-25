@@ -50,21 +50,5 @@ def test_honeypot_stack_count_matches_manifest():
         )
 
 
-def test_maxsyncfiles_bullet_does_not_cite_removed_path():
-    text = DOC_PATH.read_text(encoding="utf-8")
-    # dashboard/vendor/ is gone (#1659) -- fine to mention as history, but
-    # only if the bullet also names the real current directory it replaced
-    # it with, and that directory must actually exist.
-    if "dashboard/vendor/" in text:
-        assert "arcane/home/honeypot-dashboard" in text, (
-            f"{DOC_PATH} still cites the removed dashboard/vendor/ tree "
-            "without pointing at the real current honeypot-dashboard path"
-        )
-        real_path = REPO_ROOT / "arcane" / "home" / "honeypot-dashboard"
-        assert real_path.is_dir(), (
-            f"{DOC_PATH}'s maxSyncFiles bullet points at {real_path}, which does not exist"
-        )
-
-
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
