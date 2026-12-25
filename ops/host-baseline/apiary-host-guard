@@ -6,33 +6,55 @@ deletes, moves, quarantines or changes a file it looks at.
   apiary-host-guard integrity         compare the system files with the baseline
   apiary-host-guard malware [--full]  scan what changed in two days, or everything
   apiary-host-guard show              the open findings (names stay on the host)
-  apiary-host-guard ack integrity|malware   findings looked at, start clean again
+  apiary-host-guard ack integrity --seen ID   accept what `show` listed under ID
+  apiary-host-guard ack malware       findings looked at, start clean again
+  apiary-host-guard announce PATH (--from FILE --mode M | --link TARGET |
+                              --dir --mode M | --backup-of FILE)
+                                      an installer says what it is about to write
 
 A run with open findings exits 1, so the unit alarm (ops/alarms) opens an issue
 that names the unit and nothing else. It stays open until `ack`.
 
 A file that a package update replaced is not a finding: it belongs to an
 installed package and still matches that package's checksum.
+
+A planned install is not a finding either: its installer announced, within the
+last day, the content, mode, owner and link target it was about to write (#5178).
+Anything else, also a later change of an announced file, is a finding. Every
+announcement, planned change and new baseline is logged with its account.
 Settings: /etc/apiary/aide.conf, /etc/apiary/malware-scan.conf. Root only.
 """
 
 import argparse
+import base64
 import datetime
+import gzip
+import hashlib
 import itertools
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import syslog
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import unquote
 
 STATE = Path("/var/lib/apiary-host-guard")
 AIDE_CONF = "/etc/apiary/aide.conf"
 SCAN_CONF = Path("/etc/apiary/malware-scan.conf")
 BATCH = 50_000
+ANNOUNCED_HOURS = 24
+# Under /etc rpm never checks the content of some package files, so no package
+# vouches for them: the account files, the PAM stacks, fstab, hosts, shells.
+# These it cannot check either, but package scripts rebuild them at every update.
+REBUILT = re.compile(
+    r"/etc/(selinux/targeted/(policy|contexts)/|udev/hwdb\.bin$|sgml/|xml/|foomatic/)"
+)
 UNITS = {
     "integrity": ["apiary-file-integrity.service"],
     "malware": ["apiary-malware-scan.service", "apiary-malware-scan-full.service"],
@@ -55,12 +77,35 @@ def load(kind):
     return json.loads(path.read_text()) if path.exists() else {}
 
 
-def finish(kind, found):
-    """Add to the open findings. 1 while any is open."""
-    now = datetime.datetime.now().isoformat(timespec="seconds")
-    known = load(kind)
+def now():
+    return datetime.datetime.now().isoformat(timespec="seconds")
+
+
+def account():
+    return os.environ.get("SUDO_USER") or "root"
+
+
+def note(event, **data):
+    """Who did what to the baseline: kept here and sent to the journal."""
+    entry = {"at": now(), "by": account(), "event": event, **data}
+    with open(STATE / "history.log", "a") as log:
+        log.write(json.dumps(entry) + "\n")
+    syslog.syslog(f"apiary-host-guard: {event} by {entry['by']}: {json.dumps(data)[:900]}")
+
+
+def merge(known, found, states=None):
+    """`found` added to the open findings; with `states`, what each one is now."""
     for name, what in found.items():
-        known.setdefault(name, {"what": what, "first": now})
+        known.setdefault(name, {"what": what, "first": now()})
+    if states is not None:
+        for name, item in known.items():
+            item["state"] = states.get(name, "gone")
+    return known
+
+
+def finish(kind, found, states=None):
+    """Add to the open findings. 1 while any is open."""
+    known = merge(load(kind), found, states)
     if known:
         findings_file(kind).write_text(json.dumps(known, indent=1, sort_keys=True))
         print(f"{len(known)} open finding(s), {len(found)} in this run: apiary-host-guard show")
@@ -72,6 +117,21 @@ def finish(kind, found):
 # --- integrity ----------------------------------------------------------------
 
 
+def unchecked(package):
+    """The package's files under /etc whose content rpm never compares."""
+    rows = run(["rpm", "-q", "--qf", "[%{FILEVERIFYFLAGS} %{FILENAMES}\\n]", package]).stdout
+    return {
+        name
+        for flags, _, name in (row.partition(" ") for row in rows.splitlines())
+        if flags.isdigit()
+        and not int(flags) & 1
+        and name.startswith("/etc/")
+        and not REBUILT.match(name)
+        and os.path.isfile(name)
+        and not os.path.islink(name)
+    }
+
+
 def package_broken(paths):
     """The paths that no installed package vouches for."""
     owner = {}
@@ -81,6 +141,7 @@ def package_broken(paths):
             owner[path] = out.stdout.split()[0]
     altered = set()
     for package in sorted(set(owner.values())):
+        altered |= unchecked(package)
         for line in run(
             ["rpm", "-V", "--nomtime", "--nodeps", package], ok=None
         ).stdout.splitlines():
@@ -92,28 +153,189 @@ def real(path):
     return os.path.realpath(path)
 
 
-def integrity():
-    out = run(["aide", "--config", AIDE_CONF, "--check"], ok=range(8))
+def database_states(path, wanted):
+    """'mode uid gid sha256 link-target' of the wanted paths, as one aide pass wrote them."""
+    states, columns = {}, []
+    with gzip.open(path, "rt", errors="surrogateescape") as database:
+        for line in database:
+            fields = line.split()
+            if line.startswith("@@db_spec"):
+                columns = fields[1:]
+            elif columns and fields and not line.startswith(("#", "@@")):
+                row = dict(zip(columns, fields))  # noqa: B905 - Python 3.9 on the Rocky 9 host
+                name = unquote(row["name"], errors="surrogateescape")
+                if name in wanted:
+                    states[name] = " ".join(
+                        unquote(row.get(key, "0"), errors="surrogateescape")
+                        for key in ("perm", "uid", "gid", "sha256", "lname")
+                    )
+    return states
+
+
+def checksum(data):
+    return base64.b64encode(hashlib.sha256(data).digest()).decode()
+
+
+def disk_state(path):
+    """The same line for what is on the disk now."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return "gone"
+    digest = link = "0"
+    if stat.S_ISREG(info.st_mode):
+        digest = checksum(Path(path).read_bytes())
+    elif stat.S_ISLNK(info.st_mode):
+        link = os.readlink(path)
+    return f"{info.st_mode:o} {info.st_uid} {info.st_gid} {digest} {link}"
+
+
+def announcements():
+    """The announcements of the last day, oldest first. A damaged list counts as none."""
+    limit = (datetime.datetime.now() - datetime.timedelta(hours=ANNOUNCED_HOURS)).isoformat()
+    listed = {}
+    try:
+        for line in (STATE / "announced.jsonl").read_text().splitlines():
+            row = json.loads(line)
+            if not all(
+                isinstance(row[key], str) for key in ("path", "before", "after", "at", "by")
+            ):
+                raise ValueError("not an announcement")
+            if row["at"] >= limit:
+                listed.setdefault(row["path"], []).append(row)
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    return listed
+
+
+def chain(start, rows):
+    """The states that announced writes lead to from `start`, in order."""
+    states = [start]
+    for row in rows:
+        if row["before"] == states[-1]:
+            states.append(row["after"])
+    return states
+
+
+def announce(path, source=None, mode=None, link=None, folder=False, backup_of=None):
+    """Note what an installer is about to write at `path`."""
+    if not os.path.isabs(path) or os.path.normpath(path) != path or "\n" in path:
+        raise SystemExit(f"not a plain absolute path: {path!r}")
+    if sum((source is not None, link is not None, folder, backup_of is not None)) != 1:
+        raise SystemExit("one of --from, --link, --dir or --backup-of")
+    if (mode is None) == (source is not None or folder):
+        raise SystemExit("--mode goes with --from and --dir, and only with them")
+    extra = {}
+    if source is not None:
+        # Never "whatever is there now": the content comes from another file.
+        if os.path.exists(path) and os.path.samefile(source, path):
+            raise SystemExit("the source is the destination")
+        data = Path(source).read_bytes()
+        after = f"{stat.S_IFREG | int(mode, 8):o} 0 0 {checksum(data)} 0"
+    elif link is not None:
+        after = f"{stat.S_IFLNK | 0o777:o} 0 0 0 {link}"
+    elif folder:
+        after = f"{stat.S_IFDIR | int(mode, 8):o} 0 0 0 0"
+    else:
+        after = disk_state(backup_of)
+        if not after.startswith("100") or os.path.realpath(backup_of) == os.path.realpath(path):
+            raise SystemExit(f"--backup-of needs another regular file: {backup_of}")
+        extra = {"backup_of": os.path.abspath(backup_of)}
+    row = {"path": path, "before": disk_state(path), "after": after, "at": now(), "by": account()}
+    with open(STATE / "announced.jsonl", "a") as listed:
+        listed.write(json.dumps({**row, **extra}) + "\n")
+    note("announce", path=path, after=after, **extra)
+    return 0
+
+
+def planned(paths, states, baseline, listed):
+    """The paths whose present state an announced write explains, with who announced it."""
+    explained = {}
+    for path in paths:
+        rows, state = listed.get(path, []), states.get(path, "gone")
+        # The newest announcement counts, and it has to be reached from the
+        # baseline: a change before or after the install breaks the chain.
+        if not rows or rows[-1]["after"] != state:
+            continue
+        if chain(baseline.get(path, "gone"), rows)[-1] != state:
+            continue
+        original = rows[-1].get("backup_of")
+        if original:
+            # A way-back copy holds what the original was or was announced to be.
+            held = chain(baseline.get(original, "gone"), listed.get(original, []))
+            if state.split()[3] not in {known.split()[3] for known in held if known != "gone"}:
+                continue
+        explained[path] = rows[-1]["by"]
+    return explained
+
+
+def compare():
+    """One pass of aide: what differs, and the baseline that pass would become.
+
+    Returns the findings, the planned changes, whether anything differs at all
+    and the state of every listed or open path, all from that one pass."""
+    new, old = STATE / "aide.db.new.gz", STATE / "aide.db.gz"
+    new.unlink(missing_ok=True)
+    out = run(["aide", "--config", AIDE_CONF, "--update"], ok=range(8))
     report = json.loads(out.stdout) if out.stdout.strip() else {}
+    known = load("integrity")
+    listed = announcements()
+    reported = {p for key in ("added", "changed", "removed") for p in report.get(key, {})}
+    wanted = reported | set(known) | {r.get("backup_of") for rows in listed.values() for r in rows}
+    states, baseline = database_states(new, wanted), database_states(old, wanted)
     found = {}
     for key in ("added", "changed"):
         paths = list(report.get(key, {}))
+        if missing := [p for p in paths if p not in states]:
+            raise SystemExit(f"{len(missing)} path(s) are not in the database aide wrote")
         for path in package_broken(paths):
             found[path] = key
-    # What a package update took away is not in any package any more. Under /etc
-    # and in the key folders a missing file is always worth a look.
+    # What a package update took away is not in any package any more. Under /etc,
+    # in the key folders and in /usr/local a missing file is always worth a look.
     for path in report.get("removed", {}):
-        if not path.startswith(("/usr/", "/boot/")):
+        if path.startswith("/usr/local/") or not path.startswith(("/usr/", "/boot/")):
             found[path] = "removed"
-    code = finish("integrity", found)
-    if out.returncode and not found:
-        rebase()  # package updates only
+    # An announcement never takes back a finding that is already open.
+    explained = planned([p for p in found if p not in known], states, baseline, listed)
+    for path in explained:
+        del found[path]
+    return found, explained, out.returncode != 0, states
+
+
+def adopt():
+    (STATE / "aide.db.new.gz").replace(STATE / "aide.db.gz")
+
+
+def record_planned(explained, states):
+    if explained:
+        print(f"{len(explained)} planned change(s), announced by their installers:")
+        for path, by in sorted(explained.items()):
+            print(f"  {path} ({by})")
+        note("planned", files={p: [states.get(p, "gone"), by] for p, by in explained.items()})
+
+
+def integrity():
+    found, explained, differs, states = compare()
+    record_planned(explained, states)
+    code = finish("integrity", found, states)
+    if differs and not found:
+        adopt()  # package updates and planned installs only
+        note("baseline", reason="nothing unexplained")
+    else:
+        (STATE / "aide.db.new.gz").unlink(missing_ok=True)
     return code
+
+
+def seen_id(findings):
+    """One name for a set of findings and the state each was seen in."""
+    rows = sorted((p, i["what"], i.get("state", "")) for p, i in findings.items())
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16]
 
 
 def rebase():
     run(["aide", "--config", AIDE_CONF, "--init"])
     (STATE / "aide.db.new.gz").replace(STATE / "aide.db.gz")
+    note("baseline", reason="init")
 
 
 # --- malware ------------------------------------------------------------------
@@ -215,20 +437,32 @@ def malware(full):
     return finish("malware", {})
 
 
-def ack(kind):
-    if kind == "integrity":
-        rebase()
+def ack(kind, seen=None):
     findings = findings_file(kind)
-    if findings.exists():
-        with open(STATE / "acknowledged.log", "a") as log:
-            entry = {
-                "at": datetime.datetime.now().isoformat(timespec="seconds"),
-                "by": os.environ.get("SUDO_USER", "root"),
-                "kind": kind,
-                "findings": load(kind),
-            }
-            log.write(json.dumps(entry) + "\n")
-        findings.unlink()
+    if kind == "integrity":
+        # The baseline becomes what this pass saw, and this pass must have seen
+        # exactly what the caller was shown: nothing new, nothing changed again.
+        found, explained, _, states = compare()
+        open_now = merge(load(kind), found, states)
+        if open_now and seen != seen_id(open_now):
+            record_planned(explained, states)
+            findings.write_text(json.dumps(open_now, indent=1, sort_keys=True))
+            (STATE / "aide.db.new.gz").unlink(missing_ok=True)
+            for name, item in sorted(open_now.items()):
+                print(f"  {item['what']} {name}")
+            print(f"not acknowledged: {len(open_now)} open finding(s). After looking at them:")
+            print(f"  apiary-host-guard ack integrity --seen {seen_id(open_now)}")
+            return 1
+        record_planned(explained, states)
+        adopt()
+    else:
+        open_now = load(kind)
+    # Also with nothing open: a new baseline is never taken without a record.
+    entry = {"at": now(), "by": account(), "kind": kind, "findings": open_now}
+    with open(STATE / "acknowledged.log", "a") as log:
+        log.write(json.dumps(entry) + "\n")
+    note("ack", kind=kind, findings=len(open_now))
+    findings.unlink(missing_ok=True)
     for unit in UNITS[kind]:
         subprocess.run(["systemctl", "reset-failed", unit], stderr=subprocess.DEVNULL)
     return 0
@@ -242,7 +476,16 @@ def main():
     for name in ("init", "integrity", "show"):
         sub.add_parser(name)
     sub.add_parser("malware").add_argument("--full", action="store_true")
-    sub.add_parser("ack").add_argument("kind", choices=sorted(UNITS))
+    acknowledge = sub.add_parser("ack")
+    acknowledge.add_argument("kind", choices=sorted(UNITS))
+    acknowledge.add_argument("--seen", help="the id of the findings `show` listed")
+    say = sub.add_parser("announce")
+    say.add_argument("path")
+    say.add_argument("--from", dest="source")
+    say.add_argument("--mode")
+    say.add_argument("--link")
+    say.add_argument("--dir", dest="folder", action="store_true")
+    say.add_argument("--backup-of")
     args = parser.parse_args()
 
     os.umask(0o077)
@@ -259,8 +502,13 @@ def main():
     if args.command == "malware":
         return malware(args.full)
     if args.command == "ack":
-        return ack(args.kind)
-    print(json.dumps({kind: load(kind) for kind in UNITS}, indent=1))
+        return ack(args.kind, args.seen)
+    if args.command == "announce":
+        return announce(args.path, args.source, args.mode, args.link, args.folder, args.backup_of)
+    shown = {kind: load(kind) for kind in UNITS}
+    if shown["integrity"]:
+        shown["integrity_seen"] = seen_id(shown["integrity"])
+    print(json.dumps(shown, indent=1))
     return 0
 
 

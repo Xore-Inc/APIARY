@@ -16,11 +16,16 @@ set -euo pipefail
 }
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 systemd=/etc/systemd/system
+# shellcheck source=scripts/lib/announce.sh
+. "$here/../../scripts/lib/announce.sh"
 
 put() { # MODE SOURCE TARGET
   if [[ -e $3 && ! -e $3.before-apiary ]] && ! cmp -s "$2" "$3" && [[ $3 == /etc/dnf/* || $3 == /etc/security/* ]]; then
+    announce "$3.before-apiary" --backup-of "$3"
     cp -p "$3" "$3.before-apiary"
   fi
+  [[ -d ${3%/*} ]] || announce "${3%/*}" --dir --mode 0755
+  announce "$3" --from "$2" --mode "$1"
   install -D -m "$1" "$2" "$3"
   restorecon "$3"
 }
@@ -44,6 +49,7 @@ units() {
     put 0644 "$here/units/$unit.timer" "$systemd/$unit.timer"
   done
   systemctl daemon-reload
+  announce_enable "${@/%/.timer}"
   systemctl enable --now "${@/%/.timer}"
 }
 

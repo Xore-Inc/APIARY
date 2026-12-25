@@ -40,6 +40,10 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 repo_dir=$(cd -- "$script_dir/.." && pwd)
 libexec=/usr/local/libexec
+# shellcheck source=scripts/lib/announce.sh
+. "$script_dir/lib/announce.sh"
+stamp=$(mktemp)
+trap 'rm -f "$stamp"' EXIT
 install -d -m 0755 -o root -g root "$libexec"
 # source file : installed name
 for pair in "$script_dir/backup-honeypot.sh:apiary-backup-honeypot.sh" \
@@ -52,8 +56,9 @@ for pair in "$script_dir/backup-honeypot.sh:apiary-backup-honeypot.sh" \
   }
   mode=0755
   [[ $dst == *task-container.sh ]] && mode=0644
-  install -m "$mode" -o root -g root "$src" "$dst"
-  sha256sum "$src" | cut -d' ' -f1 | install -m 0644 -o root -g root /dev/stdin "$dst.src-sha256"
+  put "$mode" "$src" "$dst"
+  sha256sum "$src" | cut -d' ' -f1 >"$stamp"
+  put 0644 "$stamp" "$dst.src-sha256"
   command -v restorecon >/dev/null && restorecon "$dst" 2>/dev/null || true
 done
 # The old in-place run is gone; say so if something still points at it.
@@ -62,13 +67,14 @@ if [[ -f /etc/default/honeypot-backup ]] && ! grep -q '^REPO_DIR=' /etc/default/
 fi
 
 for unit in backup-honeypot.service backup-honeypot.timer; do
-  install -m 0644 -o root -g root "$script_dir/$unit" "/etc/systemd/system/$unit"
+  put 0644 "$script_dir/$unit" "/etc/systemd/system/$unit"
 done
 
 install -d -m 0700 -o root -g root /opt/backups/honeypot
 
 systemctl daemon-reload
 systemctl reset-failed backup-honeypot.service 2>/dev/null || true
+announce_enable backup-honeypot.timer
 systemctl enable --now backup-honeypot.timer
 
 echo "backup-honeypot.timer installed and enabled -- daily, +/-30m random delay."

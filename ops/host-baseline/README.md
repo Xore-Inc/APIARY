@@ -44,11 +44,30 @@ only.
 
 ```bash
 sudo /usr/local/libexec/apiary-host-guard show
-sudo /usr/local/libexec/apiary-host-guard ack integrity    # or: malware
+sudo /usr/local/libexec/apiary-host-guard ack integrity --seen ID    # or: ack malware
 ```
 
-`ack integrity` takes the current files as the new baseline, so look first. Do it
-after a planned change of system files as well. A file replaced by a package
+`ack integrity` takes the current files as the new baseline, so look first. It
+needs the `integrity_seen` id that `show` printed (or that a refused `ack`
+printed): it checks once more and accepts only if nothing is new and nothing
+listed changed again. Every baseline is logged with its account in
+`/var/lib/apiary-host-guard/acknowledged.log` and `history.log`, also with
+nothing open.
+
+### Planned installs announce their files (#5178)
+
+The installers call `apiary-host-guard announce` before they write (the helper is
+`scripts/lib/announce.sh`). A change is then listed as planned and does not fail
+the run, if it is exactly what was announced within the last day: content, mode,
+owner, link target, and reached from the baseline through announced writes only.
+So a change before or after an install, an earlier version put back by hand, or
+an added setuid bit is still a finding, and a finding that is already open stays.
+Changes made by hand announce nothing and are reported. What this does not do:
+whoever is root can announce, acknowledge or replace the check itself, and an
+installer run from a changed checkout announces the changed file. File
+capabilities and extended attributes are not watched at all.
+
+After a planned change that announced nothing, look and acknowledge as above. A file replaced by a package
 update is not reported: it still matches its package. The scanner never deletes,
 moves or changes a file. Do not delete a finding either before it is clear what it
 is ([`docs/INCIDENT-PLAN.md`](../../docs/INCIDENT-PLAN.md)).

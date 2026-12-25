@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """SSH policy, SSH guard, file checks and the weekly report of the hosts."""
 
+import gzip
 import importlib.machinery
 import importlib.util
 import json
@@ -197,6 +198,120 @@ class HostGuard(unittest.TestCase):
             answers.append(None)
             with self.assertRaisesRegex(SystemExit, "no complete full scan"):
                 self.scan(state, clamscan)
+
+
+def state(content, mode="100644"):
+    return f"{mode} 0 0 {content} 0"
+
+
+def said(before, after, **extra):
+    return {"before": before, "after": after, "at": "2026-12-25T00:00:00", "by": "root", **extra}
+
+
+class AnnouncedInstalls(unittest.TestCase):
+    """#5178: only the exact announced write is planned."""
+
+    def planned(self, now_state, rows, base=None, path="/etc/x", **other):
+        listed = {path: rows, **other.get("listed", {})}
+        baseline = {path: base or state("v0"), **other.get("baseline", {})}
+        return path in FILES.planned([path], {path: now_state}, baseline, listed)
+
+    def test_the_announced_content_and_mode(self):
+        rows = [said(state("v0"), state("v1"))]
+        self.assertTrue(self.planned(state("v1"), rows))
+        self.assertFalse(self.planned(state("v1", "104644"), rows), "setuid on top")
+        self.assertFalse(self.planned(state("evil"), rows), "changed after the install")
+        self.assertFalse(self.planned(state("v1"), []), "nothing announced")
+
+    def test_installs_in_a_row_and_no_way_back_by_hand(self):
+        rows = [
+            said(state("v0"), state("v1")),
+            said(state("v1"), state("v2")),
+            said(state("v2"), state("v3")),
+        ]
+        self.assertTrue(self.planned(state("v3"), rows))
+        self.assertFalse(self.planned(state("v1"), rows), "an earlier announced version")
+        self.assertTrue(self.planned(state("v3"), rows, base=state("v2")), "checked in between")
+
+    def test_an_install_over_a_changed_file(self):
+        self.assertFalse(self.planned(state("v1"), [said(state("evil"), state("v1"))]))
+
+    def test_a_backup_copy_holds_only_what_the_original_was(self):
+        original = [said(state("v0"), state("v1"))]
+        for content, expected in (("v0", True), ("v1", True), ("evil", False)):
+            rows = [said("gone", state(content), backup_of="/etc/o")]
+            got = self.planned(
+                state(content),
+                rows,
+                base="gone",
+                listed={"/etc/o": original},
+                baseline={"/etc/o": state("v0")},
+            )
+            self.assertEqual(got, expected, content)
+
+    def test_announce_takes_a_source_never_the_file_itself(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(FILES, "STATE", Path(folder)),
+            mock.patch.object(FILES.syslog, "syslog"),
+        ):
+            source, target = Path(folder, "source"), Path(folder, "target")
+            source.write_text("new")
+            target.write_text("old")
+            for bad in (
+                {"path": str(target), "source": str(target), "mode": "644"},
+                {"path": "relative", "source": str(source), "mode": "644"},
+                {"path": str(target), "source": str(source)},
+                {"path": str(target), "source": str(source), "mode": "644", "link": "/x"},
+                {"path": str(target), "backup_of": str(target)},
+            ):
+                with self.assertRaises(SystemExit, msg=bad):
+                    FILES.announce(**bad)
+            FILES.announce(str(target), source=str(source), mode="0644")
+            row = FILES.announcements()[str(target)][0]
+            self.assertEqual(row["before"], FILES.disk_state(str(target)))
+            self.assertEqual(row["after"], state(FILES.checksum(b"new")))
+            listed = Path(folder, "announced.jsonl")
+            listed.write_text(listed.read_text().replace(row["at"], "2000-01-01T00:00:00"))
+            self.assertEqual(FILES.announcements(), {}, "older than a day")
+            listed.write_text(json.dumps(row) + "\n{broken\n")
+            self.assertEqual(FILES.announcements(), {}, "a damaged list")
+
+    def test_states_come_from_the_database_of_the_pass(self):
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder, "db.gz")
+            with gzip.open(database, "wt") as out:
+                out.write(
+                    "@@begin_db\n# x\n@@db_spec name lname perm uid gid inode attr sha256\n"
+                    "/etc/a%20b 0 100644 0 0 7 1 abc=\n/etc/l /x%20y 120777 0 0 8 1 0\n@@end_db\n"
+                )
+            self.assertEqual(
+                FILES.database_states(database, {"/etc/a b", "/etc/l"}),
+                {"/etc/a b": state("abc="), "/etc/l": "120777 0 0 0 /x y"},
+            )
+
+    def test_ack_takes_only_what_was_shown(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(FILES, "STATE", Path(folder)),
+            mock.patch.object(FILES.syslog, "syslog"),
+            mock.patch.object(FILES.subprocess, "run"),
+            mock.patch.object(FILES, "adopt") as adopt,
+            mock.patch.object(FILES, "compare") as compare,
+        ):
+            compare.return_value = ({"/etc/a": "changed"}, {}, True, {"/etc/a": state("v1")})
+            self.assertEqual(FILES.ack("integrity"), 1, "nothing was shown yet")
+            seen = FILES.seen_id(FILES.load("integrity"))
+            compare.return_value = ({"/etc/a": "changed"}, {}, True, {"/etc/a": state("v2")})
+            self.assertEqual(FILES.ack("integrity", seen), 1, "it changed again")
+            adopt.assert_not_called()
+            seen = FILES.seen_id(FILES.load("integrity"))
+            self.assertEqual(FILES.ack("integrity", seen), 0)
+            adopt.assert_called_once()
+            compare.return_value = ({}, {}, False, {})
+            self.assertEqual(FILES.ack("integrity"), 0)
+            lines = Path(folder, "acknowledged.log").read_text().splitlines()
+            self.assertEqual([len(json.loads(x)["findings"]) for x in lines], [1, 0])
 
 
 class WeeklyReport(unittest.TestCase):
