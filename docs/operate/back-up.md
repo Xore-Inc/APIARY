@@ -41,6 +41,7 @@ Do this before you replace a disk, reinstall a host or change accounts. To see w
 | `homeserver/env/`, `homeserver/secrets/` | Settings and secret files of the stacks |
 | `homeserver/etc-apiary/`, `homeserver/backend-tls/` | Identities, certificates, the users of Elasticsearch, keys for outside services |
 | `homeserver/swarm-secrets/`, `vps/swarm-secrets/` | The values of the Swarm secrets, one file each |
+| `homeserver/etc-apiary-rules-publish/` | Catalogue and deny list of the rules publisher, without its token |
 | `homeserver/keycloak/` | All accounts, as a database dump |
 | `homeserver/es-operator-state/` | What people entered in the dashboard, see below |
 | `homeserver/volumes/` | Dashboard state, Arcane, EveBox, canarytokens |
