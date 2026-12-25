@@ -31,6 +31,7 @@
   "vps-suricata_disable_conf_v1": "8c33dcfcfd039602ece4e82e92fc66ea6951880b1d35ad44d31475c7cee05e8f",
   "vps-suricata_log_maintenance_script_v1": "950a24dfc655a924c87c2042fd79af939214ce4652f8bf7fb951b5744805b06a",
   "vps-suricata_refresh_script_v1": "b73e45b03a00a8cfaa554bc4ba757a5c038b86600062defbead580bfc83ccaf1",
+  "vps-suricata_refresh_script_v2": "0b3e608d0f0e54aa69d3dd86006f3d74c16816a697ad174948128d8c668d49c1",
   "vps-suricata_rules_ics_v1": "5eeb47ef1847cfe0a4731b4e2c2c435df7ab56f65c3904e533ed0a1c4bec4748",
   "vps-suricata_rules_scan_v1": "38b65601cfcbb855e3d489e12bba0ab7d34db027dbc0b6205d294dce5a21b78a",
   "vps-suricata_rules_web_v1": "e0937f248bac1cd7451486c2b22ff567b32adb2d251f9f8fa41e9150f6bf0ed5",
