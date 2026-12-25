@@ -26,7 +26,9 @@ Every module generates a `platform.json`. `modules/<repo>.json` is a copy of it,
 - portbridge's `RULES` and the public ports of the VPS firewall,
 - two marked regions of `filebeat.yml`, with a new config version when they change,
 - `modules/sensor-catalog.json`, the sensor catalog; apiary-backend pins a copy of it,
-- the commit whose personas and snare page `honeypot-init` uses.
+- the commit whose personas and snare page `honeypot-init` uses,
+- the generated sensor and stack pages of the documentation (`site/scripts/reference.py`,
+  run by `update`).
 
 Don't edit these by hand. A port that belongs to a stack in this repository goes outside the
 marked regions, as before.
