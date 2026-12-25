@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from ipaddress import ip_network
 from pathlib import Path
 from unittest import mock
@@ -124,6 +125,26 @@ class SshGuard(unittest.TestCase):
 
 
 class HostGuard(unittest.TestCase):
+    def test_only_what_rpm_compares_is_vouched_for(self):
+        g = load("ops/host-baseline/apiary-host-guard")
+        rows = {
+            "compared": ["-1 0 /etc/file", "-1 0 /etc/link", "-2 0 /etc/link"],
+            "not compared": [
+                "-1 64 /etc/file",  # ghost
+                "-1 64 /etc/link",  # ghost
+                "-2 0 /etc/file",  # no digest bit
+                "-5 0 /etc/link",  # no link bit
+            ],
+        }
+        kinds = {"islink": "/etc/link", "isfile": "/etc/file"}
+        with unittest.mock.patch.multiple(
+            os.path, **{f: lambda p, at=at: p == at for f, at in kinds.items()}
+        ):
+            for expected, listed in rows.items():
+                for row in listed:
+                    g.run = lambda cmd, row=row: subprocess.CompletedProcess(cmd, 0, row)
+                    self.assertEqual(bool(g.unchecked("p")), expected != "compared", row)
+
     def test_no_command_can_change_a_scanned_file(self):
         source = (ROOT / "ops/host-baseline/apiary-host-guard").read_text()
         self.assertNotRegex(source, r"--(remove|move|copy)\b")

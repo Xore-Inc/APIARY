@@ -68,7 +68,11 @@ installer run from a changed checkout announces the changed file. File
 capabilities and extended attributes are not watched at all.
 
 After a planned change that announced nothing, look and acknowledge as above. A file replaced by a package
-update is not reported: it still matches its package. The scanner never deletes,
+update is not reported: it still matches its package. Where `rpm` compares
+nothing (`%ghost` files such as `fstab`, `hostname`, `crypttab` or the PAM links,
+and configuration it skips, such as the account files), a change is reported
+even after an update. The extracted certificate bundles are the exception: they
+are taken on the package's word, and a new trust anchor is reported as a new file. The scanner never deletes,
 moves or changes a file. Do not delete a finding either before it is clear what it
 is ([`docs/INCIDENT-PLAN.md`](../../docs/INCIDENT-PLAN.md)).
 
