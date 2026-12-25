@@ -311,6 +311,52 @@ def decoy_event_arrived(check: dict, sent: datetime) -> bool:
     return data["hits"]["total"]["value"] > 0
 
 
+def old_enough(sends: list[dict], now: datetime) -> list[dict]:
+    """The sends whose event has had its time to arrive."""
+    limit = timedelta(minutes=DECOY_EVENT_MIN)
+    return [s for s in sends if now - datetime.fromisoformat(s["at"]) >= limit]
+
+
+def unrecorded(state: dict, now: datetime) -> list[str]:
+    """The decoys that answered since the last check that left an event."""
+    answered = [
+        (send["at"], name)
+        for name, check in state.get("decoys", {}).items()
+        for send in old_enough(check["sends"], now)
+        if send["ok"]
+    ]
+    names: list[str] = []
+    for at, name in sorted(answered, reverse=True):
+        if decoy_event_arrived(state["decoys"][name], datetime.fromisoformat(at)):
+            break
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def decoy_findings(now: datetime) -> list[str]:
+    """What the decoy check has to report; stops the sender if our events get lost.
+
+    Two different decoys answering with no event since the last one that left an
+    event most likely means our public address changed: the pipeline would then
+    count our own requests as a visitor's. A `hold` file stops the sender until
+    somebody looks and removes it.
+    """
+    hold = os.path.join(os.path.dirname(DECOY_STATE), "hold")
+    if not os.path.exists(hold):
+        state = decoy_state()
+        lost = unrecorded(state, now)
+        if len(lost) < 2:
+            return missed_decoys(state, now)
+        with open(hold, "w", encoding="utf-8") as fh:
+            fh.write(
+                f"{now.isoformat(timespec='seconds')}: {', '.join(sorted(lost))} answered, "
+                f"but no event in {DECOY_INDEX}\n"
+            )
+    with open(hold, encoding="utf-8") as fh:
+        return [f"decoy check: on hold, nothing is sent: {fh.read().strip()}"]
+
+
 def missed_decoys(state: dict, now: datetime) -> list[str]:
     """One finding per decoy whose last two checks both failed, in either way."""
     if not state:
@@ -320,13 +366,8 @@ def missed_decoys(state: dict, now: datetime) -> list[str]:
         return [f"decoy check: the sender has not run since {state['updated']}"]
     findings = []
     for name, check in sorted(state["decoys"].items()):
-        old_enough = [
-            send
-            for send in check["sends"]
-            if now - datetime.fromisoformat(send["at"]) >= timedelta(minutes=DECOY_EVENT_MIN)
-        ]
         misses = []
-        for send in reversed(old_enough[-2:]):
+        for send in reversed(old_enough(check["sends"], now)[-2:]):
             if not send["ok"]:
                 misses.append(f"expected {check['expected']}, got {send['got']} at {send['at']}")
             elif not decoy_event_arrived(check, datetime.fromisoformat(send["at"])):
@@ -391,7 +432,7 @@ def main() -> int:
         snapshots = page_snapshots()
         kinds = [(index, kind_hours(index, field)) for index, field in KIND_SOURCES]
         writers = dead_writers(zeek_errors())
-        missed = missed_decoys(decoy_state(), datetime.now(UTC))
+        missed = decoy_findings(datetime.now(UTC))
     except Exception as exc:  # noqa: BLE001 -- surfaced as a failure, never a clean run
         print(f"sensor-freshness-watch: FAILED: cannot read Elasticsearch: {exc}")
         return 1

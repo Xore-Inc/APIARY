@@ -726,13 +726,21 @@ own="decoy-check-v1-2026.12.01 -"
 for shipped in \
   '"honeypot":{"sensor":"multipot","src_ip":"203.0.113.250","port":6379}' \
   '"suricata":{"eve":{"event_type":"flow","src_ip":"203.0.113.250","src_port":4000,"dest_ip":"198.51.100.1","dest_port":502}}' \
-  '"portbridge":{"src_ip":"203.0.113.250","dst_port":502}'; do
+  '"portbridge":{"src_ip":"203.0.113.250","port":502}' \
+  '"honeypot":{"sensor":"cowrie","src_ip":"203.0.113.250","dst_port":2222}'; do
   result="$(simulate_index "{$when,$shipped}")"
   [ "$result" = "$own" ] || fail "an event of the decoy check was not moved (got: '$result')"
 done
 result="$(simulate_index "{$when,\"honeypot\":{\"sensor\":\"multipot\",\"src_ip\":\"203.0.113.251\",\"port\":6379}}")"
 [ "$result" = "usual 203.0.113.251" ] ||
   fail "a neighbouring address was treated as our own check (got: '$result')"
+# The same address on a port no decoy check asks stays where it is: an alert
+# about our own administration traffic must not vanish.
+result="$(simulate_index "{$when,\"suricata\":{\"eve\":{\"event_type\":\"alert\",\"src_ip\":\"203.0.113.250\",\"src_port\":4000,\"dest_ip\":\"198.51.100.1\",\"dest_port\":2222}}}")"
+case "$result" in
+  "usual "*) ;;
+  *) fail "traffic to a port that is no decoy was moved (got: '$result')" ;;
+esac
 pass "the decoy check's events have their own index, everything else stays"
 
 echo

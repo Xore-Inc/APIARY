@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 import socket
 import sys
 import threading
@@ -218,3 +219,80 @@ def test_a_web_request_names_the_address_it_goes_to():
     with mock.patch.object(check.socket, "create_connection", return_value=sock):
         check.ask(check.DECOYS["web"], "192.0.2.10")
     assert b"\r\nHost: 192.0.2.10\r\n" in sent[0]
+
+
+def test_the_pipeline_moves_exactly_the_ports_the_check_asks():
+    setup = (REPO / "arcane/home/honeypot-init/analysis/elasticsearch-setup.sh").read_text()
+
+    def listed(name):
+        return set(json.loads(re.search(rf'"{name}": (\[[^]]*\])', setup)[1]))
+
+    public = {str(d.port) for d in check.DECOYS.values()}
+    inner = {str(d.event_port) for d in check.DECOYS.values()} - public
+    assert listed("probe_ports") == public
+    assert listed("probe_sensor_ports") == inner
+
+
+def two_decoys(*sends) -> dict:
+    state = state_of()
+    modbus = state["decoys"]["modbus"]
+    state["decoys"] = {
+        name: {
+            **modbus,
+            "sends": [{"at": stamp(ago), "ok": True, "got": "x"} for n, ago in sends if n == name],
+        }
+        for name in ("modbus", "ssh")
+    }
+    return state
+
+
+def findings(tmp_path, state: dict, recorded) -> list[str]:
+    """`recorded(minutes_ago)` says whether that send left an event."""
+
+    def arrived(_check, sent):
+        return recorded(int((NOW - sent).total_seconds() // 60))
+
+    (tmp_path / "state.json").write_text(json.dumps(state))
+    with (
+        mock.patch.object(watch, "DECOY_STATE", str(tmp_path / "state.json")),
+        mock.patch.object(watch, "decoy_event_arrived", side_effect=arrived),
+    ):
+        return watch.decoy_findings(NOW)
+
+
+def test_two_decoys_without_events_put_the_sender_on_hold(tmp_path):
+    state = two_decoys(("modbus", 90), ("ssh", 40), ("modbus", 20))
+    found = findings(tmp_path, state, lambda ago: ago >= 90)
+    assert len(found) == 1 and "on hold" in found[0] and "modbus, ssh" in found[0]
+    assert (tmp_path / "hold").exists()
+    # Stays on hold, whatever arrives later.
+    assert "on hold" in findings(tmp_path, state, lambda ago: True)[0]
+
+
+def test_one_silent_decoy_is_a_finding_and_no_hold(tmp_path):
+    state = two_decoys(("modbus", 90), ("ssh", 40), ("modbus", 20))
+    found = findings(tmp_path, state, lambda ago: ago in (40, 90))
+    assert not (tmp_path / "hold").exists()
+    assert found == []
+    state = two_decoys(("ssh", 100), ("modbus", 90), ("modbus", 20))
+    found = findings(tmp_path, state, lambda ago: ago == 100)
+    assert len(found) == 1 and "decoy check modbus" in found[0]
+    assert not (tmp_path / "hold").exists()
+
+
+def test_a_held_sender_sends_nothing_and_starts_clean(tmp_path):
+    conf, state = tmp_path / "conf", tmp_path / "state.json"
+    conf.write_text("target = 192.0.2.1\nenabled = modbus\n")
+    state.write_text(json.dumps(state_of((70, True))))
+    (tmp_path / "hold").write_text("why\n")
+    with (
+        mock.patch.object(check, "CONF", str(conf)),
+        mock.patch.object(check, "STATE", str(state)),
+        mock.patch.object(check, "one_check") as asked,
+    ):
+        check.main()
+        assert not asked.called
+        assert json.loads(state.read_text())["decoys"]["modbus"]["sends"] == []
+        conf.unlink()
+        check.main()
+    assert not state.exists() and not (tmp_path / "hold").exists()

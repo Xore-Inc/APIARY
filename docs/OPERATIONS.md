@@ -279,7 +279,16 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
   random order). The watch reports a decoy whose last two checks had no right
   answer, or no event in `decoy-check-v1-*` within 10 minutes, with its name,
   port, what was expected and what came. Those events have an index family of
-  their own, so no statistic, alert, model or export reads them.
+  their own, so no statistic, alert, model or export reads them. The index rule
+  goes by sender address and decoy port: every request of ours from that
+  address to a decoy port lands there, a hand-made test included; its traffic
+  to other ports stays in the usual indices.
+
+  When two different decoys answer but leave no event, the watch puts
+  `/var/lib/apiary-decoy-check/hold` and the sender stops, because the usual
+  cause is that our public address changed and the requests would be counted as
+  a visitor's. Look at the finding, update the address in both places below if
+  it changed, then remove the `hold` file.
 
   Switch on, in this order:
   1. Roles: `scripts/es-security-provision.py` from the current
@@ -294,9 +303,7 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
      `enabled = ssh, modbus`. Add names from `DECOYS` in the script as each is
      proven live.
 
-  Switch off: delete the conf file. If the sender's address changes, its
-  events are no longer recognised and the watch reports the missing events:
-  delete the conf, then update both places. Mail, FTP, DNS, printing and SNMP
+  Switch off: delete the conf file. Mail, FTP, DNS, printing and SNMP
   are asked too (`mail`, `ftp`, `dns`, `printer`, `snmp`). The mail check gives
   a sender address and stops: it never names a recipient or sends a message,
   so no mail can leave. Not asked: TFTP (69), SMB (445), POP3 and IMAP (110,

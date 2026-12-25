@@ -13,6 +13,10 @@ asked at random intervals
 of 40 to 90 minutes, in random order. The events are kept out of every
 statistic by the ingest pipeline (APIARY_PROBE_IPS).
 
+The watch puts a `hold` file beside the record when answered checks leave no
+event (the usual cause: our public address changed, so the pipeline no longer
+knows these requests as ours). While it is there, nothing is sent.
+
 Does nothing until /etc/apiary/decoy-check.conf exists:
 
     target = <the public address>
@@ -241,17 +245,39 @@ DECOYS: dict[str, Decoy] = {
         502, "conpot", "a Modbus read reply", modbus_answer, send=modbus_read, event_port=502
     ),
     "modbus-s7-1200": Decoy(
-        1502, "conpot-s7-1200", "a Modbus read reply", modbus_answer, send=modbus_read
+        1502,
+        "conpot-s7-1200",
+        "a Modbus read reply",
+        modbus_answer,
+        send=modbus_read,
+        event_port=1502,
     ),
     "modbus-s7-1500": Decoy(
-        2502, "conpot-s7-1500", "a Modbus read reply", modbus_answer, send=modbus_read
+        2502,
+        "conpot-s7-1500",
+        "a Modbus read reply",
+        modbus_answer,
+        send=modbus_read,
+        event_port=2502,
     ),
-    "s7": Decoy(102, "conpot", "a COTP connect confirm", cotp_answer, send=cotp_connect),
+    "s7": Decoy(
+        102, "conpot", "a COTP connect confirm", cotp_answer, send=cotp_connect, event_port=102
+    ),
     "s7-1200": Decoy(
-        1102, "conpot-s7-1200", "a COTP connect confirm", cotp_answer, send=cotp_connect
+        1102,
+        "conpot-s7-1200",
+        "a COTP connect confirm",
+        cotp_answer,
+        send=cotp_connect,
+        event_port=1102,
     ),
     "s7-1500": Decoy(
-        2102, "conpot-s7-1500", "a COTP connect confirm", cotp_answer, send=cotp_connect
+        2102,
+        "conpot-s7-1500",
+        "a COTP connect confirm",
+        cotp_answer,
+        send=cotp_connect,
+        event_port=2102,
     ),
     "iec104": Decoy(
         2404,
@@ -279,7 +305,12 @@ DECOYS: dict[str, Decoy] = {
         event_port=1025,
     ),
     "enip": Decoy(
-        44818, "conpot", "a ListIdentity reply", starts(b"\x63\x00"), send=enip_list_identity
+        44818,
+        "conpot",
+        "a ListIdentity reply",
+        starts(b"\x63\x00"),
+        send=enip_list_identity,
+        event_port=44818,
     ),
     "rdp": Decoy(
         3389,
@@ -372,13 +403,24 @@ def save_state(path: str, state: dict) -> None:
 
 
 def main() -> int:
+    hold = os.path.join(os.path.dirname(STATE), "hold")
     if not os.path.exists(CONF):
         # Switched off: drop the record too, so the watch stops asking about it.
-        if os.path.exists(STATE):
-            os.remove(STATE)
+        for path in (STATE, hold):
+            if os.path.exists(path):
+                os.remove(path)
         return 0
     target, enabled = read_conf(CONF)
     old = load_state(STATE).get("decoys", {})
+    if os.path.exists(hold):
+        # Forget what was sent: removing the file must start clean.
+        for check in old.values():
+            check.update(sends=[], next="")
+        save_state(
+            STATE, {"updated": datetime.now(UTC).isoformat(timespec="seconds"), "decoys": old}
+        )
+        print(f"decoy-check: on hold, nothing sent ({hold})")
+        return 0
     checks = {}
     for name in enabled:
         decoy = DECOYS[name]
