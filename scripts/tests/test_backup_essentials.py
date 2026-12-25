@@ -447,5 +447,41 @@ class BackupEssentialsTest(unittest.TestCase):
         self.assertIn(".src-sha256", SCRIPT.read_text())
 
 
+class RulesPublisherTest(unittest.TestCase):
+    def test_its_settings_are_collected_without_the_token(self):
+        text = SCRIPT.read_text()
+        start = text.index("if [ -d /etc/apiary-rules-publish ]; then")
+        block = text[start : text.index("\nfi\n", start) + 4]
+        with tempfile.TemporaryDirectory() as tmp:
+            conf, stage = pathlib.Path(tmp, "conf"), pathlib.Path(tmp, "stage")
+            (conf / "sources").mkdir(parents=True)
+            for name in (
+                "catalog.json",
+                "denylist.txt",
+                "sources/a.yar",
+                "token",
+                "token.new",
+                "config.json.bak-1",
+            ):
+                (conf / name).write_text("invented\n")
+            subprocess.run(
+                [
+                    "bash",
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    block.replace("/etc/apiary-rules-publish", str(conf)),
+                ],
+                check=True,
+                capture_output=True,
+                env={"PATH": os.environ["PATH"], "stage": str(stage)},
+            )
+            copied = stage / "etc-apiary-rules-publish"
+            self.assertEqual(
+                sorted(str(p.relative_to(copied)) for p in copied.rglob("*") if p.is_file()),
+                ["catalog.json", "denylist.txt", "sources/a.yar"],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
