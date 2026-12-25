@@ -149,3 +149,7 @@ The host publisher that sent one stored payload to a public GitHub repository fo
 scan is switched off and removed (#5329): its units, its files under
 `/usr/local/libexec/honeypot-github` and its code in `apiary-analysis`. No sample leaves the
 store host on this path. Records of past analyses stay readable in the dashboard.
+
+`/opt/apiary-rules-tools` stays on the store host: a Python venv with yara-python and pySigma,
+which the rules publisher (private repository, switched off) runs on. Its README says how to
+make it again.
