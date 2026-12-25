@@ -48,11 +48,11 @@ Do this before you replace a disk, reinstall a host or change accounts. To see w
 | `homeserver/technitium/` | Settings and zones of the DNS server |
 | `homeserver/installer/` | Your answers for the installer |
 | `vps/env/`, `vps/secrets/`, `vps/traefik/` | Settings, sign-in keys and certificates of the public server |
-| `repo/` | This documentation and the scripts, so you can read them without GitHub |
+| `repo/` | This documentation and the scripts, so you can read them without GitHub. `repo/modules/` adds the runbooks of the analysis and sandbox parts |
 
 `MANIFEST.txt` in the archive says whether it is complete, and which Swarm secrets it lacks. Those belong to jobs that weren't running.
 
-If something important is missing, the archive is still written, but the run fails and names it. That covers the installer's answers, the settings, `/etc/apiary`, the Swarm secrets, the tunnel keys, the accounts and the dashboard entries.
+If something important is missing, the archive is still written, but the run fails and names it. That covers the installer's answers, the settings, `/etc/apiary`, the Swarm secrets, the tunnel keys, the accounts, the dashboard entries and the runbooks of the other repositories.
 
 ### What people entered in the dashboard
 

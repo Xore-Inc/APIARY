@@ -31,9 +31,8 @@ The dashboard shows these fields. In Elasticsearch each name starts with `honeyp
 
 | Shown as | Field |
 | --- | --- |
-| Protocol | `data_type` or `protocol` |
+| Protocol | `protocol` |
 | Event | `event_type` |
-| Protocols | `protocol` |
 
 ## What the dashboard counts
 

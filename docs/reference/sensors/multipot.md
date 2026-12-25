@@ -16,7 +16,7 @@ Low-interaction catch-all: the bytes a client sent before anything answered.
 | --- | --- |
 | Protocols | VNC, POP3, IMAP, Docker, Elasticsearch, Socks5, Postgresql, REDIS, HL7, ADB |
 | Swarm stack | `sensor-multipot` |
-| Limits | 1.0 CPU, 256M memory |
+| Limits | 1.0 CPU, 640M memory |
 | Events are stored in | `honeypot-v2-*` |
 
 ## Ports

@@ -35,6 +35,7 @@ The dashboard shows these fields. In Elasticsearch each name starts with `honeyp
 | Type | `qtype` |
 | Transport | `proto` |
 | Recursion | `rd` |
+| EDNS profiles | `edns_profile` |
 
 ## What the dashboard counts
 
