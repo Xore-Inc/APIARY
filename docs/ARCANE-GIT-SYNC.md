@@ -594,7 +594,7 @@ for the `pihole`→`technitium` and `unsloth` entries that inherited it.**
 The live-store half is not. As of the last reads (2026-08-27 #2549, 2026-09-03)
 every live sync still tracked `main` and nothing auto-deployed, so the
 manifest and the host disagree about what a sync follows. #2577 holds the
-one-time activation steps and the dangling-sync cleanup.
+one-time activation steps.
 
 **The pointer the manifest names does not exist yet.** `git ls-remote
 --heads origin` on 2026-09-27 returned `main` and assorted agent/dependabot/
