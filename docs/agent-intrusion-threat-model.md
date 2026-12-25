@@ -368,6 +368,9 @@ covered elsewhere.
 path from analysis back into source control, worth treating as the
 reference implementation.**
 
+*Since #5329 this write path is switched off and its host publisher removed; the
+points below describe it as it was built.*
+
 - `Xore-Inc/apiary-analysis:github/` (#74) is the one place this repo's own automation
   writes back to a GitHub repository (publishing scanner samples/results).
   `quality.yml`'s own test step exists specifically because "the one
