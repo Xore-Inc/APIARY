@@ -5,13 +5,13 @@
 # directory-per-persona path).
 #
 # Runs a real Elasticsearch container and uses its
-# _ingest/pipeline/_simulate API -- see analysis/tests/test_geoip_pipeline.sh
+# _ingest/pipeline/_simulate API -- see tests/elasticsearch/test_geoip_pipeline.sh
 # (#563) for why there's no lighter-weight Painless test harness. Needs
 # Docker and the ability to pull docker.elastic.co/elasticsearch; skips
 # cleanly if either is unavailable, same convention as
 # analysis/yara/tests/test_sync_yara.sh.
 #
-# Usage: analysis/tests/test_conpot_persona_pipeline.sh
+# Usage: tests/elasticsearch/test_conpot_persona_pipeline.sh
 set -euo pipefail
 
 ES_IMAGE="docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17"

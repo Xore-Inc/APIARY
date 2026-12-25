@@ -37,7 +37,7 @@ QUICK = (*DRAFT, "repository-tests")
 # paths the tests name.
 AREAS: dict[str, tuple[str, ...]] = {
     "go": (),
-    "elasticsearch-tests": ("analysis/tests/", ES_SETUP),
+    "elasticsearch-tests": ("tests/elasticsearch/", ES_SETUP),
     "keycloak-tests": (
         "arcane/home/honeypot-keycloak/",
         "scripts/test-keycloak-",
@@ -61,7 +61,7 @@ CI = (".github/", "scripts/ci-", "scripts/github-ci-runner/")
 # Places whose changes the quick jobs cover, apart from what AREAS lists.
 KNOWN = (
     *("analysis/", "arcane/", "base-images/", "branding/"),
-    *("deploy-profiles/", "dev/", "docs/", "modules/", "ops/"),
+    *("deploy-profiles/", "docs/", "modules/", "ops/"),
     *("portbridge/", "scripts/", "swarm/", "technitium/", "tests/"),
     "vps/",
 )

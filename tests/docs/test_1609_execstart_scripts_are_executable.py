@@ -2,7 +2,7 @@
 
 This is the guard for the failure that opened #1609 in the first place.
 
-`analysis/backup-honeypot.sh` is the ExecStart of `backup-honeypot.service`,
+`scripts/backup-honeypot.sh` is the ExecStart of `backup-honeypot.service`,
 fired nightly by a timer. It lost its executable bit on the live host, so every
 run since died with:
 
@@ -41,7 +41,7 @@ DEPLOYED_CHECKOUT_PREFIXES = ("/opt/stacks/apiary/", "/var/dockge/stacks/apiary/
 # under a different name. The installer copies the git file, so its mode in git
 # is still the source of the installed mode (and of a by-hand run).
 INSTALLED_COPIES = {
-    "/usr/local/libexec/apiary-backup-honeypot.sh": "analysis/backup-honeypot.sh",
+    "/usr/local/libexec/apiary-backup-honeypot.sh": "scripts/backup-honeypot.sh",
 }
 
 EXECSTART_RE = re.compile(r"^\s*ExecStart=-?(?P<rest>/\S+.*)$", re.MULTILINE)
@@ -133,7 +133,7 @@ def test_execstart_targets_are_executable_in_git():
 
 def test_the_backup_script_specifically_is_executable():
     """The #1609 regression itself, named explicitly so it cannot be lost in a refactor."""
-    rel = "analysis/backup-honeypot.sh"
+    rel = "scripts/backup-honeypot.sh"
     assert (REPO / rel).exists(), (
         f"{rel} is gone; if it moved, update this test and #1609's history"
     )

@@ -17,7 +17,7 @@
 # copy differs from REPO_DIR's (see /etc/default/honeypot-backup) or is older
 # than STALE_AFTER_DAYS (default 45). Re-run this installer after a pull.
 #
-# Needs the checkout layout beside it: analysis/, scripts/es-operator-state-backup.py
+# Needs a checkout with scripts/es-operator-state-backup.py
 # and scripts/lib/task-container.sh. SELinux: /usr/local/libexec files are bin_t,
 # which the unit can exec.
 #

@@ -48,7 +48,7 @@ Install: re-run `arcane/home/honeypot-init/analysis/elasticsearch-setup.sh`
 (idempotent `PUT`). Backfill of older documents:
 `scripts/backfill-source-ip.sh --dry-run` (counts), then `--run` (throttled
 `_update_by_query` with `pipeline=geoip-honeypot`, progress output). Tests:
-`analysis/tests/test_geoip_pipeline.sh`.
+`tests/elasticsearch/test_geoip_pipeline.sh`.
 
 ### Threat-intel enrichment (`threat-cidrs.csv`, #244, #1659)
 

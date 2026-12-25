@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail CI when the two Zeek Containerfiles' build pins disagree or float.
 
-vps/zeek/Containerfile (prod sensor) and dev/sensing-lab/Containerfile (lab
+vps/zeek/Containerfile (prod sensor) and vps/zeek-lab/Containerfile (lab
 harness) build the same parser set on purpose: #1727's parity argument -- what
 the lab measures is only evidence for production if production runs the same
 parsers. #2456 found both files floating: the base image tag, ja4, and every
@@ -48,7 +48,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FILES = [
     ROOT / "vps" / "zeek" / "Containerfile",
-    ROOT / "dev" / "sensing-lab" / "Containerfile",
+    ROOT / "vps" / "zeek-lab" / "Containerfile",
 ]
 
 # zkg accepts index names (zeek/<owner>/<package>) or git URLs for the same

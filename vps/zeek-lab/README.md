@@ -1,5 +1,8 @@
 # sensing-lab — local development harness for the S5 sensing layer
 
+It builds the same Zeek as [`vps/zeek`](../zeek/), which runs on the public server; `scripts/check-zeek-pin-parity.py`
+keeps the versions equal. Until December 2026 this folder was `dev/sensing-lab`.
+
 A workstation-local harness for developing and testing the sensing-layer
 rebuild (EPIC #1742, decision in #1727 §0) **without deploying anything and
 without filling this machine's disk**.
@@ -34,7 +37,7 @@ scripts rather than left to discipline:
 ## Layout
 
 ```
-dev/sensing-lab/
+vps/zeek-lab/
 ├── Containerfile         Zeek 8.0 + zkg packages (JA4+, HASSH, ICSNPP suite)
 ├── build.sh              build the image
 ├── fetch-sample.sh       pull a bounded, recency-ordered pcap sample

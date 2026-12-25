@@ -267,7 +267,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: python scripts/check-doc-stale-paths.py
 
-      # #2456: vps/zeek and dev/sensing-lab build the same parser set on
+      # #2456: vps/zeek and vps/zeek-lab build the same parser set on
       # purpose -- the lab's measurements are only evidence for production
       # while production runs the same parsers. A component pinned in one
       # file but floating (or pinned to a different commit) in the other
@@ -487,11 +487,10 @@ jobs:
         run: |
           cp .env.example .env
           cp vps/.env.example vps/.env
-          docker compose -f docker-compose.yml config --quiet
           # honeypot-init is a separate Dockge stack (#111) that attaches to
           # APIARY's honeynet network and two of its named volumes by
           # external reference; config validation does not require those to
-          # actually exist, so no APIARY setup is needed here either.
+          # actually exist.
           docker compose -f arcane/home/honeypot-init/compose.yml config --quiet
           docker compose -f vps/docker-compose.yml config --quiet
           docker compose -f vps/apps/compose.yml config --quiet
@@ -559,7 +558,7 @@ jobs:
       # manual-run umask window, and no empty stamp on failed validation.
       - name: "backup-honeypot dump discipline, retention order and umask (#2024, #2025)"
         if: ${{ !cancelled() }}
-        run: sh analysis/tests/test_backup_honeypot.sh
+        run: sh scripts/tests/test_backup_honeypot.sh
 
       - name: "ES decoy guard in operator scripts (#4012)"
         if: ${{ !cancelled() }}
@@ -585,7 +584,7 @@ jobs:
       # category catch-all, multipot VNC login counting).
       - name: "analyze.py sanitisation and stats hygiene (#1984, #1985)"
         if: ${{ !cancelled() }}
-        run: python3 analysis/tests/test_analyze.py -v
+        run: python3 scripts/tests/test_analyze.py -v
 
       - name: No test of Scripts and Compose touched a live path (#4172)
         if: ${{ !cancelled() }}
@@ -883,19 +882,19 @@ jobs:
       # difference between a relocated failure and a relocated no-op.
       - name: honeypot-30d ILM policy rolls over and deletes (#585)
         if: ${{ !cancelled() }}
-        run: analysis/tests/test_honeypot_ilm_rollover.sh
+        run: tests/elasticsearch/test_honeypot_ilm_rollover.sh
       - name: geoip-honeypot ingest pipeline (#563)
         if: ${{ !cancelled() }}
-        run: analysis/tests/test_geoip_pipeline.sh
+        run: tests/elasticsearch/test_geoip_pipeline.sh
       - name: dionaea-incidents index template (#565)
         if: ${{ !cancelled() }}
-        run: analysis/tests/test_dionaea_incidents_index.sh
+        run: tests/elasticsearch/test_dionaea_incidents_index.sh
       - name: conpot persona extraction in geoip-honeypot pipeline (#567)
         if: ${{ !cancelled() }}
-        run: analysis/tests/test_conpot_persona_pipeline.sh
+        run: tests/elasticsearch/test_conpot_persona_pipeline.sh
       - name: "session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)"
         if: ${{ !cancelled() }}
-        run: analysis/tests/test_correlation_pipeline.sh
+        run: tests/elasticsearch/test_correlation_pipeline.sh
 
       - name: No test of Elasticsearch tests touched a live path (#4172)
         if: ${{ !cancelled() }}

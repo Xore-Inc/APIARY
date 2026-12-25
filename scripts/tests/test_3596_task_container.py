@@ -33,7 +33,7 @@ import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 LIB = REPO_ROOT / "scripts" / "lib" / "task-container.sh"
-BACKUP_HONEYPOT = REPO_ROOT / "analysis" / "backup-honeypot.sh"
+BACKUP_HONEYPOT = REPO_ROOT / "scripts" / "backup-honeypot.sh"
 BACKUP_ESSENTIALS = REPO_ROOT / "scripts" / "backup-essentials.sh"
 KEYCLOAK_DIR = REPO_ROOT / "arcane" / "home" / "honeypot-keycloak" / "keycloak"
 

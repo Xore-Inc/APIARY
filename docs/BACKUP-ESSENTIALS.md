@@ -283,7 +283,7 @@ swarm task of `keycloak_postgres` (swarm phase 9, #3596) or the Compose
 installer copies it to `/usr/local/libexec/apiary-task-container.sh`; the
 collector prepends it to its homeserver script). Neither running, both
 running, a failed `pg_dump` or a dump without its completion footer leaves no
-`keycloak.sql.gz`. The on-host `analysis/backup-honeypot.sh` uses the same
+`keycloak.sql.gz`. The on-host `scripts/backup-honeypot.sh` uses the same
 helper and exits 1 in those cases, after writing the rest of its backup. A disk that is not mounted, not writable or
 fails its checksum counts as a failed destination in the exit status; the
 `mountpoint -q` guard stays, so an unattended run never writes into the
@@ -336,7 +336,7 @@ scheduled run — a checkout sitting on a feature branch should not break the
 backup — but it is repeated at the end of the run's output so it is the last
 thing in the journal.
 
-`analysis/install-backup-timer.sh` (the on-host copy) did the opposite until
+`scripts/install-backup-timer.sh` (the on-host copy) did the opposite until
 #4250: it ran `backup-honeypot.sh` in place from `/opt/stacks/apiary`, on the
 argument that a copy would drift from the checkout it backs up. That checkout
 is the 2026-10-18 tree and nothing updates it, so the script and its
@@ -524,7 +524,7 @@ needs (shared resources, enrichment directories, GeoIP profiles, backend ACLs,
 `/var/image-sbom`, the `xore-zeek:local` image, GHCR credentials, CI-runner
 re-registration) are in that runbook, not here.
 
-Verify with `sudo python3 analysis/verify-stack.py`. It signs with the `diagnostics`
+Verify with `sudo python3 scripts/verify-stack.py`. It signs with the `diagnostics`
 service identity (#4424; the key is root 0600 under
 `/etc/apiary/service-identities`, restored with the essentials), asks the
 backend's source-health directly (`docker exec` into the `backend-api_api` task, or
@@ -532,12 +532,12 @@ backend's source-health directly (`docker exec` into the `backend-api_api` task,
 
 ## The on-host copy
 
-`analysis/backup-honeypot.sh` captures the same material on the homeserver
+`scripts/backup-honeypot.sh` captures the same material on the homeserver
 itself, into `/opt/backups/honeypot/<stamp>/`, on the `backup-honeypot.timer`
 schedule. Same scope, same exclusions. It is faster to reach and useless if the
 box dies; the two are complements, not alternatives.
 
-It runs from a maintained copy (#4250): `sudo analysis/install-backup-timer.sh`,
+It runs from a maintained copy (#4250): `sudo scripts/install-backup-timer.sh`,
 run from a current checkout layout, installs `apiary-backup-honeypot.sh`,
 `apiary-es-operator-state-backup.py` and `apiary-task-container.sh` into
 `/usr/local/libexec` with a `.src-sha256` stamp each. Re-run it after a pull.
@@ -548,7 +548,7 @@ the install is older than `STALE_AFTER_DAYS` (default 45);
 when stale. The exporter reads the operator-backup credential at
 `/etc/apiary/es-clients/apiary-operator-backup.curlrc` (#3981).
 
-Validate one with `analysis/verify-backup.sh <directory>`.
+Validate one with `scripts/verify-backup.sh <directory>`.
 
 ## The benchmark work-area mirror
 
@@ -607,7 +607,7 @@ retention for scan reports.
 
 ## History
 
-The Elasticsearch snapshot that `analysis/backup-honeypot.sh` used to take is
+The Elasticsearch snapshot that `scripts/backup-honeypot.sh` used to take is
 gone, for two reasons that happen to point the same way:
 
 - It was the bulk ES data this backup is explicitly not meant to hold; the

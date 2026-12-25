@@ -32,8 +32,8 @@ def load(name: str, rel: str):
 
 class VerifyStackSignsWithTheDiagnosticsIdentity(unittest.TestCase):
     def setUp(self):
-        self.mod = load("verify_stack_4424", "analysis/verify-stack.py")
-        self.source = (ROOT / "analysis/verify-stack.py").read_text()
+        self.mod = load("verify_stack_4424", "scripts/verify-stack.py")
+        self.source = (ROOT / "scripts/verify-stack.py").read_text()
 
     def test_the_bff_token_is_gone(self):
         for name in ("DASHBOARD_SERVICE_TOKEN", "SERVICE_TOKEN", "X-Service-Token", "--token"):

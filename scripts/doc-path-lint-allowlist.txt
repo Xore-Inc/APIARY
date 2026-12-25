@@ -35,7 +35,6 @@ scripts/cutover-dashboard.sh # removed after the cutover; DASHBOARD-CUTOVER docu
 arcane/home/honeypot-dashboard/dashboard # pre-cutover Go binary, kept as the "Old:" contrast
 arcane/home/honeypot-wordpot/ # retired stack (#2381); the row documents its removal
 docs/vm-detection-verification.md # retired by #2367; era plan citation
-docs/MODALS.md # retired by #2367; era plan citation
 analysis/scan_samples.py # removed; security-fixes narrates the deletion
 vps/forward-auth/ # moved to Xore-Inc/auth-backend; security-fixes narrates the move
 .github/workflows/analyze.yml # superseded section (#107); the workflow lived in a different repo
@@ -65,16 +64,6 @@ tests/test_es_consume.py # root-relative test path; the consuming doc predates t
 
 # --- CAPEv2's own source tree, on the host only ---
 modules/machinery/capekvm.py # path inside CAPEv2, not this repository's modules/
-
-# --- graphify knowledge-graph output (#3497): the index page deliberately
-#     names the excluded artifacts so a reader knows what is NOT published.
-#     All of it is generated and regenerable; only graph.html and the dated
-#     GRAPH_REPORT.md are tracked. Same reasoning as the vps/ host-side block
-#     above -- an untracked-by-design path named on purpose. ---
-graphify-out/graph.json # generated graph, 282 MB, deliberately untracked (#3497)
-graphify-out/cache/ # graphify AST cache, 311 MB, deliberately untracked (#3497)
-graphify-out/manifest.json # per-run file index, 3.4 MB, nothing consumes it (#3497)
-graphify-out/.graphify_labels.json # graphify cluster-label sidecar, untracked (#3497)
 
 # --- frontend-next, removed in #3749 (2026-10-30); era records that cite it ---
 arcane/home/honeypot-dashboard/frontend-next/src/lib/oidc.server.ts # removed in #3749; threat-model §10 analysis of the legacy BFF, re-assessment is #3751

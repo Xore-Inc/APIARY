@@ -69,7 +69,7 @@ Config and users (Elasticsearch-backed since #787) are exported as documents by
 [`scripts/es-operator-state-backup.py`](../scripts/es-operator-state-backup.py)
 into every essentials backup — `homeserver/es-operator-state/` in
 `scripts/backup-essentials.sh`'s archive, and the same directory in
-`analysis/backup-honeypot.sh`'s on-host copy. That is a mapping plus NDJSON
+`scripts/backup-honeypot.sh`'s on-host copy. That is a mapping plus NDJSON
 per index, kilobytes each, and it rides along in the same encrypted archive as
 the secrets to three destinations off the homeserver. Full scope, including
 the eight other operator-authored indices captured with these two:

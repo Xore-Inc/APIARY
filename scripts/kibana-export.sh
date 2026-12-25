@@ -8,7 +8,7 @@ set -eu
 # objects -- any dashboard an operator built lived only in Elasticsearch's
 # .kibana index, with no recovery path on an ES reset/migration/upgrade.
 #
-# Usage: analysis/kibana-export.sh [output-file]
+# Usage: scripts/kibana-export.sh [output-file]
 # Reachable over honeynet by default -- run from a container/host that can
 # resolve "kibana", or set KIBANA_URL to an externally reachable address
 # (e.g. http://<HP_BIND>:19601).
