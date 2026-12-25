@@ -16,7 +16,7 @@ raw-tunnelled with a port bridge.
 The "automated" half is done by named loops, not asserted. It **correlates**
 attacker activity across sensors and rolls it up into identities and campaigns
 (`WORKER_LOOPS=correlator` and `attacker-identity`,
-[arcane/home/honeypot-dashboard/backend-service/src/worker.rs](arcane/home/honeypot-dashboard/backend-service/src/worker.rs));
+[backend-service/src/worker.rs](https://github.com/Xore-Inc/apiary-backend/blob/main/backend-service/src/worker.rs));
 **detects** anomalies by scoring every event with an IsolationForest/HBOS/LSTM
 composite ([ml-worker/worker.py](https://github.com/Xore-Inc/apiary-analysis/blob/main/ml-worker/worker.py)); **dedupes and
 YARA-scans** captured payloads
@@ -57,13 +57,13 @@ sandbox's per-run containers and one privileged daemon (see
 | [`canarytokens`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/canarytokens/README.md) | **home** | supported | self-hosted honeytoken platform (#1426): planted artifacts rather than a listening decoy. The dashboard's Settings > Canarytokens pane creates tokens for use *outside* this honeypot |
 | [`tanner`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/tanner/README.md) | **home** | supported | the TANNER emulators behind the SNARE decoy; the containers they start run in a small VM ([`ops/emulator-vm`](ops/emulator-vm/README.md)) |
 | [`elasticsearch`](swarm/stacks/elasticsearch/README.md), [`kibana`](swarm/stacks/kibana/README.md), [`elk`](swarm/stacks/elk/README.md) | **home** | supported | storage, search, Filebeat, EveBox and Arkime |
-| [`backend-api`](swarm/stacks/backend-api/README.md), [`backend-workers`](swarm/stacks/backend-workers/README.md) | **home** | supported | the Rust backend: the read and write APIs, and the loops that attribute, correlate, enrich and import |
+| [`backend-api`](https://github.com/Xore-Inc/apiary-backend/blob/main/stacks/backend-api/README.md), [`backend-workers`](https://github.com/Xore-Inc/apiary-backend/blob/main/stacks/backend-workers/README.md) | **home** | supported | the Rust backend: the read and write APIs, and the loops that attribute, correlate, enrich and import |
 | [`dashboard`](swarm/stacks/dashboard/README.md) | **home** | supported | the web interface, [Xore-Inc/apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard) |
 | [`ml-worker`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/ml-worker/README.md), [`llm-worker`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/llm-worker/README.md), [`llm`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/llm/README.md) | **home** | experimental | anomaly scoring and local model triage |
 | [`ghidra`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/ghidra/README.md) | **home** | experimental | static analysis |
 | `revdeck` (a service of [`ghidra`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/ghidra/README.md)) | **home** | experimental | the Rev·Deck front end, built with APIARY's ProxyFix shim ([`ghidra` stack](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/ghidra/stack.yml)) |
 | [`auth-events-worker`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/auth-events-worker/README.md) | **home** | supported | the authentication event worker, a stack of its own on the deploy path |
-| `attacker-identity`, `correlator`, `payload-inventory` | **home** | supported | roles of the [`backend-workers`](swarm/stacks/backend-workers/README.md) stack (`WORKER_LOOPS`), where the backend image runs them |
+| `attacker-identity`, `correlator`, `payload-inventory` | **home** | supported | roles of the [`backend-workers`](https://github.com/Xore-Inc/apiary-backend/blob/main/stacks/backend-workers/README.md) stack (`WORKER_LOOPS`), where the backend image runs them |
 | `vault-worker` | **home** | research-only | built by [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis), but no stack or deploy profile runs it |
 | `legacy` Compose services in [`honeypot-dionaea`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/dionaea/stack.yml) and [`honeypot-init`](arcane/home/honeypot-init/compose.yml) | **home** | rollback-only | kept under `profiles: [legacy]` as the rollback copy; not started |
 | [`payload-analysis`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/payload-analysis/README.md) | **home** | supported | payload dedup and YARA scanning |

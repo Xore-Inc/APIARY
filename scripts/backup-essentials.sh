@@ -714,6 +714,7 @@ if [ -d "$REPO_DIR/docs" ]; then
   fi
   # Also after the fallback: the working tree holds no copy of a module.
   require_runbooks apiary-analysis
+  require_runbooks apiary-backend README.md docs scripts stacks
   require_runbooks apiary-sandbox README.md docs
   # Keep only what a human reads or runs during a rebuild.
   find "$staging/repo" -type f \

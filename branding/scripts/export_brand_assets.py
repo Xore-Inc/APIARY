@@ -20,7 +20,8 @@ SOCIAL = BRAND / "assets" / "social"
 # composer that actually embeds them via include_bytes!; the favicon masters
 # have no surviving source outside branding/assets/favicon itself, so that
 # directory is now both the source and the destination for the favicon step.
-PDF_ASSETS = ROOT / "arcane" / "home" / "honeypot-dashboard" / "backend-service" / "assets_pdf"
+# The PDF reports are made by apiary-backend, cloned beside this repository.
+PDF_ASSETS = ROOT.parent / "apiary-backend" / "backend-service" / "assets_pdf"
 
 CHARCOAL = (32, 32, 31)
 IVORY = (247, 246, 242)
@@ -126,7 +127,8 @@ def export_pdf_mask(image: Image.Image, path: Path, threshold: int = 64) -> None
                 if x < alpha.width and alpha.getpixel((x, y)) >= threshold:
                     value |= 1 << (7 - bit)
             packed.append(value)
-    PDF_ASSETS.mkdir(parents=True, exist_ok=True)
+    if not PDF_ASSETS.is_dir():
+        raise SystemExit(f"{PDF_ASSETS} is missing: clone apiary-backend beside this repository")
     path.write_bytes(zlib.compress(bytes(packed), level=9))
 
 

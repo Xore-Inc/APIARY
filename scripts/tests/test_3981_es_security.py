@@ -10,10 +10,14 @@ from __future__ import annotations
 import fnmatch
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "ops/swarm"))
+import module_pins  # noqa: E402
+
 SPEC = json.loads((ROOT / "ops/elasticsearch/security.json").read_text())
 BUILTIN = {"superuser", "kibana_admin"}
 
@@ -24,12 +28,13 @@ def granted(role: str) -> list[str]:
 
 class EsSecurityMatrixTest(unittest.TestCase):
     def test_every_backend_index_constant_is_granted(self) -> None:
-        src = ROOT / "arcane/home/honeypot-dashboard/backend-service/src"
+        commit = module_pins.lock(ROOT)["apiary-backend"]["commit"]
+        source = module_pins.files("apiary-backend", commit, "backend-service/src")
         names = set()
-        for path in src.rglob("*.rs"):
-            for m in re.finditer(
-                r'const [A-Z0-9_]*INDEX[A-Z0-9_]*: &str = "([^"]+)"', path.read_text()
-            ):
+        for path, text in source.items():
+            if not path.endswith(".rs"):
+                continue
+            for m in re.finditer(r'const [A-Z0-9_]*INDEX[A-Z0-9_]*: &str = "([^"]+)"', text):
                 names.add(m.group(1))
         self.assertGreater(len(names), 20)
         patterns = granted("apiary_backend")

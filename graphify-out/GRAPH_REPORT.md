@@ -1597,7 +1597,7 @@
   vault-worker/tests/test_worker.py → llm-worker/worker.py
 
 ## Import Cycles
-- 1-file cycle: `arcane/home/honeypot-dashboard/backend-service/src/trust.rs -> arcane/home/honeypot-dashboard/backend-service/src/trust.rs`
+- 1-file cycle: `backend-service/src/trust.rs -> backend-service/src/trust.rs`
 
 ## Communities (1603 total, 328 thin omitted)
 

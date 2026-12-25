@@ -93,7 +93,7 @@ def dependabot(labels: list[str]) -> str:
     for name in labels:
         body += (
             "  - package-ecosystem: npm\n"
-            "    directory: /arcane/home/honeypot-dashboard/backend-service\n"
+            "    directory: /site\n"
             f"    labels: [dependencies, {name}]\n"
         )
     return body

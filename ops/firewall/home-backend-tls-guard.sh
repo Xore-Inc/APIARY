@@ -1,6 +1,6 @@
 #!/bin/sh
 # home-backend-tls-guard.sh: only named peers may open the backend's mutual-TLS
-# listeners (#3577, transport decision on #3870). Runbook: docs/BACKEND-TLS.md.
+# listeners (#3577, transport decision on #3870). Runbook: apiary-backend's docs/BACKEND-TLS.md.
 #
 # backend-service and backend-service-mounted publish their TLS listeners on
 # host ports bound to one homeserver address (BACKEND_TLS_BIND). Published
