@@ -18,6 +18,8 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 systemd=/etc/systemd/system
 list=/etc/apiary/alarm-units.txt
+# shellcheck source=scripts/lib/announce.sh
+. "$here/../../scripts/lib/announce.sh"
 dropin=10-apiary-alarm.conf
 
 services() { awk '{sub(/#.*/, "")} NF {print $1}' "$1"; }
@@ -36,13 +38,15 @@ others() {
 
 # systemd may not run a script under /home (SELinux), hence /usr/local/libexec.
 install -d -m 0755 /usr/local/libexec /etc/apiary /var/lib/apiary-alarm
-install -m 0755 "$here/apiary-unit-alarm" /usr/local/libexec/apiary-unit-alarm
-install -m 0644 "$here/units/apiary-unit-alarm@.service" "$systemd/"
+put 0755 "$here/apiary-unit-alarm" /usr/local/libexec/apiary-unit-alarm
+put 0644 "$here/units/apiary-unit-alarm@.service" "$systemd/apiary-unit-alarm@.service"
 kept=$(others "$1")
 {
   cat "$1"
   [[ -z $kept ]] || printf '%s\n' "$kept"
-} | install -m 0644 /dev/stdin "$list.new"
+} >"$list.new"
+announce "$list" --from "$list.new" --mode 0644
+chmod 0644 "$list.new"
 mv "$list.new" "$list"
 if command -v restorecon >/dev/null; then
   restorecon /usr/local/libexec/apiary-unit-alarm "$systemd/apiary-unit-alarm@.service"
@@ -59,8 +63,8 @@ for old in "$systemd"/*.service.d/"$dropin"; do
   fi
 done
 for unit in "${units[@]}"; do
-  install -d -m 0755 "$systemd/$unit.d"
-  install -m 0644 "$here/units/$dropin" "$systemd/$unit.d/$dropin"
+  put_dir 0755 "$systemd/$unit.d"
+  put 0644 "$here/units/$dropin" "$systemd/$unit.d/$dropin"
 done
 systemctl daemon-reload
 

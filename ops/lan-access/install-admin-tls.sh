@@ -17,6 +17,8 @@ set -euo pipefail
 }
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 libexec=/usr/local/libexec/apiary-admin-tls
+# shellcheck source=scripts/lib/announce.sh
+. "$here/../../scripts/lib/announce.sh"
 for file in /etc/apiary/admin-tls.env /etc/apiary/cloudflare-acme-token; do
   [[ -s $file && $(stat -c '%a %u' "$file") == "600 0" ]] || {
     echo "$file is missing, empty or not root-only (0600)" >&2
@@ -32,23 +34,25 @@ image=$(sed -n 's/^# image: //p' "$here/apiary-admin-tls.service")
 [[ $image == *@sha256:* ]]
 container=$(docker create "$image")
 trap 'docker rm -f "$container" >/dev/null; rm -f "$libexec/.traefik.new"' EXIT
-install -d -m 0755 "$libexec"
+put_dir 0755 "$libexec"
 docker cp -q "$container:/usr/local/bin/traefik" "$libexec/.traefik.new"
 chown root:root "$libexec/.traefik.new"
 chmod 0755 "$libexec/.traefik.new"
 "$libexec/.traefik.new" version
+announce "$libexec/traefik" --from "$libexec/.traefik.new" --mode 0755
 mv -f "$libexec/.traefik.new" "$libexec/traefik"
 
-install -m 0644 "$here/admin-tls.yml" /etc/apiary/admin-tls.yml
-install -m 0755 "$here/apiary-admin-tls-check.sh" "$libexec/check"
-install -m 0755 "$here/apiary-token-tls.sh" "$libexec/token-tls"
+put 0644 "$here/admin-tls.yml" /etc/apiary/admin-tls.yml
+put 0755 "$here/apiary-admin-tls-check.sh" "$libexec/check"
+put 0755 "$here/apiary-token-tls.sh" "$libexec/token-tls"
 for unit in apiary-admin-tls.service apiary-admin-tls-check.{service,timer} apiary-token-tls.{service,timer}; do
-  install -m 0644 "$here/$unit" "/etc/systemd/system/$unit"
+  put 0644 "$here/$unit" "/etc/systemd/system/$unit"
 done
 if command -v restorecon >/dev/null; then
   restorecon -R "$libexec" /etc/apiary/admin-tls.yml /etc/systemd/system/apiary-{admin,token}-tls*
 fi
 systemctl daemon-reload
+announce_enable apiary-admin-tls.service apiary-admin-tls-check.timer apiary-token-tls.timer
 systemctl enable apiary-admin-tls.service
 systemctl restart apiary-admin-tls.service
 systemctl enable --now apiary-admin-tls-check.timer
