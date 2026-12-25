@@ -525,8 +525,12 @@ def read_pairs(docs: Path) -> Iterator[tuple[str, dict]]:
             if action is None:
                 action = line
                 continue
-            _, metadata = next(iter(json.loads(action).items()))
-            yield metadata["_id"], json.loads(line)
+            try:
+                _, metadata = next(iter(json.loads(action).items()))
+                doc_id = metadata["_id"]
+            except (AttributeError, KeyError, StopIteration, TypeError) as exc:
+                raise ValueError("an action line without a document id") from exc
+            yield doc_id, json.loads(line)
             action = None
         if action is not None:
             raise ValueError("not whole action/document pairs (truncated file?)")
