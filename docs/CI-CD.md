@@ -819,6 +819,8 @@ gh attestation verify oci://ghcr.io/xore-inc/honeypot-<image>@sha256:<digest> \
 ```
 
 For an image a module repository publishes, name that repository after `--repo`.
+The dashboard (`ghcr.io/xore-inc/apiary-dashboard`) signs in a job of its own:
+use `--repo Xore-Inc/apiary-dashboard` and leave `--signer-repo` out.
 The command exits non-zero for a digest that repository's workflows did not
 publish. The attestation covers the digest the push reported, which is the image
 index; the manifests under it have none of their own. An unchanged image keeps
