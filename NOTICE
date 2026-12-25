@@ -9,16 +9,6 @@ licence, whose text is kept next to it and must stay intact.
 Third-party source vendored in this repository
 ----------------------------------------------
 
-arcane/home/honeypot-dashboard/backend-service/assets_pdf/fonts/
-  The two typefaces of the PDF reports, as static instances without layout
-  tables, embedded in every report.
-  Schibsted Grotesk (regular, semibold). Copyright 2023 The Schibsted-Grotesk
-  Project Authors (https://github.com/schibsted/schibsted-grotesk).
-  Atkinson Hyperlegible Mono (regular). Copyright 2020-2024 The Atkinson
-  Hyperlegible Mono Project Authors
-  (https://github.com/googlefonts/atkinson-hyperlegible-next-mono).
-  Both under the SIL Open Font License 1.1: SchibstedGrotesk-OFL.txt and
-  AtkinsonHyperlegibleMono-OFL.txt in the same directory.
 
 vps/p0f/
   p0f v3 as packaged by telekom-security/tpotce (docker/p0f).

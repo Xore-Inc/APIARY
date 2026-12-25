@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
@@ -14,8 +15,10 @@ except ImportError:  # pragma: no cover
     HAVE_YAML = False
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "ops/swarm"))
+import module_pins  # noqa: E402
+
 STACK = ROOT / "swarm/stacks/dashboard/stack.yml"
-BACKEND = ROOT / "swarm/stacks/backend-api/stack.yml"
 SESSIONS = ROOT / "swarm/stacks/dashboard-sessions/stack.yml"
 GUARD = ROOT / "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
 ATTACH = ROOT / "ops/swarm/hosts/homeserver-overlay-attach.txt"
@@ -42,7 +45,9 @@ class DashboardStackTest(unittest.TestCase):
         )
 
     def test_backend_urls_are_backend_api_aliases_on_bff(self) -> None:
-        backend = load(BACKEND)
+        # The dashboard joins the network the pinned apiary-backend declares.
+        backend = yaml.safe_load(module_pins.stack_text(ROOT, "backend-api") or "")
+        self.assertTrue(backend["networks"]["bff"]["attachable"])
         api_aliases = backend["services"]["api"]["networks"]["bff"]["aliases"]
         mounted_aliases = backend["services"]["mounted"]["networks"]["bff"]["aliases"]
         self.assertIn("backend-service", api_aliases)

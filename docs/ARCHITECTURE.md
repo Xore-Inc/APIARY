@@ -231,7 +231,7 @@ got wrong in an earlier draft:
 - Only `auth-events-worker`, `llm-worker`, `ml-worker` and `vault-worker`
   are top-level directories. Attacker identity, correlation, payload inventory and
   agent intrusion run as `WORKER_LOOPS` roles of the backend image
-  (`swarm/stacks/backend-workers`).
+  (`stacks/backend-workers` in apiary-backend).
 - The property that holds about sensor networking is that **no sensor
   stack joins the shared `honeynet` network** — each keeps its own
   (`cowrie_net`, `dionaea_net`, six `conpot_*_net`, `tanner_local`, …). A
@@ -455,7 +455,7 @@ Division of labor:
   against home-local Keycloak (client `apiary-dashboard-rewrite`), session
   state in its own valkey. All backend access flows through its BFF, which
   holds the service token and signs each operator's actor assertion
-  (`docs/BACKEND-TRUST-BOUNDARY.md`); the browser never speaks to
+  ([BACKEND-TRUST-BOUNDARY.md](https://github.com/Xore-Inc/apiary-backend/blob/main/docs/BACKEND-TRUST-BOUNDARY.md)); the browser never speaks to
   Elasticsearch or sees service tokens. It replaced the in-repo
   `frontend-next` on 2026-10-30 (#3749).
 - **backend-service (:8081)** — the unprivileged API tier, and the only
@@ -617,9 +617,9 @@ shared networks compress investigation effort; they are not verdicts.
 
 Ported from the standalone Python worker to the Rust loop
 (`agent_intrusion.rs` + `criticality_rules.rs` + `campaign_correlator.rs`
-+ `decode_correlate.rs`); the original stack
-(`honeypot-agent-intrusion-worker/`) now hosts the labelled corpus and the
-Tier 1 contract benchmark that pins rule behavior. Design unchanged and
++ `decode_correlate.rs`); the labelled corpus and the
+Tier 1 contract benchmark that pins rule behavior are in `corpus/agent-intrusion/`
+of apiary-backend. Design unchanged and
 load-bearing:
 
 - **Deterministic rules escalate; models never gate alerts.** Rules read

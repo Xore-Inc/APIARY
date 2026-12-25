@@ -18,7 +18,7 @@ admin UI was invisible on the other until it was restarted. Moved to
 Elasticsearch, the one backend both replicas already treat as shared source
 of truth (the Go dashboard's `dashboard/settings_store_es.go`, deleted with
 that dashboard; the live implementation is
-[`config.rs`](../arcane/home/honeypot-dashboard/backend-service/src/config.rs)).
+[`config.rs`](https://github.com/Xore-Inc/apiary-backend/blob/main/backend-service/src/config.rs)).
 The Rust tier carries no in-process cache at all — `load_config()` reads the
 document from Elasticsearch on every request — so a change made via one
 replica is visible to the other on its very next request, with no poll
@@ -40,7 +40,7 @@ Prometheus stack to scrape `/metrics` today.
 
 What `/metrics` on `backend-service` (:8081) actually exposes is the API
 tier's own request instrumentation, and nothing else
-([`obs.rs`](../arcane/home/honeypot-dashboard/backend-service/src/obs.rs)):
+([`obs.rs`](https://github.com/Xore-Inc/apiary-backend/blob/main/backend-service/src/obs.rs)):
 
 - `apiary_backend_requests_total{family,status}` — requests by route family
   and status class (`2xx`/`3xx`/`4xx`/`5xx`). `family` is the *third* path

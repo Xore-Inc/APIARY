@@ -53,7 +53,7 @@ For each type: create → plant/open → observe the fire → confirm it lands.
      **deliberately non-guessable** upstream anti-scraping — it is not `/api`,
      and `POST /generate` against the bare origin correctly returns
      `405 Allow: GET`. The value the backend uses is `DEFAULT_API_ROOT` in
-     `arcane/home/honeypot-dashboard/backend-service/src/canarytokens.rs`. Guessing
+     `backend-service/src/canarytokens.rs`. Guessing
      paths from outside is the trap that cost #2136 a whole session.
 2. **Trigger** it the way the per-type notes below describe, from a host that is
    *not* on the honeypot network (so the source IP is meaningful).
@@ -196,7 +196,7 @@ Two things suppress a repeat fire, and a benchmark has to allow for both:
 ## Types to cover
 
 The authoritative list is `TYPES` in
-`arcane/home/honeypot-dashboard/backend-service/src/canarytokens.rs`. As of
+`backend-service/src/canarytokens.rs`. As of
 2026-12-14 it is eight (`web` and `dns` added for APIARY#4522):
 
 | id | what fires it | notes |

@@ -179,7 +179,7 @@ ROWS: list[dict[str, Any]] = [
         "dir": "/logs/enriched",
         "globs": ["'*.json.[0-9]*'"],
         "writer": (
-            "arcane/home/honeypot-dashboard/backend-service/src/ip_enrichment",
+            "apiary-backend:backend-service/src/ip_enrichment",
             ["OUTPUT_MAX_BYTES"],
         ),
     },

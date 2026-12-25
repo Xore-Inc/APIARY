@@ -94,7 +94,7 @@ consume those files, never each other:
    sources plus every conpot persona discovered on disk (six live,
    2026-08-27) — 23 sources in all. The list is
    `discover_sources` in
-   `arcane/home/honeypot-dashboard/backend-service/src/ip_enrichment/mod.rs`;
+   `backend-service/src/ip_enrichment/mod.rs`;
 
 Which sensors the worker watches, and whether their files need rewriting
 at all, follows one question per sensor: **does the sensor see the

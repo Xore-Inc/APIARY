@@ -68,11 +68,10 @@ All later commands run in the `APIARY` folder.
 
 ```bash
 scripts/validate-deploy-profile.sh deploy-profiles/minimal-web.txt
-python3 scripts/check-backend-boot-contract.py
 ```
 
-Both end with exit code 0. The warning about `payload-analysis` is expected.
-These two check the files in the repository, not your machine.
+It ends with exit code 0. The warning about `payload-analysis` is expected.
+It checks the files in the repository, not your machine.
 
 ### 5. Build two images
 
@@ -81,7 +80,7 @@ second build takes 9 to 13 minutes on 6 cores.
 
 ```bash
 docker build -t apiary/http-honeypot:local https://github.com/Xore-Inc/apiary-sensors.git#main:addons/http-honeypot/images/http-honeypot
-docker build -t apiary/backend-service:local arcane/home/honeypot-dashboard/backend-service
+docker build -t apiary/backend-service:local https://github.com/Xore-Inc/apiary-backend.git#main:backend-service
 ```
 
 ### 6. Certificates, passwords, folders

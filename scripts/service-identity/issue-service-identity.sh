@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Issue a signed service identity for one machine caller of the Rust backend
-# (#4422, docs/BACKEND-TRUST-BOUNDARY.md "Service identities").
+# (#4422, apiary-backend's docs/BACKEND-TRUST-BOUNDARY.md "Service identities").
 #
 # Run as root on the host where the caller runs. It generates an Ed25519 key
 # pair, keeps the private key root 0600 in $SERVICE_IDENTITY_DIR (never in a
@@ -25,7 +25,7 @@
 #
 # The dashboard (#4424) signs inside its own container, so it is the one
 # caller whose key leaves this directory: a read-only copy goes into the
-# dashboard's secrets mount (docs/BACKEND-TRUST-BOUNDARY.md, "The dashboard's
+# dashboard's secrets mount (apiary-backend's docs/BACKEND-TRUST-BOUNDARY.md, "The dashboard's
 # service identity"), and its kid into the dashboard's SERVICE_ASSERTION_KID.
 set -euo pipefail
 

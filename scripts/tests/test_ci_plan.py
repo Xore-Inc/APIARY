@@ -116,10 +116,8 @@ class WhereJobsRun(unittest.TestCase):
             # attest: apiary-build's signing workflow, on a GitHub machine like the image builds (#3512).
             [
                 "containers.yml:attest",
-                "quality.yml:backend-service-cloud",
             ],
         )
-        self.assertIn("own != 'true'", QUALITY["backend-service-cloud"]["if"])
         self.assertEqual(
             load("containers.yml")["jobs"]["scope"]["outputs"]["build_on_own"], "false"
         )
@@ -136,10 +134,7 @@ class WhatAPullRequestRuns(unittest.TestCase):
         self.assertEqual(self.pick("swarm/stacks/dashboard/stack.yml"), set())
         self.assertEqual(self.pick("vps/portbridge/go.sum"), {"go"})
         self.assertEqual(self.pick("vps/portbridge/testdata/x"), {"go"})
-        self.assertEqual(self.pick(ci.BACKEND + "src/main.rs"), {"backend-service"})
-        self.assertEqual(
-            self.pick(ci.ES_SETUP), {"backend-service", "elasticsearch-tests", "sensor-golden"}
-        )
+        self.assertEqual(self.pick(ci.ES_SETUP), {"elasticsearch-tests", "sensor-golden"})
 
     def test_doubt_selects_everything(self) -> None:
         for path in (
@@ -227,27 +222,6 @@ class WhatAPullRequestRuns(unittest.TestCase):
         for stack in stacks:
             self.assertIn("keycloak-tests", self.pick(f"swarm/stacks/{stack}/stack.yml"))
 
-    def test_every_file_the_backend_reads_outside_its_folder_selects_it(self) -> None:
-        crate = ROOT / ci.BACKEND
-        found = 0
-        for source in crate.rglob("*.rs"):
-            if "target" in source.relative_to(crate).parts:
-                continue
-            for ref in re.findall(r'"((?:\.\./){2,}[\w./-]+)"', source.read_text(encoding="utf-8")):
-                for base in (source.parent, crate):
-                    target = (base / ref).resolve()
-                    if (
-                        target.exists()
-                        and target.is_relative_to(ROOT)
-                        and not target.is_relative_to(crate)
-                    ):
-                        found += 1
-                        path = target.relative_to(ROOT).as_posix() + (
-                            "/x" if target.is_dir() else ""
-                        )
-                        self.assertIn("backend-service", self.pick(path), path)
-        self.assertGreater(found, 3)
-
     def test_the_merge_commit_is_compared_with_its_base(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -275,7 +249,7 @@ class WhatAPullRequestRuns(unittest.TestCase):
 
 class TheGate(unittest.TestCase):
     def needs(self, planned: list[str], **changes: str) -> dict:
-        results = {"plan": "success", "backend-service-cloud": "skipped"}
+        results = {"plan": "success"}
         results |= {job: "success" if job in planned else "skipped" for job in ci.jobs()}
         results |= {key.replace("_", "-"): value for key, value in changes.items()}
         return {job: {"result": result} for job, result in results.items()}
@@ -283,7 +257,7 @@ class TheGate(unittest.TestCase):
     def test_the_gate_needs_every_job(self) -> None:
         others = set(QUALITY) - {"quality-gate"}
         self.assertEqual(set(QUALITY["quality-gate"]["needs"]), others)
-        self.assertEqual(others - {"plan", "backend-service-cloud"}, set(ci.jobs()))
+        self.assertEqual(others - {"plan"}, set(ci.jobs()))
         for name in ci.jobs():
             self.assertIn(f"contains(needs.plan.outputs.jobs, '\"{name}\"')", QUALITY[name]["if"])
 
@@ -330,14 +304,6 @@ class TheGate(unittest.TestCase):
                 self.assertTrue(ci.verdict(self.needs(planned, **changes), planned, False))
         self.assertTrue(ci.verdict(self.needs([]), [], False))
         self.assertTrue(ci.verdict(self.needs(planned), planned, True), "a draft stays red")
-
-    def test_one_backend_twin_has_to_succeed(self) -> None:
-        planned = ci.jobs()
-        hosted = self.needs(planned, backend_service="skipped", backend_service_cloud="success")
-        self.assertEqual(ci.verdict(hosted, planned, False), [])
-        for own, cloud in (("skipped", "skipped"), ("skipped", "failure"), ("failure", "success")):
-            needs = self.needs(planned, backend_service=own, backend_service_cloud=cloud)
-            self.assertTrue(ci.verdict(needs, planned, False), (own, cloud))
 
     def test_the_command_reads_the_needs_context(self) -> None:
         planned = list(ci.QUICK)

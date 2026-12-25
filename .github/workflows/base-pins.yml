@@ -19,9 +19,8 @@ jobs:
     permissions:
       contents: write
     with:
-      # A restart of Keycloak signs people out; Ollama moves with a model qualification (docs/CI-CD.md).
+      # A restart of Keycloak signs people out (docs/CI-CD.md).
       hold: >-
         swarm/stacks/keycloak/
         scripts/test-keycloak-realm-import.sh
         scripts/test-oauth2-proxy-gateway-resilience.sh
-        base-ollama

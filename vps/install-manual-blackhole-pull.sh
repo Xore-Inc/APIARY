@@ -21,7 +21,7 @@
 # It does not issue the key: run issue-service-identity.sh vps-export first
 # (root 0600 in /etc/apiary/service-identities), register its public line in
 # the dashboard's EXPORT_IDENTITIES_FILE, then --activate the kid. It does not
-# check for another writer of the list; nothing else may write it. See docs/BACKEND-TRUST-BOUNDARY.md, "The VPS
+# check for another writer of the list; nothing else may write it. See apiary-backend's docs/BACKEND-TRUST-BOUNDARY.md, "The VPS
 # export pull's identity".
 set -euo pipefail
 

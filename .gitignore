@@ -38,12 +38,6 @@ install-vps.conf
 round7/
 1947full/
 
-# schemathesis's local run cache (case corpus, crash dumps). The weekly job
-# writes its reports to $RUNNER_TEMP instead, so this only appears when a
-# developer runs `schemathesis run` against the crate by hand -- and it is
-# per-machine derived data, not something to review.
-.schemathesis/
-
 # archify's working folder (#3497): the typed candidate, the rendered HTML and
 # its gate receipts. Intermediate -- the shipped artifact is docs/diagrams/.
 .archify/

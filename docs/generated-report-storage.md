@@ -9,7 +9,7 @@ one operation. No backfill or new credentials are needed.
 
 ## Reproduce
 
-From `arcane/home/honeypot-dashboard/backend-service` on Linux with GNU time,
+From `backend-service` on Linux with GNU time,
 Docker, Python 3.10+ and requests installed, run the following commands.
 
 ```bash
