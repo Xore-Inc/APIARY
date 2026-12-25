@@ -16,6 +16,17 @@ lockout lines itself ([`pam-faillock.sh`](pam-faillock.sh)). It changes nothing
 and fails when a file is not the package's, when the module is missing, or when
 `faillock.conf` would lock root too.
 
+Way back: put `system-auth.before-apiary` and `password-auth.before-apiary`
+back, from a root session or at the console with root's password. Two failures
+to know:
+
+- Without `pam_faillock.so` every sign-in fails, root's key and `sudo` too. The
+  script checks for it before it writes, and it comes with the `pam` package, so
+  this takes a broken package.
+- If `/run/faillock` is a plain file instead of a folder, every password sign-in
+  is refused, root's at the console too. Keys and `sudo` keep working: remove
+  that file.
+
 | Part | When | Does | Off |
 |---|---|---|---|
 | security updates | nightly, about 04:15 | installs them, never restarts the host | `systemctl disable --now dnf-automatic.timer` |
