@@ -104,9 +104,37 @@ reload_suricata() {
   echo "suricata-rules-refresh: sent SIGUSR2 (live rule reload) to suricata (pid 1 in the shared namespace)" >&2
 }
 
+# suricata-update keeps the cached copy of a source it cannot download and
+# still exits 0, so tgreen/hunting went unnoticed for weeks (#5432). The run's
+# output names the failed addresses; this turns them into source names. A run
+# with one of them counts as failed: `updated_at` stays where it was, and the
+# feed freshness alarm fires once that is older than its 18 h window.
+run_log="${RUN_LOG:-/tmp/suricata-update.log}"
+index="${SOURCE_INDEX:-/var/lib/suricata/update/cache/index.yaml}"
+failed_sources() { # failed_sources -> "name, name" or nothing
+  sed -n 's/.*Failed to fetch \(https\{0,1\}:\/\/[^ ,]*\).*/\1/p' "$run_log" 2>/dev/null | sed 's/:$//' | sort -u | while read -r url; do
+    name=$(awk -v u="$url" '/^  [^ ].*:$/ { n = substr($1, 1, length($1) - 1) } $1 == "url:" && $2 == u { print n; exit }' "$index" 2>/dev/null || true)
+    # No entry in the index (a templated address): the address itself,
+    # without a query string, which can hold a code.
+    printf '%s\n' "${name:-${url%%\?*}}"
+  done | tr -cd 'A-Za-z0-9._:/\n-' | paste -s -d ' ' -
+}
+
+run_update() {
+  rc=0
+  suricata-update \
+    --local /custom/rules \
+    --suricata-conf /custom/suricata.yaml \
+    --disable-conf /custom/disable.conf \
+    --no-reload >"$run_log" 2>&1 || rc=$?
+  cat "$run_log"
+  return "$rc"
+}
+
 sleep "$start_delay"
 
 while true; do
+  : >"$run_log"
   if suricata-update update-sources &&
     suricata-update enable-source et/open &&
     suricata-update enable-source oisf/trafficid &&
@@ -115,20 +143,28 @@ while true; do
     suricata-update enable-source etnetera/aggressive &&
     suricata-update enable-source tgreen/hunting &&
     { suricata-update disable-source ptresearch/attackdetection || true; } &&
-    suricata-update \
-      --local /custom/rules \
-      --suricata-conf /custom/suricata.yaml \
-      --disable-conf /custom/disable.conf \
-      --no-reload
+    run_update
   then
+    failed=$(failed_sources)
+    status=ok
+    error=""
+    if [ -n "$failed" ]; then
+      status=failed
+      error="download failing, cached copy in use: $failed"
+      echo "suricata-rules-refresh: $error" >&2
+    fi
     if reload_suricata; then
-      [ -n "$enable_live_reload" ] && write_status ok true || write_status ok false
+      reloaded=false
+      [ -n "$enable_live_reload" ] && reloaded=true
     else
-      write_status ok false "rules on disk refreshed, live reload failed"
+      reloaded=false
+      error="${error:+$error; }rules on disk refreshed, live reload failed"
       echo "suricata-rules-refresh: update succeeded but reload failed -- rules on disk are fresh, the running process is not yet" >&2
     fi
+    write_status "$status" "$reloaded" "$error"
   else
-    write_status failed false "suricata-update failed"
+    failed=$(failed_sources)
+    write_status failed false "suricata-update failed${failed:+: $failed}"
     echo "suricata-rules-refresh: suricata-update failed; retrying in ${retry_interval}s" >&2
     sleep "$retry_interval"
     continue

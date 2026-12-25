@@ -121,6 +121,10 @@ services:
       REFRESH_INTERVAL_SECONDS: "21600"
       START_DELAY: "900"
       ENABLE_LIVE_RELOAD: "1"
+      # #5432: the VPS endpoint proxy re-signs GitHub's TLS with a CA only the
+      # host trusts (#4929), so suricata-update verifies against the host's
+      # bundle. tgreen/hunting comes from github.com.
+      SSL_CERT_FILE: /etc/ssl/host-ca-bundle.pem
     configs:
       - {source: refresh_script, target: /usr/local/bin/suricata-rules-refresh.sh, mode: 0555}
       - {source: suricata_yaml, target: /custom/suricata.yaml, mode: 0444}
@@ -138,6 +142,10 @@ services:
       - type: bind
         source: /opt/stacks/apiary/logs/suricata/feeds
         target: /status
+      - type: bind
+        source: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+        target: /etc/ssl/host-ca-bundle.pem
+        read_only: true
     healthcheck:
       test: ["CMD", "sh", "-c", "kill -0 1"]
       interval: 60s
@@ -242,7 +250,7 @@ configs:
     x-apiary-file: ./configs/honeypot-web.rules
   refresh_script:
     external: true
-    name: vps-suricata_refresh_script_v1
+    name: vps-suricata_refresh_script_v2
     x-apiary-file: ./configs/suricata-rules-refresh.sh
   log_maintenance_script:
     external: true

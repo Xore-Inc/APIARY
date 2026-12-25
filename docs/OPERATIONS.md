@@ -613,6 +613,12 @@ rollback `hp-suricata-rules-refresh` uses SIGUSR2), and writes
 `logs/suricata/feeds/rules-refresh.json`, which the daily, weekly and 15 min
 Sigma runs turn into the `suricata-et-open` freshness row (the daily copy alone
 let the row age past its 18 h window every day, #4403).
+`suricata-update` keeps the cached copy of a source it cannot download and
+exits 0, so the refresh script reads its output: a run with a failed download
+is `failed`, `last_error` names the source, and `updated_at` stays put until
+every source downloads again, so the freshness alarm fires after 18 h (#5432).
+The stack mounts the host's CA bundle for this task, because the VPS endpoint
+proxy re-signs GitHub's TLS (`tgreen/hunting`; see #4929).
 
 **Freshness.** Every source writes `status/<source>.json` (`synced_at` moves on
 success only, `status`, `last_error`, its own `stale_after_hours`: 36 h for the
