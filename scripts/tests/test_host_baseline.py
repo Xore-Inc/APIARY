@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """SSH policy, SSH guard, file checks and the weekly report of the hosts."""
 
+import datetime
 import gzip
 import importlib.machinery
 import importlib.util
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from ipaddress import ip_network
 from pathlib import Path
 from unittest import mock
@@ -124,6 +126,108 @@ class SshGuard(unittest.TestCase):
 
 
 class HostGuard(unittest.TestCase):
+    def test_only_what_rpm_compares_is_vouched_for(self):
+        g = load("ops/host-baseline/apiary-host-guard")
+        rows = {
+            "compared": ["-1 0 /etc/file", "-1 0 /etc/link", "-2 0 /etc/link"],
+            "not compared": [
+                "-1 64 /etc/file",  # ghost
+                "-1 64 /etc/link",  # ghost
+                "-2 0 /etc/file",  # no digest bit
+                "-5 0 /etc/link",  # no link bit
+            ],
+        }
+        kinds = {"islink": "/etc/link", "isfile": "/etc/file"}
+        with unittest.mock.patch.multiple(
+            os.path, **{f: lambda p, at=at: p == at for f, at in kinds.items()}
+        ):
+            for expected, listed in rows.items():
+                for row in listed:
+                    g.run = lambda cmd, row=row: subprocess.CompletedProcess(cmd, 0, row)
+                    self.assertEqual(bool(g.unchecked("p")), expected != "compared", row)
+
+    def test_links_in_the_certificate_folders(self):
+        g = load("ops/host-baseline/apiary-host-guard")
+        inside = "/etc/pki/ca-trust/extracted/pem/directory-hash/a.pem"
+        for link, target, taken in (
+            (True, inside, True),
+            (True, "/usr/share/evil.pem", False),
+            (False, inside, False),  # a file where a hash link was
+        ):
+            g.real = lambda p, target=target: target
+            with unittest.mock.patch.object(os.path, "islink", lambda p, link=link: link):
+                name = "/etc/pki/tls/certs/0123abcd.0"
+                self.assertEqual(g.on_the_packages_word(name), taken, (link, target))
+
+    def test_boot_files_have_a_counterpart_or_a_logged_install(self):
+        g = load("ops/host-baseline/apiary-host-guard")
+        for path, parts in (
+            ("/boot/vmlinuz-6.1-2.x86_64", ("vmlinuz", "6.1-2.x86_64", None)),
+            ("/boot/.vmlinuz-6.1-2.x86_64.hmac", (".vmlinuz", "6.1-2.x86_64", ".hmac")),
+            ("/boot/symvers-6.1-2.x86_64.xz", ("symvers", "6.1-2.x86_64", ".xz")),
+        ):
+            self.assertEqual(g.BOOT_COPY.fullmatch(path).groups(), parts)
+        self.assertIsNone(g.BOOT_COPY.fullmatch("/boot/vmlinuz-0-rescue/x"))
+        with tempfile.TemporaryDirectory() as folder:
+            image, log = Path(folder, "initramfs-6.1.img"), Path(folder, "rpm.log")
+            image.touch()
+            g.MADE_HERE = re.compile(re.escape(folder) + r"/initramfs-(\d.*)\.img()")
+            g.PACKAGE_LOGS = [str(log), str(log) + ".1"]
+            made = os.lstat(image).st_ctime
+            noted = []
+            g.note = lambda event, **data: noted.append(data["path"])
+
+            def explained(before, what="Installed: kernel-core-6.1"):
+                at = datetime.datetime.fromtimestamp(made - before).astimezone()
+                log.write_text(f"{at:%Y-%m-%dT%H:%M:%S%z} SUBDEBUG {what}\n")
+                return g.boot_explained(str(image))
+
+            self.assertFalse(g.boot_explained(str(image)), "no log")
+            self.assertTrue(explained(60))
+            self.assertTrue(explained(360, "Upgrade: dracut-107-11.el10.x86_64"))
+            self.assertFalse(explained(3600), "an hour before")
+            self.assertFalse(explained(-60), "logged after the file was made")
+            self.assertFalse(explained(60, "Erase: kernel-core-6.0"))
+            self.assertFalse(explained(60, "Installed: kernelshark-2.0"))
+            self.assertFalse(explained(60, "Installed: kernel-headers-6.1"))
+            self.assertFalse(explained(60, "Installed: kernel-core-6.2"), "other one")
+            self.assertEqual(noted, [str(image)] * 2, "each one taken is written down")
+            image.unlink()
+            image.symlink_to("rpm.log")
+            self.assertFalse(explained(60), "a link")
+
+    def test_a_boot_copy_or_link_holds_what_its_source_holds(self):
+        g = load("ops/host-baseline/apiary-host-guard")
+        with tempfile.TemporaryDirectory() as folder:
+            source, copy = Path(folder, "vmlinuz"), Path(folder, "copy")
+            source.write_text("kernel")
+            altered = set()
+            g.boot_source = lambda p: str(source)
+            g.package_broken = lambda paths: set(paths) & altered
+            copy.write_text("kernel")
+            self.assertTrue(g.boot_explained(str(copy)))
+            copy.write_text("other")
+            self.assertFalse(g.boot_explained(str(copy)))
+            copy.unlink()
+            copy.symlink_to(source)
+            self.assertTrue(g.boot_explained(str(copy)))
+            altered.add(str(source))
+            self.assertFalse(g.boot_explained(str(copy)), "the source does not verify")
+            altered.clear()
+            copy.unlink()
+            copy.symlink_to("vmlinuz")
+            self.assertFalse(g.boot_explained(str(copy)), "points somewhere else")
+
+    def test_boot_loader_entries_need_an_install_too(self):
+        g = load("ops/host-baseline/apiary-host-guard")
+        entry = f"/boot/loader/entries/{'a' * 32}-6.1.x86_64.conf"
+        self.assertEqual(g.MADE_HERE.fullmatch(entry)[2], "6.1.x86_64")
+        g.run = lambda cmd, ok=0: subprocess.CompletedProcess(cmd, 1, "not owned")
+        for explained, found in ((False, {entry}), (True, set())):
+            g.boot_explained = lambda p, explained=explained: explained
+            self.assertEqual(g.package_broken([entry]), found)
+        self.assertNotIn("loader", (ROOT / "ops/host-baseline/aide.conf").read_text())
+
     def test_no_command_can_change_a_scanned_file(self):
         source = (ROOT / "ops/host-baseline/apiary-host-guard").read_text()
         self.assertNotRegex(source, r"--(remove|move|copy)\b")

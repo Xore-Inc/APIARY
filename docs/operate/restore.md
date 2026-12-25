@@ -110,6 +110,8 @@ You need the USB disk, a fresh [supported system](../HOMESERVER-DISK-LAYOUT.md),
    tar -C etc-apiary -cf - . | tar -C /etc/apiary -xpf -
    tar -C backend-tls -cf - . | tar -C /etc/apiary -xpf -
    tar -C wireguard -cf - . | tar -C /etc/wireguard -xpf -
+   [ ! -d etc-apiary-rules-publish ] || { install -d -m 700 /etc/apiary-rules-publish &&
+     tar -C etc-apiary-rules-publish -cf - . | tar -C /etc/apiary-rules-publish -xpf -; }
    ```
 
    With the old tunnel keys, the public server needs no change.

@@ -52,9 +52,29 @@ ANNOUNCED_HOURS = 24
 # Under /etc rpm never checks the content of some package files, so no package
 # vouches for them: the account files, the PAM stacks, fstab, hosts, shells.
 # These it cannot check either, but package scripts rebuild them at every update.
+# Written anew by package scripts at every update; taken on the package's word.
 REBUILT = re.compile(
-    r"/etc/(selinux/targeted/(policy|contexts)/|udev/hwdb\.bin$|sgml/|xml/|foomatic/)"
+    r"/etc/(selinux/targeted/(policy|contexts)/|udev/hwdb\.bin$|sgml/|xml/|foomatic/"
+    r"|pki/ca-trust/extracted/)"
 )
+EXTRACTED = "/etc/pki/ca-trust/extracted/"
+# /boot holds no file rpm compares: copies of what the kernel's package verifies
+# under /lib/modules, and files that are made on the machine.
+BOOT_COPY = re.compile(
+    r"/boot/(\.vmlinuz|vmlinuz|System\.map|config|symvers)-(\d[^/]*?)(\.hmac|\.xz|\.gz)?"
+)
+LOADER_ENTRIES = "/boot/loader/entries/"
+MADE_HERE = re.compile(
+    r"/boot/(?:initramfs-(\d[^/]*)\.img|grub2/grub\.cfg"
+    r"|loader/entries/[0-9a-f]{32}-(\d[^/]*)\.conf)"
+)
+PACKAGE_LOGS = ["/var/log/dnf.rpm.log", "/var/log/dnf.rpm.log.1"]
+KERNEL_INSTALL = re.compile(
+    r"(\S+) \S+ (?:Installed|Upgraded?|Reinstall(?:ed)?|Downgraded?): "
+    r"(?:kernel(?:-modules)?-core-(\S+)|dracut-\d)"
+)
+BUILD_SECONDS = 15 * 60
+NOT_EXPLAINED = "made on this machine, no install in the package log explains it"
 UNITS = {
     "integrity": ["apiary-file-integrity.service"],
     "malware": ["apiary-malware-scan.service", "apiary-malware-scan-full.service"],
@@ -117,19 +137,80 @@ def finish(kind, found, states=None):
 # --- integrity ----------------------------------------------------------------
 
 
+def on_the_packages_word(name):
+    """Rewritten by package scripts, so nothing to compare it with. A link in
+    the certificate folders counts only while it stays in the bundles."""
+    if name.startswith("/etc/pki/") and os.path.islink(name):
+        return real(name).startswith(EXTRACTED)
+    return bool(REBUILT.match(name))
+
+
 def unchecked(package):
-    """The package's files under /etc whose content rpm never compares."""
-    rows = run(["rpm", "-q", "--qf", "[%{FILEVERIFYFLAGS} %{FILENAMES}\\n]", package]).stdout
-    return {
-        name
-        for flags, _, name in (row.partition(" ") for row in rows.splitlines())
-        if flags.isdigit()
-        and not int(flags) & 1
-        and name.startswith("/etc/")
-        and not REBUILT.match(name)
-        and os.path.isfile(name)
-        and not os.path.islink(name)
-    }
+    """The package's files and links under /etc and /boot that rpm never
+    compares: the content of a file, the target of a link. For a %ghost both."""
+    query = "[%{FILEVERIFYFLAGS} %{FILEFLAGS} %{FILENAMES}\\n]"
+    names = set()
+    for row in run(["rpm", "-q", "--qf", query, package]).stdout.splitlines():
+        verify, flags, name = [*row.split(" ", 2), "", ""][:3]
+        if not name.startswith(("/etc/", "/boot/")) or on_the_packages_word(name):
+            continue
+        # FILEDIGEST is bit 1, LINKTO bit 4; RPMFILE_GHOST is 64.
+        compared = 4 if os.path.islink(name) else 1 if os.path.isfile(name) else 0
+        if compared and (int(flags) & 64 or not int(verify) & compared):
+            names.add(name)
+    return names
+
+
+def kernel_installs(version=None):
+    """When the package log shows an install that writes boot files: of the
+    kernel `version`, or of any with None. dracut rebuilds them all."""
+    times = []
+    for log in PACKAGE_LOGS:
+        try:
+            lines = Path(log).read_text(errors="replace").splitlines()
+        except FileNotFoundError:
+            continue
+        for line in lines:
+            match = KERNEL_INSTALL.match(line)
+            if match and (version is None or match[2] in (None, version)):
+                at = datetime.datetime.strptime(match[1], "%Y-%m-%dT%H:%M:%S%z")
+                times.append(at.timestamp())
+    return times
+
+
+def boot_source(path):
+    """The file a /boot entry is a copy of, or None."""
+    if match := BOOT_COPY.fullmatch(path):
+        return f"/lib/modules/{match[2]}/{match[1]}{match[3] or ''}"
+    return None
+
+
+def boot_explained(path):
+    """A /boot file that is the copy of a verified one (or a link to it), or
+    that was made here right after a kernel or dracut install."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    regular = stat.S_ISREG(info.st_mode)
+    if source := boot_source(path):
+        if stat.S_ISLNK(info.st_mode):
+            same = os.readlink(path) == source
+        else:
+            same = regular and os.path.isfile(source)
+            same = same and checksum(Path(path).read_bytes()) == checksum(Path(source).read_bytes())
+        return same and os.path.isfile(source) and not package_broken([source])
+    made = MADE_HERE.fullmatch(path)
+    if not regular or not made:
+        return False
+    version = made[1] or made[2]
+    if version and version.startswith("0-rescue"):
+        version = None
+    # ctime, because nothing but the clock can set it.
+    if not any(0 <= info.st_ctime - at <= BUILD_SECONDS for at in kernel_installs(version)):
+        return False
+    note("boot file taken on the package log", path=path, state=disk_state(path))
+    return True
 
 
 def package_broken(paths):
@@ -139,14 +220,23 @@ def package_broken(paths):
         out = run(["rpm", "-qf", "--qf", "%{NAME}\\n", path], ok=None)
         if out.returncode == 0:
             owner[path] = out.stdout.split()[0]
-    altered = set()
+    differs, blind = set(), set()
     for package in sorted(set(owner.values())):
-        altered |= unchecked(package)
+        blind |= unchecked(package)
         for line in run(
             ["rpm", "-V", "--nomtime", "--nodeps", package], ok=None
         ).stdout.splitlines():
-            altered.add(line[line.index("/") :] if "/" in line else line)
-    return {p for p in paths if p not in owner or p in altered or real(p) in altered}
+            differs.add(line[line.index("/") :] if "/" in line else line)
+
+    def unvouched(p):
+        if p in differs or real(p) in differs:
+            return True
+        # Boot loader entries belong to no package and are made here as well.
+        if p in blind or real(p) in blind or p.startswith(LOADER_ENTRIES):
+            return not boot_explained(p)
+        return p not in owner
+
+    return {p for p in paths if unvouched(p)}
 
 
 def real(path):
@@ -290,6 +380,8 @@ def compare():
             raise SystemExit(f"{len(missing)} path(s) are not in the database aide wrote")
         for path in package_broken(paths):
             found[path] = key
+            if MADE_HERE.fullmatch(path):
+                found[path] = f"{key}; {NOT_EXPLAINED}"
     # What a package update took away is not in any package any more. Under /etc,
     # in the key folders and in /usr/local a missing file is always worth a look.
     for path in report.get("removed", {}):

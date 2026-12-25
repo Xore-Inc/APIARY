@@ -504,9 +504,9 @@ this order, so that no event is missed:
    reason; it stays stored, and the API leaves it out. The newest missed ones are
    added, up to 500 per rule.
 
-**Custom rules only for gaps.** Before `Xore-Inc/apiary-analysis:github/collect-artifacts.py`
-(#4141) or the local-LLM `rules-yara` job (`Xore-Inc/apiary-analysis:ghidra/worker/llm_rules.py`,
-model from `GPU_QUEUE_RULES_MODEL`) creates a rule, the sample is checked
+**Custom rules only for gaps.** Before the local-LLM `rules-yara` job
+(`Xore-Inc/apiary-analysis:ghidra/worker/llm_rules.py`, model from
+`GPU_QUEUE_RULES_MODEL`) creates a rule, the sample is checked
 against the active set (`yara_coverage`). A match is linked in the result and
 nothing is generated. Otherwise the rule must compile, match its sample, hit no
 benign file and not repeat an active rule's logic (`write_custom_yara`), and
@@ -613,6 +613,12 @@ rollback `hp-suricata-rules-refresh` uses SIGUSR2), and writes
 `logs/suricata/feeds/rules-refresh.json`, which the daily, weekly and 15 min
 Sigma runs turn into the `suricata-et-open` freshness row (the daily copy alone
 let the row age past its 18 h window every day, #4403).
+`suricata-update` keeps the cached copy of a source it cannot download and
+exits 0, so the refresh script reads its output: a run with a failed download
+is `failed`, `last_error` names the source, and `updated_at` stays put until
+every source downloads again, so the freshness alarm fires after 18 h (#5432).
+The stack mounts the host's CA bundle for this task, because the VPS endpoint
+proxy re-signs GitHub's TLS (`tgreen/hunting`; see #4929).
 
 **Freshness.** Every source writes `status/<source>.json` (`synced_at` moves on
 success only, `status`, `last_error`, its own `stale_after_hours`: 36 h for the

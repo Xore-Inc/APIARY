@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
@@ -229,6 +230,74 @@ class RefreshReloadTest(unittest.TestCase):
         code, err, _ = self.reload(socket=True, reply='{"message": "busy", "return": "NOK"}')
         self.assertEqual(code, 1)
         self.assertIn("failed", err)
+
+
+# #5432: a source suricata-update cannot download is named, not swallowed.
+INDEX = """sources:
+  tgreen/hunting:
+    url: https://github.com/travisbgreen/hunting-rules/raw/master/hunting.rules.tar.gz
+  oisf/trafficid:
+    url: https://openinfosecfoundation.org/rules/trafficid/trafficid.rules
+"""
+HUNTING = "https://github.com/travisbgreen/hunting-rules/raw/master/hunting.rules.tar.gz"
+FAKE_UPDATE = """#!/bin/sh
+case "$1" in
+  update-sources|enable-source|disable-source) exit 0 ;;
+esac
+cat "$OUTPUT"
+exit "$UPDATE_RC"
+"""
+
+
+class RefreshStatusTest(unittest.TestCase):
+    def one_run(self, output: str, rc: int = 0) -> dict:
+        script = (ROOT / "vps/suricata-rules-refresh.sh").read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "bin").mkdir()
+            # The loop ends at its first sleep after the run.
+            for name, body in (
+                ("suricata-update", FAKE_UPDATE),
+                ("sleep", '#!/bin/sh\n[ "$1" = 0 ] || kill "$PPID"\n'),
+            ):
+                (t / "bin" / name).write_text(body)
+                (t / "bin" / name).chmod(0o755)
+            (t / "index.yaml").write_text(INDEX)
+            (t / "output").write_text(output)
+            (t / "rules-refresh.json").write_text('{"updated_at": "2026-11-02T03:18:00Z"}')
+            env = dict(
+                os.environ,
+                PATH=f"{t / 'bin'}:{os.environ['PATH']}",
+                START_DELAY="0",
+                STATUS_DIR=str(t),
+                RUN_LOG=str(t / "run.log"),
+                SOURCE_INDEX=str(t / "index.yaml"),
+                OUTPUT=str(t / "output"),
+                UPDATE_RC=str(rc),
+                ENABLE_LIVE_RELOAD="",
+            )
+            subprocess.run(
+                ["sh", "-c", script], capture_output=True, text=True, env=env, timeout=30
+            )
+            return json.loads((t / "rules-refresh.json").read_text())
+
+    def test_every_source_downloaded(self) -> None:
+        row = self.one_run("<Info> -- Done.\n")
+        self.assertEqual((row["status"], row["error"]), ("ok", ""))
+        self.assertNotEqual(row["updated_at"], "2026-11-02T03:18:00Z")
+
+    def test_a_cached_copy_in_use_is_failed_and_named(self) -> None:
+        line = f"<Error> -- Failed to fetch {HUNTING}, will use latest cached version: <urlopen error x>\n"
+        row = self.one_run(line)
+        self.assertEqual(row["status"], "failed")
+        self.assertEqual(row["error"], "download failing, cached copy in use: tgreen/hunting")
+        self.assertEqual(row["updated_at"], "2026-11-02T03:18:00Z")
+
+    def test_an_address_without_an_index_entry_loses_its_query(self) -> None:
+        row = self.one_run(
+            '<Error> -- Failed to fetch https://example.org/a.rules?code=s3cret: "boom"\n', rc=1
+        )
+        self.assertEqual(row["error"], "suricata-update failed: https://example.org/a.rules")
 
 
 if __name__ == "__main__":

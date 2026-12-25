@@ -84,7 +84,20 @@ installer run from a changed checkout announces the changed file. File
 capabilities and extended attributes are not watched at all.
 
 After a planned change that announced nothing, look and acknowledge as above. A file replaced by a package
-update is not reported: it still matches its package. The scanner never deletes,
+update is not reported: it still matches its package. Where `rpm` compares
+nothing (`%ghost` files such as `fstab`, `hostname`, `crypttab` or the PAM links,
+and configuration it skips, such as the account files), a change is reported
+even after an update. The extracted certificate bundles are the exception: they
+are taken on the package's word, and a new trust anchor is reported as a new file.
+A hash-named link there counts only while it points into those bundles.
+
+Under `/boot` the kernel files are compared with the copies their package verifies
+under `/lib/modules`. An initramfs, `grub.cfg` and the boot loader entries are
+made on the machine: a change is accepted only within 15 minutes after an install
+of that kernel (or of dracut) in the package log, is written to `history.log` and
+the journal, and is reported otherwise. So a kernel update may still raise one
+such finding, and so does an update of firmware or microcode that rebuilds the
+initramfs of older kernels. Not covered: `grubenv`, which every boot rewrites. The scanner never deletes,
 moves or changes a file. Do not delete a finding either before it is clear what it
 is ([`docs/INCIDENT-PLAN.md`](../../docs/INCIDENT-PLAN.md)).
 
