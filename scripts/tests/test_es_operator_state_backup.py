@@ -529,6 +529,16 @@ class CompressedExportTests(Harness):
         self.assertTrue(all(len(body) <= TOOL.BULK_BYTES for body in bodies))
         self.assertEqual(sum(body.count(b"\n") for body in bodies), 40)
 
+    def test_the_documents_are_read_one_pair_at_a_time(self):
+        """The restore of the acknowledged alerts must not need the whole file in memory."""
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = pathlib.Path(tmp) / "x.docs.ndjson.gz"
+            docs.write_bytes(gzip.compress(b'{"index":{"_id":"a"}}\n{"n":1}\nnot json\n'))
+            pairs = TOOL.read_pairs(docs)
+            self.assertEqual(next(pairs), ("a", {"n": 1}), "read before the bad line is reached")
+            with self.assertRaises(ValueError):
+                next(pairs)
+
     def test_an_archive_from_before_the_compression_still_restores(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = pathlib.Path(tmp)
