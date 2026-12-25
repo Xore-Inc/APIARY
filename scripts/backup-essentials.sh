@@ -379,6 +379,15 @@ if [ -d /etc/apiary ]; then
   echo "  etc-apiary: $(find "$stage/etc-apiary" -type f | wc -l) files"
 fi
 
+# The rules publisher's catalogue (who approved which rule) and deny list exist
+# only on this host (#5329). Its token stays out: a token is replaced, not restored.
+if [ -d /etc/apiary-rules-publish ]; then
+  mkdir -p "$stage/etc-apiary-rules-publish"
+  tar -C /etc/apiary-rules-publish --exclude='./token*' --exclude='*.bak*' -cf - . |
+    tar -C "$stage/etc-apiary-rules-publish" -xpf -
+  echo "  etc-apiary-rules-publish: $(find "$stage/etc-apiary-rules-publish" -type f | wc -l) files"
+fi
+
 # The Swarm secrets of the services on this node (#5105).
 if [ "$(docker info --format '{{.Swarm.ControlAvailable}}' 2>/dev/null)" = true ]; then
   collect_swarm_secrets "$stage/swarm-secrets"
@@ -775,6 +784,8 @@ Layout:
                               from repo/scripts/lib/backup-collect.sh first
   homeserver/etc-apiary/      /etc/apiary: identities, Elasticsearch users and CA, feed keys
   homeserver/backend-tls/     the backend's certificate authority and certificates
+  homeserver/etc-apiary-rules-publish/
+                              /etc/apiary-rules-publish without its token
   homeserver/swarm-secrets/   one file per Swarm secret, named like the secret
   homeserver/installer/       install-homeserver.conf, the installer's answers file
   homeserver/technitium/      hand-maintained Technitium DNS config only (no blocklist downloads, no DNS cache)
