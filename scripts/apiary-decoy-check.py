@@ -398,7 +398,7 @@ def load_state(path: str) -> dict:
 def save_state(path: str, state: dict) -> None:
     with open(path + ".new", "w", encoding="utf-8") as fh:
         json.dump(state, fh, indent=1)
-    os.chmod(path + ".new", 0o644)
+    os.chmod(path + ".new", 0o600)  # root writes it, the watch reads it as root
     os.replace(path + ".new", path)
 
 
