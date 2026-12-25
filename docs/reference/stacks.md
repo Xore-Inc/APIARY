@@ -8,7 +8,7 @@ generated: true
 > [!NOTE]
 > This page is generated from the stack files in `swarm/stacks/` and in the module repositories. Change that, not this page.
 
-64 stacks: 36 for the system, and one for each of the [28 sensors](sensors/index.md).
+65 stacks: 37 for the system, and one for each of the [28 sensors](sensors/index.md).
 
 | Stack | What it does | Services | Runs on |
 | --- | --- | --- | --- |
@@ -41,6 +41,7 @@ generated: true
 | [ml-worker](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/ml-worker/stack.yml) | Scores how unusual an event is | `ml-worker` | Home server |
 | [payload-analysis](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/payload-analysis/stack.yml) | Sorts captured files and checks them with YARA rules | `payload-dedupe`, `yara-scanner` | Home server |
 | [tanner-redis](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/tanner/companions/tanner-redis/stack.yml) | Storage for tanner | `redis` | Home server |
+| [token-edge](../../swarm/stacks/token-edge/stack.yml) | Answers the web address of the DNS bait links on the public server | `edge` | Public server |
 | [utilities](../../swarm/stacks/utilities/stack.yml) | Watches disk space and containers, deletes old logs, reports addresses | `log-maintenance`, `docker-socket-proxy`, `disk-space-monitor`, `autoheal`, `docker-hygiene`, `reporter` | Home server |
 | [vps-capture](../../swarm/stacks/vps-capture/stack.yml) | Records network traffic on the public server | `zeek`, `huginn-sidecar` | Public server |
 | [vps-edge](../../swarm/stacks/vps-edge/stack.yml) | Passes web requests from the public server to the home server | `http`, `snare`, `canarytokens`, `hellpot`, `galah`, `keycloak`, `dashboard`, `dashboard-next`, `canarytokens-dns`, `oidc-traefik` | Public server |

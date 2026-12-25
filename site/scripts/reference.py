@@ -58,6 +58,7 @@ STACKS = {
     "ml-worker": "Scores how unusual an event is",
     "payload-analysis": "Sorts captured files and checks them with YARA rules",
     "tanner-redis": "Storage for tanner",
+    "token-edge": "Answers the web address of the DNS bait links on the public server",
     "utilities": "Watches disk space and containers, deletes old logs, reports addresses",
     "vps-capture": "Records network traffic on the public server",
     "vps-edge": "Passes web requests from the public server to the home server",
