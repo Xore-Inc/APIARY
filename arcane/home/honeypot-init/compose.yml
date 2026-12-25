@@ -555,7 +555,7 @@ services:
     container_name: hp-snare-clone
     restart: no
     environment:
-      # The portal's public host name; security.txt is not served without it (APIARY-3487).
+      # The portal's public host name; nothing under /.well-known/ is served without it (APIARY-3487).
       - SNARE_PUBLIC_HOST=${SNARE_PUBLIC_HOST:-}
     command:
       - sh
