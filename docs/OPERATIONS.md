@@ -504,9 +504,9 @@ this order, so that no event is missed:
    reason; it stays stored, and the API leaves it out. The newest missed ones are
    added, up to 500 per rule.
 
-**Custom rules only for gaps.** Before `Xore-Inc/apiary-analysis:github/collect-artifacts.py`
-(#4141) or the local-LLM `rules-yara` job (`Xore-Inc/apiary-analysis:ghidra/worker/llm_rules.py`,
-model from `GPU_QUEUE_RULES_MODEL`) creates a rule, the sample is checked
+**Custom rules only for gaps.** Before the local-LLM `rules-yara` job
+(`Xore-Inc/apiary-analysis:ghidra/worker/llm_rules.py`, model from
+`GPU_QUEUE_RULES_MODEL`) creates a rule, the sample is checked
 against the active set (`yara_coverage`). A match is linked in the result and
 nothing is generated. Otherwise the rule must compile, match its sample, hit no
 benign file and not repeat an active rule's logic (`write_custom_yara`), and
