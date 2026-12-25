@@ -27,14 +27,5 @@
     "syncInterval": 300,
     "maxSyncFiles": 1500,
     "maxSyncTotalSize": 209715200
-  },
-  {
-    "syncName": "technitium",
-    "gitRepo": "apiary",
-    "branch": "production",
-    "dockerComposePath": "technitium/compose.yml",
-    "autoSync": true,
-    "syncDirectory": true,
-    "syncInterval": 300
   }
 ]

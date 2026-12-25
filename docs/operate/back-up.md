@@ -45,7 +45,7 @@ Do this before you replace a disk, reinstall a host or change accounts. To see w
 | `homeserver/es-operator-state/` | What people entered in the dashboard, see below |
 | `homeserver/volumes/` | Dashboard state, Arcane, EveBox, canarytokens |
 | `homeserver/wireguard/`, `vps/wireguard/` | The keys of the tunnel |
-| `homeserver/technitium/` | Settings and zones of the DNS server |
+| `homeserver/technitium/`, `homeserver/technitium-stack/` | Settings and zones of the DNS server, and its Compose file |
 | `homeserver/installer/` | Your answers for the installer |
 | `vps/env/`, `vps/secrets/`, `vps/traefik/` | Settings, sign-in keys and certificates of the public server |
 | `repo/` | This documentation and the scripts, so you can read them without GitHub. `repo/modules/` adds the runbooks of the backend, analysis and sandbox parts |

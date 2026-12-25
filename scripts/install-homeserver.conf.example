@@ -134,15 +134,24 @@ INSTALL_TIMEZONE="<TIMEZONE>"            # e.g. Europe/Berlin
 #BACKUP_HOST_KEY="<PATH_TO_PRIVATE_KEY>"
 #BACKUP_HOST_PATH="<PATH_ON_BACKUP_HOST>"
 
-# --- Pihole (reconstructed; not part of this repo) -------------------------
-# Pihole is real home-LAN DNS infra, not a honeypot component -- it must NOT
+# --- DNS server for the home network (optional; not part of this repository) ---
+# With an address here, the installer also sets up Technitium DNS on this host and
+# points the host's own resolver at it. Leave it empty to keep the DNS you have.
+#
+# It is real home-LAN DNS infra, not a honeypot component -- it must NOT
 # bind 0.0.0.0 or the honeypot sensors' WireGuard IP (HOME_WG_ADDRESS above),
 # since hp-dns-honeypot already owns port 53/udp there and a wildcard bind
 # collides with it (confirmed live, #518). Pick the actual home-LAN-facing
 # interface IP on this box -- if it has more than one LAN interface, use the
 # one you want the DNS server actually serving, not whichever the default route
 # happens to prefer.
-TECHNITIUM_LAN_IP="<HOME_LAN_IP>"         # e.g. 192.168.1.10
+TECHNITIUM_LAN_IP=""                      # e.g. 192.168.1.10
+
+# The folder with the DNS server's compose.yml (and image/Dockerfile and
+# .env.example, if it has them). Required with TECHNITIUM_LAN_IP. The Compose
+# file has to name the project "technitium" and the container "technitium-dns",
+# and bind to ${LAN_IP}. The backup keeps yours in homeserver/technitium-stack/.
+TECHNITIUM_STACK_DIR=""                   # e.g. /root/technitium-stack
 
 # Optional. Set if this fleet has a second, externally-managed Technitium
 # node (e.g. a workstation running its own instance) that is the PRIMARY --

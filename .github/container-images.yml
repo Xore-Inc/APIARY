@@ -45,8 +45,6 @@ images:
     context: arcane/home/honeypot-utilities/reporter
   - image: socat
     context: vps/socat
-  - image: technitium
-    context: technitium/image
   - image: vps-huginn-sidecar
     context: vps/huginn-sidecar
   - image: vps-p0f

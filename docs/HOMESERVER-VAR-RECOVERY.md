@@ -467,14 +467,13 @@ Good looks like an AS number and country for 8.8.8.8.
 
 ### 7.5 Technitium (secondary DNS)
 
-As the installer's `step_technitium_provision`: copy the stack compose into
-place, check the LAN route, start it.
+As the installer's `step_technitium_provision`: copy the stack's files out of
+the unpacked backup into place, check the LAN route, start it.
 
 ```bash
-install -m 0644 /var/dockge/stacks/apiary/technitium/compose.yml \
-  /var/dockge/stacks/technitium/compose.yml
+cp -r homeserver/technitium-stack/. /var/dockge/stacks/technitium/
 docker compose --project-directory /var/dockge/stacks/technitium \
-  -f /var/dockge/stacks/technitium/compose.yml up -d --wait
+  -f /var/dockge/stacks/technitium/compose.yml up -d --build --wait
 ```
 
 Compare each zone's SOA serial with the primary

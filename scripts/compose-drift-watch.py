@@ -115,7 +115,9 @@ MANIFEST_PATH = (
 #     individual stacks' files from -- not a deployed project itself. It
 #     happens to carry a top-level compose.yml (this repo's own), which is
 #     what made it look like a stack directory to a naive glob.
-KNOWN_NON_PROJECT_DIRS = {"honeypot-arcane", "apiary"}
+#   - technitium: the home network's DNS server. Its Compose file is not part
+#     of this repository and Arcane does not deploy it (#5404).
+KNOWN_NON_PROJECT_DIRS = {"honeypot-arcane", "apiary", "technitium"}
 
 # #3361: stacks that are version-controlled under arcane/home/<name>/ but
 # deliberately NOT in the always-on production manifest -- they are brought up

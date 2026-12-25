@@ -256,7 +256,9 @@ class RealTree(unittest.TestCase):
     def test_every_compose_build_context_has_a_ghcr_row(self):
         errors, report = mod.check_completeness(REPO)
         self.assertEqual(errors, [], "\n".join(errors))
-        self.assertTrue(report)
+        # The last Compose build left with the DNS server's stack (#5404), so the
+        # report may be empty; the rows themselves must still be found.
+        self.assertTrue(mod.matrix_rows(REPO), report)
 
     def test_an_image_has_one_publisher(self):
         with unittest.mock.patch.dict(mod.PUBLISHED_ELSEWHERE, {"socat": "Xore-Inc/x"}):

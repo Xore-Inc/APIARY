@@ -437,6 +437,14 @@ if [ -d "$tns_src" ]; then
     cp -a "$f" "$stage/technitium/"
   done
   echo "  technitium: config only (query logs, stats, blocklist downloads and DNS cache deliberately skipped)"
+  # Its Compose file is not part of this repository (#5404), so a rebuild needs
+  # the copy from here: the installer reads it as TECHNITIUM_STACK_DIR.
+  mkdir -p "$stage/technitium-stack"
+  for f in compose.yml image/Dockerfile; do
+    [ -f "$stacks/technitium/$f" ] || continue
+    mkdir -p "$(dirname "$stage/technitium-stack/$f")"
+    cp -p -- "$stacks/technitium/$f" "$stage/technitium-stack/$f"
+  done
 fi
 
 # Keycloak identity database. A pg_dump, not a tar of the live PGDATA: the
@@ -623,6 +631,12 @@ nonempty_dir "$hs/installer" || missing+=("installer answers file (homeserver/in
   missing+=("Keycloak dump (homeserver/keycloak/keycloak.sql.gz)")
 [ -n "$(find "$hs/env" -name '*.env' -size +0 -print -quit 2>/dev/null)" ] ||
   missing+=("stack .env files (homeserver/env/)")
+# Only on a host that runs the DNS server: its .env is what says so.
+if [ -f "$hs/env/technitium.env" ]; then
+  nonempty_dir "$hs/technitium" || missing+=("DNS zones and settings (homeserver/technitium/)")
+  [ -s "$hs/technitium-stack/compose.yml" ] ||
+    missing+=("the DNS server's Compose file (homeserver/technitium-stack/)")
+fi
 nonempty_dir "$hs/wireguard" || missing+=("WireGuard keys (homeserver/wireguard/)")
 nonempty_dir "$hs/etc-apiary" || missing+=("host keys and identities (homeserver/etc-apiary/)")
 nonempty_dir "$hs/swarm-secrets" || missing+=("Swarm secrets (homeserver/swarm-secrets/)")
@@ -764,6 +778,9 @@ Layout:
   homeserver/swarm-secrets/   one file per Swarm secret, named like the secret
   homeserver/installer/       install-homeserver.conf, the installer's answers file
   homeserver/technitium/      hand-maintained Technitium DNS config only (no blocklist downloads, no DNS cache)
+  homeserver/technitium-stack/
+                              the DNS server's compose.yml and image/Dockerfile,
+                              the installer's TECHNITIUM_STACK_DIR
   homeserver/keycloak/        keycloak.sql.gz — pg_dump of the identity DB
   homeserver/es-operator-state/
                                dashboard config/users/alert acks and the rest

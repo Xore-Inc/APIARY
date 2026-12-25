@@ -65,7 +65,6 @@ sandbox's per-run containers and one privileged daemon (see
 | [`auth-events-worker`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/auth-events-worker/README.md) | **home** | supported | the authentication event worker, a stack of its own on the deploy path |
 | `attacker-identity`, `correlator`, `payload-inventory` | **home** | supported | roles of the [`backend-workers`](https://github.com/Xore-Inc/apiary-backend/blob/main/stacks/backend-workers/README.md) stack (`WORKER_LOOPS`), where the backend image runs them |
 | `vault-worker` | **home** | research-only | built by [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis), but no stack or deploy profile runs it |
-| `legacy` Compose services in [`honeypot-dionaea`](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/dionaea/stack.yml) and [`honeypot-init`](arcane/home/honeypot-init/compose.yml) | **home** | rollback-only | kept under `profiles: [legacy]` as the rollback copy; not started |
 | [`payload-analysis`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/payload-analysis/README.md) | **home** | supported | payload dedup and YARA scanning |
 | [`utilities`](swarm/stacks/utilities/README.md), [`init`](swarm/stacks/init/README.md) | **home** | supported | log rotation, disk monitoring and reporting; GeoIP and threat-list updates |
 | [`honeypot-init`](arcane/home/honeypot-init/compose.yml) (Compose) | **home** | supported | one-time setup jobs: log paths, Elasticsearch templates, Arkime schema, persona validation |
@@ -83,9 +82,8 @@ installer/`deploy.yml`-managed rather than becoming a self-referential sync
 -- syncing the thing that has to already be running before any sync can
 happen would be a bootstrap loop.
 
-One more home-hosted folder keeps its path at the repository root:
-[`technitium/`](technitium/). The stacks of the
-analysis live in [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis), GHOSTS in
+The stacks of the analysis live in
+[apiary-analysis](https://github.com/Xore-Inc/apiary-analysis), GHOSTS in
 [apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox).
 
 ML, LLM, the Windows sandbox, and CAPE run their own independently managed
