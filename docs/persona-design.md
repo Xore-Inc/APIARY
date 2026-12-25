@@ -50,20 +50,33 @@ The tradeoff is real in both directions:
 | Honeypot | Outbound | Why |
 |---|---|---|
 | Cowrie | Allowed (flag: `COWRIE_AIR_GAPPED`, default `false`) | The one sensor in this stack designed around capturing attacker-fetched malware — its whole SSH/Telnet fake-shell premise is attackers running `wget`/`curl`/`tftp` against real URLs. See `Xore-Inc/apiary-sensors:addons/cowrie/stack.yml`. |
-| Dionaea | Allowed (flag: `DIONAEA_AIR_GAPPED`, default `false`) | Same tradeoff as Cowrie (#269/#538): captures shellcode/binaries pushed *to* it over SMB/FTP/TFTP/etc, which both ship enabled by default — this is the attacker's actual malware sample, not just the exploit attempt. See `Xore-Inc/apiary-sensors:addons/dionaea/stack.yml`'s `dionaea_net` (#541). `internal: true` still permits `tftp-relay`'s inbound forwarding on the same network — it only removes the outbound route. |
-| Tanner/Snare | Allowed | Same tradeoff as Cowrie and Dionaea: the rfi emulator fetches the payload an attacker names, capturing it instead of just the attempt. `tanner` leaves through the `local` network of `Xore-Inc/apiary-sensors:addons/tanner/stack.yml`; the containers the emulators start run in a VM (`ops/emulator-vm`). |
+| Dionaea | Allowed (flag: `DIONAEA_AIR_GAPPED`, default `false`) | Same tradeoff as Cowrie (#269/#538): captures shellcode/binaries pushed *to* it over SMB/FTP/TFTP/etc, which both ship enabled by default — this is the attacker's actual malware sample, not just the exploit attempt. See `Xore-Inc/apiary-sensors:addons/dionaea/stack.yml`. With the switch on, `tftp-relay` still forwards inbound requests. |
+| Tanner/Snare | Allowed (flag: `TANNER_AIR_GAPPED`, default `false`) | Same tradeoff as Cowrie and Dionaea: the rfi emulator fetches the payload an attacker names, capturing it instead of just the attempt. `tanner` leaves through the `local` network of `Xore-Inc/apiary-sensors:addons/tanner/stack.yml`; the containers the emulators start run in a VM (`ops/emulator-vm`). |
 | Canarytokens | Allowed (`canarytokens_net`; no air-gap flag exists) | **A different deception category, not a capture-vs-safety call.** This stack is a honeytoken *platform* — it plants fake documents, credentials and DNS names that alert when touched — not a sensor that fetches attacker-supplied content. Its reachability is the product: #1487 made the switchboard's HTTP channel publicly reachable through the VPS precisely so dashboard-created file/doc tokens fire when opened outside our own network, and that stack's compose file is explicit that "inert (internal-only) tokens don't serve it." The tradeoff argued above therefore does not transfer to it, in either direction. Note the asymmetry with the `internal: true` rule below: `internal` removes the *outbound* route, so it would not by itself break the VPS's inbound bridge — whether it is safe on `canarytokens_net` is undecided in-repo. Don't assume either way. |
 | Everything else (Conpot personas, DNP3, HTTP/API honeypot, multipot, dicompot, dns-honeypot, citrix-honeypot, cisco-asa-honeypot, rdp-honeypot, sonicwall-sma, endlessh, beelzebub, hellpot, elasticpot, galah, sentrypeer, mailoney) | Allowed, no design reason either way | None of these protocols involve the honeypot fetching attacker-supplied URLs — outbound access is unused in the intended interaction, just never explicitly closed off. An operator who wants maximum containment can set `internal: true` directly on that sensor's network in its compose file without losing anything these honeypots actually rely on. |
 | `yara-scanner` (not a honeypot — offline payload analysis) | Blocked (`network_mode: none`) | Already air-gapped; scans captured files at rest, never needs network access at all. The one existing precedent this decision extends. |
 
-`COWRIE_AIR_GAPPED=true` (`.env`) sets `internal: true` on `cowrie_net`,
-fully removing its outbound route — Docker enforces this at the network
-level, not by Cowrie's own config, so it holds even if `cowrie.cfg` changes.
-`DIONAEA_AIR_GAPPED` follows the identical pattern (#541, #269/#538) on
-`dionaea_net`. Add one
-the same way (`internal: ${<SENSOR>_AIR_GAPPED:-false}` on that sensor's
-own network) if a future sensor grows a real design reason to fetch
-attacker-supplied content the way these three do.
+Cowrie, Dionaea and Tanner/Snare each have a switch, in
+`/etc/apiary/homeserver-sensor-egress.conf` on the sensor host. All three are
+`false` by default. With `true` the sensor still answers, and nothing its tasks
+start can reach the internet, another host or the sensor host itself.
+`apiary-sensor-egress` puts a reject rule inside each task's network namespace
+([`sensor-egress-guard.sh`](../ops/firewall/sensor-egress-guard.sh), #5411),
+so it holds even if the sensor's own configuration changes. Replies, the
+sensor's own overlay networks and the logs are not affected. Change the file,
+then:
+
+```bash
+sudo systemctl restart apiary-sensor-egress
+sudo /usr/local/libexec/apiary-sensor-egress-guard status /etc/apiary/homeserver-sensor-egress.conf
+```
+
+`status` lists every switch and each task as `open` or `closed`, and exits 1
+when a switched-on sensor is not closed. Two limits: a task that has just
+started has its way out until the watcher has set the rule, and a task started
+while the watcher is down keeps it (the unit alarm reports that). A sensor that
+cannot fetch any more behaves differently to a visitor, so switch one on only
+when containment matters more than the capture.
 
 ## 2. Host naming, banners, and network placement
 

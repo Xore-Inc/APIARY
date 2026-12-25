@@ -4,6 +4,7 @@
 #
 #   homeserver  home-wg-forward (the hub's port list, #3587) and
 #               home-swarm-host-guard (host-mode and loopback-only swarm ports)
+#               apiary-sensor-egress (the sensors' way out, off unless switched on)
 #   precision   precision-swarm-host-guard
 #
 # Idempotent. Every file that changes is backed up next to the installed one.
@@ -19,7 +20,7 @@ set -euo pipefail
 
 host=${1:-}
 case $host in
-  homeserver) units=(home-wg-forward home-swarm-host-guard) ;;
+  homeserver) units=(home-wg-forward home-swarm-host-guard apiary-sensor-egress) ;;
   precision) units=(precision-swarm-host-guard) ;;
   *)
     echo "usage: install-host-guards.sh homeserver|precision" >&2; exit 2
@@ -49,6 +50,10 @@ if [[ $host == homeserver ]]; then
   put 0644 "$here/hosts/homeserver-wg-ports.txt" "$etc/homeserver-wg-ports.txt"
   put 0644 "$here/hosts/homeserver-swarm-loopback-ports.txt" "$etc/homeserver-swarm-loopback-ports.txt"
   put 0644 "$here/hosts/homeserver-swarm-task-hosts.txt" "$etc/homeserver-swarm-task-hosts.txt"
+  put 0755 "$here/sensor-egress-guard.sh" "$libexec/apiary-sensor-egress-guard"
+  # The switches are the host's: never overwrite a set one.
+  [[ -e $etc/homeserver-sensor-egress.conf ]] ||
+    put 0644 "$here/hosts/homeserver-sensor-egress.conf" "$etc/homeserver-sensor-egress.conf"
 fi
 for list in host builder; do
   put 0644 "$here/hosts/$host-swarm-$list-ports.txt" "$etc/$host-swarm-$list-ports.txt"

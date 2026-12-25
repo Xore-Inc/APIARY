@@ -1,0 +1,21 @@
+[Unit]
+Description=Cut the way out of the sensors switched to it (#5411)
+After=docker.service
+# A restart of dockerd starts every task anew.
+PartOf=docker.service
+# A failed run is retried five times, 10 s apart; then the unit fails and the
+# unit alarm (ops/alarms) records it.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+OnFailure=apiary-unit-alarm@%n.service
+
+[Service]
+Type=exec
+# With every switch false the script ends at once, and the unit stays active.
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=10
+ExecStart=/usr/local/libexec/apiary-sensor-egress-guard watch /etc/apiary/homeserver-sensor-egress.conf
+
+[Install]
+WantedBy=docker.service

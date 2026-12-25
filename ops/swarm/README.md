@@ -303,10 +303,12 @@ Two things a Compose file sets per service cannot be expressed in a swarm stack:
 
 **Audit before the homeserver change (2026-10-31, live, every running container):** 67 of about 80 homeserver containers already run with `no-new-privileges` per service. Among the others (13 to 15, depending on short-lived containers), no process had gained privilege by setuid, setgid or file capabilities (per-process real/effective IDs and `CapEff` from `/proc`), and no repository Dockerfile `RUN` uses a setuid tool. Suricata on the VPS drops to its own user with retained capabilities (libcap-ng), which works under the flag: it already runs that way there, and a test container with the flag reached `Engine started`. Watch after the restart: `hp-tanner-docker` (exempted), the privileged `buildx_buildkit_*` builders (their `RUN` steps inherit the flag; run one CI image build), and `technitium-dns` and the Arkime containers (root, no gain seen).
 
+**The sensors' way out (#5411).** `apiary-sensor-egress` is off by default: every switch in `/etc/apiary/homeserver-sensor-egress.conf` is `false`, the unit changes nothing and ends. Switches, check and limits: [persona-design.md, outbound network policy](../../docs/persona-design.md#1-outbound-network-policy). The installer writes the file only when it is missing.
+
 **Install or update the guards.** One script for a first install, a changed port list and a new version:
 
 ```bash
-sudo ops/firewall/install-host-guards.sh homeserver   # home-wg-forward and home-swarm-host-guard
+sudo ops/firewall/install-host-guards.sh homeserver   # home-wg-forward, home-swarm-host-guard and apiary-sensor-egress
 sudo ops/firewall/install-host-guards.sh precision    # precision-swarm-host-guard
 sudo /usr/local/libexec/apiary-home-swarm-host-guard status
 ```
