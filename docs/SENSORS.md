@@ -216,7 +216,9 @@ The persona clone itself is not one of them:
 `snare-pages` volume `snare` reads. The page source lives under
 [snare/persona](https://github.com/Xore-Inc/apiary-sensors/tree/main/addons/snare/images/snare/persona)
 and is transformed into SNARE's content-addressed store during the image build;
-no third-party site is cloned. All `mushorg/*` images are third-party
+no third-party site is cloned. The job takes the portal's public host name from
+`SNARE_PUBLIC_HOST` in that stack's `.env`; without it the portal serves
+nothing under `/.well-known/`. All `mushorg/*` images are third-party
 — verify tags/args upstream (needs a live build/pull).
 
 TANNER's data files (the dork list, the crawler user-agent list, the SQLite emulator's
