@@ -708,39 +708,10 @@ for log in mqtt_connect mqtt_publish mqtt_subscribe; do
 done
 pass "Zeek's MQTT logs carry the flow and session keys of their connection (dashboard#574)"
 
-# #3478: the decoy check's own requests are kept in a family of their own,
-# whatever shipped them.
-simulate_index() {
-  # simulate_index <_source json> -> "<_index> <source.ip>"
-  curl -fsS -X POST "$es_url/_ingest/pipeline/geoip-honeypot/_simulate" \
-    -H 'Content-Type: application/json' \
-    --data-binary "{\"docs\":[{\"_index\":\"usual\",\"_source\":$1}]}" |
-    python3 -c "
-import json, sys
-doc = json.load(sys.stdin)['docs'][0]['doc']
-print(doc['_index'], doc['_source'].get('source', {}).get('ip', '-'))
-"
-}
-when='"@timestamp":"2026-12-24T07:00:00.000Z"'
-own="decoy-check-v1-2026.12.01 -"
-for shipped in \
-  '"honeypot":{"sensor":"multipot","src_ip":"203.0.113.250","port":6379}' \
-  '"suricata":{"eve":{"event_type":"flow","src_ip":"203.0.113.250","src_port":4000,"dest_ip":"198.51.100.1","dest_port":502}}' \
-  '"portbridge":{"src_ip":"203.0.113.250","port":502}' \
-  '"honeypot":{"sensor":"cowrie","eventid":"cowrie.session.connect","src_ip":"203.0.113.250","src_port":40000,"dst_ip":"10.8.0.2","dst_port":2222,"fleet_peer":"10.8.0.1","tunnel_attribution":"portbridge"}'; do
-  result="$(simulate_index "{$when,$shipped}")"
-  [ "$result" = "$own" ] || fail "an event of the decoy check was not moved (got: '$result')"
-done
-result="$(simulate_index "{$when,\"honeypot\":{\"sensor\":\"multipot\",\"src_ip\":\"203.0.113.251\",\"port\":6379}}")"
-[ "$result" = "usual 203.0.113.251" ] ||
-  fail "a neighbouring address was treated as our own check (got: '$result')"
-# The same address on a port no decoy check asks stays where it is: an alert
-# about our own administration traffic must not vanish.
-result="$(simulate_index "{$when,\"suricata\":{\"eve\":{\"event_type\":\"alert\",\"src_ip\":\"203.0.113.250\",\"src_port\":4000,\"dest_ip\":\"198.51.100.1\",\"dest_port\":2222}}}")"
-case "$result" in
-  "usual "*) ;;
-  *) fail "traffic to a port that is no decoy was moved (got: '$result')" ;;
-esac
+# #3478: the decoy check's own requests are kept in a family of their own; the
+# records it must and must not take are in decoy_check_rule.py.
+python3 "$(dirname "$0")/decoy_check_rule.py" "$es_url" ||
+  fail "the decoy check's records are not kept apart as they should be"
 pass "the decoy check's events have their own index, everything else stays"
 
 echo

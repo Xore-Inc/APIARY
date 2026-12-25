@@ -1,11 +1,12 @@
 """#3478: the decoy check asks ordinary questions and the watch reports a miss."""
 
+import contextlib
 import importlib.util
 import json
-import re
 import socket
 import sys
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
@@ -133,6 +134,14 @@ def test_the_sender_waits_its_turn_and_retries_a_miss_sooner(tmp_path):
         mock.patch.object(check, "one_check", side_effect=answer),
     ):
         check.main()
+        assert asked == []  # a first turn is never at once
+        record = json.loads(state.read_text())
+        for decoy in record["decoys"].values():
+            wait = datetime.fromisoformat(decoy["next"]) - datetime.now(UTC)
+            assert -60 <= wait.total_seconds() <= 90 * 60
+            decoy["next"] = datetime(2000, 1, 1, tzinfo=UTC).isoformat()
+        state.write_text(json.dumps(record))
+        check.main()
         check.main()
         assert sorted(asked) == ["modbus", "ssh"]
         decoys = json.loads(state.read_text())["decoys"]
@@ -145,6 +154,35 @@ def test_the_sender_waits_its_turn_and_retries_a_miss_sooner(tmp_path):
         conf.unlink()
         check.main()
         assert not state.exists()
+
+
+@pytest.mark.parametrize("target", ["example.org", "localhost", "192.0.2.1/24", "192.0.2.1:22"])
+def test_the_target_has_to_be_an_address(tmp_path, target):
+    conf = tmp_path / "conf"
+    conf.write_text(f"target = {target}\nenabled = ssh\n")
+    with pytest.raises(SystemExit, match="address"):
+        check.read_conf(str(conf))
+
+
+def test_a_slow_answer_ends_at_the_deadline():
+    with socket.create_server(("127.0.0.1", 0)) as server:
+
+        def drip():
+            connection, _ = server.accept()
+            with connection, contextlib.suppress(OSError):
+                for _ in range(100):
+                    connection.sendall(b"x")
+                    time.sleep(0.05)
+
+        thread = threading.Thread(target=drip, daemon=True)
+        thread.start()
+        port = server.getsockname()[1]
+        decoy = check.Decoy(port, "cowrie", "x", check.starts(b"x"), until=b"\n")
+        started = time.monotonic()
+        with mock.patch.object(check, "DEADLINE", 0.3), mock.patch.dict(check.DECOYS, {"t": decoy}):
+            result = check.one_check("t", "127.0.0.1")
+        assert time.monotonic() - started < 3
+        assert (result["ok"], result["got"]) == (False, "nothing (TimeoutError)")
 
 
 def test_an_unknown_decoy_in_the_conf_is_refused(tmp_path):
@@ -221,16 +259,20 @@ def test_a_web_request_names_the_address_it_goes_to():
     assert b"\r\nHost: 192.0.2.10\r\n" in sent[0]
 
 
-def test_the_pipeline_moves_exactly_the_ports_the_check_asks():
+def test_the_pipeline_knows_exactly_the_decoys_the_check_asks():
     setup = (REPO / "arcane/home/honeypot-init/analysis/elasticsearch-setup.sh").read_text()
+    line = next(line for line in setup.splitlines() if '"description": "#3478:' in line)
+    params = json.loads(line.strip().rstrip(","))["script"]["params"]
 
-    def listed(name):
-        return set(json.loads(re.search(rf'"{name}": (\[[^]]*\])', setup)[1]))
-
-    public = {str(d.port) for d in check.DECOYS.values()}
-    inner = {str(d.event_port) for d in check.DECOYS.values()} - public
-    assert listed("probe_ports") == public
-    assert listed("probe_sensor_ports") == inner
+    asked: dict[str, set[str]] = {}
+    for decoy in check.DECOYS.values():
+        asked.setdefault(decoy.sensor, set()).add(str(decoy.event_port))
+    assert {sensor: set(ports) for sensor, ports in params["decoys"].items()} == asked
+    assert set(params["fields"]) == set(asked)
+    assert set(params["wire_ports"]) == {str(d.port) for d in check.DECOYS.values()}
+    assert tuple(params["agents"]) == check.AGENTS
+    requests = {check.http_get().split(b" ")[1].decode() for _ in range(200)}
+    assert requests == set(params["paths"])
 
 
 def two_decoys(*sends) -> dict:
@@ -316,3 +358,26 @@ def test_a_broken_record_does_not_hide_the_other_findings(tmp_path, capsys):
     ):
         watch.main()
     assert "could not be judged: bad state" in capsys.readouterr().out
+
+
+def one_decoy(*agos) -> dict:
+    state = two_decoys(*[("modbus", ago) for ago in agos])
+    del state["decoys"]["ssh"]
+    return state
+
+
+def test_a_single_decoy_holds_after_two_answers_without_events(tmp_path):
+    found = findings(tmp_path, one_decoy(90, 40), lambda ago: False)
+    assert len(found) == 1 and "on hold" in found[0] and "modbus answered" in found[0]
+
+
+def test_one_unrecorded_answer_of_a_single_decoy_sets_no_hold(tmp_path):
+    findings(tmp_path, one_decoy(90, 40), lambda ago: ago == 90)
+    assert not (tmp_path / "hold").exists()
+
+
+def test_udp_decoys_alone_never_set_the_hold(tmp_path):
+    state = one_decoy(90, 40)
+    state["decoys"]["modbus"]["udp"] = True
+    findings(tmp_path, state, lambda ago: False)
+    assert not (tmp_path / "hold").exists()

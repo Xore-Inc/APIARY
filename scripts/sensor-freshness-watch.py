@@ -318,7 +318,7 @@ def old_enough(sends: list[dict], now: datetime) -> list[dict]:
 
 
 def unrecorded(state: dict, now: datetime) -> list[str]:
-    """The decoys that answered since the last check that left an event.
+    """The decoy of every answer since the last one that left an event.
 
     Not the UDP ones: their source address is joined less reliably (dns: 10 of
     66 relayed events without one in a day), so a miss there says little.
@@ -334,28 +334,29 @@ def unrecorded(state: dict, now: datetime) -> list[str]:
     for at, name in sorted(answered, reverse=True):
         if decoy_event_arrived(state["decoys"][name], datetime.fromisoformat(at)):
             break
-        if name not in names:
-            names.append(name)
+        names.append(name)
     return names
 
 
 def decoy_findings(now: datetime) -> list[str]:
     """What the decoy check has to report; stops the sender if our events get lost.
 
-    Two different decoys answering with no event since the last one that left an
-    event most likely means our public address changed: the pipeline would then
-    count our own requests as a visitor's. A `hold` file stops the sender until
-    somebody looks and removes it.
+    Two answers with no event since the last one that left an event, from two
+    different decoys, most likely mean our public address changed: the pipeline
+    would then count our own requests as a visitor's. With a single TCP decoy
+    enabled it is two answers of that one. A `hold` file stops the sender until
+    somebody looks and removes it. UDP decoys alone never set it.
     """
     hold = os.path.join(os.path.dirname(DECOY_STATE), "hold")
     if not os.path.exists(hold):
         state = decoy_state()
         lost = unrecorded(state, now)
-        if len(lost) < 2:
+        askable = sum(not c.get("udp") for c in state.get("decoys", {}).values())
+        if len(lost) < 2 or len(set(lost)) < min(2, askable):
             return missed_decoys(state, now)
         with open(hold, "w", encoding="utf-8") as fh:
             fh.write(
-                f"{now.isoformat(timespec='seconds')}: {', '.join(sorted(lost))} answered, "
+                f"{now.isoformat(timespec='seconds')}: {', '.join(sorted(set(lost)))} answered, "
                 f"but no event in {DECOY_INDEX}\n"
             )
     with open(hold, encoding="utf-8") as fh:

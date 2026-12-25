@@ -10,8 +10,9 @@ record and looks up whether the event reached Elasticsearch.
 No logins, uploads or exploit strings. The mail decoy is taken as far as a
 sender address and never given a message, so nothing can leave it. Each decoy is
 asked at random intervals
-of 40 to 90 minutes, in random order. The events are kept out of every
-statistic by the ingest pipeline (APIARY_PROBE_IPS).
+of 40 to 90 minutes, in random order. A decoy seen for the first time, and every
+decoy after a hold, gets its first turn at a random time within 90 minutes. The
+events are kept out of every statistic by the ingest pipeline (APIARY_PROBE_IPS).
 
 The watch puts a `hold` file beside the record when answered checks leave no
 event (the usual cause: our public address changed, so the pipeline no longer
@@ -26,6 +27,7 @@ Does nothing until /etc/apiary/decoy-check.conf exists:
 from __future__ import annotations
 
 import binascii
+import ipaddress
 import json
 import os
 import random
@@ -44,6 +46,7 @@ INTERVAL_MIN = (40, 90)
 RETRY_MIN = (10, 20)
 KEPT_SENDS = 6
 TIMEOUT = 10
+DEADLINE = 30  # for one whole exchange, however slowly it answers
 
 AGENTS = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -335,6 +338,10 @@ def read_conf(path: str) -> tuple[str, list[str]]:
     unknown = sorted(set(enabled) - set(DECOYS))
     if not target or unknown:
         raise SystemExit(f"{path}: needs `target`, and knows no decoy named {unknown}")
+    try:
+        ipaddress.ip_address(target)
+    except ValueError:
+        raise SystemExit(f"{path}: `target` has to be an address, not a name") from None
     return target, enabled
 
 
@@ -350,18 +357,27 @@ def ask(decoy: Decoy, target: str) -> bytes:
     """One exchange. Raises OSError when nothing comes."""
     if decoy.udp:
         return ask_udp(decoy, target)
+    end = time.monotonic() + DEADLINE
     with socket.create_connection((target, decoy.port), timeout=TIMEOUT) as sock:
+
+        def receive(size: int) -> bytes:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            sock.settimeout(min(TIMEOUT, left))
+            return sock.recv(size)
+
         if decoy.send:
             sock.sendall(decoy.send().replace(b"{host}", target.encode()))
-        answer = sock.recv(512)
+        answer = receive(512)
         while decoy.until and decoy.until not in answer and len(answer) < 4096:
-            more = sock.recv(512)
+            more = receive(512)
             if not more:
                 break
             answer += more
         for line in decoy.then:
             sock.sendall(line)
-            sock.recv(1024)
+            receive(1024)
         return answer
 
 
@@ -433,6 +449,10 @@ def main() -> int:
             "expected": decoy.expected,
         }
     now = datetime.now(UTC)
+    for check in checks.values():
+        if not check["next"]:  # its first turn: never all of them at once
+            first = now + timedelta(minutes=random.uniform(0, INTERVAL_MIN[1]))
+            check["next"] = first.isoformat(timespec="seconds")
     due = [n for n, c in checks.items() if c["next"] <= now.isoformat(timespec="seconds")]
     random.shuffle(due)
     for name in due:

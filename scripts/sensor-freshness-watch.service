@@ -5,6 +5,9 @@ After=docker.service
 
 [Service]
 Type=oneshot
+# Longer than the sender's worst case (spread plus a deadline per decoy) and the
+# check after it; without a limit a hung start would stop every later check.
+TimeoutStartSec=30min
 # Runs the check in a throwaway container on the apiary-es overlay (the
 # elasticsearch stack's network, attachable), where `elasticsearch` resolves
 # to the stack's service (#4892: the Compose shim retired). Exit status 1

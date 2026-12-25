@@ -276,15 +276,20 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
   unit (#3478). Before its check it runs `scripts/apiary-decoy-check.py`,
   which asks each enabled decoy one ordinary question at its public port (no
   login, upload or exploit string; each decoy every 40 to 90 minutes, in
-  random order). The watch reports a decoy whose last two checks had no right
+  random order, the first time at a random point within 90 minutes, with 30
+  seconds at most for one exchange). The watch reports a decoy whose last two checks had no right
   answer, or no event in `decoy-check-v1-*` within 10 minutes, with its name,
   port, what was expected and what came. Those events have an index family of
-  their own, so no statistic, alert, model or export reads them. The index rule
-  goes by sender address and decoy port: every request of ours from that
-  address to a decoy port lands there, a hand-made test included; its traffic
-  to other ports stays in the usual indices.
+  their own, so no statistic, alert, model or export reads them. A record goes
+  there only when it comes from the sender address and is exactly what the check
+  sends to that decoy (for network records: a bare TCP connection record). Any
+  other record from that address stays in its usual index, without the address
+  as its source. A change of a request or of a sensor's log shape therefore has
+  to be made in the pipeline too, or the event stays behind and the watch
+  reports the decoy.
 
-  When two different TCP decoys answer but leave no event, the watch puts
+  When two answers in a row leave no event, from two different TCP decoys (from
+  the one, if a single TCP decoy is enabled), the watch puts
   `/var/lib/apiary-decoy-check/hold` and the sender stops, because the usual
   cause is that our public address changed and the requests would be counted as
   a visitor's. Up to about a dozen requests can go out before that. If the
@@ -302,9 +307,10 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
      address must be in the backend's `self_ips` secret, which the reporter
      reads too.
   3. `scripts/install-sensor-freshness-watch.sh`, then write
-     `/etc/apiary/decoy-check.conf` (root): `target = <public address>` and
-     `enabled = ssh, modbus`. Add names from `DECOYS` in the script as each is
-     proven live.
+     `/etc/apiary/decoy-check.conf` (root): `target = <public address>` (an
+     address, not a name) and `enabled = ssh, modbus`. Add names from `DECOYS`
+     in the script as each is proven live. The first checks come at random
+     times within 90 minutes.
 
   Switch off: delete the conf file. Mail, FTP, DNS, printing and SNMP
   are asked too (`mail`, `ftp`, `dns`, `printer`, `snmp`). The mail check gives
