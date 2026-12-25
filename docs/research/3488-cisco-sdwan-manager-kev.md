@@ -37,4 +37,5 @@ The advisory also states that the cloud-managed release 20.15.605 carries the fi
 
 - No detector is added: a detector cannot fire on traffic the fleet never receives. The question of a detector returns only if a sensor starts to emulate the product's path.
 - No patched or unpatched flag is recorded. The applicability of a fixed release is decided by the owner of each SD-WAN installation, from the advisory's table.
-- The 90-day search for requests of this kind in the fleet's logs is not part of this document; it needs an Elasticsearch read account and is tracked on the issue.
+- A search of the stored events on 2026-12-24 found no request to the product's authentication path, in any encoding tried. The store reached back to 2026-12-03 only, so this covers about three weeks, not 90 days, and only the event indices (not the reverse-proxy or port-relay logs).
+- Re-checked on 2026-12-25 against advisory version 1.1 and KEV catalog 2026.12.23: the facts above are unchanged.
