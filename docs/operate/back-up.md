@@ -114,7 +114,7 @@ Run the installer again whenever the backup scripts change. The timer uses a cop
 
 ## The quick copy on the home server
 
-The home server also writes a copy to `/opt/backups/honeypot` each night. It's quicker to reach but is lost with the server, and it lacks `/etc/apiary` and the Swarm secrets. Test one with `sudo analysis/verify-backup.sh <folder>`. Set it up with `sudo analysis/install-backup-timer.sh`.
+The home server also writes a copy to `/opt/backups/honeypot` each night. It's quicker to reach but is lost with the server, and it lacks `/etc/apiary` and the Swarm secrets. Test one with `sudo scripts/verify-backup.sh <folder>`. Set it up with `sudo scripts/install-backup-timer.sh`.
 
 ## Next
 

@@ -209,7 +209,7 @@ The installer fetches the archive from the home server through the tunnel.
 On the home server:
 
 ```bash
-sudo python3 analysis/verify-stack.py
+sudo python3 scripts/verify-stack.py
 ```
 
 It should end with `failures: []`. That covers Elasticsearch, the log reader and every sensor.
