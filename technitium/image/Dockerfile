@@ -10,7 +10,7 @@
 # agree on the major version (see compose.yml); a release bump changes both
 # commits together. #4783: Microsoft.Bcl.Cryptography 10.0.2 (transitive) is raised to
 # 10.0.16, the release that fixes CVE-2026-128145.
-FROM ghcr.io/xore-inc/base-dotnet-sdk:10.0.405@sha256:ad51ecc298093090edb8359abe8536e092057fd6d58fc0d627d5ebb6b858878d AS build
+FROM ghcr.io/xore-inc/base-dotnet-sdk:10.0.405@sha256:e6f20ef7e2734c7a55185f2dd921a5b5d2f24309ef7c5609e077f56b87040b6e AS build
 ARG DNSSERVER_COMMIT=0dd592aad21eced4221a9a46204cb1a299972ca0
 ARG LIBRARY_COMMIT=4a5a530ac6c4114e72216e0b9c74208a7a5e3fa0
 RUN apt-get update \
