@@ -76,10 +76,12 @@ are taken on the package's word, and a new trust anchor is reported as a new fil
 A hash-named link there counts only while it points into those bundles.
 
 Under `/boot` the kernel files are compared with the copies their package verifies
-under `/lib/modules`. An initramfs and `grub.cfg` are made on the machine: a
-change is accepted only within 15 minutes after a kernel or dracut install in the
-package log, and reported otherwise. So a kernel update may still raise one such
-finding. Not covered: the boot loader entries (`/boot/loader` is not watched). The scanner never deletes,
+under `/lib/modules`. An initramfs, `grub.cfg` and the boot loader entries are
+made on the machine: a change is accepted only within 15 minutes after an install
+of that kernel (or of dracut) in the package log, is written to `history.log` and
+the journal, and is reported otherwise. So a kernel update may still raise one
+such finding, and so does an update of firmware or microcode that rebuilds the
+initramfs of older kernels. Not covered: `grubenv`, which every boot rewrites. The scanner never deletes,
 moves or changes a file. Do not delete a finding either before it is clear what it
 is ([`docs/INCIDENT-PLAN.md`](../../docs/INCIDENT-PLAN.md)).
 

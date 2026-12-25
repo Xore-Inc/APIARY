@@ -58,19 +58,23 @@ REBUILT = re.compile(
     r"|pki/ca-trust/extracted/)"
 )
 EXTRACTED = "/etc/pki/ca-trust/extracted/"
-# /boot holds %ghost entries only: copies of files the kernel's package verifies
-# under /lib/modules, and two files that are made on the machine.
+# /boot holds no file rpm compares: copies of what the kernel's package verifies
+# under /lib/modules, and files that are made on the machine.
 BOOT_COPY = re.compile(
     r"/boot/(\.vmlinuz|vmlinuz|System\.map|config|symvers)-(\d[^/]*?)(\.hmac|\.xz|\.gz)?"
 )
-MADE_HERE = re.compile(r"/boot/(initramfs-\d.*\.img|grub2/grub\.cfg)")
+LOADER_ENTRIES = "/boot/loader/entries/"
+MADE_HERE = re.compile(
+    r"/boot/(?:initramfs-(\d[^/]*)\.img|grub2/grub\.cfg"
+    r"|loader/entries/[0-9a-f]{32}-(\d[^/]*)\.conf)"
+)
 PACKAGE_LOGS = ["/var/log/dnf.rpm.log", "/var/log/dnf.rpm.log.1"]
 KERNEL_INSTALL = re.compile(
     r"(\S+) \S+ (?:Installed|Upgraded?|Reinstall(?:ed)?|Downgraded?): "
-    r"(?:kernel(?:-[a-z]+)*|dracut(?:-[a-z]+)*)-\d"
+    r"(?:kernel(?:-modules)?-core-(\S+)|dracut-\d)"
 )
 BUILD_SECONDS = 15 * 60
-NOT_EXPLAINED = "made on this machine, no kernel or dracut install in the package log"
+NOT_EXPLAINED = "made on this machine, no install in the package log explains it"
 UNITS = {
     "integrity": ["apiary-file-integrity.service"],
     "malware": ["apiary-malware-scan.service", "apiary-malware-scan-full.service"],
@@ -157,8 +161,9 @@ def unchecked(package):
     return names
 
 
-def kernel_installs():
-    """When the package log shows a kernel or dracut install."""
+def kernel_installs(version=None):
+    """When the package log shows an install that writes boot files: of the
+    kernel `version`, or of any with None. dracut rebuilds them all."""
     times = []
     for log in PACKAGE_LOGS:
         try:
@@ -166,7 +171,8 @@ def kernel_installs():
         except FileNotFoundError:
             continue
         for line in lines:
-            if match := KERNEL_INSTALL.match(line):
+            match = KERNEL_INSTALL.match(line)
+            if match and (version is None or match[2] in (None, version)):
                 at = datetime.datetime.strptime(match[1], "%Y-%m-%dT%H:%M:%S%z")
                 times.append(at.timestamp())
     return times
@@ -194,12 +200,17 @@ def boot_explained(path):
             same = regular and os.path.isfile(source)
             same = same and checksum(Path(path).read_bytes()) == checksum(Path(source).read_bytes())
         return same and os.path.isfile(source) and not package_broken([source])
+    made = MADE_HERE.fullmatch(path)
+    if not regular or not made:
+        return False
+    version = made[1] or made[2]
+    if version and version.startswith("0-rescue"):
+        version = None
     # ctime, because nothing but the clock can set it.
-    return (
-        regular
-        and bool(MADE_HERE.fullmatch(path))
-        and any(0 <= info.st_ctime - at <= BUILD_SECONDS for at in kernel_installs())
-    )
+    if not any(0 <= info.st_ctime - at <= BUILD_SECONDS for at in kernel_installs(version)):
+        return False
+    note("boot file taken on the package log", path=path, state=disk_state(path))
+    return True
 
 
 def package_broken(paths):
@@ -216,14 +227,16 @@ def package_broken(paths):
             ["rpm", "-V", "--nomtime", "--nodeps", package], ok=None
         ).stdout.splitlines():
             differs.add(line[line.index("/") :] if "/" in line else line)
-    return {
-        p
-        for p in paths
-        if p not in owner
-        or p in differs
-        or real(p) in differs
-        or ((p in blind or real(p) in blind) and not boot_explained(p))
-    }
+
+    def unvouched(p):
+        if p in differs or real(p) in differs:
+            return True
+        # Boot loader entries belong to no package and are made here as well.
+        if p in blind or real(p) in blind or p.startswith(LOADER_ENTRIES):
+            return not boot_explained(p)
+        return p not in owner
+
+    return {p for p in paths if unvouched(p)}
 
 
 def real(path):

@@ -171,9 +171,11 @@ class HostGuard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             image, log = Path(folder, "initramfs-6.1.img"), Path(folder, "rpm.log")
             image.touch()
-            g.MADE_HERE = re.compile(re.escape(folder) + r"/initramfs-\d.*\.img")
+            g.MADE_HERE = re.compile(re.escape(folder) + r"/initramfs-(\d.*)\.img()")
             g.PACKAGE_LOGS = [str(log), str(log) + ".1"]
             made = os.lstat(image).st_ctime
+            noted = []
+            g.note = lambda event, **data: noted.append(data["path"])
 
             def explained(before, what="Installed: kernel-core-6.1"):
                 at = datetime.datetime.fromtimestamp(made - before).astimezone()
@@ -187,6 +189,9 @@ class HostGuard(unittest.TestCase):
             self.assertFalse(explained(-60), "logged after the file was made")
             self.assertFalse(explained(60, "Erase: kernel-core-6.0"))
             self.assertFalse(explained(60, "Installed: kernelshark-2.0"))
+            self.assertFalse(explained(60, "Installed: kernel-headers-6.1"))
+            self.assertFalse(explained(60, "Installed: kernel-core-6.2"), "other one")
+            self.assertEqual(noted, [str(image)] * 2, "each one taken is written down")
             image.unlink()
             image.symlink_to("rpm.log")
             self.assertFalse(explained(60), "a link")
@@ -212,6 +217,16 @@ class HostGuard(unittest.TestCase):
             copy.unlink()
             copy.symlink_to("vmlinuz")
             self.assertFalse(g.boot_explained(str(copy)), "points somewhere else")
+
+    def test_boot_loader_entries_need_an_install_too(self):
+        g = load("ops/host-baseline/apiary-host-guard")
+        entry = f"/boot/loader/entries/{'a' * 32}-6.1.x86_64.conf"
+        self.assertEqual(g.MADE_HERE.fullmatch(entry)[2], "6.1.x86_64")
+        g.run = lambda cmd, ok=0: subprocess.CompletedProcess(cmd, 1, "not owned")
+        for explained, found in ((False, {entry}), (True, set())):
+            g.boot_explained = lambda p, explained=explained: explained
+            self.assertEqual(g.package_broken([entry]), found)
+        self.assertNotIn("loader", (ROOT / "ops/host-baseline/aide.conf").read_text())
 
     def test_no_command_can_change_a_scanned_file(self):
         source = (ROOT / "ops/host-baseline/apiary-host-guard").read_text()
