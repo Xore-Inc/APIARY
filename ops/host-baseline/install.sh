@@ -81,10 +81,14 @@ passwords() {
     echo "write /etc/apiary/faillock.conf first (faillock.example.conf)" >&2
     exit 1
   }
+  ! grep -qE '^[[:space:]]*(even_deny_root|root_unlock_time)' /etc/apiary/faillock.conf || {
+    echo "/etc/apiary/faillock.conf would lock root too; nothing installed" >&2
+    exit 1
+  }
   put 0644 "$here/pwquality.conf" /etc/security/pwquality.conf.d/50-apiary.conf
   put 0644 /etc/apiary/faillock.conf /etc/security/faillock.conf
   if ! authselect check >/dev/null 2>&1; then
-    echo "note: this host's PAM files are not managed by authselect; lockout not switched on" >&2
+    "$here/pam-faillock.sh"
     return
   fi
   authselect enable-feature with-faillock

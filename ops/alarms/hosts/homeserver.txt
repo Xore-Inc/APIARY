@@ -11,7 +11,6 @@ apiary-reputation-lookup.service
 apiary-sigma-run.service
 archive-diagnostics.service
 backup-honeypot.service
-honeypot-github-collect.service
 honeypot-gpu-queue-drain.service
 honeypot-llm-injection-suite@weekly.service honeypot-llm-injection-suite.timer
 honeypot-model-drift.service
