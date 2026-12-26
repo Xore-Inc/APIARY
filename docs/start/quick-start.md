@@ -121,6 +121,10 @@ until [ "$(docker service ls --format '{{.Replicas}}' | grep -c '^1/1')" = 4 ]; 
 docker service ls
 ```
 
+The stack files of the decoy and the worker live in their
+[module repositories](../MODULES.md); `render` fetches them from GitHub at the
+commit this repository pins.
+
 The loop ends when all four services show `1/1`, usually within a minute. Wait
 for it: the enrichment worker does not pick up requests that arrived before it
 started.

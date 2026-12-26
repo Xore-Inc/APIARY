@@ -109,10 +109,11 @@ Checks, against the *current* repository state (not a hardcoded snapshot):
    dashboard reads several sensors' events from Elasticsearch, not their
    log files -- see #403 for why that's a real dependency, not a
    nice-to-have; and the target auth path is native Keycloak OIDC).
-2. **Real-stack existence** -- every listed name must correspond to an
-   actual `arcane/home/honeypot-<name>/` directory, so a typo'd or retired
-   stack name fails here instead of surfacing mid-deploy or as a silently
-   absent Arcane project.
+2. **Real-stack existence** -- every listed name must stand for a stack that
+   exists, in `swarm/stacks/` here or in a pinned [module](../MODULES.md), so
+   a typo'd or retired stack name fails here instead of surfacing mid-deploy.
+   The names that stand for several stacks are listed in
+   `scripts/deploy-profile-sizing.py`.
 
 Add a new profile by adding a `.txt` file here in the same format; no code
 change needed for the validator to pick it up.

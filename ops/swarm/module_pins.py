@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import posixpath
 import re
 import subprocess
 import tarfile
@@ -53,6 +54,16 @@ def stack_text(root: Path, name: str) -> str | None:
         return None
     repo, path = owned[name]
     return show(repo, lock(root)[repo]["commit"], path).decode()
+
+
+def beside_stack(root: Path, name: str, file: str) -> bytes:
+    """A file named relative to a stack file (x-apiary-file), from where that stack file is."""
+    here = root / "swarm/stacks" / name
+    if (here / "stack.yml").is_file():
+        return (here / file).read_bytes()
+    repo, path = stacks(root)[name]
+    target = posixpath.normpath(posixpath.join(posixpath.dirname(path), file))
+    return show(repo, lock(root)[repo]["commit"], target)
 
 
 def clone(repo: str) -> Path:

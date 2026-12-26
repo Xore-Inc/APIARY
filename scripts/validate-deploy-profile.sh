@@ -46,35 +46,6 @@ profile="${1:?Usage: $0 deploy-profiles/<name>.txt}"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# Every sensor stack this profile format can name, used to decide whether a
-# profile is sensor-bearing for the structural-dependency rules below.
-# (Historically also keyed the EXPECTED_SENSORS cross-check; that consumer
-# is gone -- see the history note in the header.)
-declare -A STACK_TO_SENSORS=(
-  [cowrie]="cowrie"
-  [multipot]="multipot"
-  [http]="http api-honeypot"
-  [dionaea]="dionaea"
-  [dnp3]="dnp3"
-  [dicompot]="dicompot"
-  ["dns-honeypot"]="dns-honeypot"
-  ["citrix-honeypot"]="citrix-honeypot"
-  ["cisco-asa-honeypot"]="cisco-asa-honeypot"
-  ["rdp-honeypot"]="rdp-honeypot"
-  ["sonicwall-sma"]="sonicwall-sma"
-  [beelzebub]="beelzebub"
-  [hellpot]="hellpot"
-  [elasticpot]="elasticpot"
-  [galah]="galah"
-  [sentrypeer]="sentrypeer"
-  # wordpot retired with its stack (#2381); no profile may name it.
-  [mailoney]="mailoney"
-  [canarytokens]="canarytokens"
-  [tanner]="tanner"
-  [conpot]="conpot conpot-s7-1200 conpot-s7-1500 conpot-iec104 conpot-guardian conpot-kamstrup"
-  [endlessh]="endlessh"
-)
-
 errors=0
 warnings=0
 fail() {
@@ -87,21 +58,28 @@ warn() {
 }
 pass() { echo "ok   - $*"; }
 
+# A name is real when swarm/stacks/ or a pinned module has its stack, and a sensor
+# when apiary-sensors owns it. deploy-profile-sizing.py knows which stacks one
+# profile line stands for.
+if ! report="$(python3 -I "$repo_root/scripts/deploy-profile-sizing.py" --check "$profile")"; then
+  fail "could not check the stack names (see the message above)"
+  report=""
+fi
+has_sensor=false
+while read -r kind name; do
+  case "$kind" in
+    unknown) fail "profile enables '$name' but no stack under swarm/stacks/ or in modules/ has that name -- typo or retired stack?" ;;
+    sensor) has_sensor=true ;;
+  esac
+done <<<"$report"
+
 declare -A enabled
 while IFS= read -r line; do
   line="${line%%#*}"
   line="$(echo "$line" | tr -d '[:space:]')"
   [ -n "$line" ] || continue
-  if ! [ -d "$repo_root/arcane/home/honeypot-$line" ]; then
-    fail "profile enables '$line' but no arcane/home/honeypot-$line/ exists -- typo or retired stack? What runs is in swarm/stacks/."
-  fi
   enabled["$line"]=1
 done <"$profile"
-
-has_sensor=false
-for stack in "${!STACK_TO_SENSORS[@]}"; do
-  [ -v "enabled[$stack]" ] && has_sensor=true
-done
 
 # ── structural dependencies ──────────────────────────────────────────────
 if $has_sensor; then
