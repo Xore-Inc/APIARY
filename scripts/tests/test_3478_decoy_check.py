@@ -266,7 +266,8 @@ def test_the_pipeline_knows_exactly_the_decoys_the_check_asks():
 
     asked: dict[str, set[str]] = {}
     for decoy in check.DECOYS.values():
-        asked.setdefault(decoy.sensor, set()).add(str(decoy.event_port))
+        ports = asked.setdefault(decoy.sensor, set())
+        ports.update(str(p) for p in (decoy.event_port, decoy.proxy_event_port) if p)
     assert {sensor: set(ports) for sensor, ports in params["decoys"].items()} == asked
     assert set(params["fields"]) == set(asked)
     assert set(params["wire_ports"]) == {str(d.port) for d in check.DECOYS.values()}
@@ -381,3 +382,18 @@ def test_udp_decoys_alone_never_set_the_hold(tmp_path):
     state["decoys"]["modbus"]["udp"] = True
     findings(tmp_path, state, lambda ago: False)
     assert not (tmp_path / "hold").exists()
+
+
+def test_a_shell_event_may_carry_the_decoys_port_or_the_public_one():
+    # A listener that takes the public address from the relay writes the public port.
+    ssh = check.DECOYS["ssh"]
+    record = {
+        "sensor": "cowrie",
+        "event_port": ssh.event_port,
+        "proxy_event_port": ssh.proxy_event_port,
+    }
+    hit = {"hits": {"total": {"value": 1}}}
+    with mock.patch.object(watch, "es_search", return_value=hit) as search:
+        assert watch.decoy_event_arrived(record, datetime.now(UTC))
+    filters = search.call_args.args[1]["query"]["bool"]["filter"]
+    assert {"terms": {"destination.port": [2222, 22]}} in filters
