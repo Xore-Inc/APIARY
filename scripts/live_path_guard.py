@@ -16,8 +16,8 @@ Not covered: what a shell, Go or Rust test does in its own process.
     live_path_guard.py check     # last step of the job
 
 With `install --report-only` a touch is logged and goes on, and `check` warns in
-the job summary without failing. quality.yml uses that until every kind of
-runner has run the guarded jobs without a report (#4172).
+the job summary without failing: for finding touches without stopping a job.
+quality.yml installs it strict.
 """
 
 from __future__ import annotations
@@ -225,7 +225,7 @@ def _warn(text: str) -> None:
     with open(summary, "a", encoding="utf-8") as handle:
         handle.write(
             "### Warning: tests touched live paths (#4172)\n\n"
-            "The guard only reports for now; this does not fail the job.\n\n"
+            "The guard was installed report-only; this does not fail the job.\n\n"
             + "".join(f"- `{what}` ({count}x)\n" for what, count in sorted(touched.items()))
         )
 

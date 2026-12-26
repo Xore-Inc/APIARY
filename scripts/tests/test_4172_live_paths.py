@@ -171,8 +171,8 @@ class QualityJobs(unittest.TestCase):
         for name, steps in with_python.items():
             with self.subTest(name):
                 setup = next(s for s in steps if s.get("name", "").startswith("Install Python"))
-                # Report only until every runner kind has run clean (#4172).
-                self.assertIn("live_path_guard.py install --report-only", setup["run"])
+                self.assertIn("live_path_guard.py install\n", setup["run"])
+                self.assertNotIn("--report-only", setup["run"])
                 self.assertEqual(steps[-1]["run"], "python scripts/live_path_guard.py check")
 
 
