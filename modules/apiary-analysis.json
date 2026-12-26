@@ -4,8 +4,8 @@
  },
  "images": [
   {
-   "digest": "sha256:27f6633f95b087846d642e5bf717a65ad51d26b0c91ce4afa2f49c7498193ecd",
-   "name": "ghcr.io/xore-inc/base-ollama:0.40.24",
+   "digest": "sha256:71bb1171ee1a00631607751afc69e2daf94a70a250e06638246f62029e17bcde",
+   "name": "ghcr.io/xore-inc/base-ollama:0.40.26",
    "stacks": [
     "llm",
     "llm-bench"
@@ -40,14 +40,14 @@
    ]
   },
   {
-   "digest": "sha256:dd8b5c8e70f4736cb1084de7b4c38db5b2c9346de2cbc051feef822a415c7b86",
+   "digest": "sha256:ca73965f561407b0913f3479322ae5c241e689a558deec58c7b445670413b860",
    "name": "ghcr.io/xore-inc/honeypot-llm-worker",
    "stacks": [
     "llm-worker"
    ]
   },
   {
-   "digest": "sha256:27536c68585f3b07b9062b971221dfadd2d264509d38c094d8a29d64309f0251",
+   "digest": "sha256:054bc9de0bc585927a29df22c6af5d4bf028bb7beb3f9d50602a6810fb98b116",
    "name": "ghcr.io/xore-inc/honeypot-ml-worker",
    "stacks": [
     "ml-worker"
@@ -69,7 +69,7 @@
    ]
   },
   {
-   "digest": "sha256:bac48acc695b69a3256c289db102f590abfcf7059d95983617f9fd1e5664bf71",
+   "digest": "sha256:994357d797880d55941aa09537171c8381c491857f124d15ffe85efd4f160450",
    "name": "ghcr.io/xore-inc/honeypot-yara-scanner",
    "stacks": [
     "payload-analysis"
