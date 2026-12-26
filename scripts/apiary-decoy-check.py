@@ -66,6 +66,8 @@ class Decoy:
     right: Callable[[bytes], bool]
     send: Callable[[], bytes] | None = None  # None: the server speaks first
     event_port: int | None = None  # destination.port in its events
+    # destination.port once the sensor takes the public address from the relay
+    proxy_event_port: int | None = None
     until: bytes = b""  # read on until the answer holds this
     udp: bool = False
     then: tuple[bytes, ...] = ()  # further lines, each sent after a reply
@@ -173,8 +175,17 @@ def rdp_connect() -> bytes:
 
 
 DECOYS: dict[str, Decoy] = {
-    "ssh": Decoy(22, "cowrie", "an SSH version line", starts(b"SSH-2.0-"), event_port=2222),
-    "telnet": Decoy(23, "cowrie", "a telnet greeting", lambda a: bool(a), event_port=2223),
+    "ssh": Decoy(
+        22,
+        "cowrie",
+        "an SSH version line",
+        starts(b"SSH-2.0-"),
+        event_port=2222,
+        proxy_event_port=22,
+    ),
+    "telnet": Decoy(
+        23, "cowrie", "a telnet greeting", lambda a: bool(a), event_port=2223, proxy_event_port=23
+    ),
     "redis": Decoy(
         6379,
         "multipot",
@@ -445,6 +456,7 @@ def main() -> int:
             "port": decoy.port,
             "sensor": decoy.sensor,
             "event_port": decoy.event_port,
+            "proxy_event_port": decoy.proxy_event_port,
             "udp": decoy.udp,
             "expected": decoy.expected,
         }

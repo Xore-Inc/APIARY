@@ -145,6 +145,29 @@ OURS = {
     "ssh connect": cowrie(2222, "cowrie.session.connect"),
     "ssh closed": cowrie(2222, "cowrie.session.closed", duration_ms=0),
     "telnet connect": cowrie(2223, "cowrie.session.connect"),
+    "ssh closed with its reason": cowrie(
+        2222, "cowrie.session.closed", duration_ms=0, end_reason="client"
+    ),
+    # A listener that takes the public address from the relay writes the public port.
+    "ssh connect, public port": event(
+        eventid="cowrie.session.connect",
+        sensor="cowrie",
+        dst_port=22,
+        src_port=40000,
+        dst_ip="203.0.113.10",
+        protocol="ssh",
+        session="s",
+    ),
+    "telnet closed, public port": event(
+        eventid="cowrie.session.closed",
+        sensor="cowrie",
+        dst_port=23,
+        src_port=40000,
+        dst_ip="203.0.113.10",
+        protocol="telnet",
+        session="s",
+        duration_ms=0,
+    ),
     "redis": multipot(6379, "redis", "connect"),
     "postgres connect": multipot(5432, "postgres", "connect"),
     "postgres": multipot(5432, "postgres", "handshake", data="SSLRequest"),

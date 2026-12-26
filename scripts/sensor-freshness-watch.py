@@ -302,8 +302,9 @@ def decoy_event_arrived(check: dict, sent: datetime) -> bool:
             }
         },
     ]
-    if check.get("event_port"):
-        query.append({"term": {"destination.port": check["event_port"]}})
+    ports = [check[key] for key in ("event_port", "proxy_event_port") if check.get(key)]
+    if ports:
+        query.append({"terms": {"destination.port": ports}})
     data = es_search(
         DECOY_INDEX,
         {"size": 0, "track_total_hits": True, "query": {"bool": {"filter": query}}},
