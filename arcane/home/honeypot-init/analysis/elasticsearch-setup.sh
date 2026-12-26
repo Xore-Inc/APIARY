@@ -2161,6 +2161,7 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
         "expires_at": { "type": "date", "ignore_malformed": true },
         "archived_at": { "type": "date" },
         "archived_by": { "type": "keyword" },
+        "tag_log": { "type": "object", "enabled": false },
         "children": {
           "properties": {
             "analyzer_id": { "type": "keyword" },
@@ -2199,11 +2200,14 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
   }
 }' >/dev/null
 # apiary-dashboard#607: the archive flag, added after the index first existed.
-# A mapping update only adds properties, so this is safe to repeat; an index
-# that does not exist yet takes them from the template above.
+# APIARY#4399: tag_log, the run tags with their history; kept in the document
+# and never searched, so it is not indexed (a label that looks like a date must
+# not decide the field's type). A mapping update only adds properties, so this
+# is safe to repeat; an index that does not exist yet takes them from the
+# template above.
 if curl -fsS -o /dev/null "$es_url/dashboard-workbench-runs-v1"; then
   curl -fsS -X PUT "$es_url/dashboard-workbench-runs-v1/_mapping" -H 'Content-Type: application/json' \
-    --data-binary '{"properties": {"archived": {"type": "boolean"}, "archived_at": {"type": "date"}, "archived_by": {"type": "keyword"}}}' >/dev/null
+    --data-binary '{"properties": {"archived": {"type": "boolean"}, "archived_at": {"type": "date"}, "archived_by": {"type": "keyword"}, "tag_log": {"type": "object", "enabled": false}}}' >/dev/null
 fi
 
 # Payload Workbench recipes (#405 follow-up, workbench_es.go): each revision
