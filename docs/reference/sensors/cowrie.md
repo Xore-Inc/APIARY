@@ -25,6 +25,8 @@ SSH and telnet sessions: the credentials tried and the commands run.
 | --- | --- | --- | --- |
 | 22/tcp | 19022 | 2222 | Added later from the relay's log |
 | 23/tcp | 19023 | 2223 | Added later from the relay's log |
+| No port of its own | 19122 | 2224 | Doesn't apply |
+| No port of its own | 19123 | 2225 | Doesn't apply |
 
 ## What it records
 
