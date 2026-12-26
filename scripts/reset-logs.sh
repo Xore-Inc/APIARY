@@ -323,6 +323,7 @@ CLEAR_FILEBEAT=false
 
 if wants cowrie; then
   wipe_dir "${LOGS_BASE}/cowrie"
+  wipe_dir "${LOGS_BASE}/cowrie-2"
   CLEAR_FILEBEAT=true
 fi
 
@@ -418,6 +419,7 @@ STEP "Re-creating log directories with correct ownership"
 if wants cowrie; then
   mkown "${LOGS_BASE}/cowrie/downloads" 2000:2000
   mkown "${LOGS_BASE}/cowrie/tty" 2000:2000
+  mkown "${LOGS_BASE}/cowrie-2/lib-cowrie" 2000:2000
 fi
 
 if wants conpot; then
@@ -486,6 +488,7 @@ fi
 STEP "Deleting Elasticsearch documents (non-fatal)"
 
 wants cowrie && delete_es_by_path "/logs/cowrie/*"
+wants cowrie && delete_es_by_path "/logs/cowrie-2/*"
 wants conpot && delete_es_by_path "/logs/conpot*"
 wants multipot && delete_es_by_path "/logs/multipot/*"
 wants http && delete_es_by_path "/logs/http-honeypot/*" && delete_es_by_path "/logs/api-honeypot/*"

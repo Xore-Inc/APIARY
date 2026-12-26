@@ -47,7 +47,7 @@ flowchart TB
 |---|---|---|---|
 | `logs/<sensor>/*.json` | sensor containers | Filebeat; enrichment worker (its watched sensors — roster in [PIPELINES.md](PIPELINES.md#1a-write-path-sensor-log--index)) | ownership per runtime UID, provisioned by `honeypot-init`'s mkdir/chown matrix |
 | `logs/enriched/` | backend-worker-enrichment | Filebeat (tailed instead of raw for those sensors) | Arcane provisions this dir `994:979` at deploy time; consumers carry matching `group_add` |
-| `logs/cowrie/downloads`, `logs/cowrie/tty` | cowrie | payload-dedupe, YARA, inventory worker, es_importer, dashboard | the shared payload handoff point; recursive chown matters here (#107's war story) |
+| `logs/cowrie/downloads`, `logs/cowrie/tty` | cowrie; also a second machine from its image (add-on `cowrie-2`), whose own log and state are in `logs/cowrie-2` | payload-dedupe, YARA, inventory worker, es_importer, dashboard | the shared payload handoff point; recursive chown matters here (#107's war story) |
 | `logs/suricata/pcap/` | VPS suricata (over SSHFS) | pcap-sync → Arkime | sync skips the newest file; SSHFS writes don't raise inotify events, so Arkime gets local close-write instead |
 | `logs/zeek-proxy(-extract)/` | zeek-proxy | extracted-file-importer (read-only) | extract dir deliberately separate so the importer never holds a writable path to payloads |
 | `state/init-markers/` | honeypot-init jobs | every dependent container's entrypoint | `<job>.done` polling replaces cross-stack `depends_on`, which cannot span stacks (#258) |

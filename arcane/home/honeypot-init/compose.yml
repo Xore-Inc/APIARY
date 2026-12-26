@@ -135,7 +135,7 @@ services:
         # full command per physical line -- no folding ambiguity, no
         # backslash continuations, every line does exactly what it shows.
         rm -f /markers/log-init.done
-        mkdir -p /logs/cowrie/downloads /logs/cowrie/tty /logs/cowrie/lib-cowrie /logs/conpot /logs/conpot-s7-1200 /logs/conpot-s7-1500 /logs/conpot-iec104 /logs/conpot-guardian /logs/conpot-kamstrup /logs/api-honeypot /logs/dionaea /logs/multipot /logs/http-honeypot /logs/tanner /logs/snare /logs/dnp3 /logs/dicompot /logs/dns-honeypot /logs/citrix-honeypot /logs/cisco-asa-honeypot /logs/sonicwall-sma-honeypot /logs/rdp-honeypot /logs/tftp-relay /logs/endlessh /logs/beelzebub /logs/hellpot /logs/elasticpot /logs/galah /logs/sentrypeer /logs/mailoney/mail /logs/canarytokens/frontend /logs/canarytokens/switchboard /logs/suricata/pcap /logs/portbridge /logs/arkime-raw /logs/zeek /logs/zeek-proxy /logs/zeek-proxy-extract /logs/zeek-extract /logs/huginn /logs/traefik /logs/dashboard-backend /logs/dashboard-backend-mounted /logs/dashboard-bff
+        mkdir -p /logs/cowrie/downloads /logs/cowrie/tty /logs/cowrie/lib-cowrie /logs/cowrie-2/lib-cowrie /logs/conpot /logs/conpot-s7-1200 /logs/conpot-s7-1500 /logs/conpot-iec104 /logs/conpot-guardian /logs/conpot-kamstrup /logs/api-honeypot /logs/dionaea /logs/multipot /logs/http-honeypot /logs/tanner /logs/snare /logs/dnp3 /logs/dicompot /logs/dns-honeypot /logs/citrix-honeypot /logs/cisco-asa-honeypot /logs/sonicwall-sma-honeypot /logs/rdp-honeypot /logs/tftp-relay /logs/endlessh /logs/beelzebub /logs/hellpot /logs/elasticpot /logs/galah /logs/sentrypeer /logs/mailoney/mail /logs/canarytokens/frontend /logs/canarytokens/switchboard /logs/suricata/pcap /logs/portbridge /logs/arkime-raw /logs/zeek /logs/zeek-proxy /logs/zeek-proxy-extract /logs/zeek-extract /logs/huginn /logs/traefik /logs/dashboard-backend /logs/dashboard-backend-mounted /logs/dashboard-bff
         # -R on /logs/cowrie specifically: mkdir -p above just created
         # downloads/, tty/, and lib-cowrie/ as this container's own root
         # user, and a bare (non-recursive) chown of the parent only touches
@@ -150,7 +150,9 @@ services:
         # A deploy-runner ownership drift affected the already-existing log
         # files, not only their parent directories; repairing just the parent
         # left every restarted sensor unable to reopen its own file.
-        chown -R 2000:2000 /logs/cowrie
+        # #3219: login_policy.py is the installation's own rule. cowrie only
+        # reads it while it belongs to root, so it is the one file left alone.
+        find /logs/cowrie /logs/cowrie-2 ! -name login_policy.py -exec chown -h 2000:2000 {} +
         chown -R 2000:2000 /logs/conpot /logs/conpot-s7-1200 /logs/conpot-s7-1500 /logs/conpot-iec104 /logs/conpot-guardian /logs/conpot-kamstrup
         chown -R 1000:1000 /logs/dionaea
         chown -R 65534:65534 /logs/multipot /logs/http-honeypot /logs/api-honeypot /logs/tanner /logs/snare /logs/dnp3 /logs/dicompot /logs/dns-honeypot /logs/citrix-honeypot /logs/cisco-asa-honeypot /logs/sonicwall-sma-honeypot /logs/rdp-honeypot /logs/tftp-relay /logs/endlessh /logs/beelzebub /logs/hellpot /logs/elasticpot /logs/galah /logs/mailoney /logs/canarytokens
