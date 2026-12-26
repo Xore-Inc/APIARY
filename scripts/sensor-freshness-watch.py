@@ -51,6 +51,12 @@ ES_URL = os.environ.get("ELASTICSEARCH_URL", "http://elasticsearch:9200").rstrip
 MAX_SILENCE_MIN = 120
 SNAPSHOT_INDEX = "page-rollup-v1"
 MAX_SNAPSHOT_AGE_MIN = 30
+# #3478: what apiary-decoy-check.py asked each decoy and got. Absent until the
+# sender is configured; its events are in a family of their own.
+DECOY_STATE = os.environ.get("DECOY_CHECK_STATE", "/state/state.json")
+DECOY_INDEX = "decoy-check-v1-*"
+DECOY_EVENT_MIN = 10  # how long an event may take to arrive
+DECOY_SENDER_MAX_H = 3
 STEADY_SENSORS = [
     "cowrie",
     "dionaea",
@@ -276,6 +282,112 @@ def dead_writers(errors: list[dict]) -> list[str]:
     return [f"{sensor} at {stamp}: {message}" for (sensor, message), stamp in found.items()]
 
 
+def decoy_state() -> dict:
+    try:
+        with open(DECOY_STATE, encoding="utf-8") as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        return {}
+
+
+def decoy_event_arrived(check: dict, sent: datetime) -> bool:
+    query: list[dict] = [
+        {"term": {"event.sensor": check["sensor"]}},
+        {
+            "range": {
+                "@timestamp": {
+                    "gte": (sent - timedelta(minutes=2)).isoformat(),
+                    "lte": (sent + timedelta(minutes=DECOY_EVENT_MIN)).isoformat(),
+                }
+            }
+        },
+    ]
+    if check.get("event_port"):
+        query.append({"term": {"destination.port": check["event_port"]}})
+    data = es_search(
+        DECOY_INDEX,
+        {"size": 0, "track_total_hits": True, "query": {"bool": {"filter": query}}},
+    )
+    return data["hits"]["total"]["value"] > 0
+
+
+def old_enough(sends: list[dict], now: datetime) -> list[dict]:
+    """The sends whose event has had its time to arrive."""
+    limit = timedelta(minutes=DECOY_EVENT_MIN)
+    return [s for s in sends if now - datetime.fromisoformat(s["at"]) >= limit]
+
+
+def unrecorded(state: dict, now: datetime) -> list[str]:
+    """The decoy of every answer since the last one that left an event.
+
+    Not the UDP ones: their source address is joined less reliably (dns: 10 of
+    66 relayed events without one in a day), so a miss there says little.
+    """
+    answered = [
+        (send["at"], name)
+        for name, check in state.get("decoys", {}).items()
+        if not check.get("udp")
+        for send in old_enough(check["sends"], now)
+        if send["ok"]
+    ]
+    names: list[str] = []
+    for at, name in sorted(answered, reverse=True):
+        if decoy_event_arrived(state["decoys"][name], datetime.fromisoformat(at)):
+            break
+        names.append(name)
+    return names
+
+
+def decoy_findings(now: datetime) -> list[str]:
+    """What the decoy check has to report; stops the sender if our events get lost.
+
+    Two answers with no event since the last one that left an event, from two
+    different decoys, most likely mean our public address changed: the pipeline
+    would then count our own requests as a visitor's. With a single TCP decoy
+    enabled it is two answers of that one. A `hold` file stops the sender until
+    somebody looks and removes it. UDP decoys alone never set it.
+    """
+    hold = os.path.join(os.path.dirname(DECOY_STATE), "hold")
+    if not os.path.exists(hold):
+        state = decoy_state()
+        lost = unrecorded(state, now)
+        askable = sum(not c.get("udp") for c in state.get("decoys", {}).values())
+        if len(lost) < 2 or len(set(lost)) < min(2, askable):
+            return missed_decoys(state, now)
+        with open(hold, "w", encoding="utf-8") as fh:
+            fh.write(
+                f"{now.isoformat(timespec='seconds')}: {', '.join(sorted(set(lost)))} answered, "
+                f"but no event in {DECOY_INDEX}\n"
+            )
+    with open(hold, encoding="utf-8") as fh:
+        return [f"decoy check: on hold, nothing is sent: {fh.read().strip()}"]
+
+
+def missed_decoys(state: dict, now: datetime) -> list[str]:
+    """One finding per decoy whose last two checks both failed, in either way."""
+    if not state:
+        return []
+    updated = datetime.fromisoformat(state["updated"])
+    if now - updated > timedelta(hours=DECOY_SENDER_MAX_H):
+        return [f"decoy check: the sender has not run since {state['updated']}"]
+    findings = []
+    for name, check in sorted(state["decoys"].items()):
+        misses = []
+        for send in reversed(old_enough(check["sends"], now)[-2:]):
+            if not send["ok"]:
+                misses.append(f"expected {check['expected']}, got {send['got']} at {send['at']}")
+            elif not decoy_event_arrived(check, datetime.fromisoformat(send["at"])):
+                misses.append(
+                    f"answered at {send['at']}, but no event of {check['sensor']} in {DECOY_INDEX} "
+                    f"within {DECOY_EVENT_MIN} min"
+                )
+            else:
+                break
+        if len(misses) == 2:
+            findings.append(f"decoy check {name}, port {check['port']}: {misses[0]}")
+    return findings
+
+
 # --- es decoy guard (#4012) ---
 def refuse_es_decoy(url):
     """Exit if `url` answers as the multipot decoy, never as the real cluster.
@@ -329,6 +441,10 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 -- surfaced as a failure, never a clean run
         print(f"sensor-freshness-watch: FAILED: cannot read Elasticsearch: {exc}")
         return 1
+    try:
+        missed = decoy_findings(datetime.now(UTC))
+    except Exception as exc:  # noqa: BLE001 -- its own finding, the others still count
+        missed = [f"decoy check: could not be judged: {exc}"]
 
     now = datetime.now(UTC)
     limit = timedelta(minutes=MAX_SILENCE_MIN)
@@ -368,7 +484,9 @@ def main() -> int:
             f"sensor-freshness-watch: FAILED: {len(writers)} Zeek log writer message(s) in the last "
             f"{ZEEK_ERROR_HOURS} h; a writer that ended does not start again before Zeek restarts"
         )
-    findings = stale + old_pages + silent + writers
+    if missed:
+        print(f"sensor-freshness-watch: FAILED: {len(missed)} decoy check finding(s)")
+    findings = stale + old_pages + silent + writers + missed
     if findings:
         for line in findings:
             print(f"  - {line}")

@@ -93,6 +93,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("reporter: loading whitelist: %v", err)
 	}
+	if err := wl.addOwn(os.Getenv("REPORTER_OWN_IPS_FILE")); err != nil {
+		log.Fatalf("reporter: loading own addresses: %v", err)
+	}
 
 	auditPath := getenv("REPORTER_AUDIT_LOG", dataDir+"/audit.json")
 	// #2882: unbounded before this -- 5.99 GB accumulated over 25 days

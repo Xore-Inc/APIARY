@@ -85,3 +85,50 @@ func TestWhitelistRejectsGarbageEntry(t *testing.T) {
 		t.Fatal("want an error for a malformed whitelist entry, got nil")
 	}
 }
+
+// #3478: the decoy check's sender address is one of our own and must never be
+// reported; the list comes from the self_ips secret.
+func TestOwnAddressesFileIsNeverReported(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "self_ips")
+	if err := os.WriteFile(path, []byte("203.0.113.250, 198.51.100.9\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wl, err := loadWhitelist("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blocked, _ := wl.blocked("203.0.113.250"); blocked {
+		t.Fatal("blocked before the own list was read")
+	}
+	if err := wl.addOwn(path); err != nil {
+		t.Fatal(err)
+	}
+	for _, ip := range []string{"203.0.113.250", "::ffff:203.0.113.250", "198.51.100.9"} {
+		if blocked, _ := wl.blocked(ip); !blocked {
+			t.Fatalf("%s was not blocked", ip)
+		}
+	}
+	if blocked, _ := wl.blocked("203.0.113.251"); blocked {
+		t.Fatal("a neighbouring address was blocked")
+	}
+}
+
+func TestOwnAddressesFileFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty")
+	bad := filepath.Join(dir, "bad")
+	if err := os.WriteFile(empty, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte("not-an-address"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(dir, "missing"), empty, bad} {
+		if err := (&whitelist{}).addOwn(path); err == nil {
+			t.Fatalf("%s was accepted", path)
+		}
+	}
+	if err := (&whitelist{}).addOwn(""); err != nil {
+		t.Fatal(err)
+	}
+}

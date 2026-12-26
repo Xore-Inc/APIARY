@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"unicode"
 )
 
 // tunnelPeerIP is the WireGuard address of the VPS edge -- never a real
@@ -50,17 +51,43 @@ func loadWhitelist(path string) (*whitelist, error) {
 		if text == "" || strings.HasPrefix(text, "#") {
 			continue
 		}
-		p, err := parseEntry(text)
-		if err != nil {
-			return nil, fmt.Errorf("%s:%d: %w", path, line, err)
+		// One entry per line, or several with commas or spaces, which is how
+		// the self_ips secret holds them.
+		for _, entry := range strings.FieldsFunc(text, separator) {
+			p, err := parseEntry(entry)
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, line, err)
+			}
+			w.prefixes = append(w.prefixes, p)
 		}
-		w.prefixes = append(w.prefixes, p)
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
 	return w, nil
 }
+
+// addOwn adds the deployment's own addresses (#3478): the file the other
+// stacks get as the self_ips secret. A path that is set but gives no address
+// stops the reporter, because running on without them could report one of our
+// own.
+func (w *whitelist) addOwn(path string) error {
+	if path == "" {
+		return nil
+	}
+	own, err := loadWhitelist(path)
+	if err != nil {
+		// The parser's message can quote an entry, which is an address of ours.
+		return fmt.Errorf("%s: cannot be read as a list of addresses", path)
+	}
+	if len(own.prefixes) == 0 {
+		return fmt.Errorf("%s: no address", path)
+	}
+	w.prefixes = append(w.prefixes, own.prefixes...)
+	return nil
+}
+
+func separator(r rune) bool { return r == ',' || unicode.IsSpace(r) }
 
 // parseEntry accepts either a bare IP (treated as a /32 or /128) or a CIDR,
 // matching the plan doc's "CIDR and single IP entries, one per line" format.

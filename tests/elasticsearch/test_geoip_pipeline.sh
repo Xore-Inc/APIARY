@@ -133,7 +133,7 @@ sed -n "${body_start},${body_end}p" "$src_root/arcane/home/honeypot-init/analysi
 # same real TEST-NET-2 convention as the rest of this file's fixtures below,
 # not a real address, so this test's own "home_net" IS the address the
 # simulate fixtures below deliberately trigger the swap against.
-sed 's#__ES_HOME_NET_JSON__#["198.51.100.1"]#' "$tmp/pipeline.json.tmpl" >"$tmp/pipeline.json"
+sed 's#__ES_HOME_NET_JSON__#["198.51.100.1", "203.0.113.250"]#; s#__ES_PROBE_IPS__#203.0.113.250#' "$tmp/pipeline.json.tmpl" >"$tmp/pipeline.json"
 
 python3 -c "import json; json.load(open('$tmp/pipeline.json'))" ||
   fail "extracted pipeline body is not valid JSON -- extraction line range needs updating"
@@ -707,6 +707,12 @@ for log in mqtt_connect mqtt_publish mqtt_subscribe; do
     fail "a Zeek $log.log record did not get its connection's keys (got: '$result', want '$want')"
 done
 pass "Zeek's MQTT logs carry the flow and session keys of their connection (dashboard#574)"
+
+# #3478: the decoy check's own requests are kept in a family of their own; the
+# records it must and must not take are in decoy_check_rule.py.
+python3 "$(dirname "$0")/decoy_check_rule.py" "$es_url" ||
+  fail "the decoy check's records are not kept apart as they should be"
+pass "the decoy check's events have their own index, everything else stays"
 
 echo
 echo "all geoip-honeypot pipeline tests passed"

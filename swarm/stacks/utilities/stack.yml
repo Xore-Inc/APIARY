@@ -259,6 +259,13 @@ services:
       GREYNOISE_ENABLED: "0"
       GREYNOISE_FAIL_MODE: open
       GREYNOISE_CACHE_HOURS: "24"
+      # #3478: our own public addresses (the decoy check sends from one of
+      # them) are never reported. The same secret the backend reads.
+      REPORTER_OWN_IPS_FILE: /run/secrets/self_ips
+    secrets:
+      - source: self_ips
+        target: self_ips
+        mode: 0400
     configs:
       - source: reporter_whitelist
         target: /config/whitelist.txt
@@ -310,6 +317,9 @@ configs:
     x-apiary-file: ./configs/whitelist.txt
 
 secrets:
+  self_ips:
+    external: true
+    name: backend-api_self_ips_v1
   # disk-space-monitor's ES user (#3981), created from stdin (README.md).
   es_username:
     external: true

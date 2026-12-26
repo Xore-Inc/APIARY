@@ -19,6 +19,7 @@
             "dionaea-incidents-v1-*",
             "huginn-v1-*",
             "canary-selftest-v1-*",
+            "decoy-check-v1-*",
             "dashboard-backend-v1-*",
             "dashboard-bff-v1-*",
             "dead-letter-honeypot"
@@ -320,6 +321,7 @@
       "indices": [
         {
           "names": [
+            "decoy-check-v1-*",
             "honeypot-v2-*",
             "huginn-v1-*",
             "page-rollup-v1",

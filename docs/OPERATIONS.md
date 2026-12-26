@@ -272,6 +272,52 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
   reports at once when Zeek says that a log writer ended. A new index family or
   kind field belongs in `KIND_SOURCES` in `scripts/sensor-freshness-watch.py`,
   and in the `apiary_freshness` role in `ops/elasticsearch/security.json`.
+- **"Does a decoy that looks healthy still work from outside?"** → the same
+  unit (#3478). Before its check it runs `scripts/apiary-decoy-check.py`,
+  which asks each enabled decoy one ordinary question at its public port (no
+  login, upload or exploit string; each decoy every 40 to 90 minutes, in
+  random order, the first time at a random point within 90 minutes, with 30
+  seconds at most for one exchange). The watch reports a decoy whose last two checks had no right
+  answer, or no event in `decoy-check-v1-*` within 10 minutes, with its name,
+  port, what was expected and what came. Those events have an index family of
+  their own, so no statistic, alert, model or export reads them. A record goes
+  there only when it comes from the sender address and is exactly what the check
+  sends to that decoy (for network records: a bare TCP connection record). Any
+  other record from that address stays in its usual index, without the address
+  as its source. A change of a request or of a sensor's log shape therefore has
+  to be made in the pipeline too, or the event stays behind and the watch
+  reports the decoy.
+
+  When two answers in a row leave no event, from two different TCP decoys (from
+  the one, if a single TCP decoy is enabled), the watch puts
+  `/var/lib/apiary-decoy-check/hold` and the sender stops, because the usual
+  cause is that our public address changed and the requests would be counted as
+  a visitor's. Up to about a dozen requests can go out before that. If the
+  address changed: a new version of the `self_ips` secret (the backend and the
+  utilities stack both name it), `APIARY_PROBE_IPS` and `ES_HOME_NET` in the
+  `honeypot-init` `.env`, then the `elasticsearch-setup` job. Then remove the
+  `hold` file.
+
+  Switch on, in this order:
+  1. Roles: `scripts/es-security-provision.py` from the current
+     `ops/elasticsearch/security.json` (without the new index family the
+     shipper's writes are refused).
+  2. Put the sender's public address in `APIARY_PROBE_IPS` in the
+     `honeypot-init` `.env` and run its `elasticsearch-setup` job. The same
+     address must be in the backend's `self_ips` secret, which the reporter
+     reads too.
+  3. `scripts/install-sensor-freshness-watch.sh`, then write
+     `/etc/apiary/decoy-check.conf` (root): `target = <public address>` (an
+     address, not a name) and `enabled = ssh, modbus`. Add names from `DECOYS`
+     in the script as each is proven live. The first checks come at random
+     times within 90 minutes.
+
+  Switch off: delete the conf file. Mail, FTP, DNS, printing and SNMP
+  are asked too (`mail`, `ftp`, `dns`, `printer`, `snmp`). The mail check gives
+  a sender address and stops: it never names a recipient or sends a message,
+  so no mail can leave. Not asked: TFTP (69), SMB (445), POP3 and IMAP (110,
+  143), the LLM-backed web decoys and the two Elasticsearch decoys.
+
 - **"Which commit is actually deployed?"** → `revision` on `/livez`, plus
   the image label. See below.
 
