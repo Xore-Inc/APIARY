@@ -145,6 +145,9 @@ OURS = {
     "ssh connect": cowrie(2222, "cowrie.session.connect"),
     "ssh closed": cowrie(2222, "cowrie.session.closed", duration_ms=0),
     "telnet connect": cowrie(2223, "cowrie.session.connect"),
+    "ssh closed with its reason": cowrie(
+        2222, "cowrie.session.closed", duration_ms=0, end_reason="client"
+    ),
     # A listener that takes the public address from the relay writes the public port.
     "ssh connect, public port": event(
         eventid="cowrie.session.connect",
