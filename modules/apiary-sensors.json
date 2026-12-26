@@ -400,6 +400,18 @@
       "proxy_protocol": false
     },
     {
+      "stack": "sensor-cowrie",
+      "node": "sensor=true",
+      "port": 19122,
+      "proto": "tcp"
+    },
+    {
+      "stack": "sensor-cowrie",
+      "node": "sensor=true",
+      "port": 19123,
+      "proto": "tcp"
+    },
+    {
       "stack": "honeyfs-implant",
       "node": "sensor=true",
       "port": 19428,
@@ -1091,7 +1103,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-mailoney",
-      "digest": "sha256:0022035ed58d9ef777610d4c2db09d280a0e23a1192a830c66f67388c73411fa",
+      "digest": "sha256:a9797ff4903b8131616f2b6386ab8c15714901b25a011e8f8fcb1279b36e0350",
       "stacks": [
         "sensor-mailoney"
       ]

@@ -60,6 +60,8 @@ tcp 2502
 # sensor-cowrie
 tcp 19022
 tcp 19023
+tcp 19122
+tcp 19123
 # sensor-dicompot
 tcp 11112
 # sensor-dionaea
