@@ -929,6 +929,27 @@ class MovedSourceTest(unittest.TestCase):
             self.assertEqual(self.run_command(api, command, args), 1, "the dropped GPU shows")
             self.assertEqual([c for c in api.calls if c[0] == "PUT"], [])
 
+    def test_a_stack_file_moved_inside_the_repository_is_reported_too(self):
+        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        self.sync["lastSyncCommit"] = self.head
+        self.sync["composePath"] = "addons/probe/stack.yml"
+        (self.repo / "addons/probe").mkdir(parents=True)
+        for args in (
+            ["mv", "swarm/stacks/probe/stack.yml", "addons/probe/"],
+            ["commit", "-qm", "mv"],
+        ):
+            subprocess.run([*git, *args], check=True)
+        done = subprocess.run(
+            [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+        )
+        self.head = done.stdout.strip()
+        ensure = argparse.Namespace(
+            stacks=["probe"], repository="apiary", branch="main", dry_run=False, timeout=30
+        )
+        api = DroppingArcane({"a": svc(), "b": svc(name="probe_relay")})
+        self.assertEqual(self.run_command(api, stackctl.cmd_ensure, ensure), 1)
+        self.assertEqual([c for c in api.calls if c[0] == "PUT"], [])
+
 
 class ListTest(unittest.TestCase):
     """`stackctl list` must not crash on a sync row or live stack without a

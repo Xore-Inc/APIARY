@@ -37,6 +37,9 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "ops/swarm"))
+import module_pins  # noqa: E402
+
 DATA = Path("/opt/stacks/apiary")
 ETC = Path("/etc/apiary")
 USERS = ETC / "es-security/users"
@@ -139,8 +142,9 @@ def prepare(_args: argparse.Namespace) -> None:
 
 
 def render(args: argparse.Namespace) -> None:
-    stack_dir = ROOT / "swarm/stacks" / args.stack
-    doc = yaml.safe_load((stack_dir / "stack.yml").read_text())
+    if (text := module_pins.stack_text(ROOT, args.stack)) is None:
+        sys.exit(f"{args.stack}: no stack under swarm/stacks or in modules/")
+    doc = yaml.safe_load(text)
     unknown = [s for s in args.keep if s not in doc["services"]]
     if unknown:
         sys.exit(f"{args.stack} has no service {', '.join(unknown)}")
@@ -189,10 +193,10 @@ def render(args: argparse.Namespace) -> None:
         if picked:
             out[key] = picked
     for name, entry in out.get("configs", {}).items():
-        source = stack_dir / entry["x-apiary-file"]
-        full = f"{args.stack}_{name}_{hashlib.sha256(source.read_bytes()).hexdigest()[:12]}"
+        data = module_pins.beside_stack(ROOT, args.stack, entry["x-apiary-file"])
+        full = f"{args.stack}_{name}_{hashlib.sha256(data).hexdigest()[:12]}"
         if not exists("config", full):
-            run("docker", "config", "create", full, str(source))
+            run("docker", "config", "create", full, "-", data=data.decode())
         out["configs"][name] = {"external": True, "name": full}
     yaml.safe_dump(out, sys.stdout, sort_keys=False)
 

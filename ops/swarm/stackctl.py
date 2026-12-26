@@ -372,8 +372,8 @@ def show(commit: str, path: str, root: Path = REPO_ROOT) -> bytes:
     ).stdout
 
 
-def has_commit(commit: str, root: Path = REPO_ROOT) -> bool:
-    command = ["git", "-C", str(root), "cat-file", "-e", f"{commit}^{{commit}}"]
+def has_file(commit: str, path: str, root: Path = REPO_ROOT) -> bool:
+    command = ["git", "-C", str(root), "cat-file", "-e", f"{commit}:{path}"]
     return subprocess.run(command, capture_output=True).returncode == 0
 
 
@@ -688,7 +688,7 @@ def ensure_reservations(api: Arcane, sync: dict, args, root: Path = REPO_ROOT) -
     try:
         wanted = stack_reservations(stack, sync["composePath"], commit, reader_of(root))
     except subprocess.CalledProcessError:
-        if has_commit(commit, root):
+        if has_file(commit, sync["composePath"], root):
             raise
         # The source moved (#5388): report only, a repair would restart tasks.
         return report_reservations(api, stack)
@@ -855,11 +855,11 @@ def report_reservations(api: Arcane, stack: str) -> int:
     try:
         wanted = stack_reservations(stack, sync["composePath"], commit, reader_of(root))
     except subprocess.CalledProcessError:
-        if has_commit(commit, root):
+        if has_file(commit, sync["composePath"], root):
             raise
         log(
-            f"{stack}: source moved, not deployed from there yet (commit {commit[:8]} is not in "
-            "that repository); the running services are compared with its branch head"
+            f"{stack}: source moved, not deployed from there yet (no {sync['composePath']} at "
+            f"commit {commit[:8]}); the running services are compared with its branch head"
         )
         wanted = stack_reservations(stack, sync["composePath"], head, reader_of(root))
     drift = reservation_drift(api, stack, wanted)
