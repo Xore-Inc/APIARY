@@ -113,9 +113,10 @@ public() {
   printf '%s\n' "$*" >>"$DIAG_SUMMARY"
   printf '%s\n' "$*" >&3
 }
-# annotate <error|warning> <title>: names the kind of finding, nothing else.
+# annotate <error|warning> <title>: names the kind of finding, nothing else. The
+# run's page shows the title, the log only the text after it, so both say it.
 annotate() {
-  printf '::%s title=%s::The full text is on the host (docs/CI-CD.md, Diagnostics).\n' "$1" "$2" >&3
+  printf '::%s title=%s::%s. The full text is on the host (docs/CI-CD.md, Diagnostics).\n' "$1" "$2" "$2" >&3
 }
 
 report() {
