@@ -105,6 +105,14 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(self.round(home=OK), [("close", 101)])
         self.assertEqual(self.round(home=self.record(1, 1800)), [("open", "unit:home/x.service")])
 
+    def test_a_units_note_reaches_the_alarm_only_when_it_is_plain_words(self) -> None:
+        for note, shown in (("file ./state/a.json", True), ("x` @someone", False)):
+            report = self.record(3, 900)
+            report["records"][0]["note"] = note
+            state = {"streaks": {}, "issues": {}, "heartbeat": 0}
+            (alarm,) = collect.evaluate(state, {}, {"home": report}, self.now + 120).values()
+            self.assertEqual(note in alarm["lines"][0], shown)
+
     def test_unreachable_host_alarms_and_does_not_close_its_unit_alarms(self) -> None:
         self.round(home=self.record(3, 900))
         logs = [self.round(home=None) for _ in range(5)]
@@ -154,6 +162,25 @@ class RecorderTest(unittest.TestCase):
                 self.assertEqual(len(recorder.listing()["records"]), 1)
                 state.update(ActiveState="inactive")
                 self.assertEqual(recorder.listing()["records"], [])
+
+    def test_keeps_a_units_note_only_when_it_is_plain_words(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state = {"ActiveState": "failed", "Result": "exit-code", "ExecMainStatus": "2"}
+            with (
+                mock.patch.object(recorder, "STATE", Path(tmp)),
+                mock.patch.object(recorder, "UNITS", Path(tmp) / "none.txt"),
+                mock.patch.object(recorder, "show", lambda unit, *props: state),
+            ):
+                note = Path(tmp) / "x.service.note"
+                for text, kept in (
+                    ("file ./state/a.json\n", "file ./state/a.json"),
+                    ("file a` <!-- @someone", None),
+                    ("x" * 500, None),
+                ):
+                    note.write_text(text)
+                    recorder.record("x.service", 10)
+                    entry = json.loads((Path(tmp) / "x.service.json").read_text())
+                    self.assertEqual(entry.get("note"), kept)
 
     def test_refuses_anything_but_a_service_name(self) -> None:
         with self.assertRaises(SystemExit):

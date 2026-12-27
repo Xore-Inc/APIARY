@@ -447,7 +447,9 @@ def run_export(es: Es, dest: Path, indexes: tuple[str, ...], page_size: int, max
     if not [r for r in results if r.status in ("ok", "truncated")]:
         print("es-operator-state: no index could be exported", file=sys.stderr)
         return 1
-    return 0
+    # An index that failed or was cut off: its own status, so that a backup run
+    # can call itself incomplete (#5453).
+    return 4 if any(r.status in ("truncated", "failed") for r in results) else 0
 
 
 def _human(size: int) -> str:

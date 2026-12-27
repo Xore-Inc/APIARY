@@ -13,7 +13,8 @@ Two backups cover this, with the same scope and the same exclusions:
 - `sudo scripts/backup-honeypot.sh` runs on the homeserver itself, into a
   timestamped mode-0700 directory beneath `/opt/backups/honeypot`. Faster to
   reach, useless if the box is gone. Validate with
-  `scripts/verify-backup.sh <directory>`.
+  `scripts/verify-backup.sh <directory>`; restore from the newest directory
+  with a `COMPLETE` file.
 
 Both capture configuration, secrets, the Keycloak identity database and small
 config-bearing volumes. Neither captures Elasticsearch data, captured payloads,

@@ -25,6 +25,10 @@ Label `ops-alarm`, one issue per problem:
 It closes after two good rounds. The issues are public, so they name a route by
 its label and a host by its role, never a URL, an address or a log line.
 
+A unit may say one thing about its own failure: a few plain words, such as a file
+name, in `/var/lib/apiary-alarm/<unit>.note`. It is copied into the alarm, which is
+public; `backup-honeypot.service` writes one.
+
 ## Give a service an alarm
 
 Add it to `hosts/<host>.txt` and install again on that host:

@@ -392,10 +392,10 @@ class Harness(unittest.TestCase):
         return f"http://{host}:{port}"
 
     def export(
-        self, dest: pathlib.Path, env: dict | None = None, *extra: str
+        self, dest: pathlib.Path, env: dict | None = None, *extra: str, status: int = 0
     ) -> subprocess.CompletedProcess:
         result = self.run_tool("--dest", str(dest), *extra, env=env)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         return result
 
     def bulk_pairs(self, path: pathlib.Path) -> list:
@@ -483,10 +483,10 @@ class ExportTests(Harness):
         self.cluster.failing.add("dashboard-users-v1")
         with tempfile.TemporaryDirectory() as tmp:
             dest = pathlib.Path(tmp) / "out"
-            self.export(dest)
+            self.export(dest, status=4)
             self.assertTrue((dest / "dashboard-config-v1.docs.ndjson.gz").is_file())
             self.assertIn("failed", (dest / "MANIFEST.txt").read_text())
-            self.assertIn("FAILED", self.export(dest).stderr)
+            self.assertIn("FAILED", self.export(dest, status=4).stderr)
 
     def test_an_unreachable_cluster_exits_non_zero_and_writes_no_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -506,7 +506,7 @@ class ExportTests(Harness):
             dest = pathlib.Path(tmp) / "out"
             # Three documents per page and a cap below a full page's worth,
             # so the cap has to bite partway through the scroll.
-            self.export(dest, env={"ES_PAGE_SIZE": "3", "ES_MAX_INDEX_BYTES": "400"})
+            self.export(dest, env={"ES_PAGE_SIZE": "3", "ES_MAX_INDEX_BYTES": "400"}, status=4)
             pairs = self.bulk_pairs(dest / "dashboard-alert-state-v1.docs.ndjson.gz")
             self.assertGreater(len(pairs), 0)
             self.assertLess(len(pairs), 20)

@@ -104,6 +104,12 @@ commands/credentials, payloads, enriched IDS alerts, and ingest failures.
 - **Backups** — run `sudo scripts/backup-honeypot.sh`; Elasticsearch uses its
   snapshot API and other named volumes are archived separately. Test and restore
   procedures are in [`docs/analysis/RECOVERY.md`](analysis/RECOVERY.md).
+  The nightly unit goes on when a file changes while it is packed (the run
+  names it: that copy may end mid-write), fails on every other `tar` complaint
+  or an operator-state export that is missing, failed or cut off, and tries once
+  more after ten minutes. A run is good only with its `COMPLETE` file
+  (`scripts/verify-backup.sh` refuses the others), and the newest good run is
+  never removed by retention.
 - **Kibana saved objects** (dashboards, visualizations, data views you build
   by hand) live only in Elasticsearch's Kibana saved-objects index — on this
   stack's Kibana 9.5.x that is `.kibana_<n>`, not a bare `.kibana` — so an ES

@@ -125,13 +125,43 @@ fi
 # failed every run.
 cutoff=$(date -u -d "-${retention_days} days" +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -v-"${retention_days}"d +%Y%m%dT%H%M%SZ)
 cutoff_n=$(echo "$cutoff" | tr -d 'TZ')
+# A run of this script: a real folder (no link) named by exactly its stamp.
+# Nothing else under the backup root is kept or removed by the retention.
+stamp_number() {
+  _b=${1%/}
+  [ ! -L "$_b" ] || return 1
+  _b=${_b##*/}
+  case $_b in
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
+    *) return 1 ;;
+  esac
+  echo "$_b" | tr -d 'TZ'
+}
+# The newest good run is never removed, however old (#5453): several failed
+# nights in a row must not cost the last complete backup. A run from before the
+# COMPLETE marker counts as good when it got as far as its checksum file.
+keep=""
 for old in "$backup_root"/*/; do
-  old_stamp=$(basename "$old")
-  old_n=$(echo "$old_stamp" | tr -d 'TZ')
-  case $old_n in '' | *[!0-9]*) continue ;; esac
-  [ "$old_n" -lt "$cutoff_n" ] || continue
-  rm -rf "$old"
+  stamp_number "$old" >/dev/null || continue
+  if [ -f "${old}COMPLETE" ] || { [ ! -e "${old}INCOMPLETE" ] && [ -f "${old}SHA256SUMS" ]; }; then
+    keep=$old
+  fi
 done
+for old in "$backup_root"/*/; do
+  old_n=$(stamp_number "$old") || continue
+  [ "$old_n" -lt "$cutoff_n" ] && [ "$old" != "$keep" ] || continue
+  rm -rf -- "${old%/}"
+done
+
+# What the alarm for a failed run says beside the unit's name (#5453): a file
+# name, never the text of a message. The alarm issues are public.
+alarm_note="${APIARY_ALARM_STATE:-/var/lib/apiary-alarm}/backup-honeypot.service.note"
+rm -f "$alarm_note" 2>/dev/null || true
+note_failure() {
+  [ -d "${alarm_note%/*}" ] && [ -n "$1" ] || return 0
+  # Never in the way of the run's own message and status.
+  { printf 'file %s\n' "$1" >"$alarm_note" && chmod 644 "$alarm_note"; } 2>/dev/null || true
+}
 
 cd "$stack_dir"
 
@@ -165,6 +195,8 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)
 destination="$backup_root/$stamp"
 mkdir -p "$destination/volumes"
 chmod 700 "$destination"
+# Renamed to COMPLETE at the very end, when nothing failed (#5453).
+: >"$destination/INCOMPLETE"
 
 # Config/state archive. Excludes event logs, PCAP, Elasticsearch data, captured
 # malware and generated databases.
@@ -189,11 +221,39 @@ done
 # under here concurrently, which aborted the whole run under `set -e` ("file
 # removed before we read it"). It is bulk ES data besides, so it stays
 # excluded now that nothing snapshots into it from this script at all.
-tar -czf "$destination/stack-config-state.tar.gz" \
+# --exclude='./state/dedupe/payload-dedupe.index' (#5453): the scratch index
+# payload-dedupe builds during a pass and deletes after it; a copy of it is
+# worth nothing.
+#
+# A file that changes while it is read (a filebeat registry log, say) makes tar
+# end with status 1 over an archive that is otherwise whole (#5453). That one
+# complaint is a warning that names the files; anything else still ends the run.
+# LC_ALL=C: the check reads tar's own words.
+tar_errors="$destination/tar.err"
+tar_status=0
+LC_ALL=C tar -czf "$destination/stack-config-state.tar.gz" \
   --exclude='./logs' --exclude='./analysis/geoip/*.mmdb' \
   --exclude='./analysis/threat-intel/*.csv' \
   --exclude='./state/elasticsearch-snapshots' \
-  "$@"
+  --exclude='./state/dedupe/payload-dedupe.index' \
+  "$@" 2>"$tar_errors" || tar_status=$?
+cat "$tar_errors" >&2
+changed='^tar: .*: file changed as we read it$'
+if [ "$tar_status" -ne 0 ]; then
+  if [ "$tar_status" -ne 1 ] || [ ! -s "$tar_errors" ] || grep -qv "$changed" "$tar_errors"; then
+    # The alarm names the file: the first one tar complains about.
+    # Only the first two parts of the path: the alarm is public and the names
+    # further down are generated. The journal above has the whole path.
+    note_failure "$(grep -v "$changed" "$tar_errors" | sed -n 's/^tar: \([^:]*\):.*/\1/p' | head -n 1 | sed 's|^\./||' | cut -d/ -f1,2)"
+    echo "backup-honeypot: ERROR: tar failed with status $tar_status -- this backup is INCOMPLETE" >&2
+    exit "$tar_status"
+  fi
+  echo "backup-honeypot: WARNING: changed while packed, the copies may end mid-write: $(sed 's/^tar: \(.*\): file changed as we read it$/\1/' "$tar_errors" | tr '\n' ' ')" >&2
+fi
+rm -f "$tar_errors"
+# The archive must read back to its end, whatever tar said.
+gzip -t "$destination/stack-config-state.tar.gz"
+tar -tzf "$destination/stack-config-state.tar.gz" >/dev/null
 
 # The Keycloak identity database: the realm, its clients, their secrets and
 # every user account. A pg_dump rather than a tar of the live 88 MB PGDATA --
@@ -263,15 +323,21 @@ fi
 # (scripts/es-operator-state-backup.py --list) rather than here, so the two
 # copies of this script cannot disagree about the scope.
 #
-# Best effort (unlike the Keycloak dump above, which fails the run): an unreachable
-# Elasticsearch must not take the rest of the backup down with it. The tool
-# exits non-zero when it captured nothing at all, and this script then says
-# so on stderr, but the volume archives below are unaffected either way.
+# Like the Keycloak dump above, a failed export does not stop the run: the
+# volume archives below are still written and the run then ends INCOMPLETE.
+state_incomplete=0
 if [ -f "$es_state_script" ] && command -v python3 >/dev/null 2>&1; then
-  python3 "$es_state_script" --dest "$destination/es-operator-state" ||
-    echo "backup-honeypot: operator-state export FAILED (above) -- this backup does NOT carry dashboard config/users/alert state" >&2
+  state_status=0
+  python3 "$es_state_script" --dest "$destination/es-operator-state" || state_status=$?
+  # Any status but 0: nothing exported, or an index failed or was cut off. The
+  # run goes on and ends INCOMPLETE (#5453).
+  if [ "$state_status" -ne 0 ]; then
+    echo "backup-honeypot: operator-state export FAILED (status $state_status, above) -- dashboard config/users/alert state is missing or incomplete" >&2
+    state_incomplete=1
+  fi
 else
   echo "backup-honeypot: $es_state_script missing, or no python3 -- operator state NOT in this backup" >&2
+  state_incomplete=1
 fi
 
 # Small config-bearing named volumes only.
@@ -325,3 +391,8 @@ if [ "$keycloak_failed" -ne 0 ]; then
   echo "backup-honeypot: ERROR: $destination has NO Keycloak identity dump (see above)" >&2
   exit 1
 fi
+if [ "$state_incomplete" -ne 0 ]; then
+  echo "backup-honeypot: ERROR: $destination is INCOMPLETE: operator state missing or incomplete (see above)" >&2
+  exit 1
+fi
+mv "$destination/INCOMPLETE" "$destination/COMPLETE"

@@ -149,7 +149,12 @@ class BackupHoneypotTest(Base):
         (stack / "state").mkdir(parents=True, exist_ok=True)
         (stack / ".env").write_text("PLACEHOLDER=1\n")
         root = self.tmp / "backups"
-        env = self.env(STACK_DIR=str(stack), BACKUP_ROOT=str(root), **kw)
+        # A run without the operator-state export is incomplete (#5453).
+        export = self.tmp / "export-ok.py"
+        export.write_text("")
+        env = self.env(
+            STACK_DIR=str(stack), BACKUP_ROOT=str(root), ES_OPERATOR_STATE_SCRIPT=str(export), **kw
+        )
         r = subprocess.run(
             ["sh", str(BACKUP_HONEYPOT)], env=env, text=True, capture_output=True, timeout=120
         )

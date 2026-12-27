@@ -27,6 +27,9 @@ from pathlib import Path
 STATE = Path(os.environ.get("APIARY_ALARM_STATE", "/var/lib/apiary-alarm"))
 UNITS = Path(os.environ.get("APIARY_ALARM_UNITS", "/etc/apiary/alarm-units.txt"))
 UNIT_NAME = re.compile(r"[A-Za-z0-9@:_.\\-]+\.service")
+# What a unit may add about its own failure, in <unit>.note (#5453): a few plain words, such as a
+# file name. It ends up in a public issue.
+NOTE = re.compile(r"[A-Za-z0-9 _./:-]{1,160}")
 
 
 def show(unit: str, *props: str) -> dict[str, str]:
@@ -53,6 +56,10 @@ def record(unit: str, now: int) -> None:
         "result": state.get("Result", ""),
         "exit": state.get("ExecMainStatus", ""),
     }
+    note = STATE / f"{unit}.note"
+    text = note.read_text(errors="replace").strip() if note.is_file() else ""
+    if NOTE.fullmatch(text):
+        entry["note"] = text
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(entry))
     tmp.replace(path)

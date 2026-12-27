@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -146,11 +147,14 @@ def evaluate(state: dict, routes: dict[str, str], hosts: dict[str, dict | None],
             if not due and key not in state["issues"]:
                 continue
             since = time.strftime("%FT%TZ", time.gmtime(rec["first"]))
+            # Checked again here: the record comes from another host.
+            note = str(rec.get("note", ""))
+            note = f", `{note}`" if re.fullmatch(r"[A-Za-z0-9 _./:-]{1,160}", note) else ""
             alarms[key] = {
                 "title": f"alarm: {rec['unit']} fails on {host}",
                 "lines": [
                     f"- `{rec['unit']}` on {host}: {rec['failures']} failure(s) in a row since "
-                    f"{since} (result `{rec['result']}`, exit status {rec['exit']})"
+                    f"{since} (result `{rec['result']}`, exit status {rec['exit']}){note}"
                 ],
                 "sig": [rec["result"], rec["exit"]],
             }
