@@ -26,7 +26,7 @@ bun install --frozen-lockfile
 bun run build
 REALM_FILE=$realm KEYCLOAK_IMAGE=$image bun e2e/keycloak/run.ts
 
-if ((!copy_is_current)); then
+if ((! copy_is_current)); then
   echo "apiary-dashboard's contracts/realm/apiary-realm.json is not this realm." >&2
   echo "Bring the file over there first, then move the dashboard commit in .github/workflows/quality.yml." >&2
   exit 1

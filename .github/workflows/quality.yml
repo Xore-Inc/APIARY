@@ -958,7 +958,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Xore-Inc/apiary-dashboard
-          ref: 7795f6be2ddff02b3f167a9820797665364d8df0
+          ref: 597c9fa9471092b93d26ba64d60605199de6df66
           path: apiary-dashboard
           persist-credentials: false
       - name: Set up bun
