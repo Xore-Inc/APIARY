@@ -76,6 +76,8 @@ udp 1900
 udp 5060
 udp 5070
 udp 19161
+# sensor-coap (#4479)
+udp 19683
 udp 47808
 # phase 6 (#3593): beelzebub swarm stack, remapped ports
 tcp 19220
