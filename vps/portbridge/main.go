@@ -581,6 +581,8 @@ type udpSession struct {
 	// client datagrams follow a TFTP server's freshly selected transfer-ID
 	// port. Guarded by mu.
 	target *net.UDPAddr
+	// source is the client's address, without the port.
+	source net.IP
 	// lastUse is the last time this session forwarded a client datagram.
 	// Guarded by udpForwarder.mu; consulted for LRU eviction.
 	lastUse time.Time
@@ -600,6 +602,8 @@ type udpForwarder struct {
 	cl     *connLogger
 	bh     *blackhole
 	max    int
+	// limit is nil unless the port is in UDP_SOURCE_LIMIT_PORTS (limit.go).
+	limit *sourceLimit
 
 	// ul receives a "refresh" line while a session stays active (see the
 	// file header); nil disables. refresh is the minimum gap between two
@@ -669,6 +673,7 @@ func serveUDP(ip string, r rule, cl *connLogger, ul *connLogger, bh *blackhole) 
 		refresh:  udpRefreshInterval(),
 		bh:       bh,
 		max:      udpMaxSessions(),
+		limit:    udpSourceLimit(r.listenPort),
 		shedLog:  &rateLimitedLog{interval: logThrottleInterval},
 		writeLog: &rateLimitedLog{interval: logThrottleInterval},
 		sessions: map[string]*udpSession{},
@@ -695,6 +700,14 @@ func (f *udpForwarder) run() {
 func (f *udpForwarder) forward(client *net.UDPAddr, payload []byte) int {
 	key := client.String()
 
+	// Before the session table, so that shed datagrams cost no session.
+	if f.limit != nil && !f.limit.allow(client.IP.String(), f.now()) {
+		if f.shedLog.allow(f.now()) {
+			fmt.Fprintf(errOut, "portbridge: udp %s: %s is over its share, datagrams dropped\n", f.label, client.IP)
+		}
+		return 0
+	}
+
 	f.mu.Lock()
 	s, ok := f.sessions[key]
 	if !ok {
@@ -706,6 +719,9 @@ func (f *udpForwarder) forward(client *net.UDPAddr, payload []byte) int {
 		if host, _ := splitHostPort(client); f.bh.blocked(host) {
 			f.mu.Unlock()
 			return 0
+		}
+		if f.limit != nil {
+			f.makeRoomLocked(client.IP)
 		}
 		if !f.admitLocked(key) {
 			f.mu.Unlock()
@@ -726,7 +742,7 @@ func (f *udpForwarder) forward(client *net.UDPAddr, payload []byte) int {
 			f.mu.Unlock()
 			return 0
 		}
-		s = &udpSession{conn: up, target: f.target, lastUse: f.now(), lastLogged: f.now()}
+		s = &udpSession{conn: up, source: client.IP, target: f.target, lastUse: f.now(), lastLogged: f.now()}
 		f.sessions[key] = s
 		// Log once per new client session. The per-session socket is bound
 		// before the first datagram leaves, so its local port is already

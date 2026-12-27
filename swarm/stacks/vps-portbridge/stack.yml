@@ -95,6 +95,8 @@ services:
       - CONN_LOG=/logs/portbridge/portbridge.json
       - CONN_LOG_UDP=/logs/portbridge/portbridge-udp.json
       - UDP_REFRESH_LOG_SECONDS=30
+      # One share of these UDP ports for each source address (APIARY#5498).
+      - UDP_SOURCE_LIMIT_PORTS=5683
       - LOG_MAX_BYTES=8388608
       - P0F_API_SOCK=/run/p0f/p0f.sock
       - PUBLIC_IP_FILE=/run/secrets/public_ip
