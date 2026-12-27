@@ -682,9 +682,10 @@ exit "$schedule_failed"
         proc = subprocess.run(
             ["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60
         )
+        # What the run publishes, then the full text that stays on the host.
         summary = pathlib.Path(f"{tmp}/summary.md").read_text(encoding="utf-8")
-    # A title ends at the first "::", not at the first ":" -- the titles here
-    # are "<category>: <check>".
+        summary += pathlib.Path(f"{tmp}/diagnostics-full.txt").read_text(encoding="utf-8")
+    # The title is the category alone; the check is named in the full text.
     annotations = re.findall(r"^::(error|warning) title=(.*?)::", proc.stdout, re.MULTILINE)
     return proc, summary, annotations
 
@@ -699,8 +700,8 @@ def test_the_library_keeps_a_runner_config_gap_distinct_and_still_fatal():
         'alert runner-config "sensor -> ES -> dashboard" "metrics unavailable: helper not installed"'
     )
     assert proc.returncode == 1, "a runner-config gap stopped being fatal"
-    assert ("error", "runner-config: sensor -> ES -> dashboard") in annotations, annotations
-    assert not any(title.startswith("fault:") for _, title in annotations), (
+    assert ("error", "runner-config") in annotations, annotations
+    assert not any(title.startswith("fault") for _, title in annotations), (
         f"the gap was filed as a pipeline fault: {annotations}"
     )
     assert (
@@ -728,9 +729,9 @@ def test_unmeasurable_is_its_own_category_and_never_a_pass():
         'alert unmeasured "isolation audit" "FORWARD chain could not be read at all"'
     )
     assert proc.returncode == 1, "an unread barrier stopped being fatal"
-    assert ("error", "unmeasured: isolation audit") in annotations, annotations
+    assert ("error", "unmeasured") in annotations, annotations
     assert "1 unmeasured" in summary
-    assert "Verdict: see the rows above" in summary
+    assert "Verdict: something needs a look" in summary
 
 
 def test_a_manual_run_reports_everything_and_fails_for_nothing():
@@ -842,6 +843,8 @@ def test_the_isolation_step_files_the_audit_verdict_under_its_own_category(
         {
             "GITHUB_WORKSPACE": str(workspace),
             "RUNNER_TEMP": str(run_tmp),
+            "HOME": str(home := tmp_path / "home"),
+            "XDG_STATE_HOME": "",
             "GITHUB_STEP_SUMMARY": str(run_tmp / "summary.md"),
             "PATH": f"{bindir}:{env['PATH']}",
         }
@@ -853,7 +856,7 @@ def test_the_isolation_step_files_the_audit_verdict_under_its_own_category(
         f"the step exited {proc.returncode}, the audit exited {audit_exit}\n"
         f"{proc.stdout}\n{proc.stderr}"
     )
-    assert f"::error title={category}: isolation audit" in proc.stdout, proc.stdout
+    assert f"::error title={category}::" in proc.stdout, proc.stdout
     # ...and the row reaches the reader. Steps are separate shells, so the row
     # is a file until the ledger step renders it -- running only the first
     # step and looking for the table would pass while the ledger was broken.
@@ -862,7 +865,7 @@ def test_the_isolation_step_files_the_audit_verdict_under_its_own_category(
     subprocess.run(
         ["bash", str(ledger)], env=env, capture_output=True, text=True, cwd=REPO_ROOT, timeout=120
     )
-    summary = (run_tmp / "summary.md").read_text(encoding="utf-8")
+    summary = _kept(home)
     assert "| category | check | finding |" in summary, summary
     assert f"| {category} | isolation audit (scripts/isolation-audit.sh) |" in summary, summary
     # The audit's own line is carried rather than reworded here: the counts in
@@ -870,6 +873,12 @@ def test_the_isolation_step_files_the_audit_verdict_under_its_own_category(
     assert f"{unmeasured} unmeasured" in summary, summary
     # ...and the deployed copy is still measured for drift, whatever its state.
     assert "could not reach origin to compare" in summary, summary
+
+
+def _kept(home: pathlib.Path) -> str:
+    """The full text the ledger step left on the host."""
+    (full,) = (home / ".local/state/apiary/diagnostics").iterdir()
+    return full.read_text(encoding="utf-8")
 
 
 def test_a_clean_isolation_run_is_filed_as_measured_and_in_agreement(fake_bin, tmp_path):
@@ -901,6 +910,8 @@ def test_a_clean_isolation_run_is_filed_as_measured_and_in_agreement(fake_bin, t
         os.environ,
         GITHUB_WORKSPACE=str(workspace),
         RUNNER_TEMP=str(run_tmp),
+        HOME=str(home := tmp_path / "home"),
+        XDG_STATE_HOME="",
         GITHUB_STEP_SUMMARY=str(run_tmp / "summary.md"),
         PATH=f"{bindir}:{os.environ['PATH']}",
     )
@@ -912,7 +923,7 @@ def test_a_clean_isolation_run_is_filed_as_measured_and_in_agreement(fake_bin, t
     subprocess.run(
         ["bash", str(ledger)], env=env, capture_output=True, text=True, cwd=REPO_ROOT, timeout=120
     )
-    summary = (run_tmp / "summary.md").read_text(encoding="utf-8")
+    summary = _kept(home)
     assert "| ok | isolation audit (scripts/isolation-audit.sh) |" in summary, summary
     assert "0 unmeasured, 0 expected absence(s)" in summary, summary
 
