@@ -9,7 +9,14 @@ had neither country nor ASN anywhere.
 import pathlib
 import re
 
-SETUP = pathlib.Path(__file__).resolve().parents[2] / "arcane" / "home" / "honeypot-init" / "analysis" / "elasticsearch-setup.sh"
+SETUP = (
+    pathlib.Path(__file__).resolve().parents[2]
+    / "arcane"
+    / "home"
+    / "honeypot-init"
+    / "analysis"
+    / "elasticsearch-setup.sh"
+)
 
 
 def _source_geoip_conditions():
@@ -20,7 +27,12 @@ def _source_geoip_conditions():
     for block in re.findall(r'"geoip": \{(.*?)\n\s*\}', body, re.S):
         if '"field": "source.ip"' not in block:
             continue
-        found.append((re.search(r'"target_field": "([^"]+)"', block)[1], re.search(r'"if": "([^"]+)"', block)[1]))
+        found.append(
+            (
+                re.search(r'"target_field": "([^"]+)"', block)[1],
+                re.search(r'"if": "([^"]+)"', block)[1],
+            )
+        )
     return found
 
 
