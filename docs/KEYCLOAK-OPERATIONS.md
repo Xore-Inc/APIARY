@@ -274,6 +274,14 @@ gateways end their own session after 30 minutes and ask Keycloak again every 2.
 Keycloak: every client's roles, the real gateways, both kinds of account, and the
 way back.
 
+The dashboard's sign-in is tried against this realm and the stack's image too:
+`scripts/test-keycloak-dashboard-sign-in.sh` runs apiary-dashboard's
+`e2e/keycloak/run.ts` at the commit pinned in `.github/workflows/quality.yml`,
+whenever the realm or the image changes. It also fails while the dashboard's
+copy of the realm (`contracts/realm/`) differs from this one. So a realm change
+goes in this order: the file and `SOURCE.json` into apiary-dashboard, then the
+realm here together with the new dashboard commit.
+
 ## 3. Provision VPS OIDC gateways
 
 Set these host-local values in the existing VPS stack `.env`:

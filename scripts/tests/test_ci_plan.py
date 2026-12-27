@@ -194,6 +194,7 @@ class WhatAPullRequestRuns(unittest.TestCase):
                 ROOT / "scripts/test-keycloak-realm-import.sh",
                 ROOT / "scripts/test-keycloak-realm-rules.py",
                 ROOT / "scripts/test-oauth2-proxy-gateway-resilience.sh",
+                ROOT / "scripts/test-keycloak-dashboard-sign-in.sh",
             ],
         }
         for job, files in tests.items():
