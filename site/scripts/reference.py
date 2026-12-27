@@ -29,6 +29,7 @@ NAME = "[a-z][a-z0-9-]{1,40}"  # as in apiary-sensors' schema/addon.schema.json
 
 # What each stack that isn't a sensor is for. A new stack needs a line here.
 STACKS = {
+    "alertmanager": "Sends the mail for alerts. Silent until a mailbox is set up",
     "auth-events-worker": "Counts failed sign-ins and raises alerts",
     "backend-api": "The backend: every read and write of the dashboard goes through it",
     "backend-workers": "Background jobs: alerts, reports, enrichment, list of captured files",
