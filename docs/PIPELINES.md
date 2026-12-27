@@ -371,6 +371,11 @@ page cache and then a live aggregation. Monitor
 `apiary_backend_geo_rejected_publications_total` on the worker and
 `apiary_backend_geo_live_fallbacks_total` on the serving tier.
 
+Operational caveat from #1980 — worker panics used to kill the whole
+container on one malformed document — is fixed: every runloop carries a
+`recover()` boundary now, so a poison document fails that iteration, not
+the loop's uptime.
+
 ### Slow custom reads stay synchronous (#4662)
 
 #4662 asked whether an aggregate over a range the operator chose should run as
@@ -381,9 +386,10 @@ an Elasticsearch async search with a resumable, cancellable handle. Measured on
   ICS functions; `page_rollup.rs`) take no time range. Of the reads that do, the
   IOC catalogue stops at 30 days and the kill-chain sankey at 168 hours. The
   explorer facets over all history are the widest: about 84 million documents
-  in 447 shards, and the one measured here.
-- Unprofiled, one facets request took 3.6 to 6.9 seconds, with or without a
-  text query. The backend and the dashboard both give up after 30 seconds, a
+  in 447 shards, and the one measured here. The IOC catalogue with a text query
+  was not measured.
+- Unprofiled, one facets request over all history took 3.6 to 5.7 seconds,
+  with or without a text query; a 25-day window took 6.9 in one run. The backend and the dashboard both give up after 30 seconds, a
   viewer's text search after 10.
 - 25 days with `profile`, run async, sync, sync, async: 10.6, 13.2, 8.5 and 8.5
   seconds (profiling adds cost), with the same answer each time, the shard work
@@ -398,11 +404,6 @@ that an operator needs comes near the 30-second limit: then measure that request
 with a fixed end time (a window that ends "now" gives two runs two answers) and
 treat `is_running`, `is_partial`, `timed_out` and failed shards as incomplete.
 A viewer's concurrent text searches were not load-tested.
-
-Operational caveat from #1980 — worker panics used to kill the whole
-container on one malformed document — is fixed: every runloop carries a
-`recover()` boundary now, so a poison document fails that iteration, not
-the loop's uptime.
 
 ---
 
