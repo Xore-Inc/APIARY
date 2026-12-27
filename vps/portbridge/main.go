@@ -76,6 +76,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -620,6 +621,11 @@ type udpForwarder struct {
 	mu       sync.Mutex
 	sessions map[string]*udpSession
 
+	// What this rule did not forward, since reportShed's last line: sessions
+	// refused because the table was full, and datagrams over a source's share.
+	// Counts only: the addresses may be forged.
+	refused, overShare atomic.Int64
+
 	// now is injectable so tests can fast-forward session ages instead of
 	// waiting out the real reply window.
 	now func() time.Time
@@ -683,7 +689,23 @@ func serveUDP(ip string, r rule, cl *connLogger, ul *connLogger, bh *blackhole) 
 	f.run()
 }
 
+// reportShed writes one line for what was shed since the last one, so that a
+// quiet sensor behind a full table does not read as "no visitors".
+func (f *udpForwarder) reportShed() {
+	refused, overShare := f.refused.Swap(0), f.overShare.Swap(0)
+	if refused+overShare == 0 {
+		return
+	}
+	fmt.Fprintf(errOut, "portbridge: udp %s shed: %d new sessions refused (table full, %d), %d datagrams over a source's share -- if this repeats, something is cycling source ports\n",
+		f.label, refused, f.max, overShare)
+}
+
 func (f *udpForwarder) run() {
+	go func() {
+		for range time.Tick(logThrottleInterval) {
+			f.reportShed()
+		}
+	}()
 	buf := make([]byte, 64*1024)
 	for {
 		n, client, err := f.conn.ReadFromUDP(buf)
@@ -702,9 +724,7 @@ func (f *udpForwarder) forward(client *net.UDPAddr, payload []byte) int {
 
 	// Before the session table, so that shed datagrams cost no session.
 	if f.limit != nil && !f.limit.allow(client.IP.String(), f.now()) {
-		if f.shedLog.allow(f.now()) {
-			fmt.Fprintf(errOut, "portbridge: udp %s: %s is over its share, datagrams dropped\n", f.label, client.IP)
-		}
+		f.overShare.Add(1)
 		return 0
 	}
 
@@ -812,11 +832,7 @@ func (f *udpForwarder) admitLocked(key string) bool {
 		}
 	}
 	if len(f.sessions) >= f.max {
-		if f.shedLog.allow(f.now()) {
-			fmt.Fprintf(errOut,
-				"portbridge: udp %s session table full (%d), dropping datagram from fresh client %q -- if this repeats, something is cycling source ports\n",
-				f.label, len(f.sessions), key)
-		}
+		f.refused.Add(1)
 		return false
 	}
 	return true

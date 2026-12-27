@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -60,5 +62,21 @@ func TestUDPSourceLimitOnlyOnNamedPortsAndBounded(t *testing.T) {
 	}
 	if len(l.buckets) != sourceTable {
 		t.Fatalf("table holds %d", len(l.buckets))
+	}
+}
+
+// A full table is counted per rule and reported without the sources' addresses.
+func TestUDPRefusedSessionsAreCounted(t *testing.T) {
+	log := captureErrOut(t)
+	echo := udpEcho(t)
+	f, _ := newTestForwarder(t, 1, echo, newBlackhole(""))
+	for i := range 5 {
+		f.forward(&net.UDPAddr{IP: net.IPv4(192, 0, 2, byte(i+1)), Port: 4000}, []byte("x"))
+	}
+	f.reportShed()
+	f.reportShed()
+	out := fmt.Sprint(log())
+	if !strings.Contains(out, "4 new sessions refused") || strings.Count(out, "shed:") != 1 || strings.Contains(out, "192.0.2.") {
+		t.Fatalf("log: %q", out)
 	}
 }

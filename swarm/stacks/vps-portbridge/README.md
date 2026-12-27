@@ -47,7 +47,9 @@ to a honeypot.
 A UDP sensor sees the relay's address for every visitor. For the ports in
 `UDP_SOURCE_LIMIT_PORTS` portbridge gives each source address a share of its
 own (5 datagrams a second, 20 at once, 16 sessions), whatever source ports it uses, and
-drops the rest before they open a session. Other ports are not limited.
+drops the rest before they open a session. Other ports are not limited. Every
+10 seconds in which a rule refused sessions (table full) or dropped datagrams,
+its log gets one line with the counts.
 
 ## Secret
 
