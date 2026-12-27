@@ -550,7 +550,8 @@ the install is older than `STALE_AFTER_DAYS` (default 45);
 when stale. The exporter reads the operator-backup credential at
 `/etc/apiary/es-clients/apiary-operator-backup.curlrc` (#3981).
 
-Validate one with `scripts/verify-backup.sh <directory>`.
+Validate one with `scripts/verify-backup.sh <directory>`. A finished run holds a
+`COMPLETE` file; one that did not finish holds `INCOMPLETE` and is refused.
 
 ## The benchmark work-area mirror
 
