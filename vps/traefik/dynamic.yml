@@ -277,7 +277,7 @@ http:
       middlewares: [security-headers]
 
     honeypot-snare:
-      rule: "Host(`www-portal.honeypot.example`) || Host(`snare.honeypot.example`)"
+      rule: "Host(`www-portal.honeypot.example`)"
       entryPoints: [websecure]
       service: honeypot-snare
       tls:
