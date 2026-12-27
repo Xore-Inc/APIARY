@@ -4,8 +4,8 @@
     "sha256": "da0a1f00f19f8608ed8f7fff2e7401c59ef7ad24cf31395938b885370f552be9"
   },
   "apiary-backend": {
-    "commit": "b6f78e6a9de1f08047380b04d3af64411cab44e9",
-    "sha256": "c35831c6985f743515dad02c3adbda791f7fc75ee50471a6fc4e4538ea66ea49"
+    "commit": "c56f959d6b5d31506afb3fd8469d3770e62cc37d",
+    "sha256": "4fafd918862ebd74b5516bf1b774c927c6c3ea509b0f5edca412afe8cd8a26be"
   },
   "apiary-build": {
     "commit": "8dc0a68aa6bf8793d8c237ed249ea12de4bddaa7"
