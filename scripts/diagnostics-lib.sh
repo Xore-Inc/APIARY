@@ -95,8 +95,30 @@ fi
 # one job.
 DIAG_LEDGER_ROWS="${RUNNER_TEMP:-/tmp}/diagnostics-ledger.rows"
 
+# The run's log and summary carry the counts per category and the verdict. The
+# full text is kept on the host it is about (diag_keep_*), readable by the
+# account that wrote it.
+#
+# It is that way round on purpose: once this file is sourced, everything a step
+# prints, its commands' errors included, goes to the full text, and `public` is
+# the one way into the log. A line somebody forgets about stays on the host.
+DIAG_FULL="${RUNNER_TEMP:-/tmp}/diagnostics-full.txt"
+DIAG_SUMMARY=$GITHUB_STEP_SUMMARY
+GITHUB_STEP_SUMMARY=/dev/null
+(umask 077 && : >>"$DIAG_FULL" && : >>"$DIAG_LEDGER_ROWS")
+chmod 600 "$DIAG_FULL" "$DIAG_LEDGER_ROWS"
+exec 3>&1 >>"$DIAG_FULL" 2>&1
+
+public() {
+  printf '%s\n' "$*" >>"$DIAG_SUMMARY"
+  printf '%s\n' "$*" >&3
+}
+# annotate <error|warning> <title>: names the kind of finding, nothing else.
+annotate() {
+  printf '::%s title=%s::The full text is on the host (docs/CI-CD.md, Diagnostics).\n' "$1" "$2" >&3
+}
+
 report() {
-  printf '%s\n' "$*" >>"$GITHUB_STEP_SUMMARY"
   printf '%s\n' "$*"
 }
 section() {
@@ -140,10 +162,11 @@ note() {
     fault | runner-config | unmeasured)
       report "$*"
       diag_row "$category" "$check" "$*"
-      printf '::warning title=%s (noted, not fatal): %s::%s\n' "$category" "$check" "$*"
+      annotate warning "$category (noted, not fatal)"
       ;;
     *)
-      printf '::error title=Unknown diagnostic category::%s: "%s" is not one of the categories this workflow defines (%s)\n' "$check" "$category" "$DIAG_CATEGORIES"
+      report "$check: \"$category\" is not one of the categories this workflow defines ($DIAG_CATEGORIES)"
+      annotate error "Unknown diagnostic category"
       diag_row fault "$check" "$* [filed as a fault: the call site named an unknown category, \"$category\"]"
       ;;
   esac
@@ -166,11 +189,12 @@ alert() {
       # business reddening a run, and if one ever did it would be an accident
       # dressed as a policy. Say so, and stay fatal anyway -- a miscategorised
       # finding must never be able to turn a run green.
-      printf '::error title=Wrong category for a fatal finding::%s: "%s" is not a fatal category. An expected state is a note, not an alert -- fix the call site. Staying fatal so a miscategorised finding cannot turn this run green.\n' "$check" "$category"
+      report "$check: \"$category\" is not a fatal category. An expected state is a note, not an alert -- fix the call site. Staying fatal so a miscategorised finding cannot turn this run green."
+      annotate error "Wrong category for a fatal finding"
       ;;
   esac
   if [ "$is_schedule" = "true" ]; then
-    printf '::error title=%s: %s::%s\n' "$category" "$check" "$*"
+    annotate error "$category"
     # shellcheck disable=SC2034 # the step reads this after every alert() call
     schedule_failed=1
   fi
@@ -207,10 +231,42 @@ diag_ledger_report() {
     report '| -- | -- | nothing to categorise: this run found no fault, no runner-config gap and nothing it could not measure |'
   fi
   report ''
-  report "counts: ${ok} check(s) measured and in agreement, ${faults} fault(s), ${runner_config} runner-config gap(s), ${unmeasured} unmeasured, ${expected} expected absence(s)."
-  if [ "$faults" -eq 0 ] && [ "$runner_config" -eq 0 ] && [ "$unmeasured" -eq 0 ]; then
-    report 'Verdict: every check that could run agreed, and nothing was left unmeasured.'
-  else
-    report 'Verdict: see the rows above. A run-config gap is an operator command; a fault is an incident.'
+  # The one part that is published: numbers and the verdict.
+  local counts="counts: ${ok} check(s) measured and in agreement, ${faults} fault(s), ${runner_config} runner-config gap(s), ${unmeasured} unmeasured, ${expected} expected absence(s)."
+  local verdict='Verdict: every check that could run agreed, and nothing was left unmeasured.'
+  if [ "$faults" -ne 0 ] || [ "$runner_config" -ne 0 ] || [ "$unmeasured" -ne 0 ]; then
+    verdict='Verdict: something needs a look. A runner-config gap is an operator command; a fault is an incident.'
   fi
+  report "$counts"
+  report "$verdict"
+  public "$counts"
+  public "$verdict"
+}
+
+# Reads a full text on stdin, keeps it as $name in $dir and drops all but the
+# newest 14. Runs here or on the VPS, under sh.
+# shellcheck disable=SC2016 # expands where it runs
+DIAG_KEEP='set -eu; umask 077; mkdir -p "$dir"; chmod 700 "$dir"
+cat >"$dir/.new"; mv "$dir/.new" "$dir/$name"
+ls -1 "$dir" | grep "^diagnostics-.*[.]txt$" | sort -r | tail -n +15 | while read -r old; do rm -f -- "$dir/$old"; done'
+
+# Sorts by time; the run's number finds it from the Actions page.
+diag_keep_name() {
+  printf 'diagnostics-%s-run%s-%s.txt' "$(date -u +%Y%m%dT%H%M%SZ)" \
+    "${GITHUB_RUN_ID:-0}" "${GITHUB_RUN_ATTEMPT:-1}"
+}
+diag_keep_failed() {
+  public "The full text could not be kept."
+  annotate warning "full text not kept"
+}
+# The home job: in the state directory of the runner's own account.
+diag_keep_here() {
+  dir="${XDG_STATE_HOME:-$HOME/.local/state}/apiary/diagnostics" name=$(diag_keep_name) \
+    sh -c "$DIAG_KEEP" <"$DIAG_FULL" || diag_keep_failed
+  rm -f -- "$DIAG_FULL"
+}
+# The VPS job: on the VPS. diag_keep_over <ssh and its arguments>
+diag_keep_over() {
+  "$@" "dir=/var/lib/apiary-diagnostics name=$(diag_keep_name); $DIAG_KEEP" <"$DIAG_FULL" || diag_keep_failed
+  rm -f -- "$DIAG_FULL"
 }
