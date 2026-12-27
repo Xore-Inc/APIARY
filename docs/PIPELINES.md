@@ -371,6 +371,14 @@ page cache and then a live aggregation. Monitor
 `apiary_backend_geo_rejected_publications_total` on the worker and
 `apiary_backend_geo_live_fallbacks_total` on the serving tier.
 
+The snapshot also counts what its pins leave out (#4684): events with a
+source address, with a country and with a city, and the number of places.
+`GET /api/v1/sources/geography` returns the pins and the ten-day country
+totals, each with its window, coverage and state. Without a usable snapshot
+it runs a live 48-hour search, then falls back to the last snapshot, up to a
+day old, marked `stale`. `GET /api/v1/sources/page?view=rows` reads no map,
+so filters and pages of the list cost only their rows.
+
 Operational caveat from #1980 — worker panics used to kill the whole
 container on one malformed document — is fixed: every runloop carries a
 `recover()` boundary now, so a poison document fails that iteration, not
