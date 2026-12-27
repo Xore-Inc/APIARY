@@ -520,8 +520,9 @@ func TestUDPTableShedsFreshClientWhenFullOfLiveSessions(t *testing.T) {
 	if size != 1 {
 		t.Fatalf("shedding changed table size: %d", size)
 	}
-	if out := read(); !strings.Contains(out, "dropping datagram") ||
-		!strings.Contains(out, "cycling source ports") {
+	f.reportShed()
+	if out := read(); !strings.Contains(out, "1 new sessions refused") ||
+		!strings.Contains(out, "cycling source ports") || strings.Contains(out, "192.0.2.99") {
 		t.Fatalf("shed not logged with the churn hint:\n%s", out)
 	}
 
