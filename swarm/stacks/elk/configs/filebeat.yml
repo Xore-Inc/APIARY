@@ -75,6 +75,8 @@ filebeat.inputs:
       - /logs/endlessh/*.json
       - /logs/ipp-printer/*.json
       # END GENERATED apiary-addon:filebeat-paths
+      # Add-ons of an additional source (docs/MODULES.md). Without one, nothing matches.
+      - /logs/add-*/*.json
       - /logs/enriched/*.json
     # Keep an extra guard for a top-level Suricata mount. Explicit per-sensor
     # paths above ensure incidents and portbridge metadata cannot be decoded

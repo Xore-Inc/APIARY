@@ -112,6 +112,19 @@ usage() {
   echo 'usage: home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE [TASKS_FILE]]]|rollback|status' >&2; exit 2
 }
 
+# Ports an installation added for add-ons of an additional source
+# (docs/MODULES.md), from additional-host-ports.txt beside the given list.
+# Prints the list to apply: the given one, or both together in $2.
+with_additional() {
+  extra="$(dirname "$1")/additional-host-ports.txt"
+  if [ -e "$extra" ]; then
+    { cat "$1" && echo && cat "$extra"; } >"$2" || return 2
+    echo "$2"
+  else
+    echo "$1"
+  fi
+}
+
 validate() {
   while read -r proto port extra; do
     case "$proto" in '' | '#'*) continue ;; tcp | udp) ;; *)
@@ -263,18 +276,20 @@ case "$1" in
     if [ -n "$tasks" ] && [ ! -r "$tasks" ]; then
       echo "task list $tasks is not readable" >&2; exit 2
     fi
-    validate "$2"
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    ports=$(with_additional "$2" "$work/ports")
+    validate "$ports"
     [ -z "$loopback" ] || validate "$loopback"
     [ -z "$builder" ] || validate "$builder"
     if [ -n "$tasks" ]; then
-      resolved=$(mktemp)
-      trap 'rm -f "$resolved"' EXIT
+      resolved="$work/tasks"
       resolve_tasks "$tasks" >"$resolved" || exit 2
       tasks=$resolved
       validate_tasks "$tasks"
     fi
     checksum=$({
-      cat "$2"
+      cat "$ports"
       echo "$rules_version"
       if [ -n "$loopback" ]; then
         echo loopback
@@ -349,7 +364,7 @@ case "$1" in
         -m limit --limit 6/min -j LOG --log-prefix "apiary-swarm-host: " --log-level 4
       iptables -w -A "$chain" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
         -m conntrack --ctstate DNAT -j DROP
-    done <"$2"
+    done <"$ports"
     iptables -w -A "$chain" -m comment --comment "$checksum" -j RETURN
     if [ -n "$loopback$builder$tasks" ]; then
       # Swarm tasks arrive on docker_gwbridge, without DNAT, as host INPUT.

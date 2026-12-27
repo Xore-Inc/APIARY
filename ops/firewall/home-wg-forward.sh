@@ -13,6 +13,19 @@ remove_chain() {
   fi
 }
 
+# Ports an installation added for add-ons of an additional source
+# (docs/MODULES.md), from additional-host-ports.txt beside the given list.
+# Prints the list to apply: the given one, or both together in $2.
+with_additional() {
+  extra="$(dirname "$1")/additional-host-ports.txt"
+  if [ -e "$extra" ]; then
+    { cat "$1" && echo && cat "$extra"; } >"$2" || return 2
+    echo "$2"
+  else
+    echo "$1"
+  fi
+}
+
 [ "$#" -ge 1 ] || {
   echo 'usage: home-wg-forward.sh apply PORTS_FILE|rollback|status' >&2; exit 2
 }
@@ -22,6 +35,9 @@ case "$1" in
       echo 'readable port list required' >&2
       exit 2
     fi
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    ports=$(with_additional "$2" "$work/ports")
     while read -r proto port extra; do
       case "$proto" in '' | '#'*) continue ;; tcp | udp) ;; *)
         echo "invalid protocol: $proto" >&2; exit 2
@@ -35,8 +51,8 @@ case "$1" in
         echo "invalid port row: $proto $port" >&2
         exit 2
       fi
-    done <"$2"
-    checksum=$(sha256sum "$2" | cut -c1-12)
+    done <"$ports"
+    checksum=$(sha256sum "$ports" | cut -c1-12)
     if iptables -w -C DOCKER-USER -i wg0 -j "$chain" 2>/dev/null &&
       iptables -w -S "$chain" 2>/dev/null | grep -q -- "--comment $checksum"; then
       exit 0
@@ -53,7 +69,7 @@ case "$1" in
         ;;
       esac
       iptables -w -A "$chain" -s 10.8.0.1/32 -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdst 10.8.0.2 --ctorigdstport "$port" -j RETURN
-    done <"$2"
+    done <"$ports"
     iptables -w -A "$chain" -m comment --comment "$checksum" -j DROP
     iptables -w -I DOCKER-USER 1 -i wg0 -j "$chain"
     ;;
