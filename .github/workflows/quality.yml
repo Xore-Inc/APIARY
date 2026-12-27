@@ -898,6 +898,9 @@ jobs:
       - name: conpot persona extraction in geoip-honeypot pipeline (#567)
         if: ${{ !cancelled() }}
         run: tests/elasticsearch/test_conpot_persona_pipeline.sh
+      - name: what each account may do, measured (#4693)
+        if: ${{ !cancelled() }}
+        run: tests/elasticsearch/test_role_privileges.py
       - name: "session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)"
         if: ${{ !cancelled() }}
         run: tests/elasticsearch/test_correlation_pipeline.sh

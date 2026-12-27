@@ -37,7 +37,13 @@ QUICK = (*DRAFT, "repository-tests")
 # paths the tests name.
 AREAS: dict[str, tuple[str, ...]] = {
     "go": (),
-    "elasticsearch-tests": ("tests/elasticsearch/", ES_SETUP),
+    "elasticsearch-tests": (
+        "tests/elasticsearch/",
+        ES_SETUP,
+        "ops/elasticsearch/security.json",
+        "scripts/es-security-provision.py",
+        "swarm/stacks/elasticsearch/",
+    ),
     "keycloak-tests": (
         "arcane/home/honeypot-keycloak/",
         "scripts/test-keycloak-",
