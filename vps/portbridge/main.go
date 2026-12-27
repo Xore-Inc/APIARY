@@ -600,6 +600,8 @@ type udpForwarder struct {
 	cl     *connLogger
 	bh     *blackhole
 	max    int
+	// limit is nil unless the port is in UDP_SOURCE_LIMIT_PORTS (limit.go).
+	limit *sourceLimit
 
 	// ul receives a "refresh" line while a session stays active (see the
 	// file header); nil disables. refresh is the minimum gap between two
@@ -669,6 +671,7 @@ func serveUDP(ip string, r rule, cl *connLogger, ul *connLogger, bh *blackhole) 
 		refresh:  udpRefreshInterval(),
 		bh:       bh,
 		max:      udpMaxSessions(),
+		limit:    udpSourceLimit(r.listenPort),
 		shedLog:  &rateLimitedLog{interval: logThrottleInterval},
 		writeLog: &rateLimitedLog{interval: logThrottleInterval},
 		sessions: map[string]*udpSession{},
@@ -694,6 +697,14 @@ func (f *udpForwarder) run() {
 // failed datagrams return 0.
 func (f *udpForwarder) forward(client *net.UDPAddr, payload []byte) int {
 	key := client.String()
+
+	// Before the session table, so that shed datagrams cost no session.
+	if f.limit != nil && !f.limit.allow(client.IP.String(), f.now()) {
+		if f.shedLog.allow(f.now()) {
+			fmt.Fprintf(errOut, "portbridge: udp %s: %s is over its share, datagrams dropped\n", f.label, client.IP)
+		}
+		return 0
+	}
 
 	f.mu.Lock()
 	s, ok := f.sessions[key]

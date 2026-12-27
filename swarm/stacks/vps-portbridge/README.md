@@ -42,6 +42,13 @@ be held by the task's PID 1. The check reads the kernel's socket tables
 rather than opening a probe connection, so it never sends a fake attacker hit
 to a honeypot.
 
+## A share for each UDP source
+
+A UDP sensor sees the relay's address for every visitor. For the ports in
+`UDP_SOURCE_LIMIT_PORTS` portbridge gives each source address a share of its
+own (5 datagrams a second, 20 at once), whatever source ports it uses, and
+drops the rest before they open a session. Other ports are not limited.
+
 ## Secret
 
 `PUBLIC_IP` names the VPS address (the destination of the UDP Community ID),
