@@ -12,6 +12,8 @@ name: Diagnostics
 #
 # Every command here must stay read-only. No up/down/restart/build/rm/pull, no
 # writes into the stack directory, no secret or address echoed into the log.
+# The log and the summary carry counts per category and the verdict; the full
+# text of a run is kept on the host it is about (scripts/diagnostics-lib.sh).
 #
 # #2222: a scheduled run's own red X is the alert -- there is no human
 # reading GITHUB_STEP_SUMMARY on a cron trigger (#1225's rationale above).
@@ -152,14 +154,14 @@ jobs:
           section "Swarm services"
           report '```'
           docker service ls --format 'table {{.Name}}\t{{.Replicas}}' \
-            2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || report "docker service ls failed"
+            2>&1 || report "docker service ls failed"
           report '```'
 
           section "Container health"
           report '```'
           docker ps -a --filter 'name=hp-' \
             --format 'table {{.Names}}\t{{.State}}\t{{.Status}}' \
-            2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || report "docker ps failed"
+            2>&1 || report "docker ps failed"
           report '```'
 
           # HP_BIND is an internal WireGuard address; read it, never print it.
@@ -231,10 +233,10 @@ jobs:
               --same-path backend-service \
               --healthz-exec "$healthz_cmd" \
               --image "$backend_img" --behind-days 0 2>&1); then
-              printf '%s\n' "$stamp" | tee -a "$GITHUB_STEP_SUMMARY"
+              printf '%s\n' "$stamp"
             else
               stamp_rc=$?
-              printf '%s\n' "$stamp" | tee -a "$GITHUB_STEP_SUMMARY"
+              printf '%s\n' "$stamp"
               if [ "$stamp_rc" -eq 2 ]; then
                 report "could not tell: the deployed revision was not readable (exit 2), which is not a pass"
               else
@@ -296,7 +298,7 @@ jobs:
               (.sensors[] | "sensor \(.sensor): \(.documents) docs [\(.state)], last \(.last_seen // "?")"),
               "dead_letters: \(.dead_letters)",
               "filebeat: \(.pipeline.state)",
-              "unattributed_24h: \(.unattributed_24h)"' | tee -a "$GITHUB_STEP_SUMMARY"
+              "unattributed_24h: \(.unattributed_24h)"'
           else
             # The grant is in place and the helper ran, so this is the
             # pipeline's own answer and not a provisioning gap: the token is
@@ -320,7 +322,7 @@ jobs:
             'curl -fsS --max-time 10 --cacert /usr/share/elasticsearch/config/certs/ca.crt -K- "https://localhost:9200/_cluster/health?pretty" <<EOF
           user = "apiary-monitor:$(cat /run/secrets/es_monitor_password)"
           EOF' \
-            2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || report "Elasticsearch is not answering inside its container"
+            2>&1 || report "Elasticsearch is not answering inside its container"
           report '```'
 
           section "VPS Suricata mount"
@@ -355,7 +357,7 @@ jobs:
           report '```'
           filebeat=$(docker ps -q --filter label=com.docker.swarm.service.name=elk_filebeat --filter status=running | head -1) || true
           if [ -n "$filebeat" ]; then
-            docker logs --tail 20 "$filebeat" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || report "cannot read the Filebeat log"
+            docker logs --tail 20 "$filebeat" 2>&1 || report "cannot read the Filebeat log"
           else
             report "no running elk_filebeat task"
           fi
@@ -398,24 +400,25 @@ jobs:
           # Reported, not fatal: drift is legitimate mid-maintenance, and
           # failing here would hide the audit output this step exists to
           # produce. The point is that it stops being invisible.
-          printf '\n## Deployed-tree freshness (#2908)\n\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '\n## Deployed-tree freshness (#2908)\n\n'
           if git -C /opt/stacks/apiary -c safe.directory=/opt/stacks/apiary \
                fetch -q origin main 2>/dev/null; then
             if git -C /opt/stacks/apiary -c safe.directory=/opt/stacks/apiary \
                  diff --quiet origin/main -- scripts/ 2>/dev/null; then
-              printf 'deployed `scripts/` matches `origin/main`.\n' >> "$GITHUB_STEP_SUMMARY"
+              printf 'deployed `scripts/` matches `origin/main`.\n'
             else
               drift=$(git -C /opt/stacks/apiary -c safe.directory=/opt/stacks/apiary \
                         diff --stat origin/main -- scripts/ 2>/dev/null | tail -20)
-              echo "::warning title=Deployed scripts differ from main::the deployed copy of isolation-audit.sh is not what main has; this step audits the host with the triggering ref's copy instead (see #2908)"
+              # This step audits the host with the triggering ref's copy instead.
+              annotate warning "deployed copy differs (not fatal)"
               printf 'deployed `scripts/` DIFFERS from `origin/main` -- anything else on this host that runs a deployed script is still using that copy:\n\n```\n%s\n```\n' \
-                "$drift" >> "$GITHUB_STEP_SUMMARY"
+                "$drift"
             fi
           else
-            printf 'could not reach origin to compare (offline runner?) -- freshness unknown.\n' >> "$GITHUB_STEP_SUMMARY"
+            printf 'could not reach origin to compare (offline runner?) -- freshness unknown.\n'
           fi
 
-          printf '\n## Isolation audit\n\n```\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '\n## Isolation audit\n\n```\n'
           # #2908/#3312: the audit runs from this job's checkout, not from
           # /opt/stacks/apiary. A check that audits the host with a stale copy
           # of its own question cannot report a fix as fixed, and that is
@@ -426,14 +429,16 @@ jobs:
           # checkout changes which questions it asks, not what it asks them
           # about.
           audit_output=$("$GITHUB_WORKSPACE/scripts/isolation-audit.sh" 2>&1) || status=$?
-          printf '%s\n' "$audit_output" | tee -a "$GITHUB_STEP_SUMMARY"
-          printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$audit_output"
+          printf '```\n'
           # The audit categorises its own findings and prints its own counts;
           # the ledger takes that line verbatim rather than re-deriving it
           # here, so there is one source of truth for them (#3312).
           audit_categories=$(grep -m1 '^isolation-audit: categories --' <<<"$audit_output" || true)
           audit_unmeasured=$(sed -n 's/^isolation-audit: categories -- \([0-9][0-9]*\) unmeasured.*/\1/p' <<<"$audit_categories")
           audit_unmeasured=${audit_unmeasured:-0}
+          # Published: the audit's own numbers and its verdict, by exact shape.
+          public "$(sed -nE '/^isolation-audit: categories -- [0-9]+ unmeasured, [0-9]+ expected-by-declaration, [0-9]+ triaged gap\(s\), [0-9]+ fault\(s\)$/p; s/^(isolation-audit: VERDICT (PASS|FAIL)) .*/\1/p' <<<"$audit_output")"
           if [ "${status:-0}" -ne 0 ] && [ "$audit_unmeasured" -gt 0 ]; then
             # An unread barrier is its own category: "this barrier's status
             # is unknown" is a different claim from "this invariant was
@@ -465,6 +470,7 @@ jobs:
           is_schedule=${{ github.event_name == 'schedule' && 'true' || 'false' }}
           . "$GITHUB_WORKSPACE/scripts/diagnostics-lib.sh"
           diag_ledger_report
+          diag_keep_here
 
   vps:
     # Same guard as the home job: the production-vps secrets (SSH key, host)
@@ -559,7 +565,7 @@ jobs:
              echo "--- wireguard peers ---"
              wg show 2>&1 | grep -E "interface|latest handshake|transfer" || echo "(no wireguard peer lines -- wg unavailable or no peer handshake)"
              echo "--- end of vps report ---"' 2>&1) || true
-          printf '%s\n' "$vps_output" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$vps_output"
           if printf '%s\n' "$vps_output" | grep -q -- '--- end of vps report ---'; then
             if printf '%s\n' "$vps_output" | grep -q 'No compiled suricata.rules found'; then
               alert fault "VPS Suricata ruleset" "VPS: compiled suricata.rules is missing."
@@ -690,8 +696,14 @@ jobs:
         # categorised, printed even when they have already reddened the run.
         if: always()
         shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
         run: |
           set -uo pipefail
           is_schedule=${{ github.event_name == 'schedule' && 'true' || 'false' }}
           . "$GITHUB_WORKSPACE/scripts/diagnostics-lib.sh"
           diag_ledger_report
+          diag_keep_over ssh -i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" \
+            -o StrictHostKeyChecking=accept-new "${VPS_USER:-root}@${VPS_HOST}"
