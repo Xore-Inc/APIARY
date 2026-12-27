@@ -483,10 +483,10 @@ class ExportTests(Harness):
         self.cluster.failing.add("dashboard-users-v1")
         with tempfile.TemporaryDirectory() as tmp:
             dest = pathlib.Path(tmp) / "out"
-            self.export(dest)
+            self.export(dest, status=4)
             self.assertTrue((dest / "dashboard-config-v1.docs.ndjson.gz").is_file())
             self.assertIn("failed", (dest / "MANIFEST.txt").read_text())
-            self.assertIn("FAILED", self.export(dest).stderr)
+            self.assertIn("FAILED", self.export(dest, status=4).stderr)
 
     def test_an_unreachable_cluster_exits_non_zero_and_writes_no_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:

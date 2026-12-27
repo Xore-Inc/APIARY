@@ -58,6 +58,9 @@ trap cleanup EXIT
 } >"$HEALTHY_DUMP"
 head -c 30000 "$HEALTHY_DUMP" >"$FAIL_DUMP" # dies without its footer
 
+# The operator-state export succeeds unless a case says otherwise.
+printf 'import sys\nsys.exit(0)\n' >"$TD/export-ok.py"
+
 # --- docker stub ------------------------------------------------------------
 # Knobs: KEYCLOAK_UP / PG_DUMP_RC / FAIL_DUMP drive the pg_dump stages,
 # COMPOSE_RC simulates failing `compose config` validation, VOLUME_UP lets
@@ -108,7 +111,7 @@ run() { # run KEYCLOAK_UP PG_DUMP_RC CASEDIR [stderr-file] [dump-source]
   _d=$3
   _err=${4:-/dev/null}
   _dump=${5:-$FAIL_DUMP}
-  KEYCLOAK_UP=$_up PG_DUMP_RC=$_rc FAIL_DUMP="$_dump" \
+  KEYCLOAK_UP=$_up PG_DUMP_RC=$_rc FAIL_DUMP="$_dump" ES_OPERATOR_STATE_SCRIPT="$TD/export-ok.py" \
     PATH="$FAKE_BIN:$PATH" RETENTION_DAYS=14 \
     STACK_DIR="$_d/stack" BACKUP_ROOT="$_d/backups" \
     sh "$SCRIPT" >"$_d/dest.txt" 2>"$_err"
@@ -118,7 +121,7 @@ run_with() { # run_with CASEDIR ENV=VAL... -- arbitrary stub knobs, real rc
   _d=$1
   shift
   env PATH="$FAKE_BIN:$PATH" RETENTION_DAYS=14 \
-    STACK_DIR="$_d/stack" BACKUP_ROOT="$_d/backups" \
+    STACK_DIR="$_d/stack" BACKUP_ROOT="$_d/backups" ES_OPERATOR_STATE_SCRIPT="$TD/export-ok.py" \
     "$@" sh "$SCRIPT" >"$_d/dest.txt" 2>"$_d/stderr.txt"
 }
 
@@ -263,7 +266,7 @@ open(os.path.join(dest, "marker.ndjson"), "w").write("installed exporter\n")
 PY
 SCRIPT_SAVED=$SCRIPT
 SCRIPT="$LIBX/apiary-backup-honeypot.sh"
-run_with "$D10" KEYCLOAK_UP=1 FAIL_DUMP="$HEALTHY_DUMP"
+run_with "$D10" KEYCLOAK_UP=1 FAIL_DUMP="$HEALTHY_DUMP" ES_OPERATOR_STATE_SCRIPT=
 RC10=$?
 SCRIPT=$SCRIPT_SAVED
 DEST="$(cat "$D10/dest.txt")"
@@ -340,13 +343,20 @@ run_with "$D14" TAR_SAYS="$CHANGED
 tar: ./state/secret: Cannot open: Permission denied" TAR_RC=2 APIARY_ALARM_STATE="$D14/alarm"
 RC14=$?
 t "[ $RC14 -eq 2 ]"
-t "grep -qx 'file ./state/secret' '$D14/alarm/backup-honeypot.service.note'"
+t "grep -qx 'file state/secret' '$D14/alarm/backup-honeypot.service.note'"
 t "[ -z \"\$(find '$D14/backups' -name SHA256SUMS)\" ]"
 new_case x x 15
 D15="$TD/case15"
 run_with "$D15" TAR_SAYS="tar: ./state/x: File shrank by 4 bytes; padding with zeros"
 RC15=$?
 t "[ $RC15 -eq 1 ]"
+# a deep path: only its first two parts go into the public note
+new_case x x 21
+D21="$TD/case21"
+mkdir -p "$D21/alarm"
+run_with "$D21" TAR_SAYS="tar: ./state/personas/generated-name/file: Cannot stat: No such file or directory" TAR_RC=2 APIARY_ALARM_STATE="$D21/alarm"
+t "grep -qx 'file state/personas' '$D21/alarm/backup-honeypot.service.note'"
+t "grep -q 'generated-name' '$D21/stderr.txt'"
 rm -f "$FAKE_BIN/tar"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -363,16 +373,66 @@ if [ "$(id -u)" -ne 0 ]; then
   chmod 600 "$D16/stack/state/locked"
 fi
 
-echo "# case 17: a cut-off operator-state export makes the run INCOMPLETE (#5453)"
+echo "# case 17: any operator-state export failure makes the run INCOMPLETE (#5453)"
 
-new_case x x 17
-D17="$TD/case17"
-printf 'import sys\nsys.exit(4)\n' >"$D17/cut.py"
-run_with "$D17" KEYCLOAK_UP=1 FAIL_DUMP="$HEALTHY_DUMP" ES_OPERATOR_STATE_SCRIPT="$D17/cut.py"
-RC17=$?
-t "[ $RC17 -eq 1 ]"
-t "grep -q 'is INCOMPLETE' '$D17/stderr.txt'"
-t "[ -n \"\$(find '$D17/backups' -name SHA256SUMS)\" ]"
+VERIFY=./verify-backup.sh
+for status in 1 2 3 4; do
+  new_case x x "17-$status"
+  D17="$TD/case17-$status"
+  printf 'import sys\nsys.exit(%s)\n' "$status" >"$D17/export.py"
+  run_with "$D17" KEYCLOAK_UP=1 FAIL_DUMP="$HEALTHY_DUMP" ES_OPERATOR_STATE_SCRIPT="$D17/export.py"
+  RC17=$?
+  DEST="$(cat "$D17/dest.txt")"
+  t "[ $RC17 -eq 1 ]"
+  t "grep -q 'is INCOMPLETE' '$D17/stderr.txt'"
+  t "[ -s '$DEST/SHA256SUMS' ] && [ -e '$DEST/INCOMPLETE' ] && [ ! -e '$DEST/COMPLETE' ]"
+  t "! sh '$VERIFY' '$DEST' >/dev/null 2>&1"
+done
+new_case x x 17-none
+D17="$TD/case17-none"
+run_with "$D17" KEYCLOAK_UP=1 FAIL_DUMP="$HEALTHY_DUMP" ES_OPERATOR_STATE_SCRIPT="$D17/no-such.py"
+t "[ $? -eq 1 ]"
+t "! sh '$VERIFY' \"\$(cat '$D17/dest.txt')\" >/dev/null 2>&1"
+
+echo "# case 18: only a run with the COMPLETE marker is verified as complete (#5453)"
+
+new_case x x 18
+D18="$TD/case18"
+run_with "$D18" KEYCLOAK_UP=1 FAIL_DUMP="$HEALTHY_DUMP"
+t "[ $? -eq 0 ]"
+DEST="$(cat "$D18/dest.txt")"
+t "[ -f '$DEST/COMPLETE' ] && [ ! -e '$DEST/INCOMPLETE' ]"
+t "sh '$VERIFY' '$DEST' | grep -qx 'backup verified: $DEST'"
+rm "$DEST/COMPLETE"
+t "sh '$VERIFY' '$DEST' | grep -q 'made before the completion marker'"
+new_case x x 19
+D19="$TD/case19"
+run_with "$D19"
+t "[ $? -eq 1 ]"
+t "! sh '$VERIFY' \"\$(cat '$D19/dest.txt')\" >/dev/null 2>&1"
+
+echo "# case 20: retention never removes the newest good run (#5453)"
+
+new_case x x 20
+D20="$TD/case20"
+OLDEST=$(seed_stamp "$D20" 40)
+GOOD=$(seed_stamp "$D20" 30)
+: >"$D20/backups/$GOOD/COMPLETE"
+BROKEN=$(seed_stamp "$D20" 20)
+: >"$D20/backups/$BROKEN/INCOMPLETE"
+: >"$D20/backups/$BROKEN/SHA256SUMS"
+run_with "$D20"
+t "[ -d '$D20/backups/$GOOD' ]"
+t "[ ! -d '$D20/backups/$OLDEST' ] && [ ! -d '$D20/backups/$BROKEN' ]"
+new_case x x 22
+D22="$TD/case22"
+LEGACY=$(seed_stamp "$D22" 30)
+: >"$D22/backups/$LEGACY/SHA256SUMS"
+run_with "$D22"
+t "[ -d '$D22/backups/$LEGACY' ]"
+run_with "$D22" KEYCLOAK_UP=1 FAIL_DUMP="$HEALTHY_DUMP"
+run_with "$D22"
+t "[ ! -d '$D22/backups/$LEGACY' ]"
 
 echo "----------------------------------------"
 if [ "$fails" -eq 0 ]; then
