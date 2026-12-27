@@ -8,7 +8,7 @@ generated: true
 > [!NOTE]
 > This page is generated from the files `addons/*/addon.yaml` in apiary-sensors. Change that, not this page.
 
-28 sensors are switched on. Each one has a page with its ports, fields and limits.
+29 sensors are switched on. Each one has a page with its ports, fields and limits.
 
 | Sensor | What it records |
 | --- | --- |
@@ -33,6 +33,7 @@ generated: true
 | [Galah](galah.md) | LLM-generated web responses: the full request received and the response served back. |
 | [HellPot](hellpot.md) | Tarpit: how long a crawler stayed and how many bytes it swallowed. |
 | [HTTP honeypot](http-honeypot.md) | Web honeypot behind the reverse proxy: landing pages, logins and exploit paths, with tarpitting. |
+| [IPP printer](ipp-printer.md) | IPP: the printer operations asked for, and the size and checksum of what was sent to print. |
 | [Mailoney](mailoney.md) | SMTP: the envelopes and messages spammers and relay testers send. |
 | [Multipot](multipot.md) | Low-interaction catch-all: the bytes a client sent before anything answered. |
 | [RDP honeypot](rdp-honeypot.md) | RDP: the first connection request, with the name the client claimed in its mstshash cookie (if any) and the security protocols it asked for; the sensor closes before any authentication. |

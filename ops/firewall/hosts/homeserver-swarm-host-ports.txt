@@ -96,6 +96,8 @@ tcp 8080
 tcp 8090
 # sensor-http
 tcp 19081
+# sensor-ipp-printer
+tcp 19631
 # sensor-mailoney
 tcp 25
 # sensor-multipot
