@@ -268,6 +268,14 @@ ROWS: list[dict[str, Any]] = [
         ),
     },
     {
+        "dir": "/logs/ipp-printer",
+        "globs": ["'ipp-printer.json.[0-9]*'"],
+        "writer": (
+            "apiary-sensors:addons/ipp-printer/images",
+            ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
+        ),
+    },
+    {
         "dir": "/logs/endlessh",
         "globs": ["'endlessh.json.[0-9]*'"],
         "writer": (

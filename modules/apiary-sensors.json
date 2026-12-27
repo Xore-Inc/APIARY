@@ -124,6 +124,11 @@
       "node": "sensor=true"
     },
     {
+      "name": "sensor-ipp-printer",
+      "path": "addons/ipp-printer/stack.yml",
+      "node": "sensor=true"
+    },
+    {
       "name": "sensor-mailoney",
       "path": "addons/mailoney/stack.yml",
       "node": "sensor=true"
@@ -634,6 +639,12 @@
       "proxy_protocol": true
     },
     {
+      "stack": "sensor-ipp-printer",
+      "node": "sensor=true",
+      "port": 19631,
+      "proto": "tcp"
+    },
+    {
       "stack": "sensor-mailoney",
       "node": "sensor=true",
       "port": 25,
@@ -908,6 +919,11 @@
       "cidr": "10.200.10.0/24"
     },
     {
+      "stack": "sensor-ipp-printer",
+      "network": "decoy",
+      "cidr": "10.200.47.0/24"
+    },
+    {
       "stack": "sensor-mailoney",
       "network": "decoy",
       "cidr": "10.200.25.0/24"
@@ -1018,7 +1034,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-cowrie",
-      "digest": "sha256:a798456ca5cffe5c04c1e51c287a3a4de12aaf3206f58e581d14ab1708c702fd",
+      "digest": "sha256:7335d6b8aaf75ec15444e6f2a822e7617185269b170a671403dcefc0ba317c67",
       "stacks": [
         "sensor-cowrie"
       ]
@@ -1088,7 +1104,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-honeyfs-implant",
-      "digest": "sha256:f5e63aee1bdb5c9962eddf971cfa132b4a041f9b9c7533a29b5bb1d7967144c3",
+      "digest": "sha256:7776e89f4489d4d90da1706fb8ab781af5b7052be0170eb432c6ade7c71f9832",
       "stacks": [
         "honeyfs-implant"
       ]
@@ -1099,6 +1115,13 @@
       "stacks": [
         "sensor-api-honeypot",
         "sensor-http"
+      ]
+    },
+    {
+      "name": "ghcr.io/xore-inc/honeypot-ipp-printer",
+      "digest": "sha256:49626de9aafc92ec885ce0d4e03e7e3dc3f03e8d36e55653d98d19f6b688cfe3",
+      "stacks": [
+        "sensor-ipp-printer"
       ]
     },
     {
@@ -1131,7 +1154,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-snare",
-      "digest": "sha256:eba98dbe43e58acfdc24bcbb16d7d83f03eaff798a726226da8fb48f1313caba",
+      "digest": "sha256:174032fb2ed2ce436943dd7e0fe60c8ebbb34cef28d69e09295bb633e62ab0e8",
       "stacks": [
         "sensor-snare"
       ]
@@ -1171,7 +1194,8 @@
       "/logs/canarytokens/*.json",
       "/logs/dicompot/*.json",
       "/logs/dnp3/*.json",
-      "/logs/endlessh/*.json"
+      "/logs/endlessh/*.json",
+      "/logs/ipp-printer/*.json"
     ],
     "personas": [
       {
@@ -1458,6 +1482,13 @@
       "roster": "enrich_line",
       "dir": "http-honeypot",
       "file": "http.json"
+    },
+    {
+      "sensor": "ipp-printer",
+      "read_from": "raw",
+      "roster": "none",
+      "dir": "ipp-printer",
+      "file": "ipp-printer.json"
     },
     {
       "sensor": "mailoney",
@@ -3359,6 +3390,151 @@
             "equals": {
               "field": "tarpitted",
               "value": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ipp-printer",
+      "status": "enabled",
+      "active": true,
+      "kind": "IPP printer",
+      "what": "IPP: the printer operations asked for, and the size and checksum of what was sent to print",
+      "protocols": [
+        "ipp"
+      ],
+      "ports": [],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "operation",
+          "field": "operation",
+          "mono": true
+        },
+        {
+          "header": "status",
+          "field": "ipp_status",
+          "badge": "info"
+        },
+        {
+          "header": "job name",
+          "field": "job_name"
+        },
+        {
+          "header": "user",
+          "field": "requesting_user_name"
+        },
+        {
+          "header": "format",
+          "field": "document_format",
+          "mono": true
+        },
+        {
+          "header": "document checksum",
+          "field": "document_sha256",
+          "mono": true
+        }
+      ],
+      "artefacts": [],
+      "tops": [
+        {
+          "label": "operations asked for",
+          "field": "operation"
+        },
+        {
+          "label": "client programs",
+          "field": "user_agent"
+        },
+        {
+          "label": "user names",
+          "field": "requesting_user_name"
+        },
+        {
+          "label": "document formats",
+          "field": "document_format"
+        },
+        {
+          "label": "document checksums",
+          "field": "document_sha256"
+        }
+      ],
+      "measures": [
+        {
+          "label": "requests",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "ipp_request",
+                "ipp_malformed",
+                "aborted",
+                "handler_panic",
+                "rejected"
+              ]
+            }
+          }
+        },
+        {
+          "label": "succeeded",
+          "match": {
+            "eq": {
+              "field": "ipp_status",
+              "values": [
+                "successful-ok"
+              ]
+            }
+          }
+        },
+        {
+          "label": "succeeded with ignored attributes",
+          "match": {
+            "eq": {
+              "field": "ipp_status",
+              "values": [
+                "successful-ok-ignored-or-substituted-attributes"
+              ]
+            }
+          }
+        },
+        {
+          "label": "answered with an error",
+          "match": {
+            "eq": {
+              "field": "ipp_status",
+              "values": [
+                "client-error-bad-request",
+                "client-error-attributes-or-values-not-supported",
+                "client-error-not-possible",
+                "client-error-not-found",
+                "client-error-request-entity-too-large",
+                "client-error-document-format-not-supported",
+                "server-error-operation-not-supported",
+                "server-error-version-not-supported"
+              ]
+            }
+          }
+        },
+        {
+          "label": "no reply, outcome unknown",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "aborted"
+              ]
             }
           }
         }

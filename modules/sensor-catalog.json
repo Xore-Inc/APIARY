@@ -1857,6 +1857,151 @@
       ]
     },
     {
+      "id": "ipp-printer",
+      "status": "enabled",
+      "active": true,
+      "kind": "IPP printer",
+      "what": "IPP: the printer operations asked for, and the size and checksum of what was sent to print",
+      "protocols": [
+        "ipp"
+      ],
+      "ports": [],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "operation",
+          "field": "operation",
+          "mono": true
+        },
+        {
+          "header": "status",
+          "field": "ipp_status",
+          "badge": "info"
+        },
+        {
+          "header": "job name",
+          "field": "job_name"
+        },
+        {
+          "header": "user",
+          "field": "requesting_user_name"
+        },
+        {
+          "header": "format",
+          "field": "document_format",
+          "mono": true
+        },
+        {
+          "header": "document checksum",
+          "field": "document_sha256",
+          "mono": true
+        }
+      ],
+      "artefacts": [],
+      "tops": [
+        {
+          "label": "operations asked for",
+          "field": "operation"
+        },
+        {
+          "label": "client programs",
+          "field": "user_agent"
+        },
+        {
+          "label": "user names",
+          "field": "requesting_user_name"
+        },
+        {
+          "label": "document formats",
+          "field": "document_format"
+        },
+        {
+          "label": "document checksums",
+          "field": "document_sha256"
+        }
+      ],
+      "measures": [
+        {
+          "label": "requests",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "ipp_request",
+                "ipp_malformed",
+                "aborted",
+                "handler_panic",
+                "rejected"
+              ]
+            }
+          }
+        },
+        {
+          "label": "succeeded",
+          "match": {
+            "eq": {
+              "field": "ipp_status",
+              "values": [
+                "successful-ok"
+              ]
+            }
+          }
+        },
+        {
+          "label": "succeeded with ignored attributes",
+          "match": {
+            "eq": {
+              "field": "ipp_status",
+              "values": [
+                "successful-ok-ignored-or-substituted-attributes"
+              ]
+            }
+          }
+        },
+        {
+          "label": "answered with an error",
+          "match": {
+            "eq": {
+              "field": "ipp_status",
+              "values": [
+                "client-error-bad-request",
+                "client-error-attributes-or-values-not-supported",
+                "client-error-not-possible",
+                "client-error-not-found",
+                "client-error-request-entity-too-large",
+                "client-error-document-format-not-supported",
+                "server-error-operation-not-supported",
+                "server-error-version-not-supported"
+              ]
+            }
+          }
+        },
+        {
+          "label": "no reply, outcome unknown",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "aborted"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "mailoney",
       "status": "enabled",
       "active": true,
