@@ -521,6 +521,14 @@
           "privileges": [
             "read"
           ]
+        },
+        {
+          "names": [
+            "sandbox-analysis-v1"
+          ],
+          "privileges": [
+            "read"
+          ]
         }
       ]
     },
