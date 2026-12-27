@@ -303,6 +303,77 @@ t "grep -q 'installed more than 45 days ago' '$D11/err.txt'"
 env -u REPO_DIR STALE_AFTER_DAYS=90 sh "$D11/libexec/apiary-backup-honeypot.sh" --check >"$D11/out.txt" 2>"$D11/err.txt"
 t "[ $? -eq 0 ]"
 
+echo "# case 13: a file that changes while it is packed is a named warning (#5453)"
+
+# A tar that does the real work and then says what GNU tar says of a changing file.
+cat >"$FAKE_BIN/tar" <<STUB
+#!/bin/sh
+$(command -v tar) "\$@" || exit \$?
+case "\$*" in
+  -czf*) [ -z "\${TAR_SAYS:-}" ] || { printf '%s\n' "\$TAR_SAYS" >&2; exit \${TAR_RC:-1}; } ;;
+esac
+STUB
+chmod +x "$FAKE_BIN/tar"
+CHANGED='tar: ./state/filebeat/registry/filebeat/log.json: file changed as we read it'
+
+new_case x x 13
+D13="$TD/case13"
+mkdir -p "$D13/stack/state/dedupe" "$D13/alarm"
+echo scratch >"$D13/stack/state/dedupe/payload-dedupe.index"
+echo kept >"$D13/stack/state/dedupe/payload-dedupe.json"
+run_with "$D13" KEYCLOAK_UP=1 FAIL_DUMP="$HEALTHY_DUMP" TAR_SAYS="$CHANGED" APIARY_ALARM_STATE="$D13/alarm"
+RC13=$?
+DEST="$(cat "$D13/dest.txt")"
+t "[ $RC13 -eq 0 ]"
+t "grep -q 'WARNING: changed while packed.*filebeat/log.json' '$D13/stderr.txt'"
+t "grep -q 'stack-config-state.tar.gz' '$DEST/SHA256SUMS'"
+t "tar -tzf '$DEST/stack-config-state.tar.gz' | grep -q 'payload-dedupe.json'"
+t "! tar -tzf '$DEST/stack-config-state.tar.gz' | grep -q 'payload-dedupe.index'"
+t "[ ! -e '$DEST/tar.err' ]"
+
+echo "# case 14: any other complaint still fails the run and names the file (#5453)"
+
+new_case x x 14
+D14="$TD/case14"
+mkdir -p "$D14/alarm"
+run_with "$D14" TAR_SAYS="$CHANGED
+tar: ./state/secret: Cannot open: Permission denied" TAR_RC=2 APIARY_ALARM_STATE="$D14/alarm"
+RC14=$?
+t "[ $RC14 -eq 2 ]"
+t "grep -qx 'file ./state/secret' '$D14/alarm/backup-honeypot.service.note'"
+t "[ -z \"\$(find '$D14/backups' -name SHA256SUMS)\" ]"
+new_case x x 15
+D15="$TD/case15"
+run_with "$D15" TAR_SAYS="tar: ./state/x: File shrank by 4 bytes; padding with zeros"
+RC15=$?
+t "[ $RC15 -eq 1 ]"
+rm -f "$FAKE_BIN/tar"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "# case 16: a file that cannot be read fails the run, with the real tar"
+  new_case x x 16
+  D16="$TD/case16"
+  mkdir -p "$D16/stack/state"
+  echo x >"$D16/stack/state/locked"
+  chmod 000 "$D16/stack/state/locked"
+  run_with "$D16" APIARY_ALARM_STATE="$D16"
+  RC16=$?
+  t "[ $RC16 -ne 0 ]"
+  t "grep -q 'ERROR: tar failed' '$D16/stderr.txt'"
+  chmod 600 "$D16/stack/state/locked"
+fi
+
+echo "# case 17: a cut-off operator-state export makes the run INCOMPLETE (#5453)"
+
+new_case x x 17
+D17="$TD/case17"
+printf 'import sys\nsys.exit(4)\n' >"$D17/cut.py"
+run_with "$D17" KEYCLOAK_UP=1 FAIL_DUMP="$HEALTHY_DUMP" ES_OPERATOR_STATE_SCRIPT="$D17/cut.py"
+RC17=$?
+t "[ $RC17 -eq 1 ]"
+t "grep -q 'is INCOMPLETE' '$D17/stderr.txt'"
+t "[ -n \"\$(find '$D17/backups' -name SHA256SUMS)\" ]"
+
 echo "----------------------------------------"
 if [ "$fails" -eq 0 ]; then
   echo "all checks passed"

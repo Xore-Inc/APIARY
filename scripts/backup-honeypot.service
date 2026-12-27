@@ -2,9 +2,14 @@
 Description=Stack-config backup for the honeypot stack (config tarball, Keycloak dump, small volumes)
 After=docker.service
 Requires=docker.service
+# One more try by itself after a failed night (#5453): two starts, no more.
+StartLimitIntervalSec=6h
+StartLimitBurst=2
 
 [Service]
 Type=oneshot
+Restart=on-failure
+RestartSec=10min
 EnvironmentFile=-/etc/default/honeypot-backup
 # Runs the maintained copy installed by install-backup-timer.sh (#4250), not the
 # checkout. /opt/stacks/apiary is the 2026-10-18 tree and nothing updates it, so

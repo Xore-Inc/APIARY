@@ -133,6 +133,16 @@ for old in "$backup_root"/*/; do
   rm -rf "$old"
 done
 
+# What the alarm for a failed run says beside the unit's name (#5453): a file
+# name, never the text of a message. The alarm issues are public.
+alarm_note="${APIARY_ALARM_STATE:-/var/lib/apiary-alarm}/backup-honeypot.service.note"
+rm -f "$alarm_note" 2>/dev/null || true
+note_failure() {
+  [ -d "${alarm_note%/*}" ] && [ -n "$1" ] || return 0
+  # Never in the way of the run's own message and status.
+  { printf 'file %s\n' "$1" >"$alarm_note" && chmod 644 "$alarm_note"; } 2>/dev/null || true
+}
+
 cd "$stack_dir"
 
 # Resolve the compose file rather than assuming compose.yml. Dockge treated
@@ -189,11 +199,37 @@ done
 # under here concurrently, which aborted the whole run under `set -e` ("file
 # removed before we read it"). It is bulk ES data besides, so it stays
 # excluded now that nothing snapshots into it from this script at all.
-tar -czf "$destination/stack-config-state.tar.gz" \
+# --exclude='./state/dedupe/payload-dedupe.index' (#5453): the scratch index
+# payload-dedupe builds during a pass and deletes after it; a copy of it is
+# worth nothing.
+#
+# A file that changes while it is read (a filebeat registry log, say) makes tar
+# end with status 1 over an archive that is otherwise whole (#5453). That one
+# complaint is a warning that names the files; anything else still ends the run.
+# LC_ALL=C: the check reads tar's own words.
+tar_errors="$destination/tar.err"
+tar_status=0
+LC_ALL=C tar -czf "$destination/stack-config-state.tar.gz" \
   --exclude='./logs' --exclude='./analysis/geoip/*.mmdb' \
   --exclude='./analysis/threat-intel/*.csv' \
   --exclude='./state/elasticsearch-snapshots' \
-  "$@"
+  --exclude='./state/dedupe/payload-dedupe.index' \
+  "$@" 2>"$tar_errors" || tar_status=$?
+cat "$tar_errors" >&2
+changed='^tar: .*: file changed as we read it$'
+if [ "$tar_status" -ne 0 ]; then
+  if [ "$tar_status" -ne 1 ] || [ ! -s "$tar_errors" ] || grep -qv "$changed" "$tar_errors"; then
+    # The alarm names the file: the first one tar complains about.
+    note_failure "$(grep -v "$changed" "$tar_errors" | sed -n 's/^tar: \([^:]*\):.*/\1/p' | head -n 1)"
+    echo "backup-honeypot: ERROR: tar failed with status $tar_status -- this backup is INCOMPLETE" >&2
+    exit "$tar_status"
+  fi
+  echo "backup-honeypot: WARNING: changed while packed, the copies may end mid-write: $(sed 's/^tar: \(.*\): file changed as we read it$/\1/' "$tar_errors" | tr '\n' ' ')" >&2
+fi
+rm -f "$tar_errors"
+# The archive must read back to its end, whatever tar said.
+gzip -t "$destination/stack-config-state.tar.gz"
+tar -tzf "$destination/stack-config-state.tar.gz" >/dev/null
 
 # The Keycloak identity database: the realm, its clients, their secrets and
 # every user account. A pg_dump rather than a tar of the live 88 MB PGDATA --
@@ -267,9 +303,16 @@ fi
 # Elasticsearch must not take the rest of the backup down with it. The tool
 # exits non-zero when it captured nothing at all, and this script then says
 # so on stderr, but the volume archives below are unaffected either way.
+state_truncated=0
 if [ -f "$es_state_script" ] && command -v python3 >/dev/null 2>&1; then
-  python3 "$es_state_script" --dest "$destination/es-operator-state" ||
+  state_status=0
+  python3 "$es_state_script" --dest "$destination/es-operator-state" || state_status=$?
+  # 4: an index was cut off at its size cap. The run goes on and ends INCOMPLETE (#5453).
+  if [ "$state_status" -eq 4 ]; then
+    state_truncated=1
+  elif [ "$state_status" -ne 0 ]; then
     echo "backup-honeypot: operator-state export FAILED (above) -- this backup does NOT carry dashboard config/users/alert state" >&2
+  fi
 else
   echo "backup-honeypot: $es_state_script missing, or no python3 -- operator state NOT in this backup" >&2
 fi
@@ -323,5 +366,9 @@ chmod -R go-rwx "$destination"
 echo "$destination"
 if [ "$keycloak_failed" -ne 0 ]; then
   echo "backup-honeypot: ERROR: $destination has NO Keycloak identity dump (see above)" >&2
+  exit 1
+fi
+if [ "$state_truncated" -ne 0 ]; then
+  echo "backup-honeypot: ERROR: $destination is INCOMPLETE: an operator-state index was cut off (MANIFEST.txt)" >&2
   exit 1
 fi
