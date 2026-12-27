@@ -593,7 +593,6 @@ the five newest versions are kept; an unchanged upstream is a sync, not a new ve
 |---|---|---|---|
 | `feodo-tracker`, `sslbl` | abuse.ch botnet C2 IPs, JA3 and certificate SHA-1 blacklists (sent with the abuse.ch Auth-Key) | malicious | abuse.ch (CC0, fair use) |
 | `spamhaus-drop` | DROP (EDROP is merged into it; `edrop.txt` is fetched to record that) | malicious | Spamhaus DROP terms |
-| `spamhaus-asndrop` | ASN-DROP: whole networks by AS number (rows of type `asn`, read by `/api/v1/reputation?asns=`) | malicious | Spamhaus DROP terms |
 | `firehol-level1`, `et-compromised` | aggregated attackers, ET compromised IPs | malicious | FireHOL / ET Open (BSD) |
 | `blocklist-de`, `cins-army`, `dshield`, `tor-exit` | reported attackers, CI Army, DShield blocks, Tor exits | suspicious | each list's terms (DShield CC BY-NC-SA) |
 | `openphish` | community phishing URLs and their hosts | malicious | OpenPhish community terms |
