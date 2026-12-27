@@ -2,22 +2,16 @@
  "configs": {},
  "images": [
   {
-   "digest": "sha256:993d6872453d2908cd2799ad6eb42390e7375f9718255dc9b39a5b1b3cf6ecf2",
+   "digest": "sha256:aa43d5a147a8f012488e2f1f19ae39c3ccfef968246c7e4d26801a072b351712",
    "name": "ghcr.io/xore-inc/honeypot-backend-service",
    "stacks": [
     "backend-api",
-    "backend-workers"
-   ]
-  },
-  {
-   "digest": "sha256:d6b504aa4188c9de966b1548730718e72e88693bc1d187ccb88fce5c7ab1a42b",
-   "name": "ghcr.io/xore-inc/honeypot-backend-service",
-   "stacks": [
+    "backend-workers",
     "host-gateway"
    ]
   },
   {
-   "digest": "sha256:93fff60a01eefcc52ac758ab264876e34e37e6e8baed24bbb18d2169ea30747a",
+   "digest": "sha256:1a95cc7a9ea25501d4d20488c4273bc4516e8ff34f636f1a467938bcd407fe05",
    "name": "ghcr.io/xore-inc/honeypot-services-adapter",
    "stacks": [
     "backend-workers"
@@ -50,6 +44,11 @@
   {
    "cidr": "10.200.70.0/24",
    "network": "egress",
+   "stack": "backend-api"
+  },
+  {
+   "cidr": "10.200.77.0/24",
+   "network": "alerts",
    "stack": "backend-api"
   },
   {
