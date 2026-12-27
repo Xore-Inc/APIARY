@@ -38,8 +38,8 @@ PUBLIC = re.compile(
     r"|".join(
         (
             r"",
-            r"::(error|warning) title=[a-z -]+( \((noted, )?not fatal\))?"
-            r"::The full text is on the host \(docs/CI-CD\.md, Diagnostics\)\.",
+            r"::(error|warning) title=([a-z -]+(?: \((?:noted, )?not fatal\))?)"
+            r"::\2\. The full text is on the host \(docs/CI-CD\.md, Diagnostics\)\.",
             r"counts: [0-9]+ check\(s\) measured and in agreement, [0-9]+ fault\(s\), "
             r"[0-9]+ runner-config gap\(s\), [0-9]+ unmeasured, [0-9]+ expected absence\(s\)\.",
             r"Verdict: (every check that could run agreed, and nothing was left unmeasured|"
@@ -189,8 +189,8 @@ def test_a_failure_still_alarms_and_names_only_its_category(tmp_path, step, knob
     assert "Verdict: something needs a look." in published
 
 
-@pytest.mark.parametrize("step", [HOME, AUDIT, EDGE, CERT, OIDC])
-def test_a_healthy_step_is_green_and_publishes_no_names(tmp_path, step):
+@pytest.mark.parametrize("step,checks", [(HOME, 3), (AUDIT, 1), (EDGE, 1), (CERT, 1), (OIDC, 1)])
+def test_a_healthy_step_is_green_and_counts_what_it_measured(tmp_path, step, checks):
     _host(tmp_path)
     proc = _step(tmp_path, step)
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -198,6 +198,7 @@ def test_a_healthy_step_is_green_and_publishes_no_names(tmp_path, step):
     ledger = _step(tmp_path, "Category ledger")
     published = _published(tmp_path, proc, ledger)
     _assert_only_counts(published)
+    assert f"counts: {checks} check(s) measured and in agreement, 0 fault(s)" in published
     assert "Verdict: every check that could run agreed" in published
 
 
