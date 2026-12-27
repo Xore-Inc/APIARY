@@ -1,0 +1,12 @@
+{{/* APIARY#4477. Only the alert's summary and description go out, both written
+     by the backend: no label, link or address of this installation. */}}
+{{ define "apiary.subject" -}}
+{{ if eq .Status "firing" }}Alert{{ else if eq .CommonAnnotations.recovery "confirmed" }}Recovered{{ else }}No longer reported{{ end }}: {{ .CommonAnnotations.summary }}
+{{- end }}
+
+{{ define "apiary.text" -}}
+{{ range .Alerts.Firing }}{{ .Annotations.description }}
+{{ end -}}
+{{ range .Alerts.Resolved }}{{ if eq .Annotations.recovery "confirmed" }}{{ .Annotations.description }}{{ else }}{{ .Annotations.summary }} is no longer reported. Recovery is NOT confirmed; check the platform.{{ end }}
+{{ end -}}
+{{ end }}
