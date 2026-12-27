@@ -414,6 +414,123 @@
       ]
     },
     {
+      "id": "coap",
+      "status": "enabled",
+      "active": true,
+      "kind": "CoAP sensor",
+      "what": "CoAP: the resources asked for and the readings taken",
+      "protocols": [
+        "coap"
+      ],
+      "ports": [],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "method",
+          "field": "method",
+          "mono": true
+        },
+        {
+          "header": "path",
+          "field": "path",
+          "mono": true
+        },
+        {
+          "header": "response",
+          "field": "response",
+          "badge": "info"
+        },
+        {
+          "header": "request bytes",
+          "field": "req_bytes"
+        },
+        {
+          "header": "reply bytes",
+          "field": "resp_bytes"
+        }
+      ],
+      "artefacts": [],
+      "tops": [
+        {
+          "label": "paths asked for",
+          "field": "path"
+        },
+        {
+          "label": "methods",
+          "field": "method"
+        }
+      ],
+      "measures": [
+        {
+          "label": "resource discoveries",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "discovery"
+              ]
+            }
+          }
+        },
+        {
+          "label": "successful reads",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "read"
+              ]
+            }
+          }
+        },
+        {
+          "label": "missing resources",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "not_found"
+              ]
+            }
+          }
+        },
+        {
+          "label": "repeated datagrams",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "duplicate"
+              ]
+            }
+          }
+        },
+        {
+          "label": "write attempts",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "write_attempt"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "conpot",
       "status": "enabled",
       "active": true,
