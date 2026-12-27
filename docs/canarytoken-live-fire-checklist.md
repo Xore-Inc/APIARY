@@ -103,9 +103,19 @@ it as a **self-test token**: `POST /api/v1/canarytokens` with
   (admin only). `time` is when upstream saw the fire and `shipped_at` is when
   Filebeat read the line.
 - When the run is over, retire every token with
-  `POST /api/v1/canarytokens/<id>/retire` (self-test tokens only). This calls
-  upstream `/delete` with the sealed management credential, and the record
-  keeps `retired_at` and `retired_by`. Retiring real tokens is APIARY#4475.
+  `POST /api/v1/canarytokens/<id>/retire` (admin only). This calls upstream
+  `/delete` with the sealed management credential, and the record keeps
+  `retired_at` and `retired_by`. A self-test token needs no body; any other
+  token needs `{"reason": "..."}` (APIARY#4475). Retiring cannot be undone,
+  and the token cannot fire afterwards. Retired tokens and their past fires
+  stay readable.
+
+A retirement counts as done only when the token service says so. Until then
+the record shows it as being retired or unconfirmed, downloads of the token's
+file are refused, and asking again is safe. Where a token was put is recorded
+separately (APIARY#4474): an operator confirms it on the token's page, or the
+decoy file writer records its own write. Minting or downloading a token does
+not count as placing it.
 
 `scripts/canary-benchmark.py` does all four steps (`mint`, `carrier`, `fires`,
 `retire`) as a signed dev actor (#3866). For a `web_image` token it also

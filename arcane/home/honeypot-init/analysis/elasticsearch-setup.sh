@@ -306,6 +306,13 @@ if ! curl -fs -o /dev/null "$es_url/dashboard-canarytokens-v1"; then
     echo "elasticsearch-setup: dashboard-canarytokens-v1 is missing although events exist; not created" >&2
   fi
 fi
+# APIARY#4474, #4475: where a token was put and its retirement are kept on its
+# record and never searched on: stored, not indexed, so that a name an operator
+# types (a date, say) cannot decide a field's type.
+if curl -fs -o /dev/null "$es_url/dashboard-canarytokens-v1"; then
+  curl -fsS -X PUT "$es_url/dashboard-canarytokens-v1/_mapping" -H 'Content-Type: application/json' \
+    --data-binary '{"properties": {"placements": {"type": "object", "enabled": false}, "retirement": {"type": "object", "enabled": false}}}' >/dev/null
+fi
 # #5128: sigma-recheck marks a detection whose event does not match its rule.
 curl -fsS -X PUT "$es_url/apiary-detections-v1/_mapping" -H 'Content-Type: application/json' \
   --data-binary '{"properties": {"detection": {"properties": {"withdrawn_at": {"type": "date"}, "withdrawn_reason": {"type": "keyword"}}}}}' >/dev/null
