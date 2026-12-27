@@ -226,7 +226,46 @@ findings, and only the second one says the host is unprotected. Reporting
 "could not tell" as agreement is the outcome that makes a check worse than not
 having it.
 
-## 7. Pitfalls
+## 7. Workers against their reviewed stacks
+
+The audit also compares how each worker runs with what its reviewed
+`stack.yml` in `apiary-backend` and `apiary-analysis` says (#4696):
+effective user, `no-new-privileges`, seccomp, root filesystem, capabilities and
+writable mounts. What a stack file leaves out comes from the image it pins. The
+measured side is the kernel's `/proc/<pid>/status` and Docker's view of the
+container, so an option that was dropped on deploy is noticed.
+
+Two answers stay apart:
+
+| Answer | Values | Changed by an approval |
+|---|---|---|
+| observed | `agrees` (as strict as reviewed, or stricter), `differs`, `unmeasured` | never |
+| disposition, only for a setting that differs or is below the baseline | `approved`, `review_due`, `expired`, `incomplete`, `none` | yes |
+
+A difference without a valid approval is a `FAIL`. A setting that is reviewed
+but weaker than the baseline is a `WARN` until it is approved. A worker with no
+running task, or an observation older than an hour, is `UNMEAS`. Workers
+with `replicas: 0` are counted apart.
+
+The log shows totals only. Names and settings are in
+`~/.local/state/apiary/worker-isolation.json` of the account that runs the
+audit (mode 0600), with the time of the observation and a revision per profile
+that changes when the reviewed settings do.
+
+Approvals live on the host, not in the repository:
+`/etc/apiary/isolation-approvals.json`, readable by that account.
+
+```json
+{"approvals": [{
+  "worker": "example_worker", "setting": "read_only_root",
+  "reason": "why it needs this", "owner": "who answers for it",
+  "review_by": "2027-01-31", "expires": "2027-02-28"}]}
+```
+
+All four of reason, owner, review date and expiry are required. By hand:
+`APIARY_STACK_CHECKOUTS=<apiary-backend>:<apiary-analysis> scripts/isolation-audit.sh`.
+
+## 8. Pitfalls
 
 | Symptom | Cause |
 |---|---|

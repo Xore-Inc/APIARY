@@ -124,6 +124,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The stack files the isolation audit compares the running workers with
+      # (#4696). Without them it says so itself.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          repository: Xore-Inc/apiary-backend
+          path: .reviewed/backend
+          sparse-checkout: stacks
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          repository: Xore-Inc/apiary-analysis
+          path: .reviewed/analysis
+          sparse-checkout: stacks
+          persist-credentials: false
       - name: Inspect the home Compose stack
         shell: bash
         env:
@@ -375,6 +391,8 @@ jobs:
         # step's own unrelated problem recurs.
         if: always()
         shell: bash
+        env:
+          APIARY_STACK_CHECKOUTS: ${{ github.workspace }}/.reviewed/backend:${{ github.workspace }}/.reviewed/analysis
         run: |
           set -uo pipefail
           is_schedule=${{ github.event_name == 'schedule' && 'true' || 'false' }}
