@@ -8,10 +8,11 @@ generated: true
 > [!NOTE]
 > This page is generated from the stack files in `swarm/stacks/` and in the module repositories. Change that, not this page.
 
-66 stacks: 37 for the system, and one for each of the [29 sensors](sensors/index.md).
+67 stacks: 38 for the system, and one for each of the [29 sensors](sensors/index.md).
 
 | Stack | What it does | Services | Runs on |
 | --- | --- | --- | --- |
+| [alertmanager](../../swarm/stacks/alertmanager/stack.yml) | Sends the mail for alerts. Silent until a mailbox is set up | `alertmanager` | Home server |
 | [auth-events-worker](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/auth-events-worker/stack.yml) | Counts failed sign-ins and raises alerts | `auth-events-worker` | Home server |
 | [backend-api](https://github.com/Xore-Inc/apiary-backend/blob/main/stacks/backend-api/stack.yml) | The backend: every read and write of the dashboard goes through it | `api`, `mounted` | Home server |
 | [backend-workers](https://github.com/Xore-Inc/apiary-backend/blob/main/stacks/backend-workers/stack.yml) | Background jobs: alerts, reports, enrichment, list of captured files | `worker`, `importer`, `enrichment`, `payload-inventory`, `cowrie-download-readable`, `services-adapter` | Home server |

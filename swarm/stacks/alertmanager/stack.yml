@@ -1,0 +1,99 @@
+# Alertmanager (APIARY#4477): grouping, silences and mail for the health alerts
+# the backend sends. Not part of a default installation: deploy it, then switch
+# the sending on in the dashboard.
+#
+# No published port. The backend reaches it on backend-api's internal `alerts`
+# overlay (so backend-api deploys first); `egress` is only its way to a mail
+# server. No decoy network joins either. README.md has the mail settings.
+services:
+  alertmanager:
+    image: quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09
+    labels:
+      apiary.swarm.migration: alertmanager
+    # The image's `nobody`.
+    user: "65534:65534"
+    # The name mail servers and message ids see.
+    hostname: mailer
+    entrypoint: ["/bin/sh", "/etc/alertmanager/run.sh"]
+    environment:
+      # host:port. Empty: no mail is sent.
+      ALERT_SMTP_SMARTHOST: ""
+      ALERT_SMTP_FROM: ""
+      # With a user name, the password is read from the secret
+      # alert_smtp_password (README.md).
+      ALERT_SMTP_USERNAME: ""
+    configs:
+      - {source: run_sh, target: /etc/alertmanager/run.sh, mode: 0444}
+      - {source: mail_tmpl, target: /etc/alertmanager/mail.tmpl, mode: 0444}
+    networks: [alerts, egress]
+    read_only: true
+    volumes:
+      # Silences and what was already sent.
+      - data:/alertmanager
+      # Long syntax: Arcane's stack deploy drops a short `tmpfs:` (#3888).
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 4194304
+          mode: 01777
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    healthcheck:
+      test: [CMD-SHELL, "wget -qO- http://127.0.0.1:9093/-/healthy >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.hostname == supermicro
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 45s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # Two would each send the mail.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 45s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "a pause delays alert mail; the alerts stay recorded and are sent again"
+volumes:
+  data: {}
+configs:
+  run_sh:
+    external: true
+    name: alertmanager_run_sh_v1
+    x-apiary-file: ./configs/run.sh
+  mail_tmpl:
+    external: true
+    name: alertmanager_mail_tmpl_v1
+    x-apiary-file: ./configs/mail.tmpl
+networks:
+  alerts:
+    external: true
+    name: backend-api_alerts
+  egress:
+    driver: overlay
+    ipam:
+      config:
+        - subnet: 10.200.78.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"

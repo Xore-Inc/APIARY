@@ -16,6 +16,12 @@ vps/p0f/
   v2.1: vps/p0f/docs/COPYING. Built and run as its own program in its own
   container; APIARY talks to it only over p0f's query socket.
 
+Programs run from their own upstream images
+--------------------------------------------
+
+  Prometheus Alertmanager   Apache-2.0, run unchanged
+                            swarm/stacks/alertmanager/stack.yml
+
 Third-party code fetched at build time (not stored in this repository)
 --------------------------------------------------------------------
 
