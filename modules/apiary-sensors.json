@@ -1017,7 +1017,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-canarytokens",
-      "digest": "sha256:21c05d02e1c899b399dc441e6d15ec20b6e3af5140afe70a1db068186e53d7c9",
+      "digest": "sha256:cd92802d97ce1f9f8aebfc013663c9ce1cda5c2ac6f618aaab1e9b6614164b08",
       "stacks": [
         "canarytokens"
       ]
@@ -1142,7 +1142,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-ipp-printer",
-      "digest": "sha256:49626de9aafc92ec885ce0d4e03e7e3dc3f03e8d36e55653d98d19f6b688cfe3",
+      "digest": "sha256:5a73104f5dbc57a218509e43ea63c4a38bab3a1c61a06a1e86127cda13bce3f9",
       "stacks": [
         "sensor-ipp-printer"
       ]
