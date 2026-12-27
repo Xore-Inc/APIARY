@@ -56,14 +56,17 @@ def unmatched_ids(docs):
     """Sensor IDs on one side only: sources a sensor ships events from against catalog entries.
 
     Compared as sets, so one ID swapped for another fails although the count stays. A source
-    with read_from "none" ships no events of its own and needs no entry.
+    with read_from "none" ships no events of its own and needs no entry. A disabled add-on
+    stays listed (active: false) without a source.
     """
     shipping = {
         s["sensor"] for d in docs.values() for s in d.get("sources", []) if s["read_from"] != "none"
     }
-    ids = [s["id"] for d in docs.values() for s in d.get("sensors", [])]
+    entries = [s for d in docs.values() for s in d.get("sensors", [])]
+    ids = [s["id"] for s in entries]
     repeated = {i for i in ids if ids.count(i) > 1}
-    return sorted(shipping - set(ids)), sorted(set(ids) - shipping), sorted(repeated)
+    disabled = {s["id"] for s in entries if s.get("active") is False}
+    return sorted(shipping - set(ids)), sorted(set(ids) - shipping - disabled), sorted(repeated)
 
 
 class CatalogIds(unittest.TestCase):
@@ -74,6 +77,13 @@ class CatalogIds(unittest.TestCase):
 
     def test_the_pinned_modules_name_the_same_sensors(self):
         self.assertEqual(unmatched_ids(am.module_pins.documents(ROOT)), ([], [], []))
+
+    def test_a_disabled_entry_needs_no_source(self):
+        docs = self.docs("a", "b")
+        docs["m"]["sensors"].append({"id": "off", "active": False})
+        self.assertEqual(unmatched_ids(docs), ([], [], []))
+        docs["m"]["sensors"][-1]["active"] = True
+        self.assertEqual(unmatched_ids(docs), ([], ["off"], []))
 
     def test_order_does_not_matter(self):
         self.assertEqual(unmatched_ids(self.docs("b", "a")), ([], [], []))
