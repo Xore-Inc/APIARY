@@ -68,6 +68,7 @@ RECORD_STORES = [
     "flow-links-v1",
     "cred-reuse-v1",
     "dashboard-workbench-runs-v1",
+    "dashboard-workbench-comparisons-v1",
 ]
 SKIP_META = {
     "_id",

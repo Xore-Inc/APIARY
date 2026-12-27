@@ -110,6 +110,7 @@ into `homeserver/es-operator-state/` (and, from the on-host copy,
 | `dashboard-static-analysis-v1` | a pure function of a payload's bytes, content-hash keyed |
 | `dashboard-generated-reports-v1` | the reporter, from a report definition |
 | `dashboard-workbench-runs-v1` | re-running a recipe, which is itself backed up |
+| `dashboard-workbench-comparisons-v1` | submitting the comparison again |
 | `dashboard-bff-v1-*` | per-request auth/session telemetry |
 | `dashboard-intelligence-archive-v1` | the upstream intel feeds |
 

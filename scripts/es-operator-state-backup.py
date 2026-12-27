@@ -155,6 +155,7 @@ DERIVED: tuple[tuple[str, str], ...] = (
         "dashboard-workbench-runs-v1",
         "the result of running a recipe; re-runnable once the recipe is back",
     ),
+    ("dashboard-workbench-comparisons-v1", "which two of those runs were started together"),
     ("dashboard-bff-v1-*", "auth/session telemetry, written per request"),
     ("dashboard-intelligence-archive-v1", "derived from the upstream intel feeds"),
 )

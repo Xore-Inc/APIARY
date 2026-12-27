@@ -78,7 +78,7 @@ If something important is missing, the archive is still written, but the run fai
 | Captured files | Malware doesn't belong in a backup you may open anywhere |
 | Images of the sandbox machines, AI models, container images | Can be made or loaded again |
 | `dashboard-payload-inventory-v1`, `dashboard-payload-bytes-v1`, `dashboard-static-analysis-v1` | Computed again from the captured files |
-| `dashboard-generated-reports-v1`, `dashboard-workbench-runs-v1` | Results you can produce again |
+| `dashboard-generated-reports-v1`, `dashboard-workbench-runs-v1`, `dashboard-workbench-comparisons-v1` | Results you can produce again |
 | `dashboard-bff-v1-*`, `dashboard-intelligence-archive-v1` | Sign-in log and outside lists |
 
 ## The passphrase

@@ -217,6 +217,8 @@ shards answer repeated aggregations from that cache.
 | threat-intel | `honeypot-dashboard` `WORKER_LOOPS` | raw events, `threat-cidrs.csv` | `source.as.type` in place |
 | zeek-proxy-attribution | `honeypot-dashboard` `WORKER_LOOPS` | zeek flows + portbridge log | flow documents |
 | workbench-reconcile | `honeypot-dashboard` `WORKER_LOOPS` on `backend-worker` (homeserver; was `backend-service-mounted` until #3685) | `dashboard-workbench-runs-v1`, analyzer request/result spools (read-only mounts) | `dashboard-workbench-runs-v1` (CAS) |
+| workbench-comparisons | `backend-api` stack, `mounted` | `dashboard-workbench-comparisons-v1`, `dashboard-workbench-runs-v1`, analyzer result folders (watched) | the same two indices, analyzer requests |
+| workbench-withdraw | `backend-api` stack, `mounted` | sandbox request folders, `dashboard-workbench-runs-v1` | removes requests of ended runs |
 | payload-inventory | `backend-worker-payload-inventory` | payload dirs on disk | `dashboard-payload-{inventory,bytes}-v1` |
 | es-results-importer | `backend-worker-importer` | root-owned result spools | `*-analysis-v1` |
 | ip-enrichment | `backend-worker-enrichment` (`network_mode: none`) | raw sensor logs | `logs/enriched/*.json` |
