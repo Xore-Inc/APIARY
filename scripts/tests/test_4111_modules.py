@@ -52,6 +52,39 @@ class Repository(unittest.TestCase):
         self.assertEqual(sorted(am.render(ROOT)), [])
 
 
+def unmatched_ids(docs):
+    """Sensor IDs on one side only: sources a sensor ships events from against catalog entries.
+
+    Compared as sets, so one ID swapped for another fails although the count stays. A source
+    with read_from "none" ships no events of its own and needs no entry.
+    """
+    shipping = {
+        s["sensor"] for d in docs.values() for s in d.get("sources", []) if s["read_from"] != "none"
+    }
+    ids = [s["id"] for d in docs.values() for s in d.get("sensors", [])]
+    repeated = {i for i in ids if ids.count(i) > 1}
+    return sorted(shipping - set(ids)), sorted(set(ids) - shipping), sorted(repeated)
+
+
+class CatalogIds(unittest.TestCase):
+    def docs(self, *ids):
+        sources = [{"sensor": s, "read_from": "raw"} for s in ("a", "b")]
+        sources.append({"sensor": "front", "read_from": "none"})
+        return {"m": {"sources": sources, "sensors": [{"id": i} for i in ids]}}
+
+    def test_the_pinned_modules_name_the_same_sensors(self):
+        self.assertEqual(unmatched_ids(am.module_pins.documents(ROOT)), ([], [], []))
+
+    def test_order_does_not_matter(self):
+        self.assertEqual(unmatched_ids(self.docs("b", "a")), ([], [], []))
+
+    def test_a_swapped_id_fails_although_the_count_stays(self):
+        self.assertEqual(unmatched_ids(self.docs("a", "c")), (["b"], ["c"], []))
+
+    def test_a_repeated_id_fails(self):
+        self.assertEqual(unmatched_ids(self.docs("a", "b", "b")), ([], [], ["b"]))
+
+
 class Rendering(unittest.TestCase):
     def test_rules_keep_their_order_and_lose_only_what_a_module_dropped(self):
         text = '      - "RULES=tcp:9:10.8.0.2:9 tcp:2:10.8.0.2:20:pp tcp:1:10.8.0.2:10"\n'
