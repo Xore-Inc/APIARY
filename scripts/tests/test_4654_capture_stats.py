@@ -27,7 +27,10 @@ class CaptureStatsTest(unittest.TestCase):
 
     def test_both_zeek_collectors_estimate_loss(self) -> None:
         for path in ("vps/zeek/local.zeek", "swarm/stacks/elk/configs/local.zeek"):
-            self.assertIn("@load policy/misc/capture-loss", (ROOT / path).read_text())
+            text = (ROOT / path).read_text()
+            self.assertIn("@load policy/misc/capture-loss", text)
+            # Its notices go to the event indices and would read as a live sensor.
+            self.assertIn("Notice::ignored_types", text)
 
 
 if __name__ == "__main__":

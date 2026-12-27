@@ -48,6 +48,9 @@ redef ignore_checksums = T;
 # #4654: capture_loss.log, an estimate every 15 minutes of TCP bytes that were
 # acknowledged but never seen. Its records go to capture-stats-v1-*.
 @load policy/misc/capture-loss
+# Its notices would be events: a Zeek that hears nothing would write one every
+# interval and read as alive. The records themselves say the same thing.
+redef Notice::ignored_types += { CaptureLoss::Too_Little_Traffic, CaptureLoss::Too_Much_Loss };
 
 # #1764: IEC-104 on 2404. ICSNPP covers every other ICS port we expose but
 # not this one, so without it 2404 produces a conn.log row and nothing else.
