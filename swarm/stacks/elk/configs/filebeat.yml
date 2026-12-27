@@ -564,6 +564,27 @@ processors:
   # message as the key; an event with neither gets no _id and is indexed as
   # before. zeek-proxy is not changed: its files are local and it shows no
   # duplicates.
+  # #4654: a Suricata stats record carries several hundred engine counters.
+  # Only what a capture-loss window needs is kept.
+  - script:
+      lang: javascript
+      when.and:
+        - equals:
+            logset: "suricata"
+        - equals:
+            suricata.eve.event_type: "stats"
+      source: |
+        function process(event) {
+          var kept = {};
+          ["uptime", "capture.kernel_packets", "capture.kernel_drops", "decoder.pkts"].forEach(function (name) {
+            var value = event.Get("suricata.eve.stats." + name);
+            if (value !== null && value !== undefined) { kept[name] = value; }
+          });
+          event.Delete("suricata.eve.stats");
+          Object.keys(kept).forEach(function (name) { event.Put("suricata.eve.stats." + name, kept[name]); });
+          event.Delete("message");
+        }
+
   - script:
       id: zeek-record-key
       lang: javascript
@@ -668,6 +689,18 @@ output.elasticsearch:
   # few MB each. `.01` as for Zeek below; suricata-60d keeps a month 30-60 days.
   # The daily rules must stay above the monthly one: the first match wins.
   indices:
+    # #4654: capture telemetry, never with the events: a record a minute in an
+    # event family would read as a sensor that still hears something. Must stay
+    # above the Suricata and Zeek rules: Filebeat uses the first match.
+    - index: "capture-stats-v1-%{+yyyy.MM}.01"
+      when.or:
+        - and:
+            - equals:
+                logset: "suricata"
+            - equals:
+                suricata.eve.event_type: "stats"
+        - equals:
+            zeek_log: "capture_loss"
     - index: "suricata-v2-alert-%{+yyyy.MM.dd}"
       when.and:
         - equals:

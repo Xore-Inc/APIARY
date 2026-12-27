@@ -10,9 +10,11 @@
   "elk_filebeat_config_v5": "4641f0551a80650f87583d1941c15e5645d06b4c1a6b9f9831e6e6a3e0541ed2",
   "elk_filebeat_config_v6": "a8204a3706dedc533bfa46d3c46bdb0a0b387024742c41e686282e148fadcefe",
   "elk_filebeat_config_v7": "ee777cfbdc85a695aad1be2c8d7dde0d790f4569bf8602b627435b093ed487ba",
+  "elk_filebeat_config_v9": "a75a4bc24933c0381f4998c8015427eb677d57a0c96f03437964f4f6485af771",
   "elk_importer_script_v1": "ef766fbc120d9ff957c7fc789f8472b83928632c128443435213eee424328181",
   "elk_zeek_extract_v1": "879f883fee1da39241e440d45d0dc379611d388f4620a6af1fa02c7d4250ce64",
   "elk_zeek_local_v1": "7d07a51d95f1d0725ef0d0ac58d06ced5697c2bacb3d80c349eb6ce721c718a7",
+  "elk_zeek_local_v2": "479e683eb05e10fb802794d1dd362227a853dffd92069276e0eca344b05f1109",
   "kibana_yml_v2": "3e1933d05a5b45fa526bfb6b89859f09207a049b9d2e8bbe7b3b67547677e28e",
   "payload-analysis_dedupe_script_v1": "9d6d60f25f41734d0917208dead4be88333b301f938b995120c800075c8d6437",
   "payload-analysis_dedupe_script_v2": "813d61a471aca16897082b6564c55b9336f157d9bdb08ee23a5eda2f2e743c96",
@@ -44,5 +46,6 @@
   "vps-suricata_rules_web_v1": "e0937f248bac1cd7451486c2b22ff567b32adb2d251f9f8fa41e9150f6bf0ed5",
   "vps-suricata_runtime_conf_script_v1": "f157f55202ca6b44d20a9f92f31d723c1e087e21a88eb878f7aff399c5f2f553",
   "vps-suricata_suricata_yaml_v2": "2fce96de48e2c21de9d2efe457acb6f595ae8f24fe4a5255f381c74c758276f2",
+  "vps-suricata_suricata_yaml_v3": "452a171a82440b7c6c15416a558381f3c1a3e8a96cf03b1eabc464ee010c753c",
   "vps-suricata_threshold_config_v1": "824718b47cf3d0ef96b0721ee6b664d4dd1b36ca534653efbbfde2766bb097c2"
 }

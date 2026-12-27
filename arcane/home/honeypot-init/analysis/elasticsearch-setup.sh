@@ -1434,6 +1434,33 @@ curl -fsS -X PUT "$es_url/_index_template/extracted-files" \
 }
 JSON
 
+# #4654: capture telemetry (Suricata's cumulative counters, Zeek's capture_loss
+# records), read by the backend's capture-loss windows. Monthly indices and no
+# default pipeline: these are measurements of the collectors, not events.
+curl -fsS -X PUT "$es_url/_index_template/capture-stats" \
+  -H 'Content-Type: application/json' \
+  --data-binary @- <<'JSON'
+{
+  "index_patterns": ["capture-stats-v1-*"],
+  "priority": 470,
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "suricata-60d",
+      "index.number_of_replicas": 0,
+      "index.mapping.total_fields.limit": 100
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "logset": { "type": "keyword" },
+        "zeek_log": { "type": "keyword" }
+      }
+    }
+  }
+}
+JSON
+
 # APIARY#4522: canarytoken benchmark fires (filebeat.yml routes a line with
 # honeypot.self_test here instead of honeypot-v2-*). Same honeypot.* shape as
 # a real fire, kept apart so no alert or statistic reads it. No default

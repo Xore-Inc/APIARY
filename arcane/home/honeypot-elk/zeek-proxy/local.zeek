@@ -55,6 +55,10 @@ redef ignore_checksums = T;
 @load packages
 @load policy/tuning/json-logs
 @load policy/protocols/conn/community-id-logging
+
+# #4654: capture_loss.log, an estimate every 15 minutes of TCP bytes that were
+# acknowledged but never seen. Its records go to capture-stats-v1-*.
+@load policy/misc/capture-loss
 @load base/files/hash
 
 # Deliberately NOT loaded here, unlike the VPS sensor:

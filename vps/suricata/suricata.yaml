@@ -58,9 +58,11 @@ vars:
 
 default-log-dir: /var/log/suricata
 
+# #4654: the capture counters are read in windows of an hour, so one record a
+# minute is enough.
 stats:
   enabled: yes
-  interval: 8
+  interval: 60
 
 outputs:
   # ── EVE JSON (primary log for EveBox + filebeat) ──────────────────────
@@ -105,6 +107,13 @@ outputs:
             force-magic: yes
         - smtp: {}
         - ssh: {}
+        # #4654: cumulative capture counters. Filebeat keeps only the few the
+        # backend's capture-loss windows read, in capture-stats-v1-*, never
+        # with the events.
+        - stats:
+            totals: yes
+            threads: no
+            deltas: no
         # #1741: flow and netflow were removed here. They were 80.1% of
         # Suricata's entire document volume (netflow 3,665,604 + flow 1,931,139
         # of 6,984,568 over seven days) and the thinnest records it writes --

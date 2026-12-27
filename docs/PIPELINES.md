@@ -418,6 +418,25 @@ Key invariants:
   aids wired to nothing automatic — no firewall changes, reporting, or
   execution ever fires off a score alone.
 
+### Capture loss (#4654)
+
+A quiet sensor and a sensor that misses traffic look the same in the event
+indices. Two measurements tell them apart, kept separate:
+
+| Collector | Record | How often | Loss share |
+|---|---|---|---|
+| Suricata (edge) | eve `stats`: `capture.kernel_packets` / `kernel_drops`, cumulative | 60 s | drop difference / packet difference (the kernel's packet count includes the dropped ones) |
+| Zeek (edge), Zeek (relay side) | `capture_loss.log`: `gaps` / `acks` per interval | 15 min | gaps / acknowledgements, TCP only |
+
+Filebeat sends both to `capture-stats-v1-*`, never to the event indices: a
+record a minute there would read as a sensor that still hears something.
+`/api/v1/source-health` turns the last 24 hours into hour windows. A window is
+`loss` at 1 % or more; a healthy `ok` needs three quarters of the hour measured,
+no counter restart and enough traffic. Otherwise it reads `incomplete`,
+`insufficient_traffic`, `counters_unavailable` or `no_data`; a collector whose
+records stopped is `stale`, one that never sent any is `not_collected`.
+Suricata's local `stats.log` keeps the full counters.
+
 ---
 
 ## 4. Index catalog
@@ -428,6 +447,7 @@ index has exactly one writer):
 | Index family | Written by | Read by |
 |---|---|---|
 | `honeypot-v2-*`, `suricata-v2-*`, `portbridge-v2-*` | Filebeat (+ ingest pipeline) | dashboard, all workers, Kibana, EveBox (`suricata-*`) |
+| `capture-stats-v1-*` | Filebeat (no ingest pipeline) | source-health capture-loss windows |
 | `dead-letter-honeypot` | ES (rejected docs) | dead-letters page, source-health |
 | `attackers-v1` | attacker-identity-worker | backend-service (attackers, overview, graphs) |
 | `campaigns-v1`, `attacker-clusters-v1` | correlator-worker | backend-service (clusters, kill-chain, investigate) |

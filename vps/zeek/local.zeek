@@ -45,6 +45,10 @@ redef ignore_checksums = T;
 # well-formed IDs that silently never match anything.
 @load policy/protocols/conn/community-id-logging
 
+# #4654: capture_loss.log, an estimate every 15 minutes of TCP bytes that were
+# acknowledged but never seen. Its records go to capture-stats-v1-*.
+@load policy/misc/capture-loss
+
 # #1764: IEC-104 on 2404. ICSNPP covers every other ICS port we expose but
 # not this one, so without it 2404 produces a conn.log row and nothing else.
 @load /usr/local/share/zeek-site/iec104/iec104.hlto
