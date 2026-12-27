@@ -8,7 +8,7 @@ generated: true
 > [!NOTE]
 > This page is generated from the files `addons/*/addon.yaml` in apiary-sensors. Change that, not this page.
 
-29 sensors are switched on. Each one has a page with its ports, fields and limits.
+30 sensors are switched on. Each one has a page with its ports, fields and limits.
 
 | Sensor | What it records |
 | --- | --- |
@@ -17,6 +17,7 @@ generated: true
 | [Canarytokens](canarytokens.md) | Canarytokens: which planted token fired, and what the trigger carried. |
 | [Cisco ASA](cisco-asa-honeypot.md) | HTTP requests against an emulated Cisco ASA VPN portal, plus IKE on UDP 500. |
 | [Citrix ADC](citrix-honeypot.md) | HTTP requests against an emulated Citrix ADC gateway, including CVE-2019-19781 path traversal scans. |
+| [CoAP sensor](coap.md) | CoAP: the resources asked for and the readings taken. |
 | [Conpot](conpot.md) | Industrial control protocol: the request an attacker sent and the response the emulated device served. |
 | [Conpot Guardian](conpot-guardian.md) | Guardian AST tank-gauge emulation: the fuel inventory commands a scanner sends. |
 | [Conpot IEC104](conpot-iec104.md) | IEC 60870-5-104 substation emulation: telecontrol start/stop and interrogation commands. |

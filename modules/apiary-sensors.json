@@ -34,6 +34,11 @@
       "node": "sensor=true"
     },
     {
+      "name": "sensor-coap",
+      "path": "addons/coap/stack.yml",
+      "node": "sensor=true"
+    },
+    {
       "name": "sensor-conpot",
       "path": "addons/conpot/stack.yml",
       "node": "sensor=true"
@@ -259,6 +264,12 @@
       "public_port": 4443,
       "public_proto": "tcp",
       "proxy_protocol": true
+    },
+    {
+      "stack": "sensor-coap",
+      "node": "sensor=true",
+      "port": 19683,
+      "proto": "udp"
     },
     {
       "stack": "sensor-conpot",
@@ -824,6 +835,11 @@
       "cidr": "10.200.39.0/24"
     },
     {
+      "stack": "sensor-coap",
+      "network": "decoy",
+      "cidr": "10.200.79.0/24"
+    },
+    {
       "stack": "sensor-conpot",
       "network": "decoy",
       "cidr": "10.200.43.0/24"
@@ -987,21 +1003,21 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-canarytokens-adapter",
-      "digest": "sha256:16ee09ce91d18db7da650de220e0c3021b8e126fa5824dd496395f79d85fb1fc",
+      "digest": "sha256:d9ec6c8b5e72be78ddc3bcea724981bc9aa76f6b31282b9b486a25d4d4ae5e42",
       "stacks": [
         "canarytokens"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-canarytokens-http-router",
-      "digest": "sha256:801e9cbfae5e4383abfb0f42a93caadec7caaf35f8f9036250d6f8a98db248f8",
+      "digest": "sha256:c97a33897d20a18f89119fa27d24869d050410c96999686564f1c7cd0ac389b6",
       "stacks": [
         "canarytokens"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-canarytokens",
-      "digest": "sha256:3b3c22756635ee22dfc169b4b25564cad4ba5154aba218be39f8f1fa668e1e14",
+      "digest": "sha256:21c05d02e1c899b399dc441e6d15ec20b6e3af5140afe70a1db068186e53d7c9",
       "stacks": [
         "canarytokens"
       ]
@@ -1018,6 +1034,13 @@
       "digest": "sha256:526008dd6f3f950ba450d7ecfa6c18ebec3d1dfd2bcd690776535ac58161270c",
       "stacks": [
         "sensor-citrix"
+      ]
+    },
+    {
+      "name": "ghcr.io/xore-inc/honeypot-coap",
+      "digest": "sha256:153312c38adc545c1b6a80db93e96f9d417b6c0c80a5c83aa654a7b70317d6cc",
+      "stacks": [
+        "sensor-coap"
       ]
     },
     {
@@ -1192,6 +1215,7 @@
     "paths": [
       "/logs/api-honeypot/*.json",
       "/logs/canarytokens/*.json",
+      "/logs/coap/*.json",
       "/logs/dicompot/*.json",
       "/logs/dnp3/*.json",
       "/logs/endlessh/*.json",
@@ -1362,6 +1386,13 @@
       "roster": "enrich_line",
       "dir": "citrix-honeypot",
       "file": "citrix-honeypot.json"
+    },
+    {
+      "sensor": "coap",
+      "read_from": "raw",
+      "roster": "none",
+      "dir": "coap",
+      "file": "coap.json"
     },
     {
       "sensor": "conpot",
@@ -1947,6 +1978,123 @@
             "contains": {
               "field": "path",
               "value": "/vpns/"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "coap",
+      "status": "enabled",
+      "active": true,
+      "kind": "CoAP sensor",
+      "what": "CoAP: the resources asked for and the readings taken",
+      "protocols": [
+        "coap"
+      ],
+      "ports": [],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "method",
+          "field": "method",
+          "mono": true
+        },
+        {
+          "header": "path",
+          "field": "path",
+          "mono": true
+        },
+        {
+          "header": "response",
+          "field": "response",
+          "badge": "info"
+        },
+        {
+          "header": "request bytes",
+          "field": "req_bytes"
+        },
+        {
+          "header": "reply bytes",
+          "field": "resp_bytes"
+        }
+      ],
+      "artefacts": [],
+      "tops": [
+        {
+          "label": "paths asked for",
+          "field": "path"
+        },
+        {
+          "label": "methods",
+          "field": "method"
+        }
+      ],
+      "measures": [
+        {
+          "label": "resource discoveries",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "discovery"
+              ]
+            }
+          }
+        },
+        {
+          "label": "successful reads",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "read"
+              ]
+            }
+          }
+        },
+        {
+          "label": "missing resources",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "not_found"
+              ]
+            }
+          }
+        },
+        {
+          "label": "repeated datagrams",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "duplicate"
+              ]
+            }
+          }
+        },
+        {
+          "label": "write attempts",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "write_attempt"
+              ]
             }
           }
         }

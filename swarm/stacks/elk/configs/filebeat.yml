@@ -69,6 +69,7 @@ filebeat.inputs:
       # BEGIN GENERATED apiary-addon:filebeat-paths (scripts/apiary addon; edit addons/*/addon.yaml)
       - /logs/api-honeypot/*.json
       - /logs/canarytokens/*.json
+      - /logs/coap/*.json
       - /logs/dicompot/*.json
       - /logs/dnp3/*.json
       - /logs/endlessh/*.json

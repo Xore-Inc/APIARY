@@ -268,6 +268,14 @@ ROWS: list[dict[str, Any]] = [
         ),
     },
     {
+        "dir": "/logs/coap",
+        "globs": ["'coap.json.[0-9]*'"],
+        "writer": (
+            "apiary-sensors:addons/coap/images",
+            ["maxBytes", "func (l *logger) rotate()"],
+        ),
+    },
+    {
         "dir": "/logs/ipp-printer",
         "globs": ["'ipp-printer.json.[0-9]*'"],
         "writer": (

@@ -37,6 +37,8 @@ tcp 8443
 udp 500
 # sensor-citrix
 tcp 443
+# sensor-coap
+udp 19683
 # sensor-conpot
 tcp 102
 tcp 502
