@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"os"
 	"slices"
 	"strings"
@@ -10,12 +11,15 @@ import (
 // A UDP sensor behind the relay sees the relay's address for every visitor, so
 // it cannot give each one a share of its replies. For the ports named in
 // UDP_SOURCE_LIMIT_PORTS the relay does that: a source address, whatever ports
-// it uses, gets sourceRate datagrams a second (APIARY#5498). Other ports are
-// forwarded as before.
+// it uses, gets sourceRate datagrams a second and holds at most sourceSessions
+// sessions (APIARY#5498). Other ports are forwarded as before.
 const (
 	sourceRate  = 5
 	sourceBurst = 20
 	sourceTable = 4096
+	// A session lives for udpReplyWindow after its datagram, so the rate alone
+	// would let one address fill the session table (defaultUDPMaxSessions).
+	sourceSessions = 16
 )
 
 type sourceBucket struct {
@@ -56,4 +60,28 @@ func (l *sourceLimit) allow(source string, now time.Time) bool {
 	}
 	b.tokens--
 	return true
+}
+
+// makeRoomLocked closes this address's oldest sessions until it may open one
+// more. Called with f.mu held, on the new-session path of a limited port.
+func (f *udpForwarder) makeRoomLocked(source net.IP) {
+	for {
+		var oldestKey string
+		var oldest *udpSession
+		held := 0
+		for key, s := range f.sessions {
+			if !s.source.Equal(source) {
+				continue
+			}
+			held++
+			if oldest == nil || s.lastUse.Before(oldest.lastUse) {
+				oldestKey, oldest = key, s
+			}
+		}
+		if held < sourceSessions {
+			return
+		}
+		oldest.conn.Close()
+		delete(f.sessions, oldestKey)
+	}
 }
