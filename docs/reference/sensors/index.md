@@ -8,7 +8,7 @@ generated: true
 > [!NOTE]
 > This page is generated from the files `addons/*/addon.yaml` in apiary-sensors. Change that, not this page.
 
-30 sensors are switched on. Each one has a page with its ports, fields and limits.
+31 sensors are switched on. Each one has a page with its ports, fields and limits.
 
 | Sensor | What it records |
 | --- | --- |
@@ -37,6 +37,7 @@ generated: true
 | [IPP printer](ipp-printer.md) | IPP: the printer operations asked for, and the size and checksum of what was sent to print. |
 | [Mailoney](mailoney.md) | SMTP: the envelopes and messages spammers and relay testers send. |
 | [Multipot](multipot.md) | Low-interaction catch-all: the bytes a client sent before anything answered. |
+| [OPC UA server](opcua.md) | OPC UA: who asked which service, which nodes were browsed or read, and what was tried against them. |
 | [RDP honeypot](rdp-honeypot.md) | RDP: the first connection request, with the name the client claimed in its mstshash cookie (if any) and the security protocols it asked for; the sensor closes before any authentication. |
 | [SentryPeer](sentrypeer.md) | SIP / VoIP fraud probing: the SIP request exactly as it arrived. |
 | [Snare](snare.md) | Web front end of the tanner group (vendored snare). It ships no events itself: tanner classifies and records every request. |
