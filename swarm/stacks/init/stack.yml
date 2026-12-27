@@ -43,7 +43,7 @@ x-deploy: &deploy
 
 services:
   geoipupdate:
-    image: ghcr.io/xore-inc/honeypot-geoipupdate@sha256:4b48bd1a83515ea2be6060e2f28d8355febee83ffd22541a9e01069ecc10f4bc
+    image: ghcr.io/xore-inc/honeypot-geoipupdate@sha256:269e91e7f4af77e01e4034c0b2333d69b2481e31ef8e5d0742e4a6ac6c1a0990
     # The owner of the GeoIP folder on the host.
     user: "980:977"
     environment:
@@ -79,7 +79,7 @@ services:
         apiary.pause.reason: "periodic updater: pausing mid-write can leave a truncated GeoIP database"
 
   threat-cidrs-refresh:
-    image: ghcr.io/xore-inc/honeypot-threat-cidrs-refresh@sha256:4ff1313f6965526f1e6bbe75ccee0f4e22d8b2eb6ad78af7b4bb5b1c0e19ea3f
+    image: ghcr.io/xore-inc/honeypot-threat-cidrs-refresh@sha256:77ab605d618342e51d8f16d135528bb2cf0e0487d08279440c948dd5bee724bc
     environment:
       TZ: Europe/Berlin
       THREAT_INTEL_REFRESH_INTERVAL: "86400"
