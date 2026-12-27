@@ -88,7 +88,7 @@ services:
         apiary.pause.reason: "passive OS guess: a pause only leaves the os field empty in portbridge's connection log"
 
   portbridge:
-    image: ghcr.io/xore-inc/honeypot-vps-portbridge@sha256:dd64e4158eff46f18293e75bb721f7a6fb01602ef5108b93e457ac48a66afad2
+    image: ghcr.io/xore-inc/honeypot-vps-portbridge@sha256:cca9079202566da98183a696572877b204b5c0b17edceaafe4cc2296bca1c154
     networks: [hostnet]
     environment:
       - LISTEN_IP=0.0.0.0
