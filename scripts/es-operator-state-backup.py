@@ -149,6 +149,7 @@ DERIVED: tuple[tuple[str, str], ...] = (
         "rescanned from the payload stores by payload-inventory-worker",
     ),
     ("dashboard-payload-bytes-v1", "byte accounting derived from the same scan"),
+    ("dashboard-sources-v1", "counted from the events of ten days by the dashboard-rollups loop"),
     ("dashboard-static-analysis-v1", "a pure function of a payload's bytes, content-hash keyed"),
     ("dashboard-generated-reports-v1", "produced by the reporter from a report definition"),
     (

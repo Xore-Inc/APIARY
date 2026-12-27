@@ -107,6 +107,7 @@ into `homeserver/es-operator-state/` (and, from the on-host copy,
 |---|---|
 | `dashboard-payload-inventory-v1` | payload-inventory-worker, rescanning the payload stores |
 | `dashboard-payload-bytes-v1` | the same scan |
+| `dashboard-sources-v1` | the events of the last ten days, by the dashboard-rollups loop |
 | `dashboard-static-analysis-v1` | a pure function of a payload's bytes, content-hash keyed |
 | `dashboard-generated-reports-v1` | the reporter, from a report definition |
 | `dashboard-workbench-runs-v1` | re-running a recipe, which is itself backed up |
