@@ -2253,6 +2253,135 @@
       ]
     },
     {
+      "id": "opcua",
+      "status": "disabled",
+      "active": false,
+      "kind": "OPC UA server",
+      "what": "OPC UA: who asked which service, which nodes were browsed or read, and what was tried against them",
+      "protocols": [
+        "opcua"
+      ],
+      "ports": [],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "service",
+          "field": "operation",
+          "mono": true
+        },
+        {
+          "header": "status",
+          "field": "status",
+          "badge": "info"
+        },
+        {
+          "header": "items",
+          "field": "items"
+        },
+        {
+          "header": "bad items",
+          "field": "results_bad"
+        },
+        {
+          "header": "nodes",
+          "field": "node_ids",
+          "mono": true
+        },
+        {
+          "header": "client",
+          "field": "application_uri",
+          "mono": true
+        },
+        {
+          "header": "user",
+          "field": "username"
+        }
+      ],
+      "artefacts": [],
+      "tops": [
+        {
+          "label": "services asked for",
+          "field": "operation"
+        },
+        {
+          "label": "client programs",
+          "field": "application_uri"
+        },
+        {
+          "label": "nodes asked for",
+          "field": "node_ids"
+        },
+        {
+          "label": "user names",
+          "field": "username"
+        }
+      ],
+      "measures": [
+        {
+          "label": "requests",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "opcua_request"
+              ]
+            }
+          }
+        },
+        {
+          "label": "answered",
+          "match": {
+            "eq": {
+              "field": "status",
+              "values": [
+                "Good"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refused",
+          "match": {
+            "eq": {
+              "field": "status",
+              "values": [
+                "BadServiceUnsupported",
+                "BadUserAccessDenied",
+                "BadIdentityTokenRejected",
+                "BadTooManyOperations",
+                "BadTooManySessions",
+                "BadResponseTooLarge"
+              ]
+            }
+          }
+        },
+        {
+          "label": "items denied or unknown",
+          "match": {
+            "eq": {
+              "field": "item_status",
+              "values": [
+                "BadUserAccessDenied",
+                "BadNodeIdUnknown"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "rdp-honeypot",
       "status": "enabled",
       "active": true,
