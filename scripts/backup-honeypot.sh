@@ -125,10 +125,17 @@ fi
 # failed every run.
 cutoff=$(date -u -d "-${retention_days} days" +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -v-"${retention_days}"d +%Y%m%dT%H%M%SZ)
 cutoff_n=$(echo "$cutoff" | tr -d 'TZ')
+# A run of this script: a real folder (no link) named by exactly its stamp.
+# Nothing else under the backup root is kept or removed by the retention.
 stamp_number() {
-  _n=$(basename "$1" | tr -d 'TZ')
-  case $_n in '' | *[!0-9]*) return 1 ;; esac
-  echo "$_n"
+  _b=${1%/}
+  [ ! -L "$_b" ] || return 1
+  _b=${_b##*/}
+  case $_b in
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
+    *) return 1 ;;
+  esac
+  echo "$_b" | tr -d 'TZ'
 }
 # The newest good run is never removed, however old (#5453): several failed
 # nights in a row must not cost the last complete backup. A run from before the
@@ -143,7 +150,7 @@ done
 for old in "$backup_root"/*/; do
   old_n=$(stamp_number "$old") || continue
   [ "$old_n" -lt "$cutoff_n" ] && [ "$old" != "$keep" ] || continue
-  rm -rf "$old"
+  rm -rf -- "${old%/}"
 done
 
 # What the alarm for a failed run says beside the unit's name (#5453): a file

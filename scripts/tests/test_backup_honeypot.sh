@@ -434,6 +434,24 @@ run_with "$D22" KEYCLOAK_UP=1 FAIL_DUMP="$HEALTHY_DUMP"
 run_with "$D22"
 t "[ ! -d '$D22/backups/$LEGACY' ]"
 
+echo "# case 23: retention touches only its own run folders (#5453)"
+
+new_case x x 23
+D23="$TD/case23"
+GOOD=$(seed_stamp "$D23" 30)
+: >"$D23/backups/$GOOD/COMPLETE"
+# a link named like an old run and one named like a later run, a short number
+mkdir -p "$D23/elsewhere" "$D23/later" "$D23/backups/9" "$D23/backups/20200101"
+echo precious >"$D23/elsewhere/file"
+: >"$D23/later/COMPLETE"
+: >"$D23/backups/9/COMPLETE"
+ln -s "$D23/elsewhere" "$D23/backups/20200101T000000Z"
+ln -s "$D23/later" "$D23/backups/29990101T000000Z"
+run_with "$D23"
+t "[ -f '$D23/elsewhere/file' ] && [ -L '$D23/backups/20200101T000000Z' ]"
+t "[ -d '$D23/backups/$GOOD' ]"
+t "[ -d '$D23/backups/9' ] && [ -d '$D23/backups/20200101' ]"
+
 echo "----------------------------------------"
 if [ "$fails" -eq 0 ]; then
   echo "all checks passed"
