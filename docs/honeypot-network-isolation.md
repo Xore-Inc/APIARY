@@ -242,7 +242,9 @@ Two answers stay apart:
 | observed | `agrees` (as strict as reviewed, or stricter), `differs`, `unmeasured` | never |
 | disposition, only for a setting that differs or is below the baseline | `approved`, `review_due`, `expired`, `incomplete`, `none` | yes |
 
-A difference without a valid approval is a `FAIL`. A setting that is reviewed
+A difference without a valid approval is a `FAIL`. That includes a stricter
+stack that is merged but not deployed yet: deploy it, and the next audit agrees.
+A setting that is reviewed
 but weaker than the baseline is a `WARN` until it is approved. A worker with no
 running task, or an observation older than an hour, is `UNMEAS`. Workers
 with `replicas: 0` are counted apart.

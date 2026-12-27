@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -208,7 +209,8 @@ elif a[0] == "inspect":
 
 
 class AuditTest(unittest.TestCase):
-    def audit(self, **env) -> tuple[str, pathlib.Path]:
+    def audit(self, **env) -> tuple[str, int, pathlib.Path]:
+        """This section of the audit, its faults and the details file."""
         tmp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         (tmp / "bin").mkdir()
         (tmp / "bin/docker").write_text(FAKE_DOCKER)
@@ -240,10 +242,12 @@ class AuditTest(unittest.TestCase):
             timeout=120,
         ).stdout
         start = out.index("Workers against their reviewed")
-        return out[start : out.index("Host posture")], tmp / "state/details.json"
+        section = out[start : out.index("Host posture")]
+        faults = int(re.search(r"(\d+) fault\(s\)", out)[1])  # type: ignore[index]
+        return section, faults, tmp / "state/details.json"
 
     def test_the_public_part_has_totals_and_the_host_keeps_the_names(self):
-        out, details = self.audit()
+        out, _, details = self.audit()
         self.assertIn("FAIL    1 setting(s) differ", out)
         self.assertNotIn("secretname", out)
         self.assertNotIn("read_only_root", out)
@@ -253,10 +257,13 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(details.stat().st_mode & 0o777, 0o600)
 
     def test_no_stack_files_is_an_open_question(self):
+        _, with_a_difference, _ = self.audit()
         for checkouts in ("", "/nonexistent"):
-            out, _ = self.audit(APIARY_STACK_CHECKOUTS=checkouts)
+            out, faults, _ = self.audit(APIARY_STACK_CHECKOUTS=checkouts)
             self.assertIn("UNMEAS", out)
             self.assertNotIn("OK  ", out)
+            # Open, not a fault: the difference is the one fault more.
+            self.assertEqual(faults, with_a_difference - 1)
 
 
 if __name__ == "__main__":
