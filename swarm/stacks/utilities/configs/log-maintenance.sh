@@ -172,6 +172,7 @@ while true; do
   find /logs/dicompot -maxdepth 1 -name 'dicompot.json.[0-9]*' -mmin "+${json_retention_min}" -print -delete 2>/dev/null || true
   find /logs/dnp3 -maxdepth 1 -name 'dnp3.json.[0-9]*' -mmin "+${json_retention_min}" -print -delete 2>/dev/null || true
   find /logs/endlessh -maxdepth 1 -name 'endlessh.json.[0-9]*' -mmin "+${json_retention_min}" -print -delete 2>/dev/null || true
+  find /logs/ipp-printer -maxdepth 1 -name 'ipp-printer.json.[0-9]*' -mmin "+${json_retention_min}" -print -delete 2>/dev/null || true
   find /logs/canarytokens -maxdepth 1 -name 'canarytokens.json.[0-9]*' -mmin "+${json_retention_min}" -print -delete 2>/dev/null || true
   # #2826: elasticpot already self-rotates daily to elasticpot.json.<date>
   # (its own writer, not one of ours) -- the writer half exists, only the
