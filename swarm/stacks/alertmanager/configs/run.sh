@@ -49,13 +49,20 @@ if [ -n "${ALERT_SMTP_SMARTHOST:-}" ]; then
         headers:
           Subject: '{{ template "apiary.subject" . }}'
 YAML
-    printf '        smarthost: %s\n' "$(quoted "$ALERT_SMTP_SMARTHOST")"
-    printf '        from: %s\n' "$(quoted "$ALERT_SMTP_FROM")"
-    printf '        hello: %s\n' "$(quoted "${ALERT_SMTP_HELLO:-localhost}")"
     printf '        require_tls: %s\n' "$([ "${ALERT_SMTP_REQUIRE_TLS:-true}" = false ] && echo false || echo true)"
+    # One assignment each: a refused value stops the script there. Inside the
+    # argument list of printf it would only be left empty.
+    value=$(quoted "$ALERT_SMTP_SMARTHOST")
+    printf '        smarthost: %s\n' "$value"
+    value=$(quoted "$ALERT_SMTP_FROM")
+    printf '        from: %s\n' "$value"
+    value=$(quoted "${ALERT_SMTP_HELLO:-localhost}")
+    printf '        hello: %s\n' "$value"
     if [ -n "${ALERT_SMTP_USERNAME:-}" ]; then
-      printf '        auth_username: %s\n' "$(quoted "$ALERT_SMTP_USERNAME")"
-      printf '        auth_password_file: %s\n' "$(quoted "${ALERT_SMTP_PASSWORD_FILE:-/run/secrets/alert_smtp_password}")"
+      value=$(quoted "$ALERT_SMTP_USERNAME")
+      printf '        auth_username: %s\n' "$value"
+      value=$(quoted "${ALERT_SMTP_PASSWORD_FILE:-/run/secrets/alert_smtp_password}")
+      printf '        auth_password_file: %s\n' "$value"
     fi
   } >>"$config"
 fi

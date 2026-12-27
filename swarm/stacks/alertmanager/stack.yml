@@ -80,7 +80,7 @@ volumes:
 configs:
   run_sh:
     external: true
-    name: alertmanager_run_sh_v1
+    name: alertmanager_run_sh_v2
     x-apiary-file: ./configs/run.sh
   mail_tmpl:
     external: true
