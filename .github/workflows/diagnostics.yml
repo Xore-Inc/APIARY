@@ -182,6 +182,7 @@ jobs:
           dashboard_health_url=${DASHBOARD_HEALTH_URL:-http://$bind:19092/healthz}
           if curl -fsS --max-time 10 "$dashboard_health_url" >/dev/null 2>&1; then
             report "healthz: responding"
+            diag_row ok "dashboard healthz" "responding"
           else
             alert fault "dashboard healthz" "healthz: **unreachable** — the configured dashboard endpoint did not respond"
           fi
@@ -299,6 +300,7 @@ jobs:
               "dead_letters: \(.dead_letters)",
               "filebeat: \(.pipeline.state)",
               "unattributed_24h: \(.unattributed_24h)"'
+            diag_row ok "sensor -> Elasticsearch -> dashboard" "metrics available"
           else
             # The grant is in place and the helper ran, so this is the
             # pipeline's own answer and not a provisioning gap: the token is
@@ -344,6 +346,8 @@ jobs:
             report "\`$(basename "$latest")\`: last written ${age}s ago. Retained eve-*.json total: ${total} bytes."
             if [ "$age" -gt 900 ]; then
               alert fault "VPS Suricata mount" "\`$(basename "$latest")\` was last written ${age}s ago — over fifteen minutes old. Treat the Suricata feed as **stale**."
+            elif mountpoint -q "$suricata_dir"; then
+              diag_row ok "VPS Suricata mount" "mounted and fresh"
             fi
           else
             # Report-only, and deliberately not a second alert: when the mount
@@ -571,6 +575,8 @@ jobs:
               alert fault "VPS Suricata ruleset" "VPS: compiled suricata.rules is missing."
             elif printf '%s\n' "$vps_output" | grep -q 'over twelve hours old'; then
               alert fault "VPS Suricata ruleset" "VPS: compiled suricata.rules is over twelve hours old."
+            else
+              diag_row ok "VPS Suricata ruleset" "compiled within twelve hours"
             fi
           else
             # The sentinel never printed, so the report was not delivered. Every
@@ -637,6 +643,8 @@ jobs:
             if [ "$schedule_failed" -eq 1 ]; then
               exit 1
             fi
+          else
+            diag_row ok "Traefik origin certificate" "${days_left} days left"
           fi
 
       - name: OIDC discovery is reachable (#1225)
@@ -689,6 +697,8 @@ jobs:
               alert fault "OIDC discovery" "OIDC discovery at https://auth.\${DOMAIN}/realms/apiary/.well-known/openid-configuration returned $status from the VPS, not 200 -- a fresh dashboard container start will fail outright (newOIDCAuth requires this unconditionally at startup). See #1225."
             fi
             exit 1
+          else
+            diag_row ok "OIDC discovery" "answers 200"
           fi
 
       - name: Category ledger (#3312)
