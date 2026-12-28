@@ -144,6 +144,11 @@
       "node": "sensor=true"
     },
     {
+      "name": "sensor-opcua",
+      "path": "addons/opcua/stack.yml",
+      "node": "sensor=true"
+    },
+    {
       "name": "sensor-rdp",
       "path": "addons/rdp-honeypot/stack.yml",
       "node": "sensor=true"
@@ -755,6 +760,12 @@
       "proxy_protocol": true
     },
     {
+      "stack": "sensor-opcua",
+      "node": "sensor=true",
+      "port": 19840,
+      "proto": "tcp"
+    },
+    {
       "stack": "sensor-rdp",
       "node": "sensor=true",
       "port": 3389,
@@ -948,6 +959,11 @@
       "stack": "sensor-multipot",
       "network": "decoy",
       "cidr": "10.200.40.0/24"
+    },
+    {
+      "stack": "sensor-opcua",
+      "network": "decoy",
+      "cidr": "10.200.53.0/24"
     },
     {
       "stack": "sensor-rdp",
@@ -1162,6 +1178,13 @@
       ]
     },
     {
+      "name": "ghcr.io/xore-inc/honeypot-opcua",
+      "digest": "sha256:e2fed0c97abbc1de0d791dfcb76987b3a0990a55852c88912489812c6e481b65",
+      "stacks": [
+        "sensor-opcua"
+      ]
+    },
+    {
       "name": "ghcr.io/xore-inc/honeypot-rdp-honeypot",
       "digest": "sha256:256a18e3a47efa71fb8f2e82687eea71cd855e72ffa482a8bb4ac3fa2a82434a",
       "stacks": [
@@ -1219,7 +1242,8 @@
       "/logs/dicompot/*.json",
       "/logs/dnp3/*.json",
       "/logs/endlessh/*.json",
-      "/logs/ipp-printer/*.json"
+      "/logs/ipp-printer/*.json",
+      "/logs/opcua/*.json"
     ],
     "personas": [
       {
@@ -1328,6 +1352,15 @@
           "site_id": "meridian-legacy-infra",
           "asset_id": "web-legacy-04",
           "organization": "Meridian Retail Systems Ltd."
+        }
+      },
+      {
+        "path": "opcua/opcua.json",
+        "fields": {
+          "persona_id": "rheinwerk-water-intake-gw",
+          "site_id": "rheinwerk-intake",
+          "asset_id": "gw-intake-01",
+          "organization": "Rheinwerk Municipal Water"
         }
       },
       {
@@ -1534,6 +1567,13 @@
       "roster": "enrich_line",
       "dir": "multipot",
       "file": "multipot.json"
+    },
+    {
+      "sensor": "opcua",
+      "read_from": "raw",
+      "roster": "none",
+      "dir": "opcua",
+      "file": "opcua.json"
     },
     {
       "sensor": "rdp-honeypot",
@@ -3941,8 +3981,8 @@
     },
     {
       "id": "opcua",
-      "status": "disabled",
-      "active": false,
+      "status": "enabled",
+      "active": true,
       "kind": "OPC UA server",
       "what": "OPC UA: who asked which service, which nodes were browsed or read, and what was tried against them",
       "protocols": [
