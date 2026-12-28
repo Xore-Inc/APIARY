@@ -94,7 +94,7 @@ sep
 info "HTTP services on home server (10.8.0.2) — always expected up"
 # ============================================================
 
-# The dashboard (Xore-Inc/apiary-dashboard; #3749 retired dashboard-next on 19090)
+# The dashboard (Xore-Inc/apiary-dashboard)
 probe $WG $PORT_DASHBOARD "Dashboard (apiary-dashboard)"
 
 # EveBox (was 302 via Traefik — verify direct)
@@ -140,8 +140,7 @@ fi
 info "Diagnosing 502s: TCP-open-but-HTTP-broken"
 # ============================================================
 
-# One target since #3749 (dashboard-next on 19090 is gone); kept as a list so
-# another listener is one more word.
+# One target since #3749; kept as a list so another listener is one more word.
 specs=("$WG:$PORT_DASHBOARD:apiary-dashboard")
 for spec in "${specs[@]}"; do
   IFS=: read -r h p lbl <<<"$spec"
