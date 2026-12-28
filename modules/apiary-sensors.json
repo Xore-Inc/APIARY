@@ -1059,7 +1059,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-camera",
-      "digest": "sha256:a795f526cb26ddc56743b4bc3aa22654548c7741ee37e79634fe406e188d170f",
+      "digest": "sha256:cc06186f08866ee122069b11c7e81205bf1c6cc31a2c1cb6f4ce8e960d15db6a",
       "stacks": [
         "sensor-camera"
       ]
@@ -1120,7 +1120,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-cowrie",
-      "digest": "sha256:fabc72ef018839e2e928123e52607c90751799d3f9e00d26841b51e2aa2a4000",
+      "digest": "sha256:0799bcf0335e86ca8ffb61db4f1ed519cd9cc8f48c68b4018d70bf54c1806616",
       "stacks": [
         "sensor-cowrie"
       ]
