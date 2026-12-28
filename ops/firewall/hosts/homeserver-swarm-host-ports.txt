@@ -28,9 +28,13 @@ tcp 19220
 tcp 19389
 tcp 19800
 tcp 19880
+# sensor-camera
+tcp 19554
+tcp 19899
 # canarytokens
 tcp 19426
 udp 19354
+tcp 19643
 tcp 19427
 # sensor-cisco-asa
 tcp 8443
