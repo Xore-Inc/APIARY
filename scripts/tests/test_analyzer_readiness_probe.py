@@ -9,6 +9,7 @@ the guest-side unit and must never be what the probe waits for on the host.
 """
 
 import importlib.util
+import tempfile
 import unittest
 from datetime import UTC
 from pathlib import Path
@@ -273,6 +274,30 @@ class CapeAndWindowsRouteTests(unittest.TestCase):
             mock.patch.object(probe, "golden_eval", return_value=None),
         ):
             self.assertEqual(probe.guest_image_probe("win11"), {"ready": True, "reason": ""})
+
+
+class RunLayout(unittest.TestCase):
+    """#4673: a subfolder is offered only when every installed script takes it."""
+
+    def install(self, root, files):
+        for name, text in files.items():
+            path = Path(root) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    def test_ready_only_with_every_file_in_the_newer_version(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(probe, "LIBEXEC", root):
+            self.assertFalse(probe.run_layout_readiness()["linux-sandbox"]["ready"])
+            for needed in probe.RUN_LAYOUT_FILES.values():
+                self.install(root, needed)
+            report = probe.run_layout_readiness()
+            self.assertEqual(report["linux-sandbox"], {"ready": True, "reason": ""})
+            self.assertEqual(report["windows-sandbox"], {"ready": True, "reason": ""})
+            self.install(root, {"guest-runner.sh": "an older runner"})
+            report = probe.run_layout_readiness()
+            self.assertFalse(report["linux-sandbox"]["ready"])
+            self.assertIn("guest-runner.sh", report["linux-sandbox"]["reason"])
+            self.assertTrue(report["windows-sandbox"]["ready"])
 
 
 class CapeInetsimHealth(unittest.TestCase):
