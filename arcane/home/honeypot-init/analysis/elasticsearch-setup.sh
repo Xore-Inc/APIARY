@@ -2093,7 +2093,8 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-generated-reports" \
         "size_bytes": { "type": "long" },
         "created_at": { "type": "date" },
         "origin": { "type": "keyword" },
-        "pdf_base64": { "type": "binary" }
+        "pdf_base64": { "type": "binary" },
+        "evidence_json": { "type": "keyword", "index": false, "doc_values": false }
       }
     }
   }

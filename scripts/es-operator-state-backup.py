@@ -15,6 +15,7 @@ the ones written by a human through the dashboard, and by nobody else:
   * `dashboard-ip-block-v1`             the manual IP block list
   * `dashboard-reports-definitions-v1`  report definitions
   * `dashboard-workbench-recipes-v1`    analysis recipes (immutable revisions)
+  * `dashboard-workbench-run-notes-v1`  notes on sandbox and analysis runs
   * `dashboard-ml-anomaly-ack-v1`       operator acks/notes on ML anomalies
   * `dashboard-problem-reports-v1`      operator-submitted problem reports
 
@@ -131,6 +132,7 @@ LEDGER: tuple[tuple[str, str], ...] = (
         "report definitions singleton, operator-authored alongside config",
     ),
     ("dashboard-workbench-recipes-v1", "analysis recipes, one immutable document per id:revision"),
+    ("dashboard-workbench-run-notes-v1", "notes people wrote on a run; only written by a user"),
     ("dashboard-ml-anomaly-ack-v1", "operator acknowledgements and notes on ML anomalies"),
     ("dashboard-problem-reports-v1", "operator-submitted problem reports; append-only, no ILM"),
 )
@@ -150,6 +152,7 @@ DERIVED: tuple[tuple[str, str], ...] = (
     ),
     ("dashboard-payload-bytes-v1", "byte accounting derived from the same scan"),
     ("dashboard-static-analysis-v1", "a pure function of a payload's bytes, content-hash keyed"),
+    ("dashboard-port-demand-v1", "one count a day over the relay's connection records"),
     ("dashboard-generated-reports-v1", "produced by the reporter from a report definition"),
     (
         "dashboard-workbench-runs-v1",
