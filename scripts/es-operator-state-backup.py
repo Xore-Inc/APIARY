@@ -133,6 +133,10 @@ LEDGER: tuple[tuple[str, str], ...] = (
     ("dashboard-workbench-recipes-v1", "analysis recipes, one immutable document per id:revision"),
     ("dashboard-ml-anomaly-ack-v1", "operator acknowledgements and notes on ML anomalies"),
     ("dashboard-problem-reports-v1", "operator-submitted problem reports; append-only, no ILM"),
+    (
+        "dashboard-sensor-catalog-v1",
+        "the descriptions of add-ons from an additional source (docs/MODULES.md)",
+    ),
 )
 
 # Indices that mix operator state with what the pipeline writes: only the
