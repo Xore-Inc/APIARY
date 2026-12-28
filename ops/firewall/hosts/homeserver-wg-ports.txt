@@ -100,3 +100,6 @@ tcp 19590
 udp 19053
 # #4779: canarytokens switchboard DNS channel (the DNS-token zone, from the VPS IPv6 :53 bridge)
 udp 19354
+# sensor-cowrie behind a PROXY header (#3219); 19022 and 19023 stay for the way back
+tcp 19122
+tcp 19123

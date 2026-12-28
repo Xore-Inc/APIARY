@@ -230,6 +230,12 @@ spool carries the normalized options (`{"version":1,"route":"windows-sandbox",
   fresh readiness report says `guest_images["windows-sandbox"][<id>].ready`;
   a missing or stale report refuses it with the reason, as for network modes
   (`network_modes["windows-sandbox"]`, gated the same way as Linux and CAPE).
+- **Subfolder and working directory** (APIARY#4673, Windows and Linux
+  sandbox): `start_subfolder`, a folder below a start location in the guest
+  user's own folders, and `working_directory`, one of those folders (blank:
+  where the sample lies). Offered and accepted only while the readiness report
+  says `run_layout[<route>].ready`, that is when every installed sandbox script
+  takes them. `GET /api/v1/workbench/placement` previews both paths.
 - **Screenshots:** the runner writes `<job>.screenshots.png` (a contact
   sheet) and `<job>.screenshots.zip` (the frames) next to its result JSON.
   The importer stores them in `sandbox-export-artifacts-v1` as kinds

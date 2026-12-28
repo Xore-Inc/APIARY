@@ -16,6 +16,7 @@ the ones written by a human through the dashboard, and by nobody else:
   * `dashboard-reports-definitions-v1`  report definitions
   * `dashboard-workbench-recipes-v1`    analysis recipes (immutable revisions)
   * `dashboard-run-subscriptions-v1`    the filters accounts follow finished runs with
+  * `dashboard-workbench-run-notes-v1`  notes on sandbox and analysis runs
   * `dashboard-ml-anomaly-ack-v1`       operator acks/notes on ML anomalies
   * `dashboard-problem-reports-v1`      operator-submitted problem reports
 
@@ -133,8 +134,13 @@ LEDGER: tuple[tuple[str, str], ...] = (
     ),
     ("dashboard-workbench-recipes-v1", "analysis recipes, one immutable document per id:revision"),
     ("dashboard-run-subscriptions-v1", "the filters accounts follow finished runs with"),
+    ("dashboard-workbench-run-notes-v1", "notes people wrote on a run; only written by a user"),
     ("dashboard-ml-anomaly-ack-v1", "operator acknowledgements and notes on ML anomalies"),
     ("dashboard-problem-reports-v1", "operator-submitted problem reports; append-only, no ILM"),
+    (
+        "dashboard-sensor-catalog-v1",
+        "the descriptions of add-ons from an additional source (docs/MODULES.md)",
+    ),
 )
 
 # Indices that mix operator state with what the pipeline writes: only the
@@ -151,7 +157,9 @@ DERIVED: tuple[tuple[str, str], ...] = (
         "rescanned from the payload stores by payload-inventory-worker",
     ),
     ("dashboard-payload-bytes-v1", "byte accounting derived from the same scan"),
+    ("dashboard-sources-v1", "counted from the events of ten days by the dashboard-rollups loop"),
     ("dashboard-static-analysis-v1", "a pure function of a payload's bytes, content-hash keyed"),
+    ("dashboard-port-demand-v1", "one count a day over the relay's connection records"),
     ("dashboard-generated-reports-v1", "produced by the reporter from a report definition"),
     (
         "dashboard-workbench-runs-v1",

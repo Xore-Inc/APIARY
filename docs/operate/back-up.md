@@ -68,8 +68,10 @@ If something important is missing, the archive is still written, but the run fai
 | `dashboard-reports-definitions-v1` | Report settings |
 | `dashboard-workbench-recipes-v1` | Analysis recipes |
 | `dashboard-run-subscriptions-v1` | Which finished runs each account follows |
+| `dashboard-workbench-run-notes-v1` | Notes on analysis runs |
 | `dashboard-ml-anomaly-ack-v1` | Notes on anomalies |
 | `dashboard-problem-reports-v1` | Reported problems |
+| `dashboard-sensor-catalog-v1` | Descriptions of add-ons from an additional source |
 
 ## What isn't in it
 
@@ -81,6 +83,7 @@ If something important is missing, the archive is still written, but the run fai
 | `dashboard-payload-inventory-v1`, `dashboard-payload-bytes-v1`, `dashboard-static-analysis-v1` | Computed again from the captured files |
 | `dashboard-generated-reports-v1`, `dashboard-workbench-runs-v1` | Results you can produce again |
 | `dashboard-run-updates-v1` | The list of finished runs an account follows; it fills again |
+| `dashboard-port-demand-v1` | Counted every day from the captured connections |
 | `dashboard-bff-v1-*`, `dashboard-intelligence-archive-v1` | Sign-in log and outside lists |
 
 ## The passphrase

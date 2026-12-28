@@ -85,7 +85,9 @@
 # or script) it removes and builds again. The units retry a failed apply and
 # then raise the fleet's unit alarm (ops/alarms).
 #
-# Usage (root): home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE [TASKS_FILE]]] | rollback | status
+# `check` takes what apply takes, reads the lists and changes nothing.
+#
+# Usage (root): home-swarm-host-guard.sh apply|check PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE [TASKS_FILE]]] | rollback | status
 # Rows: `tcp 25` / `udp 69`, in TASKS_FILE `tcp 10.8.0.2 18083`, `udp dns 53` or `deny 10.8.0.3`; '#' comments. PORTS_FILE must name
 # the published (host) port of every swarm sensor service; scripts/check-swarm-stacks.py
 # fails a homeserver-pinned stack whose host-mode port is in neither
@@ -109,7 +111,41 @@ resolv_conf=${RESOLV_CONF:-/etc/resolv.conf}
 rules_version=scope-dnat-ipv6-input-4
 
 usage() {
-  echo 'usage: home-swarm-host-guard.sh apply PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE [TASKS_FILE]]]|rollback|status' >&2; exit 2
+  echo 'usage: home-swarm-host-guard.sh apply|check PORTS_FILE [LOOPBACK_FILE [BUILDER_FILE [TASKS_FILE]]]|rollback|status' >&2; exit 2
+}
+
+# Ports an installation added for add-ons of an additional source
+# (docs/MODULES.md), from additional-host-ports.txt beside the given list, or
+# from ADDITIONAL_PORTS. Prints the list to apply: the given one, or both
+# together in $2. A row outside the numbers kept for these add-ons is left out
+# and named: it must not keep the platform's own rows from being applied.
+additional_rows() {
+  bad=0
+  while read -r proto port extra || [ -n "$proto" ]; do
+    case "$proto" in '' | '#'*) continue ;; esac
+    case "$proto $port" in
+      'tcp 197'[0-4][0-9] | 'udp 197'[0-4][0-9])
+        if [ -z "$extra" ]; then
+          echo "$proto $port"
+          continue
+        fi
+        ;;
+    esac
+    echo "additional port row left out: $proto $port $extra" >&2
+    bad=1
+  done <"$1"
+  return "$bad"
+}
+
+with_additional() {
+  extra_file=${ADDITIONAL_PORTS:-$(dirname "$1")/additional-host-ports.txt}
+  if [ -e "$extra_file" ]; then
+    { cat "$1" && echo; } >"$2" || return 2
+    additional_rows "$extra_file" >>"$2" || [ "$action" = apply ] || return 2
+    echo "$2"
+  else
+    echo "$1"
+  fi
 }
 
 validate() {
@@ -246,8 +282,9 @@ remove_chains() {
 }
 
 [ "$#" -ge 1 ] || usage
-case "$1" in
-  apply)
+action=$1
+case "$action" in
+  apply | check)
     { [ "$#" -ge 2 ] && [ "$#" -le 5 ] && [ -r "$2" ]; } || {
       echo 'readable port list required' >&2; exit 2
     }
@@ -263,18 +300,21 @@ case "$1" in
     if [ -n "$tasks" ] && [ ! -r "$tasks" ]; then
       echo "task list $tasks is not readable" >&2; exit 2
     fi
-    validate "$2"
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    ports=$(with_additional "$2" "$work/ports")
+    validate "$ports"
     [ -z "$loopback" ] || validate "$loopback"
     [ -z "$builder" ] || validate "$builder"
     if [ -n "$tasks" ]; then
-      resolved=$(mktemp)
-      trap 'rm -f "$resolved"' EXIT
+      resolved="$work/tasks"
       resolve_tasks "$tasks" >"$resolved" || exit 2
       tasks=$resolved
       validate_tasks "$tasks"
     fi
+    [ "$action" = apply ] || exit 0
     checksum=$({
-      cat "$2"
+      cat "$ports"
       echo "$rules_version"
       if [ -n "$loopback" ]; then
         echo loopback
@@ -349,7 +389,7 @@ case "$1" in
         -m limit --limit 6/min -j LOG --log-prefix "apiary-swarm-host: " --log-level 4
       iptables -w -A "$chain" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
         -m conntrack --ctstate DNAT -j DROP
-    done <"$2"
+    done <"$ports"
     iptables -w -A "$chain" -m comment --comment "$checksum" -j RETURN
     if [ -n "$loopback$builder$tasks" ]; then
       # Swarm tasks arrive on docker_gwbridge, without DNAT, as host INPUT.

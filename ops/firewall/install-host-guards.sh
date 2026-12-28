@@ -59,6 +59,7 @@ done
 systemctl daemon-reload
 for unit in "${units[@]}"; do
   systemctl enable "$unit.service"
-  systemctl restart "$unit.service"
+  # Not a restart: its stop would take the rules down until the start.
+  systemctl reload-or-restart "$unit.service"
   systemctl is-active "$unit.service"
 done

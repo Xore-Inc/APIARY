@@ -323,6 +323,7 @@
       "indices": [
         {
           "names": [
+            "dashboard-sources-v1",
             "decoy-check-v1-*",
             "honeypot-v2-*",
             "huginn-v1-*",
@@ -333,6 +334,21 @@
           ],
           "privileges": [
             "read",
+            "view_index_metadata"
+          ]
+        }
+      ]
+    },
+    "apiary_addon_catalog": {
+      "cluster": [],
+      "indices": [
+        {
+          "names": [
+            "dashboard-sensor-catalog-v1"
+          ],
+          "privileges": [
+            "create_index",
+            "index",
             "view_index_metadata"
           ]
         }
@@ -673,6 +689,13 @@
         "apiary_freshness"
       ],
       "consumer": "sensor-freshness-watch (host timer, #4184)",
+      "host_curlrc": true
+    },
+    "apiary-addon-catalog": {
+      "roles": [
+        "apiary_addon_catalog"
+      ],
+      "consumer": "scripts/additional_addons.py: the catalogue row of an additional add-on",
       "host_curlrc": true
     },
     "apiary-payload-store": {

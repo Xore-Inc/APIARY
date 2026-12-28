@@ -14,7 +14,7 @@ Canarytokens: which planted token fired, and what the trigger carried.
 
 | Topic | Value |
 | --- | --- |
-| Protocols | HTTP, DNS |
+| Protocols | HTTP, HTTPS, DNS |
 | Swarm stack | `canarytokens` |
 | Events are stored in | `honeypot-v2-*` |
 
@@ -25,6 +25,7 @@ Canarytokens: which planted token fired, and what the trigger carried.
 | No port of its own | 19426 | 8082 | Doesn't apply |
 | No port of its own | 19354 | 5354 | Doesn't apply |
 | No port of its own | 19427 | 8083 | Doesn't apply |
+| No port of its own | 19643 | 6443 | Doesn't apply |
 
 ## What it records
 
