@@ -31,6 +31,13 @@ already worked) and stay local files. Their paths are overridable through
 above apply to the compose deployment. config/users have no path override
 any more — they always live in Elasticsearch at the index/doc-id pair above.
 
+`DASHBOARD_AUDIT_KEEP_FILES` (1 to 100, default 1) says how many rotated 8 MiB
+files of the audit log are kept, and so how far back it goes; both backend
+services carry the same value in `stacks/backend-api/stack.yml`
+([apiary-backend](https://github.com/Xore-Inc/apiary-backend/blob/main/stacks/backend-api/README.md#audit-trail)).
+Whether records reach the disk is in `health` of `GET /api/v1/audit`, for
+administrators.
+
 ## Metrics
 
 There are no settings-specific metrics. The `honeypot_settings_*` gauges this
@@ -61,7 +68,9 @@ than serving defaults, and writes fail the same way. The only default-shaped
 response is a genuinely fresh install with no document yet, which returns
 `{"revision": 0, "payload": {}}`. Every accepted write lands in
 `dashboard-audit.jsonl` (rotated at 8 MiB, one generation kept) with the prior
-revision in `dashboard-config-history.jsonl`.
+revision in `dashboard-config-history.jsonl`. A record of the action log is
+deleted one year after it was written; the health answer of the log says so
+(`keep_days`) and counts what it deleted (`pruned`).
 
 ## Backup
 

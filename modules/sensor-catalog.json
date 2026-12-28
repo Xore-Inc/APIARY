@@ -182,6 +182,147 @@
       ]
     },
     {
+      "id": "camera",
+      "status": "enabled",
+      "active": true,
+      "kind": "Network camera",
+      "what": "Camera: the ONVIF operations asked for, the RTSP requests, and how much media each play sent",
+      "protocols": [
+        "rtsp",
+        "onvif"
+      ],
+      "ports": [],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "method",
+          "field": "method",
+          "mono": true
+        },
+        {
+          "header": "operation",
+          "field": "operation",
+          "mono": true
+        },
+        {
+          "header": "status",
+          "field": "status",
+          "badge": "info"
+        },
+        {
+          "header": "user",
+          "field": "username"
+        },
+        {
+          "header": "media bytes sent",
+          "field": "media_bytes"
+        },
+        {
+          "header": "receiver reports",
+          "field": "receiver_reports"
+        }
+      ],
+      "artefacts": [],
+      "tops": [
+        {
+          "label": "ONVIF operations",
+          "field": "operation"
+        },
+        {
+          "label": "client programs",
+          "field": "user_agent"
+        },
+        {
+          "label": "user names",
+          "field": "username"
+        },
+        {
+          "label": "paths asked for",
+          "field": "path"
+        }
+      ],
+      "measures": [
+        {
+          "label": "stream addresses handed out",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "stream_uri"
+              ]
+            }
+          }
+        },
+        {
+          "label": "streams described",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "describe"
+              ]
+            }
+          }
+        },
+        {
+          "label": "plays started",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "play"
+              ]
+            }
+          }
+        },
+        {
+          "label": "plays that sent pictures",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "media"
+              ]
+            }
+          }
+        },
+        {
+          "label": "still pictures sent",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "snapshot"
+              ]
+            }
+          }
+        },
+        {
+          "label": "changes refused",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "write_attempt"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "canarytokens",
       "status": "enabled",
       "active": true,
@@ -189,11 +330,13 @@
       "what": "Canarytokens: which planted token fired, and what the trigger carried",
       "protocols": [
         "http",
+        "https",
         "dns"
       ],
       "ports": [],
       "ingress": [
-        "traefik"
+        "traefik",
+        "portbridge"
       ],
       "attribution": [],
       "ingest": {
@@ -422,11 +565,18 @@
       "protocols": [
         "coap"
       ],
-      "ports": [],
+      "ports": [
+        {
+          "proto": "udp",
+          "port": 5683
+        }
+      ],
       "ingress": [
         "portbridge"
       ],
-      "attribution": [],
+      "attribution": [
+        "tunnel-join"
+      ],
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
@@ -1042,7 +1192,7 @@
         "portbridge"
       ],
       "attribution": [
-        "tunnel-join"
+        "proxy-protocol"
       ],
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
@@ -1982,11 +2132,18 @@
       "protocols": [
         "ipp"
       ],
-      "ports": [],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 631
+        }
+      ],
       "ingress": [
         "portbridge"
       ],
-      "attribution": [],
+      "attribution": [
+        "proxy-protocol"
+      ],
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
@@ -2371,8 +2528,8 @@
     },
     {
       "id": "opcua",
-      "status": "disabled",
-      "active": false,
+      "status": "enabled",
+      "active": true,
       "kind": "OPC UA server",
       "what": "OPC UA: who asked which service, which nodes were browsed or read, and what was tried against them",
       "protocols": [

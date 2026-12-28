@@ -55,6 +55,13 @@ redef ignore_checksums = T;
 @load packages
 @load policy/tuning/json-logs
 @load policy/protocols/conn/community-id-logging
+
+# #4654: capture_loss.log, an estimate every 15 minutes of TCP bytes that were
+# acknowledged but never seen. Its records go to capture-stats-v1-*.
+@load policy/misc/capture-loss
+# Its notices would be events: a Zeek that hears nothing would write one every
+# interval and read as alive. The records themselves say the same thing.
+redef Notice::ignored_types += { CaptureLoss::Too_Little_Traffic, CaptureLoss::Too_Much_Loss };
 @load base/files/hash
 
 # Deliberately NOT loaded here, unlike the VPS sensor:

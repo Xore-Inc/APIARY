@@ -149,11 +149,24 @@ Parent runs live as documents in `dashboard-workbench-runs-v1`. The idempotency 
 
 Child lifecycle states are `queued`, `claimed`, `running`, `completed`, `skipped`, `failed`, `timed_out`, and `cancelled`. Polling reconciles request markers, existing worker status files, and native result timestamps. One failed child produces a `partial` parent when another child completed, and every completed child links to its native escaped result.
 
+Every attempt of a child keeps its own record in the run's `attempt_log` (#4697): when it was asked for, admitted, started and finished, how it ended and why, and the outcome of the clean-up after it. A retry adds a record and never overwrites the one before. The runner writes a receipt after its reset ([run targets](https://github.com/Xore-Inc/apiary-sandbox/blob/main/docs/sandbox/run-targets.md)); the reconcile reads it and files the clean-up as passed, failed or, without a receipt after an hour, not measured. `cleanup_pending` marks runs that still wait for one. Nothing waits for the receipt: a result is shown as soon as it is there. Clean-up outcomes aren't part of a shared report. `GET /api/v1/analysis/performance` reads waiting, running and total times from these records.
+
 The sandbox routes (`linux-sandbox`, `windows-sandbox`, `windows-ghosts`, `browser-check`) detonate one request at a time on their host (#4621). While the host is running another run of the same route, a child still waiting for it keeps both deadlines ahead of the present: its maximum queue age and its analysis timeout only count while the host is free for it, and its reason says what it waits behind ("it is running another run of this route, N more waiting"). The first time the host is seen working on the child itself, `started_at` is set and the analysis timeout counts from there. A waiting child stops being held this way six hours after it was created, so a marker a crashed worker left behind cannot keep it open. When a child does exceed its queue age, the reconcile also removes its `{sha256}.request` marker, as a cancel does, so the host does not detonate a sample the run has already given up on. Where the reconcile may not write, in the worker, the `workbench-withdraw` loop of the mounted service removes the marker within about a minute (apiary-backend#166).
 
 The real-network modes (`tor`, `guarded`, `proxy`) share one egress gateway across the Linux and Windows routes, so only one such run goes out at a time (#4641). The host holds back a real-network request while the other route has the gateway: the Linux worker keeps it in `inbox/queued`, and the Windows drain leaves the `.request` unclaimed. The reconcile paces such a child the same way, with the reason "waiting for the egress gateway: the other sandbox route is running a run", and the same six-hour cap. `netgw.py up` makes the busy check and the gateway start a single step under `/run/lock/honeypot-netgw-egress.lock`. `--wait-busy` covers two routes that start at the same moment.
 
 Runs nobody is viewing are reconciled by the `workbench-reconcile` worker loop (#1801), which runs in `backend-worker` on the homeserver (moved out of `backend-service-mounted` in #3685, so the mounted HTTP API can later move off the spool host). It mounts the analyzer spools read-only, never writes or moves markers, and writes only `dashboard-workbench-runs-v1`. Marker removal stays in the mounted service: on cancel by the API, and for runs that ended while waiting by its `workbench-withdraw` loop.
+
+### Following finished runs
+
+An account can save a filter and gets every run that finishes from then on and fits it in an inbox of its own (#4705). A filter names a sample, a file type, an analyzer, an outcome and a tag; an empty field asks for any. It covers the account's own runs, or every account's runs for an administrator. An account follows at most 20 filters.
+
+- **When.** The write that finishes a run also marks it (`updates_due`), and the backend hands it over at once. Nothing asks for new runs at intervals. If a process ends between the two, the `workbench-reconcile` loop finds the mark after a minute, delivers it and logs a warning. A mark older than five minutes is shown as "Delayed".
+- **What counts as news.** A run that finishes, one that ends in another way or after a retry, and a finished run that is given the tag a filter asks for. The same news is never delivered twice.
+- **From when.** From the moment of saving. A new filter and the end of a pause start anew; what finished in between isn't delivered.
+- **Rights.** An update only names its run. Each time the inbox is read, the runs are looked up with the caller's rights of that moment, so a run the caller may no longer open is missing from the list and from the numbers.
+
+The filters are in `dashboard-run-subscriptions-v1` and are part of the essentials backup. The updates are in `dashboard-run-updates-v1`, are removed after 90 days and aren't backed up. The backend routes are `/api/v1/workbench/subscriptions` and below. Saving, changing and removing a filter and marking updates as read are in the audit log.
 
 `/payload-workbench/results` is the owner-isolated cross-payload review surface. It reconciles retained runs before rendering, summarizes active/completed/partial/failed states, supports bounded server-side search by hash, recipe, analyzer, or state, and links every child to its canonical native report when one exists. Retry and cancellation remain on the selected payload's workbench page so operational mutations stay contextual.
 
@@ -217,6 +230,12 @@ spool carries the normalized options (`{"version":1,"route":"windows-sandbox",
   fresh readiness report says `guest_images["windows-sandbox"][<id>].ready`;
   a missing or stale report refuses it with the reason, as for network modes
   (`network_modes["windows-sandbox"]`, gated the same way as Linux and CAPE).
+- **Subfolder and working directory** (APIARY#4673, Windows and Linux
+  sandbox): `start_subfolder`, a folder below a start location in the guest
+  user's own folders, and `working_directory`, one of those folders (blank:
+  where the sample lies). Offered and accepted only while the readiness report
+  says `run_layout[<route>].ready`, that is when every installed sandbox script
+  takes them. `GET /api/v1/workbench/placement` previews both paths.
 - **Screenshots:** the runner writes `<job>.screenshots.png` (a contact
   sheet) and `<job>.screenshots.zip` (the frames) next to its result JSON.
   The importer stores them in `sandbox-export-artifacts-v1` as kinds

@@ -54,7 +54,8 @@ Everything lives on the homeserver under `/etc/apiary/es-security` (root,
 
 `/etc/apiary/es-clients/<user>.curlrc` (root 0600) holds the credential of the
 host tools that call curl with `-K` (the operator-state export, the GPU queue,
-the freshness watch, the payload store sync, the LLM benchmark's suite
+the freshness watch, the payload store sync, the catalogue rows of additional
+add-ons (`apiary-addon-catalog`: writes that one index only), the LLM benchmark's suite
 builders (`apiary-llm-bench`, read-only), the doc-count watch's root helper
 (`apiary-doc-count-watch`: counts and ILM state only, #4321), `apiary-admin`).
 
@@ -94,6 +95,21 @@ sessions behind the VPS OIDC gateway are Kibana's anonymous provider, user
 ILM and SLM run with the security headers of whoever last PUT the policy, so
 `hp-elasticsearch-setup` (user `apiary-es-setup`) re-PUTs them after the
 switch.
+
+### Measured privileges (#4693)
+
+`tests/elasticsearch/test_role_privileges.py` starts the image the stack file
+names, provisions it with the script above and asks Elasticsearch what every
+account holds. The answers must equal
+`tests/elasticsearch/role_expectations.json`: listed means granted, everything
+else means refused, so change both files together. It also reads the event data
+stream as the reading accounts before and after a rollover, and checks that it
+notices a widened grant, a removed one and an account it cannot ask.
+
+It prints counts and revisions only; `APIARY_PRIVILEGE_DETAIL=<file>` writes
+the differences to a file. An account or check that could not be measured is
+`unmeasured` and fails the run. There is no document or field filtering in the
+matrix, so none is measured. The superuser account is not measured.
 
 ## How consumers connect
 

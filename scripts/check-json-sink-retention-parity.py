@@ -268,6 +268,14 @@ ROWS: list[dict[str, Any]] = [
         ),
     },
     {
+        "dir": "/logs/opcua",
+        "globs": ["'opcua.json.[0-9]*'"],
+        "writer": (
+            "apiary-sensors:addons/opcua/images",
+            ["max_bytes", "def _rotate(self)"],
+        ),
+    },
+    {
         "dir": "/logs/coap",
         "globs": ["'coap.json.[0-9]*'"],
         "writer": (
@@ -566,7 +574,13 @@ EXEMPT: dict[str, str | dict[str, Any]] = {
 # 008be5ebb451467ca9c76763717bc75916e3fcac) ignores SIGHUP outright
 # (src/signal_handler.c's signal(SIGHUP, SIG_IGN)) and has no reopen/logrotate
 # knob anywhere, so the collapse-to-SIGHUP shortcut does not apply here.
-KNOWN_UNCOVERED: dict[str, tuple[str, str]] = {}
+KNOWN_UNCOVERED: dict[str, tuple[str, str]] = {
+    "/logs/camera": (
+        "#4480",
+        "the stack is not deployed yet, its image has no digest; the pruner's line and the row "
+        "above come with its first deploy.",
+    ),
+}
 
 # #2882: sinks that live in a named Docker volume rather than a
 # /opt/stacks/apiary/logs/<dir> bind mount are architecturally invisible to

@@ -19,6 +19,8 @@ RestartSec=10
 Environment=HUB_ADDR=10.8.0.3
 # The empty argument: precision has no loopback-only list.
 ExecStart=/usr/local/libexec/apiary-home-swarm-host-guard apply /etc/apiary/precision-swarm-host-ports.txt "" /etc/apiary/precision-swarm-builder-ports.txt
+# A changed list: rebuilds the rules without the stop that would take them down first.
+ExecReload=/usr/local/libexec/apiary-home-swarm-host-guard apply /etc/apiary/precision-swarm-host-ports.txt "" /etc/apiary/precision-swarm-builder-ports.txt
 ExecStop=/usr/local/libexec/apiary-home-swarm-host-guard rollback
 
 [Install]

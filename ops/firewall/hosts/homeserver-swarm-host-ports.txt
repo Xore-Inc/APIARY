@@ -28,9 +28,13 @@ tcp 19220
 tcp 19389
 tcp 19800
 tcp 19880
+# sensor-camera
+tcp 19554
+tcp 19899
 # canarytokens
 tcp 19426
 udp 19354
+tcp 19643
 tcp 19427
 # sensor-cisco-asa
 tcp 8443
@@ -60,10 +64,10 @@ tcp 1502
 tcp 2102
 tcp 2502
 # sensor-cowrie
-tcp 19022
-tcp 19023
 tcp 19122
 tcp 19123
+tcp 19022
+tcp 19023
 # sensor-dicompot
 tcp 11112
 # sensor-dionaea
@@ -113,6 +117,8 @@ tcp 19143
 tcp 19180
 tcp 19257
 tcp 19555
+# sensor-opcua
+tcp 19840
 # sensor-rdp
 tcp 3389
 # sensor-sentrypeer

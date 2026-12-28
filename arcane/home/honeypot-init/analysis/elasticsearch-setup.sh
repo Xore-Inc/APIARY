@@ -283,6 +283,15 @@ fi
 # the per-row verdict and the MISP / OTX "pulse" a row came from. Safe to repeat.
 curl -fsS -X PUT "$es_url/apiary-knowledge-ioc-v1/_mapping" -H 'Content-Type: application/json' \
   --data-binary '{"properties": {"network": {"type": "ip_range"}, "sha256": {"type": "keyword"}, "domain": {"type": "keyword"}, "ja3": {"type": "keyword"}, "cert_sha1": {"type": "keyword"}, "verdict": {"type": "keyword"}, "pulse_id": {"type": "keyword"}, "pulse_name": {"type": "keyword", "ignore_above": 512}, "pulse_author": {"type": "keyword"}, "pulse_url": {"type": "keyword", "ignore_above": 1024}}}' >/dev/null
+# #4706: whether the list takes an entry off when it is no longer true.
+curl -fsS -X PUT "$es_url/apiary-knowledge-ioc-v1/_mapping" -H 'Content-Type: application/json' \
+  --data-binary '{"properties": {"maintained": {"type": "boolean"}}}' >/dev/null
+# #4706: what such a list took off, for 90 days and for the reputation page
+# only: no enrich policy reads it, so nothing here marks an event.
+if ! curl -fs -o /dev/null "$es_url/apiary-knowledge-ioc-ended-v1"; then
+  curl -fsS -X PUT "$es_url/apiary-knowledge-ioc-ended-v1" -H 'Content-Type: application/json' \
+    --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}, "mappings": {"dynamic": false, "properties": {"source": {"type": "keyword"}, "type": {"type": "keyword"}, "value": {"type": "keyword", "ignore_above": 2048}, "network": {"type": "ip_range"}, "sha256": {"type": "keyword"}, "domain": {"type": "keyword"}, "verdict": {"type": "keyword"}, "ended_at": {"type": "date"}, "ended_in": {"type": "keyword"}}}}' >/dev/null
+fi
 # Lookup-service results (AbuseIPDB, GreyNoise, CrowdSec, VirusTotal, Hybrid
 # Analysis, URLScan, OTX, Pulsedive, Shodan InternetDB, MalShare), one row per
 # source and indicator, written by upstream-reputation-feeds.py load.
@@ -1434,6 +1443,33 @@ curl -fsS -X PUT "$es_url/_index_template/extracted-files" \
 }
 JSON
 
+# #4654: capture telemetry (Suricata's cumulative counters, Zeek's capture_loss
+# records), read by the backend's capture-loss windows. Monthly indices and no
+# default pipeline: these are measurements of the collectors, not events.
+curl -fsS -X PUT "$es_url/_index_template/capture-stats" \
+  -H 'Content-Type: application/json' \
+  --data-binary @- <<'JSON'
+{
+  "index_patterns": ["capture-stats-v1-*"],
+  "priority": 470,
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "suricata-60d",
+      "index.number_of_replicas": 0,
+      "index.mapping.total_fields.limit": 100
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "logset": { "type": "keyword" },
+        "zeek_log": { "type": "keyword" }
+      }
+    }
+  }
+}
+JSON
+
 # APIARY#4522: canarytoken benchmark fires (filebeat.yml routes a line with
 # honeypot.self_test here instead of honeypot-v2-*). Same honeypot.* shape as
 # a real fire, kept apart so no alert or statistic reads it. No default
@@ -2066,7 +2102,8 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-generated-reports" \
         "size_bytes": { "type": "long" },
         "created_at": { "type": "date" },
         "origin": { "type": "keyword" },
-        "pdf_base64": { "type": "binary" }
+        "pdf_base64": { "type": "binary" },
+        "evidence_json": { "type": "keyword", "index": false, "doc_values": false }
       }
     }
   }
@@ -2169,6 +2206,15 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
         "archived_at": { "type": "date" },
         "archived_by": { "type": "keyword" },
         "tag_log": { "type": "object", "enabled": false },
+        "attempt_log": { "type": "object", "enabled": false },
+        "cleanup_pending": { "type": "boolean" },
+        "updates_due": {
+          "properties": {
+            "at": { "type": "date" },
+            "outcome": { "type": "boolean" },
+            "tags": { "type": "keyword" }
+          }
+        },
         "children": {
           "properties": {
             "analyzer_id": { "type": "keyword" },
@@ -2209,13 +2255,57 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
 # apiary-dashboard#607: the archive flag, added after the index first existed.
 # APIARY#4399: tag_log, the run tags with their history; kept in the document
 # and never searched, so it is not indexed (a label that looks like a date must
-# not decide the field's type). A mapping update only adds properties, so this
+# not decide the field's type). APIARY#4697: attempt_log, one record per attempt,
+# is kept the same way. APIARY#4705: updates_due, what the followers of a finished
+# run are not told of yet. A mapping update only adds properties, so this
 # is safe to repeat; an index that does not exist yet takes them from the
 # template above.
 if curl -fsS -o /dev/null "$es_url/dashboard-workbench-runs-v1"; then
   curl -fsS -X PUT "$es_url/dashboard-workbench-runs-v1/_mapping" -H 'Content-Type: application/json' \
-    --data-binary '{"properties": {"archived": {"type": "boolean"}, "archived_at": {"type": "date"}, "archived_by": {"type": "keyword"}, "tag_log": {"type": "object", "enabled": false}}}' >/dev/null
+    --data-binary '{"properties": {"archived": {"type": "boolean"}, "archived_at": {"type": "date"}, "archived_by": {"type": "keyword"}, "tag_log": {"type": "object", "enabled": false}, "attempt_log": {"type": "object", "enabled": false}, "cleanup_pending": {"type": "boolean"}, "updates_due": {"properties": {"at": {"type": "date"}, "outcome": {"type": "boolean"}, "tags": {"type": "keyword"}}}}}' >/dev/null
 fi
+
+# APIARY#4705: the filters an account follows finished runs with, and its inbox
+# of the runs that matched. The backend removes updates after 90 days; an
+# account's filters stay until it removes them.
+curl -fsS -X PUT "$es_url/_index_template/dashboard-run-subscriptions" \
+  -H 'Content-Type: application/json' \
+  --data-binary '{
+  "index_patterns": ["dashboard-run-subscriptions-v1"],
+  "priority": 460,
+  "template": {
+    "settings": { "index.number_of_replicas": 0, "index.refresh_interval": "1s" },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "id": { "type": "keyword" },
+        "owner": { "type": "keyword" },
+        "paused": { "type": "boolean" },
+        "created_at": { "type": "date" }
+      }
+    }
+  }
+}' >/dev/null
+curl -fsS -X PUT "$es_url/_index_template/dashboard-run-updates" \
+  -H 'Content-Type: application/json' \
+  --data-binary '{
+  "index_patterns": ["dashboard-run-updates-v1"],
+  "priority": 460,
+  "template": {
+    "settings": { "index.number_of_replicas": 0, "index.refresh_interval": "1s" },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "id": { "type": "keyword" },
+        "owner": { "type": "keyword" },
+        "subscription_id": { "type": "keyword" },
+        "run_id": { "type": "keyword" },
+        "due_at": { "type": "date" },
+        "delivered_at": { "type": "date" }
+      }
+    }
+  }
+}' >/dev/null
 
 # Payload Workbench recipes (#405 follow-up, workbench_es.go): each revision
 # is its own immutable ES document keyed "<id>:<revision>" and written with

@@ -23,7 +23,6 @@ BRIDGES = {
     "socat-hp-canarytokens": ("canarytokens", "proxy", 8083, 19427),
     "socat-hp-hellpot": ("hellpot", "proxy", 8084, 8090),
     "socat-hp-galah": ("galah", "proxy", 8085, 8890),
-    "socat-hp-dashboard-next": ("dashboard-next", "dashboard", 8092, 19092),
     # Traefik reaches this one as tasks.dashboard, so it has no alias (#3869).
     "dashboard": ("dashboard", "dashboard", 8092, 19092),
 }

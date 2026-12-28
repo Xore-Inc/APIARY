@@ -17,6 +17,8 @@ RemainAfterExit=yes
 Restart=on-failure
 RestartSec=10
 ExecStart=/usr/local/libexec/apiary-home-swarm-host-guard apply /etc/apiary/homeserver-swarm-host-ports.txt /etc/apiary/homeserver-swarm-loopback-ports.txt /etc/apiary/homeserver-swarm-builder-ports.txt /etc/apiary/homeserver-swarm-task-hosts.txt
+# A changed list: rebuilds the rules without the stop that would take them down first.
+ExecReload=/usr/local/libexec/apiary-home-swarm-host-guard apply /etc/apiary/homeserver-swarm-host-ports.txt /etc/apiary/homeserver-swarm-loopback-ports.txt /etc/apiary/homeserver-swarm-builder-ports.txt /etc/apiary/homeserver-swarm-task-hosts.txt
 ExecStop=/usr/local/libexec/apiary-home-swarm-host-guard rollback
 
 [Install]

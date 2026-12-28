@@ -295,7 +295,7 @@ flowchart TB
     clu[("attacker-clusters-v1")]
     aic[("agent-intrusion-campaigns")]
     st[("dashboard-alert-state-v1")]
-    rll[("overview-rollup-v1<br/>geo-rollup-v1<br/>attack-rollup-v1<br/>page-rollup-v1")]
+    rll[("overview-rollup-v1<br/>geo-rollup-v1<br/>attack-rollup-v1<br/>page-rollup-v1<br/>dashboard-sources-v1")]
   end
 
   raw --> ident --> atk
@@ -315,7 +315,7 @@ flowchart TB
 | agent-intrusion | raw events | `agent-intrusion-campaigns` | 300s | deterministic criticality rules escalate; LLM never gates escalation; deterministic sha256 campaign_id ⇒ upsert not duplicate |
 | zeek-proxy-attribution | zeek flows + portbridge log | flow docs | 120s | attributes relayed flows to attackers; ordering rule above applies here too |
 | threat-intel | raw event indices | `source.as.type` in place | 15m run, 5m CIDR reload, 24h lookback | classifies source IPs against `threat-cidrs.csv`; intel labels win over the ingest pipeline's provider class, reproducing the retired Go dashboard's `firstNonEmpty(e.Intel, e.Provider)` precedence at the data layer |
-| dashboard-rollups (#2046) | raw event indices (default pattern) | `overview-rollup-v1`, `geo-rollup-v1`, `attack-rollup-v1`, `page-rollup-v1` | `ROLLUP_RUN_INTERVAL_SECS`, default 300s | pure-ES derived overviews the dashboard's overview/map/kill-chain reads slice cheaply instead of re-aggregating raw events per request; `page-rollup-v1` (#3756, #3910) holds the whole aggregation answer of the slow parameter-free reads (`/api/v1/sources`, `charts/ja4l-fingerprints`, `charts/tcp-stack-clusters`, `charts/ics-functions` one document per protocol, `charts/kill-chain-sankey`, `overview/dashboard` main (heatmap and map points included) and behavior searches, the live window and the single fallback search of `overview/kpis`, `source-health`'s all-time sensor aggregation, `filter-values`, the unfiltered `facets/events`, and `ioc/catalog` for the IOC hub's request: every kind, `range=30d`, `size=100`), served while younger than 15 min and only for the exact request the reader would send (a `request` fingerprint), live query otherwise; `source-health` and the overview sensor list still read the last hour live, so ingest freshness and sensor state never trail by a cycle; a filtered or otherwise parameterised request (facets with a filter, `/api/v1/sources?ips=` (#3909), any other catalog query) never reads it. Each page's refresh cost is logged (`page rollup written`, `took_ms`) and stored in its document. The `sources` page is the exception on two points (#4951): it is stored as ranked rows, at most the busiest 100,000 with the count of all of them, and `/api/v1/sources/page` and `ips.csv` serve the last one up to 24 h old with its age (`snapshot_age_seconds`); without one they read the busiest 1000 live and answer `truncated: true`. No request walks the whole population. `sensor-freshness-watch` fails when any page's snapshot is older than 30 min (#5000); each cycle removes the documents of pages the worker no longer has, so a renamed or retired page does not stay behind (#5132) |
+| dashboard-rollups (#2046) | raw event indices (default pattern) | `overview-rollup-v1`, `geo-rollup-v1`, `attack-rollup-v1`, `page-rollup-v1`, `dashboard-sources-v1` | `ROLLUP_RUN_INTERVAL_SECS`, default 300s | `dashboard-sources-v1` (#5013) holds one document per source address of the last ten days; a cycle counts only the addresses anew whose events, first or last time differ, and makes all of it visible at once. Otherwise pure-ES derived overviews the dashboard's overview/map/kill-chain reads slice cheaply instead of re-aggregating raw events per request; `page-rollup-v1` (#3756, #3910) holds the whole aggregation answer of the slow parameter-free reads (`charts/ja4l-fingerprints`, `charts/tcp-stack-clusters`, `charts/ics-functions` one document per protocol, `charts/kill-chain-sankey`, `overview/dashboard` main (heatmap and map points included) and behavior searches, the live window and the single fallback search of `overview/kpis`, `source-health`'s all-time sensor aggregation, `filter-values`, the unfiltered `facets/events`, and `ioc/catalog` for the IOC hub's request: every kind, `range=30d`, `size=100`), served while younger than 15 min and only for the exact request the reader would send (a `request` fingerprint), live query otherwise; `source-health` and the overview sensor list still read the last hour live, so ingest freshness and sensor state never trail by a cycle; a filtered or otherwise parameterised request (facets with a filter, `/api/v1/sources?ips=` (#3909), any other catalog query) never reads it. Each page's refresh cost is logged (`page rollup written`, `took_ms`) and stored in its document. The `sources` page is the exception on two points (#4951): it is stored as ranked rows, at most the busiest 100,000 with the count of all of them, and `/api/v1/sources/page` and `ips.csv` serve the last one up to 24 h old with its age (`snapshot_age_seconds`); without one they read the busiest 1000 live and answer `truncated: true`. No request walks the whole population. `sensor-freshness-watch` fails when any page's snapshot is older than 30 min (#5000); each cycle removes the documents of pages the worker no longer has, so a renamed or retired page does not stay behind (#5132) |
 | ml-worker / llm-worker | payloads + events | `ml-anomalies` + `dashboard-ml-anomaly-ack-v1` | continuous | scoring semantics tracked in #1969/#1974 |
 | payload-inventory | disk stores | `dashboard-payload-inventory-v1`, `dashboard-payload-bytes-v1` | periodic scan | HEAD-exists fast path (#1221) |
 | es-results-importer | root-owned result spools | `*-analysis-v1` | continuous | read-only mirror, shard-partitionable |
@@ -370,6 +370,14 @@ requested without a usable snapshot, the overview tries its 48-hour
 page cache and then a live aggregation. Monitor
 `apiary_backend_geo_rejected_publications_total` on the worker and
 `apiary_backend_geo_live_fallbacks_total` on the serving tier.
+
+The snapshot also counts what its pins leave out (#4684): events with a
+source address, with a country and with a city, and the number of places.
+`GET /api/v1/sources/geography` returns the pins and the ten-day country
+totals, each with its window, coverage and state. Without a usable snapshot
+it runs a live 48-hour search, then falls back to the last snapshot, up to a
+day old, marked `stale`. `GET /api/v1/sources/page?view=rows` reads no map,
+so filters and pages of the list cost only their rows.
 
 Operational caveat from #1980 — worker panics used to kill the whole
 container on one malformed document — is fixed: every runloop carries a
@@ -447,6 +455,43 @@ Key invariants:
   aids wired to nothing automatic — no firewall changes, reporting, or
   execution ever fires off a score alone.
 
+### What became of a file Zeek saw (#4670)
+
+The proxy Zeek carves files (`swarm/stacks/elk/configs/extract.zeek`) and its
+`files.log` rows (`zeek-proxy-v1-files-*`) are the record of each sighting:
+`disposition` (`skipped_own_service`, `extraction_requested`,
+`extraction_refused`, `no_file_id`) is set at the branch that decided it,
+`sha256` is the content of a file it asked to extract, and Zeek's own
+`extracted_cutoff`, `missing_bytes` and `timedout` say what is not whole. Zeek
+writes no hash for a stream with a gap, and the hash of a cut-off file is of the
+whole stream, not of the stored part. The importer marks such records `partial`.
+
+The backend counts the last 24 hours by outcome on each source-health read and
+stores nothing per sighting (`backend-service/src/file_disposition.rs`). Whole
+files are matched by content, so a second sighting of the same bytes is
+accounted for and two file IDs are never confused. Only a whole file that is in
+neither the inventory nor `extracted-files-v1-*` after 30 minutes is
+unexplained. A row without `disposition` is "not recorded", never guessed. The
+edge Zeek extracts nothing, so its rows are not counted.
+### Capture loss (#4654)
+
+A quiet sensor and a sensor that misses traffic look the same in the event
+indices. Two measurements tell them apart, kept separate:
+
+| Collector | Record | How often | Loss share |
+|---|---|---|---|
+| Suricata (edge) | eve `stats`: `capture.kernel_packets` / `kernel_drops`, cumulative | 60 s | drop difference / packet difference (the kernel's packet count includes the dropped ones) |
+| Zeek (edge), Zeek (relay side) | `capture_loss.log`: `gaps` / `acks` per interval | 15 min | gaps / acknowledgements, TCP only |
+
+Filebeat sends both to `capture-stats-v1-*`, never to the event indices: a
+record a minute there would read as a sensor that still hears something.
+`/api/v1/source-health` turns the last 24 hours into hour windows. A window is
+`loss` at 1 % or more; a healthy `ok` needs three quarters of the hour measured,
+no counter restart and enough traffic. Otherwise it reads `incomplete`,
+`insufficient_traffic`, `counters_unavailable` or `no_data`; a collector whose
+records stopped is `stale`, one that never sent any is `not_collected`.
+Suricata's local `stats.log` keeps the full counters.
+
 ---
 
 ## 4. Index catalog
@@ -457,6 +502,7 @@ index has exactly one writer):
 | Index family | Written by | Read by |
 |---|---|---|
 | `honeypot-v2-*`, `suricata-v2-*`, `portbridge-v2-*` | Filebeat (+ ingest pipeline) | dashboard, all workers, Kibana, EveBox (`suricata-*`) |
+| `capture-stats-v1-*` | Filebeat (no ingest pipeline) | source-health capture-loss windows |
 | `dead-letter-honeypot` | ES (rejected docs) | dead-letters page, source-health |
 | `attackers-v1` | attacker-identity-worker | backend-service (attackers, overview, graphs) |
 | `campaigns-v1`, `attacker-clusters-v1` | correlator-worker | backend-service (clusters, kill-chain, investigate) |
@@ -470,9 +516,10 @@ index has exactly one writer):
 | `reporter-metrics-v1` | reporter | settings stats pane |
 | `dashboard-alert-state-v1` | alert-notifier loop | alerts page |
 | `overview-rollup-v1`, `geo-rollup-v1`, `attack-rollup-v1` | dashboard-rollups loop (#2046) | overview/map/kill-chain dashboard reads |
-| `page-rollup-v1` | dashboard-rollups loop (#3756, #3910) | `/api/v1/sources` (and the `ips.csv` export), `charts/ja4l-fingerprints`, `charts/tcp-stack-clusters`, `charts/ics-functions`, `charts/kill-chain-sankey`, `overview/dashboard`, `overview/kpis`, `source-health`, `filter-values`, unfiltered `facets/events`, the IOC hub's `ioc/catalog` |
+| `dashboard-sources-v1` | dashboard-rollups loop (#5013) | `/api/v1/sources`, `/api/v1/sources/page` and the `ips.csv` export; the backend creates the index with its mapping |
+| `page-rollup-v1` | dashboard-rollups loop (#3756, #3910) | `charts/ja4l-fingerprints`, `charts/tcp-stack-clusters`, `charts/ics-functions`, `charts/kill-chain-sankey`, `overview/dashboard`, `overview/kpis`, `source-health`, `filter-values`, unfiltered `facets/events`, the IOC hub's `ioc/catalog` |
 | `ml-anomalies`, `dashboard-ml-anomaly-ack-v1` | ml/llm workers | ml-anomalies page, composite score |
-| `dashboard-users-v1`, `dashboard-workbench-runs-v1`, `dashboard-workbench-comparisons-v1`, report/problem-report indices | backend-service itself | their pages |
+| `dashboard-users-v1`, `dashboard-workbench-runs-v1`, `dashboard-workbench-comparisons-v1`, `dashboard-run-subscriptions-v1`, `dashboard-run-updates-v1`, report/problem-report indices | backend-service itself | their pages |
 
 Retention specifics (ILM, pcap ceilings, snapshots) live in
 [STORAGE.md](STORAGE.md#retention-and-lifecycle).

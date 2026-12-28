@@ -1959,6 +1959,7 @@ branch policy), and these environment secrets:
 | Secret | Purpose |
 |---|---|
 | `VPS_SSH_KEY` | dedicated deployment private key |
+| `VPS_KNOWN_HOSTS` | the server's public host key as a `known_hosts` line for the name `vps`: `vps ssh-ed25519 ...` (from `/etc/ssh/ssh_host_ed25519_key.pub` on the server). Without it, or with another key, the jobs do not connect |
 | `VPS_HOST` | VPS hostname or address |
 | `VPS_USER` | deployment user, normally `root` |
 | `VPS_PORT` | SSH port, normally `2222` |
@@ -2005,7 +2006,8 @@ The VPS job runs on a short-lived GitHub-hosted Ubuntu runner:
 1. `actions/checkout` downloads the selected repository commit.
 2. The protected `VPS_SSH_KEY` secret is written to a temporary file with mode
    `0600`.
-3. The job constructs SSH options from `VPS_HOST`, `VPS_USER`, and `VPS_PORT`.
+3. The job constructs SSH options from `VPS_HOST`, `VPS_USER`, and `VPS_PORT`,
+   and connects only to the host key in `VPS_KNOWN_HOSTS`.
    The user defaults to `root` and the port defaults to `2222`.
 4. The job snapshots the environment-specific files on the VPS into
    `/root/vps-backups/pre-deploy-<timestamp>.tar.gz`, keeping the ten most
@@ -2151,12 +2153,34 @@ never receives the `production-home` or `production-vps` secrets (#3990). Only a
 turns red on a degraded finding (#2222). It mirrors the deployment topology: the home job runs
 on the `[self-hosted, linux, x64, honeypot-home]` runner, and the VPS job runs
 on a GitHub-hosted runner over the same SSH deployment key. Neither changes
-anything — they report container state, recent logs, and disk and volume usage.
+anything they inspect: they read container state, recent logs, and disk and
+volume usage.
+
+The run's log and summary are short: the counts per category, the isolation
+audit's own counts, and the verdict. An alert line names its category. The full
+text, with every check, finding and command output, is kept on the host it is
+about, one file per run, the newest 14:
+
+| Job | Where | Readable by |
+|---|---|---|
+| home | `~/.local/state/apiary/diagnostics/` of the runner's account (`github-deploy-runner`) | that account and root |
+| VPS | `/var/lib/apiary-diagnostics/` on the VPS | root |
+
+The file name carries the time and the run's number from its Actions page, so a
+red run leads to its text:
+
+```bash
+sudo sh -c 'cat ~github-deploy-runner/.local/state/apiary/diagnostics/*-run<number>-*'
+```
+
+If the VPS cannot be reached, its text cannot be kept there either, and the run
+says so; run the workflow again once SSH works.
 
 It exists because the alternative to a scoped read-only workflow is an operator
 opening an interactive shell on production to answer a question, and that is
 how a diagnosis turns into an accidental change. Keep it read-only. It must
-never gain a step that restarts a service, prunes a volume, or writes a file —
+never gain a step that restarts a service, prunes a volume, or writes a file
+other than its own full text —
 if a finding calls for action, the action goes through `deploy.yml` and its
 environment approval.
 
@@ -2174,7 +2198,7 @@ Two checks depend on host provisioning rather than on the workflow (#3312):
   the root-owned, argument-less helper
   `/opt/github-ci-runner-helpers/dashboard-source-health.sh` and a NOPASSWD
   grant for exactly that path. The helper returns only the source-health JSON.
-  "helper is not installed or not granted" in the summary means re-run that
+  "helper is not installed or not granted" in the full text means re-run that
   installer -- with `--helpers-only`, which applies the helper and the grant
   and stops there, so it does not interrupt whatever job the runner is
   currently executing. A merged PR that adds a grant here changes nothing on
@@ -2207,9 +2231,9 @@ subject, and a body nobody had time to read. A run that lists five unrelated
 things under one heading gets triaged by ignoring it.
 
 So every finding now carries one of four categories. The category is the
-annotation's own title, and each job ends with a ledger — one table, one row
-per finding, plus the counts — so triage is reading six lines rather than
-reconstructing a run from its log:
+annotation's title, and each job ends with a ledger in the full text — one
+table, one row per finding — and the counts in the run itself, so triage is
+reading six lines rather than reconstructing a run from its log:
 
 | category | Meaning | Fatal on a scheduled run |
 |---|---|---|
@@ -2225,13 +2249,15 @@ tell" into a pass is the outcome that makes a check worse than not having it.
 with every sensor's events dead-lettered for six days, in a lane whose only
 question is whether the pipeline is flowing. What changes is that it is its own
 category with its own title, so "this lane has never been able to measure
-anything" is tellable apart from "the pipeline is broken" without opening the
-log, and the fix is the operator command the finding names rather than the
+anything" is tellable apart from "the pipeline is broken" from the run's page,
+and the fix is the operator command the finding names rather than the
 symptom.
 
 The vocabulary lives in `scripts/diagnostics-lib.sh`, which every step sources;
 `alert` takes a category and refuses a non-fatal one, `note` records a finding
-that must not redden the run, and `diag_ledger_report` prints the table. The
+that must not redden the run, and `diag_ledger_report` prints the table. Once a
+step has sourced it, everything the step prints goes to the full text; `public`
+is the only way into the run's log, and it is for counts and the verdict. The
 isolation audit has its own finer-grained labels and its own footer, and the
 step carries that line into the ledger verbatim rather than re-deriving it — one
 source of truth for the counts.
