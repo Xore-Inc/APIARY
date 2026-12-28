@@ -2097,7 +2097,7 @@ that: as of 2026-09-03 all five values sit at **repository** scope and both
 
 ```
 $ gh secret list -R Xore/APIARY
-DOCKERHUB_TOKEN  DOCKERHUB_USERNAME  DOMAIN  VPS_HOST  VPS_KNOWN_HOSTS  VPS_PORT  VPS_SSH_KEY  VPS_USER
+DOCKERHUB_TOKEN  DOCKERHUB_USERNAME  DOMAIN  VPS_HOST  VPS_PORT  VPS_SSH_KEY  VPS_USER
 $ gh secret list -R Xore/APIARY --env production-vps    # empty
 $ gh secret list -R Xore/APIARY --env production-home   # empty
 ```
