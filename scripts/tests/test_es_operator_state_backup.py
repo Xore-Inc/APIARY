@@ -477,7 +477,7 @@ class ExportTests(Harness):
             self.assertIn("absent", manifest)
             for index, _ in LEDGER:
                 self.assertIn(index, manifest, f"{index} is unaccounted for in the manifest")
-            self.assertIn("4 of 10 indices captured", manifest)
+            self.assertIn("4 of 11 indices captured", manifest)
 
     def test_one_unreadable_index_does_not_cost_the_others(self):
         self.cluster.failing.add("dashboard-users-v1")

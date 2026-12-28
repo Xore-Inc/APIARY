@@ -510,7 +510,7 @@ index has exactly one writer):
 | `overview-rollup-v1`, `geo-rollup-v1`, `attack-rollup-v1` | dashboard-rollups loop (#2046) | overview/map/kill-chain dashboard reads |
 | `page-rollup-v1` | dashboard-rollups loop (#3756, #3910) | `/api/v1/sources` (and the `ips.csv` export), `charts/ja4l-fingerprints`, `charts/tcp-stack-clusters`, `charts/ics-functions`, `charts/kill-chain-sankey`, `overview/dashboard`, `overview/kpis`, `source-health`, `filter-values`, unfiltered `facets/events`, the IOC hub's `ioc/catalog` |
 | `ml-anomalies`, `dashboard-ml-anomaly-ack-v1` | ml/llm workers | ml-anomalies page, composite score |
-| `dashboard-users-v1`, `dashboard-workbench-runs-v1`, report/problem-report indices | backend-service itself | their pages |
+| `dashboard-users-v1`, `dashboard-workbench-runs-v1`, `dashboard-run-subscriptions-v1`, `dashboard-run-updates-v1`, report/problem-report indices | backend-service itself | their pages |
 
 Retention specifics (ILM, pcap ceilings, snapshots) live in
 [STORAGE.md](STORAGE.md#retention-and-lifecycle).

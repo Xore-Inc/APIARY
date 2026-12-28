@@ -157,6 +157,17 @@ The real-network modes (`tor`, `guarded`, `proxy`) share one egress gateway acro
 
 Runs nobody is viewing are reconciled by the `workbench-reconcile` worker loop (#1801), which runs in `backend-worker` on the homeserver (moved out of `backend-service-mounted` in #3685, so the mounted HTTP API can later move off the spool host). It mounts the analyzer spools read-only, never writes or moves markers, and writes only `dashboard-workbench-runs-v1`. Marker removal on cancel stays in the mounted API.
 
+### Following finished runs
+
+An account can save a filter and gets every run that finishes from then on and fits it in an inbox of its own (#4705). A filter names a sample, a file type, an analyzer, an outcome and a tag; an empty field asks for any. It covers the account's own runs, or every account's runs for an administrator. An account follows at most 20 filters.
+
+- **When.** The write that finishes a run also marks it (`updates_due`), and the backend hands it over at once. Nothing asks for new runs at intervals. If a process ends between the two, the `workbench-reconcile` loop finds the mark after a minute, delivers it and logs a warning. A mark older than five minutes is shown as "Delayed".
+- **What counts as news.** A run that finishes, one that ends in another way or after a retry, and a finished run that is given the tag a filter asks for. The same news is never delivered twice.
+- **From when.** From the moment of saving. A new filter and the end of a pause start anew; what finished in between isn't delivered.
+- **Rights.** An update only names its run. Each time the inbox is read, the runs are looked up with the caller's rights of that moment, so a run the caller may no longer open is missing from the list and from the numbers.
+
+The filters are in `dashboard-run-subscriptions-v1` and are part of the essentials backup. The updates are in `dashboard-run-updates-v1`, are removed after 90 days and aren't backed up. The backend routes are `/api/v1/workbench/subscriptions` and below. Saving, changing and removing a filter and marking updates as read are in the audit log.
+
 `/payload-workbench/results` is the owner-isolated cross-payload review surface. It reconciles retained runs before rendering, summarizes active/completed/partial/failed states, supports bounded server-side search by hash, recipe, analyzer, or state, and links every child to its canonical native report when one exists. Retry and cancellation remain on the selected payload's workbench page so operational mutations stay contextual.
 
 ```mermaid
