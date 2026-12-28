@@ -597,6 +597,7 @@ the five newest versions are kept; an unchanged upstream is a sync, not a new ve
 |---|---|---|---|
 | `feodo-tracker`, `sslbl` | abuse.ch botnet C2 IPs, JA3 and certificate SHA-1 blacklists (sent with the abuse.ch Auth-Key) | malicious | abuse.ch (CC0, fair use) |
 | `spamhaus-drop` | DROP (EDROP is merged into it; `edrop.txt` is fetched to record that) | malicious | Spamhaus DROP terms |
+| `spamhaus-asndrop` | ASN-DROP: whole networks by AS number (rows of type `asn`, read by `/api/v1/reputation?asns=`) | malicious | Spamhaus DROP terms |
 | `firehol-level1`, `et-compromised` | aggregated attackers, ET compromised IPs | malicious | FireHOL / ET Open (BSD) |
 | `blocklist-de`, `cins-army`, `dshield`, `tor-exit` | reported attackers, CI Army, DShield blocks, Tor exits | suspicious | each list's terms (DShield CC BY-NC-SA) |
 | `openphish` | community phishing URLs and their hosts | malicious | OpenPhish community terms |
@@ -626,6 +627,13 @@ Rules the code enforces (`Xore-Inc/apiary-analysis:feeds/tests/test_upstream_rep
   (`/etc/apiary/feeds-own-ips`, written by the installer from the stacks' `.env`), or one of
   the fleet's domains (`/etc/apiary/feeds-own-domains`), checked at queue time and again at
   the call; ES-side candidate selection applies the same files;
+* queued: source addresses (the busiest and, page by page, the quiet ones), captured payload
+  hashes, decoy DNS names, the literal address in a captured download URL, and the public
+  addresses sandbox runs carry or contacted. For the last, a first step on the host, without
+  network, reads the result files and writes only addresses, counts and file times to
+  `observed/sandbox-addresses.json`; a run that contacted more than 20 addresses adds none of
+  those. An indicator whose expired answer was a warning goes first when it is seen again,
+  the most recently seen first, on at most a third of the service's budget;
 * cache in `/var/lib/apiary/knowledge/reputation/lookups.sqlite` with a TTL per source (2 d to
   14 d; "not found" is cached too), a persistent queue per provider ordered by event count
   (a captured payload hash outranks a scanner), a budget per provider below its free limit
