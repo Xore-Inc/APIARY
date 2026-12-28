@@ -17,6 +17,7 @@ the ones written by a human through the dashboard, and by nobody else:
   * `dashboard-workbench-recipes-v1`    analysis recipes (immutable revisions)
   * `dashboard-ml-anomaly-ack-v1`       operator acks/notes on ML anomalies
   * `dashboard-problem-reports-v1`      operator-submitted problem reports
+  * `dashboard-alert-windows-v1`        maintenance windows for alert sending
 
 `docs/settings-operations.md` used to describe config and users as "covered
 by whatever snapshot/backup policy this cluster's other Elasticsearch-owned
@@ -133,6 +134,7 @@ LEDGER: tuple[tuple[str, str], ...] = (
     ("dashboard-workbench-recipes-v1", "analysis recipes, one immutable document per id:revision"),
     ("dashboard-ml-anomaly-ack-v1", "operator acknowledgements and notes on ML anomalies"),
     ("dashboard-problem-reports-v1", "operator-submitted problem reports; append-only, no ILM"),
+    ("dashboard-alert-windows-v1", "maintenance windows an admin scheduled for alert sending"),
 )
 
 # Indices that mix operator state with what the pipeline writes: only the

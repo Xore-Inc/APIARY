@@ -507,6 +507,7 @@ index has exactly one writer):
 | `mailoney-mail-v1` | Filebeat | sessions/mail views |
 | `reporter-metrics-v1` | reporter | settings stats pane |
 | `dashboard-alert-state-v1` | alert-notifier loop | alerts page |
+| `dashboard-alert-windows-v1` | backend API (admins) | alert-notifier: what to hold, alerts page |
 | `overview-rollup-v1`, `geo-rollup-v1`, `attack-rollup-v1` | dashboard-rollups loop (#2046) | overview/map/kill-chain dashboard reads |
 | `page-rollup-v1` | dashboard-rollups loop (#3756, #3910) | `/api/v1/sources` (and the `ips.csv` export), `charts/ja4l-fingerprints`, `charts/tcp-stack-clusters`, `charts/ics-functions`, `charts/kill-chain-sankey`, `overview/dashboard`, `overview/kpis`, `source-health`, `filter-values`, unfiltered `facets/events`, the IOC hub's `ioc/catalog` |
 | `ml-anomalies`, `dashboard-ml-anomaly-ack-v1` | ml/llm workers | ml-anomalies page, composite score |
