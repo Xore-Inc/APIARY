@@ -646,6 +646,27 @@ panel; lookup services have a 6 h window, so a pass that stops running trips the
 sources list, the IOC catalog (hash and domain rows), the source (IP) pages and the IOC pages
 show it.
 
+*Does a warning still matter? (#4706).* The verdict of a source is never changed or aged.
+Beside it, `relevance` on `GET /api/v1/reputation` says whether the warnings are current, due for
+review, withdrawn or not clear, with the reasons, the last sighting, the next review and the
+version of the rules and settings. It is worked out on every read and stored nowhere, so kept
+reports stay as they were, and nothing blocks or raises an alert from it.
+
+| Time | Where it comes from | Renews a warning |
+|---|---|---|
+| seen | the source's own last sighting (`seen_at`, `last_seen`), or our sensors' newest event about it | yes |
+| published | the newest report about it (`published_at`) | no |
+| asked / loaded | our look-up or the list's load | no |
+| recheck | the end of the cached answer: ask again. The warning goes on | no |
+| withdrawn | a maintained list took it off | ends that list's warning |
+
+The review windows are settings (Settings, Behavior): 30 days for addresses, 90 for domains and
+download addresses, none for checksums; 0 means never. `spamhaus-drop`, `spamhaus-asndrop` and
+`tor-exit` are maintained lists: they take an entry off when it is no longer true, so being
+listed counts as current. What they take off is copied to `apiary-knowledge-ioc-ended-v1` for 90
+days. Every other list drops its entries by age, which withdraws nothing. No provider sends an
+end date of its own today.
+
 **Sandbox Suricata (#4369).** The homeserver runs Suricata only over the
 sandbox runs' own captures ([`sandbox/ids/sbx_ids.py`](https://github.com/Xore-Inc/apiary-sandbox/blob/main/sandbox/ids/sbx_ids.py), the same pinned
 `base-suricata` image as the VPS, no network, no capabilities; see
