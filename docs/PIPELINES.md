@@ -447,6 +447,43 @@ Key invariants:
   aids wired to nothing automatic — no firewall changes, reporting, or
   execution ever fires off a score alone.
 
+### What became of a file Zeek saw (#4670)
+
+The proxy Zeek carves files (`swarm/stacks/elk/configs/extract.zeek`) and its
+`files.log` rows (`zeek-proxy-v1-files-*`) are the record of each sighting:
+`disposition` (`skipped_own_service`, `extraction_requested`,
+`extraction_refused`, `no_file_id`) is set at the branch that decided it,
+`sha256` is the content of a file it asked to extract, and Zeek's own
+`extracted_cutoff`, `missing_bytes` and `timedout` say what is not whole. Zeek
+writes no hash for a stream with a gap, and the hash of a cut-off file is of the
+whole stream, not of the stored part. The importer marks such records `partial`.
+
+The backend counts the last 24 hours by outcome on each source-health read and
+stores nothing per sighting (`backend-service/src/file_disposition.rs`). Whole
+files are matched by content, so a second sighting of the same bytes is
+accounted for and two file IDs are never confused. Only a whole file that is in
+neither the inventory nor `extracted-files-v1-*` after 30 minutes is
+unexplained. A row without `disposition` is "not recorded", never guessed. The
+edge Zeek extracts nothing, so its rows are not counted.
+### Capture loss (#4654)
+
+A quiet sensor and a sensor that misses traffic look the same in the event
+indices. Two measurements tell them apart, kept separate:
+
+| Collector | Record | How often | Loss share |
+|---|---|---|---|
+| Suricata (edge) | eve `stats`: `capture.kernel_packets` / `kernel_drops`, cumulative | 60 s | drop difference / packet difference (the kernel's packet count includes the dropped ones) |
+| Zeek (edge), Zeek (relay side) | `capture_loss.log`: `gaps` / `acks` per interval | 15 min | gaps / acknowledgements, TCP only |
+
+Filebeat sends both to `capture-stats-v1-*`, never to the event indices: a
+record a minute there would read as a sensor that still hears something.
+`/api/v1/source-health` turns the last 24 hours into hour windows. A window is
+`loss` at 1 % or more; a healthy `ok` needs three quarters of the hour measured,
+no counter restart and enough traffic. Otherwise it reads `incomplete`,
+`insufficient_traffic`, `counters_unavailable` or `no_data`; a collector whose
+records stopped is `stale`, one that never sent any is `not_collected`.
+Suricata's local `stats.log` keeps the full counters.
+
 ---
 
 ## 4. Index catalog
@@ -457,6 +494,7 @@ index has exactly one writer):
 | Index family | Written by | Read by |
 |---|---|---|
 | `honeypot-v2-*`, `suricata-v2-*`, `portbridge-v2-*` | Filebeat (+ ingest pipeline) | dashboard, all workers, Kibana, EveBox (`suricata-*`) |
+| `capture-stats-v1-*` | Filebeat (no ingest pipeline) | source-health capture-loss windows |
 | `dead-letter-honeypot` | ES (rejected docs) | dead-letters page, source-health |
 | `attackers-v1` | attacker-identity-worker | backend-service (attackers, overview, graphs) |
 | `campaigns-v1`, `attacker-clusters-v1` | correlator-worker | backend-service (clusters, kill-chain, investigate) |
