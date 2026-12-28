@@ -23,8 +23,8 @@ Camera: the ONVIF operations asked for, the RTSP requests, and how much media ea
 
 | Public | Home server | Container | Attacker's address |
 | --- | --- | --- | --- |
-| No port of its own | 19554 | 8554 | Doesn't apply |
-| No port of its own | 19899 | 8899 | Doesn't apply |
+| 554/tcp | 19554 | 8554 | Sent along by the relay |
+| 8899/tcp | 19899 | 8899 | Sent along by the relay |
 
 ## What it records
 

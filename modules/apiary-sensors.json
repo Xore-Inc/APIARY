@@ -234,13 +234,19 @@
       "stack": "sensor-camera",
       "node": "sensor=true",
       "port": 19554,
-      "proto": "tcp"
+      "proto": "tcp",
+      "public_port": 554,
+      "public_proto": "tcp",
+      "proxy_protocol": true
     },
     {
       "stack": "sensor-camera",
       "node": "sensor=true",
       "port": 19899,
-      "proto": "tcp"
+      "proto": "tcp",
+      "public_port": 8899,
+      "public_proto": "tcp",
+      "proxy_protocol": true
     },
     {
       "stack": "canarytokens",
@@ -1046,63 +1052,63 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-beelzebub",
-      "digest": "sha256:06296f95f101346518db126b62fe5d5193a57321688b80bc2b927f17c95d3423",
+      "digest": "sha256:3d3d08ddc911046e64dfe27537beb573336a0e543d346f3387b8144d800b19b0",
       "stacks": [
         "sensor-beelzebub"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-camera",
-      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "digest": "sha256:a795f526cb26ddc56743b4bc3aa22654548c7741ee37e79634fe406e188d170f",
       "stacks": [
         "sensor-camera"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-canarytokens-adapter",
-      "digest": "sha256:d9ec6c8b5e72be78ddc3bcea724981bc9aa76f6b31282b9b486a25d4d4ae5e42",
+      "digest": "sha256:6e80681dbbda7c4c1d22296f42d91507795efa92d53c0a0b4807a15140d92e0a",
       "stacks": [
         "canarytokens"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-canarytokens-http-router",
-      "digest": "sha256:c97a33897d20a18f89119fa27d24869d050410c96999686564f1c7cd0ac389b6",
+      "digest": "sha256:6946862fd17e276a4ca26d70b55773f379b5eb44ba8b57455d7b787cc0637308",
       "stacks": [
         "canarytokens"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-canarytokens",
-      "digest": "sha256:cd92802d97ce1f9f8aebfc013663c9ce1cda5c2ac6f618aaab1e9b6614164b08",
+      "digest": "sha256:aa74be6d9d59326145007171bef116a12b4b88d42c8c35a5732dbe02bcb0131e",
       "stacks": [
         "canarytokens"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-cisco-asa-honeypot",
-      "digest": "sha256:703eed87039dd1c6e326713e416dfddf4f0d013462a8ea054090ae9f4ef75ace",
+      "digest": "sha256:8fe2d7639892d2649cb232e09fe1ef8c9e644167bf800ae2df98ef1c161fc523",
       "stacks": [
         "sensor-cisco-asa"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-citrix-honeypot",
-      "digest": "sha256:526008dd6f3f950ba450d7ecfa6c18ebec3d1dfd2bcd690776535ac58161270c",
+      "digest": "sha256:d6e1c59a365a2ca6e46d1b391d76fbb817a6dab82e963041abf3a9f8dbcef7ad",
       "stacks": [
         "sensor-citrix"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-coap",
-      "digest": "sha256:153312c38adc545c1b6a80db93e96f9d417b6c0c80a5c83aa654a7b70317d6cc",
+      "digest": "sha256:5387ef6c82b32864e470f1b11217c94392c8675aa40e498054b993e8492b342b",
       "stacks": [
         "sensor-coap"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-conpot",
-      "digest": "sha256:5b9b23524d8a4b63c64a3416e67c246130ecf34bd97c586acd403d0e97e54c99",
+      "digest": "sha256:995409c8302c82f4d29f65785b3981d53bb49c1e2ba2da95ab5312d688c41236",
       "stacks": [
         "sensor-conpot",
         "sensor-conpot-guardian",
@@ -1114,35 +1120,35 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-cowrie",
-      "digest": "sha256:ca473461c8aaebcfaff8ded7835d53ef11a58f88439f8d0c63d2c95a3292d375",
+      "digest": "sha256:fabc72ef018839e2e928123e52607c90751799d3f9e00d26841b51e2aa2a4000",
       "stacks": [
         "sensor-cowrie"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-dicompot",
-      "digest": "sha256:9d14819b031888cba4ee86dd795e2f29a29704830158bd1b941587f9e838151d",
+      "digest": "sha256:485faa949bf2aebd16dae07ca7c0f0d197d8c704f2879354826138259198f556",
       "stacks": [
         "sensor-dicompot"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-dionaea",
-      "digest": "sha256:60da9ed3ae4b21e42ac388e6c59180fff129538b51a88fee54ca53d4db23182f",
+      "digest": "sha256:b67e6599744cb9e70309639108b93132c0a2e55cc5fe10d68caeb569bfef3d98",
       "stacks": [
         "sensor-dionaea"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-dnp3-honeypot",
-      "digest": "sha256:f79768a045f4db8310ee44e2f8408348361aee4ec9dc1d30721e144a5fea1043",
+      "digest": "sha256:88440ff85df02c6854eac0c68c4cd06bb285ee6f5b54fef11b6e1431435433e0",
       "stacks": [
         "sensor-dnp3"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-dns-honeypot",
-      "digest": "sha256:d899c3fcdf587f15a8de576dd81f8ab71e7f8acb2db80a3456917e0ec0c23392",
+      "digest": "sha256:492817abef15c48668df799a1d5b7503d0942ae515ec5c358f7722c362f0a90a",
       "stacks": [
         "sensor-dns-honeypot"
       ]
@@ -1156,42 +1162,42 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-endlessh-honeypot",
-      "digest": "sha256:37c79249b580c9f3266eb19a13d9e237f3e126d0efe00f42db8b08ac566b2f6e",
+      "digest": "sha256:7555cf4a849194285164353e649d55bca0605c054b9785e62728067edfd612dc",
       "stacks": [
         "sensor-endlessh"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-galah-llm-broker",
-      "digest": "sha256:9815ba6b3e4115502505b234b13ef2c99632017600829919aefd5ab08793a142",
+      "digest": "sha256:7d87d2dd2ca5267b16236faedd1dd35153e9a391e3c1119b60743d173e3c7c9c",
       "stacks": [
         "galah-broker"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-galah",
-      "digest": "sha256:cb452afcd6e5788601e867b2cbaf3bc2653b6de11f45c1147cbb0c049da810f2",
+      "digest": "sha256:8a426f9a3e86c7273af6847be700f88ccb07a79ec66e5914e086f75434e9d5aa",
       "stacks": [
         "sensor-galah"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-hellpot",
-      "digest": "sha256:1cd1e788e91247cb97e7f2f4516fb47e4a82ac5237edd87bb9c8c4b6b2e2b74b",
+      "digest": "sha256:e99e88a23bab13f4bdf29d581b4f56bd9978f8a4572f86ef88f98b1d2e9a0518",
       "stacks": [
         "sensor-hellpot"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-honeyfs-implant",
-      "digest": "sha256:7776e89f4489d4d90da1706fb8ab781af5b7052be0170eb432c6ade7c71f9832",
+      "digest": "sha256:3535332bcc3c810bc27b37196831db35ad8ddae516eecb89fada9c63660625d1",
       "stacks": [
         "honeyfs-implant"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-http-honeypot",
-      "digest": "sha256:cf22ec6f2e4b25831cab6e7302b591f67e6d465aaf3061d18c79160d6ebca471",
+      "digest": "sha256:224870aad526d2c57327b7e9bfbabedf67af4d60baa95fb4b9bc66f67f2f3146",
       "stacks": [
         "sensor-api-honeypot",
         "sensor-http"
@@ -1199,14 +1205,14 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-ipp-printer",
-      "digest": "sha256:5a73104f5dbc57a218509e43ea63c4a38bab3a1c61a06a1e86127cda13bce3f9",
+      "digest": "sha256:3a41d963c8c78c69e79f5f0bfdd17bcdf7eff6d48f6f8e92885f6d9139ee7082",
       "stacks": [
         "sensor-ipp-printer"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-mailoney",
-      "digest": "sha256:a9797ff4903b8131616f2b6386ab8c15714901b25a011e8f8fcb1279b36e0350",
+      "digest": "sha256:9f1cd81e536b440fa94ed92ddeb382ec029c54f2252538af52667dd375cda4eb",
       "stacks": [
         "sensor-mailoney"
       ]
@@ -1220,56 +1226,56 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-opcua",
-      "digest": "sha256:e2fed0c97abbc1de0d791dfcb76987b3a0990a55852c88912489812c6e481b65",
+      "digest": "sha256:9bd71d909fe1633f41f3c6b535b2ccc3027f04db7c4de1b0158278aae9b198d3",
       "stacks": [
         "sensor-opcua"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-rdp-honeypot",
-      "digest": "sha256:256a18e3a47efa71fb8f2e82687eea71cd855e72ffa482a8bb4ac3fa2a82434a",
+      "digest": "sha256:2ccea2942ebdf32c500da448edddaaf270ca94a50a6963737aae82235b0e2bbd",
       "stacks": [
         "sensor-rdp"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-sentrypeer",
-      "digest": "sha256:14a8fb3fc0772cf4e81a0064dfe0c976b4dc19267700c2e1524e0abed642f8f5",
+      "digest": "sha256:4f67f251a8eca20f1ea0a3a4cf70450ccad88e9d2dd49b19cf79ec20b0937ee6",
       "stacks": [
         "sensor-sentrypeer"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-snare",
-      "digest": "sha256:174032fb2ed2ce436943dd7e0fe60c8ebbb34cef28d69e09295bb633e62ab0e8",
+      "digest": "sha256:1768f4a47fb838f726f7f86df1d4fa932fa1fe3720ce08b44e9071b0292ab4e7",
       "stacks": [
         "sensor-snare"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-sonicwall-sma-honeypot",
-      "digest": "sha256:be311db2ad9ff973f1937ec8b399c5b414dc48bab7bf2cbff55fe58f99aff2fc",
+      "digest": "sha256:c222df2b891fbd376d008cca3ecd75f381779428dbc3226d0bbe30e786f51382",
       "stacks": [
         "sensor-sonicwall-sma"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-tanner-phpox",
-      "digest": "sha256:384cc125f7e8f3ee46de7ebe17985b00add009c7c097f368847c1fb1a855d965",
+      "digest": "sha256:cdde7651ce9712baa40c18b065d896c138a93d25c8119b99a7acc86727d06938",
       "stacks": [
         "tanner"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-tanner",
-      "digest": "sha256:d66587a8f391bfc259a5c5f4d1c0a8b5e85227472952219c0e76cc90b967ab5e",
+      "digest": "sha256:050728f8f35bb90fee6b598383c202fd755f1bb9f00e67d453b265bf0a7e817a",
       "stacks": [
         "tanner"
       ]
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-tftp-relay",
-      "digest": "sha256:7cc13e57f61e94adfc871da6f23cbf4909f884d2969bb7d286e3024caf2c77b9",
+      "digest": "sha256:9672c839e3d35520c4db889abea7abe9b7a2f51c1150b149509e39136052811c",
       "stacks": [
         "sensor-dionaea"
       ]
@@ -1280,7 +1286,6 @@
       "/logs/api-honeypot/*.json",
       "/logs/camera/*.json",
       "/logs/canarytokens/*.json",
-      "/logs/coap/*.json",
       "/logs/dicompot/*.json",
       "/logs/dnp3/*.json",
       "/logs/endlessh/*.json",
@@ -1471,8 +1476,8 @@
     },
     {
       "sensor": "coap",
-      "read_from": "raw",
-      "roster": "none",
+      "read_from": "enriched",
+      "roster": "enrich_line",
       "dir": "coap",
       "file": "coap.json"
     },
@@ -1783,6 +1788,33 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_beelzebub_line",
+        "dir": "beelzebub",
+        "file": "beelzebub.json",
+        "dials": [
+          {
+            "proto": "tcp",
+            "port": 2200,
+            "host": 19220
+          },
+          {
+            "proto": "tcp",
+            "port": 389,
+            "host": 19389
+          },
+          {
+            "proto": "tcp",
+            "port": 8000,
+            "host": 19800
+          },
+          {
+            "proto": "tcp",
+            "port": 8880,
+            "host": 19880
+          }
+        ]
+      },
       "columns": [
         {
           "header": "protocol",
@@ -1850,11 +1882,22 @@
         "rtsp",
         "onvif"
       ],
-      "ports": [],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 554
+        },
+        {
+          "proto": "tcp",
+          "port": 8899
+        }
+      ],
       "ingress": [
         "portbridge"
       ],
-      "attribution": [],
+      "attribution": [
+        "proxy-protocol"
+      ],
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
@@ -2073,6 +2116,18 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "cisco-asa-honeypot",
+        "file": "cisco-asa-honeypot.json",
+        "dials": [
+          {
+            "proto": "udp",
+            "port": 500,
+            "host": 500
+          }
+        ]
+      },
       "columns": [
         {
           "header": "request",
@@ -2162,6 +2217,12 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "citrix-honeypot",
+        "file": "citrix-honeypot.json",
+        "dials": []
+      },
       "columns": [
         {
           "header": "request",
@@ -2239,6 +2300,18 @@
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
+      },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "coap",
+        "file": "coap.json",
+        "dials": [
+          {
+            "proto": "udp",
+            "port": 5683,
+            "host": 19683
+          }
+        ]
       },
       "columns": [
         {
@@ -2390,6 +2463,28 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "conpot",
+        "file": "conpot.json",
+        "dials": [
+          {
+            "proto": "udp",
+            "port": 161,
+            "host": 19161
+          },
+          {
+            "proto": "udp",
+            "port": 47808,
+            "host": 47808
+          },
+          {
+            "proto": "udp",
+            "port": 623,
+            "host": 623
+          }
+        ]
+      },
       "columns": [
         {
           "header": "protocol",
@@ -2466,6 +2561,12 @@
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
+      },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "conpot-guardian",
+        "file": "conpot.json",
+        "dials": []
       },
       "columns": [
         {
@@ -2544,6 +2645,12 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "conpot-iec104",
+        "file": "conpot.json",
+        "dials": []
+      },
       "columns": [
         {
           "header": "protocol",
@@ -2610,6 +2717,12 @@
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
+      },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "conpot-kamstrup",
+        "file": "conpot.json",
+        "dials": []
       },
       "columns": [
         {
@@ -2693,6 +2806,12 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "conpot-s7-1200",
+        "file": "conpot.json",
+        "dials": []
+      },
       "columns": [
         {
           "header": "protocol",
@@ -2775,6 +2894,12 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "conpot-s7-1500",
+        "file": "conpot.json",
+        "dials": []
+      },
       "columns": [
         {
           "header": "protocol",
@@ -2856,6 +2981,12 @@
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
+      },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "cowrie",
+        "file": "cowrie.json",
+        "dials": []
       },
       "columns": [
         {
@@ -3110,6 +3241,83 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "dionaea",
+        "file": "dionaea.json",
+        "dials": [
+          {
+            "proto": "tcp",
+            "port": 21,
+            "host": 21
+          },
+          {
+            "proto": "tcp",
+            "port": 445,
+            "host": 445
+          },
+          {
+            "proto": "tcp",
+            "port": 1433,
+            "host": 1433
+          },
+          {
+            "proto": "tcp",
+            "port": 3306,
+            "host": 3306
+          },
+          {
+            "proto": "tcp",
+            "port": 27017,
+            "host": 27017
+          },
+          {
+            "proto": "tcp",
+            "port": 1723,
+            "host": 1723
+          },
+          {
+            "proto": "tcp",
+            "port": 5060,
+            "host": 5060
+          },
+          {
+            "proto": "udp",
+            "port": 5060,
+            "host": 5060
+          },
+          {
+            "proto": "tcp",
+            "port": 135,
+            "host": 135
+          },
+          {
+            "proto": "tcp",
+            "port": 1883,
+            "host": 1883
+          },
+          {
+            "proto": "tcp",
+            "port": 9100,
+            "host": 9100
+          },
+          {
+            "proto": "tcp",
+            "port": 11211,
+            "host": 11211
+          },
+          {
+            "proto": "udp",
+            "port": 1900,
+            "host": 1900
+          },
+          {
+            "proto": "udp",
+            "port": 1069,
+            "host": 1069
+          }
+        ]
+      },
       "columns": [
         {
           "header": "what",
@@ -3294,6 +3502,18 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "dns-honeypot",
+        "file": "dns-honeypot.json",
+        "dials": [
+          {
+            "proto": "udp",
+            "port": 53,
+            "host": 19053
+          }
+        ]
+      },
       "columns": [
         {
           "header": "query",
@@ -3376,6 +3596,18 @@
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
+      },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "elasticpot",
+        "file": "elasticpot.json",
+        "dials": [
+          {
+            "proto": "tcp",
+            "port": 9200,
+            "host": 9201
+          }
+        ]
       },
       "columns": [
         {
@@ -3528,6 +3760,18 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_galah_line",
+        "dir": "galah",
+        "file": "event_log.json",
+        "dials": [
+          {
+            "proto": "tcp",
+            "port": 8888,
+            "host": 8888
+          }
+        ]
+      },
       "columns": [
         {
           "header": "request",
@@ -3615,6 +3859,18 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_hellpot_line",
+        "dir": "hellpot",
+        "file": "HellPot.log",
+        "dials": [
+          {
+            "proto": "tcp",
+            "port": 8080,
+            "host": 8080
+          }
+        ]
+      },
       "columns": [
         {
           "header": "request",
@@ -3701,6 +3957,12 @@
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
+      },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "http-honeypot",
+        "file": "http.json",
+        "dials": []
       },
       "columns": [
         {
@@ -3959,6 +4221,18 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "mailoney",
+        "file": "mailoney.json",
+        "dials": [
+          {
+            "proto": "tcp",
+            "port": 25,
+            "host": 25
+          }
+        ]
+      },
       "columns": [
         {
           "header": "event",
@@ -4107,6 +4381,12 @@
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
+      },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "multipot",
+        "file": "multipot.json",
+        "dials": []
       },
       "columns": [
         {
@@ -4340,6 +4620,12 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "rdp-honeypot",
+        "file": "rdp-honeypot.json",
+        "dials": []
+      },
       "columns": [
         {
           "header": "event",
@@ -4423,6 +4709,23 @@
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
+      },
+      "enrichment": {
+        "roster": "enrich_sentrypeer_line",
+        "dir": "sentrypeer",
+        "file": "sentrypeer.json",
+        "dials": [
+          {
+            "proto": "tcp",
+            "port": 5060,
+            "host": 5070
+          },
+          {
+            "proto": "udp",
+            "port": 5060,
+            "host": 5070
+          }
+        ]
       },
       "columns": [
         {
@@ -4508,6 +4811,12 @@
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
       },
+      "enrichment": {
+        "roster": "enrich_line",
+        "dir": "sonicwall-sma-honeypot",
+        "file": "sonicwall-sma-honeypot.json",
+        "dials": []
+      },
       "columns": [
         {
           "header": "request",
@@ -4566,6 +4875,12 @@
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
+      },
+      "enrichment": {
+        "roster": "enrich_tanner_line",
+        "dir": "tanner",
+        "file": "tanner_report.json",
+        "dials": []
       },
       "columns": [
         {
