@@ -226,7 +226,7 @@ secrets:
 configs:
   suricata_yaml:
     external: true
-    name: vps-suricata_suricata_yaml_v3
+    name: vps-suricata_suricata_yaml_v5
     x-apiary-file: ./configs/suricata.yaml
   threshold_config:
     external: true

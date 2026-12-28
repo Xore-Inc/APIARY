@@ -240,6 +240,9 @@ threshold-file: /etc/suricata/threshold.config
 # pcap-log with 100MB every few seconds. The command-line positional BPF
 # form is ignored in this setup, so it must live here.
 #
+# Port 514 is left out too (#4656): the text of such messages does not belong in the open captures.
+# Zeek on this host still records every connection to the port.
+#
 # #2307: the filter must sit on the `default` stanza, not a named one.
 # af-packet matches stanzas by literal interface name, but the real capture
 # NIC is runtime-derived (CAPTURE_INTERFACE, detect-capture-interface.service,
@@ -250,7 +253,7 @@ threshold-file: /etc/suricata/threshold.config
 # nothing left here to drift.
 af-packet:
   - interface: default
-    bpf-filter: "not udp port 51820"
+    bpf-filter: "not udp port 51820 and not port 514"
 
 # ── Unix command socket (#3595) ──────────────────────────────────────────
 # The rules refresh asks the running engine for a live reload over this
