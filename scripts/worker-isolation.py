@@ -45,6 +45,7 @@ BASELINE = {
     "seccomp": True,
     "read_only_root": True,
     "capabilities": [],
+    "host_access": [],
 }
 # Docker's default set (moby, profiles/caps): a container that drops nothing.
 DEFAULT_CAPABILITIES = {
@@ -60,6 +61,40 @@ CAPABILITIES = (
 ).split()
 
 
+# What gives a container a part of the host, whether or not it may write there.
+ENGINE_SOCKETS = (
+    "/var/run/docker.sock",
+    "/run/docker.sock",
+    "/run/containerd",
+    "/var/run/containerd",
+)
+HOST_PATHS = (
+    "/boot",
+    "/dev",
+    "/etc",
+    "/proc",
+    "/root",
+    "/run",
+    "/sys",
+    "/var/lib/docker",
+    "/var/run",
+)
+LABEL_OFF = ("apparmor:unconfined", "label:disable", "systempaths:unconfined")
+
+
+def host_path(source: str) -> str | None:
+    """What a bind mount of this path gives away; never the path itself."""
+    path = "/" + source.strip("/")
+    if any(
+        path == s or path.startswith(s + "/") or s.startswith(path.rstrip("/") + "/")
+        for s in ENGINE_SOCKETS
+    ):
+        return "container engine"
+    if path in HOST_PATHS or path.startswith(("/dev/", "/proc/", "/sys/")):
+        return "system path"
+    return None
+
+
 def stack_services(roots: list[Path]) -> dict[str, dict]:
     services = {}
     for root in roots:
@@ -67,13 +102,22 @@ def stack_services(roots: list[Path]) -> dict[str, dict]:
         if not files:
             raise SystemExit(f"no stacks/*/stack.yml below {root}")
         for file in files:
-            for name, spec in yaml.safe_load(file.read_text())["services"].items():
-                services[f"{file.parent.name}_{name}"] = spec
+            stack = yaml.safe_load(file.read_text())
+            networks = stack.get("networks") or {}
+            for name, spec in stack["services"].items():
+                on_host = any(
+                    (networks.get(n) or {}).get("name", n) == "host"
+                    for n in spec.get("networks") or []
+                )
+                services[f"{file.parent.name}_{name}"] = spec | (
+                    {"network_mode": "host"} if on_host else {}
+                )
     return services
 
 
-def writable_mounts(spec: dict) -> set[str]:
-    found = set()
+def mounts(spec: dict) -> list[tuple[str, str, str, bool]]:
+    """Kind, source, target and whether it is read-only."""
+    found = []
     for mount in spec.get("volumes") or []:
         if isinstance(mount, str):
             source, _, rest = mount.partition(":")
@@ -81,11 +125,28 @@ def writable_mounts(spec: dict) -> set[str]:
             kind = "bind" if source.startswith(("/", ".")) else "volume"
             read_only = "ro" in options.split(",")
         else:
-            kind, target = mount["type"], mount["target"]
+            kind, source, target = mount["type"], mount.get("source") or "", mount["target"]
             read_only = mount.get("read_only", False)
-        if not read_only and kind != "tmpfs":
-            found.add(f"{kind} {target.rstrip('/')}")
+        found.append((kind, source, target.rstrip("/"), read_only))
     return found
+
+
+def writable_mounts(spec: dict) -> set[str]:
+    return {
+        f"{k} {target}"
+        for k, _, target, read_only in mounts(spec)
+        if not read_only and k != "tmpfs"
+    }
+
+
+def host_access(modes: dict[str, str], devices, options, binds) -> list[str]:
+    """The host's namespaces, devices, labels and paths a container has."""
+    found = {f"host {kind}" for kind, mode in modes.items() if mode == "host"}
+    if devices:
+        found.add("devices")
+    if any(option.startswith(LABEL_OFF) for option in options):
+        found.add("no security label")
+    return sorted(found | {part for source in binds if (part := host_path(source))})
 
 
 def user_class(user: str) -> str:
@@ -111,6 +172,12 @@ def expected_profile(spec: dict, image: dict | None) -> dict:
         "seccomp": "seccomp:unconfined" not in options,
         "read_only_root": bool(spec.get("read_only", False)),
         "capabilities": sorted(kept | {capability(c) for c in spec.get("cap_add") or []}),
+        "host_access": host_access(
+            {"network": spec.get("network_mode"), "pid": spec.get("pid"), "ipc": spec.get("ipc")},
+            spec.get("devices"),
+            options,
+            [source for kind, source, _, _ in mounts(spec) if kind == "bind"],
+        ),
         "writable": sorted(writable_mounts(spec) | {f"volume {v.rstrip('/')}" for v in volumes}),
     }
 
@@ -118,6 +185,12 @@ def expected_profile(spec: dict, image: dict | None) -> dict:
 def inherits(field: str, spec: dict) -> bool:
     """Whether the image has a say in this setting."""
     return field == "writable" or (field == "user" and spec.get("user") is None)
+
+
+def repository(image: str) -> str:
+    """The image's name without tag and digest."""
+    name = image.partition("@")[0]
+    return name.rpartition(":")[0] if ":" in name.rpartition("/")[2] else name
 
 
 def docker(*args: str) -> str:
@@ -144,20 +217,34 @@ def observe(services: dict[str, dict]) -> dict:
     """The fields compare() needs and nothing else: no environment, no secret,
     no source path, no address."""
     label = "com.docker.swarm.service.name"
-    names = [
-        name
-        for name, service in (
-            line.split("\t")
-            for line in docker(
-                "ps", "--format", f'{{{{.Names}}}}\t{{{{.Label "{label}"}}}}'
-            ).splitlines()
-        )
-        if service in services
+    running = [
+        line.split("\t")
+        for line in docker(
+            "ps", "--format", f'{{{{.Names}}}}\t{{{{.Label "{label}"}}}}\t{{{{.Image}}}}'
+        ).splitlines()
     ]
+    names = [name for name, service, _ in running if service in services]
+    stacks = tuple({name.split("_", 1)[0] + "_" for name in services})
+    known = {repository(spec["image"]) for spec in services.values()}
+    unreviewed = sum(
+        service not in services and (service.startswith(stacks) or repository(image) in known)
+        for _, service, image in running
+    )
     tasks = []
     for row in json.loads(docker("inspect", *names)) if names else []:
         measured = process_status(row["State"]["Pid"]) | {
             "read_only_root": row["HostConfig"]["ReadonlyRootfs"],
+            "host_access": host_access(
+                {
+                    "network": row["HostConfig"]["NetworkMode"],
+                    "pid": row["HostConfig"]["PidMode"],
+                    "ipc": row["HostConfig"]["IpcMode"],
+                }
+                | ({"network": "host"} if "host" in row["NetworkSettings"]["Networks"] else {}),
+                row["HostConfig"]["Devices"],
+                [str(o).replace("=", ":") for o in row["HostConfig"]["SecurityOpt"] or []],
+                [m["Source"] for m in row["Mounts"] if m["Type"] == "bind"],
+            ),
             "writable": sorted(
                 f"{m['Type']} {m['Destination'].rstrip('/')}"
                 for m in row["Mounts"]
@@ -181,7 +268,12 @@ def observe(services: dict[str, dict]) -> dict:
             "user": config.get("User") or "",
             "volumes": sorted(config.get("Volumes") or {}),
         }
-    return {"observed_at": datetime.now(UTC).isoformat(), "tasks": tasks, "images": images}
+    return {
+        "observed_at": datetime.now(UTC).isoformat(),
+        "tasks": tasks,
+        "images": images,
+        "unreviewed": unreviewed,
+    }
 
 
 def judge(field: str, expected, measured) -> str:
@@ -190,7 +282,7 @@ def judge(field: str, expected, measured) -> str:
         return "unmeasured"
     if field == "user":
         same = measured == "non-root" or expected == "root"
-    elif field in ("capabilities", "writable"):
+    elif field in ("capabilities", "host_access", "writable"):
         same = set(measured) <= set(expected)
     else:
         same = measured or not expected
@@ -264,6 +356,7 @@ def compare(services: dict, observation: dict, approvals: list[dict], now: datet
         "stale": stale,
         "workers": workers,
         "dormant": dormant,
+        "unreviewed": observation.get("unreviewed", 0),
     }
 
 
@@ -295,7 +388,8 @@ def totals(report: dict) -> list[tuple[str, str]]:
         lines.append(
             (
                 "bad",
-                f"{open_drift} setting(s) differ from the reviewed stack without a valid approval",
+                f"{open_drift} setting(s) differ from the reviewed stack without a valid approval: "
+                "changed on this host, or a merged stack is not deployed yet",
             )
         )
     if observed["unmeasured"]:
@@ -310,6 +404,10 @@ def totals(report: dict) -> list[tuple[str, str]]:
         words = ("no approval", "approval incomplete", "review due", "approval expired")
         parts = ", ".join(f"{weak[s]} {w}" for s, w in zip(states, words, strict=True) if weak[s])
         lines.append(("warn", f"setting(s) below the baseline: {parts}"))
+    if report["unreviewed"]:
+        lines.append(
+            ("warn", f"{report['unreviewed']} running worker container(s) without a reviewed stack")
+        )
     if report["dormant"]:
         lines.append(
             ("info", f"{len(report['dormant'])} worker(s) switched off, not counted above")

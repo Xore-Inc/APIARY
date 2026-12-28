@@ -230,8 +230,10 @@ having it.
 
 The audit also compares how each worker runs with what its reviewed
 `stack.yml` in `apiary-backend` and `apiary-analysis` says (#4696):
-effective user, `no-new-privileges`, seccomp, root filesystem, capabilities and
-writable mounts. What a stack file leaves out comes from the image it pins. The
+effective user, `no-new-privileges`, seccomp, root filesystem, capabilities,
+writable mounts and access to the host: its network, process or IPC namespace,
+devices, a switched-off security label, and mounts of the container engine's
+socket or a system path, read-only ones too. What a stack file leaves out comes from the image it pins. The
 measured side is the kernel's `/proc/<pid>/status` and Docker's view of the
 container, so an option that was dropped on deploy is noticed.
 
@@ -244,7 +246,10 @@ Two answers stay apart:
 
 A difference without a valid approval is a `FAIL`. That includes a stricter
 stack that is merged but not deployed yet: deploy it, and the next audit agrees.
-A setting that is reviewed
+So a stack change of one of these settings is deployed right after its merge.
+A running container of these stacks or images that no stack file names is a
+`WARN`. Not compared: resource limits, networks other than the host's, and
+what an image contains. A setting that is reviewed
 but weaker than the baseline is a `WARN` until it is approved. A worker with no
 running task, or an observation older than an hour, is `UNMEAS`. Workers
 with `replicas: 0` are counted apart.

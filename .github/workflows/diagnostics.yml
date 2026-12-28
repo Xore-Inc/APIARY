@@ -397,8 +397,6 @@ jobs:
         # step's own unrelated problem recurs.
         if: always()
         shell: bash
-        env:
-          APIARY_STACK_CHECKOUTS: ${{ github.workspace }}/.reviewed/backend:${{ github.workspace }}/.reviewed/analysis
         run: |
           set -uo pipefail
           is_schedule=${{ github.event_name == 'schedule' && 'true' || 'false' }}
@@ -450,6 +448,8 @@ jobs:
           # stand-down declaration in /etc/apiary), so running it from the
           # checkout changes which questions it asks, not what it asks them
           # about.
+          # Set here, not in `env:`, which the runner prints with its value.
+          export APIARY_STACK_CHECKOUTS="$GITHUB_WORKSPACE/.reviewed/backend:$GITHUB_WORKSPACE/.reviewed/analysis"
           audit_output=$("$GITHUB_WORKSPACE/scripts/isolation-audit.sh" 2>&1) || status=$?
           printf '%s\n' "$audit_output"
           printf '```\n'

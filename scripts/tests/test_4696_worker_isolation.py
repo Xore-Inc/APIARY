@@ -24,6 +24,7 @@ STRICT = {
     "seccomp": True,
     "read_only_root": True,
     "capabilities": [],
+    "host_access": [],
     "writable": [],
 }
 
@@ -165,6 +166,42 @@ class WorkerIsolationTest(unittest.TestCase):
         report = compare(services, [task(), task("old_worker")])
         self.assertEqual((len(report["workers"]), report["dormant"]), (2, []))
 
+    def test_a_part_of_the_host_is_a_difference_even_read_only(self):
+        self.assertEqual(
+            wi.host_access(
+                {"network": "host", "pid": "", "ipc": "private"},
+                [{}],
+                ["label:disable"],
+                ["/run/docker.sock", "/etc", "/etc/hosts", "/var/lib/apiary"],
+            ),
+            ["container engine", "devices", "host network", "no security label", "system path"],
+        )
+        self.assertEqual(wi.host_path("/var"), "container engine")
+        socket = service(volumes=["/var/run/docker.sock:/s:ro"])
+        for spec, observed in ((service(), "differs"), (socket, "agrees")):
+            report = compare({"a_worker": spec}, [task(host_access=["container engine"])])
+            self.assertEqual(self.setting(report, "host_access")["observed"], observed)
+        self.assertEqual(tiers(report), ["ok", "warn"])
+
+    def test_a_service_on_the_host_network_is_read_from_the_stack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stack = pathlib.Path(tmp, "stacks/a/stack.yml")
+            stack.parent.mkdir(parents=True)
+            stack.write_text(
+                json.dumps(
+                    {
+                        "networks": {"outside": {"external": True, "name": "host"}, "own": None},
+                        "services": {
+                            "one": service(networks=["outside"]),
+                            "two": service(networks={"own": None}),
+                        },
+                    }
+                )
+            )
+            services = wi.stack_services([pathlib.Path(tmp)])
+        access = [wi.expected_profile(s, None)["host_access"] for s in services.values()]
+        self.assertEqual(access, [["host network"], []])
+
     def test_the_kernels_numbers(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = pathlib.Path(tmp, "7")
@@ -193,7 +230,9 @@ import json, sys
 a = sys.argv[1:]
 name, svc = "a_secretname.1.x", "a_secretname"
 if a[0] == "ps":
-    print(name, "running", svc, sep="\\t") if any("State" in x for x in a) else print(name, svc, sep="\\t")
+    print(name, "running", svc, sep="\\t") if any("State" in x for x in a) else print(name, svc, "example/worker", sep="\\t")
+    if not any("State" in x for x in a):
+        print("b", "a_other", "example/else", sep="\\t"), print("c", "", "example/worker:dev", sep="\\t"), print("d", "", "far/away", sep="\\t")
 elif a[:2] == ["image", "inspect"]:
     print(json.dumps([{"Config": {"User": "app", "Volumes": None}}]))
 elif a[0] == "inspect" and "--format" in a:
@@ -201,7 +240,9 @@ elif a[0] == "inspect" and "--format" in a:
 elif a[0] == "inspect":
     print(json.dumps([{
         "State": {"Pid": 7, "StartedAt": "x"},
-        "HostConfig": {"ReadonlyRootfs": False},
+        "HostConfig": {"ReadonlyRootfs": False, "NetworkMode": "n", "PidMode": "", "IpcMode": "private",
+            "Devices": None, "SecurityOpt": None},
+        "NetworkSettings": {"Networks": {"n": {}}},
         "Config": {"Env": ["TOKEN=hidden"], "Labels": {"com.docker.swarm.service.name": svc}},
         "Mounts": [{"Type": "bind", "Source": "/hidden", "Destination": "/d", "RW": True}],
     }]))
@@ -249,6 +290,8 @@ class AuditTest(unittest.TestCase):
     def test_the_public_part_has_totals_and_the_host_keeps_the_names(self):
         out, _, details = self.audit()
         self.assertIn("FAIL    1 setting(s) differ", out)
+        self.assertIn("not deployed yet", out)
+        self.assertIn("WARN    2 running worker container(s) without a reviewed stack", out)
         self.assertNotIn("secretname", out)
         self.assertNotIn("read_only_root", out)
         text = details.read_text()
