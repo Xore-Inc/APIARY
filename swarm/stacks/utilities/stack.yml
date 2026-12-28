@@ -301,7 +301,7 @@ services:
 configs:
   log_maintenance_script:
     external: true
-    name: utilities_log_maintenance_script_v5
+    name: utilities_log_maintenance_script_v6
     x-apiary-file: ./configs/log-maintenance.sh
   disk_space_script:
     external: true
