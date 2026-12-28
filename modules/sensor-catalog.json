@@ -2125,11 +2125,18 @@
       "protocols": [
         "ipp"
       ],
-      "ports": [],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 631
+        }
+      ],
       "ingress": [
         "portbridge"
       ],
-      "attribution": [],
+      "attribution": [
+        "proxy-protocol"
+      ],
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
