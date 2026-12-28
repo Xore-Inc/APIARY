@@ -135,7 +135,7 @@ if [[ -n "$VPS_SSH" ]]; then
   else
     for spec in "19636:evebox" "19092:dashboard" "19601:kibana" "19091:tanner" "19082:snare" "19080:arkime" "19081:http-honeypot" "18083:api-honeypot"; do
       IFS=: read -r port lbl <<<"$spec"
-      result=$(ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=no -o ConnectTimeout=5 "$VPS_SSH" \
+      result=$(ssh -p "$VPS_SSH_PORT" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 "$VPS_SSH" \
         "timeout 3 bash -c '</dev/tcp/${HOME_WG}/${port}' 2>/dev/null && echo OPEN || echo CLOSED" 2>/dev/null)
       if [[ "$result" == "OPEN" ]]; then
         pass "VPS can reach $HOME_WG:$port ($lbl)"
