@@ -160,9 +160,9 @@ class SelfHealTest(unittest.TestCase):
                     self.assertEqual(self.chains(), good)
 
     def test_the_ports_are_never_without_a_guard_while_a_list_changes(self) -> None:
-        for command, name, chain, first in (
-            (self.guard, "loop", "APIARY-SWARM-HOST", "tcp 9090\n"),
-            (self.wg, "wg", "APIARY-WG-IN", "tcp 25\n"),
+        for command, name, chain, first, hooks in (
+            (self.guard, "loop", "APIARY-SWARM-HOST", "tcp 9090\n", {"INPUT", "DOCKER-USER"}),
+            (self.wg, "wg", "APIARY-WG-IN", "tcp 25\n", {"DOCKER-USER"}),
         ):
             self.reset()
             (self.dir / name).write_text(first)
@@ -174,8 +174,7 @@ class SelfHealTest(unittest.TestCase):
                 for tool, state in states.items():
                     (self.dir / f"{tool}.json").write_text(json.dumps(state))
 
-            def opened() -> list[str]:
-                hooks = ("INPUT", "DOCKER-USER") if command is self.guard else ("DOCKER-USER",)
+            def opened(hooks: set[str] = hooks) -> list[str]:
                 return [
                     o for s in self.state().values() for o in s["open"] if o.split()[0] in hooks
                 ]
