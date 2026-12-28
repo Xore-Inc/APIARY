@@ -8,7 +8,7 @@ generated: true
 > [!NOTE]
 > This page is generated from the stack files in `swarm/stacks/` and in the module repositories. Change that, not this page.
 
-68 stacks: 38 for the system, and one for each of the [30 sensors](sensors/index.md).
+69 stacks: 38 for the system, and one for each of the [31 sensors](sensors/index.md).
 
 | Stack | What it does | Services | Runs on |
 | --- | --- | --- | --- |

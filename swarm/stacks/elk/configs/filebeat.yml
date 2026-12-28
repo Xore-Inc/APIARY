@@ -74,6 +74,7 @@ filebeat.inputs:
       - /logs/dnp3/*.json
       - /logs/endlessh/*.json
       - /logs/ipp-printer/*.json
+      - /logs/opcua/*.json
       # END GENERATED apiary-addon:filebeat-paths
       - /logs/enriched/*.json
     # Keep an extra guard for a top-level Suricata mount. Explicit per-sensor
@@ -508,6 +509,10 @@ processors:
       when.contains: {log.file.path: "enriched/hellpot.json"}
   - add_fields:
       target: honeypot
+      fields: {persona_id: rheinwerk-water-intake-gw, site_id: rheinwerk-intake, asset_id: gw-intake-01, organization: Rheinwerk Municipal Water}
+      when.contains: {log.file.path: "opcua/opcua.json"}
+  - add_fields:
+      target: honeypot
       fields: {persona_id: harborline-pbx, site_id: harborline-dispatch-office, asset_id: pbx-trunk-02, organization: Harborline Logistics AG}
       when.contains: {log.file.path: "enriched/sentrypeer.json"}
   - add_fields:
@@ -564,6 +569,27 @@ processors:
   # message as the key; an event with neither gets no _id and is indexed as
   # before. zeek-proxy is not changed: its files are local and it shows no
   # duplicates.
+  # #4654: a Suricata stats record carries several hundred engine counters.
+  # Only what a capture-loss window needs is kept.
+  - script:
+      lang: javascript
+      when.and:
+        - equals:
+            logset: "suricata"
+        - equals:
+            suricata.eve.event_type: "stats"
+      source: |
+        function process(event) {
+          var kept = {};
+          ["uptime", "capture.kernel_packets", "capture.kernel_drops", "decoder.pkts"].forEach(function (name) {
+            var value = event.Get("suricata.eve.stats." + name);
+            if (value !== null && value !== undefined) { kept[name] = value; }
+          });
+          event.Delete("suricata.eve.stats");
+          Object.keys(kept).forEach(function (name) { event.Put("suricata.eve.stats." + name, kept[name]); });
+          event.Delete("message");
+        }
+
   - script:
       id: zeek-record-key
       lang: javascript
@@ -636,8 +662,8 @@ processors:
   # NOTE on stats events: they carry ~600 engine-internal counter fields and
   # once exhausted the shared daily index's field limit (2026-07-19 outage).
   # With per-event-type indices (see output below) they are contained in
-  # their own suricata-stats-* index, so they are shipped again. The
-  # suricata-* index template raises total_fields.limit to 5000.
+  # their own suricata-stats-* index. Since #4654 the script below keeps four
+  # numbers of a stats record and the output sends it to capture-stats-v1-*.
   - add_fields:
       target: ""
       fields:
@@ -668,6 +694,18 @@ output.elasticsearch:
   # few MB each. `.01` as for Zeek below; suricata-60d keeps a month 30-60 days.
   # The daily rules must stay above the monthly one: the first match wins.
   indices:
+    # #4654: capture telemetry, never with the events: a record a minute in an
+    # event family would read as a sensor that still hears something. Must stay
+    # above the Suricata and Zeek rules: Filebeat uses the first match.
+    - index: "capture-stats-v1-%{+yyyy.MM}.01"
+      when.or:
+        - and:
+            - equals:
+                logset: "suricata"
+            - equals:
+                suricata.eve.event_type: "stats"
+        - equals:
+            zeek_log: "capture_loss"
     - index: "suricata-v2-alert-%{+yyyy.MM.dd}"
       when.and:
         - equals:

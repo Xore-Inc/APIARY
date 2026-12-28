@@ -898,6 +898,9 @@ jobs:
       - name: conpot persona extraction in geoip-honeypot pipeline (#567)
         if: ${{ !cancelled() }}
         run: tests/elasticsearch/test_conpot_persona_pipeline.sh
+      - name: what each account may do, measured (#4693)
+        if: ${{ !cancelled() }}
+        run: tests/elasticsearch/test_role_privileges.py
       - name: "session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)"
         if: ${{ !cancelled() }}
         run: tests/elasticsearch/test_correlation_pipeline.sh
@@ -947,6 +950,25 @@ jobs:
       - name: oauth2-proxy gateway pattern is resilient
         if: ${{ !cancelled() }}
         run: ./scripts/test-oauth2-proxy-gateway-resilience.sh
+
+      # APIARY#4691: a change of the realm or of the Keycloak image is tried
+      # against the dashboard's sign-in too, at one reviewed commit of it.
+      - name: Check out the dashboard's sign-in check
+        if: ${{ !cancelled() }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-dashboard
+          ref: 597c9fa9471092b93d26ba64d60605199de6df66
+          path: apiary-dashboard
+          persist-credentials: false
+      - name: Set up bun
+        if: ${{ !cancelled() }}
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+      - name: The dashboard signs in against this realm and image
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-keycloak-dashboard-sign-in.sh apiary-dashboard
 
       - name: No test of Keycloak tests touched a live path (#4172)
         if: ${{ !cancelled() }}
