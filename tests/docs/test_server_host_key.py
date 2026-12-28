@@ -14,5 +14,7 @@ def test_every_connection_checks_the_host_key():
             assert mode == "yes", path.name
             checked += 1
         if "StrictHostKeyChecking" in text:
-            assert text.count("secrets.VPS_SSH_KEY") == text.count("secrets.VPS_KNOWN_HOSTS"), path.name
+            assert text.count("secrets.VPS_SSH_KEY") == text.count("secrets.VPS_KNOWN_HOSTS"), (
+                path.name
+            )
     assert checked
