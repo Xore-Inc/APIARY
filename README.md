@@ -175,6 +175,10 @@ hostile-adjacent. Protect your LAN:
 > VPS** instead: set `HP_BIND=0.0.0.0`, skip the `vps/` tunnel stack, and expose
 > the ports directly. You lose nothing but the tunnel.
 
+## Bugs, ideas and questions
+
+Read [how to open an issue](https://github.com/Xore-Inc/.github/blob/main/HOW-TO-OPEN-AN-ISSUE.md) first. Only the team opens pull requests.
+
 ## License
 
 Apache License 2.0, see [LICENSE](LICENSE). Vendored and build-time
