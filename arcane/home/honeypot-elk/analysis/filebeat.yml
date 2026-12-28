@@ -666,6 +666,17 @@ processors:
   # With per-event-type indices (see output below) they are contained in
   # their own suricata-stats-* index. Since #4654 the script below keeps four
   # numbers of a stats record and the output sends it to capture-stats-v1-*.
+  # A record of an additional source is that add-on's, whatever it says itself: only the
+  # folder tells where it came from.
+  - script:
+      id: additional-sensor-name
+      lang: javascript
+      when.contains: {log.file.path: "/logs/add-"}
+      source: |
+        function process(event) {
+          var found = /^\/logs\/add-([a-z0-9-]+)\//.exec(event.Get("log.file.path"));
+          if (found) { event.Put("honeypot.sensor", found[1]); }
+        }
   - add_fields:
       target: ""
       fields:

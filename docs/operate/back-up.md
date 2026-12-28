@@ -69,6 +69,7 @@ If something important is missing, the archive is still written, but the run fai
 | `dashboard-workbench-recipes-v1` | Analysis recipes |
 | `dashboard-ml-anomaly-ack-v1` | Notes on anomalies |
 | `dashboard-problem-reports-v1` | Reported problems |
+| `dashboard-sensor-catalog-v1` | Descriptions of add-ons from an additional source |
 
 ## What isn't in it
 
