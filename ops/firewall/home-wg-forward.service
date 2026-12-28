@@ -17,6 +17,8 @@ RemainAfterExit=yes
 Restart=on-failure
 RestartSec=10
 ExecStart=/usr/local/libexec/apiary-home-wg-forward apply /etc/apiary/homeserver-wg-ports.txt
+# A changed list: rebuilds the rules without the stop that would take them down first.
+ExecReload=/usr/local/libexec/apiary-home-wg-forward apply /etc/apiary/homeserver-wg-ports.txt
 ExecStop=/usr/local/libexec/apiary-home-wg-forward rollback
 
 [Install]

@@ -60,6 +60,46 @@ Filebeat image and `elasticsearch-setup.sh`. When a change alters the documents 
    `tools/golden/test_golden.sh --update`, review the difference and merge it.
 2. Here, run `scripts/apiary_modules.py update apiary-sensors`.
 
+## Additional add-on sources
+
+An installation can also run sensor add-ons that are in none of the module repositories. Such
+a source has the layout of apiary-sensors, with its generated `platform.json` and stack
+files. Nothing of it is pinned or written here, and without one nothing changes.
+
+    scripts/additional_addons.py on     NAME --source DIR
+    scripts/additional_addons.py off    NAME
+    scripts/additional_addons.py remove NAME
+    scripts/additional_addons.py status NAME
+
+`on` also updates. It adds the add-on's port to the homeserver's two guards first, then
+deploys it as the stack `add-NAME`, stores its catalogue row and, unless `--no-public` is
+given, puts a forwarder of its own on the edge and opens the public port once that forwarder
+holds it. `off` closes the public port and stops the stack; `remove` also takes the stacks and
+port rows away. Both work without the source: `/etc/apiary/additional-host-ports.txt` on the
+homeserver lists each add-on's ports and the public ones it opened. Events, logs, volumes and
+the catalogue row stay. `--dry-run` prints what would run.
+
+Reserved for these add-ons, so that no public add-on takes them: host ports 19700 to 19749,
+subnets 10.200.200.0/24 to 10.200.249.0/24, and log folders `add-<name>`. The guards take no
+other port from the list. A public port needs a sensor that takes a PROXY header, and cannot be
+one the platform or the edge host uses.
+
+The stack file is checked before anything changes. It may use images named by digest, the
+ports and subnets in `platform.json`, its own log folder, the marker folder, external volumes
+named `NAME-...` and tmpfs. Every service is read-only, drops all capabilities, does not run as
+root, has limits and is placed on the sensor node. Secrets, configs, foreign networks and names
+of the platform's own sensors are refused. Images are pulled with the manager's own registry
+login, and what runs inside them is not checked: only use a source you trust. Whatever name a
+record gives itself, it is stored as a record of the add-on whose folder it came from.
+
+Viewers are not shown what visitors typed. This works by field name: an add-on writes a password
+as `password` and any other text a visitor wrote as `content`, and names no such value in a
+column under another name.
+
+The platform needs the guards from `ops/firewall/install-host-guards.sh homeserver`, the
+current `elk` stack and the accounts from `scripts/es-security-provision.py` before the first
+add-on; the command checks all three.
+
 ## Moving a stack
 
 1. The module has the stack file with the same spec, and its `platform.json` is pinned here.

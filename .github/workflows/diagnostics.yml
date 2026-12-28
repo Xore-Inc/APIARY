@@ -126,10 +126,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The stack files the isolation audit compares the running workers with
+      # (#4696). Without them it says so itself.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          repository: Xore-Inc/apiary-backend
+          path: .reviewed/backend
+          sparse-checkout: stacks
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          repository: Xore-Inc/apiary-analysis
+          path: .reviewed/analysis
+          sparse-checkout: stacks
+          persist-credentials: false
       - name: Inspect the home Compose stack
         shell: bash
         env:
-          DASHBOARD_HEALTH_URL: ${{ vars.DASHBOARD_HEALTH_URL }}
+          DASHBOARD_HEALTH_URL: ${{ secrets.DASHBOARD_HEALTH_URL }}
         run: |
           set -uo pipefail
           stack=/opt/stacks/apiary
@@ -432,6 +448,8 @@ jobs:
           # stand-down declaration in /etc/apiary), so running it from the
           # checkout changes which questions it asks, not what it asks them
           # about.
+          # Set here, not in `env:`, which the runner prints with its value.
+          export APIARY_STACK_CHECKOUTS="$GITHUB_WORKSPACE/.reviewed/backend:$GITHUB_WORKSPACE/.reviewed/analysis"
           audit_output=$("$GITHUB_WORKSPACE/scripts/isolation-audit.sh" 2>&1) || status=$?
           printf '%s\n' "$audit_output"
           printf '```\n'
@@ -494,10 +512,14 @@ jobs:
         shell: bash
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          # The server's public host key as a known_hosts line for the name `vps`.
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           install -d -m 700 ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/honeypot_vps
           chmod 600 ~/.ssh/honeypot_vps
+          ssh-keygen -lf - <<< "$VPS_KNOWN_HOSTS" > /dev/null || { echo '::error::VPS_KNOWN_HOSTS holds no host key'; exit 1; }
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
       - name: Inspect the VPS edge
         shell: bash
         env:
@@ -512,7 +534,7 @@ jobs:
           is_schedule=${{ github.event_name == 'schedule' && 'true' || 'false' }}
           schedule_failed=0
           . "$GITHUB_WORKSPACE/scripts/diagnostics-lib.sh"
-          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=accept-new)
+          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=yes -o HostKeyAlias=vps)
           report "# VPS edge diagnostics"
           report '```'
           # #79: the eve.json path here pointed at /root/vps/logs/suricata,
@@ -617,7 +639,7 @@ jobs:
           is_schedule=${{ github.event_name == 'schedule' && 'true' || 'false' }}
           schedule_failed=0
           . "$GITHUB_WORKSPACE/scripts/diagnostics-lib.sh"
-          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=accept-new)
+          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=yes -o HostKeyAlias=vps)
           report "# Traefik origin certificate"
           cert=/root/vps/traefik/certs/origin.pem
           # shellcheck disable=SC2029 # $cert is meant to expand on this side
@@ -660,7 +682,7 @@ jobs:
           is_schedule=${{ github.event_name == 'schedule' && 'true' || 'false' }}
           schedule_failed=0
           . "$GITHUB_WORKSPACE/scripts/diagnostics-lib.sh"
-          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=accept-new)
+          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=yes -o HostKeyAlias=vps)
           report "# OIDC discovery check"
           if ssh "${ssh_options[@]}" "${VPS_USER:-root}@${VPS_HOST}" \
             'grep -qF -e "honeypot.example" -e "honeypot\\\\.example" /root/vps/traefik/dynamic.yml 2>/dev/null'; then
@@ -716,4 +738,4 @@ jobs:
           . "$GITHUB_WORKSPACE/scripts/diagnostics-lib.sh"
           diag_ledger_report
           diag_keep_over ssh -i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" \
-            -o StrictHostKeyChecking=accept-new "${VPS_USER:-root}@${VPS_HOST}"
+            -o StrictHostKeyChecking=yes -o HostKeyAlias=vps "${VPS_USER:-root}@${VPS_HOST}"

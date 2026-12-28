@@ -31,6 +31,13 @@ already worked) and stay local files. Their paths are overridable through
 above apply to the compose deployment. config/users have no path override
 any more — they always live in Elasticsearch at the index/doc-id pair above.
 
+`DASHBOARD_AUDIT_KEEP_FILES` (1 to 100, default 1) says how many rotated 8 MiB
+files of the audit log are kept, and so how far back it goes; both backend
+services carry the same value in `stacks/backend-api/stack.yml`
+([apiary-backend](https://github.com/Xore-Inc/apiary-backend/blob/main/stacks/backend-api/README.md#audit-trail)).
+Whether records reach the disk is in `health` of `GET /api/v1/audit`, for
+administrators.
+
 ## Metrics
 
 There are no settings-specific metrics. The `honeypot_settings_*` gauges this

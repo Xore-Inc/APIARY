@@ -283,6 +283,15 @@ fi
 # the per-row verdict and the MISP / OTX "pulse" a row came from. Safe to repeat.
 curl -fsS -X PUT "$es_url/apiary-knowledge-ioc-v1/_mapping" -H 'Content-Type: application/json' \
   --data-binary '{"properties": {"network": {"type": "ip_range"}, "sha256": {"type": "keyword"}, "domain": {"type": "keyword"}, "ja3": {"type": "keyword"}, "cert_sha1": {"type": "keyword"}, "verdict": {"type": "keyword"}, "pulse_id": {"type": "keyword"}, "pulse_name": {"type": "keyword", "ignore_above": 512}, "pulse_author": {"type": "keyword"}, "pulse_url": {"type": "keyword", "ignore_above": 1024}}}' >/dev/null
+# #4706: whether the list takes an entry off when it is no longer true.
+curl -fsS -X PUT "$es_url/apiary-knowledge-ioc-v1/_mapping" -H 'Content-Type: application/json' \
+  --data-binary '{"properties": {"maintained": {"type": "boolean"}}}' >/dev/null
+# #4706: what such a list took off, for 90 days and for the reputation page
+# only: no enrich policy reads it, so nothing here marks an event.
+if ! curl -fs -o /dev/null "$es_url/apiary-knowledge-ioc-ended-v1"; then
+  curl -fsS -X PUT "$es_url/apiary-knowledge-ioc-ended-v1" -H 'Content-Type: application/json' \
+    --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}, "mappings": {"dynamic": false, "properties": {"source": {"type": "keyword"}, "type": {"type": "keyword"}, "value": {"type": "keyword", "ignore_above": 2048}, "network": {"type": "ip_range"}, "sha256": {"type": "keyword"}, "domain": {"type": "keyword"}, "verdict": {"type": "keyword"}, "ended_at": {"type": "date"}, "ended_in": {"type": "keyword"}}}}' >/dev/null
+fi
 # Lookup-service results (AbuseIPDB, GreyNoise, CrowdSec, VirusTotal, Hybrid
 # Analysis, URLScan, OTX, Pulsedive, Shodan InternetDB, MalShare), one row per
 # source and indicator, written by upstream-reputation-feeds.py load.
