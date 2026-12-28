@@ -1185,7 +1185,7 @@
         "portbridge"
       ],
       "attribution": [
-        "tunnel-join"
+        "proxy-protocol"
       ],
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
