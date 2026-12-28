@@ -519,7 +519,7 @@ index has exactly one writer):
 | `dashboard-sources-v1` | dashboard-rollups loop (#5013) | `/api/v1/sources`, `/api/v1/sources/page` and the `ips.csv` export; the backend creates the index with its mapping |
 | `page-rollup-v1` | dashboard-rollups loop (#3756, #3910) | `charts/ja4l-fingerprints`, `charts/tcp-stack-clusters`, `charts/ics-functions`, `charts/kill-chain-sankey`, `overview/dashboard`, `overview/kpis`, `source-health`, `filter-values`, unfiltered `facets/events`, the IOC hub's `ioc/catalog` |
 | `ml-anomalies`, `dashboard-ml-anomaly-ack-v1` | ml/llm workers | ml-anomalies page, composite score |
-| `dashboard-users-v1`, `dashboard-workbench-runs-v1`, report/problem-report indices | backend-service itself | their pages |
+| `dashboard-users-v1`, `dashboard-workbench-runs-v1`, `dashboard-run-subscriptions-v1`, `dashboard-run-updates-v1`, report/problem-report indices | backend-service itself | their pages |
 
 Retention specifics (ILM, pcap ceilings, snapshots) live in
 [STORAGE.md](STORAGE.md#retention-and-lifecycle).
