@@ -23,7 +23,7 @@ IPP: the printer operations asked for, and the size and checksum of what was sen
 
 | Public | Home server | Container | Attacker's address |
 | --- | --- | --- | --- |
-| No port of its own | 19631 | 631 | Doesn't apply |
+| 631/tcp | 19631 | 631 | Sent along by the relay |
 
 ## What it records
 
