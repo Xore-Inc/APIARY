@@ -260,6 +260,46 @@ def guest_images_report(now=None):
 
 LIBEXEC = "/usr/local/libexec/honeypot-sandbox"
 
+# APIARY#4673: a run's subfolder and working directory. Every installed file on
+# the way has to know them (file: a text only the newer one holds): an older one
+# drops them without a word and the sample runs in its usual place.
+RUN_LAYOUT_FILES = {
+    "linux-sandbox": {
+        "run_layout.py": "def layout(",
+        "run-linux-sample.sh": "start_subfolder",
+        "guest-runner.sh": "make_inside",
+        "export-result.py": "layout-error.txt",
+    },
+    "windows-sandbox": {
+        "run_layout.py": "def layout(",
+        "windows/orchestrate/winsbx.py": "run_layout",
+        "windows/orchestrate/run_sample.py": "start_subfolder",
+        "windows/orchestrate/guest-orchestrator.ps1": "Join-Inside",
+    },
+}
+
+
+def _holds(path, mark):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return mark in handle.read(4 * 1024 * 1024)
+    except OSError:
+        return False
+
+
+def run_layout_readiness():
+    """{route: {"ready": bool, "reason": str}}: whether the installed sandbox
+    scripts take a run's subfolder and working directory."""
+    report = {}
+    for route, needed in RUN_LAYOUT_FILES.items():
+        older = [name for name, mark in needed.items() if not _holds(f"{LIBEXEC}/{name}", mark)]
+        reason = (
+            f"not installed in the version that takes them: {', '.join(older)}" if older else ""
+        )
+        report[route] = {"ready": not older, "reason": reason}
+    return report
+
+
 # Windows evaluation expiry of each route's golden image (#4049).
 GOLDEN_EVAL = {
     "cape": "/var/dockge/sandbox/golden-images/win11-cape.qcow2.eval",
@@ -696,6 +736,7 @@ def build_report(defaults_path):
         "isolation": isolation,
         "network_modes": network_mode_readiness(),
         "guest_images": guest_images_report(),
+        "run_layout": run_layout_readiness(),
         "image_inventory": image_inventory_report(),
         "golden_images": {route: golden_eval(path) for route, path in GOLDEN_EVAL.items()},
     }

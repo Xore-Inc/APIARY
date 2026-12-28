@@ -426,11 +426,20 @@ class ExportTests(Harness):
                 ["doc-0", "doc-1", "doc-2"],
             )
 
-    def test_only_acknowledged_alerts_are_exported(self):
+    def test_only_acknowledged_and_reviewed_alerts_are_exported(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.export(pathlib.Path(tmp) / "out")
         queries = self.cluster.queries
-        self.assertEqual(queries["dashboard-alert-state-v1"], {"term": {"Acknowledged": True}})
+        self.assertEqual(
+            queries["dashboard-alert-state-v1"]["bool"],
+            {
+                "should": [
+                    {"term": {"Acknowledged": True}},
+                    {"exists": {"field": "Review.revision"}},
+                ],
+                "minimum_should_match": 1,
+            },
+        )
         self.assertEqual(queries["dashboard-users-v1"], {"match_all": {}})
 
     def test_the_action_lines_carry_no_index_so_the_documented_post_is_unambiguous(self):
@@ -477,7 +486,7 @@ class ExportTests(Harness):
             self.assertIn("absent", manifest)
             for index, _ in LEDGER:
                 self.assertIn(index, manifest, f"{index} is unaccounted for in the manifest")
-            self.assertIn("4 of 11 indices captured", manifest)
+            self.assertIn("4 of 13 indices captured", manifest)
 
     def test_one_unreadable_index_does_not_cost_the_others(self):
         self.cluster.failing.add("dashboard-users-v1")

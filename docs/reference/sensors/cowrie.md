@@ -23,10 +23,10 @@ SSH and telnet sessions: the credentials tried and the commands run.
 
 | Public | Home server | Container | Attacker's address |
 | --- | --- | --- | --- |
-| 22/tcp | 19022 | 2222 | Added later from the relay's log |
-| 23/tcp | 19023 | 2223 | Added later from the relay's log |
-| No port of its own | 19122 | 2224 | Doesn't apply |
-| No port of its own | 19123 | 2225 | Doesn't apply |
+| 22/tcp | 19122 | 2224 | Sent along by the relay |
+| 23/tcp | 19123 | 2225 | Sent along by the relay |
+| No port of its own | 19022 | 2222 | Doesn't apply |
+| No port of its own | 19023 | 2223 | Doesn't apply |
 
 ## What it records
 

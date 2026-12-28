@@ -1,6 +1,7 @@
 """#5000: a dashboard page snapshot that stops being renewed fails the watch."""
 
 import importlib.util
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
@@ -45,3 +46,29 @@ def test_the_watch_fails_on_an_old_snapshot_alone():
         assert watch.main() == 0
         pages.return_value = {"sources": "2026-12-19T14:20:39Z"}
         assert watch.main() == 1
+
+
+def test_the_list_of_sources_counts_by_its_summary():
+    """#5013: a document per address instead of a page snapshot."""
+
+    def hits(**documents):
+        return {"hits": {"hits": [{"_id": i, "_source": d} for i, d in documents.items()]}}
+
+    pages = hits(**{"filter-values": {"generated_at": "2026-12-22T01:59:00Z"}})
+    rows = hits(summary={"as_of": "2026-12-22T01:00:00Z"})
+    with mock.patch.object(watch, "es_search", side_effect=[pages, rows]):
+        found = watch.stale_snapshots(watch.page_snapshots(), NOW)
+    assert [line.split(" (")[0] for line in found] == [
+        "page snapshot sources: last renewed 2026-12-22T01:00:00Z"
+    ]
+    with mock.patch.object(watch, "es_search", side_effect=[pages, hits()]):
+        found = watch.stale_snapshots(watch.page_snapshots(), NOW)
+    assert found == ["dashboard-sources-v1: holds no list of attack sources"]
+
+
+def test_the_watch_may_read_the_list_of_sources():
+    role = json.loads((SCRIPT.parents[1] / "ops/elasticsearch/security.json").read_text())
+    names = [
+        name for entry in role["roles"]["apiary_freshness"]["indices"] for name in entry["names"]
+    ]
+    assert watch.SOURCE_INDEX in names and watch.SNAPSHOT_INDEX in names

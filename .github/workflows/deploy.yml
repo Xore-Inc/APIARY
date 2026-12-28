@@ -230,10 +230,14 @@ jobs:
         shell: bash
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          # The server's public host key as a known_hosts line for the name `vps`.
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           install -d -m 700 ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/honeypot_vps
           chmod 600 ~/.ssh/honeypot_vps
+          ssh-keygen -lf - <<< "$VPS_KNOWN_HOSTS" > /dev/null || { echo '::error::VPS_KNOWN_HOSTS holds no host key'; exit 1; }
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
       - name: Synchronize and restart plain Compose VPS stack
         shell: bash
         env:
@@ -241,7 +245,7 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_PORT: ${{ secrets.VPS_PORT }}
         run: |
-          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=accept-new)
+          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=yes -o HostKeyAlias=vps)
 
           # Snapshot the environment-specific files before touching the host, so
           # a mistake here is recoverable without reissuing certificates.
@@ -345,13 +349,13 @@ jobs:
             echo "::error::rendering dynamic.yml failed or left placeholder domains"
             exit 1
           fi
-          scp -i ~/.ssh/honeypot_vps -P "${VPS_PORT:-2222}" -o StrictHostKeyChecking=accept-new \
+          scp -i ~/.ssh/honeypot_vps -P "${VPS_PORT:-2222}" -o StrictHostKeyChecking=yes -o HostKeyAlias=vps \
             /tmp/dynamic.yml.deployable "${VPS_USER:-root}@${VPS_HOST}:/tmp/dynamic.yml.deployable"
           # ssh_options is a bash array from the "Synchronize and restart"
           # step above -- array variables don't survive across separate
           # GitHub Actions steps (each `run:` is its own shell process), so
           # referencing it here without redefining it silently expanded to
-          # nothing: no -i, no -p, no -o StrictHostKeyChecking=accept-new.
+          # nothing: no -i, no -p, no -o StrictHostKeyChecking=yes -o HostKeyAlias=vps.
           # That dropped the deploy key and the port entirely and fell back
           # to ssh's default (interactive/no-tty) host-key policy, which
           # fails outright as "Host key verification failed" against a host
@@ -363,7 +367,7 @@ jobs:
           # step it was defined in (the scp above it, and the "Synchronize"
           # step's own later ssh call) -- this was the one place that
           # crossed a step boundary.
-          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=accept-new)
+          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=yes -o HostKeyAlias=vps)
           ssh "${ssh_options[@]}" "${VPS_USER:-root}@${VPS_HOST}" \
             'cat /tmp/dynamic.yml.deployable > /root/vps/traefik/dynamic.yml && rm -f /tmp/dynamic.yml.deployable'
 
@@ -374,7 +378,7 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_PORT: ${{ secrets.VPS_PORT }}
         run: |
-          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=accept-new)
+          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=yes -o HostKeyAlias=vps)
           ssh "${ssh_options[@]}" "${VPS_USER:-root}@${VPS_HOST}" 'set -eu
             cd /root/vps
             fail=0

@@ -68,6 +68,7 @@ filebeat.inputs:
       # writes finished events too (#1426), so nothing is left to join or promote.
       # BEGIN GENERATED apiary-addon:filebeat-paths (scripts/apiary addon; edit addons/*/addon.yaml)
       - /logs/api-honeypot/*.json
+      - /logs/camera/*.json
       - /logs/canarytokens/*.json
       - /logs/coap/*.json
       - /logs/dicompot/*.json
@@ -76,6 +77,8 @@ filebeat.inputs:
       - /logs/ipp-printer/*.json
       - /logs/opcua/*.json
       # END GENERATED apiary-addon:filebeat-paths
+      # Add-ons of an additional source (docs/MODULES.md). Without one, nothing matches.
+      - /logs/add-*/*.json
       - /logs/enriched/*.json
     # Keep an extra guard for a top-level Suricata mount. Explicit per-sensor
     # paths above ensure incidents and portbridge metadata cannot be decoded
@@ -664,6 +667,17 @@ processors:
   # With per-event-type indices (see output below) they are contained in
   # their own suricata-stats-* index. Since #4654 the script below keeps four
   # numbers of a stats record and the output sends it to capture-stats-v1-*.
+  # A record of an additional source is that add-on's, whatever it says itself: only the
+  # folder tells where it came from.
+  - script:
+      id: additional-sensor-name
+      lang: javascript
+      when.contains: {log.file.path: "/logs/add-"}
+      source: |
+        function process(event) {
+          var found = /^\/logs\/add-([a-z0-9-]+)\//.exec(event.Get("log.file.path"));
+          if (found) { event.Put("honeypot.sensor", found[1]); }
+        }
   - add_fields:
       target: ""
       fields:
