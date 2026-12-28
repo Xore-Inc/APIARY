@@ -7,7 +7,7 @@ gateway, as a stack pinned to the edge node (`node.labels.edge == true`):
 |---|---|---|---|
 | `http`, `snare`, `canarytokens`, `hellpot`, `galah` | `socat-hp-<name>` | `vps-edge_proxy`, `socat-hp-<name>` | `10.8.0.2`, the same ports as before |
 | `keycloak` | `socat-hp-keycloak` | `vps-edge_proxy`, `socat-hp-keycloak` | `10.8.0.2:18080`, as an HTTP relay (below) |
-| `dashboard` | `socat-hp-dashboard-next` | `vps-edge_dashboard`, `tasks.dashboard` | `10.8.0.2:19092` |
+| `dashboard` | the dashboard bridge | `vps-edge_dashboard`, `tasks.dashboard` | `10.8.0.2:19092` |
 | `canarytokens-dns` | `socat-hp-canarytokens-dns` | host network, UDP6 `:53` | `10.8.0.2:19354` |
 | `oidc-traefik` | `oidc-traefik` | `vps-edge_traefik-gw`, `oidc-traefik` | `traefik:8081` |
 
@@ -18,23 +18,6 @@ link, the VIP stopped answering, and the alias kept returning that VIP next to
 the task IP even after the switch to dnsrr (#4998). The trigger was a direct
 restart of Traefik's task container, see "Never restart a task's container" in
 `../vps-traefik/README.md`.
-
-### The old relay name (#3869)
-
-`dashboard-next` is the same relay under its old name. Nothing routes to it. It
-is the way back for the switch to `tasks.dashboard`, and it is removed once it
-has had no request for 7 days. To check, on the VPS:
-
-```bash
-# requests Traefik sent to the old name (0 expected)
-grep -c 'tasks.dashboard-next' /opt/stacks/apiary/logs/traefik/access.json*
-# open connections to the old relay, from any client (0 expected)
-docker exec "$(docker ps -qf name=vps-edge_dashboard-next)" grep -c ':1F9C [0-9A-F]*:[0-9A-F]* 01 ' /proc/net/tcp
-```
-
-Removing it: delete `dashboard-next` from `stack.yml`, deploy, and if
-`docker service ls` still lists `vps-edge_dashboard-next`, remove that service
-with `docker service rm vps-edge_dashboard-next`.
 
 Traefik reaches the Keycloak relay as `tasks.socat-hp-keycloak` for a related
 reason. After a reboot and a change of a service's networks, the containers can

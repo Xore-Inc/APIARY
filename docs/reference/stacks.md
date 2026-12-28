@@ -45,7 +45,7 @@ generated: true
 | [token-edge](../../swarm/stacks/token-edge/stack.yml) | Answers the web address of the DNS bait links on the public server | `edge` | Public server |
 | [utilities](../../swarm/stacks/utilities/stack.yml) | Watches disk space and containers, deletes old logs, reports addresses | `log-maintenance`, `docker-socket-proxy`, `disk-space-monitor`, `autoheal`, `docker-hygiene`, `reporter` | Home server |
 | [vps-capture](../../swarm/stacks/vps-capture/stack.yml) | Records network traffic on the public server | `zeek`, `huginn-sidecar` | Public server |
-| [vps-edge](../../swarm/stacks/vps-edge/stack.yml) | Passes web requests from the public server to the home server | `http`, `snare`, `canarytokens`, `hellpot`, `galah`, `keycloak`, `dashboard`, `dashboard-next`, `canarytokens-dns`, `oidc-traefik` | Public server |
+| [vps-edge](../../swarm/stacks/vps-edge/stack.yml) | Passes web requests from the public server to the home server | `http`, `snare`, `canarytokens`, `hellpot`, `galah`, `keycloak`, `dashboard`, `canarytokens-dns`, `oidc-traefik` | Public server |
 | [vps-portbridge](../../swarm/stacks/vps-portbridge/stack.yml) | Passes all other connections to the sensors | `p0f`, `portbridge`, `log-maintenance`, `blackhole-refresh` | Public server |
 | [vps-suricata](../../swarm/stacks/vps-suricata/stack.yml) | Recognises known attacks in the network traffic | `suricata`, `rules-refresh`, `log-maintenance` | Public server |
 | [vps-traefik](../../swarm/stacks/vps-traefik/stack.yml) | Receives all web requests and sorts them by name | `traefik` | Public server |
