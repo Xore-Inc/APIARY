@@ -311,9 +311,9 @@ sudo ops/firewall/install-host-guards.sh precision    # precision-swarm-host-gua
 sudo /usr/local/libexec/apiary-home-swarm-host-guard status
 ```
 
-- It backs up every file it changes, puts the script, lists and units in place, and only then restarts the units. Keep that order when you do it by hand: never `systemctl stop` first and install after it, because the old script's rollback does not know the chains of a newer version. The restart leaves the ports unguarded for about a second. Neither host needs a firewalld reload.
+- It backs up every file it changes, puts the script, lists and units in place, and only then reloads the units. Keep that order when you do it by hand: never `systemctl stop` first and install after it, because the old script's rollback does not know the chains of a newer version. The reload hooks the new rules in before it takes the old ones out, so the ports are never unguarded; a `systemctl restart` stops the unit first and leaves them open for about a second. Neither host needs a firewalld reload.
 - On a host without a guard, arm the timed rollback from the script's header first.
-- `apply` does nothing when the state is complete. Anything else (a half-built chain, a lost hook, an older list) it removes and builds again, so `systemctl restart` always repairs. The units retry a failed apply five times, then fail and raise the unit alarm.
+- `apply` does nothing when the state is complete. Anything else (a half-built chain, a lost hook, an older list) it builds again, so `systemctl reload` always repairs. The units retry a failed apply five times, then fail and raise the unit alarm.
 - `scripts/install-homeserver.sh` runs it (step `host-guards`) before the first stack starts.
 
 After a list change, prove each port from the LAN (`nmap` against the LAN address: `filtered`, an `apiary-swarm-host:` kernel log line) and through the VPS (a real request indexed with its public `source.ip`).

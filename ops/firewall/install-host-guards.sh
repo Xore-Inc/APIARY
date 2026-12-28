@@ -7,9 +7,10 @@
 #   precision   precision-swarm-host-guard
 #
 # Idempotent. Every file that changes is backed up next to the installed one.
-# The new script goes in place before the unit restarts, because the restart's
-# rollback has to know every chain the running version made. A restart leaves
-# the ports unguarded for about a second. No firewalld reload.
+# The new script goes in place before the unit restarts, because its
+# apply has to know every chain the running version made. The new rules are
+# hooked in before the old ones go, so the ports are never unguarded. No
+# firewalld reload.
 #
 # Over SSH on a host that has no guard yet, arm a rollback first:
 #   systemd-run --unit=guard-deadman --on-active=600 \

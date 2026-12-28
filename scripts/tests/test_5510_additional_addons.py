@@ -17,7 +17,7 @@ spec = importlib.util.spec_from_file_location("additional", ROOT / "scripts/addi
 additional = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(additional)
 
-DIGEST = "ghcr.io/example/banner@sha256:" + "a" * 64
+DIGEST = "ghcr.io/xore-inc/banner@sha256:" + "a" * 64
 LOGS = "/opt/stacks/apiary/logs"
 
 
@@ -31,6 +31,7 @@ def stack(**service) -> dict:
             {"type": "volume", "source": "banner-state", "target": "/state"},
         ],
         "read_only": True,
+        "user": "65534:65534",
         "cap_drop": ["ALL"],
         "networks": ["decoy"],
         "deploy": {
@@ -99,16 +100,19 @@ class Checks(unittest.TestCase):
         self.refused("subnet", cidr="10.200.48.0/24")
         self.refused("is taken", public=22)
         self.refused("PROXY", proxy=False)
+        self.refused("same protocol", proto="udp")
         self.refused("log folder", dir="banner")
         with self.assertRaises(additional.Problem):
             additional.load(source(self.folder), "../banner")
+        with self.assertRaises(additional.Problem):
+            additional.load(source(self.folder), "banner\n")
 
     def test_the_edge_hosts_own_ports_are_refused(self):
         for proto, port in sorted(additional.EDGE_PORTS):
             self.refused("is taken by the platform", public=port, proto=proto)
 
     def test_a_platform_sensors_name_is_refused(self):
-        for name in ("cowrie", "coap", "ipp-printer", "opcua"):
+        for name in ("cowrie", "coap", "ipp-printer", "opcua", *additional.RECORD_NAMES):
             self.refused("the platform has a sensor", name=name)
 
     def test_what_a_service_may_not_have(self):
@@ -122,14 +126,20 @@ class Checks(unittest.TestCase):
             return {"deploy": stack()["services"]["banner"]["deploy"] | change}
 
         for part, service in (
-            ("digest", {"image": "ghcr.io/example/banner:latest"}),
-            ("no digest yet", {"image": "ghcr.io/example/banner@sha256:" + "0" * 64}),
+            ("digest", {"image": "ghcr.io/xore-inc/banner:latest"}),
+            ("digest", {"image": DIGEST + "\n"}),
+            ("digest", {"image": DIGEST.replace("xore-inc", "example")}),
+            ("no digest yet", {"image": "ghcr.io/xore-inc/banner@sha256:" + "0" * 64}),
             ("cap_add", {"cap_add": ["ALL"]}),
             ("privileged", {"privileged": True}),
             ("secrets", {"secrets": ["x"]}),
             ("configs", {"configs": ["x"]}),
             ("network_mode", {"network_mode": "host"}),
+            ("not root", {"user": None}),
             ("not root", {"user": "0"}),
+            ("logging", {"logging": {"driver": "syslog"}}),
+            ("logging", {"logging": {"options": {"max-size": "10m"}}}),
+            ("logging", {"logging": {"driver": "local", "options": {"tag": "x"}}}),
             ("not root", {"user": "0:0"}),
             ("not root", {"user": "root"}),
             ("read_only", {"read_only": False}),
@@ -213,8 +223,9 @@ class Fake(additional.Hosts):
             if self.fail and change.startswith(self.fail):
                 raise additional.Problem(change)
             self.done.append(change)
+        subprocess.run(["bash", "-n"], input=script, text=True, check=True)
         if (change or "").startswith("port-rows"):
-            self.text = base64.b64decode(script.split("<<<")[1].split()[0]).decode()
+            self.text = base64.b64decode(script.split("<<<'")[1].split("'")[0]).decode()
         if (change or "").startswith("deploy stack=edge-add-"):
             self.busy.add("tcp 9999")
         if "sudo -n cat" in script:

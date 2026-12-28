@@ -36,8 +36,10 @@ HOST_PORTS = range(19700, 19750)
 SUBNETS = ipaddress.ip_network("10.200.200.0/24"), ipaddress.ip_network("10.200.249.0/24")
 LOG_PREFIX = "add-"
 
-NAME = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
-IMAGE = re.compile(r"^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$")
+NAME = re.compile(r"[a-z][a-z0-9-]{0,40}")
+IMAGE = re.compile(r"ghcr\.io/xore-inc/[a-z0-9._/-]+@sha256:[0-9a-f]{64}")
+# Names the platform gives to records of its own that come from no sensor.
+RECORD_NAMES = {"suricata", "zeek", "traefik", "portbridge", "huginn"}
 ROWS = "/etc/apiary/additional-host-ports.txt"
 LOGS = "/opt/stacks/apiary/logs"
 MARKERS = "/opt/stacks/apiary/state/init-markers"
@@ -125,7 +127,7 @@ def check_stack(doc: dict, name: str, ports: list[dict], cidrs: set[str], log_di
         need(
             volume == kept
             and str(kept["name"]).startswith(f"{name}-")
-            and NAME.match(kept["name"]),
+            and NAME.fullmatch(kept["name"]),
             f"volume {key}: only an external volume named {name}-... may be used",
         )
     networks = doc.get("networks") or {}
@@ -157,8 +159,8 @@ def check_stack(doc: dict, name: str, ports: list[dict], cidrs: set[str], log_di
         need(not unknown, f"{where} has {sorted(map(str, unknown))}")
         image = service.get("image")
         need(
-            isinstance(image, str) and IMAGE.match(image),
-            f"{where}: every image must be named by its digest at ghcr.io",
+            isinstance(image, str) and IMAGE.fullmatch(image),
+            f"{where}: every image must be named by its digest at ghcr.io/xore-inc",
         )
         need(
             not image.endswith("0" * 64),
@@ -171,8 +173,16 @@ def check_stack(doc: dict, name: str, ports: list[dict], cidrs: set[str], log_di
             f"{where} may have no other security_opt than no-new-privileges",
         )
         need(
-            re.match(r"^[1-9][0-9]*(:[1-9][0-9]*)?$", str(service.get("user", "65534"))),
-            f"{where} must run as a user of its own number, not root",
+            re.fullmatch(r"[1-9][0-9]*(:[1-9][0-9]*)?", str(service.get("user"))),
+            f"{where} must name its user by number, not root",
+        )
+        logging = service.get("logging", {"driver": "local"})
+        need(
+            isinstance(logging, dict)
+            and set(logging) <= {"driver", "options"}
+            and logging.get("driver") in ("local", "json-file")
+            and set(logging.get("options") or {}) <= {"max-size", "max-file", "compress"},
+            f"{where}: logging stays on the host: local or json-file, with sizes only",
         )
         used = service.get("networks")
         need(
@@ -222,8 +232,8 @@ def check_stack(doc: dict, name: str, ports: list[dict], cidrs: set[str], log_di
 
 def load(source: Path, name: str, root: Path = ROOT) -> dict:
     """Everything about one add-on, checked. Raises Problem with what is wrong."""
-    need(NAME.match(name), f"{name!r} is not an add-on name")
-    need(name not in platform_names(root), f"the platform has a sensor named {name}")
+    need(NAME.fullmatch(name), f"{name!r} is not an add-on name")
+    need(name not in platform_names(root) | RECORD_NAMES, f"the platform has a sensor named {name}")
     platform = json.loads((source / "platform.json").read_text(encoding="utf-8"))
     path = f"addons/{name}/stack.yml"
     stacks = [s["name"] for s in platform["stacks"] if s["path"] == path]
@@ -250,6 +260,7 @@ def load(source: Path, name: str, root: Path = ROOT) -> dict:
                 (proto, p["public_port"]) not in public,
                 f"public {proto}/{p['public_port']} is taken by the platform",
             )
+            need(proto == p["proto"], f"public {proto} needs a host port of the same protocol")
             need(
                 p.get("proxy_protocol"),
                 "only a port that takes a PROXY header can be made public here",
@@ -290,7 +301,7 @@ def read_rows(text: str) -> dict[str, dict[str, Ports]]:
     owner = None
     for line in text.splitlines():
         words = line.split()
-        if line.startswith("# addon ") and len(words) == 3 and NAME.match(words[2]):
+        if line.startswith("# addon ") and len(words) == 3 and NAME.fullmatch(words[2]):
             owner = found.setdefault(words[2], {"host": [], "public": []})
         elif owner is not None and len(words) == 4 and words[:2] == ["#", "public"]:
             owner["public"].append((words[2], int(words[3])))
@@ -396,7 +407,7 @@ class Hosts:
 def piped(text: str, command: str) -> str:
     """Feed a text to a command without quoting it into the script."""
     encoded = base64.b64encode(text.encode()).decode()
-    return f"base64 -d <<<{encoded} | {command}"
+    return f"base64 -d <<<'{encoded}' | {command}"
 
 
 def curl_image(root: Path) -> str:
@@ -438,7 +449,7 @@ def current_rows(hosts: Hosts) -> dict[str, dict[str, Ports]]:
 
 def set_rows(hosts: Hosts, name: str, held: dict[str, Ports] | None) -> None:
     """Replace this add-on's rows. The guards read the new list before it takes the old one's
-    place, and rebuild their rules without a stop: they are never down. Done also when the rows
+    place, and hook their new rules in before the old ones go: they are never down. Done also when the rows
     are the same, in case the guards did not get that far the last time."""
     rows = current_rows(hosts)
     rows.pop(name, None)
@@ -533,8 +544,9 @@ def store_row(hosts: Hosts, addon: dict, root: Path) -> None:
     any shape: nothing in it is searched."""
     call = (
         "sudo -n docker run --rm -i --network apiary-es --user 0:0 "
-        "-v /etc/apiary/es-ca/ca.crt:/ca.crt:ro "
-        "-v /etc/apiary/es-clients/apiary-addon-catalog.curlrc:/es.curlrc:ro "
+        "--mount type=bind,src=/etc/apiary/es-ca/ca.crt,dst=/ca.crt,readonly "
+        "--mount type=bind,src=/etc/apiary/es-clients/apiary-addon-catalog.curlrc,"
+        "dst=/es.curlrc,readonly "
         f"{curl_image(root)} -K /es.curlrc --cacert /ca.crt -sS -m 20 "
         "-H 'Content-Type: application/json' "
     )
@@ -646,7 +658,7 @@ def main(argv: list[str] | None = None) -> int:
     hosts = Hosts(args.manager, args.edge, args.dry_run)
     try:
         ipaddress.IPv4Address(args.hub)
-        need(NAME.match(args.name), f"{args.name!r} is not an add-on name")
+        need(NAME.fullmatch(args.name), f"{args.name!r} is not an add-on name")
         if args.action == "on":
             need(args.source, "on needs --source")
             switch_on(hosts, load(args.source, args.name), args.hub, not args.no_public)

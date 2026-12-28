@@ -3,13 +3,14 @@
 set -eu
 chain=APIARY-WG-IN
 
+# CHAIN: unhook and delete it, complete or not.
 remove_chain() {
-  while iptables -w -C DOCKER-USER -i wg0 -j "$chain" 2>/dev/null; do
-    iptables -w -D DOCKER-USER -i wg0 -j "$chain"
+  while iptables -w -C DOCKER-USER -i wg0 -j "$1" 2>/dev/null; do
+    iptables -w -D DOCKER-USER -i wg0 -j "$1"
   done
-  if iptables -w -n -L "$chain" >/dev/null 2>&1; then
-    iptables -w -F "$chain"
-    iptables -w -X "$chain"
+  if iptables -w -n -L "$1" >/dev/null 2>&1; then
+    iptables -w -F "$1"
+    iptables -w -X "$1"
   fi
 }
 
@@ -82,22 +83,35 @@ case "$action" in
     fi
     # At boot this runs before dockerd, which then keeps the chain it finds.
     iptables -w -n -L DOCKER-USER >/dev/null 2>&1 || iptables -w -N DOCKER-USER
-    # A half-built chain, a lost hook or an older list: build it again.
-    remove_chain
-    iptables -w -N "$chain"
-    iptables -w -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    # A half-built chain, a lost hook or an older list: build it again under
+    # another name, hook that in and only then take the old one out. So the
+    # ports are never without a guard.
+    new=$chain-NEW
+    # An apply that stopped between the two left only the new one hooked: keep it
+    # as the old one.
+    if ! iptables -w -C DOCKER-USER -i wg0 -j "$chain" 2>/dev/null &&
+      iptables -w -n -L "$new" >/dev/null 2>&1; then
+      remove_chain "$chain"
+      iptables -w -E "$new" "$chain"
+    fi
+    remove_chain "$new"
+    iptables -w -N "$new"
+    iptables -w -A "$new" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
     while read -r proto port extra; do
       case "$proto" in '' | '#'*) continue ;; tcp | udp) ;; *)
         echo "invalid protocol: $proto" >&2; exit 2
         ;;
       esac
-      iptables -w -A "$chain" -s 10.8.0.1/32 -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdst 10.8.0.2 --ctorigdstport "$port" -j RETURN
+      iptables -w -A "$new" -s 10.8.0.1/32 -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdst 10.8.0.2 --ctorigdstport "$port" -j RETURN
     done <"$ports"
-    iptables -w -A "$chain" -m comment --comment "$checksum" -j DROP
-    iptables -w -I DOCKER-USER 1 -i wg0 -j "$chain"
+    iptables -w -A "$new" -m comment --comment "$checksum" -j DROP
+    iptables -w -I DOCKER-USER 1 -i wg0 -j "$new"
+    remove_chain "$chain"
+    iptables -w -E "$new" "$chain"
     ;;
   rollback)
-    remove_chain
+    remove_chain "$chain-NEW"
+    remove_chain "$chain"
     ;;
   status)
     iptables -w -S DOCKER-USER

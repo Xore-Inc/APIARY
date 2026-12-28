@@ -253,32 +253,42 @@ is_applied() {
   ip6tables -w -C DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6" 2>/dev/null
 }
 
-# Unhook and delete whatever exists of the three chains, complete or not.
+# TOOL CHAIN PARENT [MATCH...]: unhook CHAIN from PARENT. TOOL CHAIN: delete it.
+unhook() {
+  tool=$1 of=$2 parent=$3
+  shift 3
+  while "$tool" -w -C "$parent" "$@" -j "$of" 2>/dev/null; do
+    "$tool" -w -D "$parent" "$@" -j "$of"
+  done
+}
+
+delete_chain() {
+  if "$1" -w -n -L "$2" >/dev/null 2>&1; then
+    "$1" -w -F "$2"
+    "$1" -w -X "$2"
+  fi
+}
+
+# TOOL CHAIN PARENT: an apply that stopped halfway through the change left only
+# CHAIN-NEW hooked. It becomes CHAIN, which the next change then replaces.
+keep_new() {
+  ! "$1" -w -C "$3" -j "$2" 2>/dev/null || return 0
+  "$1" -w -n -L "$2-NEW" >/dev/null 2>&1 || return 0
+  unhook "$1" "$2" "$3"
+  unhook "$1" "$2" DOCKER-USER -m conntrack --ctstate DNAT
+  delete_chain "$1" "$2"
+  "$1" -w -E "$2-NEW" "$2"
+}
+
+# [SUFFIX]: unhook and delete whatever exists of the three chains, complete or not.
 remove_chains() {
-  while iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; do
-    iptables -w -D DOCKER-USER -j "$chain"
-  done
-  if iptables -w -n -L "$chain" >/dev/null 2>&1; then
-    iptables -w -F "$chain"
-    iptables -w -X "$chain"
-  fi
-  while iptables -w -C INPUT -j "$chain_in" 2>/dev/null; do
-    iptables -w -D INPUT -j "$chain_in"
-  done
-  if iptables -w -n -L "$chain_in" >/dev/null 2>&1; then
-    iptables -w -F "$chain_in"
-    iptables -w -X "$chain_in"
-  fi
-  while ip6tables -w -C INPUT -j "$chain6" 2>/dev/null; do
-    ip6tables -w -D INPUT -j "$chain6"
-  done
-  while ip6tables -w -C DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6" 2>/dev/null; do
-    ip6tables -w -D DOCKER-USER -m conntrack --ctstate DNAT -j "$chain6"
-  done
-  if ip6tables -w -n -L "$chain6" >/dev/null 2>&1; then
-    ip6tables -w -F "$chain6"
-    ip6tables -w -X "$chain6"
-  fi
+  unhook iptables "$chain${1:-}" DOCKER-USER
+  delete_chain iptables "$chain${1:-}"
+  unhook iptables "$chain_in${1:-}" INPUT
+  delete_chain iptables "$chain_in${1:-}"
+  unhook ip6tables "$chain6${1:-}" INPUT
+  unhook ip6tables "$chain6${1:-}" DOCKER-USER -m conntrack --ctstate DNAT
+  delete_chain ip6tables "$chain6${1:-}"
 }
 
 [ "$#" -ge 1 ] || usage
@@ -331,8 +341,15 @@ case "$action" in
     } | sha256sum | cut -c1-12)
     ! is_applied "$checksum" "$loopback$builder$tasks" || exit 0
     # A failed apply, an older script or a changed list left something else
-    # behind: remove it and build the state again, so a restart always heals.
-    remove_chains
+    # behind: build the state again, so a restart always heals. It is built
+    # under other names and hooked in before the old chains go, so the ports
+    # are never without a guard.
+    keep_new iptables "$chain" DOCKER-USER
+    keep_new iptables "$chain_in" INPUT
+    keep_new ip6tables "$chain6" INPUT
+    remove_chains -NEW
+    old=$chain old_in=$chain_in old6=$chain6
+    chain=$old-NEW chain_in=$old_in-NEW chain6=$old6-NEW
     # At boot this runs before dockerd, which then keeps the chain it finds.
     iptables -w -n -L DOCKER-USER >/dev/null 2>&1 || iptables -w -N DOCKER-USER
     iptables -w -N "$chain"
@@ -422,8 +439,16 @@ case "$action" in
       ip6tables -w -I DOCKER-USER 1 -m conntrack --ctstate DNAT -j "$chain6"
     fi
     iptables -w -I DOCKER-USER 1 -j "$chain"
+    chain=$old chain_in=$old_in chain6=$old6
+    remove_chains
+    iptables -w -E "$chain-NEW" "$chain"
+    if [ -n "$loopback$builder$tasks" ]; then
+      iptables -w -E "$chain_in-NEW" "$chain_in"
+      ip6tables -w -E "$chain6-NEW" "$chain6"
+    fi
     ;;
   rollback)
+    remove_chains -NEW
     remove_chains
     ;;
   status)
