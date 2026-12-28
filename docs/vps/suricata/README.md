@@ -95,7 +95,7 @@ via `-c`). Notable settings:
   [#79](https://github.com/Xore/APIARY/issues/79); do not assume the
   ring that bounds `pcap-log` covers this file too.
 - The `threshold.config` here is wired via `threshold-file:`.
-- `af-packet` carries `bpf-filter: "not udp port 51820"`. Without it Suricata
+- `af-packet` carries `bpf-filter: "not udp port 51820 and not tcp port 514"` (#4656). Without the first half Suricata
   inspects the WireGuard tunnel — every home-sensor event a second time, as
   encrypted UDP it cannot parse — and fills `pcap-log` with 100 MB every few
   seconds. The positional command-line BPF form is ignored in this setup, so the

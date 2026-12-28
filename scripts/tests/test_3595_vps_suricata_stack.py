@@ -87,6 +87,12 @@ class VpsSuricataStackTest(unittest.TestCase):
         self.assertEqual(SS["suricata"]["networks"], ["hostnet"])
         self.assertEqual(SS["rules-refresh"]["networks"], ["hostnet"])
 
+    def test_the_recording_leaves_out_the_tunnel_and_syslog(self) -> None:
+        conf = yaml.safe_load((ROOT / "vps/suricata/suricata.yaml").read_text())
+        (capture,) = conf["af-packet"]
+        self.assertEqual(capture["interface"], "default")
+        self.assertEqual(capture["bpf-filter"], "not udp port 51820 and not tcp port 514")
+
     def test_reload_goes_over_the_shared_command_socket(self) -> None:
         conf = yaml.safe_load((ROOT / "vps/suricata/suricata.yaml").read_text())
         sock = conf["unix-command"]["filename"]
