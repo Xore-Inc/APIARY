@@ -302,7 +302,10 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
   address changed: a new version of the `self_ips` secret (the backend and the
   utilities stack both name it), `APIARY_PROBE_IPS` and `ES_HOME_NET` in the
   `honeypot-init` `.env`, then the `elasticsearch-setup` job. Then remove the
-  `hold` file.
+  `hold` file. `ES_HOME_NET`, `PUBLIC_IP` and the backend's own list
+  (`HONEYPOT_SELF_IPS` or the `self_ips` secret) must name the same addresses,
+  IPv6 ones too: an address missing from one of them is located, or counted in
+  a chart, as a visitor.
 
   Switch on, in this order:
   1. Roles: `scripts/es-security-provision.py` from the current
