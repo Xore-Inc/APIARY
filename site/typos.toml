@@ -1,5 +1,7 @@
 [default]
 locale = "en-gb"
+# Name of an index
+extend-ignore-re = ["dashboard-sensor-catalog-v1"]
 
 [default.extend-words]
 # HTTP 401 is called "Unauthorized".
