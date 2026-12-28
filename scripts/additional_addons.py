@@ -438,10 +438,9 @@ def current_rows(hosts: Hosts) -> dict[str, dict[str, Ports]]:
 
 def set_rows(hosts: Hosts, name: str, held: dict[str, Ports] | None) -> None:
     """Replace this add-on's rows. The guards read the new list before it takes the old one's
-    place, and rebuild their rules without a stop: they are never down."""
+    place, and rebuild their rules without a stop: they are never down. Done also when the rows
+    are the same, in case the guards did not get that far the last time."""
     rows = current_rows(hosts)
-    if rows.get(name) == held and not hosts.dry_run:
-        return
     rows.pop(name, None)
     if held:
         not_held_by_another(rows, name, "host", held["host"])

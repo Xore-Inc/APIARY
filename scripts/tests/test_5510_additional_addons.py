@@ -254,6 +254,14 @@ class Order(unittest.TestCase):
             self.on(hosts)
         self.assertEqual(hosts.done, [])
 
+    def test_the_guards_are_asked_again_when_the_rows_are_the_same(self):
+        hosts = Fake()
+        self.on(hosts)
+        hosts.done.clear()
+        self.on(hosts)
+        steps = [hosts.done.index(s) for s in ("port-rows addon=banner", "deploy stack=add-banner")]
+        self.assertEqual(steps, sorted(steps))
+
     def test_a_forwarder_that_does_not_start_opens_nothing_and_off_still_closes(self):
         hosts = Fake()
         hosts.fail = "deploy stack=edge-add-"
