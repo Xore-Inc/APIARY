@@ -1959,6 +1959,7 @@ branch policy), and these environment secrets:
 | Secret | Purpose |
 |---|---|
 | `VPS_SSH_KEY` | dedicated deployment private key |
+| `VPS_KNOWN_HOSTS` | the server's public host key as a `known_hosts` line for the name `vps`: `vps ssh-ed25519 ...` (from `/etc/ssh/ssh_host_ed25519_key.pub` on the server). Without it, or with another key, the jobs do not connect |
 | `VPS_HOST` | VPS hostname or address |
 | `VPS_USER` | deployment user, normally `root` |
 | `VPS_PORT` | SSH port, normally `2222` |
@@ -2005,7 +2006,8 @@ The VPS job runs on a short-lived GitHub-hosted Ubuntu runner:
 1. `actions/checkout` downloads the selected repository commit.
 2. The protected `VPS_SSH_KEY` secret is written to a temporary file with mode
    `0600`.
-3. The job constructs SSH options from `VPS_HOST`, `VPS_USER`, and `VPS_PORT`.
+3. The job constructs SSH options from `VPS_HOST`, `VPS_USER`, and `VPS_PORT`,
+   and connects only to the host key in `VPS_KNOWN_HOSTS`.
    The user defaults to `root` and the port defaults to `2222`.
 4. The job snapshots the environment-specific files on the VPS into
    `/root/vps-backups/pre-deploy-<timestamp>.tar.gz`, keeping the ten most
@@ -2095,7 +2097,7 @@ that: as of 2026-09-03 all five values sit at **repository** scope and both
 
 ```
 $ gh secret list -R Xore/APIARY
-DOCKERHUB_TOKEN  DOCKERHUB_USERNAME  DOMAIN  VPS_HOST  VPS_PORT  VPS_SSH_KEY  VPS_USER
+DOCKERHUB_TOKEN  DOCKERHUB_USERNAME  DOMAIN  VPS_HOST  VPS_KNOWN_HOSTS  VPS_PORT  VPS_SSH_KEY  VPS_USER
 $ gh secret list -R Xore/APIARY --env production-vps    # empty
 $ gh secret list -R Xore/APIARY --env production-home   # empty
 ```

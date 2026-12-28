@@ -129,7 +129,7 @@ jobs:
       - name: Inspect the home Compose stack
         shell: bash
         env:
-          DASHBOARD_HEALTH_URL: ${{ vars.DASHBOARD_HEALTH_URL }}
+          DASHBOARD_HEALTH_URL: ${{ secrets.DASHBOARD_HEALTH_URL }}
         run: |
           set -uo pipefail
           stack=/opt/stacks/apiary
@@ -494,10 +494,14 @@ jobs:
         shell: bash
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          # The server's public host key as a known_hosts line for the name `vps`.
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           install -d -m 700 ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/honeypot_vps
           chmod 600 ~/.ssh/honeypot_vps
+          ssh-keygen -lf - <<< "$VPS_KNOWN_HOSTS" > /dev/null || { echo '::error::VPS_KNOWN_HOSTS holds no host key'; exit 1; }
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
       - name: Inspect the VPS edge
         shell: bash
         env:
@@ -512,7 +516,7 @@ jobs:
           is_schedule=${{ github.event_name == 'schedule' && 'true' || 'false' }}
           schedule_failed=0
           . "$GITHUB_WORKSPACE/scripts/diagnostics-lib.sh"
-          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=accept-new)
+          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=yes -o HostKeyAlias=vps)
           report "# VPS edge diagnostics"
           report '```'
           # #79: the eve.json path here pointed at /root/vps/logs/suricata,
@@ -617,7 +621,7 @@ jobs:
           is_schedule=${{ github.event_name == 'schedule' && 'true' || 'false' }}
           schedule_failed=0
           . "$GITHUB_WORKSPACE/scripts/diagnostics-lib.sh"
-          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=accept-new)
+          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=yes -o HostKeyAlias=vps)
           report "# Traefik origin certificate"
           cert=/root/vps/traefik/certs/origin.pem
           # shellcheck disable=SC2029 # $cert is meant to expand on this side
@@ -660,7 +664,7 @@ jobs:
           is_schedule=${{ github.event_name == 'schedule' && 'true' || 'false' }}
           schedule_failed=0
           . "$GITHUB_WORKSPACE/scripts/diagnostics-lib.sh"
-          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=accept-new)
+          ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=yes -o HostKeyAlias=vps)
           report "# OIDC discovery check"
           if ssh "${ssh_options[@]}" "${VPS_USER:-root}@${VPS_HOST}" \
             'grep -qF -e "honeypot.example" -e "honeypot\\\\.example" /root/vps/traefik/dynamic.yml 2>/dev/null'; then
@@ -716,4 +720,4 @@ jobs:
           . "$GITHUB_WORKSPACE/scripts/diagnostics-lib.sh"
           diag_ledger_report
           diag_keep_over ssh -i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" \
-            -o StrictHostKeyChecking=accept-new "${VPS_USER:-root}@${VPS_HOST}"
+            -o StrictHostKeyChecking=yes -o HostKeyAlias=vps "${VPS_USER:-root}@${VPS_HOST}"
