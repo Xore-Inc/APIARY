@@ -68,6 +68,7 @@ filebeat.inputs:
       # writes finished events too (#1426), so nothing is left to join or promote.
       # BEGIN GENERATED apiary-addon:filebeat-paths (scripts/apiary addon; edit addons/*/addon.yaml)
       - /logs/api-honeypot/*.json
+      - /logs/camera/*.json
       - /logs/canarytokens/*.json
       - /logs/coap/*.json
       - /logs/dicompot/*.json

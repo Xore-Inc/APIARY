@@ -14,6 +14,11 @@
       "node": "sensor=true"
     },
     {
+      "name": "sensor-camera",
+      "path": "addons/camera/stack.yml",
+      "node": "sensor=true"
+    },
+    {
       "name": "canarytokens",
       "path": "addons/canarytokens/stack.yml",
       "node": "supermicro"
@@ -226,6 +231,18 @@
       "proxy_protocol": false
     },
     {
+      "stack": "sensor-camera",
+      "node": "sensor=true",
+      "port": 19554,
+      "proto": "tcp"
+    },
+    {
+      "stack": "sensor-camera",
+      "node": "sensor=true",
+      "port": 19899,
+      "proto": "tcp"
+    },
+    {
       "stack": "canarytokens",
       "node": "supermicro",
       "port": 19426,
@@ -236,6 +253,12 @@
       "node": "supermicro",
       "port": 19354,
       "proto": "udp"
+    },
+    {
+      "stack": "canarytokens",
+      "node": "supermicro",
+      "port": 19643,
+      "proto": "tcp"
     },
     {
       "stack": "canarytokens",
@@ -826,6 +849,11 @@
       "cidr": "10.200.41.0/24"
     },
     {
+      "stack": "sensor-camera",
+      "network": "decoy",
+      "cidr": "10.200.80.0/24"
+    },
+    {
       "stack": "canarytokens",
       "network": "canary",
       "cidr": "10.200.49.0/24"
@@ -963,7 +991,7 @@
     {
       "stack": "sensor-opcua",
       "network": "decoy",
-      "cidr": "10.200.53.0/24"
+      "cidr": "10.200.153.0/24"
     },
     {
       "stack": "sensor-rdp",
@@ -1015,6 +1043,13 @@
       "digest": "sha256:06296f95f101346518db126b62fe5d5193a57321688b80bc2b927f17c95d3423",
       "stacks": [
         "sensor-beelzebub"
+      ]
+    },
+    {
+      "name": "ghcr.io/xore-inc/honeypot-camera",
+      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "stacks": [
+        "sensor-camera"
       ]
     },
     {
@@ -1073,7 +1108,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-cowrie",
-      "digest": "sha256:9dba172f6b63961511a239e6313acb23a2f4e104645a3aa12ee88a5d37a4f937",
+      "digest": "sha256:ca473461c8aaebcfaff8ded7835d53ef11a58f88439f8d0c63d2c95a3292d375",
       "stacks": [
         "sensor-cowrie"
       ]
@@ -1237,6 +1272,7 @@
   "filebeat": {
     "paths": [
       "/logs/api-honeypot/*.json",
+      "/logs/camera/*.json",
       "/logs/canarytokens/*.json",
       "/logs/coap/*.json",
       "/logs/dicompot/*.json",
@@ -1398,6 +1434,13 @@
       "roster": "enrich_beelzebub_line",
       "dir": "beelzebub",
       "file": "beelzebub.json"
+    },
+    {
+      "sensor": "camera",
+      "read_from": "raw",
+      "roster": "none",
+      "dir": "camera",
+      "file": "camera.json"
     },
     {
       "sensor": "canarytokens",
@@ -1792,6 +1835,147 @@
       ]
     },
     {
+      "id": "camera",
+      "status": "enabled",
+      "active": true,
+      "kind": "Network camera",
+      "what": "Camera: the ONVIF operations asked for, the RTSP requests, and how much media each play sent",
+      "protocols": [
+        "rtsp",
+        "onvif"
+      ],
+      "ports": [],
+      "ingress": [
+        "portbridge"
+      ],
+      "attribution": [],
+      "ingest": {
+        "index": "honeypot-v2-%{+yyyy.MM.dd}",
+        "default_pipeline": "geoip-honeypot"
+      },
+      "columns": [
+        {
+          "header": "event",
+          "field": "event",
+          "mono": true
+        },
+        {
+          "header": "method",
+          "field": "method",
+          "mono": true
+        },
+        {
+          "header": "operation",
+          "field": "operation",
+          "mono": true
+        },
+        {
+          "header": "status",
+          "field": "status",
+          "badge": "info"
+        },
+        {
+          "header": "user",
+          "field": "username"
+        },
+        {
+          "header": "media bytes sent",
+          "field": "media_bytes"
+        },
+        {
+          "header": "receiver reports",
+          "field": "receiver_reports"
+        }
+      ],
+      "artefacts": [],
+      "tops": [
+        {
+          "label": "ONVIF operations",
+          "field": "operation"
+        },
+        {
+          "label": "client programs",
+          "field": "user_agent"
+        },
+        {
+          "label": "user names",
+          "field": "username"
+        },
+        {
+          "label": "paths asked for",
+          "field": "path"
+        }
+      ],
+      "measures": [
+        {
+          "label": "stream addresses handed out",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "stream_uri"
+              ]
+            }
+          }
+        },
+        {
+          "label": "streams described",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "describe"
+              ]
+            }
+          }
+        },
+        {
+          "label": "plays started",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "play"
+              ]
+            }
+          }
+        },
+        {
+          "label": "plays that sent pictures",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "media"
+              ]
+            }
+          }
+        },
+        {
+          "label": "still pictures sent",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "snapshot"
+              ]
+            }
+          }
+        },
+        {
+          "label": "changes refused",
+          "match": {
+            "eq": {
+              "field": "event",
+              "values": [
+                "write_attempt"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "canarytokens",
       "status": "enabled",
       "active": true,
@@ -1799,11 +1983,13 @@
       "what": "Canarytokens: which planted token fired, and what the trigger carried",
       "protocols": [
         "http",
+        "https",
         "dns"
       ],
       "ports": [],
       "ingress": [
-        "traefik"
+        "traefik",
+        "portbridge"
       ],
       "attribution": [],
       "ingest": {
