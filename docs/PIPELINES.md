@@ -377,7 +377,9 @@ source address, with a country and with a city, and the number of places.
 totals, each with its window, coverage and state. Without a usable snapshot
 it runs a live 48-hour search, then falls back to the last snapshot, up to a
 day old, marked `stale`. `GET /api/v1/sources/page?view=rows` reads no map,
-so filters and pages of the list cost only their rows.
+so filters and pages of the list cost only their rows. The deployment's own
+addresses are never located and never counted in a place or source chart; which
+ones they are is in [GeoIP and threat intel](GEOIP-THREAT-INTEL.md).
 
 Operational caveat from #1980 — worker panics used to kill the whole
 container on one malformed document — is fixed: every runloop carries a

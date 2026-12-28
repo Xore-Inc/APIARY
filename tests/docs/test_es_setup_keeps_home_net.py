@@ -75,3 +75,17 @@ def test_explicit_override(tmp_path):
     res, puts = _run(tmp_path, LIVE, ES_SETUP_ALLOW_EMPTY_HOME_NET="1")
     assert res.returncode == 0, res.stderr[-500:]
     assert len(puts) == 1
+
+
+def test_private_addresses_alone_are_not_our_public_ones(tmp_path):
+    private = "192.168.7.0/24, 10.9.0.0/24,fd00::/8"
+    res, puts = _run(tmp_path, "{}", ES_HOME_NET=private)
+    assert res.returncode == 1 and puts == []
+    assert "private addresses only" in res.stderr
+    for more in (
+        {"PUBLIC_IP": "192.0.2.1"},
+        {"ES_HOME_NET": f"{private},192.0.2.0/29"},
+        {"ES_SETUP_ALLOW_EMPTY_HOME_NET": "1"},
+    ):
+        res, puts = _run(tmp_path, "{}", **{"ES_HOME_NET": private, **more})
+        assert puts, res.stderr
