@@ -231,9 +231,10 @@ having it.
 The audit also compares how each worker runs with what its reviewed
 `stack.yml` in `apiary-backend` and `apiary-analysis` says (#4696):
 effective user, `no-new-privileges`, seccomp, root filesystem, capabilities,
-writable mounts and access to the host: its network, process or IPC namespace,
-devices, a switched-off security label, and mounts of the container engine's
-socket or a system path, read-only ones too. What a stack file leaves out comes from the image it pins. The
+writable mounts and access to the host: its network, process, IPC, UTS, user or
+cgroup namespace, devices, a switched-off security label, and mounts of the
+container engine's socket, the system bus, a system path or anything below one,
+read-only ones too (the stacks' own folders are not the host's). What a stack file leaves out comes from the image it pins. The
 measured side is the kernel's `/proc/<pid>/status` and Docker's view of the
 container, so an option that was dropped on deploy is noticed.
 

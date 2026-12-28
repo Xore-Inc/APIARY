@@ -174,14 +174,45 @@ class WorkerIsolationTest(unittest.TestCase):
                 ["label:disable"],
                 ["/run/docker.sock", "/etc", "/etc/hosts", "/var/lib/apiary"],
             ),
-            ["container engine", "devices", "host network", "no security label", "system path"],
+            [
+                "container engine",
+                "devices",
+                "host network",
+                "no security label",
+                "part of /etc",
+                "part of /var/lib",
+                "system path",
+            ],
         )
+        for path, gives in {
+            "/etc/shadow": "part of /etc",
+            "/etc/../etc/": "system path",
+            "/data/../root/.ssh": "part of /root",
+            "/var/lib/docker/volumes": "part of /var/lib/docker",
+            "/run/secrets": "part of /run",
+            "/home/a": "part of /home",
+            "/run/user/1000/docker.sock": "container engine",
+            "/run/user/1000/podman": "container engine",
+            "/run/podman/podman.sock": "container engine",
+            "/run/dbus/system_bus_socket": "system bus",
+            "/etc/apiary/es-ca": None,
+            "/etc/apiary-other": "part of /etc",
+            "/opt/stacks/apiary/logs": None,
+            "/opt/stacks/apiary/../other": "part of /opt",
+            "/data/x": None,
+        }.items():
+            self.assertEqual(wi.host_path(path), gives, path)
         self.assertEqual(wi.host_path("/var"), "container engine")
         socket = service(volumes=["/var/run/docker.sock:/s:ro"])
         for spec, observed in ((service(), "differs"), (socket, "agrees")):
             report = compare({"a_worker": spec}, [task(host_access=["container engine"])])
             self.assertEqual(self.setting(report, "host_access")["observed"], observed)
         self.assertEqual(tiers(report), ["ok", "warn"])
+
+    def test_every_namespace_of_the_host_counts(self):
+        spec = service(uts="host", userns_mode="host", cgroup="host")
+        found = wi.expected_profile(spec, None)["host_access"]
+        self.assertEqual(found, ["host cgroup", "host user", "host uts"])
 
     def test_a_service_on_the_host_network_is_read_from_the_stack(self):
         with tempfile.TemporaryDirectory() as tmp:

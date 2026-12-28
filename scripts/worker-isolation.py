@@ -27,6 +27,8 @@ import argparse
 import hashlib
 import json
 import os
+import posixpath
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -67,7 +69,12 @@ ENGINE_SOCKETS = (
     "/run/docker.sock",
     "/run/containerd",
     "/var/run/containerd",
+    "/run/podman",
+    "/var/run/podman",
 )
+# A rootless engine listens below its account's runtime folder.
+ACCOUNT_ENGINE = re.compile(r"/run/user/[0-9]+/(docker\.sock|podman|containerd[^/]*)(/|$)")
+SYSTEM_BUS = ("/run/dbus/system_bus_socket", "/var/run/dbus/system_bus_socket")
 HOST_PATHS = (
     "/boot",
     "/dev",
@@ -76,23 +83,45 @@ HOST_PATHS = (
     "/root",
     "/run",
     "/sys",
+    "/usr",
+    "/var/lib",
     "/var/lib/docker",
+    "/var/log",
     "/var/run",
+    "/var/spool",
+    "/home",
+    "/mnt",
+    "/media",
+    "/opt",
+    "/srv",
 )
+# What the stacks themselves keep below a system path; everything else there is
+# the host's.
+OWN_FOLDERS = ("/etc/apiary", "/opt/stacks/apiary", "/opt/apiary")
 LABEL_OFF = ("apparmor:unconfined", "label:disable", "systempaths:unconfined")
 
 
 def host_path(source: str) -> str | None:
-    """What a bind mount of this path gives away; never the path itself."""
-    path = "/" + source.strip("/")
-    if any(
-        path == s or path.startswith(s + "/") or s.startswith(path.rstrip("/") + "/")
-        for s in ENGINE_SOCKETS
-    ):
+    """What a bind mount of this path gives away; never the path itself, only
+    the system folder it lies in."""
+    path = posixpath.normpath("/" + source.strip("/"))
+
+    def touches(entries) -> bool:
+        return any(
+            path == e or path.startswith(e + "/") or e.startswith(path.rstrip("/") + "/")
+            for e in entries
+        )
+
+    if touches(ENGINE_SOCKETS) or ACCOUNT_ENGINE.match(path):
         return "container engine"
-    if path in HOST_PATHS or path.startswith(("/dev/", "/proc/", "/sys/")):
+    if touches(SYSTEM_BUS):
+        return "system bus"
+    if path in ("/", *HOST_PATHS) or path.startswith(("/dev/", "/proc/", "/sys/")):
         return "system path"
-    return None
+    if any(path == own or path.startswith(own + "/") for own in OWN_FOLDERS):
+        return None
+    below = [folder for folder in HOST_PATHS if path.startswith(folder + "/")]
+    return f"part of {max(below, key=len)}" if below else None
 
 
 def stack_services(roots: list[Path]) -> dict[str, dict]:
@@ -173,7 +202,14 @@ def expected_profile(spec: dict, image: dict | None) -> dict:
         "read_only_root": bool(spec.get("read_only", False)),
         "capabilities": sorted(kept | {capability(c) for c in spec.get("cap_add") or []}),
         "host_access": host_access(
-            {"network": spec.get("network_mode"), "pid": spec.get("pid"), "ipc": spec.get("ipc")},
+            {
+                "network": spec.get("network_mode"),
+                "pid": spec.get("pid"),
+                "ipc": spec.get("ipc"),
+                "uts": spec.get("uts"),
+                "user": spec.get("userns_mode"),
+                "cgroup": spec.get("cgroup"),
+            },
             spec.get("devices"),
             options,
             [source for kind, source, _, _ in mounts(spec) if kind == "bind"],
@@ -239,6 +275,9 @@ def observe(services: dict[str, dict]) -> dict:
                     "network": row["HostConfig"]["NetworkMode"],
                     "pid": row["HostConfig"]["PidMode"],
                     "ipc": row["HostConfig"]["IpcMode"],
+                    "uts": row["HostConfig"].get("UTSMode"),
+                    "user": row["HostConfig"].get("UsernsMode"),
+                    "cgroup": row["HostConfig"].get("CgroupnsMode"),
                 }
                 | ({"network": "host"} if "host" in row["NetworkSettings"]["Networks"] else {}),
                 row["HostConfig"]["Devices"],
