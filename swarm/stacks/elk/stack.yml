@@ -629,7 +629,7 @@ services:
 configs:
   filebeat_config:
     external: true
-    name: elk_filebeat_config_v8
+    name: elk_filebeat_config_v9
     x-apiary-file: ./configs/filebeat.yml
   importer_script:
     external: true
@@ -641,7 +641,7 @@ configs:
     x-apiary-file: ./configs/arkime-config.ini
   zeek_local:
     external: true
-    name: elk_zeek_local_v1
+    name: elk_zeek_local_v2
     x-apiary-file: ./configs/local.zeek
   zeek_extract:
     external: true
