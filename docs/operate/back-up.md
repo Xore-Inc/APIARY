@@ -61,7 +61,7 @@ If something important is missing, the archive is still written, but the run fai
 |---|---|
 | `dashboard-config-v1` | Settings of the system |
 | `dashboard-users-v1` | Personal settings |
-| `dashboard-alert-state-v1` | Alerts that somebody acknowledged |
+| `dashboard-alert-state-v1` | Alerts that somebody acknowledged or reviewed |
 | `dashboard-canarytokens-v1` | Canarytokens |
 | `dashboard-credentials-v1` | Bait accounts |
 | `dashboard-ip-block-v1` | Addresses blocked by hand |
@@ -71,6 +71,7 @@ If something important is missing, the archive is still written, but the run fai
 | `dashboard-workbench-run-notes-v1` | Notes on analysis runs |
 | `dashboard-ml-anomaly-ack-v1` | Notes on anomalies |
 | `dashboard-problem-reports-v1` | Reported problems |
+| `dashboard-alert-windows-v1` | Maintenance windows for alerts |
 | `dashboard-sensor-catalog-v1` | Descriptions of add-ons from an additional source |
 
 ## What isn't in it

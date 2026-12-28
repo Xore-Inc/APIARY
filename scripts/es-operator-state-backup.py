@@ -9,7 +9,7 @@ the ones written by a human through the dashboard, and by nobody else:
 
   * `dashboard-config-v1`               the admin configuration singleton
   * `dashboard-users-v1`                user projections + per-user preferences
-  * `dashboard-alert-state-v1`          operator acks / cooldowns
+  * `dashboard-alert-state-v1`          operator acks and reviews
   * `dashboard-canarytokens-v1`         deployed decoy token definitions
   * `dashboard-credentials-v1`          bait credentials provisioned into honeypots
   * `dashboard-ip-block-v1`             the manual IP block list
@@ -19,6 +19,7 @@ the ones written by a human through the dashboard, and by nobody else:
   * `dashboard-workbench-run-notes-v1`  notes on sandbox and analysis runs
   * `dashboard-ml-anomaly-ack-v1`       operator acks/notes on ML anomalies
   * `dashboard-problem-reports-v1`      operator-submitted problem reports
+  * `dashboard-alert-windows-v1`        maintenance windows for alert sending
 
 `docs/settings-operations.md` used to describe config and users as "covered
 by whatever snapshot/backup policy this cluster's other Elasticsearch-owned
@@ -114,7 +115,7 @@ LEDGER: tuple[tuple[str, str], ...] = (
     ("dashboard-users-v1", "user projections and per-user preferences; only written by a user"),
     (
         "dashboard-alert-state-v1",
-        "alerts an operator acknowledged; the pipeline writes the others",
+        "alerts an operator acknowledged or reviewed; the pipeline writes the others",
     ),
     (
         "dashboard-canarytokens-v1",
@@ -137,6 +138,7 @@ LEDGER: tuple[tuple[str, str], ...] = (
     ("dashboard-workbench-run-notes-v1", "notes people wrote on a run; only written by a user"),
     ("dashboard-ml-anomaly-ack-v1", "operator acknowledgements and notes on ML anomalies"),
     ("dashboard-problem-reports-v1", "operator-submitted problem reports; append-only, no ILM"),
+    ("dashboard-alert-windows-v1", "maintenance windows an admin scheduled for alert sending"),
     (
         "dashboard-sensor-catalog-v1",
         "the descriptions of add-ons from an additional source (docs/MODULES.md)",
@@ -146,8 +148,14 @@ LEDGER: tuple[tuple[str, str], ...] = (
 # Indices that mix operator state with what the pipeline writes: only the
 # documents matching the query are exported. On 2026-12-22 200 of 92,054 alerts
 # were acknowledged, and the size cap cut the export off before all of them (#5105).
+# An alert somebody reviewed carries that review and its history (#4709).
 ONLY: dict[str, dict] = {
-    "dashboard-alert-state-v1": {"term": {"Acknowledged": True}},
+    "dashboard-alert-state-v1": {
+        "bool": {
+            "should": [{"term": {"Acknowledged": True}}, {"exists": {"field": "Review.revision"}}],
+            "minimum_should_match": 1,
+        }
+    },
 }
 
 # The other dashboard-owned indices, and why they stay out.

@@ -173,6 +173,7 @@ malware, and is reached by the scoring loops — never by a browser.
 | `*-analysis-v1` (ghidra/sandbox/cape/revdeck/github), ILM `analysis-results-180d` | `backend-worker-importer` (read-only mirror) | identity worker, workbench |
 | `attackers-v1`, `campaigns-v1`, `attacker-clusters-v1`, `agent-intrusion-campaigns` | the corresponding loops | dashboard pages |
 | `dashboard-alert-state-v1`, `overview/geo/attack-rollup-v1` | alert-notifier, dashboard-rollups | alerts, overview, map, kill-chain |
+| `dashboard-alert-windows-v1` | backend API (admins) | alert-notifier: what to hold, alerts page |
 | `dashboard-payload-inventory-v1`, `dashboard-payload-bytes-v1` | backend-worker-payload-inventory | payloads page, charts |
 | `ml-anomalies`, `dashboard-ml-anomaly-ack-v1` | ml-worker, llm-worker | ml-anomalies page, composite score |
 | `auth-failure-events`, `auth-events-worker-state` | auth-events-worker | dashboard auth panes |
