@@ -377,7 +377,9 @@ source address, with a country and with a city, and the number of places.
 totals, each with its window, coverage and state. Without a usable snapshot
 it runs a live 48-hour search, then falls back to the last snapshot, up to a
 day old, marked `stale`. `GET /api/v1/sources/page?view=rows` reads no map,
-so filters and pages of the list cost only their rows.
+so filters and pages of the list cost only their rows. The deployment's own
+addresses are never located and never counted in a place or source chart; which
+ones they are is in [GeoIP and threat intel](GEOIP-THREAT-INTEL.md).
 
 Operational caveat from #1980 — worker panics used to kill the whole
 container on one malformed document — is fixed: every runloop carries a
@@ -515,11 +517,12 @@ index has exactly one writer):
 | `mailoney-mail-v1` | Filebeat | sessions/mail views |
 | `reporter-metrics-v1` | reporter | settings stats pane |
 | `dashboard-alert-state-v1` | alert-notifier loop | alerts page |
+| `dashboard-alert-windows-v1` | backend API (admins) | alert-notifier: what to hold, alerts page |
 | `overview-rollup-v1`, `geo-rollup-v1`, `attack-rollup-v1` | dashboard-rollups loop (#2046) | overview/map/kill-chain dashboard reads |
 | `dashboard-sources-v1` | dashboard-rollups loop (#5013) | `/api/v1/sources`, `/api/v1/sources/page` and the `ips.csv` export; the backend creates the index with its mapping |
 | `page-rollup-v1` | dashboard-rollups loop (#3756, #3910) | `charts/ja4l-fingerprints`, `charts/tcp-stack-clusters`, `charts/ics-functions`, `charts/kill-chain-sankey`, `overview/dashboard`, `overview/kpis`, `source-health`, `filter-values`, unfiltered `facets/events`, the IOC hub's `ioc/catalog` |
 | `ml-anomalies`, `dashboard-ml-anomaly-ack-v1` | ml/llm workers | ml-anomalies page, composite score |
-| `dashboard-users-v1`, `dashboard-workbench-runs-v1`, `dashboard-run-subscriptions-v1`, `dashboard-run-updates-v1`, report/problem-report indices | backend-service itself | their pages |
+| `dashboard-users-v1`, `dashboard-workbench-runs-v1`, `dashboard-workbench-comparisons-v1`, `dashboard-run-subscriptions-v1`, `dashboard-run-updates-v1`, report/problem-report indices | backend-service itself | their pages |
 
 Retention specifics (ILM, pcap ceilings, snapshots) live in
 [STORAGE.md](STORAGE.md#retention-and-lifecycle).

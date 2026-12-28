@@ -173,6 +173,7 @@ malware, and is reached by the scoring loops — never by a browser.
 | `*-analysis-v1` (ghidra/sandbox/cape/revdeck/github), ILM `analysis-results-180d` | `backend-worker-importer` (read-only mirror) | identity worker, workbench |
 | `attackers-v1`, `campaigns-v1`, `attacker-clusters-v1`, `agent-intrusion-campaigns` | the corresponding loops | dashboard pages |
 | `dashboard-alert-state-v1`, `overview/geo/attack-rollup-v1` | alert-notifier, dashboard-rollups | alerts, overview, map, kill-chain |
+| `dashboard-alert-windows-v1` | backend API (admins) | alert-notifier: what to hold, alerts page |
 | `dashboard-payload-inventory-v1`, `dashboard-payload-bytes-v1` | backend-worker-payload-inventory | payloads page, charts |
 | `ml-anomalies`, `dashboard-ml-anomaly-ack-v1` | ml-worker, llm-worker | ml-anomalies page, composite score |
 | `auth-failure-events`, `auth-events-worker-state` | auth-events-worker | dashboard auth panes |
@@ -217,6 +218,8 @@ shards answer repeated aggregations from that cache.
 | threat-intel | `honeypot-dashboard` `WORKER_LOOPS` | raw events, `threat-cidrs.csv` | `source.as.type` in place |
 | zeek-proxy-attribution | `honeypot-dashboard` `WORKER_LOOPS` | zeek flows + portbridge log | flow documents |
 | workbench-reconcile | `honeypot-dashboard` `WORKER_LOOPS` on `backend-worker` (homeserver; was `backend-service-mounted` until #3685) | `dashboard-workbench-runs-v1`, analyzer request/result spools (read-only mounts) | `dashboard-workbench-runs-v1` (CAS) |
+| workbench-comparisons | `backend-api` stack, `mounted` | `dashboard-workbench-comparisons-v1`, `dashboard-workbench-runs-v1`, analyzer result folders (watched) | the same two indices, analyzer requests |
+| workbench-withdraw | `backend-api` stack, `mounted` | sandbox request folders, `dashboard-workbench-runs-v1` | removes requests of ended runs |
 | payload-inventory | `backend-worker-payload-inventory` | payload dirs on disk | `dashboard-payload-{inventory,bytes}-v1` |
 | es-results-importer | `backend-worker-importer` | root-owned result spools | `*-analysis-v1` |
 | ip-enrichment | `backend-worker-enrichment` (`network_mode: none`) | raw sensor logs | `logs/enriched/*.json` |
