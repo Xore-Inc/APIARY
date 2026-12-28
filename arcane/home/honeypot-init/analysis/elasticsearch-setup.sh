@@ -796,9 +796,9 @@ geoip_pipeline_body="$(cat <<'JSON'
     },
     {
       "geoip": {
-        "description": "#3560: keyed on the promoted source.ip (not honeypot.src_ip), so an attacker address promoted out of dionaea's nested remote_ip is geolocated too. #4273: Suricata documents use the same keying, on the source.ip left after the direction swap (it used to read the raw suricata.eve.src_ip, the fleet address on a swapped flow). Must stay after the first script processor, which does the promotion.",
+        "description": "#3560: keyed on the promoted source.ip (not honeypot.src_ip), so an attacker address promoted out of dionaea's nested remote_ip is geolocated too. #4273: Suricata documents use the same keying, on the source.ip left after the direction swap (it used to read the raw suricata.eve.src_ip, the fleet address on a swapped flow). Must stay after the first script processor, which does the promotion. #4541: zeek, huginn and traefik documents are keyed the same way, so a source only they saw has a country and an ASN too.",
         "field": "source.ip",
-        "if": "ctx.honeypot != null || ctx.suricata != null",
+        "if": "ctx.honeypot != null || ctx.suricata != null || ctx.zeek != null || ctx.huginn != null || ctx.traefik != null",
         "target_field": "source.geo",
         "database_file": "GeoLite2-City.mmdb",
         "ignore_missing": true,
@@ -808,7 +808,7 @@ geoip_pipeline_body="$(cat <<'JSON'
     {
       "geoip": {
         "field": "source.ip",
-        "if": "ctx.honeypot != null || ctx.suricata != null",
+        "if": "ctx.honeypot != null || ctx.suricata != null || ctx.zeek != null || ctx.huginn != null || ctx.traefik != null",
         "target_field": "source.as",
         "database_file": "GeoLite2-ASN.mmdb",
         "properties": ["asn", "organization_name"],
