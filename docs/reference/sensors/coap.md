@@ -23,7 +23,7 @@ CoAP: the resources asked for and the readings taken.
 
 | Public | Home server | Container | Attacker's address |
 | --- | --- | --- | --- |
-| No port of its own | 19683 | 5683 | Doesn't apply |
+| 5683/udp | 19683 | 5683 | Added later from the relay's log |
 
 ## What it records
 
