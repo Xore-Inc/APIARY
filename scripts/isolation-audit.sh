@@ -577,6 +577,35 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+section "Workers against their reviewed stack files (totals; names stay on this host)"
+# #4696: user, privilege escalation, seccomp, root filesystem, capabilities and
+# writable mounts of every worker, as the kernel and Docker report them. What was
+# measured and what somebody has approved are two answers: an approval never
+# turns a difference into an agreement. This output is public, so it has counts
+# only; the names are in a file that only the account running this can read.
+worker_details="${APIARY_ISOLATION_DETAILS:-${XDG_STATE_HOME:-${HOME:-/nonexistent}/.local/state}/apiary/worker-isolation.json}"
+worker_tool="$(dirname "${BASH_SOURCE[0]}")/worker-isolation.py"
+IFS=: read -ra worker_stacks <<<"${APIARY_STACK_CHECKOUTS:-}"
+if [ "${#worker_stacks[@]}" -eq 0 ]; then
+  unmeasured 0 "no reviewed stack files to compare with (APIARY_STACK_CHECKOUTS: checkouts of apiary-backend and apiary-analysis, separated by a colon)"
+elif worker_lines=$(python3 -I "$worker_tool" observe "${worker_stacks[@]}" 2>/dev/null |
+  python3 -I "$worker_tool" compare "${worker_stacks[@]}" --details "$worker_details" \
+    ${APIARY_ISOLATION_APPROVALS:+--approvals "$APIARY_ISOLATION_APPROVALS"} 2>/dev/null); then
+  while IFS=$'\t' read -r tier text; do
+    case "$tier" in
+      ok) ok "$text" ;;
+      bad) bad "$text" ;;
+      warn) warn "$text" ;;
+      expect) expect "$text" ;;
+      info) info "$text" ;;
+      *) unmeasured 0 "$text" ;;
+    esac
+  done <<<"$worker_lines"
+else
+  unmeasured 0 "the workers could not be compared with their stack files"
+fi
+
+# ---------------------------------------------------------------------------
 section "Host posture (reports only, does not fix)"
 # sshd answers on every address of this host, and Linux accepts a connection to
 # any local address on any interface, so the listen address says nothing about
