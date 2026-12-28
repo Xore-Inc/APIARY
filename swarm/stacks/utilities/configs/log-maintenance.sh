@@ -174,6 +174,7 @@ while true; do
   find /logs/endlessh -maxdepth 1 -name 'endlessh.json.[0-9]*' -mmin "+${json_retention_min}" -print -delete 2>/dev/null || true
   find /logs/ipp-printer -maxdepth 1 -name 'ipp-printer.json.[0-9]*' -mmin "+${json_retention_min}" -print -delete 2>/dev/null || true
   find /logs/coap -maxdepth 1 -name 'coap.json.[0-9]*' -mmin "+${json_retention_min}" -print -delete 2>/dev/null || true
+  find /logs/camera -maxdepth 1 -name 'camera.json.[0-9]*' -mmin "+${json_retention_min}" -print -delete 2>/dev/null || true
   find /logs/opcua -maxdepth 1 -name 'opcua.json.[0-9]*' -mmin "+${json_retention_min}" -print -delete 2>/dev/null || true
   find /logs/canarytokens -maxdepth 1 -name 'canarytokens.json.[0-9]*' -mmin "+${json_retention_min}" -print -delete 2>/dev/null || true
   # #2826: elasticpot already self-rotates daily to elasticpot.json.<date>

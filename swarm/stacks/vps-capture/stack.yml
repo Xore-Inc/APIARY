@@ -45,6 +45,12 @@ services:
       - -i
       - af_packet::eth0
       - /usr/local/share/zeek-site/local.zeek
+      # syslog.log without the text of the messages (#4656): facility and severity stay.
+      - -e
+      - >-
+        event zeek_init() &priority=-5 {
+        Log::remove_default_filter(Syslog::LOG);
+        Log::add_filter(Syslog::LOG, [$$name="without-text", $$exclude=set("message")]); }
     networks: [hostnet]
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
