@@ -74,6 +74,7 @@ filebeat.inputs:
       - /logs/dnp3/*.json
       - /logs/endlessh/*.json
       - /logs/ipp-printer/*.json
+      - /logs/opcua/*.json
       # END GENERATED apiary-addon:filebeat-paths
       - /logs/enriched/*.json
     # Keep an extra guard for a top-level Suricata mount. Explicit per-sensor
@@ -506,6 +507,10 @@ processors:
       target: honeypot
       fields: {persona_id: meridian-legacy-web, site_id: meridian-legacy-infra, asset_id: web-legacy-04, organization: Meridian Retail Systems Ltd.}
       when.contains: {log.file.path: "enriched/hellpot.json"}
+  - add_fields:
+      target: honeypot
+      fields: {persona_id: rheinwerk-water-intake-gw, site_id: rheinwerk-intake, asset_id: gw-intake-01, organization: Rheinwerk Municipal Water}
+      when.contains: {log.file.path: "opcua/opcua.json"}
   - add_fields:
       target: honeypot
       fields: {persona_id: harborline-pbx, site_id: harborline-dispatch-office, asset_id: pbx-trunk-02, organization: Harborline Logistics AG}

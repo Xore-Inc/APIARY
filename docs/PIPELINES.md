@@ -376,6 +376,35 @@ container on one malformed document — is fixed: every runloop carries a
 `recover()` boundary now, so a poison document fails that iteration, not
 the loop's uptime.
 
+### Slow custom reads stay synchronous (#4662)
+
+#4662 asked whether an aggregate over a range the operator chose should run as
+an Elasticsearch async search with a resumable, cancellable handle. Measured on
+2026-12-27 on the live store (9.6.0): no, it should not.
+
+- The slowest snapshot reads (sources, TCP-stack clusters, JA4L fingerprints,
+  ICS functions; `page_rollup.rs`) take no time range. Of the reads that do, the
+  IOC catalogue stops at 30 days and the kill-chain sankey at 168 hours. The
+  explorer facets over all history are the widest: about 84 million documents
+  in 447 shards, and the one measured here. The IOC catalogue with a text query
+  was not measured.
+- Unprofiled, one facets request over all history took 3.6 to 5.7 seconds,
+  with or without a text query; a 25-day window took 6.9 in one run. The backend and the dashboard both give up after 30 seconds, a
+  viewer's text search after 10.
+- 25 days with `profile`, run async, sync, sync, async: 10.6, 13.2, 8.5 and 8.5
+  seconds (profiling adds cost), with the same answer each time, the shard work
+  moving with the duration in both modes and no parent breaker trip or search or
+  write rejection. Async search changes who waits, not how much work there is.
+- A submitted search answers `is_partial` after the one-second wait and ends with
+  an `id` that must be deleted or left to expire (about 28 KB per facets result
+  here).
+
+So there is no job module, handle or status view. Reopen this when a custom read
+that an operator needs comes near the 30-second limit: then measure that request
+with a fixed end time (a window that ends "now" gives two runs two answers) and
+treat `is_running`, `is_partial`, `timed_out` and failed shards as incomplete.
+A viewer's concurrent text searches were not load-tested.
+
 ---
 
 ## 3. Payload lifecycle
