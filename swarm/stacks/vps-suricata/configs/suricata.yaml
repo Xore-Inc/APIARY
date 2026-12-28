@@ -241,6 +241,7 @@ threshold-file: /etc/suricata/threshold.config
 # form is ignored in this setup, so it must live here.
 #
 # Port 514 is left out too (#4656): the text of such messages does not belong in the open captures.
+# A refusal (ICMP) quotes the packet it refuses, so refusals for UDP 514 are left out with it.
 # Zeek on this host still records every connection to the port.
 #
 # #2307: the filter must sit on the `default` stanza, not a named one.
@@ -253,7 +254,7 @@ threshold-file: /etc/suricata/threshold.config
 # nothing left here to drift.
 af-packet:
   - interface: default
-    bpf-filter: "not udp port 51820 and not port 514"
+    bpf-filter: "not udp port 51820 and not port 514 and not (icmp[0] = 3 and icmp[17] = 17 and icmp[30:2] = 514) and not (icmp6[0] = 1 and icmp6[14] = 17 and icmp6[50:2] = 514)"
 
 # ── Unix command socket (#3595) ──────────────────────────────────────────
 # The rules refresh asks the running engine for a live reload over this
