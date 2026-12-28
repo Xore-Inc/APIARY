@@ -126,6 +126,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The stack files the isolation audit compares the running workers with
+      # (#4696). Without them it says so itself.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          repository: Xore-Inc/apiary-backend
+          path: .reviewed/backend
+          sparse-checkout: stacks
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          repository: Xore-Inc/apiary-analysis
+          path: .reviewed/analysis
+          sparse-checkout: stacks
+          persist-credentials: false
       - name: Inspect the home Compose stack
         shell: bash
         env:
@@ -432,6 +448,8 @@ jobs:
           # stand-down declaration in /etc/apiary), so running it from the
           # checkout changes which questions it asks, not what it asks them
           # about.
+          # Set here, not in `env:`, which the runner prints with its value.
+          export APIARY_STACK_CHECKOUTS="$GITHUB_WORKSPACE/.reviewed/backend:$GITHUB_WORKSPACE/.reviewed/analysis"
           audit_output=$("$GITHUB_WORKSPACE/scripts/isolation-audit.sh" 2>&1) || status=$?
           printf '%s\n' "$audit_output"
           printf '```\n'
