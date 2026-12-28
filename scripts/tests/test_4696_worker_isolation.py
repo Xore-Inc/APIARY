@@ -25,6 +25,7 @@ STRICT = {
     "read_only_root": True,
     "capabilities": [],
     "host_access": [],
+    "host_paths": [],
     "writable": [],
 }
 
@@ -176,12 +177,31 @@ class WorkerIsolationTest(unittest.TestCase):
             ),
             ["container engine", "devices", "host network", "no security label", "system path"],
         )
-        self.assertEqual(wi.host_path("/var"), "container engine")
+        engine = ("/var", "/", "/var/lib", "/var/lib/docker/volumes", "/var/run/docker.sock")
+        for path in (*engine, "/run/user/1000/docker.sock", "/run/podman/podman.sock"):
+            self.assertEqual(wi.host_path(path), "container engine", path)
+        system = ("/etc/shadow", "/root/.ssh", "/run/secrets", "/home/x", "/usr", "/etc/../etc")
+        for path in (*system, "/run/dbus/system_bus_socket", "/etc/apiary/../shadow", "/mnt/usb"):
+            self.assertEqual(wi.host_path(path), "system path", path)
+        for path in ("/dev/null", "/etc/apiary/es-ca", "/opt/stacks/apiary/logs", "/var/lib/x"):
+            self.assertIsNone(wi.host_path(path), path)
+        self.assertEqual(
+            wi.host_access({"user": "host", "uts": "host", "cgroup": "host"}, None, [], []),
+            ["host cgroup", "host user", "host uts"],
+        )
         socket = service(volumes=["/var/run/docker.sock:/s:ro"])
         for spec, observed in ((service(), "differs"), (socket, "agrees")):
             report = compare({"a_worker": spec}, [task(host_access=["container engine"])])
             self.assertEqual(self.setting(report, "host_access")["observed"], observed)
         self.assertEqual(tiers(report), ["ok", "warn"])
+
+    def test_a_path_that_nobody_reviewed_is_a_difference_even_read_only(self):
+        spec = service(volumes=["/var/lib/a/:/a:ro", {"type": "tmpfs", "target": "/t"}])
+        for paths, observed in ((["/var/lib/a"], "agrees"), (["/var/lib/b"], "differs")):
+            report = compare({"a_worker": spec}, [task(host_paths=wi.path_marks(paths))])
+            self.assertEqual(self.setting(report, "host_paths")["observed"], observed)
+            self.assertNotIn("/var/lib", json.dumps(report))
+        self.assertEqual(wi.path_marks(["/var/run/x"]), wi.path_marks(["/etc/..//run/x/"]))
 
     def test_a_service_on_the_host_network_is_read_from_the_stack(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -241,6 +261,7 @@ elif a[0] == "inspect":
     print(json.dumps([{
         "State": {"Pid": 7, "StartedAt": "x"},
         "HostConfig": {"ReadonlyRootfs": False, "NetworkMode": "n", "PidMode": "", "IpcMode": "private",
+            "UsernsMode": "", "UTSMode": "", "CgroupnsMode": "private",
             "Devices": None, "SecurityOpt": None},
         "NetworkSettings": {"Networks": {"n": {}}},
         "Config": {"Env": ["TOKEN=hidden"], "Labels": {"com.docker.swarm.service.name": svc}},

@@ -269,6 +269,7 @@ RUN_LAYOUT_FILES = {
         "run-linux-sample.sh": "start_subfolder",
         "guest-runner.sh": "make_inside",
         "export-result.py": "layout-error.txt",
+        "guest_files.py": "def take(",
     },
     "windows-sandbox": {
         "run_layout.py": "def layout(",
