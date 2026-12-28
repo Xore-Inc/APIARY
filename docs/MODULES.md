@@ -92,6 +92,10 @@ of the platform's own sensors are refused. Images are pulled with the manager's 
 login, and what runs inside them is not checked: only use a source you trust. Whatever name a
 record gives itself, it is stored as a record of the add-on whose folder it came from.
 
+Viewers are not shown what visitors typed. This works by field name: an add-on writes a password
+as `password` and any other text a visitor wrote as `content`, and names no such value in a
+column under another name.
+
 The platform needs the guards from `ops/firewall/install-host-guards.sh homeserver`, the
 current `elk` stack and the accounts from `scripts/es-security-provision.py` before the first
 add-on; the command checks all three.
