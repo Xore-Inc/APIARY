@@ -84,11 +84,12 @@ subnets 10.200.200.0/24 to 10.200.249.0/24, and log folders `add-<name>`. The gu
 other port from the list. A public port needs a sensor that takes a PROXY header, and cannot be
 one the platform or the edge host uses.
 
-The stack file is checked before anything changes. It may use images named by digest, the
-ports and subnets in `platform.json`, its own log folder, the marker folder, external volumes
-named `NAME-...` and tmpfs. Every service is read-only, drops all capabilities, does not run as
-root, has limits and is placed on the sensor node. Secrets, configs, foreign networks and names
-of the platform's own sensors are refused. Images are pulled with the manager's own registry
+The stack file is checked before anything changes. It may use images at `ghcr.io/xore-inc`
+named by digest, the ports and subnets in `platform.json`, its own log folder, the marker folder,
+external volumes named `NAME-...` and tmpfs. Every service is read-only, drops all capabilities,
+names the user it runs as (not root), logs with `local` or `json-file`, has limits and is placed
+on the sensor node. Secrets, configs, foreign networks, names of the platform's own sensors and
+the names it gives its own records are refused. A public port has the protocol of its host port. Images are pulled with the manager's own registry
 login, and what runs inside them is not checked: only use a source you trust. Whatever name a
 record gives itself, it is stored as a record of the add-on whose folder it came from.
 

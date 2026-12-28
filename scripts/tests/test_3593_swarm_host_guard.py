@@ -97,6 +97,17 @@ STATEFUL = textwrap.dedent(
         if chains[chain] or any(r.endswith("-j " + chain) for c in chains.values() for r in c):
             sys.exit(1)
         del chains[chain]
+    elif op == "-E":
+        chains[rest[0]] = chains.pop(chain)
+        for name, rules in chains.items():
+            chains[name] = [
+                r[: -len(chain)] + rest[0] if r.endswith("-j " + chain) else r for r in rules
+            ]
+    for hook, start in (("INPUT", "APIARY-SWARM-"), ("DOCKER-USER", os.environ.get("GUARDED"))):
+        targets = [r.split()[-1] for r in chains[hook]]
+        good = [t for t in targets if start and t.startswith(start) and "--comment" in str(chains[t])]
+        if start and not good:
+            state.setdefault("open", []).append(f"{hook} after {op} {chain}")
     end()
     """
 )
@@ -146,6 +157,44 @@ class SelfHealTest(unittest.TestCase):
                     self.reset()
                     self.assertNotEqual(self.run_script(command, FAIL_AFTER=str(step)), 0)
                     self.assertEqual(self.run_script(command), 0)
+                    self.assertEqual(self.chains(), good)
+
+    def test_the_ports_are_never_without_a_guard_while_a_list_changes(self) -> None:
+        for command, name, chain, first in (
+            (self.guard, "loop", "APIARY-SWARM-HOST", "tcp 9090\n"),
+            (self.wg, "wg", "APIARY-WG-IN", "tcp 25\n"),
+        ):
+            self.reset()
+            (self.dir / name).write_text(first)
+            self.assertEqual(self.run_script(command, GUARDED=chain), 0)
+            before = {tool: dict(state, open=[], changes=0) for tool, state in self.state().items()}
+            (self.dir / name).write_text("tcp 9091\n")
+
+            def restart_from(states: dict) -> None:
+                for tool, state in states.items():
+                    (self.dir / f"{tool}.json").write_text(json.dumps(state))
+
+            def opened() -> list[str]:
+                hooks = ("INPUT", "DOCKER-USER") if command is self.guard else ("DOCKER-USER",)
+                return [
+                    o for s in self.state().values() for o in s["open"] if o.split()[0] in hooks
+                ]
+
+            restart_from(before)
+            self.assertEqual(self.run_script(command, GUARDED=chain), 0)
+            self.assertEqual(opened(), [])
+            good = self.chains()
+            # Until the new rules are hooked in, nothing of the old ones has changed.
+            steps = max(state["changes"] for state in self.state().values())
+            for step in range(steps - 12, steps):
+                with self.subTest(script=command[1], step=step):
+                    restart_from(before)
+                    self.assertNotEqual(
+                        self.run_script(command, GUARDED=chain, FAIL_AFTER=str(step)), 0
+                    )
+                    restart_from({t: dict(s, changes=0) for t, s in self.state().items()})
+                    self.assertEqual(self.run_script(command, GUARDED=chain), 0)
+                    self.assertEqual(opened(), [])
                     self.assertEqual(self.chains(), good)
 
     def test_a_complete_state_is_left_alone(self) -> None:
@@ -350,10 +399,11 @@ class GuardTest(unittest.TestCase):
         )
 
     def calls(self) -> str:
-        return self.log.read_text() if self.log.exists() else ""
+        """The rules are built under a second name, which then takes the place of the first."""
+        return self.log.read_text().replace("-NEW", "") if self.log.exists() else ""
 
     def calls6(self) -> str:
-        return self.log6.read_text() if self.log6.exists() else ""
+        return self.log6.read_text().replace("-NEW", "") if self.log6.exists() else ""
 
     def test_apply_drops_listed_ports_except_the_hub_path(self) -> None:
         ports = self.dir / "ports.txt"
