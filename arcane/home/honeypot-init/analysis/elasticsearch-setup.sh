@@ -1434,6 +1434,33 @@ curl -fsS -X PUT "$es_url/_index_template/extracted-files" \
 }
 JSON
 
+# #4654: capture telemetry (Suricata's cumulative counters, Zeek's capture_loss
+# records), read by the backend's capture-loss windows. Monthly indices and no
+# default pipeline: these are measurements of the collectors, not events.
+curl -fsS -X PUT "$es_url/_index_template/capture-stats" \
+  -H 'Content-Type: application/json' \
+  --data-binary @- <<'JSON'
+{
+  "index_patterns": ["capture-stats-v1-*"],
+  "priority": 470,
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "suricata-60d",
+      "index.number_of_replicas": 0,
+      "index.mapping.total_fields.limit": 100
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "logset": { "type": "keyword" },
+        "zeek_log": { "type": "keyword" }
+      }
+    }
+  }
+}
+JSON
+
 # APIARY#4522: canarytoken benchmark fires (filebeat.yml routes a line with
 # honeypot.self_test here instead of honeypot-v2-*). Same honeypot.* shape as
 # a real fire, kept apart so no alert or statistic reads it. No default
@@ -2169,6 +2196,8 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
         "archived_at": { "type": "date" },
         "archived_by": { "type": "keyword" },
         "tag_log": { "type": "object", "enabled": false },
+        "attempt_log": { "type": "object", "enabled": false },
+        "cleanup_pending": { "type": "boolean" },
         "children": {
           "properties": {
             "analyzer_id": { "type": "keyword" },
@@ -2209,12 +2238,13 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
 # apiary-dashboard#607: the archive flag, added after the index first existed.
 # APIARY#4399: tag_log, the run tags with their history; kept in the document
 # and never searched, so it is not indexed (a label that looks like a date must
-# not decide the field's type). A mapping update only adds properties, so this
+# not decide the field's type). APIARY#4697: attempt_log, one record per attempt,
+# is kept the same way. A mapping update only adds properties, so this
 # is safe to repeat; an index that does not exist yet takes them from the
 # template above.
 if curl -fsS -o /dev/null "$es_url/dashboard-workbench-runs-v1"; then
   curl -fsS -X PUT "$es_url/dashboard-workbench-runs-v1/_mapping" -H 'Content-Type: application/json' \
-    --data-binary '{"properties": {"archived": {"type": "boolean"}, "archived_at": {"type": "date"}, "archived_by": {"type": "keyword"}, "tag_log": {"type": "object", "enabled": false}}}' >/dev/null
+    --data-binary '{"properties": {"archived": {"type": "boolean"}, "archived_at": {"type": "date"}, "archived_by": {"type": "keyword"}, "tag_log": {"type": "object", "enabled": false}, "attempt_log": {"type": "object", "enabled": false}, "cleanup_pending": {"type": "boolean"}}}' >/dev/null
 fi
 
 # Payload Workbench recipes (#405 follow-up, workbench_es.go): each revision

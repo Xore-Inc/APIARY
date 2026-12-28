@@ -69,6 +69,15 @@ export {
     } &redef;
 }
 
+# #4670: files.log says what this sensor decided for each file, at the branch
+# that decided it. A file that is missing from the inventory is then explained
+# by a recorded decision and by Zeek's own cutoff and missing-byte fields, never
+# guessed from the absence. Values: skipped_own_service, extraction_requested,
+# extraction_refused, no_file_id.
+redef record Files::Info += {
+    disposition: string &log &optional;
+};
+
 event file_over_new_connection(f: fa_file, c: connection, is_orig: bool)
     {
     # Decided here rather than in file_sniff because file_sniff fires before
@@ -79,16 +88,34 @@ event file_over_new_connection(f: fa_file, c: connection, is_orig: bool)
     # file_over_new_connection hands us the connection directly, and fires
     # early enough that no payload has been missed.
     if ( ! f?$id || f$id == "" )
+        {
+        f$info$disposition = "no_file_id";
         return;
+        }
 
     # Skip our own services. Without this the store fills with the dashboard
     # talking to itself, which costs disk and buries the files that matter.
     if ( c$id$resp_p in skip_dest_ports )
+        {
+        # A request made over an earlier connection of this file stands.
+        if ( ! f$info?$disposition )
+            f$info$disposition = "skipped_own_service";
         return;
+        }
 
     # add_analyzer is idempotent per file, so a file seen over several
     # connections is not extracted repeatedly.
-    Files::add_analyzer(f, Files::ANALYZER_EXTRACT,
-                        [$extract_filename = fmt("%s.bin", f$id),
-                         $extract_limit = max_file_bytes]);
+    if ( ! Files::add_analyzer(f, Files::ANALYZER_EXTRACT,
+                               [$extract_filename = fmt("%s.bin", f$id),
+                                $extract_limit = max_file_bytes]) )
+        {
+        f$info$disposition = "extraction_refused";
+        return;
+        }
+
+    f$info$disposition = "extraction_requested";
+    # The content's identity, so a second sighting of the same bytes can be
+    # matched to the copy that was stored under the first one's name. Zeek
+    # writes no hash for a stream with a gap.
+    Files::add_analyzer(f, Files::ANALYZER_SHA256);
     }

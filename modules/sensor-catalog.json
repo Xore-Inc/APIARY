@@ -2371,8 +2371,8 @@
     },
     {
       "id": "opcua",
-      "status": "disabled",
-      "active": false,
+      "status": "enabled",
+      "active": true,
       "kind": "OPC UA server",
       "what": "OPC UA: who asked which service, which nodes were browsed or read, and what was tried against them",
       "protocols": [

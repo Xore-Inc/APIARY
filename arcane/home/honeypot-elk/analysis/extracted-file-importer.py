@@ -245,6 +245,10 @@ def build_document(record: dict, path: Path, sha256: str, size: int, raw: bytes 
         "source": record.get("source"),
         "extracted_name": path.name,
     }
+    # #4670: the hashes above are of the bytes on disk. After a cutoff or a gap
+    # those are not the file's content, so the record must say so.
+    if record.get("extracted_cutoff") or record.get("missing_bytes"):
+        file_doc["partial"] = True
     if raw is None:
         # #2645: over MAX_BYTES. The bytes are deliberately never shipped
         # (that is the whole point of the cap), but the artefact's

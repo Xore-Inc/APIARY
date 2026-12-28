@@ -11,6 +11,7 @@
         {
           "names": [
             "honeypot-v2-*",
+            "capture-stats-v1-*",
             "suricata-v2-*",
             "zeek-v1-*",
             "zeek-proxy-v1-*",
@@ -43,6 +44,7 @@
           "names": [
             "honeypot-v2-*",
             ".ds-honeypot-v2-*",
+            "capture-stats-v1-*",
             "suricata-v2-*",
             "zeek-v1-*",
             "zeek-proxy-v1-*",

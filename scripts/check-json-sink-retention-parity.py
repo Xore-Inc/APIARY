@@ -268,6 +268,14 @@ ROWS: list[dict[str, Any]] = [
         ),
     },
     {
+        "dir": "/logs/opcua",
+        "globs": ["'opcua.json.[0-9]*'"],
+        "writer": (
+            "apiary-sensors:addons/opcua/images",
+            ["max_bytes", "def _rotate(self)"],
+        ),
+    },
+    {
         "dir": "/logs/coap",
         "globs": ["'coap.json.[0-9]*'"],
         "writer": (
