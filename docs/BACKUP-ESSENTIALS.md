@@ -116,6 +116,7 @@ into `homeserver/es-operator-state/` (and, from the on-host copy,
 | `dashboard-port-demand-v1` | a daily count over the captured connections |
 | `dashboard-generated-reports-v1` | the reporter, from a report definition |
 | `dashboard-workbench-runs-v1` | re-running a recipe, which is itself backed up |
+| `dashboard-workbench-comparisons-v1` | submitting the comparison again |
 | `dashboard-run-updates-v1` | runs that finish; it only names runs, which are not exported either |
 | `dashboard-bff-v1-*` | per-request auth/session telemetry |
 | `dashboard-intelligence-archive-v1` | the upstream intel feeds |

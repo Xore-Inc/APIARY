@@ -173,6 +173,7 @@ DERIVED: tuple[tuple[str, str], ...] = (
         "dashboard-workbench-runs-v1",
         "the result of running a recipe; re-runnable once the recipe is back",
     ),
+    ("dashboard-workbench-comparisons-v1", "which two of those runs were started together"),
     (
         "dashboard-run-updates-v1",
         "which finished runs matched a filter; names runs, which stay out",
