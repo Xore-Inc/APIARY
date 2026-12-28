@@ -428,31 +428,31 @@
     {
       "stack": "sensor-cowrie",
       "node": "sensor=true",
-      "port": 19022,
+      "port": 19122,
       "proto": "tcp",
       "public_port": 22,
       "public_proto": "tcp",
-      "proxy_protocol": false
-    },
-    {
-      "stack": "sensor-cowrie",
-      "node": "sensor=true",
-      "port": 19023,
-      "proto": "tcp",
-      "public_port": 23,
-      "public_proto": "tcp",
-      "proxy_protocol": false
-    },
-    {
-      "stack": "sensor-cowrie",
-      "node": "sensor=true",
-      "port": 19122,
-      "proto": "tcp"
+      "proxy_protocol": true
     },
     {
       "stack": "sensor-cowrie",
       "node": "sensor=true",
       "port": 19123,
+      "proto": "tcp",
+      "public_port": 23,
+      "public_proto": "tcp",
+      "proxy_protocol": true
+    },
+    {
+      "stack": "sensor-cowrie",
+      "node": "sensor=true",
+      "port": 19022,
+      "proto": "tcp"
+    },
+    {
+      "stack": "sensor-cowrie",
+      "node": "sensor=true",
+      "port": 19023,
       "proto": "tcp"
     },
     {
@@ -2841,7 +2841,7 @@
         "portbridge"
       ],
       "attribution": [
-        "tunnel-join"
+        "proxy-protocol"
       ],
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",

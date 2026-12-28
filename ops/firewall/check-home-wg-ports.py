@@ -29,6 +29,15 @@ for path in (root / "arcane/home").rglob("compose.y*ml"):
             if host in {"10.8.0.2", "0.0.0.0"}:  # noqa: S104 - compares a compose bind address
                 required.add((target.partition("/")[2] or "tcp", published))
 
+# Every port the relay dials here (#3219: a rule without its row reaches nothing).
+stack = yaml.safe_load((root / "swarm/stacks/vps-portbridge/stack.yml").read_text())
+for line in stack["services"]["portbridge"]["environment"]:
+    if line.startswith("RULES="):
+        for rule in line.removeprefix("RULES=").split():
+            proto, _public, address, published = rule.split(":")[:4]
+            if address == "10.8.0.2":
+                required.add((proto, published))
+
 if len(sys.argv) > 2:
     raise SystemExit("usage: check-home-wg-ports.py [live-ports-file]")
 if len(sys.argv) == 2:

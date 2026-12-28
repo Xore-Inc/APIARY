@@ -79,7 +79,7 @@ mirrored constant for constant in `scripts/backfill-tunnel-attribution.py`.
 |---|---|
 | via_port | the sensor's source port (`src_port`, hellpot `REMOTE_ADDR`, sentrypeer `source_ip`, galah `srcPort`, beelzebub `event.SourcePort`, dionaea incident `remote_port`) |
 | connection start | the earliest line of the session for cowrie (`session`), conpot TCP (`session_id`), mailoney (`src_port` + `session_id`, trusted for 15 minutes because the counter restarts with the container; its `mail-body` line is written seconds after the envelope lines) and dionaea incidents (connection `id`); otherwise the line's own time |
-| target port | where the sensor's port equals portbridge's target: dionaea, mailoney, dns-honeypot, cisco-asa, hellpot (8080), galah (8888), conpot (SNMP mapped 161→19161); cowrie mapped 2222→19022, 2223→19023; elasticpot mapped 9200→9201 (Compose publishes `9201:9200`) |
+| target port | where the sensor's port equals portbridge's target: dionaea, mailoney, dns-honeypot, cisco-asa, hellpot (8080), galah (8888), conpot (SNMP mapped 161→19161); cowrie on its way back without a PROXY header, mapped 2222→19022, 2223→19023; elasticpot mapped 9200→9201 (Compose publishes `9201:9200`) |
 | transport | the sensor's own field, or known per sensor; TCP and UDP ports are separate namespaces |
 
 A dial matches when it was stamped from `DIAL_LEAD_SECONDS` (4) before the
