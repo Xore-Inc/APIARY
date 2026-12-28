@@ -133,7 +133,7 @@ sed -n "${body_start},${body_end}p" "$src_root/arcane/home/honeypot-init/analysi
 # same real TEST-NET-2 convention as the rest of this file's fixtures below,
 # not a real address, so this test's own "home_net" IS the address the
 # simulate fixtures below deliberately trigger the swap against.
-sed 's#__ES_HOME_NET_JSON__#["198.51.100.1", "203.0.113.250"]#; s#__ES_PROBE_IPS__#203.0.113.250#' "$tmp/pipeline.json.tmpl" >"$tmp/pipeline.json"
+sed 's#__ES_HOME_NET_JSON__#["198.51.100.1", "203.0.113.250", "192.0.2.64/28", "2001:db8:5:6::/64", "no address"]#; s#__ES_PUBLIC_IP__#192.0.2.17#; s#__ES_PROBE_IPS__#203.0.113.250#' "$tmp/pipeline.json.tmpl" >"$tmp/pipeline.json"
 
 python3 -c "import json; json.load(open('$tmp/pipeline.json'))" ||
   fail "extracted pipeline body is not valid JSON -- extraction line range needs updating"
@@ -622,6 +622,42 @@ expect_src "172.16/12 is fleet, 172.32.x is not" \
 expect_src "re-running on an already-promoted document is idempotent" \
   '{"honeypot":{"sensor":"cowrie","src_ip":"203.0.113.10"},"source":{"ip":"203.0.113.10"},"tags":["source_ip_promoted"]}' \
   "203.0.113.10||source_ip_promoted|"
+
+# A connection one of our own hosts opens is not a visitor's: whichever way the
+# address is known (PUBLIC_IP, a single one, inside a range) and written, the
+# record gets no source.ip and so no location. The address stays in
+# network.fleet_source, and the flow keeps its key.
+simulate_own() {
+  # simulate_own <document-json> -> "source.ip|network.fleet_source|destination.ip|has a flow key"
+  printf '{"docs":[{"_source":%s}]}' "$1" |
+    curl -fsS -X POST "$es_url/_ingest/pipeline/geoip-honeypot/_simulate" \
+      -H 'Content-Type: application/json' --data-binary @- |
+    python3 -c "
+import json, sys
+d = json.load(sys.stdin)['docs'][0]['doc']['_source']
+n = d.get('network', {})
+print('|'.join([d.get('source', {}).get('ip', ''), n.get('fleet_source', ''), d.get('destination', {}).get('ip', ''), str('community_id' in n).lower()]))
+"
+}
+expect_own() {
+  # expect_own <document-json> <expected>
+  got="$(simulate_own "$1")"
+  [ "$got" = "$2" ] || fail "own address in $1 (got '$got', want '$2')"
+}
+for own in 192.0.2.17 198.51.100.1 192.0.2.70 ::ffff:192.0.2.70 192.168.7.7; do
+  expect_own "{\"logset\":\"zeek\",\"zeek\":{\"id.orig_h\":\"$own\",\"id.orig_p\":4444,\"id.resp_h\":\"203.0.113.9\",\"id.resp_p\":443,\"proto\":\"tcp\"}}" "|$own|203.0.113.9|true"
+  expect_own "{\"traefik\":{\"ClientHost\":\"$own\"}}" "|$own||false"
+done
+expect_own '{"logset":"zeek","zeek":{"id.orig_h":"2001:db8:5:6::9","id.orig_p":4444,"id.resp_h":"2001:db8:9::1","id.resp_p":443,"proto":"tcp"}}' "|2001:db8:5:6::9|2001:db8:9::1|true"
+for other in 192.0.2.80 2001:db8:5:7::9 ::ffff:203.0.113.9; do
+  expect_own "{\"traefik\":{\"ClientHost\":\"$other\"}}" "$other|||false"
+done
+pass "our own public addresses are no source: PUBLIC_IP, single, in a range, IPv6, IPv4-mapped"
+# The direction swap knows the same addresses.
+expect_own '{"huginn":{"src_ip":"192.0.2.70","src_port":4444,"dst_ip":"203.0.113.9","dst_port":443,"proto":"tcp"}}' "203.0.113.9||192.0.2.70|true"
+expect_own '{"suricata":{"eve":{"event_type":"tls","src_ip":"192.0.2.17","src_port":4444,"dest_ip":"203.0.113.9","dest_port":443,"proto":"TCP"}}}' "203.0.113.9||192.0.2.17|false"
+expect_own '{"huginn":{"src_ip":"192.0.2.70","src_port":4444,"dst_ip":"198.51.100.1","dst_port":443,"proto":"tcp"}}' "|192.0.2.70|198.51.100.1|true"
+pass "a flow from an own address inside a range is turned like any other"
 
 # #4273: a swapped Suricata flow (fleet address as eve.src_ip, the remote as
 # eve.dest_ip) used to keep source.geo/source.as of the FLEET address and had

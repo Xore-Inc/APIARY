@@ -35,6 +35,10 @@ Resulting fields:
   addresses exist (never a fleet address).
 - `honeypot.fleet_peer` keeps the fleet address that was passed over, or the
   one dropped when nothing public exists (the tunnel peer, loopback, ...).
+- `network.fleet_source` keeps the same for a network monitor's or proxy's
+  record. An address of ours (`ES_HOME_NET`, single addresses and ranges, and
+  `PUBLIC_IP`) is never located, so no place chart counts our own hosts. Name
+  every public IPv4 and IPv6 address there and in `HONEYPOT_SELF_IPS`.
 - `tags: source_ip_promoted` is added when a `honeypot.*` address was promoted.
 - `source.geo` / `source.as` are computed from the promoted `source.ip`, after
   the promotion.
