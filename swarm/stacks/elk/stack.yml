@@ -633,7 +633,7 @@ configs:
     x-apiary-file: ./configs/filebeat.yml
   importer_script:
     external: true
-    name: elk_importer_script_v1
+    name: elk_importer_script_v2
     x-apiary-file: ./configs/extracted-file-importer.py
   arkime_config:
     external: true
@@ -645,7 +645,7 @@ configs:
     x-apiary-file: ./configs/local.zeek
   zeek_extract:
     external: true
-    name: elk_zeek_extract_v1
+    name: elk_zeek_extract_v2
     x-apiary-file: ./configs/extract.zeek
 
 secrets:
