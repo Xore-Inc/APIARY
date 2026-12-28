@@ -2208,6 +2208,13 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
         "tag_log": { "type": "object", "enabled": false },
         "attempt_log": { "type": "object", "enabled": false },
         "cleanup_pending": { "type": "boolean" },
+        "updates_due": {
+          "properties": {
+            "at": { "type": "date" },
+            "outcome": { "type": "boolean" },
+            "tags": { "type": "keyword" }
+          }
+        },
         "children": {
           "properties": {
             "analyzer_id": { "type": "keyword" },
@@ -2249,13 +2256,56 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
 # APIARY#4399: tag_log, the run tags with their history; kept in the document
 # and never searched, so it is not indexed (a label that looks like a date must
 # not decide the field's type). APIARY#4697: attempt_log, one record per attempt,
-# is kept the same way. A mapping update only adds properties, so this
+# is kept the same way. APIARY#4705: updates_due, what the followers of a finished
+# run are not told of yet. A mapping update only adds properties, so this
 # is safe to repeat; an index that does not exist yet takes them from the
 # template above.
 if curl -fsS -o /dev/null "$es_url/dashboard-workbench-runs-v1"; then
   curl -fsS -X PUT "$es_url/dashboard-workbench-runs-v1/_mapping" -H 'Content-Type: application/json' \
-    --data-binary '{"properties": {"archived": {"type": "boolean"}, "archived_at": {"type": "date"}, "archived_by": {"type": "keyword"}, "tag_log": {"type": "object", "enabled": false}, "attempt_log": {"type": "object", "enabled": false}, "cleanup_pending": {"type": "boolean"}}}' >/dev/null
+    --data-binary '{"properties": {"archived": {"type": "boolean"}, "archived_at": {"type": "date"}, "archived_by": {"type": "keyword"}, "tag_log": {"type": "object", "enabled": false}, "attempt_log": {"type": "object", "enabled": false}, "cleanup_pending": {"type": "boolean"}, "updates_due": {"properties": {"at": {"type": "date"}, "outcome": {"type": "boolean"}, "tags": {"type": "keyword"}}}}}' >/dev/null
 fi
+
+# APIARY#4705: the filters an account follows finished runs with, and its inbox
+# of the runs that matched. The backend removes updates after 90 days; an
+# account's filters stay until it removes them.
+curl -fsS -X PUT "$es_url/_index_template/dashboard-run-subscriptions" \
+  -H 'Content-Type: application/json' \
+  --data-binary '{
+  "index_patterns": ["dashboard-run-subscriptions-v1"],
+  "priority": 460,
+  "template": {
+    "settings": { "index.number_of_replicas": 0, "index.refresh_interval": "1s" },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "id": { "type": "keyword" },
+        "owner": { "type": "keyword" },
+        "paused": { "type": "boolean" },
+        "created_at": { "type": "date" }
+      }
+    }
+  }
+}' >/dev/null
+curl -fsS -X PUT "$es_url/_index_template/dashboard-run-updates" \
+  -H 'Content-Type: application/json' \
+  --data-binary '{
+  "index_patterns": ["dashboard-run-updates-v1"],
+  "priority": 460,
+  "template": {
+    "settings": { "index.number_of_replicas": 0, "index.refresh_interval": "1s" },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "id": { "type": "keyword" },
+        "owner": { "type": "keyword" },
+        "subscription_id": { "type": "keyword" },
+        "run_id": { "type": "keyword" },
+        "due_at": { "type": "date" },
+        "delivered_at": { "type": "date" }
+      }
+    }
+  }
+}' >/dev/null
 
 # Payload Workbench recipes (#405 follow-up, workbench_es.go): each revision
 # is its own immutable ES document keyed "<id>:<revision>" and written with

@@ -100,6 +100,7 @@ into `homeserver/es-operator-state/` (and, from the on-host copy,
 | `dashboard-ip-block-v1` | the manual block list | the list the VPS firewall puller consumes every 5 minutes |
 | `dashboard-reports-definitions-v1` | the reports page | the report-definitions singleton |
 | `dashboard-workbench-recipes-v1` | the workbench | one immutable document per `id:revision` |
+| `dashboard-run-subscriptions-v1` | the workbench | the filters accounts follow finished runs with |
 | `dashboard-workbench-run-notes-v1` | the workbench | notes people wrote on a run; a run can be repeated, its notes cannot |
 | `dashboard-ml-anomaly-ack-v1` | an operator's ack on an anomaly | acks and notes |
 | `dashboard-problem-reports-v1` | the "report a problem" button | operator-submitted, append-only, no ILM |
@@ -115,6 +116,7 @@ into `homeserver/es-operator-state/` (and, from the on-host copy,
 | `dashboard-port-demand-v1` | a daily count over the captured connections |
 | `dashboard-generated-reports-v1` | the reporter, from a report definition |
 | `dashboard-workbench-runs-v1` | re-running a recipe, which is itself backed up |
+| `dashboard-run-updates-v1` | runs that finish; it only names runs, which are not exported either |
 | `dashboard-bff-v1-*` | per-request auth/session telemetry |
 | `dashboard-intelligence-archive-v1` | the upstream intel feeds |
 

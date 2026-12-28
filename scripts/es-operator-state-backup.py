@@ -15,6 +15,7 @@ the ones written by a human through the dashboard, and by nobody else:
   * `dashboard-ip-block-v1`             the manual IP block list
   * `dashboard-reports-definitions-v1`  report definitions
   * `dashboard-workbench-recipes-v1`    analysis recipes (immutable revisions)
+  * `dashboard-run-subscriptions-v1`    the filters accounts follow finished runs with
   * `dashboard-workbench-run-notes-v1`  notes on sandbox and analysis runs
   * `dashboard-ml-anomaly-ack-v1`       operator acks/notes on ML anomalies
   * `dashboard-problem-reports-v1`      operator-submitted problem reports
@@ -133,6 +134,7 @@ LEDGER: tuple[tuple[str, str], ...] = (
         "report definitions singleton, operator-authored alongside config",
     ),
     ("dashboard-workbench-recipes-v1", "analysis recipes, one immutable document per id:revision"),
+    ("dashboard-run-subscriptions-v1", "the filters accounts follow finished runs with"),
     ("dashboard-workbench-run-notes-v1", "notes people wrote on a run; only written by a user"),
     ("dashboard-ml-anomaly-ack-v1", "operator acknowledgements and notes on ML anomalies"),
     ("dashboard-problem-reports-v1", "operator-submitted problem reports; append-only, no ILM"),
@@ -170,6 +172,10 @@ DERIVED: tuple[tuple[str, str], ...] = (
     (
         "dashboard-workbench-runs-v1",
         "the result of running a recipe; re-runnable once the recipe is back",
+    ),
+    (
+        "dashboard-run-updates-v1",
+        "which finished runs matched a filter; names runs, which stay out",
     ),
     ("dashboard-bff-v1-*", "auth/session telemetry, written per request"),
     ("dashboard-intelligence-archive-v1", "derived from the upstream intel feeds"),

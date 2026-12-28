@@ -1,5 +1,7 @@
 # Contributing
 
+Only the team opens pull requests. Everyone else is welcome with issues: read [how to open an issue](https://github.com/Xore-Inc/.github/blob/main/HOW-TO-OPEN-AN-ISSUE.md). Why, and the rules for every repository: [the shared guide](https://github.com/Xore-Inc/.github/blob/main/CONTRIBUTING.md). The rules below are for the team.
+
 ## Merge rule
 
 Merge only when the PR's checks are green **and `main` is green**, or when the
