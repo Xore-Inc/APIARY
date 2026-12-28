@@ -297,7 +297,10 @@
       "stack": "sensor-coap",
       "node": "sensor=true",
       "port": 19683,
-      "proto": "udp"
+      "proto": "udp",
+      "public_port": 5683,
+      "public_proto": "udp",
+      "proxy_protocol": false
     },
     {
       "stack": "sensor-conpot",
@@ -428,31 +431,31 @@
     {
       "stack": "sensor-cowrie",
       "node": "sensor=true",
-      "port": 19022,
+      "port": 19122,
       "proto": "tcp",
       "public_port": 22,
       "public_proto": "tcp",
-      "proxy_protocol": false
-    },
-    {
-      "stack": "sensor-cowrie",
-      "node": "sensor=true",
-      "port": 19023,
-      "proto": "tcp",
-      "public_port": 23,
-      "public_proto": "tcp",
-      "proxy_protocol": false
-    },
-    {
-      "stack": "sensor-cowrie",
-      "node": "sensor=true",
-      "port": 19122,
-      "proto": "tcp"
+      "proxy_protocol": true
     },
     {
       "stack": "sensor-cowrie",
       "node": "sensor=true",
       "port": 19123,
+      "proto": "tcp",
+      "public_port": 23,
+      "public_proto": "tcp",
+      "proxy_protocol": true
+    },
+    {
+      "stack": "sensor-cowrie",
+      "node": "sensor=true",
+      "port": 19022,
+      "proto": "tcp"
+    },
+    {
+      "stack": "sensor-cowrie",
+      "node": "sensor=true",
+      "port": 19023,
       "proto": "tcp"
     },
     {
@@ -681,7 +684,10 @@
       "stack": "sensor-ipp-printer",
       "node": "sensor=true",
       "port": 19631,
-      "proto": "tcp"
+      "proto": "tcp",
+      "public_port": 631,
+      "public_proto": "tcp",
+      "proxy_protocol": true
     },
     {
       "stack": "sensor-mailoney",
@@ -2218,11 +2224,18 @@
       "protocols": [
         "coap"
       ],
-      "ports": [],
+      "ports": [
+        {
+          "proto": "udp",
+          "port": 5683
+        }
+      ],
       "ingress": [
         "portbridge"
       ],
-      "attribution": [],
+      "attribution": [
+        "tunnel-join"
+      ],
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
@@ -2838,7 +2851,7 @@
         "portbridge"
       ],
       "attribution": [
-        "tunnel-join"
+        "proxy-protocol"
       ],
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
@@ -3778,11 +3791,18 @@
       "protocols": [
         "ipp"
       ],
-      "ports": [],
+      "ports": [
+        {
+          "proto": "tcp",
+          "port": 631
+        }
+      ],
       "ingress": [
         "portbridge"
       ],
-      "attribution": [],
+      "attribution": [
+        "proxy-protocol"
+      ],
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"

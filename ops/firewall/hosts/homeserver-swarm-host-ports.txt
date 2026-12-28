@@ -64,10 +64,10 @@ tcp 1502
 tcp 2102
 tcp 2502
 # sensor-cowrie
-tcp 19022
-tcp 19023
 tcp 19122
 tcp 19123
+tcp 19022
+tcp 19023
 # sensor-dicompot
 tcp 11112
 # sensor-dionaea

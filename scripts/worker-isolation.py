@@ -27,6 +27,7 @@ import argparse
 import hashlib
 import json
 import os
+import posixpath
 import subprocess
 import sys
 from collections import Counter
@@ -37,8 +38,9 @@ import yaml
 
 MAX_AGE = timedelta(hours=1)
 APPROVAL_FIELDS = ("reason", "owner", "review_by", "expires")
-# What a worker without special needs runs with. Writable mounts have no
-# baseline: what a job stores is its own business, only a change is of interest.
+# What a worker without special needs runs with. Writable mounts and the paths
+# of the host have no baseline: what a job reads and stores is its own business,
+# only a change is of interest.
 BASELINE = {
     "user": "non-root",
     "no_new_privileges": True,
@@ -62,37 +64,63 @@ CAPABILITIES = (
 
 
 # What gives a container a part of the host, whether or not it may write there.
-ENGINE_SOCKETS = (
-    "/var/run/docker.sock",
+ENGINE_PATHS = (
     "/run/docker.sock",
     "/run/containerd",
-    "/var/run/containerd",
+    "/run/crio",
+    "/run/podman",
+    "/var/lib/containerd",
+    "/var/lib/containers",
+    "/var/lib/docker",
 )
-HOST_PATHS = (
+SYSTEM_PATHS = (
     "/boot",
     "/dev",
     "/etc",
+    "/home",
+    "/mnt",
+    "/media",
     "/proc",
     "/root",
     "/run",
     "/sys",
-    "/var/lib/docker",
-    "/var/run",
+    "/usr",
+    "/var/log",
 )
+# Below a system path, but made for our own services, or nothing at all.
+OWN_PATHS = ("/dev/null", "/etc/apiary")
 LABEL_OFF = ("apparmor:unconfined", "label:disable", "systempaths:unconfined")
 
 
+def normal(source: str) -> str:
+    """One spelling for a path: /etc/../run//x and /var/run/x are /run/x."""
+    path = "/" + posixpath.normpath("/" + source).lstrip("/")
+    return path.removeprefix("/var") if (path + "/").startswith("/var/run/") else path
+
+
+def below(path: str, parent: str) -> bool:
+    return (path + "/").startswith(parent.rstrip("/") + "/")
+
+
 def host_path(source: str) -> str | None:
-    """What a bind mount of this path gives away; never the path itself."""
-    path = "/" + source.strip("/")
-    if any(
-        path == s or path.startswith(s + "/") or s.startswith(path.rstrip("/") + "/")
-        for s in ENGINE_SOCKETS
-    ):
+    """What a bind mount of this path gives away; never the path itself. A
+    folder that holds such a path gives it away too."""
+    path = normal(source)
+    # A rootless engine has its socket below the user's own folder in /run.
+    rootless = below(path, "/run/user") and path.endswith(("/docker.sock", "/podman.sock"))
+    if rootless or any(below(path, p) or below(p, path) for p in ENGINE_PATHS):
         return "container engine"
-    if path in HOST_PATHS or path.startswith(("/dev/", "/proc/", "/sys/")):
+    if any(below(path, p) for p in OWN_PATHS):
+        return None
+    if any(below(path, p) or below(p, path) for p in SYSTEM_PATHS):
         return "system path"
     return None
+
+
+def path_marks(sources) -> list[str]:
+    """A mark for each path of the host, so that two lists can be compared
+    without naming one."""
+    return sorted({hashlib.sha256(normal(s).encode()).hexdigest()[:16] for s in sources})
 
 
 def stack_services(roots: list[Path]) -> dict[str, dict]:
@@ -166,6 +194,7 @@ def expected_profile(spec: dict, image: dict | None) -> dict:
     if user is None:
         user = image["user"] if image else "unknown"
     volumes = image["volumes"] if image else []
+    binds = [source for kind, source, _, _ in mounts(spec) if kind == "bind"]
     return {
         "user": user_class(str(user)),
         "no_new_privileges": "no-new-privileges:false" not in options,
@@ -173,11 +202,19 @@ def expected_profile(spec: dict, image: dict | None) -> dict:
         "read_only_root": bool(spec.get("read_only", False)),
         "capabilities": sorted(kept | {capability(c) for c in spec.get("cap_add") or []}),
         "host_access": host_access(
-            {"network": spec.get("network_mode"), "pid": spec.get("pid"), "ipc": spec.get("ipc")},
+            {
+                "network": spec.get("network_mode"),
+                "pid": spec.get("pid"),
+                "ipc": spec.get("ipc"),
+                "user": spec.get("userns_mode"),
+                "uts": spec.get("uts"),
+                "cgroup": spec.get("cgroup"),
+            },
             spec.get("devices"),
             options,
-            [source for kind, source, _, _ in mounts(spec) if kind == "bind"],
+            binds,
         ),
+        "host_paths": path_marks(binds),
         "writable": sorted(writable_mounts(spec) | {f"volume {v.rstrip('/')}" for v in volumes}),
     }
 
@@ -232,6 +269,7 @@ def observe(services: dict[str, dict]) -> dict:
     )
     tasks = []
     for row in json.loads(docker("inspect", *names)) if names else []:
+        binds = [m["Source"] for m in row["Mounts"] if m["Type"] == "bind"]
         measured = process_status(row["State"]["Pid"]) | {
             "read_only_root": row["HostConfig"]["ReadonlyRootfs"],
             "host_access": host_access(
@@ -239,12 +277,16 @@ def observe(services: dict[str, dict]) -> dict:
                     "network": row["HostConfig"]["NetworkMode"],
                     "pid": row["HostConfig"]["PidMode"],
                     "ipc": row["HostConfig"]["IpcMode"],
+                    "user": row["HostConfig"]["UsernsMode"],
+                    "uts": row["HostConfig"]["UTSMode"],
+                    "cgroup": row["HostConfig"]["CgroupnsMode"],
                 }
                 | ({"network": "host"} if "host" in row["NetworkSettings"]["Networks"] else {}),
                 row["HostConfig"]["Devices"],
                 [str(o).replace("=", ":") for o in row["HostConfig"]["SecurityOpt"] or []],
-                [m["Source"] for m in row["Mounts"] if m["Type"] == "bind"],
+                binds,
             ),
+            "host_paths": path_marks(binds),
             "writable": sorted(
                 f"{m['Type']} {m['Destination'].rstrip('/')}"
                 for m in row["Mounts"]
@@ -282,7 +324,7 @@ def judge(field: str, expected, measured) -> str:
         return "unmeasured"
     if field == "user":
         same = measured == "non-root" or expected == "root"
-    elif field in ("capabilities", "host_access", "writable"):
+    elif field in ("capabilities", "host_access", "host_paths", "writable"):
         same = set(measured) <= set(expected)
     else:
         same = measured or not expected

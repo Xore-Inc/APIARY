@@ -11,11 +11,11 @@
     "commit": "8dc0a68aa6bf8793d8c237ed249ea12de4bddaa7"
   },
   "apiary-sandbox": {
-    "commit": "fd3ee6350d7dffa3e27884a1fbb5e01289439b18",
+    "commit": "2c7f3bb1a02b40b6140a3c6966de486ddd190c57",
     "sha256": "6e181a35cea84cf6cf4df4c6953bfcd5859a969d3cf97a8bcc3c63366a8d8bec"
   },
   "apiary-sensors": {
-    "commit": "3abc6d0d14c35953fb152f37aeb2a89933a76c58",
-    "sha256": "8caee7d75a051dfb637b5c4776e6937e2f3c574386b2b4cc5572d25d950e7baa"
+    "commit": "906c764365117f8e9b67519487a77cf25c0056f3",
+    "sha256": "8119fa7eedfa26f08748990080029faa130e3b92e271040a9dc55c3ea1f5debc"
   }
 }
