@@ -28,7 +28,9 @@ backend worker rewrites every one each 5 minutes, and a page whose snapshot
 stops being renewed fails quietly, with a warning in the worker's log and an
 ever older or slower page. A snapshot older than MAX_SNAPSHOT_AGE_MIN is a
 finding. The worker removes the documents of pages it no longer has (#5132),
-so what is reported here is a page it still should be writing.
+so what is reported here is a page it still should be writing. The list of
+attack sources has a document per address instead (`dashboard-sources-v1`,
+#5013); the time of its summary counts like a snapshot's.
 
 Exit status: 0 all fresh; 1 at least one stale or missing
 sensor or snapshot, or Elasticsearch could not be read (a run that could not read the
@@ -50,6 +52,7 @@ from datetime import UTC, datetime, timedelta
 ES_URL = os.environ.get("ELASTICSEARCH_URL", "http://elasticsearch:9200").rstrip("/")
 MAX_SILENCE_MIN = 120
 SNAPSHOT_INDEX = "page-rollup-v1"
+SOURCE_INDEX = "dashboard-sources-v1"
 MAX_SNAPSHOT_AGE_MIN = 30
 # #3478: what apiary-decoy-check.py asked each decoy and got. Absent until the
 # sender is configured; its events are in a family of their own.
@@ -169,13 +172,23 @@ def page_snapshots() -> dict[str, str]:
     data = es_search(
         SNAPSHOT_INDEX, {"size": 200, "_source": ["generated_at"], "query": {"match_all": {}}}
     )
-    return {hit["_id"]: hit["_source"].get("generated_at", "") for hit in data["hits"]["hits"]}
+    made = {hit["_id"]: hit["_source"].get("generated_at", "") for hit in data["hits"]["hits"]}
+    # A pattern: the index is there once a backend that writes it has run. A
+    # backend before that has the list as the page snapshot `sources`.
+    rows = es_search(
+        f"{SOURCE_INDEX}*", {"_source": ["as_of"], "query": {"term": {"kind": "summary"}}}
+    )
+    for hit in rows["hits"]["hits"]:
+        made["sources"] = hit["_source"].get("as_of", "")
+    return made
 
 
 def stale_snapshots(made: dict[str, str], now: datetime) -> list[str]:
     if not made:
         return [f"{SNAPSHOT_INDEX}: holds no page snapshot"]
     out = []
+    if "sources" not in made:
+        out.append(f"{SOURCE_INDEX}: holds no list of attack sources")
     for page, stamp in sorted(made.items()):
         try:
             age = now - datetime.fromisoformat(stamp.replace("Z", "+00:00"))
@@ -185,7 +198,7 @@ def stale_snapshots(made: dict[str, str], now: datetime) -> list[str]:
         if age > timedelta(minutes=MAX_SNAPSHOT_AGE_MIN):
             out.append(
                 f"page snapshot {page}: last renewed {stamp} ({int(age.total_seconds() // 60)} min ago); "
-                "the reason is in the backend-workers_worker log (`page rollup`)"
+                "the reason is in the backend-workers_worker log (`page rollup`, `source rows`)"
             )
     return out
 

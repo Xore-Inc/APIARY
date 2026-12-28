@@ -323,6 +323,7 @@
       "indices": [
         {
           "names": [
+            "dashboard-sources-v1",
             "decoy-check-v1-*",
             "honeypot-v2-*",
             "huginn-v1-*",
