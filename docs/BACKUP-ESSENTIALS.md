@@ -77,7 +77,7 @@ precisely what broke the previous arrangement (see *History* below).
 ## Operator state
 
 `es-data` is out of scope here, and that is correct for the bulk of it: it is
-tens of gigabytes of captured telemetry. It is *not* correct for the ten small
+tens of gigabytes of captured telemetry. It is *not* correct for the eleven small
 `dashboard-*-v1` indices an operator types into rather than captures. An admin
 config change, a user's saved preferences, an alert somebody acknowledged, a
 canarytoken somebody deployed, a manual IP block, a workbench recipe — none of
@@ -641,6 +641,6 @@ It is also why the operator-state documents were not left to a snapshot
 "covered by whatever snapshot/backup policy this cluster's other
 Elasticsearch-owned dashboard data already has". There was no such policy —
 `GET _slm/policy` answered `{}` — so the claim described a backup that had
-never existed, and the ten indices in [Operator state](#operator-state) were
+never existed, and the eleven indices in [Operator state](#operator-state) were
 in none. They are exported as documents now, which is both the thing that
 actually works and the thing that cannot take the config backup down with it.
