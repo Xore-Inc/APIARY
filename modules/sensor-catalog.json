@@ -565,11 +565,18 @@
       "protocols": [
         "coap"
       ],
-      "ports": [],
+      "ports": [
+        {
+          "proto": "udp",
+          "port": 5683
+        }
+      ],
       "ingress": [
         "portbridge"
       ],
-      "attribution": [],
+      "attribution": [
+        "tunnel-join"
+      ],
       "ingest": {
         "index": "honeypot-v2-%{+yyyy.MM.dd}",
         "default_pipeline": "geoip-honeypot"
