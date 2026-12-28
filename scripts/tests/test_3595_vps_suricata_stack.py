@@ -91,7 +91,12 @@ class VpsSuricataStackTest(unittest.TestCase):
         conf = yaml.safe_load((ROOT / "vps/suricata/suricata.yaml").read_text())
         (capture,) = conf["af-packet"]
         self.assertEqual(capture["interface"], "default")
-        self.assertEqual(capture["bpf-filter"], "not udp port 51820 and not port 514")
+        self.assertEqual(
+            capture["bpf-filter"],
+            "not udp port 51820 and not port 514 "
+            "and not (icmp[0] = 3 and icmp[17] = 17 and icmp[30:2] = 514) "
+            "and not (icmp6[0] = 1 and icmp6[14] = 17 and icmp6[50:2] = 514)",
+        )
 
     def test_reload_goes_over_the_shared_command_socket(self) -> None:
         conf = yaml.safe_load((ROOT / "vps/suricata/suricata.yaml").read_text())

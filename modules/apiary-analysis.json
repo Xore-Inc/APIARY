@@ -19,42 +19,42 @@
    ]
   },
   {
-   "digest": "sha256:9bf1ca64fd28ed73eb7b91dec4cefc6496401ee97fd96375a863909555cd8cc3",
+   "digest": "sha256:afd9809c7f21a8f96b6d8268ae7ed262d91888a411549564bf03fef729cc95be",
    "name": "ghcr.io/xore-inc/honeypot-auth-events-worker",
    "stacks": [
     "auth-events-worker"
    ]
   },
   {
-   "digest": "sha256:0b81040632de5e14110f375dfdbfcab6774ff3ccb24633d161e0d249b97b24ac",
+   "digest": "sha256:a1e9103c2dbd5b9bced5d409db46bf4cec33c3a71c87b3c231b37443986965c4",
    "name": "ghcr.io/xore-inc/honeypot-ghidra-statictools",
    "stacks": [
     "ghidra"
    ]
   },
   {
-   "digest": "sha256:1b8b78995ff0751248132272307836ccea27bd35eb45e8d6fa7644ac0dfced5b",
+   "digest": "sha256:135cda678dca46148b8ff14525b522eb7545d6345299a132251dcfb120cb720b",
    "name": "ghcr.io/xore-inc/honeypot-ghidra",
    "stacks": [
     "ghidra"
    ]
   },
   {
-   "digest": "sha256:ca73965f561407b0913f3479322ae5c241e689a558deec58c7b445670413b860",
+   "digest": "sha256:7d3b119f066a07fdb408fe6c98092b5f6714854c5d0dba6b265e91d3f5b66286",
    "name": "ghcr.io/xore-inc/honeypot-llm-worker",
    "stacks": [
     "llm-worker"
    ]
   },
   {
-   "digest": "sha256:054bc9de0bc585927a29df22c6af5d4bf028bb7beb3f9d50602a6810fb98b116",
+   "digest": "sha256:9414069b35a844eeef35c8a3dc6cf291064836fb3502244236b4cad1e7248b61",
    "name": "ghcr.io/xore-inc/honeypot-ml-worker",
    "stacks": [
     "ml-worker"
    ]
   },
   {
-   "digest": "sha256:9a4be28f2a5d5543f5ca5420366858b05c85b2866716ed44cc9651a9d3e3301f",
+   "digest": "sha256:e14edc74fb1279a3bc84054b92b9e22acf67781c72c5f16c28d5413f1f8656f9",
    "name": "ghcr.io/xore-inc/honeypot-revdeck",
    "stacks": [
     "ghidra"
@@ -69,7 +69,7 @@
    ]
   },
   {
-   "digest": "sha256:994357d797880d55941aa09537171c8381c491857f124d15ffe85efd4f160450",
+   "digest": "sha256:ef00fdd6803cc39d13cae33bc4ff7bed7f4ad791f7b4477f6d2d3ce495270f1e",
    "name": "ghcr.io/xore-inc/honeypot-yara-scanner",
    "stacks": [
     "payload-analysis"
