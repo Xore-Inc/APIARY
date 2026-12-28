@@ -63,6 +63,9 @@ tcp 19427
 tcp 19428
 tcp 19601
 tcp 19631
+# sensor-camera (#4480)
+tcp 19554
+tcp 19899
 tcp 19636
 tcp 20000
 tcp 27017

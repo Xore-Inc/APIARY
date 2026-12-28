@@ -70,7 +70,6 @@ filebeat.inputs:
       - /logs/api-honeypot/*.json
       - /logs/camera/*.json
       - /logs/canarytokens/*.json
-      - /logs/coap/*.json
       - /logs/dicompot/*.json
       - /logs/dnp3/*.json
       - /logs/endlessh/*.json
