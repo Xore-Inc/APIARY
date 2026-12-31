@@ -555,7 +555,7 @@ services:
       labels: *labels
 
   zeek-proxy:
-    image: ghcr.io/xore-inc/honeypot-vps-zeek@sha256:80e1702a240903af1864834b4138d754a73ae0758ed85a33d700984421834f20
+    image: ghcr.io/xore-inc/honeypot-vps-zeek@sha256:fa500afeab6e3890f92036f2a8a9ad637f626421ea73cbae508a215622884785
     networks: [hostnet]
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
