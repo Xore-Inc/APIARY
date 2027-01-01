@@ -17,12 +17,22 @@ What this does NOT do, on purpose:
     binaries; the only operation performed on the bytes is base64.
   * trust the filename from the wire. Zeek names extracted files by its own
     file id, and only that name is ever used to open anything.
-  * re-send. A file already in the index is skipped by sha256, so a restart or
-    a re-read of the log does not duplicate.
+  * re-send. The index is asked for every content before it is stored, and the
+    document id is the content's sha256, so a restart or a re-read of the log
+    does not duplicate, and a content whose record has expired is stored again
+    (#5562).
+
+A line that is read goes onto a list that is saved with the read position, and
+leaves it only when it is stored, refused for good, or its file has been missing
+for GIVE_UP_SECONDS (#5477). The list has a limit; when it is full no further
+lines are read. The sensor's logs and carved files are removed after their
+retention whatever this has done with them, so the status document counts what
+was given up and the logs that went before they were read to their end.
 """
 
 import base64
 import hashlib
+import http.client
 import json
 import os
 import ssl
@@ -41,6 +51,18 @@ INTERVAL = int(os.environ.get("IMPORT_INTERVAL", "60"))
 # happily ship something that policy meant to bound. Kept slightly above it so
 # a policy change upward is visible as a skip rather than silent truncation.
 MAX_BYTES = int(os.environ.get("MAX_FILE_BYTES", str(16 * 1024 * 1024)))
+
+# #5477: the saved list of lines that are read and not yet stored.
+QUEUE_MAX = int(os.environ.get("QUEUE_MAX", "5000"))
+# A file that is not there or cannot be read is given up after this long. A
+# store that does not answer is never a reason to give up.
+GIVE_UP_SECONDS = 24 * 3600
+# HTTP answers that say this document will never be accepted.
+REFUSED_FOR_GOOD = (400, 413)
+# A request that got no answer, or one that cannot be read.
+NO_ANSWER = (OSError, http.client.HTTPException, ValueError)
+CHUNK = 100
+STATUS_PATH = "/dashboard-extracted-files-status-v1/_doc/importer"
 
 
 def _es_auth_header() -> str:
@@ -85,27 +107,51 @@ def log(message: str) -> None:
 def load_state() -> dict:
     try:
         data = json.loads(STATE_PATH.read_text())
-        return {
-            "seen": set(data.get("seen", [])),
-            # byte offset already consumed per files*.log filename (#2645):
-            # without this, every cycle re-reads and re-parses the entire
-            # on-disk log history, which only grows over the day.
-            "offsets": {k: int(v) for k, v in data.get("offsets", {}).items()},
-        }
-    except Exception:
-        return {"seen": set(), "offsets": {}}
+    except (OSError, ValueError):
+        data = {}
+    return {
+        # Per log file, by inode: how far it is read (#5593).
+        "files": data.get("files", {}),
+        # The read lines that are not stored yet, oldest first.
+        "queue": data.get("queue", []),
+        "refused": int(data.get("refused", 0)),
+        "gone": int(data.get("gone", 0)),
+        "unread_logs": int(data.get("unread_logs", 0)),
+        "last_error": data.get("last_error", ""),
+        # The positions by name of a state from before, taken over once.
+        "offsets": {k: int(v) for k, v in data.get("offsets", {}).items()},
+    }
 
 
 def save_state(state: dict) -> None:
     try:
         STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        # Bounded: keeping every hash forever would grow without limit, and the
-        # index itself is the real duplicate guard. This only avoids re-reading
-        # the same files each cycle.
-        trimmed = list(state["seen"])[-50000:]
-        STATE_PATH.write_text(json.dumps({"seen": trimmed, "offsets": state["offsets"]}))
+        # Written beside it and renamed: a half-written state would lose the list.
+        new = STATE_PATH.with_name(STATE_PATH.name + ".new")
+        new.write_text(json.dumps(state))
+        os.replace(new, STATE_PATH)
     except OSError as exc:
         log(f"could not persist state: {exc}")
+
+
+def iso(seconds: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
+
+
+def status(state: dict) -> dict:
+    """What is waiting, for the page about the captures."""
+    queue = state["queue"]
+    return {
+        "@timestamp": iso(time.time()),
+        "waiting": len(queue),
+        "waiting_max": QUEUE_MAX,
+        "oldest_since": iso(min(item["since"] for item in queue)) if queue else None,
+        "reading_paused": len(queue) >= QUEUE_MAX,
+        "refused": state["refused"],
+        "gone": state["gone"],
+        "unread_logs_removed": state["unread_logs"],
+        "last_error": state["last_error"] if queue else "",
+    }
 
 
 def es_post(path: str, body: bytes, content_type: str = "application/json"):
@@ -118,79 +164,99 @@ def es_post(path: str, body: bytes, content_type: str = "application/json"):
         return json.loads(response.read())
 
 
-def already_indexed(sha256: str) -> bool:
-    """The index is the authority, not the state file -- a wiped state file
-    must not cause every artefact to be re-sent."""
-    query = json.dumps({"query": {"term": {"file.hash.sha256": sha256}}, "size": 0})
+def indexed(digests: list) -> set:
+    """Which of `digests` have a record. The index is the authority, not the
+    state file: a content whose record has expired is stored again (#5562)."""
+    query = json.dumps(
+        {
+            "size": 0,
+            "query": {"terms": {"file.hash.sha256": digests}},
+            "aggs": {"stored": {"terms": {"field": "file.hash.sha256", "size": len(digests)}}},
+        }
+    )
     try:
         result = es_post("/extracted-files-v1-*/_search", query.encode())
-        return result.get("hits", {}).get("total", {}).get("value", 0) > 0
     except error.HTTPError as exc:
         # A missing index is not an error: nothing has been shipped yet.
         if exc.code == 404:
-            return False
+            return set()
         raise
+    buckets = result.get("aggregations", {}).get("stored", {}).get("buckets", [])
+    return {bucket["key"] for bucket in buckets}
 
 
-def read_files_log(offsets: dict) -> list:
-    """New lines from every files.log Zeek has written, including rotated
-    ones -- an artefact extracted just before a rotation would otherwise
-    never be paired.
+def head_of(handle, length: int) -> str:
+    handle.seek(0)
+    return hashlib.sha256(handle.read(length)).hexdigest()
 
-    #2645: this used to re-read every byte of every files*.log from scratch
-    on every cycle. Rotated logs are never deleted here, so that on-disk
-    corpus only grows across the day, and re-parsing all of it into a fresh
-    `records` list every INTERVAL seconds meant the transient working set
-    -- and with it, resident memory the allocator does not hand back to the
-    OS -- grew right along with it, independent of how many records were
-    actually new or skipped. Tracking a per-file byte offset bounds each
-    cycle's work to only what was appended since the last one.
+
+def read_files_log(state: dict, room: int) -> list:
+    """Up to `room` new lines from every files.log Zeek has written, including
+    rotated ones -- an artefact extracted just before a rotation would
+    otherwise never be paired.
+
+    A read position per file, so that each cycle reads only what is new
+    (#2645). The file is known by its inode and its first bytes, not its name
+    (#5593): a renamed log is finished where it stopped, and a new or rewritten
+    one under an old name is read from its start.
     """
     records = []
-    seen_names = set()
+    known, files, old = state["files"], {}, state["offsets"]
+
+    def unread(entry: dict) -> bool:
+        return entry["offset"] < entry.get("size", 0)
+
     for path in sorted(FILES_LOG_DIR.glob("files*.log")):
-        name = path.name
-        seen_names.add(name)
-        try:
-            size = path.stat().st_size
-        except OSError as exc:
-            log(f"could not stat {path}: {exc}")
-            continue
-        start = offsets.get(name, 0)
-        if size < start:
-            # Rotated or truncated since we last looked: start over.
-            start = 0
-        if start >= size:
-            offsets[name] = start
-            continue
         try:
             with path.open("rb") as handle:
+                info = os.fstat(handle.fileno())
+                key = str(info.st_ino)
+                entry = known.get(key)
+                if entry and (
+                    info.st_size < entry["offset"] or head_of(handle, entry["n"]) != entry["head"]
+                ):
+                    # Another file under this inode: the old one is gone.
+                    state["unread_logs"] += unread(entry)
+                    entry = None
+                if entry:
+                    start = entry["offset"]
+                else:
+                    start = old.get(path.name, 0) if not known else 0
+                    start = start if start <= info.st_size else 0
                 handle.seek(start)
-                chunk = handle.read()
+                while len(records) < room:
+                    line = handle.readline()
+                    # A trailing partial line means Zeek is mid-write; it is
+                    # read whole the next time.
+                    if not line.endswith(b"\n"):
+                        break
+                    start += len(line)
+                    line = line.strip()
+                    if not line or line.startswith(b"#"):
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(record, dict) and (
+                        record.get("extracted") or find_extracted(record)
+                    ):
+                        records.append(record)
+                length = min(info.st_size, 1024)
+                files[key] = {
+                    "name": path.name,
+                    "size": info.st_size,
+                    "offset": start,
+                    "n": length,
+                    "head": head_of(handle, length),
+                }
         except OSError as exc:
             log(f"could not read {path}: {exc}")
-            continue
-        # Only advance past complete lines. A trailing partial line means
-        # Zeek is mid-write; leave those bytes unconsumed so the next cycle
-        # reads the whole record instead of a half one.
-        pieces = chunk.split(b"\n")
-        if chunk.endswith(b"\n"):
-            complete, consumed = pieces[:-1], len(chunk)
-        else:
-            complete, consumed = pieces[:-1], len(chunk) - len(pieces[-1])
-        for raw_line in complete:
-            line = raw_line.strip()
-            if not line or line.startswith(b"#"):
-                continue
-            try:
-                records.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
-        offsets[name] = start + consumed
-    # Drop offsets for files that no longer exist so this dict does not grow
-    # without bound as logs get rotated away.
-    for stale in set(offsets) - seen_names:
-        del offsets[stale]
+            key = next((k for k, v in known.items() if v["name"] == path.name), None)
+            if key:
+                files[key] = known[key]
+    state["unread_logs"] += sum(unread(entry) for key, entry in known.items() if key not in files)
+    state["files"], state["offsets"] = files, {}
     return records
 
 
@@ -282,63 +348,117 @@ def build_document(record: dict, path: Path, sha256: str, size: int, raw: bytes 
     }
 
 
-def _ship(seen: set, record: dict, path: Path, sha256: str, size: int, raw: bytes | None) -> bool:
-    """Index one document (full or metadata-only) unless it is already
-    seen or already indexed. Returns whether it was actually shipped."""
-    if sha256 in seen:
-        return False
+def document_of(path: Path, item: dict, size: int) -> dict:
+    raw = path.read_bytes() if size <= MAX_BYTES else None
+    sha256 = item["sha256"]
+    if raw is not None and hashlib.sha256(raw).hexdigest() != sha256:
+        del item["sha256"]
+        raise OSError("the file changed while it was read")
+    return build_document(item["record"], path, sha256, size, raw)
+
+
+def create(sha256: str, document: dict) -> None:
+    """Store one document under its content's sha256."""
+    index = "extracted-files-v1-" + time.strftime("%Y.%m.%d", time.gmtime())
     try:
-        if already_indexed(sha256):
-            seen.add(sha256)
-            return False
-        document = build_document(record, path, sha256, size, raw)
-        index = "extracted-files-v1-" + time.strftime("%Y.%m.%d", time.gmtime())
-        es_post(f"/{index}/_doc", json.dumps(document).encode())
-        seen.add(sha256)
-        return True
-    except (error.URLError, error.HTTPError, OSError) as exc:
-        # Leave it unseen so the next cycle retries rather than losing it.
-        log(f"could not ship {path.name}: {exc}")
-        return False
+        es_post(f"/{index}/_create/{sha256}", json.dumps(document).encode())
+    except error.HTTPError as exc:
+        if exc.code != 409:  # 409: it is there already.
+            raise
+
+
+def resolve(item: dict) -> tuple:
+    """The item's file, its size and, on the item, its sha256."""
+    path = find_extracted(item["record"])
+    if path is None:
+        raise OSError("the extracted file is not there")
+    size = path.stat().st_size
+    if size and "sha256" not in item:
+        # In fixed windows, so an oversized file is never held whole (#2645).
+        item["sha256"] = hash_file(path)
+    return path, size
+
+
+def process_chunk(state: dict, chunk: list) -> tuple:
+    """Store what of `chunk` is not stored. Returns how many were stored, the
+    items that stay and whether the store answered."""
+    ready, stay = [], []
+
+    def wait_for_file(item, exc):
+        state["last_error"] = str(exc)[:300]
+        if time.time() - item["since"] >= GIVE_UP_SECONDS:
+            state["gone"] += 1
+            log(f"gave up on {item['record'].get('extracted')}: {exc}")
+        else:
+            stay.append(item)
+
+    for item in chunk:
+        try:
+            path, size = resolve(item)
+        except OSError as exc:
+            wait_for_file(item, exc)
+            continue
+        if size:  # an empty file is nothing to keep
+            ready.append((item, path, size))
+    try:
+        stored = indexed(sorted({item["sha256"] for item, _, _ in ready})) if ready else set()
+    except NO_ANSWER as exc:
+        state["last_error"] = str(exc)[:300]
+        return 0, stay + [item for item, _, _ in ready], False
+    shipped = 0
+    for at, (item, path, size) in enumerate(ready):
+        if item["sha256"] in stored:
+            continue
+        if size > MAX_BYTES:
+            log(f"{path.name}: {size} bytes exceeds the {MAX_BYTES} cap; indexing metadata only")
+        try:
+            document = document_of(path, item, size)
+        except OSError as exc:
+            log(f"could not read {path}: {exc}")
+            wait_for_file(item, exc)
+            continue
+        sha256 = item["sha256"]
+        try:
+            create(sha256, document)
+        except error.HTTPError as exc:
+            state["last_error"] = str(exc)[:300]
+            if exc.code in REFUSED_FOR_GOOD:
+                state["refused"] += 1
+                log(f"{path.name}: refused for good: {exc}")
+            else:
+                log(f"could not ship {path.name}: {exc}")
+                stay.append(item)
+        except NO_ANSWER as exc:
+            state["last_error"] = str(exc)[:300]
+            rest = [other for other, _, _ in ready[at:] if other["sha256"] not in stored]
+            return shipped, stay + rest, False
+        else:
+            stored.add(sha256)
+            shipped += 1
+    return shipped, stay, True
 
 
 def import_once(state: dict) -> int:
-    seen = state["seen"]
-    shipped = 0
-    for record in read_files_log(state["offsets"]):
-        path = find_extracted(record)
-        if path is None:
-            continue
-        try:
-            size = path.stat().st_size
-        except OSError:
-            continue
-        if size == 0:
-            continue
-        if size > MAX_BYTES:
-            # #2645: over cap does not mean invisible any more -- the bytes
-            # are still never shipped, but a metadata-only record is, so the
-            # artefact is auditable instead of vanishing with no trace.
-            # Hashed in fixed windows so an oversized file never has to be
-            # held whole in memory just to identify it.
-            try:
-                sha256 = hash_file(path)
-            except OSError as exc:
-                log(f"could not hash {path}: {exc}")
-                continue
-            log(f"{path.name}: {size} bytes exceeds the {MAX_BYTES} cap; indexing metadata only")
-            if _ship(seen, record, path, sha256, size, None):
-                shipped += 1
-            continue
-        try:
-            raw = path.read_bytes()
-        except OSError as exc:
-            log(f"could not read {path}: {exc}")
-            continue
-
-        sha256 = hashlib.sha256(raw).hexdigest()
-        if _ship(seen, record, path, sha256, size, raw):
-            shipped += 1
+    now = time.time()
+    room = max(QUEUE_MAX - len(state["queue"]), 0)
+    state["queue"] += [{"record": record, "since": now} for record in read_files_log(state, room)]
+    # The position and the list are saved together before anything is stored.
+    save_state(state)
+    shipped, left, queue = 0, [], state["queue"]
+    for at in range(0, len(queue), CHUNK):
+        done, stay, answered = process_chunk(state, queue[at : at + CHUNK])
+        shipped += done
+        left += stay
+        if not answered:
+            # Everything from here stays.
+            left += queue[at + CHUNK :]
+            log(f"store unavailable, {len(left)} waiting: {state['last_error']}")
+            break
+    state["queue"] = left
+    try:
+        es_post(STATUS_PATH, json.dumps(status(state)).encode())
+    except NO_ANSWER as exc:
+        log(f"could not write the status: {exc}")
     return shipped
 
 
