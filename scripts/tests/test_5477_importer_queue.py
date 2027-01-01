@@ -11,6 +11,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from http import client
 from pathlib import Path
 from urllib import error
 
@@ -45,7 +46,10 @@ class Store:
         if path.endswith("/_search"):
             wanted = sent["query"]["terms"]["file.hash.sha256"]
             found = [{"key": sha, "doc_count": 1} for sha in wanted if sha in self.files]
-            return {"hits": {"total": {"value": len(found)}}, "aggregations": {"stored": {"buckets": found}}}
+            return {
+                "hits": {"total": {"value": len(found)}},
+                "aggregations": {"stored": {"buckets": found}},
+            }
         if path.startswith("/dashboard-extracted-files-status-v1/"):
             self.status = sent
             return {}
@@ -156,7 +160,38 @@ class RetryTest(Case):
         for _ in range(4):
             self.cycle()
         self.assertEqual(sorted(self.store.creates), sorted(digests))
-        self.assertEqual((self.store.status["waiting"], self.store.status["reading_paused"]), (0, False))
+        self.assertEqual(
+            (self.store.status["waiting"], self.store.status["reading_paused"]), (0, False)
+        )
+
+
+class OutageTest(Case):
+    def test_a_store_that_times_out_or_breaks_off_gives_up_nothing(self) -> None:
+        a = self.carve("a", b"one")
+        self.write_log("a")
+        self.patch("GIVE_UP_SECONDS", 0)  # as if it had waited for long
+        for failure in (
+            TimeoutError("timed out"),
+            ConnectionResetError(),
+            client.IncompleteRead(b""),
+        ):
+            self.store.fail_next = [failure]
+            self.cycle()
+            status = IMPORTER.status(self.state)
+            self.assertEqual((status["waiting"], status["gone"]), (1, 0), failure)
+        self.cycle()
+        self.assertEqual(self.store.creates, [a])
+
+    def test_a_given_up_file_is_counted_once_through_an_outage(self) -> None:
+        self.carve("a", b"one")
+        self.write_log("gone", "a")
+        self.store.down = True
+        self.patch("GIVE_UP_SECONDS", 0)
+        for _ in range(3):
+            self.cycle()
+            self.restart()
+        status = IMPORTER.status(self.state)
+        self.assertEqual((status["waiting"], status["gone"]), (1, 1))
 
 
 class ExpiryTest(Case):
@@ -169,6 +204,32 @@ class ExpiryTest(Case):
         self.restart()
         self.assertEqual(self.cycle(), 1)
         self.assertEqual(self.store.creates, [a, b, a])
+
+
+class RemovedLogTest(Case):
+    def test_a_log_removed_before_it_was_read_to_the_end_is_counted(self) -> None:
+        self.patch("QUEUE_MAX", 1)
+        for name in ("a", "b"):
+            self.carve(name, name.encode())
+        self.write_log("a", "b")
+        self.store.down = True
+        self.cycle()
+        (self.logs / "files.log").rename(self.logs / "files-old.log")  # a rotation loses nothing
+        self.cycle()
+        self.assertEqual(IMPORTER.status(self.state)["unread_logs_removed"], 0)
+        (self.logs / "files-old.log").unlink()  # its retention does
+        self.cycle()
+        self.restart()
+        self.cycle()
+        self.assertEqual(IMPORTER.status(self.state)["unread_logs_removed"], 1)
+
+    def test_a_log_read_to_its_end_may_go(self) -> None:
+        self.carve("a", b"one")
+        self.write_log("a")
+        self.cycle()
+        (self.logs / "files.log").unlink()
+        self.cycle()
+        self.assertEqual(self.store.status["unread_logs_removed"], 0)
 
 
 class LogIdentityTest(Case):
@@ -210,7 +271,13 @@ class LogIdentityTest(Case):
         (self.logs / "files.log").rename(self.logs / "files.2027-01-01.log")
         self.write_log("c")
         queued = []
-        self.patch("find_extracted", lambda record, real=IMPORTER.find_extracted: (queued.append(record["extracted"]), real(record))[1])
+        self.patch(
+            "find_extracted",
+            lambda record, real=IMPORTER.find_extracted: (
+                queued.append(record["extracted"]),
+                real(record),
+            )[1],
+        )
         self.assertEqual(self.stored(), [a, b, c])
         self.assertEqual(sorted(set(queued)), ["b", "c"])
 
@@ -220,7 +287,9 @@ class LogIdentityTest(Case):
         offset = (self.logs / "files.log").stat().st_size
         self.write_log("b")
         IMPORTER.STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        IMPORTER.STATE_PATH.write_text(json.dumps({"seen": ["x"], "offsets": {"files.log": offset}}))
+        IMPORTER.STATE_PATH.write_text(
+            json.dumps({"seen": ["x"], "offsets": {"files.log": offset}})
+        )
         self.assertEqual(self.stored(), [b])
 
     def test_the_document_still_carries_the_bytes(self) -> None:
