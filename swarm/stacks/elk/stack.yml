@@ -356,7 +356,7 @@ services:
       labels: *labels
 
   arkime-capture:
-    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:e9be09a20b6940a80c76b8e944e5255c859aeac12766af5cee9750339b5f1f2c
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:26fd292fe1ec661dfafe334c92b8901b2c8bb76e935a7d59e02f8976bb91fa49
     user: "nobody:daemon"
     command:
       - sh
@@ -431,7 +431,7 @@ services:
       labels: *labels
 
   arkime-viewer:
-    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:e9be09a20b6940a80c76b8e944e5255c859aeac12766af5cee9750339b5f1f2c
+    image: ghcr.io/xore-inc/base-arkime:v6.9.3@sha256:26fd292fe1ec661dfafe334c92b8901b2c8bb76e935a7d59e02f8976bb91fa49
     command:
       - sh
       - -c
