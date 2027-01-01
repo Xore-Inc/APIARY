@@ -32,5 +32,5 @@ exec docker run --rm --network apiary-es \
   -e ELASTICSEARCH_URL=https://elasticsearch:9200 \
   -e ES_CURL_CONFIG=/run/es.curlrc \
   -e ES_CA_CERT=/run/es-ca.crt \
-  ghcr.io/xore-inc/base-python:3.15-alpine@sha256:31a5aef6af9db17f5ce5395e814538a765ad2bcbf9328c335444e3784bc72165 \
+  ghcr.io/xore-inc/base-python:3.15-alpine@sha256:77a06633038b2dcf630304fadedb32e9bfa1ddb6bacc8f9adb11695088621913 \
   python3 -I /w/watch.py collect --state-dir /state
