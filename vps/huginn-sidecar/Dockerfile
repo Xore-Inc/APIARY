@@ -2,7 +2,7 @@
 #
 # Two stages because huginn-net pulls in a full Rust toolchain and ~200 crates
 # to build, none of which belong on a VPS that also fronts every honeypot.
-FROM ghcr.io/xore-inc/base-rust:1-trixie@sha256:81bdd9a52186ecadf567985e0d5ff5efe1618e058e4c8be3d30bda3420efcf6a AS build
+FROM ghcr.io/xore-inc/base-rust:1-trixie@sha256:da9e091b5f51f310da4b65b43824f8cc62dd877c915ba7c9af82d62043851cc3 AS build
 
 # libpcap headers: huginn-net captures through libpcap, and the slim base has
 # the runtime library but not the headers.
