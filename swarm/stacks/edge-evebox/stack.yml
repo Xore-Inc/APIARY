@@ -62,7 +62,7 @@ services:
   # secrets in the mounted secrets directory (vps-edge/README.md). Same
   # environment as vps-edge's oidc-traefik apart from the per-app lines.
   oidc:
-    image: ghcr.io/xore-inc/base-oauth2-proxy:v7.15.6@sha256:4ceacc7c9324ed8c232c814d065b5c9250479319f6a719f86655577876a53154
+    image: ghcr.io/xore-inc/base-oauth2-proxy:v7.15.6@sha256:cdc90c466121067422d0f64ba6a9183103568181cadac97a1804b44b8db05ee8
     command: ["--config=/run/secrets/oidc/gateway.cfg"]
     read_only: true
     cap_drop: [ALL]
