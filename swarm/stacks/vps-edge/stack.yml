@@ -56,7 +56,7 @@ x-deploy: &deploy
     apiary.pause.reason: "stateless relay to the homeserver: a pause only makes its public route answer 502"
 
 x-socat: &socat
-  image: ghcr.io/xore-inc/honeypot-socat@sha256:51b8998e3e14568c4d91fa1ed8194cc3e459d710e39dae4d9ecd299fa09b858f
+  image: ghcr.io/xore-inc/honeypot-socat@sha256:56c54e20f9ed30b8883a681b883c1a6ce90b7f0a7a45580fd3ef6c0712bdc916
   read_only: true
   cap_drop: [ALL]
   deploy: *deploy
@@ -125,7 +125,7 @@ services:
   # client's, so this hop speaks HTTP and hands on that one address only
   # (vps/keycloak-relay/nginx.conf, README.md).
   keycloak:
-    image: ghcr.io/xore-inc/honeypot-keycloak-relay@sha256:12cdaec777aa305dbe03eb995bd8ed9709dc8cd7f56067079aee35c6fe7a9e6a
+    image: ghcr.io/xore-inc/honeypot-keycloak-relay@sha256:5539664b9631c481adb9401680d0fe936efebfe9e42eab6e2493bcd1538f23b3
     read_only: true
     cap_drop: [ALL]
     deploy: *deploy

@@ -25,7 +25,7 @@
 name: vps-apps
 
 x-socat: &socat
-  image: ghcr.io/xore-inc/honeypot-socat@sha256:51b8998e3e14568c4d91fa1ed8194cc3e459d710e39dae4d9ecd299fa09b858f
+  image: ghcr.io/xore-inc/honeypot-socat@sha256:56c54e20f9ed30b8883a681b883c1a6ce90b7f0a7a45580fd3ef6c0712bdc916
   restart: unless-stopped
   read_only: true
   cap_drop: [ALL]
