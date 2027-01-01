@@ -15,7 +15,9 @@
       (arcane/home/honeypot-init/analysis/elasticsearch-setup.sh).
 
   sudo python3 -I scripts/quickstart.py find ID
-      the indexed event whose request was `/?id=ID`.
+      the indexed event whose request was `/?id=ID`. With --wait SECONDS it is a
+      check: exit 0 only once exactly one such event is there, from the decoy of
+      the quick start and from the address given with --source.
 
 The passwords stay in /etc/apiary/es-security/users (root, 0600), where
 scripts/es-security-provision.py expects them. Nothing here is meant for a host
@@ -32,6 +34,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import yaml
@@ -225,12 +228,13 @@ def es_setup(_args: argparse.Namespace) -> None:
     print("elasticsearch-setup done")
 
 
-def find(args: argparse.Namespace) -> None:
-    """Print the indexed event whose request was `?id=<ID>`."""
+def search(ident: str) -> dict:
+    """The complete answer for the request `?id=<ident>`; anything less ends the script."""
     image = yaml.safe_load((ROOT / "swarm/stacks/elasticsearch/stack.yml").read_text())
     image = image["services"]["es"]["image"]
     query = {
-        "query": {"term": {"honeypot.query": f"id={args.id}"}},
+        "track_total_hits": True,
+        "query": {"term": {"honeypot.query": f"id={ident}"}},
         "_source": [
             "@timestamp",
             "source.ip",
@@ -239,15 +243,63 @@ def find(args: argparse.Namespace) -> None:
             "honeypot.query",
         ],
     }
-    subprocess.run(
+    out = subprocess.run(
         ["docker", "run", "--rm", "-i", "--network", "apiary-es", "--user", "0",
          "-v", f"{ETC}/es-clients:/c:ro", "-v", f"{ETC}/es-ca:/ca:ro",
          "--entrypoint", "curl", image,
          "-sS", "-K", "/c/apiary-admin.curlrc", "--cacert", "/ca/ca.crt",
          "-H", "Content-Type: application/json", "--data-binary", "@-",
-         "https://elasticsearch:9200/honeypot-v2-*/_search?pretty"],
-        input=json.dumps(query), text=True, check=True,
-    )  # fmt: skip
+         "https://elasticsearch:9200/honeypot-v2-*/_search?allow_partial_search_results=false"],
+        input=json.dumps(query), text=True, check=True, stdout=subprocess.PIPE,
+    ).stdout  # fmt: skip
+    try:
+        doc = json.loads(out)
+    except ValueError:
+        raise SystemExit(f"the search gave no JSON: {out[:300]}") from None
+    if "hits" not in doc or doc.get("timed_out") or doc.get("_shards", {}).get("failed"):
+        raise SystemExit(f"the search failed: {out[:300]}")
+    return doc
+
+
+def field(doc: dict, name: str):
+    """`a.b` of a stored event, written nested or with the dot in the key."""
+    if name in doc:
+        return doc[name]
+    head, _, rest = name.partition(".")
+    return field(doc[head], rest) if rest and isinstance(doc.get(head), dict) else None
+
+
+def find(args: argparse.Namespace) -> None:
+    """Print the indexed event whose request was `?id=<ID>`; with --wait, insist on it."""
+    start = time.monotonic()
+    polls = 1
+    doc = search(args.id)
+    while args.wait is not None and not doc["hits"]["total"]["value"]:
+        if time.monotonic() - start >= args.wait:
+            raise SystemExit(f"no event with id={args.id} after {args.wait:g} s, {polls} searches")
+        time.sleep(2)
+        doc = search(args.id)
+        polls += 1
+    print(json.dumps(doc, indent=2))
+    if args.wait is None:
+        return
+    total = doc["hits"]["total"]["value"]
+    if total != 1:
+        raise SystemExit(f"{total} events with id={args.id}, expected exactly one")
+    event = doc["hits"]["hits"][0]["_source"]
+    expected = {
+        "honeypot.query": f"id={args.id}",
+        "honeypot.sensor": "http-honeypot",
+        "source.ip": args.source,
+    }
+    for name, value in expected.items():
+        if field(event, name) != value:
+            raise SystemExit(f"{name} is {field(event, name)!r}, expected {value!r}")
+    print(
+        f"found after {time.monotonic() - start:.0f} s, {polls} searches: "
+        f"id={args.id}, http-honeypot, {args.source}",
+        file=sys.stderr,
+    )
 
 
 def main() -> int:
@@ -257,6 +309,8 @@ def main() -> int:
     sub.add_parser("es-setup").set_defaults(func=es_setup)
     p = sub.add_parser("find")
     p.add_argument("id")
+    p.add_argument("--wait", type=float, metavar="SECONDS", help="check, and wait this long")
+    p.add_argument("--source", default="192.0.2.5", help="address the event must have")
     p.set_defaults(func=find)
     p = sub.add_parser("render")
     p.add_argument("stack")

@@ -19,7 +19,7 @@ ARGS = ["--es", "curl http://es", "--cluster", "throwaway-test"]
 
 
 class LatencyTests(unittest.TestCase):
-    def run_with(self, deliver):
+    def run_with(self, deliver, final=None):
         now = [1000.0]
         lines: list[str] = []
 
@@ -29,11 +29,13 @@ class LatencyTests(unittest.TestCase):
         return bench.measure(
             lines.append,
             lambda: deliver(lines),
+            lambda: (final or deliver)(lines),
             "r",
             10,
             10,
             0.5,
             5,
+            30,
             clock=lambda: now[0],
             sleep=sleep,
         )
@@ -51,8 +53,73 @@ class LatencyTests(unittest.TestCase):
         out = self.run_with(deliver)
         self.assertEqual((out["indexed"], out["missing"], out["duplicates"]), (8, 2, 1))
 
+    def test_a_copy_after_the_first_sight_is_counted_and_keeps_the_delay(self):
+        def once(lines):
+            return [json.loads(x)["path"] for x in lines]
+
+        plain = self.run_with(once)
+        replayed = self.run_with(once, lambda lines: once(lines) + once(lines)[1:2])
+        self.assertEqual((replayed["missing"], replayed["duplicates"]), (0, 1))
+        self.assertEqual(replayed["p99_s"], plain["p99_s"])
+
+    def test_equal_totals_do_not_hide_a_loss_and_a_copy(self):
+        def swapped(lines):
+            paths = [json.loads(x)["path"] for x in lines]
+            return [paths[0], *paths[:-1]]
+
+        out = self.run_with(swapped)
+        self.assertEqual((out["indexed"], out["missing"], out["duplicates"]), (9, 1, 1))
+
+    def test_late_and_unexpected_events_are_named(self):
+        def polled(lines):
+            return [json.loads(x)["path"] for x in lines][:9]
+
+        out = self.run_with(
+            polled, lambda lines: [json.loads(x)["path"] for x in lines] + ["/__latency/r/99"]
+        )
+        self.assertEqual((out["missing"], out["late"], out["unexpected"]), (0, 1, 1))
+
+    def pages(self, *answers):
+        """final_view against these answers; the requests it made."""
+        asked = []
+
+        def call(_es, path, body=None, method="POST"):
+            asked.append((method, path.split("?")[0], json.loads(json.dumps(body))))
+            if path.endswith("_pit?keep_alive=2m"):
+                return {"id": "pit-1"}
+            return {} if method == "DELETE" else answers[len(asked) - 2]
+
+        with mock.patch.object(bench, "call", call):
+            try:
+                return bench.final_view(["curl"], "r"), asked
+            except SystemExit as stop:
+                return str(stop), asked
+
+    @staticmethod
+    def page(paths, total, **more):
+        hits = [{"_source": {"honeypot": {"path": p}}, "sort": [p]} for p in paths]
+        return {"hits": {"total": {"value": total}, "hits": hits}, **more}
+
+    def test_the_final_view_reads_every_page_and_closes_it(self):
+        paths, asked = self.pages(self.page("ab", 3), self.page("b", 3), self.page("", 3))
+        self.assertEqual(paths, ["a", "b", "b"])
+        self.assertEqual(
+            [body.get("search_after") for _, _, body in asked[1:4]], [None, ["b"], ["b"]]
+        )
+        self.assertEqual(asked[-1], ("DELETE", "/_pit", {"id": "pit-1"}))
+
+    def test_a_partial_or_short_final_view_is_no_result(self):
+        for answers in (
+            [self.page("a", 1, _shards={"failed": 1})],
+            [self.page("a", 1, timed_out=True)],
+            [self.page("a", 2), self.page("", 2)],
+        ):
+            message, asked = self.pages(*answers)
+            self.assertIn("search failed", message)
+            self.assertEqual(asked[-1][0], "DELETE")
+
     def test_standard_output_carries_the_events_and_nothing_else(self):
-        result = {"offered": 1, "indexed": 1, "missing": 0, "duplicates": 0}
+        result = {"offered": 1, "indexed": 1, "missing": 0, "duplicates": 0, "unexpected": 0}
 
         def one_event(append, *_args):
             append('{"path": "/x"}')
@@ -62,6 +129,7 @@ class LatencyTests(unittest.TestCase):
         with (
             mock.patch.object(bench, "check_cluster"),
             mock.patch.object(bench, "search", return_value=[]),
+            mock.patch.object(bench, "final_view", return_value=[]),
             mock.patch.object(bench, "measure", one_event),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),

@@ -135,13 +135,14 @@ started.
 ID=qs-$(date +%s)
 curl -sS --haproxy-protocol --haproxy-clientip 192.0.2.5 \
   "http://127.0.0.1:19081/?id=$ID" >/dev/null
-sleep 60
-sudo python3 -I scripts/quickstart.py find "$ID"
+sudo python3 -I scripts/quickstart.py find "$ID" --wait 180
 ```
 
-The answer shows `"value" : 1` under `total`, the source address `192.0.2.5`
-and `"query" : "id=qs-..."`. If it shows 0, wait a little and run the last
-command again.
+The last command waits up to three minutes for the event. It prints the event
+and ends with `found after ...` and exit code 0 if there is exactly one, from
+this decoy and with the source address `192.0.2.5`. Otherwise it names what is
+wrong and ends with exit code 1. This proves the path from the decoy to the
+search, not the dashboard or the sign-in.
 
 In a full installation, a relay in front of the decoy adds the PROXY header that
 tells it the sender's address. Here `curl` adds it, with a documentation address.
