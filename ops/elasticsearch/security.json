@@ -254,6 +254,16 @@
             "auto_configure",
             "view_index_metadata"
           ]
+        },
+        {
+          "names": [
+            "dashboard-extracted-files-status-v1"
+          ],
+          "privileges": [
+            "index",
+            "create_index",
+            "auto_configure"
+          ]
         }
       ]
     },

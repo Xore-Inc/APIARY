@@ -633,7 +633,7 @@ configs:
     x-apiary-file: ./configs/filebeat.yml
   importer_script:
     external: true
-    name: elk_importer_script_v2
+    name: elk_importer_script_v3
     x-apiary-file: ./configs/extracted-file-importer.py
   arkime_config:
     external: true

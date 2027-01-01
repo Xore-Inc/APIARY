@@ -81,15 +81,16 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(importer, "FILES_LOG_DIR", logs)
     monkeypatch.setattr(importer, "EXTRACT_DIR", extract)
     # Never actually talk to Elasticsearch in this test.
-    monkeypatch.setattr(importer, "already_indexed", lambda sha256: False)
+    monkeypatch.setattr(importer, "STATE_PATH", tmp_path / "state" / "extracted-files.json")
     shipped_docs = []
-    monkeypatch.setattr(
-        importer,
-        "es_post",
-        lambda path, body, content_type="application/json": (
-            shipped_docs.append(json.loads(body)) or {}
-        ),
-    )
+
+    def es_post(path, body, content_type="application/json"):
+        # The search finds nothing; only the documents themselves are kept.
+        if "/_create/" in path:
+            shipped_docs.append(json.loads(body))
+        return {}
+
+    monkeypatch.setattr(importer, "es_post", es_post)
     return {"logs": logs, "extract": extract, "shipped": shipped_docs}
 
 
@@ -100,18 +101,18 @@ def test_offsets_bound_reparsing_of_skipped_files(env):
     _write_files_log(
         env["logs"] / "files.log", 500, size_bytes=100, extract_dir=env["extract"], name_prefix="a"
     )
-    offsets = {}
-    first_pass = importer.read_files_log(offsets)
+    state = importer.load_state()
+    first_pass = importer.read_files_log(state, 10_000)
     assert len(first_pass) == 500
 
-    second_pass = importer.read_files_log(offsets)
+    second_pass = importer.read_files_log(state, 10_000)
     assert second_pass == [], "an unchanged files.log must not be re-parsed on the next cycle"
 
     # Now simulate Zeek appending one more row: only that one must come back.
     with (env["logs"] / "files.log").open("a") as handle:
         (env["extract"] / "anew.bin").write_bytes(b"\x41" * 100)
         handle.write(json.dumps({"extracted": "anew.bin", "fuid": "Fnew"}) + "\n")
-    third_pass = importer.read_files_log(offsets)
+    third_pass = importer.read_files_log(state, 10_000)
     assert len(third_pass) == 1
 
 
@@ -124,7 +125,7 @@ def test_memory_bounded_across_many_skipped_files(env, monkeypatch):
     With the offset fix, each cycle's cost tracks only what is new in that
     cycle, so peak memory must stay flat as the historical corpus grows."""
     monkeypatch.setattr(importer, "MAX_BYTES", 4096)
-    state = {"seen": set(), "offsets": {}}
+    state = importer.load_state()
     per_cycle_records = 40
     cycles = 12
 
@@ -165,7 +166,7 @@ def test_oversized_artifact_is_not_silently_discarded(env):
         extract_dir=env["extract"],
         name_prefix="huge",
     )
-    state = {"seen": set(), "offsets": {}}
+    state = importer.load_state()
     shipped = importer.import_once(state)
 
     assert shipped == 1
