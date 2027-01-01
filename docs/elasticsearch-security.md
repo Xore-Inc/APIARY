@@ -90,7 +90,15 @@ forces one address.
 anonymous superuser exists. Kibana's own system user is the `elastic/kibana`
 service account; its token is the `kibana_es_token_v1` secret. Browser
 sessions behind the VPS OIDC gateway are Kibana's anonymous provider, user
-`apiary-kibana-viewer` (Kibana features + read on the telemetry indices).
+`apiary-kibana-viewer`. The gateway lets administrators in only
+(`docs/KEYCLOAK-OPERATIONS.md`, part `kibana-access`). The account opens and saves
+in Discover, Dashboard, Visualize and Maps, manages data views and saved queries,
+changes Kibana's settings (choosing the default view is one of them), and reads the captured events (`honeypot`, `suricata`, `zeek`, `portbridge`,
+`traefik`, `dionaea`, `huginn` and the dead-letter index). It has no part in
+rules, connectors, spaces, accounts or the console, and no other index.
+`tests/elasticsearch/test_kibana_reader.py` tries all of this on a real Kibana.
+The saved views are installed by `apiary-kibana-setup`, which keeps the default
+view an administrator chose. Who signed in is in the gateway's request log.
 
 ILM and SLM run with the security headers of whoever last PUT the policy, so
 `hp-elasticsearch-setup` (user `apiary-es-setup`) re-PUTs them after the

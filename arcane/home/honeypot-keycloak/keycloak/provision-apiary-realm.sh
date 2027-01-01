@@ -19,6 +19,10 @@
 #   accounts        no account or group of the realm administers the realm; that
 #                   is done from the master realm. Refused while master has no
 #                   person who is an administrator with a one-time code.
+#   kibana-access   only administrators open Kibana: the role apiary-admin and
+#                   the group administrators carry it, nothing else does. Shows
+#                   which accounts open it now and then. Refused while an
+#                   administrator would lose it.
 #
 # --apply first saves the present settings (no secret in them) to
 # KEYCLOAK_RULES_STATE_DIR (default /var/lib/apiary-keycloak-rules) and prints

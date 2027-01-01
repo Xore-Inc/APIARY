@@ -901,6 +901,11 @@ jobs:
       - name: what each account may do, measured (#4693)
         if: ${{ !cancelled() }}
         run: tests/elasticsearch/test_role_privileges.py
+      - name: what the shared Kibana account may do, on a real Kibana
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q pyyaml
+          python3 tests/elasticsearch/test_kibana_reader.py
       - name: "session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)"
         if: ${{ !cancelled() }}
         run: tests/elasticsearch/test_correlation_pipeline.sh

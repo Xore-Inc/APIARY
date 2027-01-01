@@ -87,5 +87,7 @@ cat >/tmp/ot-dashboard.json <<'JSON'
 JSON
 put_object dashboard xore-ot-investigation /tmp/ot-dashboard.json
 
-curl -fsS -X POST "$kibana/api/kibana/settings" -H "$header" -H 'Content-Type: application/json' -d '{"changes":{"defaultIndex":"honeypot-events"}}' >/dev/null || true
+# Without "force" this sets a default view only where there is none: the one an
+# administrator chose stays.
+curl -fsS -X POST "$kibana/api/data_views/default" -H "$header" -H 'Content-Type: application/json' -d '{"data_view_id":"honeypot-events"}' >/dev/null
 echo "honeypot-kibana-setup: enriched data views, searches, and investigation dashboards installed"

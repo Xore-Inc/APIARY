@@ -239,6 +239,7 @@ them (the import skips a realm that exists):
 | `second-factor` | The browser login asks every account for a one-time code; an account without one sets it up first. Passkeys are not offered as the second step, as in `master` |
 | `password-reset` | "Forgot password" is off; an operator resets passwords |
 | `accounts` | No person or group holds a `realm-management` role |
+| `kibana-access` | Kibana opens for administrators only: the role `apiary-admin` and the group `administrators` carry `kibana:access`, nothing else does. The run lists the accounts that open Kibana now and then, and is refused while a dashboard administrator does not hold `apiary-admin` |
 
 ```bash
 cd /var/dockge/stacks/honeypot-keycloak/keycloak
@@ -263,7 +264,9 @@ automated accounts need their code (the dashboard repository's
 
 No part ends a session. Somebody signed in before `second-factor` stays signed in
 until that session ends, at most 12 hours; to end it at once, sign the account out
-in the console (Users, Sessions). Smaller tokens arrive at the next refresh.
+in the console (Users, Sessions). Smaller tokens arrive at the next refresh. A
+gateway that asks for a role which was taken away refuses an open session after at
+most 2 minutes, when it asks Keycloak again.
 
 Sessions: a sign-in ends after 1 hour without activity and after 12 hours in any
 case, there is no "remember me", and an account may have several sessions at once
@@ -298,7 +301,7 @@ gateway; see "Non-gateway confidential clients" below for the other three:
 
 | Directory/client | Public consumer |
 |---|---|
-| `kibana` | Kibana |
+| `kibana` | Kibana, administrators only |
 | `evebox` | EveBox |
 | `arkime` | Arkime |
 | `tanner` | TANNER |

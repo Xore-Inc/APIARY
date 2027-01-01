@@ -47,7 +47,7 @@
     "backend_owns": ["backend_log", "bff_log", "app_state", "addon_catalog", "payload_bytes", "payload_inventory", "attackers", "page_rollup", "vault_search", "ghidra", "sandbox", "cape", "yara", "ttylog", "gpu_queue"],
     "shipped": ["events", "suricata", "zeek", "zeek_conn", "zeek_proxy", "portbridge", "traefik", "dionaea", "huginn", "canary_selftest", "decoy_check", "backend_log", "bff_log", "dead_letter"],
     "rewritten": ["events", "events_backing", "suricata", "zeek", "zeek_conn", "zeek_proxy", "portbridge", "traefik", "dionaea", "huginn", "backend_log", "bff_log", "dead_letter", "arkime", "extracted"],
-    "explorable": ["events", "events_backing", "suricata", "zeek", "zeek_conn", "zeek_proxy", "portbridge", "traefik", "dionaea", "huginn", "backend_log", "bff_log", "dead_letter", "arkime", "arkime_files", "extracted", "llm", "llm_state", "ml", "ml_state", "auth_events", "auth_state", "@backend_owns"]
+    "captured": ["events", "events_backing", "suricata", "zeek", "zeek_conn", "zeek_proxy", "portbridge", "traefik", "dionaea", "huginn", "dead_letter"]
   },
   "operations": {
     "owner": ["read", "view_index_metadata", "monitor", "create_doc", "index", "delete", "create_index", "delete_index", "manage", "maintenance"],
@@ -85,7 +85,7 @@
     "apiary-payload-store": {"cluster": ["monitor"], "read": ["payload_inventory", "payload_bytes", "yara"]},
     "apiary-rules-publish": {"search": ["events", "suricata"]},
     "apiary-operator-backup": {"cluster": ["monitor"], "read": ["app_state", "addon_catalog", "payload_bytes", "payload_inventory", "backend_log", "bff_log"]},
-    "apiary-kibana-viewer": {"read": ["@explorable"]},
+    "apiary-kibana-viewer": {"read": ["@captured"]},
     "apiary-kibana-setup": {},
     "apiary-llm-bench": {"cluster": ["monitor"], "read": ["llm", "llm_state", "cape", "sandbox", "events", "events_backing", "ttylog"]},
     "apiary-doc-count-watch": {"cluster": ["read_ilm"], "count": ["events", "events_backing", "suricata", "zeek", "zeek_conn", "zeek_proxy", "portbridge", "traefik", "dionaea", "huginn", "extracted", "arkime", "dead_letter"]},

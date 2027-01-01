@@ -12,6 +12,9 @@ provision-apiary-realm.sh on a realm that still has the settings from before:
   - every client finds its own roles in the tokens (id token, access token and
     userinfo) and no others, and the real sign-in gateways, started with the
     settings of their stack files, let the right people in;
+  - only administrators open Kibana: a viewer, an account without roles and an
+    administrator whose role was taken away are refused, a session that was
+    already open included;
   - wrong passwords and wrong codes lock an account;
   - a dashboard administrator has no rights over the realm; the events poller
     and the scripts' own client keep theirs;
@@ -457,10 +460,12 @@ def roles_in(token: dict) -> dict[str, list[str]]:
     return found
 
 
-VIEWER = {
-    c: ["access"] for c in ("apiary-dashboard-rewrite", "kibana", "evebox", "arkime", "tanner")
+VIEWER = {c: ["access"] for c in ("apiary-dashboard-rewrite", "evebox", "arkime", "tanner")}
+ADMIN = VIEWER | {
+    "apiary-dashboard-rewrite": ["access", "admin"],
+    "kibana": ["access"],
+    "traefik-dashboard": ["admin"],
 }
-ADMIN = VIEWER | {"apiary-dashboard-rewrite": ["access", "admin"], "traefik-dashboard": ["admin"]}
 OPERATOR = ADMIN | {"arcane": ["admin"]}
 
 
@@ -470,7 +475,10 @@ def behaviour(ruled: bool, label: str) -> None:
     print(f"-- {label}", flush=True)
     tag = secrets.token_hex(3)
     people = {
-        "viewer": (kc.person(f"viewer-{tag}", ("apiary-user",)), VIEWER),
+        "viewer": (
+            kc.person(f"viewer-{tag}", ("apiary-user",), ("/users",)),
+            VIEWER if ruled else VIEWER | {"kibana": ["access"]},
+        ),
         "administrator": (kc.person(f"admin-{tag}", ("apiary-admin",)), ADMIN),
         "operator": (
             kc.person(f"operator-{tag}", ("apiary-admin",), ("/administrators", "/users")),
@@ -577,11 +585,36 @@ def behaviour(ruled: bool, label: str) -> None:
     )
 
 
+def still_open(people: dict[str, tuple[Person, Browser]], refused: set[str]) -> None:
+    """Sessions that were open at the Kibana gateway: who of them gets on once
+    the gateway has asked Keycloak again (it does so every two minutes)."""
+    host = urllib.parse.urlparse(kc.client("kibana")["redirectUris"][0]).hostname
+    address, begin = f"http://127.0.0.1:{kc.gateway_ports['kibana']}/", time.monotonic()
+    status: dict[str, int] = {}
+    while time.monotonic() - begin < 180:
+        status = {
+            name: browser.ask("GET", address, host=host).status
+            for name, (_, browser) in people.items()
+        }
+        if all(status[name] != 200 for name in refused):
+            break
+        time.sleep(5)
+    print(
+        f"      open Kibana sessions after {time.monotonic() - begin:.0f} s: {status}", flush=True
+    )
+    for name in people:
+        check(
+            (status[name] != 200) if name in refused else status[name] == 200,
+            f"open Kibana session: {name} {'is refused' if name in refused else 'goes on'}",
+            status[name],
+        )
+
+
 def lockout() -> None:
     """Five wrong passwords, or five wrong codes, lock the account."""
     for step in ("password", "code"):
         who = kc.person(f"locked-{step}", ("apiary-user",))
-        kc.sign_in("kibana", who, Browser())
+        kc.sign_in("evebox", who, Browser())
         right_password, right_key = who.password, who.key
         for _ in range(5):
             time.sleep(1.2)  # slower than the realm's "quick sign-in" window: the count is tested
@@ -589,10 +622,10 @@ def lockout() -> None:
                 who.password = "Wrong-" + secrets.token_hex(8)
             else:
                 who.key, who.last = secrets.token_bytes(20), 0
-            kc.sign_in("kibana", who, Browser())
+            kc.sign_in("evebox", who, Browser())
         who.password, who.key = right_password, right_key
         state = kc.admin("GET", f"/attack-detection/brute-force/users/{who.id}")
-        _, tokens = kc.sign_in("kibana", who, Browser())
+        _, tokens = kc.sign_in("evebox", who, Browser())
         check(
             tokens == {} and state["disabled"], f"five times a wrong {step} lock the account", state
         )
@@ -682,7 +715,28 @@ def realm_in_use() -> None:
     master_person()
 
     early, open_since = kc.person("early", ("apiary-user",)), Browser()
-    kc.sign_in("kibana", early, open_since)
+    kc.sign_in("evebox", early, open_since)
+
+    # Dashboard administrators without the platform's role would lose Kibana.
+    lone = kc.person("lone")
+    uuid = kc.client("apiary-dashboard-rewrite")["id"]
+    kc.admin(
+        "POST",
+        f"/users/{lone.id}/role-mappings/clients/{uuid}",
+        [kc.admin("GET", f"/clients/{uuid}/roles/admin")],
+    )
+    alone = kc.everything()
+    code, out = kc.rules("--only", "kibana-access", "--apply")
+    check(
+        code == 2 and "lone" in out and kc.everything() == alone,
+        "in use: refused while an administrator would lose Kibana",
+    )
+    kc.admin("DELETE", f"/users/{lone.id}")
+    watched = {
+        "viewer": (kc.person("watched-viewer", ("apiary-user",), ("/users",)), Browser()),
+        "administrator": (kc.person("watched-admin", ("apiary-admin",)), Browser()),
+        "former administrator": (kc.person("watched-former", ("apiary-admin",)), Browser()),
+    }
 
     # As on the live realm: part by part, each with its own saved file.
     saved = []
@@ -692,18 +746,40 @@ def realm_in_use() -> None:
         "second-factor",
         "password-reset",
         "accounts",
+        "kibana-access",
     ):
+        if part == "kibana-access":
+            for name, (who, browser) in watched.items():
+                # As on the live realm, an administrator opened it before the
+                # change because every user could.
+                check(
+                    kc.through_gateway("kibana", who, browser) == 200, f"before: {name} in Kibana"
+                )
         code, out = kc.rules("--only", part, "--apply")
         saved += re.findall(r"^saved the settings as they were: (.*)$", out, re.M)
         check(code == 0, f"in use: applied {part}")
     check(
-        len(saved) == 5 and all(Path(s).stat().st_mode & 0o777 == 0o600 for s in saved),
-        "in use: five saved files, 0600",
+        len(saved) == 6 and all(Path(s).stat().st_mode & 0o777 == 0o600 for s in saved),
+        "in use: six saved files, 0600",
     )
+    now, then = (
+        set(re.search(rf"accounts that open Kibana {when}: +(.*)", out)[1].split(", "))
+        for when in ("now", "then")
+    )
+    administrators = {"owner", "watched-admin", "watched-former"}
+    check(
+        administrators <= then < now and now - then >= {"early", "watched-viewer"},
+        "in use: it shows who opens Kibana before and after, and no administrator loses it",
+        f"{sorted(now)} -> {sorted(then)}",
+    )
+    former = watched["former administrator"][0]
+    roles = [kc.admin("GET", "/roles/apiary-admin")]
+    kc.admin("DELETE", f"/users/{former.id}/role-mappings/realm", roles)
+    still_open(watched, {"viewer", "former administrator"})
     code, out = kc.rules("--apply")
     check(code == 0 and "nothing to change" in out, "in use: a second run changes nothing")
-    pages, tokens = kc.sign_in("kibana", early, open_since)
-    check(pages == [] and roles_in(tokens["access"]) == {"kibana": ["access"]},
+    pages, tokens = kc.sign_in("evebox", early, open_since)
+    check(pages == [] and roles_in(tokens["access"]) == {"evebox": ["access"]},
           "in use: a session from before goes on, with the smaller tokens", pages)  # fmt: skip
     rights = kc.admin("GET", f"/users/{owner.id}/role-mappings").get("clientMappings", {})
     check(RIGHTS not in rights, "in use: the everyday account no longer administers the realm")

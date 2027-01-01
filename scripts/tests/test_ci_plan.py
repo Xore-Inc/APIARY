@@ -189,7 +189,10 @@ class WhatAPullRequestRuns(unittest.TestCase):
 
     def test_every_file_a_slow_test_names_selects_it(self) -> None:
         tests = {
-            "elasticsearch-tests": sorted((ROOT / "tests/elasticsearch").glob("test_*.sh")),
+            "elasticsearch-tests": [
+                *sorted((ROOT / "tests/elasticsearch").glob("test_*.sh")),
+                ROOT / "tests/elasticsearch/test_kibana_reader.py",
+            ],
             "keycloak-tests": [
                 ROOT / "scripts/test-keycloak-realm-import.sh",
                 ROOT / "scripts/test-keycloak-realm-rules.py",
