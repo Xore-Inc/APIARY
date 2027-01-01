@@ -40,7 +40,7 @@ x-deploy: &deploy
 
 services:
   zeek:
-    image: ghcr.io/xore-inc/honeypot-vps-zeek@sha256:80e1702a240903af1864834b4138d754a73ae0758ed85a33d700984421834f20
+    image: ghcr.io/xore-inc/honeypot-vps-zeek@sha256:701b1bfdb033894869c28ad8a9919894f5c2e4c311027ed2481bcd4b4e3cbc95
     command:
       - -i
       - af_packet::eth0
