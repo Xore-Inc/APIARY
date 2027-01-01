@@ -734,6 +734,12 @@ def realm_in_use() -> None:
     kc.admin("DELETE", f"/users/{lone.id}")
     watched = {
         "viewer": (kc.person("watched-viewer", ("apiary-user",), ("/users",)), Browser()),
+        # Real accounts hold their roles through a group and not themselves.
+        "viewer by group": (kc.person("group-viewer", groups=("/users",)), Browser()),
+        "administrator by group": (
+            kc.person("group-admin", groups=("/administrators",)),
+            Browser(),
+        ),
         "administrator": (kc.person("watched-admin", ("apiary-admin",)), Browser()),
         "former administrator": (kc.person("watched-former", ("apiary-admin",)), Browser()),
     }
@@ -766,16 +772,16 @@ def realm_in_use() -> None:
         set(re.search(rf"accounts that open Kibana {when}: +(.*)", out)[1].split(", "))
         for when in ("now", "then")
     )
-    administrators = {"owner", "watched-admin", "watched-former"}
+    administrators = {"owner", "watched-admin", "watched-former", "group-admin"}
     check(
-        administrators <= then < now and now - then >= {"early", "watched-viewer"},
+        administrators <= then < now and now - then >= {"early", "watched-viewer", "group-viewer"},
         "in use: it shows who opens Kibana before and after, and no administrator loses it",
         f"{sorted(now)} -> {sorted(then)}",
     )
     former = watched["former administrator"][0]
     roles = [kc.admin("GET", "/roles/apiary-admin")]
     kc.admin("DELETE", f"/users/{former.id}/role-mappings/realm", roles)
-    still_open(watched, {"viewer", "former administrator"})
+    still_open(watched, {"viewer", "viewer by group", "former administrator"})
     code, out = kc.rules("--apply")
     check(code == 0 and "nothing to change" in out, "in use: a second run changes nothing")
     pages, tokens = kc.sign_in("evebox", early, open_since)
