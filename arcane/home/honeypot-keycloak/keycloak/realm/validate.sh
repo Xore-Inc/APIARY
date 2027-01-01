@@ -74,6 +74,12 @@ jq -e '
   (.roles.realm[] | select(.name == "apiary-admin") | .composites.client["apiary-dashboard-rewrite"] == ["admin"]) and
   (.groups[] | select(.name == "users") | .clientRoles["apiary-dashboard-rewrite"] == ["access"]) and
   (.groups[] | select(.name == "administrators") | .clientRoles["apiary-dashboard-rewrite"] == ["access", "admin"]) and
+  # Kibana is for administrators: only their role and their group carry its
+  # client role. The gateway (swarm/stacks/edge-kibana) asks for it.
+  ([.roles.realm[] | select(.composites.client.kibana? != null) | .name] == ["apiary-admin"]) and
+  ([.groups[] | select(.clientRoles.kibana? != null) | .name] == ["administrators"]) and
+  (.roles.realm[] | select(.name == "apiary-admin") | .composites.client.kibana == ["access"]) and
+  ([.roles.client[][] | select(.composites.client.kibana? != null)] | length == 0) and
   (.clients[] | select(.clientId == "apiary-dashboard-rewrite") |
     # #3834: production only; the beta soak origin and the legacy
     # apiary-dashboard client are gone.

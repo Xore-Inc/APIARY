@@ -22,6 +22,21 @@ files it reads are world readable and nothing changes its owner; the stack file
 gives it its two secrets as that user. The recording volume is mounted read
 only. Way back: the previous revision.
 
+## Files cut out of network traffic (#5477)
+
+`extracted-file-importer` keeps its read positions and the list of files that
+are read and not yet stored in `/state/extracted-files.json`. The list holds
+`QUEUE_MAX` entries (5000); when it is full, no further lines are read. It
+writes `dashboard-extracted-files-status-v1` each cycle: how many wait, since
+when, what was refused or given up, and how many Zeek logs were removed before
+they were read to the end. Source health shows it. The logs and carved files are
+removed by log-maintenance after their retention (`JSON_RETENTION_MINUTES`,
+about two days as configured), so an outage of the store longer than that loses
+files, and the counts say so.
+
+Before the first deploy of that revision the role `apiary_extracted_files`
+needs its grant on the status index (`ops/elasticsearch/security.json`).
+
 ## Secrets (once, from stdin)
 
 ```bash

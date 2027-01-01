@@ -254,6 +254,16 @@
             "auto_configure",
             "view_index_metadata"
           ]
+        },
+        {
+          "names": [
+            "dashboard-extracted-files-status-v1"
+          ],
+          "privileges": [
+            "index",
+            "create_index",
+            "auto_configure"
+          ]
         }
       ]
     },
@@ -416,45 +426,28 @@
             "traefik-v1-*",
             "dionaea-incidents-v1-*",
             "huginn-v1-*",
-            "dashboard-backend-v1-*",
-            "dashboard-bff-v1-*",
-            "dead-letter-honeypot",
-            "arkime_sessions3-*",
-            "extracted-files-v1-*",
-            "dashboard-*",
-            "attackers-v1*",
-            "attacker-clusters-v1*",
-            "attack-rollup-v1*",
-            "campaigns-v1*",
-            "cred-reuse-v1*",
-            "flow-links-v1*",
-            "geo-rollup-v1*",
-            "overview-rollup-v1*",
-            "page-rollup-v1*",
-            "ioc-verdicts-v1*",
-            "agent-intrusion-campaigns*",
-            "reporter-metrics-v1*",
-            "gpu-job-queue*",
-            "knowledge-vault-search-v1*",
-            "ghidra-*",
-            "github-analysis-v1*",
-            "sandbox-*",
-            "cape-analysis-v1*",
-            "revdeck-analysis-v1*",
-            "yara-analysis-v1*",
-            "mailoney-mail-v1*",
-            "cowrie-ttylog-v1*",
-            "llm-analysis*",
-            "llm-worker-state*",
-            "ml-anomalies*",
-            "ml-worker-*",
-            "auth-failure-events*",
-            "auth-events-worker-state*",
-            "arkime_*"
+            "dead-letter-honeypot"
           ],
           "privileges": [
             "read",
             "view_index_metadata"
+          ]
+        }
+      ],
+      "applications": [
+        {
+          "application": "kibana-.kibana",
+          "privileges": [
+            "feature_discover_v2.all",
+            "feature_dashboard_v2.all",
+            "feature_visualize_v2.all",
+            "feature_maps_v2.all",
+            "feature_indexPatterns.all",
+            "feature_savedQueryManagement.all",
+            "feature_advancedSettings.all"
+          ],
+          "resources": [
+            "*"
           ]
         }
       ]
@@ -721,7 +714,6 @@
     },
     "apiary-kibana-viewer": {
       "roles": [
-        "kibana_admin",
         "apiary_kibana_reader"
       ],
       "consumer": "Kibana anonymous provider (behind the VPS OIDC gateway)"

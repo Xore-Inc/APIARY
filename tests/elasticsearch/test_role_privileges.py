@@ -109,6 +109,80 @@ def unmeasured(reason: str) -> int:
     return 2
 
 
+class Unmeasured(Exception):
+    """Something the measurement needs could not be had."""
+
+
+def provisioned(work: Path, container: str, *extra: str) -> tuple:
+    """Starts the stack's Elasticsearch with the roles and accounts of the
+    repository. Returns its client and what makes an account's credentials."""
+    users = work / "users"
+    users.mkdir(mode=0o700)
+    bootstrap = secrets.token_urlsafe(24)
+    (users / "elastic.pass").touch(mode=0o600)
+    (users / "elastic.pass").write_text(bootstrap)
+    env_file = work / "es.env"
+    env_file.touch(mode=0o600)
+    env_file.write_text(
+        f"ELASTIC_PASSWORD={bootstrap}\ndiscovery.type=single-node\n"
+        "ES_JAVA_OPTS=-Xms768m -Xmx768m\ncluster.routing.allocation.disk.threshold_enabled=false\n"
+    )
+    try:
+        # The host name is the one the provisioner verifies in the certificate.
+        docker("run", "-d", "--name", container, "--hostname", "elasticsearch", *extra,
+               "--env-file", str(env_file), "-p", "127.0.0.1::9200", image())  # fmt: skip
+        port = int(docker("port", container, "9200/tcp").rsplit(":", 1)[1])
+    except subprocess.CalledProcessError as error:
+        raise Unmeasured(f"Elasticsearch did not start: {error.stderr[-200:]}") from error
+
+    ca = work / "ca.crt"
+    os.environ.update(
+        ES_CA_CERT=str(ca), ES_SECURITY_USERS_DIR=str(users),
+        ES_CLIENTS_DIR=str(work / "clients"), ES_PROVISION_ADDR=f"127.0.0.1:{port}",
+    )  # fmt: skip
+    loaded = importlib.util.spec_from_file_location("provision", PROVISIONER)
+    provision = importlib.util.module_from_spec(loaded)
+    for _ in range(120):
+        copied = subprocess.run(
+            [
+                "docker",
+                "cp",
+                f"{container}:/usr/share/elasticsearch/config/certs/http_ca.crt",
+                str(ca),
+            ],
+            capture_output=True,
+        )
+        if not copied.returncode:
+            break
+        time.sleep(2)
+    else:
+        raise Unmeasured("no certificate from Elasticsearch")
+    loaded.loader.exec_module(provision)
+    elastic = provision.basic("elastic", bootstrap)
+    es = provision.Es(("127.0.0.1", port), elastic)
+    for _ in range(120):
+        try:
+            if es.call("GET", "/_cluster/health?wait_for_status=yellow&timeout=1s")[0] == 200:
+                break
+        except OSError:
+            pass
+        time.sleep(2)
+    else:
+        raise Unmeasured("Elasticsearch never answered")
+    run = subprocess.run(
+        [sys.executable, "-I", str(PROVISIONER), "--bootstrap-elastic"],
+        capture_output=True,
+        text=True,
+    )
+    if run.returncode:
+        raise Unmeasured("provisioning failed: " + run.stdout[-400:])
+
+    def as_user(user: str) -> str:
+        return provision.basic(user, (users / f"{user}.pass").read_text().strip())
+
+    return es, as_user
+
+
 def main() -> int:
     table = json.loads(EXPECTATIONS.read_text())
     spec = json.loads(SECURITY.read_text())
@@ -138,70 +212,7 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="es-privileges-"))
     container = f"es-privileges-test-{os.getpid()}"
     try:
-        users = work / "users"
-        users.mkdir(mode=0o700)
-        bootstrap = secrets.token_urlsafe(24)
-        (users / "elastic.pass").touch(mode=0o600)
-        (users / "elastic.pass").write_text(bootstrap)
-        env_file = work / "es.env"
-        env_file.touch(mode=0o600)
-        env_file.write_text(
-            f"ELASTIC_PASSWORD={bootstrap}\ndiscovery.type=single-node\n"
-            "ES_JAVA_OPTS=-Xms768m -Xmx768m\ncluster.routing.allocation.disk.threshold_enabled=false\n"
-        )
-        try:
-            # The host name is the one the provisioner verifies in the certificate.
-            docker("run", "-d", "--name", container, "--hostname", "elasticsearch",
-                   "--env-file", str(env_file), "-p", "127.0.0.1::9200", used)  # fmt: skip
-            port = int(docker("port", container, "9200/tcp").rsplit(":", 1)[1])
-        except subprocess.CalledProcessError as error:
-            return unmeasured(f"Elasticsearch did not start: {error.stderr[-200:]}")
-
-        ca = work / "ca.crt"
-        os.environ.update(
-            ES_CA_CERT=str(ca), ES_SECURITY_USERS_DIR=str(users),
-            ES_CLIENTS_DIR=str(work / "clients"), ES_PROVISION_ADDR=f"127.0.0.1:{port}",
-        )  # fmt: skip
-        loaded = importlib.util.spec_from_file_location("provision", PROVISIONER)
-        provision = importlib.util.module_from_spec(loaded)
-        for _ in range(120):
-            copied = subprocess.run(
-                [
-                    "docker",
-                    "cp",
-                    f"{container}:/usr/share/elasticsearch/config/certs/http_ca.crt",
-                    str(ca),
-                ],
-                capture_output=True,
-            )
-            if not copied.returncode:
-                break
-            time.sleep(2)
-        else:
-            return unmeasured("no certificate from Elasticsearch")
-        loaded.loader.exec_module(provision)
-        elastic = provision.basic("elastic", bootstrap)
-        es = provision.Es(("127.0.0.1", port), elastic)
-        for _ in range(120):
-            try:
-                if es.call("GET", "/_cluster/health?wait_for_status=yellow&timeout=1s")[0] == 200:
-                    break
-            except OSError:
-                pass
-            time.sleep(2)
-        else:
-            return unmeasured("Elasticsearch never answered")
-        run = subprocess.run(
-            [sys.executable, "-I", str(PROVISIONER), "--bootstrap-elastic"],
-            capture_output=True,
-            text=True,
-        )
-        if run.returncode:
-            return unmeasured("provisioning failed: " + run.stdout[-400:])
-
-        def as_user(user: str) -> str:
-            return provision.basic(user, (users / f"{user}.pass").read_text().strip())
-
+        es, as_user = provisioned(work, container)
         failed, lost, decisions, detail = 0, 0, 0, {}
         universe = len(CLUSTER_PRIVILEGES) + len(INDEX_PRIVILEGES) * len(table["resources"])
         for user in accounts:
@@ -284,6 +295,8 @@ def main() -> int:
         if lost:
             return 2
         return 1 if failed or short or not all(noticed) else 0
+    except Unmeasured as reason:
+        return unmeasured(str(reason))
     finally:
         subprocess.run(["docker", "rm", "-fv", container], capture_output=True)
         shutil.rmtree(work, ignore_errors=True)
