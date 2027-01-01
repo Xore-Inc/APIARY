@@ -103,7 +103,7 @@ x-arkime-env: &arkime-env
 
 services:
   filebeat:
-    image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:30562df801c7fc00411458d44b75f342f44918f60d7c4054cb65bbfe5f6a1bd3
+    image: ghcr.io/xore-inc/base-filebeat:9.6.0@sha256:a5eea2de1c625cdab87e584568f7201afa25f7ad7d3c4630b7ee60b001577568
     user: root
     command:
       - sh
