@@ -25,6 +25,7 @@ PARTS = (
     "second-factor",
     "password-reset",
     "accounts",
+    "kibana-access",
 )
 
 # Clients the platform declares, with the roles of OTHER clients their tokens
@@ -40,6 +41,9 @@ TOKEN_ROLES: dict[str, list[str]] = {
     "traefik-dashboard": [],
 }
 ADMIN_ROLE = "apiary-admin"
+ADMIN_GROUP = "group /administrators"
+DASHBOARD_ADMIN = "apiary-dashboard-rewrite:admin"
+KIBANA_ROLE = "kibana:access"
 REALM_RIGHTS = "realm-management"
 TWO_FACTOR = "Browser - Conditional 2FA"
 # In the order that never leaves a gap: the code form before the conditions, or
@@ -301,6 +305,62 @@ def set_accounts(kc: Admin, name: str, now: list, want: list) -> None:
             kc.call(method, f"{path}/role-mappings/clients/{owner}", roles)
 
 
+def kibana_holders(kc: Admin) -> dict[str, str]:
+    """Everything that can carry a client's role, by its name here, with the
+    path its roles of another client are read from and written to."""
+    roles = {
+        f"role {r['name']}": f"/roles/{urllib.parse.quote(r['name'], safe='')}/composites"
+        for r in kc.get("/roles?max=1000")
+    }
+    return roles | {name: f"{path}/role-mappings" for name, path in holders(kc).items()}
+
+
+def read_kibana_access(kc: Admin) -> dict:
+    uuid = kc.uuid("kibana")
+    return {
+        name: sorted(f"kibana:{r['name']}" for r in kc.get(f"{path}/clients/{uuid}"))
+        for name, path in kibana_holders(kc).items()
+    }
+
+
+def want_kibana_access(now: dict) -> dict:
+    role = f"role {ADMIN_ROLE}"
+    if role not in now:
+        raise Stop(f"no role {ADMIN_ROLE} in the realm")
+    # First the administrators' role gets it, then the others lose it.
+    return {role: [KIBANA_ROLE]} | {
+        name: roles if name == ADMIN_GROUP else [] for name, roles in now.items() if name != role
+    }
+
+
+def set_kibana_access(kc: Admin, name: str, now: list, want: list) -> None:
+    path = kibana_holders(kc)[name]
+    for method, names in (("POST", set(want) - set(now)), ("DELETE", set(now) - set(want))):
+        for owner, roles in kc.roles(sorted(names)).items():
+            kc.call(method, path if name.startswith("role ") else f"{path}/clients/{owner}", roles)
+
+
+def kibana_accounts(kc: Admin) -> tuple[set[str], set[str], set[str]]:
+    """The accounts that open Kibana, those that hold the administrators' role
+    and those that administer the dashboard, groups and composites included."""
+    opens, role, dashboard = set(), set(), set()
+    client, name = DASHBOARD_ADMIN.split(":")
+    for user in kc.users():
+        path = f"/users/{user['id']}/role-mappings"
+
+        def holds(where: str, role_name: str, path: str = path) -> bool:
+            return any(r["name"] == role_name for r in kc.get(f"{path}/{where}/composite"))
+
+        for found, yes in (
+            (opens, holds(f"clients/{kc.uuid('kibana')}", KIBANA_ROLE.split(":")[1])),
+            (role, holds("realm", ADMIN_ROLE)),
+            (dashboard, holds(f"clients/{kc.uuid(client)}", name)),
+        ):
+            if yes:
+                found.add(user["username"])
+    return opens, role, dashboard
+
+
 def master_administrators(kc: Admin) -> list[str]:
     """People who can still administer everything: enabled, in master, with the
     role admin and a one-time code."""
@@ -322,6 +382,7 @@ READ = {
     "second-factor": read_second_factor,
     "password-reset": read_password_reset,
     "accounts": read_accounts,
+    "kibana-access": read_kibana_access,
 }
 WANT = {
     "token-roles": want_token_roles,
@@ -330,6 +391,7 @@ WANT = {
     "second-factor": lambda _now: dict(SECOND_FACTOR) | {"new accounts set up a code": True},
     "password-reset": lambda now: dict.fromkeys(now, False),
     "accounts": lambda now: dict.fromkeys(now, []),
+    "kibana-access": want_kibana_access,
 }
 SET = {
     "token-roles": set_token_roles,
@@ -338,6 +400,7 @@ SET = {
     "second-factor": set_second_factor,
     "password-reset": set_password_reset,
     "accounts": set_accounts,
+    "kibana-access": set_kibana_access,
 }
 
 
@@ -422,6 +485,16 @@ def main(argv: list[str] | None = None) -> int:
     changes = {part: differences(state[part], want[part]) for part in args.parts}
     for part in args.parts:
         show(kc, part, changes[part], want[part], state[part])
+    if "kibana-access" in args.parts:
+        opens, administrators, dashboard = kibana_accounts(kc)
+        print(f"  accounts that open Kibana now:  {in_words(sorted(opens))}")
+        if not saved:
+            print(f"  accounts that open Kibana then: {in_words(sorted(administrators))}")
+            if lost := sorted(dashboard - administrators):
+                raise Stop(
+                    f"administrators without the role {ADMIN_ROLE}, who would lose Kibana: "
+                    f"{', '.join(lost)}: give them the role first; nothing changed"
+                )
 
     if not any(changes.values()):
         print("nothing to change")
@@ -449,6 +522,13 @@ def main(argv: list[str] | None = None) -> int:
             if left[part]:
                 show(kc, part, left[part], {}, {})
         raise Stop("the realm is not as asked after the change")
+    if "kibana-access" in args.parts and not saved:
+        opens, administrators, _ = kibana_accounts(kc)
+        if opens != administrators:
+            raise Stop(
+                "Kibana is not open to exactly the administrators after the change: "
+                f"{', '.join(sorted(opens ^ administrators))}; go back with the saved file"
+            )
     print("changed and read back: " + ", ".join(p for p in args.parts if changes[p]))
     return 0
 

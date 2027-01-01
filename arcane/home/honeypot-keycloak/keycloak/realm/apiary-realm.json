@@ -828,7 +828,6 @@
         "composites": {
           "client": {
             "apiary-dashboard-rewrite": ["access"],
-            "kibana": ["access"],
             "evebox": ["access"],
             "arkime": ["access"],
             "tanner": ["access"]
@@ -843,6 +842,7 @@
           "realm": ["apiary-user"],
           "client": {
             "apiary-dashboard-rewrite": ["admin"],
+            "kibana": ["access"],
             "traefik-dashboard": ["admin"]
           }
         }
@@ -880,7 +880,6 @@
       "realmRoles": ["apiary-user"],
       "clientRoles": {
         "apiary-dashboard-rewrite": ["access"],
-        "kibana": ["access"],
         "evebox": ["access"],
         "arkime": ["access"],
         "tanner": ["access"]

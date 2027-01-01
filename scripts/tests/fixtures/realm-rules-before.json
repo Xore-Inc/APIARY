@@ -24,6 +24,11 @@
       "conditional-credential": "REQUIRED",
       "new accounts set up a code": true
     },
-    "password-reset": {"Forgot password": true}
+    "password-reset": {"Forgot password": true},
+    "kibana-access": {
+      "role apiary-admin": [],
+      "role apiary-user": ["kibana:access"],
+      "group /users": ["kibana:access"]
+    }
   }
 }

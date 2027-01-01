@@ -28,6 +28,7 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[1]
 
 ES_SETUP = "arcane/home/honeypot-init/analysis/elasticsearch-setup.sh"
+KIBANA_SETUP = "arcane/home/honeypot-init/analysis/honeypot-kibana-setup.sh"
 
 DRAFT = ("scripts-and-compose", "python-checks")
 QUICK = (*DRAFT, "repository-tests")
@@ -43,6 +44,9 @@ AREAS: dict[str, tuple[str, ...]] = {
         "ops/elasticsearch/security.json",
         "scripts/es-security-provision.py",
         "swarm/stacks/elasticsearch/",
+        KIBANA_SETUP,
+        "arcane/home/honeypot-init/compose.yml",
+        "swarm/stacks/kibana/",
     ),
     "keycloak-tests": (
         "arcane/home/honeypot-keycloak/",
