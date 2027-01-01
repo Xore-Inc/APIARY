@@ -250,7 +250,9 @@ before the tunnel. It writes to `/opt/stacks/apiary/logs/suricata/` on the VPS:
 **BPF filter (important):** the af-packet section of
 [`vps/suricata/suricata.yaml`](../vps/suricata/suricata.yaml) sets
 `bpf-filter: "not udp port 51820 and not port 514 and …"`. The second half keeps the text of
-syslog messages out of the captures; Zeek still records the connections. The first half
+syslog messages out of the captures; Zeek still records the connections. Port 11211 stays in
+the captures, but what Suricata takes for a URL or a file name there is dropped before its
+records are stored (`geoip-honeypot` in `elasticsearch-setup.sh`). The first half
 excludes the WireGuard tunnel. Without it
 Suricata captures its own log-shipping traffic (sshfs reads of pcap/eve.json
 ride the tunnel on the same interface) — a feedback loop that inflates
