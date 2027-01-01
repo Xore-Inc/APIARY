@@ -1504,7 +1504,6 @@
         "mysql",
         "mongodb",
         "mqtt",
-        "memcached",
         "printer",
         "tftp",
         "upnp"
@@ -1553,10 +1552,6 @@
         {
           "proto": "tcp",
           "port": 9100
-        },
-        {
-          "proto": "tcp",
-          "port": 11211
         },
         {
           "proto": "udp",
@@ -1636,11 +1631,6 @@
             "proto": "tcp",
             "port": 9100,
             "host": 9100
-          },
-          {
-            "proto": "tcp",
-            "port": 11211,
-            "host": 11211
           },
           {
             "proto": "udp",

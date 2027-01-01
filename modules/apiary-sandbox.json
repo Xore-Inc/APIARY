@@ -2,7 +2,7 @@
  "configs": {},
  "images": [
   {
-   "digest": "sha256:394c6776a0c9c2d74e4cad9b95aa7a973f9e6658789c5fd41a394bbdf6530cbd",
+   "digest": "sha256:1136aa2d4f3f86f65559ebe92fb6b3005e45075595f8e9254dd85989bb08494e",
    "name": "ghcr.io/xore-inc/base-mongo:9.0",
    "stacks": [
     "cape-mongo"

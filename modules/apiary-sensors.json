@@ -581,15 +581,6 @@
     {
       "stack": "sensor-dionaea",
       "node": "sensor=true",
-      "port": 11211,
-      "proto": "tcp",
-      "public_port": 11211,
-      "public_proto": "tcp",
-      "proxy_protocol": false
-    },
-    {
-      "stack": "sensor-dionaea",
-      "node": "sensor=true",
       "port": 69,
       "proto": "udp"
     },
@@ -1080,7 +1071,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-canarytokens",
-      "digest": "sha256:aa74be6d9d59326145007171bef116a12b4b88d42c8c35a5732dbe02bcb0131e",
+      "digest": "sha256:0ca7cb463b541d24106a98ed0ce1861878e0f7359155fa38bda599dee9645951",
       "stacks": [
         "canarytokens"
       ]
@@ -1176,7 +1167,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-galah",
-      "digest": "sha256:8a426f9a3e86c7273af6847be700f88ccb07a79ec66e5914e086f75434e9d5aa",
+      "digest": "sha256:fa2bdc2f7c9c01f142240c92872950cf9b841ff4348ddb2e6be1b6b7cd1a85e3",
       "stacks": [
         "sensor-galah"
       ]
@@ -1261,7 +1252,7 @@
     },
     {
       "name": "ghcr.io/xore-inc/honeypot-tanner-phpox",
-      "digest": "sha256:cdde7651ce9712baa40c18b065d896c138a93d25c8119b99a7acc86727d06938",
+      "digest": "sha256:00af554cc058216c5be4715cd8f8593524120a3916cf76305bb2a736d6c64fb2",
       "stacks": [
         "tanner"
       ]
@@ -3168,7 +3159,6 @@
         "mysql",
         "mongodb",
         "mqtt",
-        "memcached",
         "printer",
         "tftp",
         "upnp"
@@ -3217,10 +3207,6 @@
         {
           "proto": "tcp",
           "port": 9100
-        },
-        {
-          "proto": "tcp",
-          "port": 11211
         },
         {
           "proto": "udp",
@@ -3300,11 +3286,6 @@
             "proto": "tcp",
             "port": 9100,
             "host": 9100
-          },
-          {
-            "proto": "tcp",
-            "port": 11211,
-            "host": 11211
           },
           {
             "proto": "udp",

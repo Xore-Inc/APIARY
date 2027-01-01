@@ -6,7 +6,7 @@
 |---|---|---|---|
 | **cowrie** | SSH 22, Telnet 23 | raw tunnel | seeded NexusAI Ubuntu GPU node ([cowrie/README-fs.md](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/cowrie/images/cowrie/README-fs.md)) |
 | **multipot** | Postgres 5432, VNC 5900, Redis 6379, ES 9200 (a decoy answering as 7.17.9 `nexusai-logging-prod`, never the real cluster: see [elasticsearch-security.md](elasticsearch-security.md)), Docker 2375, POP3 110, IMAP 143, SOCKS5 1080, HL7/MLLP 2575, ADB 5555 | raw tunnel (homeserver ports remapped, #3593; the VPS dials the host ports in vps/docker-compose.yml RULES) | light Go multi-protocol sensor — dashboard reads its events from Elasticsearch, not its log file (#403). Needs a settings file per installation and keeps files clients send: [sensor-multipot/README.md](https://github.com/Xore-Inc/apiary-sensors/blob/main/addons/multipot/README.md) |
-| **dionaea** | FTP 21, TFTP 69/udp, MSRPC 135, SMB 445, MSSQL 1433, PPTP 1723, MQTT 1883, UPnP 1900/udp, MySQL 3306, SIP 5060 tcp/udp, printer 9100, Memcached 11211, Mongo 27017 | raw tunnel | broad legacy/IoT attack surface + **malware capture** |
+| **dionaea** | FTP 21, TFTP 69/udp, MSRPC 135, SMB 445, MSSQL 1433, PPTP 1723, MQTT 1883, UPnP 1900/udp, MySQL 3306, SIP 5060 tcp/udp, printer 9100, Mongo 27017 | raw tunnel | broad legacy/IoT attack surface + **malware capture** |
 | **conpot** | S7 102, Modbus 502, SNMP 161/udp, BACnet 47808/udp, IPMI 623/udp, ENIP 44818 | raw tunnel | **ICS/SCADA** (Siemens S7-200) |
 | **conpot-s7-1200** | S7 1102, Modbus 1502 | raw tunnel | S7-1215C water-treatment persona |
 | **conpot-s7-1500** | S7 2102, Modbus 2502 | raw tunnel | S7-1516 chemical-process persona |

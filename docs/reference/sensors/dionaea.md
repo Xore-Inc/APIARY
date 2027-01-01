@@ -14,7 +14,7 @@ Service emulation: SMB, FTP, MSSQL, MySQL, SIP and PPTP exchanges, and the malwa
 
 | Topic | Value |
 | --- | --- |
-| Protocols | SMB, SIP, FTP, MSSQL, PPTP, MSRPC, MYSQL, Mongodb, MQTT, Memcached, Printer, TFTP, UPNP |
+| Protocols | SMB, SIP, FTP, MSSQL, PPTP, MSRPC, MYSQL, Mongodb, MQTT, Printer, TFTP, UPNP |
 | Swarm stack | `sensor-dionaea` |
 | Events are stored in | `honeypot-v2-*` |
 
@@ -33,7 +33,6 @@ Service emulation: SMB, FTP, MSSQL, MySQL, SIP and PPTP exchanges, and the malwa
 | 135/tcp | 135 | 135 | Added later from the relay's log |
 | 1883/tcp | 1883 | 1883 | Added later from the relay's log |
 | 9100/tcp | 9100 | 9100 | Added later from the relay's log |
-| 11211/tcp | 11211 | 11211 | Added later from the relay's log |
 | No port of its own | 69 | 69 | Doesn't apply |
 | 1900/udp | 1900 | 1900 | Added later from the relay's log |
 | 69/udp | 1069 | 1069 | Added later from the relay's log |
