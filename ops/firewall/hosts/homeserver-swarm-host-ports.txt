@@ -82,7 +82,6 @@ udp 5060
 tcp 135
 tcp 1883
 tcp 9100
-tcp 11211
 udp 69
 udp 1900
 udp 1069

@@ -47,7 +47,6 @@ tcp 9200
 tcp 9201
 tcp 10001
 tcp 11112
-tcp 11211
 tcp 18080
 tcp 18083
 tcp 19022
