@@ -93,25 +93,36 @@ class Kibana:
             return status, text[:200]
 
 
+def create(container: str, env: dict[str, str], *args: str) -> None:
+    """A container whose settings are handed over in the environment, so that no
+    value is written to disk or shown in the process list."""
+    subprocess.run(
+        ["docker", "create", f"--name={container}", f"--network={NAME}",
+         *(f"-e={name}" for name in env), *args],
+        env=os.environ | env, check=True, capture_output=True,
+    )  # fmt: skip
+
+
 def kibana_image() -> str:
     stack = yaml.safe_load((ROOT / "swarm/stacks/kibana/stack.yml").read_text())
     return stack["services"]["kibana"]["image"]
 
 
-def start_kibana(work: Path, es, as_user) -> str:  # noqa: ANN001
+def start_kibana(work: Path, es) -> str:  # noqa: ANN001
     token = es.call("POST", "/_security/service/elastic/kibana/credential/token")[1]
     password = (work / "users/apiary-kibana-viewer.pass").read_text().strip()
-    settings = work / "kibana.env"
-    settings.touch(mode=0o600)
-    settings.write_text(
-        f"APIARY_KIBANA_ES_TOKEN={token['token']['value']}\n"
-        f"APIARY_KIBANA_ANONYMOUS_PASSWORD={password}\n"
-        f"APIARY_KIBANA_ENCRYPTION_KEY={secrets.token_hex(16)}\n"
-    )
     container = f"{NAME}-kibana"
-    docker("create", "--name", container, f"--network={NAME}", "--network-alias=kibana",
-           "--env-file", str(settings), "-p", "127.0.0.1::5601",
-           kibana_image())  # fmt: skip
+    create(
+        container,
+        {
+            "APIARY_KIBANA_ES_TOKEN": token["token"]["value"],
+            "APIARY_KIBANA_ANONYMOUS_PASSWORD": password,
+            "APIARY_KIBANA_ENCRYPTION_KEY": secrets.token_hex(16),
+        },
+        "--network-alias=kibana",
+        "-p=127.0.0.1::5601",
+        kibana_image(),
+    )
     config = ROOT / "swarm/stacks/kibana/configs/kibana.yml"
     docker("cp", str(config), f"{container}:/usr/share/kibana/config/kibana.yml")
     (work / "secrets").mkdir()
@@ -133,16 +144,18 @@ def start_kibana(work: Path, es, as_user) -> str:  # noqa: ANN001
 
 def install_views(work: Path) -> None:
     init = yaml.safe_load((ROOT / "arcane/home/honeypot-init/compose.yml").read_text())
-    settings = work / "setup.env"
-    settings.touch(mode=0o600)
-    password = (work / "users/apiary-kibana-setup.pass").read_text().strip()
-    settings.write_text(
-        "KIBANA_URL=http://kibana:5601\n"
-        f"KIBANA_USERNAME=apiary-kibana-setup\nKIBANA_PASSWORD={password}\n"
-    )
     container = f"{NAME}-setup"
-    docker("create", "--name", container, f"--network={NAME}", "--env-file", str(settings),
-           "--entrypoint=sh", init["services"]["honeypot-kibana-setup"]["image"], "/setup.sh")  # fmt: skip
+    create(
+        container,
+        {
+            "KIBANA_URL": "http://kibana:5601",
+            "KIBANA_USERNAME": "apiary-kibana-setup",
+            "KIBANA_PASSWORD": (work / "users/apiary-kibana-setup.pass").read_text().strip(),
+        },
+        "--entrypoint=sh",
+        init["services"]["honeypot-kibana-setup"]["image"],
+        "/setup.sh",
+    )
     try:
         docker("cp", str(SETUP), f"{container}:/setup.sh")
         done = subprocess.run(
@@ -162,7 +175,7 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="kibana-reader-"))
     try:
         docker("network", "create", NAME)
-        es, as_user = provisioned(work, f"{NAME}-es", f"--network={NAME}")
+        es, _ = provisioned(work, f"{NAME}-es", f"--network={NAME}")
         event = {"@timestamp": "2026-01-01T00:00:00Z", "event": {"sensor": "fixture"}}
         template = {"index_patterns": ["honeypot-v2-*"], "data_stream": {}, "priority": 500}
         for method, path, body in (
@@ -172,7 +185,7 @@ def main() -> int:
         ):
             if es.call(method, path, body)[0] not in (200, 201):
                 return unmeasured(f"{path} could not be seeded")
-        base = start_kibana(work, es, as_user)
+        base = start_kibana(work, es)
         install_views(work)
 
         reader = Kibana(base)
