@@ -210,7 +210,7 @@ measured, without a list of names, except:
 
 | image | who scans it |
 |---|---|
-| `ghcr.io/xore-inc/honeypot-*` built by a row of `.github/container-images.yml` or of a module's `.github/images.yml` | the workflow that builds it |
+| `ghcr.io/xore-inc/honeypot-*` built by a row of `.github/container-images.yml` or of a module repository's own image list | the workflow that builds it |
 | `ghcr.io/xore-inc/apiary-website` (private, the gate's token cannot read it) | `Xore-Inc/apiary-website`, its CI |
 
 A `honeypot-*` image that a stack pulls and no row builds is covered by neither.
