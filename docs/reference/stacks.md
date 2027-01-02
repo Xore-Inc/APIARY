@@ -8,7 +8,7 @@ generated: true
 > [!NOTE]
 > This page is generated from the stack files in `swarm/stacks/` and in the module repositories. Change that, not this page.
 
-70 stacks: 38 for the system, and one for each of the [32 sensors](sensors/index.md).
+71 stacks: 39 for the system, and one for each of the [32 sensors](sensors/index.md).
 
 | Stack | What it does | Services | Runs on |
 | --- | --- | --- | --- |
@@ -23,6 +23,7 @@ generated: true
 | [ci-mirror-precision](../../swarm/stacks/ci-mirror-precision/stack.yml) | Local copy of container images for CI | `mirror` | Second server |
 | [dashboard](../../swarm/stacks/dashboard/stack.yml) | The website for analysts | `dashboard` | Home server |
 | [dashboard-sessions](../../swarm/stacks/dashboard-sessions/stack.yml) | Who is signed in to the dashboard | `valkey` | Home server |
+| [document-pages](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/document-pages/stack.yml) | Draws the pages of captured PDF files as still pictures | `document-pages` | Home server |
 | [edge-arkime](../../swarm/stacks/edge-arkime/stack.yml) | Sign-in in front of Arkime | `socat`, `oidc` | Public server |
 | [edge-evebox](../../swarm/stacks/edge-evebox/stack.yml) | Sign-in in front of EveBox | `socat`, `oidc` | Public server |
 | [edge-kibana](../../swarm/stacks/edge-kibana/stack.yml) | Sign-in in front of Kibana | `socat`, `oidc` | Public server |
