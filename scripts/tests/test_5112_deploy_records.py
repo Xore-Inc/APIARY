@@ -816,15 +816,16 @@ class GitMessageTest(Case):
 
     def test_access_data_and_control_characters_stay_out(self):
         text = module_pins.plain(
-            b"fatal: unable to access 'https://user:secret@example.com/x.git?key=secret':\n"
+            b"fatal: unable to access 'https://user:secret@git.example/x.git?key=secret':\n"
             b"hint: try secret\n\x1b[31mAuthorization: Basic secret\nghp_secret \xff",
             128,
         )
         self.assertNotIn("secret", text)
         self.assertNotIn("\x1b", text)
-        self.assertIn("https://example.com/x.git", text)
+        self.assertIn("https://git.example/x.git", text)
         self.assertEqual(module_pins.plain(b"", 128), "git ended with 128 and said nothing")
-        for address in ("user:secret@host (port 9418)", "git://a:se/cret@host/x", "secret@host:x"):
+        login = "user:se/cret"
+        for address in ("user:secret@host (port 9418)", f"git://{login}@host/x", "secret@host:x"):
             text = module_pins.plain(f"fatal: unable to look up {address}", 128)
             self.assertNotIn("cret", text)
             self.assertIn("host", text)

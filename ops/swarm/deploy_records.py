@@ -154,7 +154,7 @@ def way_back(records: list[dict], running: Callable[[dict], bool]) -> dict:
 # -- what a stack file asks for, and what runs -----------------------------------
 
 
-def _refs(rows: list, top: dict, stack: str) -> list[str]:
+def _refs(rows: list | None, top: dict, stack: str) -> list[str]:
     out = []
     for row in rows or []:
         key = row if isinstance(row, str) else row.get("source")
