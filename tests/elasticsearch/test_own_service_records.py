@@ -179,7 +179,7 @@ def access_log() -> tuple[list[dict], list[dict], list[dict]]:
         "honeypot-dashboard@file", "honeypot-dashboard-canonical-redirect@file", "keycloak@file", "keycloak-private@file",
         "keycloak-account-console@file", "keycloak-embedded-frames@file", "honeypot-kibana@file", "honeypot-arkime@file",
         "honeypot-evebox@file", "honeypot-tanner@file", "traefik-dashboard@file", "filebrowser@file",
-        "websecure-conflicted-honeypot-dashboard@file", "websecure-keycloak@file", None,
+        "websecure-conflicted-honeypot-dashboard@file", "websecure-keycloak@file",
     ]  # fmt: skip
     sites = ["website@file", "rust-api@file", "svelte-blog@file"]
     decoys = [
@@ -189,6 +189,10 @@ def access_log() -> tuple[list[dict], list[dict], list[dict]]:
     ]  # fmt: skip
     own = [access_line(r, f"ownmark{i}") for i, r in enumerate(services)]
     own.append(access_line("honeypot-dashboard@file", "ownmarkverb", RequestMethod="OWNMARKVERB"))
+    # No router took it: ours on an entry point inside, a visitor's on a public one.
+    own += [
+        access_line(None, f"ownmark{e}", entryPointName=f"traefik-{e}") for e in ("local", "oidc")
+    ]
     public = [
         access_line(r, f"ownmarksite{i}", RequestPath=f"/pagemark{i}/.env?x=ownmark-query")
         for i, r in enumerate(sites)
@@ -199,6 +203,7 @@ def access_log() -> tuple[list[dict], list[dict], list[dict]]:
             "honeypot-web@file", "decoymarkname", RequestHost=OUR_NAME, RequestAddr=OUR_NAME
         )
     )
+    visits += [access_line(None, f"decoymark{e}", entryPointName=e) for e in ("web", "websecure")]
     return own, public, visits
 
 
@@ -388,7 +393,7 @@ def run(configs: Path, work: Path) -> int:
     for line in visits:
         s = by_mark.get(line["RequestPath"][1:].split("-path")[0])
         if not s or any(s["traefik"].get(k) != v for k, v in line.items()) or s["url"]["path"] != line["RequestPath"]:  # fmt: skip
-            lost.append(line["RouterName"])
+            lost.append(line.get("RouterName", "no router"))
     check(not lost, "each decoy request of the proxy log has every field of its line", lost)
     check(count["traefik-v1"] == len(visits), "the decoys' family holds the decoys' requests only", count["traefik-v1"])  # fmt: skip
 

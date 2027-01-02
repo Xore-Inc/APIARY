@@ -512,8 +512,10 @@ administrators find it in Kibana ("Requests to our own services").
 
 The name a request was sent to never decides. A decoy answers under our names too,
 and a request it answered is a decoy's and stays complete. A request no router took
-counts as ours, because every decoy has a router. A line that cannot be read goes to
-the administrators' family whole (`own_service: unread`).
+is a visitor's on a public entry point, where every host name has a router and only a
+request without one is left over; on `traefik-local` and `traefik-oidc` it is ours. A
+line that cannot be read goes to the administrators' family whole
+(`own_service: unread`).
 
 The public sensors see these requests only as encrypted connections; their alerts
 and connection records stay as they are. `network.community_id` leads from a request

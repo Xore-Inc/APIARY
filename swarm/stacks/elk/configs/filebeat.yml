@@ -383,10 +383,13 @@ filebeat.inputs:
               // A line that did not parse: nobody can say whose it was, so it
               // stays whole and goes where only administrators read.
               if (!all || !all.entryPointName) { event.Put("own_service", "unread"); return; }
-              // No router took the request: every decoy has one.
+              // No router took the request. On a public entry point only a
+              // visitor sends that (without a host name; every name has a
+              // router there), on the two inner ones only we do.
+              var inside = all.entryPointName === "traefik-local" || all.entryPointName === "traefik-oidc";
               var name = all.RouterName ? String(all.RouterName) : "";
               name = name.replace(/@[^@]*$/, "").replace(/^websecure-/, "").replace(/^conflicted-/, "");
-              var kind = name === "" ? "service" : (OWN.hasOwnProperty(name) ? OWN[name] : "");
+              var kind = name === "" ? (inside ? "service" : "") : (OWN.hasOwnProperty(name) ? OWN[name] : "");
               if (kind === "") { return; }
               var kept = {};
               KEEP.forEach(function (field) {
