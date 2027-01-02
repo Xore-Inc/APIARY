@@ -158,7 +158,9 @@ events and its incident records are both joined this way.
 
 A connection above one of the relay's limits is closed before the sensor is
 dialled. Its record has `"event":"refused"` and a `reason`, and no `via_port`, so
-the join never uses it
+the join never uses it. Behind the proxy the relay cannot name the visitor:
+there `portbridge-refused.json` gets one `"event":"refused_count"` record a minute
+with the reason and the number
 ([limits for a slow answer](../swarm/stacks/vps-portbridge/README.md#limits-for-a-slow-answer)).
 
 ## UDP: refresh lines

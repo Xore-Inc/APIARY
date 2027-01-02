@@ -11,8 +11,14 @@ under it.
 The issue is public, so it gives no amount and no sensor's name; both are in this
 host's journal: `journalctl -u apiary-watch@sensor-upload.service`.
 
+The amount and the number of runs are private: SENSOR_UPLOAD_MAX_MBIT (5 to 40, all
+sensors together) and SENSOR_UPLOAD_RUNS (2 to 6, in a row) in
+/etc/apiary/sensor-upload.conf, readable for the watch's user. Without a usable one
+this host makes its own and keeps it (own_limits.py). The amount belongs above the
+ceiling of ops/firewall/home-uplink-share.sh.
+
 Usage:
-  scripts/sensor-upload-watch.py [--max-mbit 6] [--runs 2] [--state FILE] [--dry-run]
+  scripts/sensor-upload-watch.py [--limits FILE] [--state FILE] [--dry-run]
       [--stack-prefix sensor- --stack-prefix canarytokens]
 """
 
@@ -29,12 +35,16 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+import own_limits
+
 LABEL = "sensor-upload-alarm"
 STACK_LABEL = "com.docker.stack.namespace"
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 # Two runs further apart than this say nothing about minutes: start again.
 LONGEST_GAP = 1800
 SHORTEST_GAP = 30
+MAX_MBIT, RUNS = "SENSOR_UPLOAD_MAX_MBIT", "SENSOR_UPLOAD_RUNS"
+RANGES = {MAX_MBIT: (5, 40), RUNS: (2, 6)}
 
 
 def fail(msg: str) -> None:
@@ -121,7 +131,7 @@ def open_alarm_issue() -> str:
     ).strip()
 
 
-def report(alarm: bool, runs: int) -> None:
+def report(alarm: bool) -> None:
     if not REPO:
         fail("GITHUB_REPOSITORY must be set")
     issue = open_alarm_issue()
@@ -133,7 +143,7 @@ def report(alarm: bool, runs: int) -> None:
             print(f"closed {LABEL} issue #{issue}")
         return
     body = (
-        f"At {now} the sensors together had sent more than the set amount in {runs} or more "
+        f"At {now} the sensors together had sent more than the set amount in several "
         "runs in a row. They share the line's upload with every other service.\n\n"
         "Which one it is and how much: `journalctl -u apiary-watch@sensor-upload.service` on the "
         'homeserver. What to do: docs/OPERATIONS.md, "Sensors send too much".\n'
@@ -166,13 +176,10 @@ def read_state(path: Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
-        "--max-mbit",
-        type=float,
-        default=6,
-        help="alarm above this many megabits per second, all sensors together",
-    )
-    ap.add_argument(
-        "--runs", type=int, default=2, help="alarm after this many runs in a row above it"
+        "--limits",
+        type=Path,
+        default=Path("/etc/apiary/sensor-upload.conf"),
+        help="private file with the amount and the number of runs",
     )
     ap.add_argument(
         "--stack-prefix",
@@ -187,6 +194,9 @@ def main() -> int:
     )
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
+    limits = own_limits.limits(
+        RANGES, own_limits.settings(args.limits), args.state.with_name("sensor-upload.own")
+    )
 
     try:
         containers = sent_now(tuple(args.stack_prefix or ("sensor-", "canarytokens")))
@@ -205,22 +215,22 @@ def main() -> int:
         print("no usable last run: this one is the baseline")
     else:
         total = sum(per_stack.values())
-        over = before.get("over", 0) + 1 if total > args.max_mbit else 0
+        over = before.get("over", 0) + 1 if total > limits[MAX_MBIT] else 0
         top = sorted(per_stack.items(), key=lambda x: -x[1])[:5]
         print(
-            f"{total:.2f} of {args.max_mbit:g} Mbit/s since the last run, {over} run(s) over: "
+            f"{total:.2f} Mbit/s since the last run, {over} run(s) over the set amount: "
             + ", ".join(f"{name} {mbit:.2f}" for name, mbit in top)
         )
     state = {"time": now, "over": over, "containers": containers}
     temporary = args.state.with_suffix(".tmp")
     temporary.write_text(json.dumps(state))
     temporary.replace(args.state)
-    if per_stack is None or 0 < over < args.runs:
+    if per_stack is None or 0 < over < limits[RUNS]:
         return 0
     if args.dry_run:
         print(f"dry run: {'alarm' if over else 'fine'}")
         return 0
-    report(over > 0, args.runs)
+    report(over > 0)
     return 0
 
 

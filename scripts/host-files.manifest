@@ -125,6 +125,7 @@ homeserver	/usr/local/libexec/apiary-watch/scripts/disk-usage-watch.py	scripts/d
 homeserver	/usr/local/libexec/apiary-watch/scripts/es-doc-count-watch.py	scripts/es-doc-count-watch.py
 homeserver	/usr/local/libexec/apiary-watch/scripts/feed-freshness-watch.py	scripts/feed-freshness-watch.py
 homeserver	/usr/local/libexec/apiary-watch/scripts/pcap-flow-watch.py	scripts/pcap-flow-watch.py
+homeserver	/usr/local/libexec/apiary-watch/scripts/own_limits.py	scripts/own_limits.py
 homeserver	/usr/local/libexec/apiary-watch/scripts/sensor-upload-watch.py	scripts/sensor-upload-watch.py
 homeserver	/usr/local/libexec/honeypot-cape/cape-inetsim.conf	Xore-Inc/apiary-sandbox:sandbox/cape/cape-inetsim.conf
 homeserver	/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh	Xore-Inc/apiary-sandbox:sandbox/bridge-isolation.sh

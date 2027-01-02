@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,17 +21,11 @@ import (
 // held back as well. What all such services may send together is bounded on the
 // sending side: ops/firewall/home-uplink-share.sh.
 //
-// Every limit is a setting of its own (README.md of the stack); 0 turns it off.
+// The ports are named in the stack file. The amounts are not: they come from
+// the private file TCP_SLOW_LIMITS_FILE (limits.go), within the ranges below.
 const (
-	slowPortsEnv     = "TCP_SLOW_PORTS"
-	slowRateEnv      = "TCP_SLOW_BYTES_PER_SECOND"
-	slowFirstEnv     = "TCP_SLOW_FIRST_BYTES"
-	slowVisitorEnv   = "TCP_SLOW_VISITOR_CONNECTIONS"
-	slowTotalEnv     = "TCP_SLOW_CONNECTIONS"
-	defaultSlowRate  = 4096
-	defaultSlowFirst = 16384
-	defaultVisitor   = 8
-	defaultSlowTotal = 64
+	slowPortsEnv  = "TCP_SLOW_PORTS"
+	slowBehindEnv = "TCP_SLOW_BEHIND_PROXY"
 
 	// The kernel doubles it and offers about half of that as the window.
 	slowReceiveBuffer = 16 << 10
@@ -45,9 +38,18 @@ const (
 
 	refusedVisitor = "visitor_connections"
 	refusedTotal   = "all_connections"
+
+	slowReportEvery = time.Minute
 )
 
-type slowVisitor struct {
+var (
+	slowRate    = limit{"TCP_SLOW_BYTES_PER_SECOND", 1024, 16384}
+	slowFirst   = limit{"TCP_SLOW_FIRST_BYTES", 4096, 131072}
+	slowVisitor = limit{"TCP_SLOW_VISITOR_CONNECTIONS", 2, 64}
+	slowTotal   = limit{"TCP_SLOW_CONNECTIONS", 8, 256}
+)
+
+type visitorShare struct {
 	open int
 	// What is left of the quick opening, refilled at the slow rate, so that
 	// coming back again and again does not bring a new one each time.
@@ -58,30 +60,17 @@ type slowVisitor struct {
 // slowPort is nil for a port that is not in TCP_SLOW_PORTS.
 type slowPort struct {
 	rate, first, perVisitor, total int
-	stall                          time.Duration
-	now                            func() time.Time
+	// Every connection comes from the proxy in front, which counts visitors.
+	behindProxy bool
+	stall       time.Duration
+	now         func() time.Time
 
 	mu       sync.Mutex
 	open     int
-	visitors map[string]*slowVisitor
+	visitors map[string]*visitorShare
 
 	// Connections turned away since report's last line.
 	overVisitor, overTotal atomic.Int64
-}
-
-// slowSetting reads one limit. A value that is no number keeps the default: a
-// typing error must not take a limit away.
-func slowSetting(name string, def int) int {
-	v := os.Getenv(name)
-	if v == "" {
-		return def
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n < 0 {
-		fmt.Fprintf(errOut, "portbridge: %s is not a number from 0 up, using %d\n", name, def)
-		return def
-	}
-	return n
 }
 
 func slowPortNames() []string {
@@ -92,14 +81,21 @@ func newSlowPort(port string) *slowPort {
 	if !slices.Contains(slowPortNames(), port) {
 		return nil
 	}
+	behindProxy := os.Getenv(slowBehindEnv) == "true"
+	wanted := []limit{slowRate, slowFirst, slowTotal}
+	if !behindProxy {
+		wanted = append(wanted, slowVisitor)
+	}
+	is := readLimits(wanted)
 	return &slowPort{
-		rate:       slowSetting(slowRateEnv, defaultSlowRate),
-		first:      slowSetting(slowFirstEnv, defaultSlowFirst),
-		perVisitor: slowSetting(slowVisitorEnv, defaultVisitor),
-		total:      slowSetting(slowTotalEnv, defaultSlowTotal),
-		stall:      slowStall,
-		now:        time.Now,
-		visitors:   map[string]*slowVisitor{},
+		rate:        is[slowRate.name],
+		first:       is[slowFirst.name],
+		perVisitor:  is[slowVisitor.name],
+		total:       is[slowTotal.name],
+		behindProxy: behindProxy,
+		stall:       slowStall,
+		now:         time.Now,
+		visitors:    map[string]*visitorShare{},
 	}
 }
 
@@ -123,29 +119,28 @@ func visitorKey(a net.Addr) string {
 }
 
 // admit takes a place for one connection, or says which limit has none left.
-func (p *slowPort) admit(key string) (*slowVisitor, string) {
+func (p *slowPort) admit(key string) (*visitorShare, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.perVisitor == 0 {
-		// Visitors are not told apart here, because something in front of the
-		// relay makes them all look like one: each connection is a visitor.
-		if p.total > 0 && p.open >= p.total {
+	if p.behindProxy {
+		// All visitors look like one here: each connection is a visitor.
+		if p.open >= p.total {
 			return nil, refusedTotal
 		}
 		p.open++
-		return &slowVisitor{open: 1, first: float64(p.first), at: p.now()}, ""
+		return &visitorShare{open: 1, first: float64(p.first), at: p.now()}, ""
 	}
 	v := p.visitors[key]
 	// His own limit first: it is the more exact reason.
 	if v != nil && v.open >= p.perVisitor {
 		return nil, refusedVisitor
 	}
-	if p.total > 0 && p.open >= p.total {
+	if p.open >= p.total {
 		return nil, refusedTotal
 	}
 	if v == nil {
 		p.forgetLocked()
-		v = &slowVisitor{first: float64(p.first), at: p.now()}
+		v = &visitorShare{first: float64(p.first), at: p.now()}
 		p.visitors[key] = v
 	}
 	v.open++
@@ -174,16 +169,19 @@ func (p *slowPort) refuse(reason string) {
 	}
 }
 
-// report writes one line for what was turned away since the last one. Where the
-// relay keeps no connection log, it is the only word on the reason.
-func (p *slowPort) report(addr string) {
+// report writes what was turned away since the last time, per limit: a line in
+// the relay's own log and a record without addresses in counts, if there is one.
+func (p *slowPort) report(r rule, counts *connLogger) {
 	visitor, total := p.overVisitor.Swap(0), p.overTotal.Swap(0)
-	if visitor+total > 0 {
-		fmt.Fprintf(errOut, "portbridge: tcp %s refused: %d %s, %d %s\n", addr, visitor, refusedVisitor, total, refusedTotal)
+	if visitor+total == 0 {
+		return
 	}
+	fmt.Fprintf(errOut, "portbridge: tcp port %s refused: %d %s, %d %s\n", r.listenPort, visitor, refusedVisitor, total, refusedTotal)
+	counts.logRefusedCount(r, refusedVisitor, visitor)
+	counts.logRefusedCount(r, refusedTotal, total)
 }
 
-func (p *slowPort) leave(v *slowVisitor) {
+func (p *slowPort) leave(v *visitorShare) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	v.open--
@@ -191,7 +189,7 @@ func (p *slowPort) leave(v *slowVisitor) {
 }
 
 // opening takes up to n bytes of the visitor's quick opening.
-func (p *slowPort) opening(v *slowVisitor, n int) int {
+func (p *slowPort) opening(v *visitorShare, n int) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
@@ -208,7 +206,7 @@ func (p *slowPort) opening(v *slowVisitor, n int) int {
 
 // copyAnswer hands the answer on: the opening at once, the rest slowly. Each
 // connection has a pace of its own between half the rate and the rate.
-func (p *slowPort) copyAnswer(client io.Writer, up io.Reader, v *slowVisitor) error {
+func (p *slowPort) copyAnswer(client io.Writer, up io.Reader, v *visitorShare) error {
 	buf := make([]byte, slowReceiveBuffer)
 	deadline, _ := client.(interface{ SetWriteDeadline(time.Time) error })
 	pass := func(n int) (int, error) {
@@ -222,13 +220,6 @@ func (p *slowPort) copyAnswer(client io.Writer, up io.Reader, v *slowVisitor) er
 			}
 		}
 		return n, err
-	}
-	if p.rate == 0 {
-		for {
-			if _, err := pass(len(buf)); err != nil {
-				return err
-			}
-		}
 	}
 	for {
 		want := p.opening(v, len(buf))
@@ -251,7 +242,7 @@ func (p *slowPort) copyAnswer(client io.Writer, up io.Reader, v *slowVisitor) er
 	}
 }
 
-func (p *slowPort) giveBack(v *slowVisitor, n int) {
+func (p *slowPort) giveBack(v *visitorShare, n int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	v.first += float64(n)
@@ -261,7 +252,7 @@ func (p *slowPort) giveBack(v *slowVisitor, n int) {
 // buffer is set before the connection is made, because the window is agreed then.
 func (p *slowPort) dialUpstream(target string) (net.Conn, error) {
 	d := net.Dialer{Timeout: 10 * time.Second}
-	if p != nil && p.rate > 0 {
+	if p != nil {
 		d.Control = func(_, _ string, c syscall.RawConn) error {
 			var setErr error
 			if err := c.Control(func(fd uintptr) {

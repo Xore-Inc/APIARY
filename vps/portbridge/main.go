@@ -59,7 +59,9 @@
 // comment for why this is two files, not one.
 //
 // TCP_SLOW_PORTS names TCP ports whose service answers without an end: the
-// answer is handed on slowly and the connections are bounded (slow.go).
+// answer is handed on slowly and the connections are bounded (slow.go), by the
+// amounts in the private file TCP_SLOW_LIMITS_FILE (limits.go). CONN_LOG_REFUSED
+// names a file that gets one record a minute with how many were turned away.
 //
 // `portbridge -healthcheck` (health.go, #3595) exits 0 only when this
 // container's PID 1 holds a listening socket for every RULES port.
@@ -263,6 +265,26 @@ func (c *connLogger) logRefused(r rule, src net.Addr, dst net.Addr, reason strin
 	c.logEvent("refused", true, r, src, dst, nil, reason)
 }
 
+// logRefusedCount records how many connections a limit turned away since the last
+// record. For a relay that cannot name the visitor, because a proxy is in front.
+func (c *connLogger) logRefusedCount(r rule, reason string, count int64) {
+	if c == nil || count == 0 {
+		return
+	}
+	lport, _ := strconv.Atoi(r.listenPort)
+	line, _ := json.Marshal(map[string]any{
+		"time":   time.Now().UTC().Format(time.RFC3339),
+		"sensor": "portbridge",
+		"event":  "refused_count",
+		"proto":  r.proto,
+		"port":   lport,
+		"target": r.target,
+		"reason": reason,
+		"count":  count,
+	})
+	c.write(line)
+}
+
 // logRefresh records that a UDP session is still carrying datagrams from src
 // through via. Same record as log, event "refresh", and no p0f lookup: the OS
 // guess belongs to the session's "connect" line, and a lookup per refresh
@@ -328,6 +350,10 @@ func (c *connLogger) logEvent(event string, withOS bool, r rule, src net.Addr, d
 		}
 	}
 	line, _ := json.Marshal(rec)
+	c.write(line)
+}
+
+func (c *connLogger) write(line []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.max > 0 && c.size >= c.max {
@@ -362,6 +388,7 @@ func main() {
 	}
 	cl := newConnLogger(os.Getenv("CONN_LOG"))
 	ul := newConnLogger(os.Getenv("CONN_LOG_UDP"))
+	refused := newConnLogger(os.Getenv("CONN_LOG_REFUSED"))
 	bh := newBlackhole(os.Getenv("BLACKHOLE_LIST"), os.Getenv("BLACKHOLE_MANUAL_LIST"))
 	warnUnknownSlowPorts(rules)
 
@@ -372,7 +399,7 @@ func main() {
 			defer wg.Done()
 			switch r.proto {
 			case "tcp":
-				serveTCP(listenIP, r, cl, bh)
+				serveTCP(listenIP, r, cl, refused, bh)
 			case "udp":
 				if r.proxy {
 					fmt.Fprintf(os.Stderr, "portbridge: PROXY protocol not supported for udp rule :%s — ignoring pp flag\n", r.listenPort)
@@ -387,7 +414,7 @@ func main() {
 	wg.Wait()
 }
 
-func serveTCP(ip string, r rule, cl *connLogger, bh *blackhole) {
+func serveTCP(ip string, r rule, cl, refused *connLogger, bh *blackhole) {
 	addr := net.JoinHostPort(ip, r.listenPort)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -398,8 +425,8 @@ func serveTCP(ip string, r rule, cl *connLogger, bh *blackhole) {
 	fmt.Fprintf(os.Stderr, "portbridge: tcp %s -> %s (proxy=%v, slow=%v)\n", addr, r.target, r.proxy, slow != nil)
 	if slow != nil {
 		go func() {
-			for range time.Tick(logThrottleInterval) {
-				slow.report(addr)
+			for range time.Tick(slowReportEvery) {
+				slow.report(r, refused)
 			}
 		}()
 	}

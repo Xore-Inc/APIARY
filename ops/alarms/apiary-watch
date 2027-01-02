@@ -37,10 +37,10 @@ case ${1:-} in
     ;;
   disk-usage) exec python3 scripts/disk-usage-watch.py --path /var --warn-percent 90 ;;
   sensor-upload)
-    # All sensors together, in Mbit/s, and for how many runs (watches.txt: every 5
-    # minutes) in a row. Above what home-uplink-share.sh lets through, so this means
-    # that the ceiling is gone or that a sensor outside its list sends a lot.
-    exec python3 scripts/sensor-upload-watch.py --max-mbit 6 --runs 2
+    # Above what home-uplink-share.sh lets through, so an alarm means that the ceiling
+    # is gone or that a sensor outside its list sends a lot. Amount and number of
+    # runs: /etc/apiary/sensor-upload.conf.
+    exec python3 scripts/sensor-upload-watch.py
     ;;
   compose-drift)
     # The script's default directory belongs to the deployment runner's account,

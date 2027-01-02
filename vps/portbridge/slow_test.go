@@ -47,6 +47,32 @@ func endless(t *testing.T) (addr string, sent, dialled *atomic.Int64) {
 	return ln.Addr().String(), sent, dialled
 }
 
+// setLimits writes the private file. What a test does not name is as wide as it
+// may be. A name that is no limit is set in the environment.
+func setLimits(t *testing.T, settings map[string]string) {
+	t.Helper()
+	is := map[string]string{}
+	for _, l := range []limit{slowRate, slowFirst, slowVisitor, slowTotal} {
+		is[l.name] = fmt.Sprint(l.max)
+	}
+	for name, v := range settings {
+		if _, ok := is[name]; ok {
+			is[name] = v
+		} else {
+			t.Setenv(name, v)
+		}
+	}
+	var text strings.Builder
+	for name, v := range is {
+		fmt.Fprintf(&text, "%s=%s\n", name, v)
+	}
+	path := filepath.Join(t.TempDir(), "limits")
+	if err := os.WriteFile(path, []byte(text.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(limitsFileEnv, path)
+}
+
 // slowRelay runs the real accept loop in front of target with the settings given.
 func slowRelay(t *testing.T, target string, settings map[string]string) (addr, logPath string) {
 	t.Helper()
@@ -57,12 +83,10 @@ func slowRelay(t *testing.T, target string, settings map[string]string) (addr, l
 	_, port, _ := net.SplitHostPort(probe.Addr().String())
 	probe.Close()
 	t.Setenv(slowPortsEnv, port)
-	for name, v := range settings {
-		t.Setenv(name, v)
-	}
+	setLimits(t, settings)
 	logPath = filepath.Join(t.TempDir(), "conn.json")
 	cl := newConnLogger(logPath)
-	go serveTCP("127.0.0.1", rule{proto: "tcp", listenPort: port, target: target}, cl, newBlackhole(""))
+	go serveTCP("127.0.0.1", rule{proto: "tcp", listenPort: port, target: target}, cl, nil, newBlackhole(""))
 	addr = net.JoinHostPort("127.0.0.1", port)
 	for range 100 {
 		if c, err := net.Dial("tcp", addr); err == nil {
@@ -115,14 +139,14 @@ func refusals(t *testing.T, path string) (out []map[string]any) {
 // back too, not only the visitor.
 func TestSlowPortHoldsTheAnswerAndTheService(t *testing.T) {
 	target, sent, _ := endless(t)
-	addr, _ := slowRelay(t, target, map[string]string{slowRateEnv: "8192", slowFirstEnv: "4096"})
+	addr, _ := slowRelay(t, target, map[string]string{slowRate.name: "7000", slowFirst.name: "5000"})
 	before := sent.Load()
 	got, closed := readFor(dialFrom(t, "127.0.0.2", addr), 3*time.Second)
 	if closed {
 		t.Fatal("the connection was ended")
 	}
-	// Opening, 3 s at 8192 at most and one piece; at least half the rate.
-	if got < 4096+3*4096/2 || got > 4096+3*8192+slowPiece {
+	// Opening, 3 s at 7000 at most and one piece; at least half the rate.
+	if got < 5000+3*3500/2 || got > 5000+3*7000+slowPiece {
 		t.Fatalf("visitor got %d bytes in 3 s", got)
 	}
 	// Loopback buffers: the relay's receive buffer and the service's send buffer.
@@ -131,26 +155,26 @@ func TestSlowPortHoldsTheAnswerAndTheService(t *testing.T) {
 	}
 }
 
-// Each setting changes what happens, and 0 turns its limit off.
+// Each setting changes what happens.
 func TestSlowPortRateSetting(t *testing.T) {
 	target, _, _ := endless(t)
 	measure := func(rate string) int64 {
-		addr, _ := slowRelay(t, target, map[string]string{slowRateEnv: rate, slowFirstEnv: "0"})
-		n, _ := readFor(dialFrom(t, "127.0.0.2", addr), 1500*time.Millisecond)
-		return n
+		addr, _ := slowRelay(t, target, map[string]string{slowRate.name: rate, slowFirst.name: "5000"})
+		n, _ := readFor(dialFrom(t, "127.0.0.2", addr), 2*time.Second)
+		return n - 5000
 	}
-	slow, quick, off := measure("2000"), measure("40000"), measure("0")
-	if slow > 2000*2+slowPiece || quick < 4*slow || off < 1<<20 {
-		t.Fatalf("rates gave %d, %d and %d bytes", slow, quick, off)
+	slow, quick := measure("1100"), measure("16000")
+	if slow > 1100*2+slowPiece || quick < 4*slow {
+		t.Fatalf("rates gave %d and %d bytes", slow, quick)
 	}
 }
 
 func TestSlowPortFirstBytesSetting(t *testing.T) {
 	target, _, _ := endless(t)
-	for _, first := range []int64{0, 32768} {
-		addr, _ := slowRelay(t, target, map[string]string{slowRateEnv: "1000", slowFirstEnv: fmt.Sprint(first)})
+	for _, first := range []int64{5000, 50000} {
+		addr, _ := slowRelay(t, target, map[string]string{slowRate.name: "1100", slowFirst.name: fmt.Sprint(first)})
 		got, _ := readFor(dialFrom(t, "127.0.0.2", addr), 400*time.Millisecond)
-		if got < first || got > first+2*slowPiece {
+		if got < first-slowPiece || got > first+2*slowPiece {
 			t.Fatalf("opening of %d gave %d bytes", first, got)
 		}
 	}
@@ -159,7 +183,7 @@ func TestSlowPortFirstBytesSetting(t *testing.T) {
 // Coming back does not bring a new quick opening each time.
 func TestSlowPortReconnectsShareOneOpening(t *testing.T) {
 	target, _, _ := endless(t)
-	addr, _ := slowRelay(t, target, map[string]string{slowRateEnv: "1000", slowFirstEnv: "16384"})
+	addr, _ := slowRelay(t, target, map[string]string{slowRate.name: "1100", slowFirst.name: "20000"})
 	var total int64
 	for range 10 {
 		c := dialFrom(t, "127.0.0.2", addr)
@@ -169,10 +193,10 @@ func TestSlowPortReconnectsShareOneOpening(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	// One opening, its refill in this time and one piece per visit.
-	if total > 16384+3000+10*slowPiece {
+	if total > 20000+3300+10*slowPiece {
 		t.Fatalf("ten visits took %d bytes", total)
 	}
-	if other, _ := readFor(dialFrom(t, "127.0.0.3", addr), 200*time.Millisecond); other < 16384 {
+	if other, _ := readFor(dialFrom(t, "127.0.0.3", addr), 200*time.Millisecond); other < 20000-slowPiece {
 		t.Fatalf("another visitor's opening was %d bytes", other)
 	}
 }
@@ -181,7 +205,7 @@ func TestSlowPortReconnectsShareOneOpening(t *testing.T) {
 // reason and never reaches the service; a place comes back when somebody leaves.
 func TestSlowPortPlaces(t *testing.T) {
 	target, _, dialled := endless(t)
-	addr, logPath := slowRelay(t, target, map[string]string{slowVisitorEnv: "3", slowTotalEnv: "5"})
+	addr, logPath := slowRelay(t, target, map[string]string{slowVisitor.name: "3", slowTotal.name: "8"})
 	time.Sleep(200 * time.Millisecond)
 	before := dialled.Load()
 	var greedy []net.Conn
@@ -195,16 +219,16 @@ func TestSlowPortPlaces(t *testing.T) {
 	if n, closed := readFor(dialFrom(t, "127.0.0.2", addr), 2*time.Second); n != 0 || !closed {
 		t.Fatalf("fourth connection of one address got %d bytes, closed=%v", n, closed)
 	}
-	for _, source := range []string{"127.0.0.3", "127.0.0.4"} {
+	for _, source := range []string{"127.0.0.3", "127.0.0.4", "127.0.0.6", "127.0.0.7", "127.0.0.8"} {
 		if n, closed := readFor(dialFrom(t, source, addr), 200*time.Millisecond); n == 0 || closed {
 			t.Fatalf("%s found no place beside one greedy address", source)
 		}
 	}
 	if n, closed := readFor(dialFrom(t, "127.0.0.5", addr), 2*time.Second); n != 0 || !closed {
-		t.Fatalf("sixth connection got %d bytes, closed=%v", n, closed)
+		t.Fatalf("ninth connection got %d bytes, closed=%v", n, closed)
 	}
-	if got := dialled.Load() - before; got != 5 {
-		t.Fatalf("service was dialled %d times, want 5", got)
+	if got := dialled.Load() - before; got != 8 {
+		t.Fatalf("service was dialled %d times, want 8", got)
 	}
 	recs := refusals(t, logPath)
 	if len(recs) != 2 || recs[0]["reason"] != refusedVisitor || recs[0]["src_ip"] != "127.0.0.2" ||
@@ -229,7 +253,7 @@ func TestSlowPortStalledVisitorLeaves(t *testing.T) {
 	a, b := net.Pipe() // no buffer: a write waits for the reader
 	defer a.Close()
 	defer b.Close()
-	p := &slowPort{rate: 1000, first: 1000, stall: 50 * time.Millisecond, now: time.Now, visitors: map[string]*slowVisitor{}}
+	p := &slowPort{rate: 1000, first: 1000, perVisitor: 1, total: 1, stall: 50 * time.Millisecond, now: time.Now, visitors: map[string]*visitorShare{}}
 	v, _ := p.admit("x")
 	done := make(chan error, 1)
 	go func() { done <- p.copyAnswer(a, strings.NewReader(strings.Repeat("x", 9000)), v) }()
@@ -243,15 +267,14 @@ func TestSlowPortStalledVisitorLeaves(t *testing.T) {
 	}
 }
 
-// Behind a proxy every connection comes from one address: with the limit per
-// visitor at 0 they neither share an opening nor crowd each other out.
+// Behind a proxy every connection comes from one address: they neither share an opening nor crowd each other out.
 func TestSlowPortWithoutVisitors(t *testing.T) {
 	target, _, _ := endless(t)
 	addr, _ := slowRelay(t, target, map[string]string{
-		slowRateEnv: "1000", slowFirstEnv: "8192", slowVisitorEnv: "0", slowTotalEnv: "12",
+		slowRate.name: "1100", slowFirst.name: "9000", slowVisitor.name: "2", slowTotal.name: "12", slowBehindEnv: "true",
 	})
 	for i := range 12 {
-		if n, closed := readFor(dialFrom(t, "127.0.0.2", addr), 150*time.Millisecond); n < 8192 || closed {
+		if n, closed := readFor(dialFrom(t, "127.0.0.2", addr), 150*time.Millisecond); n < 9000-slowPiece || closed {
 			t.Fatalf("connection %d got %d bytes, closed=%v", i, n, closed)
 		}
 	}
@@ -264,7 +287,7 @@ func TestSlowPortWithoutVisitors(t *testing.T) {
 func TestSlowPortReportsRefusals(t *testing.T) {
 	log := captureErrOut(t)
 	target, _, _ := endless(t)
-	p := &slowPort{rate: 1000, perVisitor: 1, total: 1, stall: time.Second, now: time.Now, visitors: map[string]*slowVisitor{}}
+	p := &slowPort{rate: 1000, perVisitor: 1, total: 1, stall: time.Second, now: time.Now, visitors: map[string]*visitorShare{}}
 	p.admit("somebody")
 	for _, same := range []bool{true, false, false} {
 		if same {
@@ -273,15 +296,25 @@ func TestSlowPortReportsRefusals(t *testing.T) {
 		client, _ := tcpPair(t)
 		pipeTCP(client, rule{proto: "tcp", target: target}, nil, p)
 	}
-	p.report("x:1")
-	p.report("x:1")
+	path := filepath.Join(t.TempDir(), "refused.json")
+	counts, r := newConnLogger(path), rule{proto: "tcp", listenPort: "8084", target: "x:1"}
+	p.report(r, counts)
+	p.report(r, counts)
 	if out := fmt.Sprint(log()); strings.Count(out, "refused:") != 1 || !strings.Contains(out, "0 visitor_connections, 3 all_connections") {
 		t.Fatalf("log: %q", out)
+	}
+	data, _ := os.ReadFile(path)
+	var rec map[string]any
+	if err := json.Unmarshal(data, &rec); err != nil {
+		t.Fatalf("want one record, got %q", data)
+	}
+	if rec["event"] != "refused_count" || rec["count"] != 3.0 || rec["reason"] != refusedTotal || rec["port"] != 8084.0 || rec["src_ip"] != nil {
+		t.Fatalf("record: %v", rec)
 	}
 }
 
 func TestSlowPortTableIsBounded(t *testing.T) {
-	p := &slowPort{rate: 1, first: 1, perVisitor: 1, now: time.Now, visitors: map[string]*slowVisitor{}}
+	p := &slowPort{rate: 1, first: 1, perVisitor: 1, total: 2, now: time.Now, visitors: map[string]*visitorShare{}}
 	held, _ := p.admit("stays")
 	for i := range 3 * slowVisitors {
 		v, _ := p.admit(fmt.Sprint(i))
@@ -295,23 +328,66 @@ func TestSlowPortTableIsBounded(t *testing.T) {
 	}
 }
 
-func TestSlowPortNamedPortsAndBadValues(t *testing.T) {
+func TestSlowPortNamedPorts(t *testing.T) {
 	log := captureErrOut(t)
 	t.Setenv(slowPortsEnv, "8080, 9999")
-	t.Setenv(slowRateEnv, "4k")
-	t.Setenv(slowTotalEnv, "-1")
+	setLimits(t, map[string]string{slowRate.name: "1111", slowTotal.name: "22"})
 	if newSlowPort("80") != nil || newSlowPort("808") != nil {
 		t.Fatal("a port that is not named is limited")
 	}
-	p := newSlowPort("8080")
-	if p == nil || p.rate != defaultSlowRate || p.total != defaultSlowTotal {
-		t.Fatalf("a typing error changed a limit: %+v", p)
+	if p := newSlowPort("8080"); p == nil || p.rate != 1111 || p.total != 22 {
+		t.Fatalf("settings not taken: %+v", p)
 	}
 	warnUnknownSlowPorts([]rule{{proto: "tcp", listenPort: "8080"}, {proto: "udp", listenPort: "9999"}})
-	out := fmt.Sprint(log())
-	if !strings.Contains(out, slowRateEnv) || !strings.Contains(out, slowTotalEnv) ||
-		!strings.Contains(out, `"9999"`) || strings.Contains(out, `"8080"`) {
+	if out := fmt.Sprint(log()); !strings.Contains(out, `"9999"`) || strings.Contains(out, `"8080"`) {
 		t.Fatalf("log: %q", out)
+	}
+}
+
+// A missing or impossible value is named without its number, and replaced by one
+// this installation made up once and keeps. There is never no limit.
+func TestLimitsOfThisInstallation(t *testing.T) {
+	log := captureErrOut(t)
+	t.Setenv(slowPortsEnv, "8080")
+	dir := t.TempDir()
+	t.Setenv(ownFileEnv, filepath.Join(dir, "own"))
+	setLimits(t, map[string]string{slowRate.name: "99999999", slowFirst.name: "4k", slowVisitor.name: "0", slowTotal.name: ""})
+	first := newSlowPort("8080")
+	for l, got := range map[limit]int{slowRate: first.rate, slowFirst: first.first, slowVisitor: first.perVisitor, slowTotal: first.total} {
+		if got < l.min || got > l.min+(l.max-l.min)/4 {
+			t.Errorf("%s: own value %d is not in the lower quarter of its range", l.name, got)
+		}
+	}
+	out := fmt.Sprint(log())
+	for _, l := range []limit{slowRate, slowFirst, slowVisitor, slowTotal} {
+		if strings.Count(out, l.name) != 1 {
+			t.Errorf("%s is not named once: %q", l.name, out)
+		}
+	}
+	if strings.Contains(out, "99999999") || strings.Contains(out, fmt.Sprint(first.first)) {
+		t.Errorf("a value is in the log: %q", out)
+	}
+	again := newSlowPort("8080")
+	if again.rate != first.rate || again.first != first.first || again.perVisitor != first.perVisitor || again.total != first.total {
+		t.Error("the next start made other values")
+	}
+	if info, err := os.Stat(filepath.Join(dir, "own")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("own values: %v %v", info, err)
+	}
+	other := 0
+	for i := range 5 {
+		t.Setenv(ownFileEnv, filepath.Join(dir, fmt.Sprint(i)))
+		if newSlowPort("8080").first != first.first {
+			other++
+		}
+	}
+	if other == 0 {
+		t.Error("every installation has the same value")
+	}
+	// Nowhere to keep them: still limited, and it says so.
+	t.Setenv(ownFileEnv, filepath.Join(dir, "none", "own"))
+	if p := newSlowPort("8080"); p.rate > slowRate.max || p.total > slowTotal.max || !strings.Contains(fmt.Sprint(log()), "cannot be kept") {
+		t.Error("no limit, or silent, without a place to keep the values")
 	}
 }
 
@@ -338,7 +414,7 @@ func TestOtherPortsStayQuick(t *testing.T) {
 	go acceptLoop(front, "test", func(c net.Conn) { go pipeTCP(c, rule{proto: "tcp", target: target}, nil, newSlowPort("2")) },
 		acceptOptions{backoffMin: time.Millisecond, backoffMax: time.Second})
 	var crowd sync.WaitGroup
-	for range defaultVisitor {
+	for range 8 {
 		c := dialFrom(t, "127.0.0.2", slowAddr)
 		crowd.Go(func() { readFor(c, time.Second) })
 	}

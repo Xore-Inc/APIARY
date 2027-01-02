@@ -800,9 +800,10 @@ http:
     # proxy added (entrypoint `websecure`, trustedIPs), never one he wrote
     # himself; visitors without one share a single count. All visitors together
     # and the speed: the relay behind it (swarm/stacks/vps-edge, `hellpot`).
+    # The number is private, scripts/render-traefik-dynamic.py puts it in.
     slow-answer-visitor:
       inFlightReq:
-        amount: 8
+        amount: SLOW_ANSWER_VISITOR_CONNECTIONS
         sourceCriterion:
           ipStrategy:
             depth: 1

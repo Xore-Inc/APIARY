@@ -825,9 +825,14 @@ Host basics (security updates, file integrity, malware scan, password rules):
 ## Sensors send too much
 
 Every five minutes `apiary-watch@sensor-upload` adds up what the sensors'
-containers have sent. Above 6 Mbit/s in two runs in a row it opens a
-`sensor-upload-alarm` issue, which closes itself. Both values are in
-`ops/alarms/apiary-watch`. To see which sensor it is, and whether the ceiling for
+containers have sent. Above a set amount in several runs in a row it opens a
+`sensor-upload-alarm` issue, which closes itself. Both values are private, in
+`/etc/apiary/sensor-upload.conf` on the homeserver (root:xore 0640):
+`SENSOR_UPLOAD_MAX_MBIT` (5 to 40, above the ceiling) and `SENSOR_UPLOAD_RUNS` (2 to
+6). The ceiling's own rate is `UPLINK_SHARE_KBIT` (500 to 10000) in
+`/etc/apiary/uplink-share.conf` (root 0600), applied with
+`sudo systemctl reload home-uplink-share`. A missing value is named in the unit's
+journal and replaced by one this host makes up and keeps. To see which sensor it is, and whether the ceiling for
 endless answers is in place, on the homeserver:
 
 ```bash

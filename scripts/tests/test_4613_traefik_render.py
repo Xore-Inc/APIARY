@@ -19,6 +19,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 SCRIPT = ROOT / "scripts" / "render-traefik-dynamic.py"
 TEMPLATE = ROOT / "vps" / "traefik" / "dynamic.yml"
 spec = importlib.util.spec_from_file_location("render_traefik_dynamic", SCRIPT)

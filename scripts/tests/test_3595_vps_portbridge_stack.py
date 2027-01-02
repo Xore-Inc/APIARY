@@ -53,7 +53,9 @@ class VpsPortbridgeStackTest(unittest.TestCase):
         self.assertNotIn("PUBLIC_IP", settings)
         self.assertEqual(settings["PUBLIC_IP_FILE"], "/run/secrets/public_ip")
         self.assertTrue(settings["RULES"])
-        self.assertEqual([s["source"] for s in SS["portbridge"]["secrets"]], ["public_ip"])
+        self.assertEqual(
+            [s["source"] for s in SS["portbridge"]["secrets"]], ["public_ip", "slow_limits"]
+        )
         self.assertEqual(
             SS["portbridge"]["healthcheck"]["test"], ["CMD", "/portbridge", "-healthcheck"]
         )
@@ -77,6 +79,7 @@ class VpsPortbridgeStackTest(unittest.TestCase):
             {
                 "p0f-api-socket": {"external": True, "name": "vps_p0f-api-socket"},
                 "blackhole": {"external": True, "name": "vps_portbridge-blackhole"},
+                "slow": {},
             },
         )
 

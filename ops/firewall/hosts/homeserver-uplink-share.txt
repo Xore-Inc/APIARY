@@ -1,8 +1,5 @@
-# What services without an end to their answer may send into the tunnel
-# (home-uplink-share.sh).
-# All listed ports together, in kilobits per second.
-rate 4000
-# Published ports that share it.
+# What services without an end to their answer may send into the tunnel together
+# (home-uplink-share.sh): their published ports. The rate is private.
 # sensor-hellpot
 tcp 8080
 tcp 8090

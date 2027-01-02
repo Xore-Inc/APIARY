@@ -104,22 +104,31 @@ services:
   # Not a socat: an answer without an end, so the relay with the limits for it
   # (../vps-portbridge/README.md, "Limits for a slow answer"). Every connection
   # comes from Traefik here, so the share of one visitor is Traefik's:
-  # `slow-answer-visitor` in vps/traefik/dynamic.yml. Traefik hands an answer on in
-  # pieces of 32 KB, so the opening is a little more than one of them, and the
-  # rate higher with fewer places, or the visitor would see nothing for too long.
+  # `slow-answer-visitor` in vps/traefik/dynamic.yml. Root without capabilities:
+  # the log directory is root's.
   hellpot:
     image: ghcr.io/xore-inc/honeypot-vps-portbridge@sha256:cca9079202566da98183a696572877b204b5c0b17edceaafe4cc2296bca1c154
-    user: "65534:65534"
+    user: "0:0"
     read_only: true
     cap_drop: [ALL]
     deploy: *deploy
     environment:
       RULES: tcp:8084:10.8.0.2:8090
       TCP_SLOW_PORTS: "8084"
-      TCP_SLOW_BYTES_PER_SECOND: "8192"
-      TCP_SLOW_FIRST_BYTES: "36864"
-      TCP_SLOW_VISITOR_CONNECTIONS: "0"
-      TCP_SLOW_CONNECTIONS: "16"
+      TCP_SLOW_BEHIND_PROXY: "true"
+      TCP_SLOW_LIMITS_FILE: /run/secrets/slow_limits
+      TCP_SLOW_OWN_FILE: /slow/own
+      CONN_LOG_REFUSED: /logs/portbridge/portbridge-refused.json
+      LOG_MAX_BYTES: "8388608"
+    secrets:
+      - {source: slow_limits, target: slow_limits, mode: 0400}
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/portbridge
+        target: /logs/portbridge
+      - type: volume
+        source: slow
+        target: /slow
     networks:
       proxy:
         aliases: [socat-hp-hellpot]
@@ -308,3 +317,12 @@ networks:
         - subnet: 10.200.62.0/24
     driver_opts:
       com.docker.network.driver.mtu: "1310"
+
+volumes:
+  # The relay's own amounts for `hellpot`, where the secret names none.
+  slow: {}
+
+secrets:
+  slow_limits:
+    external: true
+    name: vps-edge_slow_limits_v1
