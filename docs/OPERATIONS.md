@@ -617,7 +617,9 @@ marked and dated: `feed.state: outdated`, `feed.outdated_verdict` (no `feed.verd
 and `feed.expires_at`, and in the roll-up `apiary.reputation.outdated.{level,sources,count}`.
 `apiary.reputation.{level,sources,count}` beside it hold current answers only (so a
 count of `level: malicious` takes no outdated one), and no `benign` level is written
-over an outdated warning. An outdated "clean" answer is left out. The reputation
+over an outdated warning. An outdated "clean" answer is left out. "Past" is judged when the
+event is first tagged (`apiary.reputation.judged_at`), so a later update of a stored event
+does not age its answers. The reputation
 pages differ here: their level counts an outdated warning and says it is outdated.
 
 A list is replaced only by a whole and believable answer. A MISP refresh in which one

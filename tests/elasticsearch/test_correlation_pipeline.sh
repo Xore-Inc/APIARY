@@ -216,6 +216,7 @@ def check(ok, label, detail=""):
     print(f"ok - {label}")
 rep = {n: d.get("apiary", {}).get("reputation") for n, d in docs.items()}
 entries = {n: {e["feed"]["name"]: e["feed"] for e in d.get("threat", {}).get("enrichments", [])} for n, d in docs.items()}
+check(all(r.pop("judged_at", None) for r in rep.values() if r), "every tagged event says when it was judged")
 past = {"level": "malicious", "sources": ["abuseipdb"], "count": 1}
 check(rep["9"] == {"level": "suspicious", "sources": ["greynoise", "internetdb"], "count": 2, "outdated": past}, "current answers alone make the level; an outdated warning stands apart", str(rep["9"]))
 old = entries["9"]["abuseipdb"]
@@ -239,5 +240,31 @@ types = {name: next(iter(f["mapping"].values()))["type"] for index in json.load(
 want = {"apiary.reputation.outdated.level": "keyword", "threat.enrichments.feed.state": "keyword", "threat.enrichments.feed.outdated_verdict": "keyword", "threat.enrichments.feed.expires_at": "date"}
 sys.exit(0 if types == want else f"FAIL: field types {types}")' || fail "the new fields are not mapped by the template"
 pass "the template maps the new fields"
+
+# A worker that updates a stored event runs it through the pipeline again. An
+# answer is judged at the time the event was tagged, not at the time of that run.
+soon="$(python3 -c 'import datetime as d; print((d.datetime.now(d.UTC) + d.timedelta(seconds=8)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+reload_rows() { # expires_at of the one answer
+  rep_row abuseipdb 13 malicious "$1" |
+    curl -fsS -X POST "$es_url/_bulk?refresh=true" -H 'Content-Type: application/x-ndjson' --data-binary @- | grep -q '"errors":false' ||
+    fail "reputation row did not load"
+  while read -r p; do
+    curl -fsS -X POST "$es_url/_enrich/policy/$p/_execute?wait_for_completion=true" >/dev/null || fail "enrich policy $p did not execute"
+  done <"$tmp/policies"
+}
+event13() { curl -fsS "$es_url/honeypot-v2-reptest/_search?q=source.ip:%22203.0.113.13%22" |
+  python3 -c 'import json,sys; s=json.load(sys.stdin)["hits"]["hits"][0]["_source"]; print(json.dumps([s["threat"]["enrichments"], s["apiary"]["reputation"]], sort_keys=True))'; }
+reload_rows "$soon"
+curl -fsS -X POST "$es_url/honeypot-v2-reptest/_doc?refresh=true" -H 'Content-Type: application/json' \
+  -d '{"@timestamp": "2026-12-04T10:00:00Z", "honeypot": {"sensor": "cowrie", "src_ip": "203.0.113.13"}}' >/dev/null || fail "event 13 was not stored"
+first="$(event13)"
+grep -q '"level": "malicious"' <<<"$first" && ! grep -q outdated <<<"$first" || fail "event 13 was not tagged as current: $first"
+sleep 10
+curl -fsS -X POST "$es_url/honeypot-v2-reptest/_update_by_query?refresh=true&conflicts=proceed" -H 'Content-Type: application/json' \
+  -d '{"query": {"term": {"source.ip": "203.0.113.13"}}, "script": {"source": "ctx._source.source.as = [\"type\": \"scanner\"]"}}' |
+  grep -q '"updated":1' || fail "event 13 was not updated"
+again="$(event13)"
+[[ "$again" == "$first" ]] || fail "a later update changed the tags of a stored event: $again (were $first)"
+pass "a later update of a stored event keeps its answers as they were judged"
 echo
 echo "all correlation pipeline tests passed"
