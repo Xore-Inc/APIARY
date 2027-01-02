@@ -11,7 +11,7 @@
 services:
   mirror:
     # Pinned to 3.1.4 on purpose: 3.1.2 served empty blobs (#4497).
-    image: registry:3.1.4@sha256:638d463b27fba27db23aede408d3460dbf887a5062d5035d05cfeea5505df1e7
+    image: ghcr.io/xore-inc/base-registry:3.1.4@sha256:a76b320d82e87f445bb45c3b8cf18beaa87ccef59db9ef116f12d01669c84e3f
     labels:
       # scripts/github-ci-runner/registry-mirror-watch.sh finds the task by this.
       apiary.ci-mirror: hub
