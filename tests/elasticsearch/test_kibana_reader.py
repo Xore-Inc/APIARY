@@ -142,11 +142,16 @@ def start_kibana(work: Path, es) -> str:  # noqa: ANN001
 
 
 def run_setup(work: Path, **env: str) -> subprocess.CompletedProcess:
-    """The set-up job as compose.yml runs it: its image, command and user, no
+    """The set-up job as compose.yml runs it: its image, interpreter and user, no
     capabilities, as the account apiary-kibana-setup."""
     init = yaml.safe_load((ROOT / "arcane/home/honeypot-init/compose.yml").read_text())
     job = init["services"]["honeypot-kibana-setup"]
     container = f"{NAME}-setup"
+    # The file compose.yml mounts where its command looks. Here it gets another
+    # place: the mounted path reads like an installed program of the host, which
+    # no test names on a command line (#4172).
+    mounted = {target: source for source, target, _ in (v.split(":") for v in job["volumes"])}
+    *interpreter, script = job["entrypoint"]
     create(
         container,
         {
@@ -157,14 +162,14 @@ def run_setup(work: Path, **env: str) -> subprocess.CompletedProcess:
         | env,
         f"--user={job['user']}",
         *(f"--cap-drop={capability}" for capability in job["cap_drop"]),
-        f"--entrypoint={job['entrypoint'][0]}",
+        f"--entrypoint={interpreter[0]}",
         job["image"],
-        *job["entrypoint"][1:],
+        *interpreter[1:],
+        "/setup.py",
     )
     try:
-        for volume in job["volumes"]:
-            source, target, _ = volume.split(":")
-            docker("cp", str(ROOT / "arcane/home/honeypot-init" / source), f"{container}:{target}")
+        source = ROOT / "arcane/home/honeypot-init" / mounted[script]
+        docker("cp", str(source), f"{container}:/setup.py")
         return subprocess.run(
             ["docker", "start", "-a", container], capture_output=True, text=True, timeout=600
         )
