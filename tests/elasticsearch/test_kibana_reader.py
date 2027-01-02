@@ -4,7 +4,7 @@
 Kibana is behind the sign-in gateway, and everybody it lets through is the
 account apiary-kibana-viewer. This starts the Elasticsearch and the Kibana of
 the stack files with the repository's roles, installs the views with
-honeypot-kibana-setup.sh and opens Kibana the way a browser does, without
+honeypot-kibana-setup.py and opens Kibana the way a browser does, without
 credentials of its own. Then
 
   - Discover, the installed searches and dashboards, saving a view and
@@ -36,7 +36,6 @@ from pathlib import Path
 import yaml
 from test_role_privileges import ROOT, Unmeasured, docker, provisioned, unmeasured
 
-SETUP = ROOT / "arcane/home/honeypot-init/analysis/honeypot-kibana-setup.sh"
 NAME = f"kibana-reader-test-{os.getpid()}"
 VIEWS = {
     "discover_v2": ("show", "save"),
@@ -142,8 +141,11 @@ def start_kibana(work: Path, es) -> str:  # noqa: ANN001
     raise Unmeasured("Kibana never became available")
 
 
-def install_views(work: Path) -> None:
+def run_setup(work: Path, **env: str) -> subprocess.CompletedProcess:
+    """The set-up job as compose.yml runs it: its image, command and user, no
+    capabilities, as the account apiary-kibana-setup."""
     init = yaml.safe_load((ROOT / "arcane/home/honeypot-init/compose.yml").read_text())
+    job = init["services"]["honeypot-kibana-setup"]
     container = f"{NAME}-setup"
     create(
         container,
@@ -151,19 +153,28 @@ def install_views(work: Path) -> None:
             "KIBANA_URL": "http://kibana:5601",
             "KIBANA_USERNAME": "apiary-kibana-setup",
             "KIBANA_PASSWORD": (work / "users/apiary-kibana-setup.pass").read_text().strip(),
-        },
-        "--entrypoint=sh",
-        init["services"]["honeypot-kibana-setup"]["image"],
-        "/setup.sh",
+        }
+        | env,
+        f"--user={job['user']}",
+        *(f"--cap-drop={capability}" for capability in job["cap_drop"]),
+        f"--entrypoint={job['entrypoint'][0]}",
+        job["image"],
+        *job["entrypoint"][1:],
     )
     try:
-        docker("cp", str(SETUP), f"{container}:/setup.sh")
-        done = subprocess.run(
-            ["docker", "start", "-a", container], capture_output=True, text=True, timeout=300
+        for volume in job["volumes"]:
+            source, target, _ = volume.split(":")
+            docker("cp", str(ROOT / "arcane/home/honeypot-init" / source), f"{container}:{target}")
+        return subprocess.run(
+            ["docker", "start", "-a", container], capture_output=True, text=True, timeout=600
         )
-        check(done.returncode == 0, "the views are installed", done.stderr[-300:])
     finally:
         subprocess.run(["docker", "rm", "-fv", container], capture_output=True)
+
+
+def install_views(work: Path) -> None:
+    done = run_setup(work)
+    check(done.returncode == 0, "the views are installed", done.stderr[-300:])
 
 
 def main() -> int:

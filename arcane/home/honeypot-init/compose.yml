@@ -285,10 +285,12 @@ services:
 
   honeypot-kibana-setup:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-curl:8.24.0@sha256:24c6ddbfa9414ca12f3d959d98cb1b079783eb3f77871980768342d6b00f564e
+    image: ghcr.io/xore-inc/base-python:3.15-alpine@sha256:77a06633038b2dcf630304fadedb32e9bfa1ddb6bacc8f9adb11695088621913
     container_name: hp-honeypot-kibana-setup
     restart: no
-    entrypoint: ["sh", "/usr/local/bin/honeypot-kibana-setup.sh"]
+    entrypoint: ["python3", "-I", "/usr/local/bin/honeypot-kibana-setup.py"]
+    # The image's default is root; this job needs nothing of it.
+    user: "65534:65534"
     environment:
       # #3596: Kibana is a swarm stack with a host-mode port; the local
       # container reaches it on the hub address (home-swarm-host-guard lets
@@ -299,15 +301,15 @@ services:
       - KIBANA_USERNAME=${KIBANA_SETUP_USERNAME:-}
       - KIBANA_PASSWORD=${KIBANA_SETUP_PASSWORD:-}
     volumes:
-      - ./analysis/honeypot-kibana-setup.sh:/usr/local/bin/honeypot-kibana-setup.sh:ro
+      - ./analysis/honeypot-kibana-setup.py:/usr/local/bin/honeypot-kibana-setup.py:ro
     networks: [honeynet]
     depends_on:
       elasticsearch-setup:
         condition: service_completed_successfully
     # #3045 (#2825 repointed here on closure): measured, not assumed.
     # Mounts nothing but its own read-only script; every effect is over
-    # the network (curl against Kibana). A full real run against the
-    # live stack completed cleanly with cap_drop: ALL and no cap_add.
+    # the network (requests to Kibana). tests/elasticsearch/test_kibana_setup.py
+    # runs it this way: this user, cap_drop: ALL and no cap_add.
     cap_drop:
       - ALL
     deploy:
