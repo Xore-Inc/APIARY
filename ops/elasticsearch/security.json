@@ -17,6 +17,7 @@
             "zeek-proxy-v1-*",
             "portbridge-v2-*",
             "traefik-v1-*",
+            "own-service-v1-*",
             "dionaea-incidents-v1-*",
             "huginn-v1-*",
             "canary-selftest-v1-*",
@@ -127,6 +128,15 @@
           "privileges": [
             "read",
             "index",
+            "view_index_metadata"
+          ]
+        },
+        {
+          "names": [
+            "own-service-v1-*"
+          ],
+          "privileges": [
+            "read",
             "view_index_metadata"
           ]
         }
@@ -424,6 +434,7 @@
             "zeek-proxy-v1-*",
             "portbridge-v2-*",
             "traefik-v1-*",
+            "own-service-v1-*",
             "dionaea-incidents-v1-*",
             "huginn-v1-*",
             "dead-letter-honeypot"
@@ -488,6 +499,7 @@
             "zeek-proxy-v1-*",
             "portbridge-v2-*",
             "traefik-v1-*",
+            "own-service-v1-*",
             "dionaea-incidents-v1-*",
             "huginn-v1-*",
             "extracted-files-v1-*",
@@ -749,7 +761,7 @@
       "roles": [
         "apiary_knowledge_sync"
       ],
-      "consumer": "Xore-Inc/apiary-analysis:feeds/upstream-knowledge-sync.py load/observed (#4076, #4339) and Xore-Inc/apiary-analysis:feeds/upstream-reputation-feeds.py load/candidates (feeds-2): writes the apiary-knowledge-* indices (indicator catalog, reputation lookups) and re-executes the apiary-cve-v1 / apiary-attack-v1 / apiary-ioc-* / apiary-reputation-v1 enrich policies; reads vulnerability.id for the NVD list and the newest source IPs, payload hashes and DNS-decoy domains for the lookup queue",
+      "consumer": "Xore-Inc/apiary-analysis:feeds/upstream-knowledge-sync.py load/observed (#4076, #4339) and Xore-Inc/apiary-analysis:feeds/upstream-reputation-feeds.py load/candidates (feeds-2): writes the apiary-knowledge-* indices (indicator catalog, reputation lookups) and re-executes the apiary-cve-v1 / apiary-attack-v1 / apiary-ioc-* / apiary-reputation-v2 enrich policies; reads vulnerability.id for the NVD list and the newest source IPs, payload hashes and DNS-decoy domains for the lookup queue",
       "host_curlrc": true
     },
     "apiary-sigma-runner": {

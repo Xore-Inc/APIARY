@@ -169,6 +169,7 @@ malware, and is reached by the scoring loops — never by a browser.
 | `portbridge-v2-*`, ILM `portbridge-30d` | Filebeat | dashboard, zeek-proxy-attribution |
 | `zeek-v1-*` / `zeek-proxy-v1-*`, ILM `zeek-60d` / `zeek-proxy-60d` (`zeek` is `flattened`; the charted sub-fields are also copied to keyword `zeek_kw.*` in indices created since #3911, and the fields the Sigma rules search to `zeek_kw.*` too, #5128) | Filebeat + `geoip-honeypot` | dashboard, attribution loop |
 | `traefik-v1-*` (monthly), ILM `traefik-30d` | Filebeat | dashboard |
+| `own-service-v1-proxy-*` / `own-service-v1-zeek-*` (monthly), ILM `traefik-30d`: requests to the platform's own services, without content ([PIPELINES.md](PIPELINES.md#requests-to-our-own-services)) | Filebeat | administrators in Kibana |
 | `dead-letter-honeypot*`, ILM `dead-letter-60d` | Elasticsearch itself (rejected docs) | dead-letters page, source-health |
 | `*-analysis-v1` (ghidra/sandbox/cape/revdeck/github), ILM `analysis-results-180d` | `backend-worker-importer` (read-only mirror) | identity worker, workbench |
 | `attackers-v1`, `campaigns-v1`, `attacker-clusters-v1`, `agent-intrusion-campaigns` | the corresponding loops | dashboard pages |
@@ -192,7 +193,7 @@ window, dead letters twice it; `suricata-7d` is named for its old 7-day default,
 ([STORAGE.md](STORAGE.md#retention-and-lifecycle) has the full set).
 
 Small families get one index per month (#3283, #4336): the low-volume Suricata
-types, `traefik-v1-*`, `dashboard-backend-v1-*` and `dashboard-bff-v1-*`. Their
+types, `traefik-v1-*`, `own-service-v1-*`, `dashboard-backend-v1-*` and `dashboard-bff-v1-*`. Their
 policies delete at twice the window, because a month's index is created on its
 first day, so their records stay between one and two windows. That keeps the
 projection in `tests/docs/test_3283_shard_budget.py` under its 750-shard budget

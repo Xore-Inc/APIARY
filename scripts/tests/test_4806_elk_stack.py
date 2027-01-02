@@ -30,6 +30,7 @@ COPIES = {
     "arkime-config.ini": COMPOSE / "arkime/config.ini",
     "local.zeek": COMPOSE / "zeek-proxy/local.zeek",
     "extract.zeek": COMPOSE / "zeek-proxy/extract.zeek",
+    "own-services.zeek": COMPOSE / "zeek-proxy/own-services.zeek",
 }
 
 

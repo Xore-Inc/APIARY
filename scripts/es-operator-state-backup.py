@@ -65,6 +65,7 @@ the unit tests drive this against a stub.
 Usage:
   scripts/es-operator-state-backup.py --dest DIR     # export (what the backups call)
   scripts/es-operator-state-backup.py --list         # print the ledger and the exclusions
+  scripts/es-operator-state-backup.py --verify DIR   # is this export whole? no cluster needed
   scripts/es-operator-state-backup.py --restore DIR  # put the documents back
   scripts/es-operator-state-backup.py --restore DIR --into 'check-{index}'
                                                        # ...into scratch indices
@@ -93,6 +94,7 @@ import argparse
 import gzip
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -354,6 +356,51 @@ class IndexResult:
     detail: str = ""
 
 
+def _complete_hits(document: dict) -> list[tuple[str, dict]]:
+    """The documents of one page, or EsError when the page isn't a whole answer.
+
+    Elasticsearch answers a search that timed out or lost a shard with HTTP 200
+    and what it has (#5624). `terminated_early` isn't looked at: a scroll sets it
+    in the normal course of things, and the exact count at the end covers it.
+    """
+    if not document:
+        raise EsError("an empty answer")
+    if document.get("timed_out") is not False:
+        raise EsError("the search timed out, or doesn't say that it didn't")
+    shards = document.get("_shards")
+    if (
+        not isinstance(shards, dict)
+        or shards.get("failed") != 0
+        or not shards.get("total")
+        or shards.get("successful") != shards["total"]
+    ):
+        raise EsError("not every shard answered")
+    if not isinstance(document.get("_scroll_id"), str) or not document["_scroll_id"]:
+        raise EsError("no cursor for the next page")
+    hits = document.get("hits")
+    hits = hits.get("hits") if isinstance(hits, dict) else None
+    if not isinstance(hits, list):
+        raise EsError("no list of hits")
+    documents = []
+    for hit in hits:
+        doc_id = hit.get("_id") if isinstance(hit, dict) else None
+        if not isinstance(doc_id, str) or not doc_id or not isinstance(hit.get("_source"), dict):
+            raise EsError("a document without its id or its content")
+        documents.append((doc_id, hit["_source"]))
+    return documents
+
+
+def _exact_total(document: dict) -> int:
+    total = document["hits"].get("total")
+    if (
+        not isinstance(total, dict)
+        or total.get("relation") != "eq"
+        or not isinstance(total.get("value"), int)
+    ):
+        raise EsError("no exact number of documents")
+    return total["value"]
+
+
 def export_index(es: Es, index: str, dest: Path, page_size: int, max_bytes: int) -> IndexResult:
     """Mapping plus every document, as a `_bulk` body for that one index."""
     response = es.json_request("GET", f"/{index}/_mapping")
@@ -376,57 +423,71 @@ def export_index(es: Es, index: str, dest: Path, page_size: int, max_bytes: int)
     )
 
     docs = dest / f"{index}.docs.ndjson.gz"
-    total = 0
+    expected: int | None = None
+    seen: set[str] = set()
     written = 0
     truncated = False
     scroll_id = None
-    with gzip.open(docs, "wb") as out:
-        while True:
-            if scroll_id is None:
-                page = es.json_request(
-                    "POST",
-                    f"/{index}/_search?scroll={SCROLL_KEEPALIVE}&size={page_size}",
-                    {"query": ONLY.get(index, {"match_all": {}})},
-                )
-            else:
-                page = es.json_request(
-                    "POST", "/_search/scroll", {"scroll": SCROLL_KEEPALIVE, "scroll_id": scroll_id}
-                )
-            if page.status >= 400 or page.document.get("error"):
-                raise EsError(
-                    f"scrolling {index}: HTTP {page.status}: {_brief(page.document.get('error'))}"
-                )
-            scroll_id = page.document.get("_scroll_id") or scroll_id
-            hits = (page.document.get("hits") or {}).get("hits") or []
-            if not hits:
-                break
-            for hit in hits:
-                # The action line deliberately carries no `_index`: the
-                # body is only valid POSTed to `/<index>/_bulk`, which is
-                # exactly what `--restore` and the runbook do. Putting the
-                # name in the file as well would make it ambiguous which
-                # of a mismatching path or a mismatching line wins.
-                action = json.dumps({"index": {"_id": hit["_id"]}}, separators=(",", ":")).encode()
-                source = json.dumps(
-                    hit.get("_source") or {}, separators=(",", ":"), sort_keys=True
-                ).encode()
-                out.write(action + b"\n" + source + b"\n")
-                total += 1
-                written += len(action) + 2 + len(source) + 2
-            if max_bytes and written > max_bytes:
-                # A page boundary, always between documents, so the file
-                # stays a valid bulk body for exactly what it holds.
-                truncated = True
-                break
-    if scroll_id:
-        # Best effort: a leaked scroll is a resource the cluster ages out
-        # on its own, and a failure here must not fail an export that has
-        # already produced good files.
-        try:
-            es.json_request("DELETE", "/_search/scroll", {"scroll_id": [scroll_id]})
-        except (TransportError, EsError):
-            pass
+    try:
+        with gzip.open(docs, "wb") as out:
+            while True:
+                if scroll_id is None:
+                    # The number comes from the same search as the documents: the
+                    # query can be a filter, and the index can change meanwhile.
+                    page = es.json_request(
+                        "POST",
+                        f"/{index}/_search?scroll={SCROLL_KEEPALIVE}&size={page_size}",
+                        {"query": ONLY.get(index, {"match_all": {}}), "track_total_hits": True},
+                    )
+                else:
+                    page = es.json_request(
+                        "POST",
+                        "/_search/scroll",
+                        {"scroll": SCROLL_KEEPALIVE, "scroll_id": scroll_id},
+                    )
+                if page.status >= 400 or page.document.get("error"):
+                    raise EsError(
+                        f"scrolling {index}: HTTP {page.status}: "
+                        f"{_brief(page.document.get('error'))}"
+                    )
+                scroll_id = page.document.get("_scroll_id") or scroll_id
+                hits = _complete_hits(page.document)
+                if expected is None:
+                    expected = _exact_total(page.document)
+                if not hits:
+                    break
+                for doc_id, source in hits:
+                    if doc_id in seen:
+                        raise EsError("the same document twice")
+                    seen.add(doc_id)
+                    # The action line deliberately carries no `_index`: the
+                    # body is only valid POSTed to `/<index>/_bulk`, which is
+                    # exactly what `--restore` and the runbook do. Putting the
+                    # name in the file as well would make it ambiguous which
+                    # of a mismatching path or a mismatching line wins.
+                    action = json.dumps({"index": {"_id": doc_id}}, separators=(",", ":"))
+                    content = json.dumps(source, separators=(",", ":"), sort_keys=True)
+                    pair = f"{action}\n{content}\n".encode()
+                    out.write(pair)
+                    written += len(pair)
+                if max_bytes and written > max_bytes:
+                    # A page boundary, always between documents, so the file
+                    # stays a valid bulk body for exactly what it holds.
+                    truncated = True
+                    break
+    finally:
+        if scroll_id:
+            # Best effort: a leaked scroll is a resource the cluster ages out
+            # on its own, and a failure here must not fail an export that has
+            # already produced good files.
+            try:
+                es.json_request("DELETE", "/_search/scroll", {"scroll_id": [scroll_id]})
+            except (TransportError, EsError):
+                pass
 
+    total = len(seen)
+    if not truncated and total != expected:
+        raise EsError(f"{total} of {expected} documents came back")
     if total == 0:
         # An index that exists with no documents still gets its mapping
         # recorded -- an empty documents file is noise in every archive.
@@ -461,8 +522,11 @@ def run_export(es: Es, dest: Path, indexes: tuple[str, ...], page_size: int, max
         except (TransportError, EsError) as exc:
             # Per-index isolation: one index that cannot be read must not
             # cost the other nine, which is the entire point of a backup.
+            # What it got so far would restore like a whole index, so it goes.
+            (dest / f"{name}.docs.ndjson.gz").unlink(missing_ok=True)
             print(f"es-operator-state: {name}: FAILED ({exc})", file=sys.stderr)
-            result = IndexResult(name, "failed", detail=str(exc)[:300])
+            # On one line: it ends up in a row of the manifest.
+            result = IndexResult(name, "failed", detail=" ".join(str(exc).split())[:300])
         results.append(result)
         _report(result, max_bytes)
 
@@ -551,11 +615,18 @@ def read_pairs(docs: Path) -> Iterator[tuple[str, dict]]:
                 action = line
                 continue
             try:
-                _, metadata = next(iter(json.loads(action).items()))
+                ((verb, metadata),) = json.loads(action).items()
                 doc_id = metadata["_id"]
-            except (AttributeError, KeyError, StopIteration, TypeError) as exc:
+            except json.JSONDecodeError:
+                raise
+            except (AttributeError, KeyError, TypeError, ValueError) as exc:
                 raise ValueError("an action line without a document id") from exc
-            yield doc_id, json.loads(line)
+            if verb != "index" or not isinstance(doc_id, str) or not doc_id:
+                raise ValueError("an action line without a document id")
+            document = json.loads(line)
+            if not isinstance(document, dict):
+                raise ValueError("a document that is not an object")
+            yield doc_id, document
             action = None
         if action is not None:
             raise ValueError("not whole action/document pairs (truncated file?)")
@@ -563,14 +634,105 @@ def read_pairs(docs: Path) -> Iterator[tuple[str, dict]]:
 
 def documents_file(source: Path, index: str) -> Path | None:
     """The index's documents; archives made before #5385 hold them uncompressed."""
-    for name in (f"{index}.docs.ndjson.gz", f"{index}.docs.ndjson"):
-        if (source / name).is_file():
-            return source / name
-    return None
+    names = (f"{index}.docs.ndjson.gz", f"{index}.docs.ndjson")
+    found = [source / name for name in names if (source / name).is_file()]
+    if len(found) > 1:
+        raise ValueError(f"both {names[0]} and {names[1]} are there")
+    return found[0] if found else None
 
 
-def bulk_bodies(pairs: Iterable[tuple[str, dict]]) -> Iterator[bytes]:
-    """The documents as `_bulk` bodies of at most BULK_BYTES each."""
+def count_documents(source: Path, index: str) -> int:
+    """Whole pairs in the index's file; ValueError when they can't all be read."""
+    docs = documents_file(source, index)
+    if docs is None:
+        raise ValueError(f"no {index}.docs.ndjson.gz")
+    try:
+        return sum(1 for _ in read_pairs(docs))
+    except (OSError, EOFError, zlib.error, ValueError) as exc:
+        raise ValueError(f"{docs.name} is not a usable bulk body: {exc}") from exc
+
+
+ROW = re.compile(r"(ok|truncated|empty|absent|failed) +([a-z0-9][a-z0-9-]*) +(\d+) docs? ")
+CLOSING = re.compile(r"# (\d+) of (\d+) indices captured, ")
+
+
+def read_manifest(source: Path) -> dict[str, IndexResult]:
+    """What the export says it wrote; ValueError when the list itself isn't whole."""
+    try:
+        lines = (source / "MANIFEST.txt").read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise ValueError(f"can't be read: {exc.strerror}") from exc
+    rows: dict[str, IndexResult] = {}
+    closing = None
+    for line in lines:
+        if line.startswith("#"):
+            closing = CLOSING.match(line) or closing
+            continue
+        row = ROW.match(line)
+        if row is None or row[2] in rows:
+            raise ValueError("a row that can't be read or is there twice")
+        rows[row[2]] = IndexResult(row[2], row[1], int(row[3]))
+    kept = sum(1 for entry in rows.values() if entry.status in ("ok", "truncated"))
+    if closing is None or (int(closing[1]), int(closing[2])) != (kept, len(rows)):
+        raise ValueError("cut off: the number of rows isn't the one in its last lines")
+    return rows
+
+
+def _exported_files(source: Path) -> set[str]:
+    return {path.name.split(".docs.ndjson")[0] for path in source.glob("*.docs.ndjson*")}
+
+
+def _incomplete(source: Path, entry: IndexResult) -> str:
+    """Why this index can't be restored completely from here, or ''."""
+    if entry.status == "failed":
+        return "its export failed"
+    if entry.status == ABSENT:
+        return ""
+    try:
+        mapping = json.loads((source / f"{entry.index}.mapping.json").read_bytes())
+        if not isinstance(mapping, dict) or not isinstance(mapping.get("mappings"), dict):
+            raise ValueError
+    except (OSError, ValueError):
+        return "no usable mapping"
+    if entry.status == "empty":
+        return ""
+    try:
+        count = count_documents(source, entry.index)
+    except ValueError as exc:
+        return str(exc)
+    if count != entry.documents:
+        return f"{count} document(s), the manifest says {entry.documents}"
+    return "cut off at the size cap of the export" if entry.status == "truncated" else ""
+
+
+def run_verify(source: Path) -> int:
+    """Is the export in `source` whole? Prints names, counts and reasons, no contents."""
+    try:
+        entries = read_manifest(source)
+    except ValueError as exc:
+        print(f"FAIL  MANIFEST.txt: {exc}")
+        return 1
+    files = _exported_files(source)
+    bad = 0
+    for entry in entries.values():
+        problem = _incomplete(source, entry)
+        if entry.status in (ABSENT, "empty") and entry.index in files:
+            problem = f"documents for an index the manifest calls {entry.status}"
+        bad += bool(problem)
+        said = f"{entry.documents} document(s)" if entry.documents else entry.status
+        print(f"FAIL  {entry.index}: {problem}" if problem else f"ok    {entry.index}: {said}")
+    for index in sorted(files - set(entries)):
+        bad += 1
+        print(f"FAIL  {index}: the manifest doesn't name it")
+    if not any(entry.documents for entry in entries.values()):
+        bad += 1
+        print("FAIL  no index with documents")
+    return 1 if bad else 0
+
+
+def bulk_bodies(pairs: Iterable[tuple[str, dict]]) -> Iterator[tuple[list[str], bytes]]:
+    """The documents as `_bulk` bodies of at most BULK_BYTES each, with the ids in them."""
+    ids: list[str] = []
     batch: list[bytes] = []
     size = 0
     for doc_id, source in pairs:
@@ -579,27 +741,49 @@ def bulk_bodies(pairs: Iterable[tuple[str, dict]]) -> Iterator[bytes]:
             for line in ({"index": {"_id": doc_id}}, source)
         )
         if batch and size + len(lines) > BULK_BYTES:
-            yield b"".join(batch)
-            batch, size = [], 0
+            yield ids, b"".join(batch)
+            ids, batch, size = [], [], 0
+        ids.append(doc_id)
         batch.append(lines)
         size += len(lines)
     if batch:
-        yield b"".join(batch)
+        yield ids, b"".join(batch)
 
 
-def restore_one(es: Es, index: str, source: Path, template: str) -> tuple[str, int, str]:
+def _confirmed(ids: list[str], document: dict) -> tuple[int, str]:
+    """How many of the documents the answer confirms, and what is wrong with the rest."""
+    items = document.get("items")
+    items = items if isinstance(items, list) else []
+    for position, doc_id in enumerate(ids):
+        item = items[position] if position < len(items) else None
+        result = item.get("index") if isinstance(item, dict) else None
+        if (
+            not isinstance(result, dict)
+            or result.get("_id") != doc_id
+            or result.get("status") not in (200, 201)
+            or result.get("error")
+        ):
+            return position, f"document {doc_id!r} is not confirmed"
+    if len(items) != len(ids) or document.get("errors") is not False:
+        return len(ids), "the answer doesn't match what was sent: not confirmed"
+    return len(ids), ""
+
+
+def restore_one(
+    es: Es, index: str, source: Path, template: str, entry: IndexResult | None
+) -> tuple[str, int, str]:
     target = template.format(index=index)
     mapping = source / f"{index}.mapping.json"
-    docs = documents_file(source, index)
-    if docs is None:
-        return target, 0, f"no {index}.docs.ndjson.gz in {source}"
     # Read through once before creating anything: a malformed body must not
     # leave a freshly-created empty index behind, which reads as a successful
     # restore of an index that holds nothing.
     try:
-        count = sum(1 for _ in read_pairs(docs))
-    except (OSError, EOFError, zlib.error, ValueError) as exc:
-        return target, 0, f"{docs.name} is not a usable bulk body: {exc}"
+        count = count_documents(source, index)
+        docs = documents_file(source, index)
+    except ValueError as exc:
+        return target, 0, str(exc)
+    if docs is None or (entry and entry.documents != count):
+        return target, 0, f"{count} document(s), the manifest says {entry and entry.documents}"
 
     if mapping.is_file():
         created = es.request("PUT", f"/{target}", body=mapping.read_bytes())
@@ -615,25 +799,39 @@ def restore_one(es: Es, index: str, source: Path, template: str) -> tuple[str, i
                 ),
             )
 
-    for body in bulk_bodies(read_pairs(docs)):
+    stored = 0
+    for ids, body in bulk_bodies(read_pairs(docs)):
         response = es.request("POST", f"/{target}/_bulk", body=body, content_type=NDJSON)
         if response.status >= 400:
             return (
                 target,
-                0,
+                stored,
                 (
                     f"bulk index into {target} failed: HTTP "
                     f"{response.status}: {_brief(response.document.get('error'))}"
                 ),
             )
+        confirmed, problem = _confirmed(ids, response.document)
+        stored += confirmed
         if response.document.get("errors"):
-            return (
-                target,
-                0,
-                f"bulk index into {target} reported failures: {_bulk_failure(response.document)}",
-            )
-    es.json_request("POST", f"/{target}/_refresh")
-    return target, count, ""
+            problem = f"{problem}; reported failure: {_bulk_failure(response.document)}"
+        if problem:
+            return target, stored, f"{problem} ({stored} of {count} before it are)"
+    refresh = es.json_request("POST", f"/{target}/_refresh")
+    shards = refresh.document.get("_shards")
+    # A replica without a place leaves `successful` below `total`; that is no failure.
+    if (
+        refresh.status >= 400
+        or not isinstance(shards, dict)
+        or shards.get("failed") != 0
+        or not shards.get("successful")
+    ):
+        return (
+            target,
+            stored,
+            f"all {stored} document(s) are stored, but the refresh is not confirmed",
+        )
+    return target, stored, ""
 
 
 def _bulk_failure(document: dict) -> str:
@@ -657,21 +855,45 @@ def run_restore(es: Es, source: Path, template: str, only: tuple[str, ...]) -> i
         )
         return 3
 
-    found = sorted({path.name.split(".docs.ndjson")[0] for path in source.glob("*.docs.ndjson*")})
+    found = _exported_files(source)
     if only:
-        found = [name for name in found if name in only]
+        found &= set(only)
     if not found:
         print(f"es-operator-state: no *.docs.ndjson in {source}", file=sys.stderr)
         return 2
 
     failures = 0
-    for index in found:
-        target, count, problem = restore_one(es, index, source, template)
+    entries: dict[str, IndexResult] = {}
+    if (source / "MANIFEST.txt").exists():
+        try:
+            entries = read_manifest(source)
+        except ValueError as exc:
+            failures += 1
+            print(f"  MANIFEST.txt: {exc}; some documents may be missing", file=sys.stderr)
+    else:
+        print("  no MANIFEST.txt: nothing says whether these files are all", file=sys.stderr)
+    expected = {e.index for e in entries.values() if e.status not in ("empty", ABSENT)}
+    if only:
+        expected &= set(only)
+    for index in sorted(found | expected):
+        entry = entries.get(index)
+        if entry and entry.status == "failed":
+            failures += 1
+            print(f"  {index}: NOT RESTORED -- its export failed", file=sys.stderr)
+            continue
+        try:
+            target, count, problem = restore_one(es, index, source, template, entry)
+        except (TransportError, EsError) as exc:
+            # One index that can't be restored must not cost the others.
+            target, count, problem = template.format(index=index), 0, str(exc)
         if problem:
             failures += 1
             print(f"  {index} -> {target}: FAILED -- {problem}", file=sys.stderr)
-        else:
-            print(f"  {index} -> {target}: {count} document(s) restored")
+            continue
+        print(f"  {index} -> {target}: {count} document(s) restored")
+        if entry and entry.status == "truncated":
+            failures += 1
+            print(f"  {index}: INCOMPLETE -- its export was cut off", file=sys.stderr)
     return 1 if failures else 0
 
 
@@ -794,6 +1016,12 @@ def main(argv: list[str] | None = None) -> int:
         "--restore", type=Path, metavar="DIR", help="restore the documents exported into DIR"
     )
     mode.add_argument(
+        "--verify",
+        type=Path,
+        metavar="DIR",
+        help="check that the export in DIR is whole; reads only the files",
+    )
+    mode.add_argument(
         "--list", action="store_true", help="print the ledger and the deliberate exclusions"
     )
     parser.add_argument(
@@ -816,6 +1044,9 @@ def main(argv: list[str] | None = None) -> int:
         for name, why in DERIVED:
             print(f"  {name:<34} {why}")
         return 0
+
+    if args.verify is not None:
+        return run_verify(args.verify)
 
     base = os.environ.get("ES_URL", "https://elasticsearch:9200")
     refuse_es_decoy(base)

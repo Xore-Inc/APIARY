@@ -118,6 +118,16 @@ class Rendering(unittest.TestCase):
         rows = am.guard_rows({"m": module(port("a", 7), vps)}, {**NODES, "edge=true": ["vps"]})
         self.assertEqual(rows, ["# a", "tcp 7"])
 
+    def test_a_placement_nobody_explained_is_an_error(self):
+        nodes = {**NODES, "role=manager": ["supermicro", "precision"]}
+        both = {**port("a", 5), "node": "role=manager & sensor=true"}
+        self.assertEqual(am.guard_rows({"m": module(both)}, nodes), ["# a", "tcp 5"])
+        anywhere = {"m": module({**both, "node": ""})}
+        self.assertEqual(am.guard_rows(anywhere, nodes), ["# a", "tcp 5"])
+        for where in ("zone=x", "sensor=true & zone=x"):
+            with self.assertRaisesRegex(am.Problem, "does not say which hosts"):
+                am.guard_rows({"m": module({**both, "node": where})}, nodes)
+
     def test_a_loopback_port_never_reaches_the_list_the_vps_may_use(self):
         docs = {"m": module(port("a", 7), port("a", 8), loopback_only=["tcp 8"])}
         self.assertEqual(am.guard_rows(docs, NODES), ["# a", "tcp 7"])

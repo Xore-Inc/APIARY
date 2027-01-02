@@ -94,7 +94,7 @@ sudo ES_CURL_CONFIG=/root/restore/writer.curlrc python3 -I /root/restore/repo/sc
   --restore /root/restore/homeserver/es-operator-state --into 'check-{index}'
 ```
 
-If the numbers are right, delete the test indices and run it again without `--into`.
+The command fails and names the index when something isn't confirmed or the archive lacks part of it. If the numbers are right, delete the test indices and run it again without `--into`.
 
 ## Rebuild the home server
 
@@ -106,6 +106,7 @@ You need the USB disk, a fresh [supported system](../HOMESERVER-DISK-LAYOUT.md),
 
    ```bash
    cd /root/restore/homeserver
+   . /root/restore/repo/scripts/lib/backup-collect.sh && restore_owners .
    install -d -m 755 /etc/apiary && install -d -m 700 /etc/wireguard
    tar -C etc-apiary -cf - . | tar -C /etc/apiary -xpf -
    tar -C backend-tls -cf - . | tar -C /etc/apiary -xpf -
@@ -114,7 +115,7 @@ You need the USB disk, a fresh [supported system](../HOMESERVER-DISK-LAYOUT.md),
      tar -C etc-apiary-rules-publish -cf - . | tar -C /etc/apiary-rules-publish -xpf -; }
    ```
 
-   With the old tunnel keys, the public server needs no change.
+   `restore_owners` gives every file the owner and the mode it had, and says so when it can't. With the old tunnel keys, the public server needs no change.
 
 3. **Give the installer its answers and the passphrase.** Take the newest file from `installer/`:
 
@@ -150,7 +151,13 @@ You need the USB disk, a fresh [supported system](../HOMESERVER-DISK-LAYOUT.md),
 
    Do the same with `vps/swarm-secrets`. `MANIFEST.txt` names the few that are missing; the README beside each stack file says how to make them.
 
-6. **Restore the volumes** while nothing uses them:
+6. **Put back the private settings of the sensors.** Without it, a sensor keeps its ports closed:
+
+   ```bash
+   cp -a /root/restore/homeserver/sensor-settings/* /opt/stacks/apiary/state/
+   ```
+
+   Then **restore the volumes** while nothing uses them:
 
    ```bash
    cd /root/restore/homeserver/volumes
@@ -167,6 +174,8 @@ You need the USB disk, a fresh [supported system](../HOMESERVER-DISK-LAYOUT.md),
    ```
 
    Stacks that don't exist yet come from the second computer: `ops/swarm/stackctl.py ensure`.
+   If Arcane came back empty, add `--follow newest` to the first one. Without it, an empty Arcane counts
+   as a new installation and gets the [approved versions](../MODULES.md#newest-or-approved).
 
 8. **Restore the [accounts](#restore-the-accounts) and the [dashboard entries](#restore-the-dashboard-entries).**
 

@@ -29,6 +29,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -98,7 +99,11 @@ class FakeEs:
         self.cursors: dict[str, list] = {}
         self.calls: list[str] = []
         self.queries: dict[str, dict] = {}
+        self.exact: dict[str, object] = {}
         self.failing: set[str] = set()
+        # kind -> change(index, number of the request, answer); None sends an empty body
+        self.answers: dict[tuple[str, str], int] = {}
+        self.tamper: dict[str, Callable[[str, int, dict], dict | None]] = {}
         self._next = 0
 
     def seed(self, index: str, count: int = 1, prefix: str = "") -> None:
@@ -111,6 +116,11 @@ class FakeEs:
             self.documents[index][doc_id] = {
                 "payload": {"revision": number, "note": f"row {number}"},
             }
+
+    def answer(self, kind: str, index: str, payload: dict) -> dict | None:
+        self.answers[kind, index] = number = self.answers.get((kind, index), 0) + 1
+        change = self.tamper.get(kind)
+        return change(index, number, payload) if change else payload
 
     def open_cursor(self, index: str, size: int) -> str:
         self._next += 1
@@ -125,8 +135,11 @@ class FakeEs:
         self.cursors[cursor][2] = offset + len(ids)
         return {
             "_scroll_id": cursor,
+            "took": 1,
+            "timed_out": False,
+            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
             "hits": {
-                "total": {"value": len(documents)},
+                "total": {"value": len(documents), "relation": "eq"},
                 "hits": [
                     {"_index": index, "_id": doc_id, "_source": documents[doc_id]} for doc_id in ids
                 ],
@@ -156,8 +169,8 @@ class Handler(BaseHTTPRequestHandler):
         """Silence the stub's request log."""
 
     # -- plumbing ---------------------------------------------------------
-    def _send(self, status: int, payload: dict) -> None:
-        body = json.dumps(payload).encode()
+    def _send(self, status: int, payload: dict | None) -> None:
+        body = b"" if payload is None else json.dumps(payload).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -261,15 +274,19 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         if segments[-1:] == ["_refresh"]:
             if not self._unknown(*segments[:-1]):
-                self._send(200, {"_shards": {"total": 1, "successful": 1, "failed": 0}})
+                # One node: the replica has no place, and that is not a failure.
+                done = {"_shards": {"total": 2, "successful": 1, "failed": 0}}
+                self._send(200, self.cluster.answer("refresh", ",".join(segments[:-1]), done))
             return
         if segments[-1] == "_search" and len(segments) == 2:
             index = segments[0]
             self.cluster.queries[index] = json.loads(body)["query"]
+            self.cluster.exact[index] = json.loads(body).get("track_total_hits")
             if self._unknown(index):
                 return
             size = int(query.get("size", ["500"])[0])
-            self._send(200, self.cluster.page(self.cluster.open_cursor(index, size)))
+            page = self.cluster.page(self.cluster.open_cursor(index, size))
+            self._send(200, self.cluster.answer("search", index, page))
             return
         if segments == ["_search", "scroll"]:
             request = json.loads(body or b"{}")
@@ -286,7 +303,8 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 )
                 return
-            self._send(200, self.cluster.scroll(cursor))
+            index = self.cluster.cursors[cursor][0]
+            self._send(200, self.cluster.answer("search", index, self.cluster.scroll(cursor)))
             return
         if segments[-1] == "_bulk" and len(segments) == 2:
             self._bulk(segments[0], body)
@@ -336,7 +354,8 @@ class Handler(BaseHTTPRequestHandler):
             doc_id = json.loads(action)["index"]["_id"]
             self.cluster.documents.setdefault(index, {})[doc_id] = json.loads(source)
             items.append({"index": {"_id": doc_id, "status": 201}})
-        self._send(200, {"took": 1, "errors": False, "items": items})
+        done = {"took": 1, "errors": False, "items": items}
+        self._send(200, self.cluster.answer("bulk", index, done))
 
 
 class Harness(unittest.TestCase):
@@ -524,6 +543,123 @@ class ExportTests(Harness):
             self.assertIn("truncated", manifest)
             self.assertIn("ES_MAX_INDEX_BYTES", manifest)
 
+    def test_the_size_is_the_size_of_the_documents(self):
+        # #5634: two bytes per document too many, so a full export looked cut off.
+        index = "dashboard-alert-state-v1"
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp) / "out"
+            self.export(dest)
+            size = len(gzip.decompress((dest / f"{index}.docs.ndjson.gz").read_bytes()))
+        es = TOOL.Es(self.base_url, ["curl"], 30)
+        for cap, status in ((size, "ok"), (size - 1, "truncated")):
+            with self.subTest(cap=cap), tempfile.TemporaryDirectory() as tmp:
+                result = TOOL.export_index(es, index, pathlib.Path(tmp), 500, cap)
+                self.assertEqual((result.status, result.documents), (status, 3))
+                self.assertEqual(result.size, size)
+
+
+def without(*path: str) -> Callable[[dict], None]:
+    def change(answer: dict) -> None:
+        for key in path[:-1]:
+            answer = answer[key]
+        del answer[path[-1]]
+
+    return change
+
+
+def with_value(value: object, *path: str) -> Callable[[dict], None]:
+    def change(answer: dict) -> None:
+        for key in path[:-1]:
+            answer = answer[key]
+        answer[path[-1]] = value
+
+    return change
+
+
+@unittest.skipUnless(shutil.which("curl"), "curl not installed")
+class IncompleteExportTests(Harness):
+    """#5624: an answer that isn't whole is a failure, never the last page."""
+
+    INDEX = "dashboard-alert-state-v1"
+    FIRST = {
+        "no total": without("hits", "total"),
+        "total is a lower bound": with_value({"value": 7, "relation": "gte"}, "hits", "total"),
+        "fewer documents than counted": with_value({"value": 8, "relation": "eq"}, "hits", "total"),
+    }
+    SECOND = {
+        "timed out": with_value(True, "timed_out"),
+        "timeout not stated": without("timed_out"),
+        "a shard failed": with_value({"total": 2, "successful": 1, "failed": 1}, "_shards"),
+        "a shard is missing": with_value({"total": 2, "successful": 1, "failed": 0}, "_shards"),
+        "shards not stated": without("_shards"),
+        "no hits block": without("hits"),
+        "no list of hits": with_value(None, "hits", "hits"),
+        "an early last page": with_value([], "hits", "hits"),
+        "a document without an id": with_value([{"_source": {}}], "hits", "hits"),
+        "a document without its content": with_value([{"_id": "x"}], "hits", "hits"),
+        "the first page again": with_value(
+            [{"_id": "many-doc-0", "_source": {}}, {"_id": "many-doc-1", "_source": {}}],
+            "hits",
+            "hits",
+        ),
+        "no cursor": without("_scroll_id"),
+        "empty body": None,
+    }
+
+    def damage(self, page: int, change: Callable[[dict], None] | None) -> None:
+        def tamper(index: str, number: int, answer: dict) -> dict | None:
+            if index != self.INDEX or number != page:
+                return answer
+            if change is None:
+                return None
+            change(answer)
+            return answer
+
+        self.cluster.tamper = {"search": tamper}
+
+    def test_an_incomplete_page_fails_its_index_and_no_other(self):
+        cases = [(1, name, change) for name, change in (self.FIRST | self.SECOND).items()]
+        cases = [case for case in cases if case[1] != "the first page again"]
+        cases += [(2, name, change) for name, change in self.SECOND.items()]
+        for page, name, change in cases:
+            with self.subTest(page=page, name=name), tempfile.TemporaryDirectory() as tmp:
+                self.cluster.reset()
+                self.cluster.seed("dashboard-config-v1")
+                self.cluster.seed(self.INDEX, 7, prefix="many-")
+                self.damage(page, change)
+                dest = pathlib.Path(tmp) / "out"
+                self.export(dest, env={"ES_PAGE_SIZE": "2"}, status=4)
+                manifest = (dest / "MANIFEST.txt").read_text()
+                self.assertRegex(manifest, rf"(?m)^failed +{self.INDEX} ")
+                self.assertRegex(manifest, r"(?m)^ok +dashboard-config-v1 ")
+                # The good first page must not look like the whole index later.
+                self.assertFalse((dest / f"{self.INDEX}.docs.ndjson.gz").exists())
+                self.cluster.tamper = {}
+                result = self.run_tool("--restore", str(dest), "--into", "check-{index}")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(self.INDEX, result.stderr)
+                self.assertNotIn(f"check-{self.INDEX}", self.cluster.documents)
+                self.assertIn("check-dashboard-config-v1", self.cluster.documents)
+
+    def test_an_index_that_is_really_empty_is_not_a_failure(self):
+        self.cluster.seed(self.INDEX, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp) / "out"
+            self.export(dest)
+            self.assertRegex((dest / "MANIFEST.txt").read_text(), rf"(?m)^empty +{self.INDEX} ")
+
+    def test_the_cursor_is_released_after_a_failure_too(self):
+        self.damage(1, with_value(True, "timed_out"))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.export(pathlib.Path(tmp) / "out", None, "--index", self.INDEX, status=1)
+        self.assertIn("DELETE /_search/scroll", self.cluster.calls)
+
+    def test_the_count_is_exact_and_comes_from_the_same_search(self):
+        """The export can be filtered, so a count of the index would be the wrong number."""
+        with tempfile.TemporaryDirectory() as tmp:
+            self.export(pathlib.Path(tmp) / "out")
+        self.assertIs(self.cluster.exact[self.INDEX], True)
+
 
 @unittest.skipUnless(shutil.which("curl"), "curl not installed")
 class CompressedExportTests(Harness):
@@ -533,7 +669,9 @@ class CompressedExportTests(Harness):
 
     def test_a_large_restore_goes_in_several_requests(self):
         pairs = [(f"id-{n}", {"payload": "x" * 1_000_000}) for n in range(20)]
-        bodies = list(TOOL.bulk_bodies(pairs))
+        batches = list(TOOL.bulk_bodies(pairs))
+        bodies = [body for _, body in batches]
+        self.assertEqual([i for ids, _ in batches for i in ids], [i for i, _ in pairs])
         self.assertGreater(len(bodies), 2)
         self.assertTrue(all(len(body) <= TOOL.BULK_BYTES for body in bodies))
         self.assertEqual(sum(body.count(b"\n") for body in bodies), 40)
@@ -653,10 +791,226 @@ class RestoreTests(Harness):
                 scratch, self.cluster.documents, "a half-restored index is worse than none"
             )
 
+    def test_a_bulk_answer_that_does_not_confirm_every_document_is_a_failure(self):
+        # #5624: the answer was only asked for "errors", and a short or empty one has none.
+        index = "dashboard-alert-state-v1"
+        wrong = {"index": {"_id": "other", "status": 201}}
+        refused = {"index": {"_id": "doc-1", "status": 503}}
+        failed = {"index": {"_id": "doc-1", "status": 201, "error": {"type": "x"}}}
+        deleted = {"delete": {"_id": "doc-1", "status": 200}}
+        cases: dict[str, Callable[[dict], object] | None] = {
+            "only the first is confirmed": lambda a: a["items"].__delitem__(slice(1, None)),
+            "another id": lambda a: a["items"].__setitem__(1, wrong),
+            "a status that isn't success": lambda a: a["items"].__setitem__(1, refused),
+            "an error the flag doesn't show": lambda a: a["items"].__setitem__(1, failed),
+            "another action": lambda a: a["items"].__setitem__(1, deleted),
+            "not an item": lambda a: a["items"].__setitem__(1, None),
+            "more than was sent": lambda a: a["items"].append(wrong),
+            "no list of items": without("items"),
+            "errors not stated": without("errors"),
+            "empty body": None,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp) / "out"
+            self.export(dest)
+            for name, change in cases.items():
+
+                def tamper(target, number, answer, change=change):
+                    if not target.endswith(index):
+                        return answer
+                    if change is None:
+                        return None
+                    change(answer)
+                    return answer
+
+                with self.subTest(name):
+                    self.cluster.tamper = {"bulk": tamper}
+                    result = self.run_tool("--restore", str(dest), "--into", self.SCRATCH)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("not confirmed", result.stderr)
+                    self.assertNotIn(f"{index}: 3 document(s) restored", result.stdout)
+                    self.assertIn("dashboard-users-v1: 1 document(s) restored", result.stdout)
+                    if "confirmed" in name:
+                        self.assertIn("'doc-1'", result.stderr)
+
+    def test_a_refresh_that_is_not_confirmed_is_a_failure(self):
+        cases: dict[str, Callable[[dict], None] | None] = {
+            "a shard failed": with_value({"total": 2, "successful": 1, "failed": 1}, "_shards"),
+            "no shard answered": with_value({"total": 2, "successful": 0, "failed": 0}, "_shards"),
+            "shards not stated": without("_shards"),
+            "empty body": None,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp) / "out"
+            self.export(dest)
+            for name, change in cases.items():
+
+                def tamper(target, number, answer, change=change):
+                    if change is None:
+                        return None
+                    change(answer)
+                    return answer
+
+                with self.subTest(name):
+                    self.cluster.tamper = {"refresh": tamper}
+                    result = self.run_tool("--restore", str(dest), "--into", self.SCRATCH)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("refresh", result.stderr)
+
+    def test_an_answer_that_is_not_json_costs_one_index_and_no_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp) / "out"
+            self.export(dest)
+            self.cluster.tamper = {
+                "bulk": lambda target, _, answer: [] if "config" in target else answer
+            }
+            result = self.run_tool("--restore", str(dest), "--into", self.SCRATCH)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("dashboard-users-v1: 1 document(s) restored", result.stdout)
+
+    def test_a_restore_says_when_the_archive_is_not_whole(self):
+        index = "dashboard-alert-state-v1"
+        target = self.SCRATCH.format(index=index)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp) / "out"
+            self.export(dest, env={"ES_PAGE_SIZE": "1", "ES_MAX_INDEX_BYTES": "1"}, status=4)
+            result = self.run_tool("--restore", str(dest), "--into", self.SCRATCH)
+            # What there is comes back, but not as a complete restore.
+            self.assertEqual(len(self.cluster.documents[target]), 1)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("cut off", result.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp) / "out"
+            self.export(dest)
+            (dest / f"{index}.docs.ndjson.gz").unlink()
+            result = self.run_tool("--restore", str(dest), "--into", self.SCRATCH)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(index, result.stderr)
+
     def test_restoring_a_directory_with_nothing_in_it_is_an_argument_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = self.run_tool("--restore", tmp)
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+
+@unittest.skipUnless(shutil.which("curl"), "curl not installed")
+class VerifyTests(Harness):
+    """#5610: --verify reads an export the way --restore does, without a cluster."""
+
+    INDEX = "dashboard-users-v1"
+    PAIR = '{"index":{"_id":"u"}}\n{"subject":"made-up"}\n'
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.cluster.seed("dashboard-workbench-recipes-v1", 0)
+        self.dest = pathlib.Path(tempfile.mkdtemp()) / "out"
+        self.addCleanup(shutil.rmtree, self.dest.parent)
+        self.export(self.dest)
+        self.docs = self.dest / f"{self.INDEX}.docs.ndjson.gz"
+        self.manifest = self.dest / "MANIFEST.txt"
+
+    def verify(self) -> subprocess.CompletedProcess:
+        # An address nobody answers on: a look at the files must not need one.
+        return self.run_tool("--verify", str(self.dest), env={"ES_URL": "http://127.0.0.1:1"})
+
+    def refused(self, name: str) -> None:
+        result = self.verify()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertRegex(result.stdout, rf"(?m)^FAIL +{name}")
+        self.assertNotIn("Traceback", result.stderr)
+        if name == self.INDEX:
+            self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
+            self.assertRegex(result.stdout, r"(?m)^ok +dashboard-config-v1")
+        for private in ("doc-0", "made-up", "row 0"):
+            self.assertNotIn(private, result.stdout + result.stderr)
+
+    def test_a_whole_export_passes_with_its_empty_and_absent_indices(self):
+        result = self.verify()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("FAIL", result.stdout)
+        self.assertRegex(result.stdout, r"(?m)^ok +dashboard-workbench-recipes-v1: empty")
+        self.assertRegex(result.stdout, r"(?m)^ok +dashboard-canarytokens-v1: absent")
+
+    def test_an_uncompressed_export_passes_too(self):
+        self.docs.with_suffix("").write_bytes(gzip.decompress(self.docs.read_bytes()))
+        self.refused(self.INDEX)  # two files for one index: which one is it?
+        self.docs.unlink()
+        self.assertEqual(self.verify().returncode, 0)
+
+    def test_a_damaged_file_beside_good_ones_is_refused(self):
+        for name, text in {
+            "cut off after an action line": '{"index":{"_id":"u"}}\n',
+            "one pair and an action line": self.PAIR + '{"index":{"_id":"v"}}\n',
+            "an action without an id": '{"index":{}}\n{"subject":"made-up"}\n',
+            "an empty id": '{"index":{"_id":""}}\n{"subject":"made-up"}\n',
+            "an id that is a number": '{"index":{"_id":5}}\n{"subject":"made-up"}\n',
+            "another action": '{"delete":{"_id":"u"}}\n{"subject":"made-up"}\n',
+            "a document that is no object": '{"index":{"_id":"u"}}\n"made-up"\n',
+            "more than the manifest says": self.PAIR * 2,
+            "an empty file": "",
+        }.items():
+            with self.subTest(name):
+                self.docs.write_bytes(gzip.compress(text.encode()))
+                self.refused(self.INDEX)
+        with self.subTest("cut-off compression"):
+            self.docs.write_bytes(gzip.compress(self.PAIR.encode())[:-9])
+            self.refused(self.INDEX)
+        with self.subTest("zero bytes"):
+            self.docs.write_bytes(b"")
+            self.refused(self.INDEX)
+
+    def test_a_missing_file_is_not_an_empty_index(self):
+        self.docs.unlink()
+        self.refused(self.INDEX)
+
+    def test_a_missing_or_broken_mapping_is_refused(self):
+        mapping = self.dest / f"{self.INDEX}.mapping.json"
+        mapping.write_text("{}")
+        self.refused(self.INDEX)
+        mapping.unlink()
+        self.refused(self.INDEX)
+
+    def test_a_file_the_manifest_does_not_know_is_refused(self):
+        (self.dest / "dashboard-ip-block-v1.docs.ndjson").write_text(self.PAIR)
+        self.refused("dashboard-ip-block-v1")
+        (self.dest / "dashboard-ip-block-v1.docs.ndjson").unlink()
+        (self.dest / "dashboard-other-v1.docs.ndjson").write_text(self.PAIR)
+        self.refused("dashboard-other-v1")
+
+    def test_failed_and_truncated_are_refused(self):
+        with self.subTest("truncated"):
+            self.export(self.dest, {"ES_MAX_INDEX_BYTES": "1"}, status=4)
+            self.assertIn(f"FAIL  {self.INDEX}: cut off at the size cap", self.verify().stdout)
+        with self.subTest("failed"):
+            self.cluster.tamper = {
+                "search": lambda index, _, answer: None if index == self.INDEX else answer
+            }
+            self.export(self.dest, status=4)
+            self.refused(self.INDEX)
+
+    def test_a_manifest_that_is_missing_or_cut_off_is_refused(self):
+        text = self.manifest.read_text()
+        lines = text.splitlines(keepends=True)
+        row = next(n for n, line in enumerate(lines) if self.INDEX in line)
+        for name, kept in {
+            "cut off": "".join(lines[: row + 1]),
+            "a row is missing": "".join(lines[:row] + lines[row + 1 :]),
+            "a row twice": "".join(lines[:row] + [lines[row]] + lines[row:]),
+            "a row nobody can read": text.replace(f"ok         {self.INDEX}", "ok"),
+            "empty": "",
+        }.items():
+            with self.subTest(name):
+                self.manifest.write_text(kept)
+                self.refused("MANIFEST.txt")
+        self.manifest.unlink()
+        self.refused("MANIFEST.txt")
+
+    def test_an_export_without_a_single_document_is_refused(self):
+        self.cluster.reset()
+        shutil.rmtree(self.dest)
+        self.export(self.dest, status=1)
+        self.refused("no index")
 
 
 class LedgerTests(unittest.TestCase):

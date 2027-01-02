@@ -81,35 +81,31 @@ projects run nothing any more. Do not build or redeploy them.
 
 ## Rollback
 
-The way back is the previous image digest. The Compose copies of the backend,
-the workers and Filebeat are gone (#5006): they could no longer reach
-Elasticsearch and held an old service credential.
+`stackctl` records every deployment ([ops/swarm/README.md](../ops/swarm/README.md)), and a
+rollback puts a recorded version back whole: stack file, configs and image digests.
 
-1. **Fast, no commit:** swarm keeps the spec from before the last update.
-   Check that it holds the digest you want. A second deploy of the stack, a
-   restart from the services page or `docker service update --force` also
-   counts as an update, for every service it touches, and leaves the same
-   digest in both; then only step 2 goes back:
+```bash
+ops/swarm/stackctl.py history backend-api            # what was deployed, when and by whom
+ops/swarm/stackctl.py rollback backend-api --dry-run # where it would go
+ops/swarm/stackctl.py rollback backend-api
+ops/swarm/stackctl.py rollback backend-workers
+```
 
-   ```bash
-   # on the homeserver
-   docker service inspect backend-workers_worker --format \
-     '{{.Spec.TaskTemplate.ContainerSpec.Image}} <- {{with .PreviousSpec}}{{.TaskTemplate.ContainerSpec.Image}}{{end}}'
-   # on the workstation, one service or (without -s) the whole stack
-   ops/swarm/stackctl.py rollback backend-workers -s backend-workers_worker
-   ```
+It needs no commit and no GitHub, as long as the commit is in this machine's clone. It changes
+nothing when a config or secret of the old version is gone, and says which. `--to N` goes to
+an older record. For a version from before the records, put its digest into the stack
+files of apiary-backend in a PR and deploy both stacks after the merge.
 
-   Then revert the re-pin commit on `main`: until that is merged, the next
-   `deploy` or sync applies the new digest again.
-2. **Any older digest:** put it into `stacks/backend-api/stack.yml` and
-   `stacks/backend-workers/stack.yml` of apiary-backend in a PR (the digests are in the
-   files' git history, and GHCR keeps the images), then `stackctl deploy` both
-   stacks after the merge.
+A single service goes back with `-s backend-workers_worker`, to the one earlier version the
+swarm keeps of it. A second deploy or a restart uses that up; the command then says so.
+
+Then revert the re-pin commit on `main`: until that is merged, the next `deploy` or sync
+applies the new digest again.
 
 Going forward again is a normal `ops/swarm/stackctl.py deploy <stack>`. The
 API and the workers have to run the same backend build, so roll both stacks
-back unless the fault is in `services-adapter` alone. The same two steps work
+back unless the fault is in `services-adapter` alone. The same commands work
 for every other stack, Filebeat (`elk`) included.
 
-Last proven on 2026-12-22 with `canary`: one image version back and forth again
+The swarm's own way back (`-s`) was last proven on 2026-12-22 with `canary`: one image version back and forth again
 with `stackctl rollback`, 45 seconds, both replicas up the whole time.
