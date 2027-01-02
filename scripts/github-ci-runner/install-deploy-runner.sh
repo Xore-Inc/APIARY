@@ -167,6 +167,9 @@ install_root_helpers() {
     "$(dirname "$(readlink -f "$0")")/es-doc-count-watch.sh" \
     /opt/github-ci-runner-helpers/es-doc-count-watch.sh
   install -m 0644 -o root -g root \
+    "$(dirname "$(readlink -f "$0")")/../lib/watch_outcome.py" \
+    /opt/github-ci-runner-helpers/watch_outcome.py
+  install -m 0644 -o root -g root \
     "$(dirname "$(readlink -f "$0")")/../es-doc-count-watch.py" \
     /opt/github-ci-runner-helpers/es-doc-count-watch.py
   echo "installed /opt/github-ci-runner-helpers/es-doc-count-watch.{sh,py}"

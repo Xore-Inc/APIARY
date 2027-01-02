@@ -12,6 +12,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Every write is announced to the host's file check first (#5178).
 # shellcheck source=scripts/lib/announce.sh
 . "$here/lib/announce.sh"
+# The check loads watch_outcome.py from beside itself.
+put 0644 "$here/lib/watch_outcome.py" /usr/local/libexec/watch_outcome.py
 put 0755 "$here/sensor-freshness-watch.py" /usr/local/libexec/apiary-sensor-freshness-watch.py
 # #3478: the decoy check's sender, and the directory its record lives in.
 put 0755 "$here/apiary-decoy-check.py" /usr/local/libexec/apiary-decoy-check.py
