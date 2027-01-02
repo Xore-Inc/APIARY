@@ -40,6 +40,7 @@ STACKS = {
     "ci-mirror-precision": "Local copy of container images for CI",
     "dashboard": "The website for analysts",
     "dashboard-sessions": "Who is signed in to the dashboard",
+    "document-pages": "Draws the pages of captured PDF files as still pictures",
     "edge-arkime": "Sign-in in front of Arkime",
     "edge-evebox": "Sign-in in front of EveBox",
     "edge-kibana": "Sign-in in front of Kibana",

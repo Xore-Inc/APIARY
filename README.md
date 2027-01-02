@@ -66,6 +66,7 @@ sandbox's per-run containers and one privileged daemon (see
 | `attacker-identity`, `correlator`, `payload-inventory` | **home** | supported | roles of the [`backend-workers`](https://github.com/Xore-Inc/apiary-backend/blob/main/stacks/backend-workers/README.md) stack (`WORKER_LOOPS`), where the backend image runs them |
 | `vault-worker` | **home** | research-only | built by [apiary-analysis](https://github.com/Xore-Inc/apiary-analysis), but no stack or deploy profile runs it |
 | [`payload-analysis`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/payload-analysis/README.md) | **home** | supported | payload dedup and YARA scanning |
+| [`document-pages`](https://github.com/Xore-Inc/apiary-analysis/blob/main/stacks/document-pages/README.md) | **home** | supported | still pictures of the pages of captured PDF files |
 | [`utilities`](swarm/stacks/utilities/README.md), [`init`](swarm/stacks/init/README.md) | **home** | supported | log rotation, disk monitoring and reporting; GeoIP and threat-list updates |
 | [`honeypot-init`](arcane/home/honeypot-init/compose.yml) (Compose) | **home** | supported | one-time setup jobs: log paths, Elasticsearch templates, Arkime schema, persona validation |
 | `vps-*`, `edge-*` | **VPS** | supported | Traefik, portbridge's raw tunnels, Suricata, the bridges to the homeserver and the login gateways |
