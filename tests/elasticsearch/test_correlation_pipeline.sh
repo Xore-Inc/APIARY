@@ -360,11 +360,14 @@ pass "an update adds nothing to a stored event"
 
 update_events left "&pipeline=geoip-honeypot"
 [ "$(tags left)" = "$before_left" ] || fail "a backfill through geoip-honeypot changed the tags"
-for n in left late relay; do update_events "$n" "&pipeline=apiary-reputation-rejudge"; done
-untagged left && warned late 21 && warned relay 22 || fail "re-judging did not recompute: $(tags left) $(tags late)"
-curl -fsS "$es_url/honeypot-v2-reptest/_search" -H 'Content-Type: application/json' -d '{"query": {"term": {"session.id": "left"}}}' |
-  grep -q '_apiary' && fail "a working field stayed on a re-judged event"
-pass "only a call that names apiary-reputation-rejudge recomputes"
+for n in left late relay; do update_events "$n" "&pipeline=apiary-reputation-enrich"; done
+untagged left && warned late 21 && warned relay 22 || fail "judging again did not recompute: $(tags left) $(tags late)"
+for n in left late both relay; do
+  curl -fsS "$es_url/honeypot-v2-reptest/_search?filter_path=hits.hits._source" -H 'Content-Type: application/json' \
+    -d "{\"query\": {\"term\": {\"session.id\": \"$n\"}}}" >"$tmp/updated.json"
+  grep -q '"_apiary' "$tmp/updated.json" && fail "a working field stayed on the updated event $n: $(cat "$tmp/updated.json")"
+done
+pass "only a call that names apiary-reputation-enrich recomputes"
 
 # An expiry the pipeline cannot read is not a current one.
 rep_row abuseipdb 24 malicious 2099-01-01 | list_rows

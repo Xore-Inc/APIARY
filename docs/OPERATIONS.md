@@ -637,7 +637,7 @@ that was written after it was stored. To judge stored events again by today's li
 answers, name the pipeline in the call, which also keeps the default pipeline out of that run:
 
 ```
-POST <index>/_update_by_query?pipeline=apiary-reputation-rejudge
+POST <index>/_update_by_query?pipeline=apiary-reputation-enrich
 {"query": {"term": {"source.ip": "203.0.113.9"}}}
 ```
 
