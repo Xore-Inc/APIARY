@@ -556,7 +556,7 @@ is the swarm stack `dashboard`, pinned by digest in
 `swarm/stacks/dashboard/stack.yml`. Restore its secrets directory
 (`/var/dockge/stacks/apiary-dashboard/secrets`, including `service-token` and
 `stack.env`, see that stack's README), then `ops/swarm/stackctl.py ensure
-dashboard`. Needs the registry access from part 5. Check `curl
+dashboard` (with `--follow newest` if Arcane came back without any sync). Needs the registry access from part 5. Check `curl
 http://10.8.0.2:19092/` answers 307 to `/auth/login`.
 
 ## 8. Installer steps a fresh `/var` needs

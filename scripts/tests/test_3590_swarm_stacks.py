@@ -589,6 +589,11 @@ class PlanSyncsTest(unittest.TestCase):
         self.assertEqual(stackctl.repo_stacks(tmp), {"a": "swarm/stacks/a/stack.yml"})
 
 
+def ask_for(self, repository, _path, commit, _root):
+    self.commit = commit
+    self.record["repository"] = repository
+
+
 class CommitRaceTest(unittest.TestCase):
     def test_deploy_reports_a_different_synced_commit_as_failure(self):
         sync = {
@@ -605,6 +610,7 @@ class CommitRaceTest(unittest.TestCase):
         with (
             mock.patch.object(stackctl, "fetch_ref", return_value="expected"),
             mock.patch.object(stackctl, "push_configs", return_value=[]),
+            mock.patch.object(stackctl.Deployment, "ask_for", ask_for),
             mock.patch.object(stackctl, "read_inventory", return_value=[]),
             mock.patch.object(stackctl, "run_sync"),
             mock.patch.object(stackctl, "wait_rollout", return_value=0),
@@ -633,6 +639,7 @@ class CommitRaceTest(unittest.TestCase):
             mock.patch.object(stackctl, "resolve_repository", return_value="repo"),
             mock.patch.object(stackctl, "fetch_ref", return_value="expected"),
             mock.patch.object(stackctl, "push_configs", return_value=[]),
+            mock.patch.object(stackctl.Deployment, "ask_for", ask_for),
             mock.patch.object(stackctl, "find_sync", return_value=sync),
             mock.patch.object(stackctl, "wait_rollout", return_value=0),
             mock.patch.object(stackctl, "stack_reservations", return_value={}),

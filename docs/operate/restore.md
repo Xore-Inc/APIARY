@@ -174,6 +174,8 @@ You need the USB disk, a fresh [supported system](../HOMESERVER-DISK-LAYOUT.md),
    ```
 
    Stacks that don't exist yet come from the second computer: `ops/swarm/stackctl.py ensure`.
+   If Arcane came back empty, add `--follow newest` to the first one. Without it, an empty Arcane counts
+   as a new installation and gets the [approved versions](../MODULES.md#newest-or-approved).
 
 8. **Restore the [accounts](#restore-the-accounts) and the [dashboard entries](#restore-the-dashboard-entries).**
 

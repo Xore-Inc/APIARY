@@ -565,7 +565,8 @@ Behaviour notes, measured on v3.2.0:
   with `service_completed_successfully` (the pattern `honeypot-elk` already
   uses for `arkime-pcap-init`), so a clean run ends green and only a job
   that exits non-zero fails the sync.
-- **Rollback**: point the sync's `branch` back at the previously-known-good
+- **Rollback** of a swarm stack: `ops/swarm/stackctl.py rollback <stack>`
+  ([ops/swarm/README.md](../ops/swarm/README.md)). Of a Compose project: point the sync's `branch` back at the previously-known-good
   ref (or revert the offending commit on the tracked branch) and trigger a
   manual sync. There is no dedicated "rollback" API call — a directory sync
   is idempotent against whatever the tracked ref currently resolves to, so

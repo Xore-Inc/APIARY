@@ -3,6 +3,7 @@
   "alertmanager_run_sh_v1": "0ad1701319a344a427778f4ee68e7e9fde7182f5416fbf4e41410d3f4a1bf5fd",
   "alertmanager_run_sh_v2": "8832b6cc3a10fe70d3ea83295f9d00609597a3c728d49cc99464e23711944ac8",
   "canary_page_v2": "5c268ae85663d26d1c270ab3845d77be1842bdc35ddbd6f5b104f6d0f94ebb10",
+  "canary_page_v3": "80a636f0fd78a7ef6cd2e4b97ccdc03bc530ecb9e8ad360523205f9d5e60097b",
   "elk_arkime_config_v1": "7604f78331c09d033c0c8e07347114ecca2b7923698317c966e265670b12b843",
   "elk_filebeat_config_v10": "93db45a8722113e616f25f5ca9e37872848b02a958f3a2bdfebf6ca5f0dfea8d",
   "elk_filebeat_config_v11": "56c443ec97fc26ebc3784749e1f40baa8d72024d3459a9bcfd4d4474df3faae2",

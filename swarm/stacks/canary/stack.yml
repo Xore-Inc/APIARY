@@ -60,5 +60,5 @@ networks:
 configs:
   page:
     external: true
-    name: canary_page_v2
+    name: canary_page_v3
     x-apiary-file: ./configs/index.html
