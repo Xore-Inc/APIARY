@@ -61,6 +61,7 @@ def row(image: str, old_commit: str, new_commit: str, **pin) -> dict:
         "revision": old_commit,
         "gated": [3, 0],
         "packages": ["libc 1 -> 2"],
+        "settings": [],
         "stays": "",
     }
     return {"image": image, "digest": NEW, "revision": new_commit, "pins": [default | pin]}
@@ -179,3 +180,45 @@ def test_the_day_of_the_build_is_no_update():
         return repin.summarize({"Results": [{"Type": "python-pkg", "Packages": found}]})["packages"]
 
     assert packages("20261222") == packages("20261223")
+
+
+def image_report(created: str, **config) -> dict:
+    labels = {"org.opencontainers.image.created": created}
+    return {
+        "Metadata": {"ImageConfig": {"created": created, "config": {**config, "Labels": labels}}}
+    }
+
+
+def test_start_settings_are_compared_and_a_build_time_is_not(repo, monkeypatch, tmp_path):
+    runs = {"Entrypoint": ["/run"], "Cmd": ["serve"], "User": "app", "Env": ["PATH=/bin"]}
+    reports = {
+        OLD: image_report("2026-12-20T01:00:00Z", **runs),
+        NEW: image_report("2026-12-21T01:00:00Z", **runs),
+    }
+    monkeypatch.setattr(repin, "scan", lambda ref: repin.summarize(reports[ref.split("@")[1]]))
+    monkeypatch.setattr(repin, "pin_files", lambda image: {OLD: set()})
+
+    def compare() -> list[str]:
+        out = tmp_path / "row.json"
+        repin.main(["compare", "galah", NEW, "--out", str(out)])
+        return json.loads(out.read_text())["pins"][0]["settings"]
+
+    assert compare() == []
+    changed = {"Entrypoint": ["/new"], "Cmd": ["other"], "User": "root", "Env": ["A=1"]}
+    reports[NEW] = image_report("2026-12-21T01:00:00Z", **changed)
+    assert compare() == ["command", "entry point", "environment", "user"]
+
+
+def test_a_new_start_command_moves_the_pin_and_is_shown(repo):
+    head = commit(repo, "first")
+    changed = row("galah", head, head, packages=[], settings=["command", "user"])
+    moved, text = repin.apply([changed], {"galah": "src/galah"}, repo)
+    assert [m["image"] for m in moved] == ["galah"]
+    assert "start differently" in text and "- `galah`: command, user" in text
+
+
+def test_a_pin_that_stays_still_says_that_it_would_start_differently(repo):
+    head = commit(repo, "first")
+    held = row("galah", head, head, packages=[], settings=["entry point"], stays="newer pin")
+    moved, text = repin.apply([held], {"galah": "src/galah"}, repo)
+    assert moved == [] and "starts differently: entry point" in text
