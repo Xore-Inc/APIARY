@@ -50,7 +50,8 @@
 # Exit status (#3709): 0 only when every REQUIRED item was collected and the
 # archive reached the homeserver USB disk. The required items are the
 # installer answers file, the es-operator-state export, the Keycloak dump,
-# the stack .env files, the WireGuard keys, /etc/apiary and the Swarm secrets; a missing one, or a
+# the stack .env files, the WireGuard keys, /etc/apiary, the Swarm secrets, the sensors' private
+# settings, the volumes this host has and the list of owners; a missing one, or a
 # USB write that failed, makes the run exit 1 with an
 # ERROR line naming it -- the archive is still written to whatever is
 # reachable, because a partial backup beats none, but the unit goes red.
@@ -293,7 +294,8 @@ fi
 if [ -n "${MEMORY_DIR:-}" ]; then
   [ "$(stat -f -c %T "$MEMORY_DIR" 2>/dev/null)" = tmpfs ] || fail "MEMORY_DIR=$MEMORY_DIR is not in memory (tmpfs)"
   scratch=$(mktemp -d -p "$MEMORY_DIR" apiary-backup.XXXXXX)
-  trap 'rm -rf "$scratch"' EXIT
+  # A folder comes back with the mode it had, and some don't allow writing.
+  trap 'chmod -R u+rwX "$scratch" || true; rm -rf "$scratch"' EXIT
 else
   scratch=$(memory_dir 4g) || fail "could not make a folder in memory (needs sudo without a password)"
   trap 'drop_memory_dir "$scratch"' EXIT
@@ -393,6 +395,10 @@ if [ "$(docker info --format '{{.Swarm.ControlAvailable}}' 2>/dev/null)" = true 
   collect_swarm_secrets "$stage/swarm-secrets"
   docker secret ls --format '{{.Name}}' | sort > "$stage/swarm-secrets.names"
 fi
+
+# The private settings of the sensors, which exist on this host only (#5355).
+collect_sensor_settings /opt/stacks/apiary/state "$stage/sensor-settings" ||
+  echo "  sensor settings: ERROR: the sensor services can't be read" >&2
 
 # The installer's answers file. install-homeserver.sh refuses to run without
 # one, and it holds the real hostnames, key paths and git remote that
@@ -528,21 +534,14 @@ rm -f "$es_state_script"
 #                                the canarytoken definitions themselves
 #   honeypot-dashboard_es-importer-state
 #                                importer cursors — tiny, avoids a full replay
-mkdir -p "$stage/volumes"
-for volume in dashboard-state honeypot-arcane_arcane-data honeypot-elk_evebox-config \
-              honeypot-canarytokens_canarytokens-redis-data \
-              honeypot-dashboard_es-importer-state; do
-  docker volume inspect "$volume" >/dev/null 2>&1 || continue
-  # Same #2348 digest pin as backup-honeypot.sh (#1955 policy form) -- the
-  # on-host copy's header carries the full rationale; this sibling pull is
-  # the same unowned input from the workstation side.
-  docker run --rm --network none -v "$volume:/source:ro" \
-    -v "$stage/volumes:/backup" \
-    busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 \
-    tar -C /source -czf "/backup/$volume.tar.gz" . 2>/dev/null || {
-      echo "  volume $volume: FAILED" >&2; continue; }
-done
-echo "  volumes: $(find "$stage/volumes" -type f | wc -l) archives"
+# Same #2348 digest pin as backup-honeypot.sh (#1955 policy form) -- the
+# on-host copy's header carries the full rationale; this sibling pull is
+# the same unowned input from the workstation side.
+collect_volumes "$stage/volumes" \
+  busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 \
+  dashboard-state honeypot-arcane_arcane-data honeypot-elk_evebox-config \
+  honeypot-canarytokens_canarytokens-redis-data honeypot-dashboard_es-importer-state ||
+  echo "  volumes: ERROR: the list of volumes can't be read" >&2
 
 # Reference material for whoever does the rebuild. Not restorable state — it
 # is the "what did this box actually look like" notes that are painful to
@@ -649,9 +648,43 @@ fi
 nonempty_dir "$hs/wireguard" || missing+=("WireGuard keys (homeserver/wireguard/)")
 nonempty_dir "$hs/etc-apiary" || missing+=("host keys and identities (homeserver/etc-apiary/)")
 nonempty_dir "$hs/swarm-secrets" || missing+=("Swarm secrets (homeserver/swarm-secrets/)")
-if grep -qE '^(truncated|failed) ' "$hs/es-operator-state/MANIFEST.txt" 2>/dev/null; then
+# The export as it arrived here, read the way a restore reads it (#5610).
+if [ -s "$hs/es-operator-state/MANIFEST.txt" ] &&
+  ! state_report=$(python3 -I "${ES_STATE_PY:-es-operator-state-backup.py}" --verify "$hs/es-operator-state" 2>&1); then
   missing+=("part of the dashboard operator state, see homeserver/es-operator-state/MANIFEST.txt")
+  log "operator state: $(grep -v '^ok ' <<<"$state_report" || true)"
 fi
+# A list that couldn't be read, or an empty one, is never "nothing to do" (#5355).
+if [ -s "$hs/volumes.names" ]; then
+  while IFS= read -r name; do
+    gzip -t "$hs/volumes/$name.tar.gz" 2>/dev/null && tar -tzf "$hs/volumes/$name.tar.gz" >/dev/null 2>&1 ||
+      missing+=("the volume $name (homeserver/volumes/$name.tar.gz)")
+  done <"$hs/volumes.names"
+else
+  missing+=("the list of volumes (homeserver/volumes.names)")
+fi
+settings_list=$hs/sensor-settings.names
+settings_gone=()
+settings_known=${XDG_STATE_HOME:-$HOME/.local/state}/apiary/sensor-settings.names
+if [ -s "$settings_list" ]; then
+  while IFS= read -r name; do
+    [ -n "$(find "$hs/sensor-settings/$name" -type f -size +0 -print -quit 2>/dev/null)" ] ||
+      missing+=("private settings of a sensor (homeserver/sensor-settings/$name)")
+  done <"$settings_list"
+  # An add-on can be removed on purpose, so this is a warning.
+  if [ -s "$settings_known" ]; then
+    mapfile -t settings_gone < <(LC_ALL=C comm -13 <(LC_ALL=C sort "$settings_list") <(LC_ALL=C sort "$settings_known"))
+  fi
+  for name in "${settings_gone[@]+"${settings_gone[@]}"}"; do
+    log "WARNING: sensor settings '$name' were in the last archive, and no sensor stack uses them any more"
+  done
+else
+  missing+=("the list of the sensors' private settings (homeserver/sensor-settings.names)")
+fi
+for part in homeserver vps; do
+  owners_complete "$staging/$part" ||
+    missing+=("owner and mode of every file ($part/owners.txt doesn't match what was collected)")
+done
 # Secrets no running service on the homeserver or the VPS uses. Not an error:
 # those of one-off jobs are always here. The restore page says how to make them.
 secrets_not_copied=()
@@ -787,6 +820,9 @@ Layout:
   homeserver/etc-apiary-rules-publish/
                               /etc/apiary-rules-publish without its token
   homeserver/swarm-secrets/   one file per Swarm secret, named like the secret
+  homeserver/sensor-settings/ the private settings folders of the sensors, to
+                              /opt/stacks/apiary/state before the sensors start;
+                              sensor-settings.names is the list of them
   homeserver/installer/       install-homeserver.conf, the installer's answers file
   homeserver/technitium/      hand-maintained Technitium DNS config only (no blocklist downloads, no DNS cache)
   homeserver/technitium-stack/
@@ -800,7 +836,8 @@ Layout:
                                captured. Restore with the
                                es-operator-state-backup.py that rides along
                                in repo/scripts/.
-  homeserver/volumes/         small config-bearing docker volumes
+  homeserver/volumes/         small config-bearing docker volumes, those of
+                              volumes.names
   homeserver/manifest/        host reference notes, not restorable state
   vps/env/vps.env             the VPS's .env
   vps/secrets/                OIDC client secrets
@@ -820,6 +857,9 @@ Layout:
 
 Swarm secrets this archive does NOT hold (no running service used them):
 $(printf '  %s\n' "${secrets_not_copied[@]:-none}")
+
+Sensor settings the archive before this one had and this one does not:
+$(printf '  %s\n' "${settings_gone[@]:-none}")
 
 Restore procedure: repo/docs/BACKUP-ESSENTIALS.md, included in this archive so
 it does not depend on reaching GitHub from a half-rebuilt machine.
@@ -942,6 +982,11 @@ if ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "mountpoint -q '$server_usb_mount'" 2>
         done
     fi
     log "wrote server USB: $HOMESERVER_SSH:$DEST_SERVER_USB/$artifact"
+    # What the next run compares with. Names of folders, nothing from inside them.
+    if [ -s "$settings_list" ]; then
+      mkdir -p "$(dirname "$settings_known")" && cp -- "$settings_list" "$settings_known" ||
+        log "WARNING: $settings_known could not be written"
+    fi
     written=$((written + 1))
   else
     log "WARNING: server USB copy failed — skipping"

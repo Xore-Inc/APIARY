@@ -94,7 +94,8 @@ sessions behind the VPS OIDC gateway are Kibana's anonymous provider, user
 (`docs/KEYCLOAK-OPERATIONS.md`, part `kibana-access`). The account opens and saves
 in Discover, Dashboard, Visualize and Maps, manages data views and saved queries,
 changes Kibana's settings (choosing the default view is one of them), and reads the captured events (`honeypot`, `suricata`, `zeek`, `portbridge`,
-`traefik`, `dionaea`, `huginn` and the dead-letter index). It has no part in
+`traefik`, `dionaea`, `huginn` and the dead-letter index) and the requests to our own
+services (`own-service-v1-*`, without content). It has no part in
 rules, connectors, spaces, accounts or the console, and no other index.
 `tests/elasticsearch/test_kibana_reader.py` tries all of this on a real Kibana.
 The saved views are installed by `apiary-kibana-setup`, which keeps the default

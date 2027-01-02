@@ -22,6 +22,7 @@ follow-up commands locally. The fixtures hold placeholder bytes only.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import json
@@ -36,6 +37,7 @@ import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "backup-essentials.sh"
+COLLECT_LIB = REPO_ROOT / "scripts" / "lib" / "backup-collect.sh"
 INSTALLER = REPO_ROOT / "scripts" / "install-backup-essentials.sh"
 
 # One entry per REQUIRED item: tree path inside the homeserver tar.
@@ -47,7 +49,41 @@ REQUIRED = {
     "WireGuard keys": "wireguard/wg0.conf",
     "host keys and identities": "etc-apiary/service-identities/example",
     "Swarm secrets": "swarm-secrets/app_token_v1",
+    "sensors' private settings": "sensor-settings.names",
+    "list of volumes": "volumes.names",
 }
+
+# What an export of one index looks like. All of it is made up.
+PAIR = '{"index":{"_id":"u"}}\n{"subject":"made-up"}\n'
+STATE_MANIFEST = """# APIARY operator state export
+ok         dashboard-users-v1                     1 doc       45 B
+#
+# 1 of 1 indices captured, 45 B of documents.
+"""
+
+
+def archived(files: dict[str, str]) -> bytes:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tf:
+        for name, text in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(text)
+            tf.addfile(info, io.BytesIO(text.encode()))
+    return out.getvalue()
+
+
+def default_files() -> dict[str, str | bytes]:
+    return dict.fromkeys(REQUIRED.values(), "placeholder\n") | {
+        "es-operator-state/MANIFEST.txt": STATE_MANIFEST,
+        "es-operator-state/dashboard-users-v1.mapping.json": '{"mappings": {}}',
+        "es-operator-state/dashboard-users-v1.docs.ndjson.gz": gzip.compress(PAIR.encode()),
+        "sensor-settings.names": "one\ntwo\n",
+        "sensor-settings/one/identity.json": "{}",
+        "sensor-settings/two/identity.json": "{}",
+        "volumes.names": "dashboard-state\n",
+        "volumes/dashboard-state.tar.gz": archived({"users.json": "made-up"}),
+    }
+
 
 FAKE_SSH = r"""#!/usr/bin/env bash
 # Stub for ssh: last arg is the remote command, the one before it the host.
@@ -80,6 +116,10 @@ def write_exec(path: pathlib.Path, text: str) -> None:
 
 
 def make_tar(dest: pathlib.Path, root: pathlib.Path) -> None:
+    """What a collector sends: the tree with its list of owners."""
+    if not (root / "owners.txt").exists():
+        command = f". {COLLECT_LIB}; list_owners {root}"
+        subprocess.run(["bash", "-euc", command], check=True)
     with tarfile.open(dest, "w") as tf:
         for p in sorted(root.rglob("*")):
             tf.add(p, arcname=str(p.relative_to(root)), recursive=False)
@@ -92,7 +132,8 @@ class BackupEssentialsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="bkess-test."))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.hs_extra: dict[str, str] = {}
+        self.hs_extra: dict[str, str | bytes | None] = {}
+        self.hs_modes: dict[str, int] = {}
         # The script refuses a folder that isn't in memory.
         self.memory = pathlib.Path(tempfile.mkdtemp(prefix="bkess-test.", dir="/dev/shm"))
         self.addCleanup(shutil.rmtree, self.memory, ignore_errors=True)
@@ -105,22 +146,30 @@ class BackupEssentialsTest(unittest.TestCase):
         self.vps_tar = self.tmp / "vps.tar"
         make_tar(self.vps_tar, self._tree("vps", {"env/vps.env": "PLACEHOLDER=1\n"}))
 
-    def _tree(self, name: str, files: dict[str, str]) -> pathlib.Path:
+    def _tree(
+        self, name: str, files: dict[str, str | bytes | None], modes: dict[str, int] | None = None
+    ) -> pathlib.Path:
         root = self.tmp / f"tree-{name}"
-        shutil.rmtree(root, ignore_errors=True)
+        if root.exists():
+            subprocess.run(["chmod", "-R", "u+rwX", str(root)], check=True)
+            shutil.rmtree(root)
+        root.mkdir()
         for rel, body in files.items():
+            if body is None:
+                continue
             f = root / rel
             f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(body)
-        root.mkdir(exist_ok=True)
+            f.write_bytes(body if isinstance(body, bytes) else body.encode())
+        for rel, mode in (modes or {}).items():
+            (root / rel).chmod(mode)
         return root
 
     def _hs_tar(self, omit: str | None = None) -> pathlib.Path:
-        files = dict.fromkeys(REQUIRED.values(), "placeholder\n") | self.hs_extra
+        files = default_files() | self.hs_extra
         if omit:
             files.pop(REQUIRED[omit])
         out = self.tmp / "hs.tar"
-        make_tar(out, self._tree("hs", files))
+        make_tar(out, self._tree("hs", files, self.hs_modes))
         return out
 
     def _run(
@@ -216,13 +265,110 @@ class BackupEssentialsTest(unittest.TestCase):
 
     def test_cut_off_operator_state_fails(self) -> None:
         # #5105: the alert export was cut at its size limit and the run stayed green.
-        for status in ("truncated", "failed"):
-            self.hs_extra = {
-                "es-operator-state/MANIFEST.txt": f"{status}  dashboard-users-v1  1 doc\n"
-            }
-            r = self._run()
-            self.assertEqual(r.returncode, 1, r.stderr)
-            self.assertIn("part of the dashboard operator state", r.stderr)
+        # #5610: a file that restores only in part, and an export without documents.
+        docs = "es-operator-state/dashboard-users-v1.docs.ndjson.gz"
+        manifest = "es-operator-state/MANIFEST.txt"
+        absent = STATE_MANIFEST.replace("ok    ", "absent").replace("1 of 1", "0 of 1")
+        for name, change in {
+            "truncated": {manifest: STATE_MANIFEST.replace("ok       ", "truncated")},
+            "failed": {manifest: STATE_MANIFEST.replace("ok    ", "failed")},
+            "cut after an action line": {docs: gzip.compress(PAIR.splitlines()[0].encode())},
+            "no file": {docs: None},
+            "nothing exported": {docs: None, manifest: absent.replace("1 doc ", "0 docs")},
+        }.items():
+            with self.subTest(name):
+                self.hs_extra = change
+                self._incomplete("part of the dashboard operator state")
+
+    def _incomplete(self, reason: str) -> subprocess.CompletedProcess:
+        """The run is red, says why, and has still written what it has."""
+        r = self._run()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn(f"REQUIRED item missing: {reason}", r.stderr)
+        self.assertIn(reason, self._read("./MANIFEST.txt"))
+        self.assertEqual(list(self.memory.iterdir()), [])
+        shutil.rmtree(self.dest["srv"])
+        return r
+
+    # -- lists of what has to be there (#5355) -------------------------------
+
+    def test_sensor_settings_that_are_named_have_to_be_there(self) -> None:
+        for name, change, reason in (
+            ("empty list", {"sensor-settings.names": ""}, "the list of the sensors' private"),
+            (
+                "a folder is missing",
+                {"sensor-settings/two/identity.json": None},
+                "private settings of a sensor (homeserver/sensor-settings/two)",
+            ),
+            (
+                "a folder without content",
+                {"sensor-settings/two/identity.json": ""},
+                "private settings of a sensor (homeserver/sensor-settings/two)",
+            ),
+        ):
+            with self.subTest(name):
+                self.hs_extra = change
+                r = self._incomplete(reason)
+                self.assertNotIn("sensor-settings/one)", r.stderr)
+
+    def test_settings_that_are_gone_since_the_last_archive_are_a_warning(self) -> None:
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("were in the last archive", r.stderr)
+        self.assertIn("this one does not:\n  none", self._read("./MANIFEST.txt"))
+        shutil.rmtree(self.dest["srv"])
+        self.hs_extra = {
+            "sensor-settings.names": "one\n",
+            "sensor-settings/two/identity.json": None,
+        }
+        r = self._run(env_extra={"FAKE_SERVER_MOUNTED": "0"})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        # That one was never written, so the next run still compares with the first.
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("WARNING: sensor settings 'two' were in the last archive", r.stderr)
+        self.assertNotIn("'one'", r.stderr)
+        self.assertIn("this one does not:\n  two", self._read("./MANIFEST.txt"))
+        shutil.rmtree(self.dest["srv"])
+        self.assertNotIn("were in the last archive", self._run().stderr)
+
+    def test_a_folder_that_cannot_be_written_leaves_nothing_behind(self) -> None:
+        self.hs_modes = {
+            "sensor-settings/one/identity.json": 0o400,
+            "sensor-settings/one": 0o550,
+        }
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(list(self.memory.iterdir()), [])
+        listed = self._read("./homeserver/owners.txt")
+        self.assertRegex(listed, r"(?m)^550 \d+:\d+ sensor-settings/one$")
+        self.assertRegex(listed, r"(?m)^400 \d+:\d+ sensor-settings/one/identity.json$")
+
+    def test_a_volume_that_is_named_has_to_be_there_and_whole(self) -> None:
+        file = "volumes/dashboard-state.tar.gz"
+        whole = archived({"users.json": "made-up " * 400})
+        for name, body in {
+            "missing": None,
+            "empty": b"",
+            "cut off": whole[:-12],
+            "no tar": gzip.compress(b"made-up" * 200),
+        }.items():
+            with self.subTest(name):
+                self.hs_extra = {file: body}
+                self._incomplete(f"the volume dashboard-state (homeserver/{file})")
+        with self.subTest("empty list"):
+            self.hs_extra = {"volumes.names": ""}
+            self._incomplete("the list of volumes")
+
+    def test_a_file_without_an_owner_on_the_list_fails(self) -> None:
+        # #5625: a nested owners.txt wasn't on the list, and nobody noticed.
+        self.hs_extra = {"owners.txt": "600 0:0 env/honeypot-dashboard.env\n"}
+        self._incomplete("owner and mode of every file (homeserver/owners.txt")
+        self.hs_extra = {}
+        make_tar(
+            self.vps_tar, self._tree("vps", {"env/vps.env": "A=1\n", "owners.txt": "600 0:0 x\n"})
+        )
+        self._incomplete("owner and mode of every file (vps/owners.txt")
 
     def test_manifest_names_the_secrets_it_does_not_hold(self) -> None:
         self.hs_extra = {"swarm-secrets.names": "app_token_v1\nedge_key_v1\ninit_password_v1\n"}
@@ -348,7 +494,9 @@ class BackupEssentialsTest(unittest.TestCase):
         inst = self.tmp / "libexec" / "apiary-backup-essentials.sh"
         inst.parent.mkdir(exist_ok=True)
         shutil.copy(SCRIPT, inst)
-        # install-backup-essentials.sh puts these two beside it.
+        # install-backup-essentials.sh puts these beside it.
+        tool = "es-operator-state-backup.py"
+        shutil.copy(REPO_ROOT / "scripts" / tool, inst.parent / f"apiary-{tool}")
         for lib in ("task-container.sh", "backup-collect.sh"):
             shutil.copy(REPO_ROOT / "scripts" / "lib" / lib, inst.parent / f"apiary-{lib}")
         stamp_file = pathlib.Path(str(inst) + ".src-sha256")

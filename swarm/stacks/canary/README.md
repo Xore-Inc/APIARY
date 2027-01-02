@@ -31,6 +31,7 @@ Verified on 2026-10-12:
   1310 overlay MTU gave each container MTU 1260. Cross-node HTTP succeeded
   after that recreation.
 
-The temporary GitOps sync tracks the feature branch with `autoSync=false`.
-After merging, run `ops/swarm/stackctl.py ensure canary --branch main` and
-`ops/swarm/stackctl.py deploy canary`, then verify 2/2 and the v2 page.
+Its sync follows `main` with `autoSync=false`. After a merge run
+`ops/swarm/stackctl.py deploy canary`, then verify 2/2 and the v3 page.
+`canary_page_v3` differs from v2 only in the version it shows, so that going
+back can be tried with the same image and another config (#5112).

@@ -85,6 +85,9 @@ redef Site::local_nets = { 172.16.0.0/12, 10.0.0.0/8, 192.168.0.0/16 };
 redef Log::default_rotation_interval = 1hr;
 redef Log::default_rotation_postprocessor_cmd = "";
 
+# Requests to our own services are kept without content.
+@load /usr/local/share/zeek-site/own-services.zeek
+
 # #1738: wire-level file extraction, decoy-side only. Loaded from its own
 # script so what it does -- and the posture it commits to -- is readable
 # without wading through the sensor config.

@@ -106,7 +106,7 @@ class KibanaStackTest(unittest.TestCase):
         for rel in (
             "scripts/kibana-import.sh",
             "scripts/kibana-export.sh",
-            "arcane/home/honeypot-init/analysis/honeypot-kibana-setup.sh",
+            "arcane/home/honeypot-init/analysis/honeypot-kibana-setup.py",
         ):
             text = (ROOT / rel).read_text()
             self.assertNotIn("http://kibana:5601", text, rel)
