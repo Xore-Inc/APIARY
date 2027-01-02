@@ -110,6 +110,7 @@ homeserver	/usr/local/libexec/apiary-payload-sha256-rekey.py	scripts/payload-sha
 homeserver	/usr/local/libexec/apiary-payload-store/export-payload-samples.py	scripts/export-payload-samples.py
 homeserver	/usr/local/libexec/apiary-payload-store/payload-samples-store-sync.sh	scripts/payload-samples-store-sync.sh
 homeserver	/usr/local/libexec/apiary-payload-store/payload-samples-store.py	scripts/payload-samples-store.py
+homeserver	/usr/local/libexec/apiary-pcap-recording.ere	swarm/stacks/elk/configs/pcap-recording.ere
 homeserver	/usr/local/libexec/apiary-pcap-sync-watchdog.sh	scripts/pcap-sync-watchdog.sh
 homeserver	/usr/local/libexec/apiary-sensor-freshness-watch.py	scripts/sensor-freshness-watch.py
 homeserver	/usr/local/libexec/apiary-decoy-check.py	scripts/apiary-decoy-check.py
@@ -124,6 +125,7 @@ homeserver	/usr/local/libexec/apiary-watch/scripts/disk-usage-watch.py	scripts/d
 homeserver	/usr/local/libexec/apiary-watch/scripts/es-doc-count-watch.py	scripts/es-doc-count-watch.py
 homeserver	/usr/local/libexec/apiary-watch/scripts/feed-freshness-watch.py	scripts/feed-freshness-watch.py
 homeserver	/usr/local/libexec/apiary-watch/scripts/pcap-flow-watch.py	scripts/pcap-flow-watch.py
+homeserver	/usr/local/libexec/apiary-watch/swarm/stacks/elk/configs/pcap-recording.ere	swarm/stacks/elk/configs/pcap-recording.ere
 homeserver	/usr/local/libexec/honeypot-cape/cape-inetsim.conf	Xore-Inc/apiary-sandbox:sandbox/cape/cape-inetsim.conf
 homeserver	/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh	Xore-Inc/apiary-sandbox:sandbox/bridge-isolation.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/cape-isolation.nft	Xore-Inc/apiary-sandbox:sandbox/cape/cape-isolation.nft

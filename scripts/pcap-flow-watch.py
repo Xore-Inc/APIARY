@@ -9,6 +9,10 @@ packets from 11:31 to 13:20Z); both stale is the VPS side (Suricata or the
 mount). The watchdog timer (scripts/pcap-sync-watchdog.sh) restarts a stopped
 pcap-sync; this watch is the alarm for whatever the watchdog cannot fix.
 
+Only recordings count: files whose name matches the rule the copier uses
+(swarm/stacks/elk/configs/pcap-recording.ere). An empty folder and one that
+cannot be read are reported apart, and neither gives the all-clear.
+
 One open issue labelled `pcap-flow-alarm` (plus `ops`) while the flow is
 stale, a comment only when its state changes, closed when pcaps flow again.
 Runs from .github/workflows/feed-freshness-watch.yml on the honeypot-home
@@ -24,11 +28,17 @@ import datetime as dt
 import importlib.util
 import json
 import os
+import pathlib
+import re
 import sys
 
 LABEL = "pcap-flow-alarm"
 PCAP_SRC = "/opt/stacks/apiary/logs/suricata/pcap"
 PCAP_DST = "/opt/stacks/apiary/logs/arkime-raw"
+# Same layout in the checkout and under /usr/local/libexec/apiary-watch.
+RULE_FILE = (
+    pathlib.Path(__file__).resolve().parents[1] / "swarm/stacks/elk/configs/pcap-recording.ere"
+)
 
 _spec = importlib.util.spec_from_file_location(
     "ffw", os.path.join(os.path.dirname(os.path.abspath(__file__)), "feed-freshness-watch.py")
@@ -37,28 +47,42 @@ ffw = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ffw)
 
 
-def newest_mtime(path: str) -> float | None:
+def newest_recording(path: str, rule: re.Pattern) -> tuple[str, float | None]:
+    """("ok", newest mtime), ("empty", None) or ("unreadable", None).
+
+    A listing that fails part way counts as unreadable; what it had returned
+    says nothing about the newest file.
+    """
     newest = None
     try:
         with os.scandir(path) as it:
             for e in it:
+                if not rule.fullmatch(e.name):
+                    continue
                 try:
                     if e.is_file(follow_symlinks=False):
                         m = e.stat(follow_symlinks=False).st_mtime
                         newest = m if newest is None or m > newest else newest
-                except OSError:
-                    continue
+                except FileNotFoundError:
+                    continue  # removed by retention while we listed
     except OSError:
-        return None
-    return newest
+        return "unreadable", None
+    return ("empty", None) if newest is None else ("ok", newest)
 
 
 def assess_pcap(now: dt.datetime, src: str, dst: str, max_age_min: float) -> dict:
     ts = now.timestamp()
-    s, d = newest_mtime(src), newest_mtime(dst)
-    s_age = (ts - s) / 60 if s else None
-    d_age = (ts - d) / 60 if d else None
-    if d_age is not None and d_age <= max_age_min:
+    rule = re.compile(RULE_FILE.read_text().strip())
+    s_read, s = newest_recording(src, rule)
+    d_read, d = newest_recording(dst, rule)
+    s_age = None if s is None else (ts - s) / 60
+    d_age = None if d is None else (ts - d) / 60
+    # The first 20 characters of a reason tell the states apart (main).
+    if d_read == "unreadable":
+        state, why = "stale", "arkime-raw cannot be read"
+    elif s_read == "unreadable":
+        state, why = "stale", "the VPS side cannot be read: the sshfs mount"
+    elif d_age is not None and d_age <= max_age_min:
         state, why = "fresh", ""
     elif s_age is not None and s_age <= max_age_min:
         state, why = (
@@ -70,10 +94,18 @@ def assess_pcap(now: dt.datetime, src: str, dst: str, max_age_min: float) -> dic
     return {
         "state": state,
         "reason": why,
+        "source": s_read,
+        "dest": d_read,
         "source_age_min": round(s_age, 1) if s_age is not None else None,
         "dest_age_min": round(d_age, 1) if d_age is not None else None,
         "max_age_min": max_age_min,
     }
+
+
+def newest_text(read: str, age: float | None) -> str:
+    if read == "ok":
+        return f"{age} min old"
+    return "none there" if read == "empty" else "cannot be read"
 
 
 def pcap_body(p: dict) -> str:
@@ -81,8 +113,8 @@ def pcap_body(p: dict) -> str:
         [
             "PCAP flow (#4353): arkime-raw has received no new pcap for longer than the window.",
             "",
-            f"- newest pcap on the VPS side (sshfs): {p['source_age_min']} min old",
-            f"- newest pcap in arkime-raw: {p['dest_age_min']} min old (window {p['max_age_min']} min)",
+            f"- newest pcap on the VPS side (sshfs): {newest_text(p['source'], p['source_age_min'])}",
+            f"- newest pcap in arkime-raw: {newest_text(p['dest'], p['dest_age_min'])} (window {p['max_age_min']} min)",
             f"- reading: {p['reason']}",
             "",
             "Check `docker service ps elk_pcap-sync`, `systemctl status apiary-pcap-sync-watchdog` and the sshfs mount "
