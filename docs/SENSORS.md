@@ -270,11 +270,28 @@ each suricata start.
 Arkime capture **cannot watch the sshfs mount directly**: its `--monitor` uses
 kernel inotify, and inotify never fires for writes done on another machine.
 The `pcap-sync` sidecar bridges that: every 30 s it copies **closed** pcap
-files (skipping the newest, still being written by Suricata) from the sshfs
-mount to the local `logs/arkime-raw/`, where inotify works and
-`arkime-capture -R file:///opt/arkime/raw --monitor --skip` imports each file
-seconds after it lands. It deliberately uses plain `cp` to the final name —
-Arkime reacts to `IN_CLOSE_WRITE` only, so a rename would be invisible.
+files from the sshfs mount to the local `logs/arkime-raw/`, where inotify works
+and `arkime-capture -R file:///opt/arkime/raw --monitor --skip` imports each
+file seconds after it lands. The copier is
+`swarm/stacks/elk/configs/pcap-sync.sh`.
+
+- **A recording** is a file whose name matches
+  `swarm/stacks/elk/configs/pcap-recording.ere` (`log.pcap.<seconds>`,
+  optionally `.<microseconds>`). The copier, its healthcheck, the watchdog and
+  the flow watch all read that one rule; other files are not counted.
+- **Closed** means a recording with a later time in its name exists and size and
+  time stamp were the same on the pass before. A recording therefore arrives one
+  pass (30 s) later than it could.
+- **Whole or not at all:** the copy is written as `.part.<time>`, its size is
+  compared with the source, then it is renamed. A copy that breaks off leaves no
+  file under the recording's name and is done again on the next pass. Files
+  that were left short before this are not fetched again.
+- **Telling Arkime:** its monitor reacts to `IN_CLOSE_WRITE` only (checked on
+  v6.9.3: a rename or hard link into the folder is not noticed until capture
+  restarts). So after the rename the copier opens the final name for appending
+  and closes it without writing. A `.pending.<time>` marker covers a stop in
+  between; announcing twice imports once. Neither helper name may contain
+  `log.pcap.`, which Arkime would import.
 
 pcap-sync runs as the swarm service `elk_pcap-sync` (#4806); Swarm replaces a
 stopped or unhealthy task. `apiary-pcap-sync-watchdog.timer`
@@ -287,7 +304,8 @@ service (before the cutover, or after a rollback to Compose) does it start a
 stopped `hp-pcap-sync` once the sshfs source answers, as it did after the
 2026-12-04 VPS outage that left the container down for two hours. `scripts/pcap-flow-watch.py`
 (hourly, `feed-freshness-watch.yml`) opens a `pcap-flow-alarm` issue when no
-pcap reached arkime-raw for an hour.
+recording reached arkime-raw for an hour, or when one of the two folders cannot
+be read.
 
 End-to-end latency is one Suricata rotation (~1–5 min depending on traffic)
 plus a few seconds. A pcap file only becomes visible to Arkime once Suricata
