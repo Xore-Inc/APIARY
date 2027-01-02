@@ -9,6 +9,7 @@ real token host for weeks. These tests render the committed file."""
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import subprocess
 import sys
@@ -102,7 +103,9 @@ class RenderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp) / "dynamic.yml"
             subprocess.run(
-                [sys.executable, str(SCRIPT), "example.org", str(TEMPLATE), str(dst)], check=True
+                [sys.executable, str(SCRIPT), "example.org", str(TEMPLATE), str(dst)],
+                env={**os.environ, "SLOW_ANSWER_OWN_FILE": f"{tmp}/own"},
+                check=True,
             )
             self.assertEqual(subprocess.run([*check, str(dst)], capture_output=True).returncode, 0)
 

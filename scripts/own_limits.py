@@ -13,6 +13,7 @@ import random
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 Ranges = Mapping[str, tuple[int, int]]
 
@@ -53,12 +54,11 @@ def limits(wanted: Ranges, given: Mapping[str, str], own_path: Path) -> dict[str
             own[name], drawn = str(value), True
         out[name] = value
     if drawn:
-        new = own_path.with_name(own_path.name + ".new")
         try:
-            new.unlink(missing_ok=True)
-            new.touch(mode=0o600)
-            new.write_text("".join(f"{name}={value}\n" for name, value in own.items()))
-            new.replace(own_path)
+            # Made with mode 0600.
+            with NamedTemporaryFile("w", dir=own_path.parent, delete=False) as new:
+                new.writelines(f"{name}={value}\n" for name, value in own.items())
+            Path(new.name).replace(own_path)
         except OSError:
             print(f"own values cannot be kept in {own_path}", file=sys.stderr)
     return out

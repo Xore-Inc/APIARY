@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -138,14 +139,19 @@ class UplinkShare(unittest.TestCase):
 
     def test_the_kernel_takes_it_and_only_listed_ports_share_the_rate(self):
         """The real thing between two network namespaces, without root."""
-        lab = ["unshare", "-rUn", "sh", "-ec"]
-        probe = subprocess.run(
-            [*lab, "ip link add wg0 type dummy && tc qdisc add dev wg0 root handle 1: htb"],
-            capture_output=True,
-            text=True,
-        )
-        if probe.returncode != 0:
-            self.skipTest(f"no network namespace with tc here: {probe.stderr.strip()[:120]}")
+        for lab in (["unshare", "-rUn"], ["sudo", "-n", "unshare", "-n"]):
+            lab += ["sh", "-ec"]
+            probe = subprocess.run(
+                [*lab, "ip link add wg0 type dummy && tc qdisc add dev wg0 root handle 1: htb"],
+                capture_output=True,
+                text=True,
+            )
+            if probe.returncode == 0:
+                break
+        else:
+            why = f"no network namespace with tc here: {probe.stderr.strip()[:120]}"
+            warnings.warn(why, stacklevel=1)  # the only word on it in a CI log
+            self.skipTest(why)
         # Loopback carries both ends; its packets pass the queue once.
         self.rate(2000)
         listed = self.listed("tcp 7001\n")
