@@ -368,6 +368,7 @@ def story(rig: Rig) -> None:
     s.git("checkout", "-q", "-b", "ahead")
     newer = s.commit(web(build2, 7, token=2).replace("probe_page", "fixed_page"), "seven", "fixed")
     s.git("push", "-q", "origin", "HEAD:main")
+    s.git("checkout", "-q", "-B", "main")
     s.ctl(0, "deploy", "fixed")
     image = s.specs("fixed")["fixed_web"]["TaskTemplate"]["ContainerSpec"]["Image"]
     check(image == build1, "main moved on, the approved version stays")
