@@ -323,14 +323,82 @@ filebeat.inputs:
     fields:
       logset: traefik
     fields_under_root: true
-    # #4122: the dashboard's own router is its UI, not a decoy. Its requests
-    # (server-function calls, page loads) were ingested as honeypot traffic.
-    # Dropped at the source, so new documents never reach traefik-v1-*.
+    # Requests to the platform's own services are kept without content (they are
+    # not decoys, #4122): when, from where, method, status, sizes, into
+    # own-service-v1-*. Traefik writes one log for all routers and cannot leave
+    # fields out for some of them, so this is the first place that can.
+    #
+    # `service` is the dashboard, the sign-in or a tool: no path. `site` is a
+    # public page of ours: what somebody tries there says something about them,
+    # so the path stays, without its query. The router decides, never the host
+    # name: a request that a decoy answered is a decoy's, whatever name it was
+    # sent to. A router that is not in OWN counts as a decoy's.
+    #
+    # KEEP is the list of what stays, so a field that a later Traefik adds stays
+    # out by itself. Every router of vps/traefik/dynamic.yml is either in OWN or
+    # a decoy's: scripts/tests/test_own_service_records.py.
     processors:
-      - drop_event:
-          when:
-            equals:
-              traefik.RouterName: "honeypot-dashboard@file"
+      - script:
+          id: own-service-request
+          lang: javascript
+          source: |
+            var OWN = {
+              "honeypot-dashboard": "service",
+              "honeypot-dashboard-canonical-redirect": "service",
+              "honeypot-kibana": "service",
+              "honeypot-evebox": "service",
+              "honeypot-arkime": "service",
+              "honeypot-tanner": "service",
+              "honeypot-arcane": "service",
+              "honeypot-revdeck": "service",
+              "traefik-api": "service",
+              "traefik-api-oidc-upstream": "service",
+              "traefik-dashboard": "service",
+              "keycloak": "service",
+              "keycloak-private": "service",
+              "keycloak-account-console": "service",
+              "keycloak-admin-console": "service",
+              "keycloak-embedded-frames": "service",
+              "filebrowser": "service",
+              "upstream": "service",
+              "uptime-kuma": "service",
+              "vui-blog-auth": "service",
+              "website": "site",
+              "python-api": "site",
+              "redis-api": "site",
+              "node-api": "site",
+              "csharp-api": "site",
+              "go-api": "site",
+              "rust-api": "site",
+              "svelte-blog": "site",
+              "vui-blog": "site"
+            };
+            var KEEP = ["time", "StartUTC", "level", "ClientAddr", "ClientHost", "ClientPort", "RequestProtocol",
+              "RequestScheme", "RequestContentSize", "RequestCount", "DownstreamStatus", "DownstreamContentSize",
+              "OriginStatus", "OriginContentSize", "Duration", "OriginDuration", "Overhead", "RetryAttempts",
+              "RouterName", "ServiceName", "entryPointName", "TLSVersion", "TLSCipher", "TLSCurve"];
+            var METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH", "PROPFIND"];
+            function process(event) {
+              var all = event.Get("traefik");
+              // A line that did not parse: nobody can say whose it was, so it
+              // stays whole and goes where only administrators read.
+              if (!all || !all.entryPointName) { event.Put("own_service", "unread"); return; }
+              // No router took the request: every decoy has one.
+              var name = all.RouterName ? String(all.RouterName) : "";
+              name = name.replace(/@[^@]*$/, "").replace(/^websecure-/, "").replace(/^conflicted-/, "");
+              var kind = name === "" ? "service" : (OWN.hasOwnProperty(name) ? OWN[name] : "");
+              if (kind === "") { return; }
+              var kept = {};
+              KEEP.forEach(function (field) {
+                if (all[field] !== undefined && all[field] !== null) { kept[field] = all[field]; }
+              });
+              // The word is the client's to choose.
+              kept.RequestMethod = METHODS.indexOf(all.RequestMethod) >= 0 ? all.RequestMethod : "other";
+              if (kind === "site" && all.RequestPath) { kept.RequestPath = String(all.RequestPath).split(/[?#]/)[0]; }
+              event.Put("traefik", kept);
+              event.Delete("message");
+              event.Put("own_service", kind);
+            }
 
   # Suricata IDS events (alerts, http, dns, tls, flow).
   # #79: eve output rotates hourly server-side (vps/suricata/suricata.yaml's
@@ -760,6 +828,22 @@ output.elasticsearch:
     - index: "dionaea-incidents-v1-%{+yyyy.MM.dd}"
       when.equals:
         logset: "dionaea-incidents"
+    # Requests to our own services, without content (see the traefik-access
+    # input; the relay-side Zeek decides it in own-services.zeek). Not with the
+    # decoys' records: no list, chart or count of visitors reads this family,
+    # and the API's account has no right to it. Administrators read it in
+    # Kibana. Must stay above the traefik and zeek-proxy rules.
+    - index: "own-service-v1-proxy-%{+yyyy.MM}.01"
+      when.and:
+        - equals:
+            logset: "traefik"
+        - has_fields: ["own_service"]
+    - index: "own-service-v1-zeek-%{+yyyy.MM}.01"
+      when.and:
+        - equals:
+            logset: "zeek-proxy"
+        - equals:
+            zeek_log: "own_service"
     # #1739: its own index family rather than honeypot-v2-*. These are HTTP
     # request records with a field set that overlaps nothing else here, and
     # they need their own retention: the decoys behind Traefik are quiet

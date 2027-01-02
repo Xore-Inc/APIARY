@@ -59,6 +59,7 @@ FAMILIES = [
     "zeek-proxy-v1-*",
     "portbridge-v2-*",
     "traefik-v1-*",
+    "own-service-v1-*",
     "dionaea-incidents-v1-*",
     "huginn-v1-*",
     "extracted-files-v1-*",

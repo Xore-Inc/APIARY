@@ -34,6 +34,7 @@
 
 @load base/files/extract
 @load base/files/hash
+@load /usr/local/share/zeek-site/own-services.zeek
 
 module ProxyFileExtract;
 
@@ -44,29 +45,20 @@ export {
     ## away with the disk.
     const max_file_bytes = 25 * 1024 * 1024 &redef;
 
-    ## Our own services, reached over the same tunnel.
+    ## Our own services, reached over the same tunnel: their files are copies of
+    ## what an operator looked at, and none is carved.
     ##
     ## This sensor watches wg0, which carries every VPS-to-homeserver flow --
-    ## not only the relayed attacker sessions. The dashboard, its API and the
-    ## internal health traffic all cross it, and "extract everything" happily
+    ## not only the relayed attacker sessions. "Extract everything" happily
     ## carves those too. Measured in the first five minutes after enabling
     ## extraction: 11 of 11 indexed files came from the dashboard's port.
-    ## Not one was attacker-delivered. The port moved from 19090 (the retired
-    ## in-repo dashboard) to 19092 (hp-apiary-dashboard) in #3834, after the
-    ## stale exclusion let the new dashboard through: 32,036 of the 40,124
-    ## files carved on 2026-11-15/16 came from 19092.
     ##
     ## Excluded by destination port because that is what actually separates
     ## the two here -- both ends of every flow on this interface are our own
     ## addresses, so a source/destination address filter cannot tell relayed
-    ## attacker traffic from our own service traffic.
-    const skip_dest_ports: set[port] = {
-        19092/tcp,   # dashboard (hp-apiary-dashboard)
-        18080/tcp,   # keycloak (was labelled "dashboard API")
-        9200/tcp,    # elasticsearch
-        5601/tcp,    # kibana
-        3552/tcp,    # arcane
-    } &redef;
+    ## attacker traffic from our own service traffic. The list is the published
+    ## ports, in own-services.zeek; a container's own port never shows here.
+    const skip_dest_ports: set[port] = OwnServices::ports &redef;
 }
 
 # #4670: files.log says what this sensor decided for each file, at the branch

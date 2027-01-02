@@ -1605,6 +1605,49 @@ curl -fsS -X PUT "$es_url/_index_template/traefik-access" \
 }
 JSON
 
+# Requests to the platform's own services, without content (filebeat.yml's
+# traefik-access input, zeek-proxy/own-services.zeek). Same pipeline, fields and
+# lifetime as traefik-access: an address there is resolved as everywhere else
+# and network.community_id leads to what the public sensor saw of the same flow.
+curl -fsS -X PUT "$es_url/_index_template/own-service" \
+  -H 'Content-Type: application/json' \
+  --data-binary @- <<'JSON'
+{
+  "index_patterns": ["own-service-v1-*"],
+  "composed_of": ["apiary-correlation-v1"],
+  "priority": 470,
+  "template": {
+    "settings": {
+      "index.default_pipeline": "geoip-honeypot",
+      "index.lifecycle.name": "traefik-30d",
+      "index.number_of_replicas": 0,
+      "index.mapping.total_fields.limit": 300,
+      "index.mapping.ignore_malformed": true,
+      "index.refresh_interval": "5s"
+    },
+    "mappings": {
+      "properties": {
+        "own_service": { "type": "keyword" },
+        "traefik": { "type": "flattened" },
+        "zeek": { "type": "flattened" },
+        "event": { "properties": { "sensor": { "type": "keyword" }, "category": { "type": "keyword" } } },
+        "source": { "properties": {
+          "ip": { "type": "ip", "ignore_malformed": true },
+          "geo": { "properties": { "location": { "type": "geo_point" }, "country_iso_code": { "type": "keyword" }, "city_name": { "type": "keyword" } } },
+          "as": { "properties": { "asn": { "type": "long" }, "organization_name": { "type": "keyword" }, "type": { "type": "keyword" } } }
+        } },
+        "url": { "properties": { "path": { "type": "keyword", "ignore_above": 1024 } } },
+        "http": { "properties": {
+          "request": { "properties": { "method": { "type": "keyword" } } },
+          "response": { "properties": { "status_code": { "type": "integer" } } }
+        } },
+        "network": { "properties": { "protocol": { "type": "keyword" }, "transport": { "type": "keyword" }, "community_id": { "type": "keyword" }, "fleet_source": { "type": "ip", "ignore_malformed": true } } }
+      }
+    }
+  }
+}
+JSON
+
 # #1972 serving-tier app logs. The dashboard previously had no durable,
 # searchable record of what its own HTTP tiers served -- backend-service
 # logs vanished with each redeploy's json-file rotation (#1942's invisible

@@ -17,6 +17,7 @@
             "zeek-proxy-v1-*",
             "portbridge-v2-*",
             "traefik-v1-*",
+            "own-service-v1-*",
             "dionaea-incidents-v1-*",
             "huginn-v1-*",
             "canary-selftest-v1-*",
@@ -127,6 +128,15 @@
           "privileges": [
             "read",
             "index",
+            "view_index_metadata"
+          ]
+        },
+        {
+          "names": [
+            "own-service-v1-*"
+          ],
+          "privileges": [
+            "read",
             "view_index_metadata"
           ]
         }
@@ -424,6 +434,7 @@
             "zeek-proxy-v1-*",
             "portbridge-v2-*",
             "traefik-v1-*",
+            "own-service-v1-*",
             "dionaea-incidents-v1-*",
             "huginn-v1-*",
             "dead-letter-honeypot"
@@ -488,6 +499,7 @@
             "zeek-proxy-v1-*",
             "portbridge-v2-*",
             "traefik-v1-*",
+            "own-service-v1-*",
             "dionaea-incidents-v1-*",
             "huginn-v1-*",
             "extracted-files-v1-*",

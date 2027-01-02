@@ -909,6 +909,9 @@ jobs:
       - name: "session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)"
         if: ${{ !cancelled() }}
         run: tests/elasticsearch/test_correlation_pipeline.sh
+      - name: requests to our own services are kept without content, decoys' whole
+        if: ${{ !cancelled() }}
+        run: tests/elasticsearch/test_own_service_records.py
 
       - name: No test of Elasticsearch tests touched a live path (#4172)
         if: ${{ !cancelled() }}

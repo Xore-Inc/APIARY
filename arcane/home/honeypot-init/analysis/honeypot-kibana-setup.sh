@@ -25,6 +25,7 @@ data_view() {
 
 data_view honeypot-events 'honeypot-v2-*' 'Honeypot normalized events'
 data_view suricata-events 'suricata-*' 'Suricata all protocols'
+data_view own-service-requests 'own-service-v1-*' 'Requests to our own services'
 data_view dead-letter-events 'dead-letter-honeypot*' 'Honeypot ingest errors'
 
 put_object() {

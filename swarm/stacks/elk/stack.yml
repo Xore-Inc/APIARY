@@ -604,6 +604,9 @@ services:
       - source: zeek_extract
         target: /usr/local/share/zeek-site/proxy-extract.zeek
         mode: 0444
+      - source: zeek_own_services
+        target: /usr/local/share/zeek-site/own-services.zeek
+        mode: 0444
     volumes:
       - type: bind
         source: /opt/stacks/apiary/logs/zeek-proxy
@@ -629,7 +632,7 @@ services:
 configs:
   filebeat_config:
     external: true
-    name: elk_filebeat_config_v12
+    name: elk_filebeat_config_v13
     x-apiary-file: ./configs/filebeat.yml
   importer_script:
     external: true
@@ -641,12 +644,16 @@ configs:
     x-apiary-file: ./configs/arkime-config.ini
   zeek_local:
     external: true
-    name: elk_zeek_local_v2
+    name: elk_zeek_local_v3
     x-apiary-file: ./configs/local.zeek
   zeek_extract:
     external: true
-    name: elk_zeek_extract_v2
+    name: elk_zeek_extract_v3
     x-apiary-file: ./configs/extract.zeek
+  zeek_own_services:
+    external: true
+    name: elk_zeek_own_services_v1
+    x-apiary-file: ./configs/own-services.zeek
 
 secrets:
   # Created once from stdin out of the Compose project's .env (README.md).
