@@ -627,8 +627,21 @@ and `feed.expires_at`, and in the roll-up `apiary.reputation.outdated.{level,sou
 `apiary.reputation.{level,sources,count}` beside it hold current answers only (so a
 count of `level: malicious` takes no outdated one), and no `benign` level is written
 over an outdated warning. An outdated "clean" answer is left out. "Past" is judged when the
-event is first tagged (`apiary.reputation.judged_at`), so a later update of a stored event
-does not age its answers. The reputation
+event is tagged (`apiary.reputation.judged_at`), and an expiry that cannot be read counts as
+past.
+
+An event keeps what was known when it was stored (#5655). A later run of the default pipeline
+over a stored event (a worker's `_update_by_query`, an `_update`, a backfill through
+`geoip-honeypot`) leaves its reputation tags as they are and adds none, also for an address
+that was written after it was stored. To judge stored events again by today's lists and
+answers, name the pipeline in the call, which also keeps the default pipeline out of that run:
+
+```
+POST <index>/_update_by_query?pipeline=apiary-reputation-enrich
+{"query": {"term": {"source.ip": "203.0.113.9"}}}
+```
+
+The reputation
 pages differ here: their level counts an outdated warning and says it is outdated.
 
 A list is replaced only by a whole and believable answer. A MISP refresh in which one
