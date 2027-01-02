@@ -165,5 +165,106 @@ check(get(cowrie, "apiary.enrichment.attack_version") == "test" and get(suri, "a
 check(all(get(d, "apiary.enrichment.schema") == 1 for d in docs), "every record carries the pipeline schema marker")
 check(all("_apiary_tmp" not in d for d in docs), "no working fields are left behind")
 PY
+# #5521: an answer past its expiry is never taken for a current one. A warning
+# stays on the event, marked outdated and dated, apart from everything that
+# counts current ones; an outdated "clean" says nothing any more.
+rep_row() { # source, last octet, verdict, expires_at or ""
+  printf '{"index":{"_index":"apiary-knowledge-reputation-v1","_id":"%s:203.0.113.%s"}}\n' "$1" "$2"
+  printf '{"source":"%s","indicator":"203.0.113.%s","indicator_type":"ip","found":true,"verdict":"%s","looked_up_at":"2020-01-01T00:00:00Z"%s}\n' \
+    "$1" "$2" "$3" "${4:+,\"expires_at\":\"$4\"}"
+}
+past=2020-01-02T00:00:00Z later=2099-01-01T00:00:00Z
+{
+  rep_row abuseipdb 9 malicious $past
+  rep_row greynoise 9 suspicious $later
+  rep_row internetdb 9 benign ""
+  rep_row otx 10 benign $past
+  rep_row virustotal 10 malicious $past
+  rep_row greynoise 11 benign $later
+  rep_row virustotal 11 suspicious $past
+  rep_row otx 12 benign $past
+} >"$tmp/reputation.ndjson"
+curl -fsS -X POST "$es_url/_bulk?refresh=true" -H 'Content-Type: application/x-ndjson' --data-binary "@$tmp/reputation.ndjson" | grep -q '"errors":false' ||
+  fail "reputation rows did not load"
+curl -fsS "$es_url/_ingest/pipeline/apiary-reputation-enrich" |
+  python3 -c 'import json,sys; print("\n".join(sorted({p["enrich"]["policy_name"] for p in json.load(sys.stdin)["apiary-reputation-enrich"]["processors"] if "enrich" in p})))' >"$tmp/policies"
+while read -r p; do
+  curl -fsS -X POST "$es_url/_enrich/policy/$p/_execute?wait_for_completion=true" >/dev/null || fail "enrich policy $p did not execute"
+done <"$tmp/policies"
+# Real events through the event template and its pipelines: a field the
+# template refuses or maps as text would not show in a simulation.
+for n in 9 10 11 12; do
+  curl -fsS -X POST "$es_url/honeypot-v2-reptest/_doc?refresh=true" -H 'Content-Type: application/json' \
+    -d "{\"@timestamp\": \"2026-12-04T10:00:00Z\", \"honeypot\": {\"sensor\": \"cowrie\", \"src_ip\": \"203.0.113.$n\"}}" >/dev/null ||
+    fail "event $n was not stored"
+done
+curl -fsS "$es_url/honeypot-v2-reptest/_search?size=20" >"$tmp/rep.json"
+: >"$tmp/queries"
+for q in apiary.reputation.level:malicious apiary.reputation.level:benign apiary.reputation.outdated.level:malicious \
+  threat.enrichments.feed.verdict:malicious threat.enrichments.feed.state:outdated; do
+  curl -fsS "$es_url/honeypot-v2-reptest/_search?size=20" -H 'Content-Type: application/json' \
+    -d "{\"query\": {\"term\": {\"${q%:*}\": \"${q#*:}\"}}}" |
+    python3 -c 'import json,sys; print(sys.argv[1], ",".join(sorted(h["_source"]["honeypot"]["src_ip"].split(".")[-1] for h in json.load(sys.stdin)["hits"]["hits"])))' "$q" >>"$tmp/queries"
+done
+python3 - "$tmp/rep.json" "$tmp/queries" <<'PY' || exit 1
+import json, sys
+docs = {h["_source"]["honeypot"]["src_ip"].split(".")[-1]: h["_source"] for h in json.load(open(sys.argv[1]))["hits"]["hits"]}
+found = dict((line.split(" ") + [""])[:2] for line in open(sys.argv[2]).read().splitlines())
+def check(ok, label, detail=""):
+    if not ok:
+        print(f"FAIL: {label} {detail}", file=sys.stderr); sys.exit(1)
+    print(f"ok - {label}")
+rep = {n: d.get("apiary", {}).get("reputation") for n, d in docs.items()}
+entries = {n: {e["feed"]["name"]: e["feed"] for e in d.get("threat", {}).get("enrichments", [])} for n, d in docs.items()}
+check(all(r.pop("judged_at", None) for r in rep.values() if r), "every tagged event says when it was judged")
+past = {"level": "malicious", "sources": ["abuseipdb"], "count": 1}
+check(rep["9"] == {"level": "suspicious", "sources": ["greynoise", "internetdb"], "count": 2, "outdated": past}, "current answers alone make the level; an outdated warning stands apart", str(rep["9"]))
+old = entries["9"]["abuseipdb"]
+check(old.get("state") == "outdated" and old.get("outdated_verdict") == "malicious" and "verdict" not in old and old.get("expires_at") == "2020-01-02T00:00:00Z" and old.get("looked_up_at"), "the outdated warning says so and carries its dates", str(old))
+check(entries["9"]["greynoise"]["verdict"] == "suspicious" and "state" not in entries["9"]["greynoise"], "a current answer is as it was", str(entries["9"]["greynoise"]))
+check(rep["10"] == {"outdated": {"level": "malicious", "sources": ["virustotal"], "count": 1}}, "an event with only an outdated warning reads neither as warned now nor as clean", str(rep["10"]))
+check(list(entries["10"]) == ["virustotal"], "an outdated clean answer is left out", str(entries["10"]))
+check(rep["11"] == {"sources": ["greynoise"], "count": 1, "outdated": {"level": "suspicious", "sources": ["virustotal"], "count": 1}}, "a current clean answer does not call an event clean over an outdated warning", str(rep["11"]))
+check(rep["12"] is None and not entries["12"], "only an outdated clean answer: no tag", str(rep["12"]))
+check(all("_apiary_rep" not in d for d in docs.values()), "no working fields are left behind")
+check(found["apiary.reputation.level:malicious"] == "", "a count of current malicious events takes none of these", found["apiary.reputation.level:malicious"])
+check(found["apiary.reputation.level:benign"] == "", "none of these is counted as clean", found["apiary.reputation.level:benign"])
+check(found["threat.enrichments.feed.verdict:malicious"] == "", "no current verdict field holds an outdated warning", found["threat.enrichments.feed.verdict:malicious"])
+check(found["apiary.reputation.outdated.level:malicious"] == "10,9", "outdated warnings are found in their own field", found["apiary.reputation.outdated.level:malicious"])
+check(found["threat.enrichments.feed.state:outdated"] == "10,11,9", "and by their mark", found["threat.enrichments.feed.state:outdated"])
+PY
+curl -fsS "$es_url/honeypot-v2-reptest/_mapping/field/apiary.reputation.outdated.level,threat.enrichments.feed.state,threat.enrichments.feed.outdated_verdict,threat.enrichments.feed.expires_at" |
+  python3 -c '
+import json, sys
+types = {name: next(iter(f["mapping"].values()))["type"] for index in json.load(sys.stdin).values() for name, f in index["mappings"].items()}
+want = {"apiary.reputation.outdated.level": "keyword", "threat.enrichments.feed.state": "keyword", "threat.enrichments.feed.outdated_verdict": "keyword", "threat.enrichments.feed.expires_at": "date"}
+sys.exit(0 if types == want else f"FAIL: field types {types}")' || fail "the new fields are not mapped by the template"
+pass "the template maps the new fields"
+
+# A worker that updates a stored event runs it through the pipeline again. An
+# answer is judged at the time the event was tagged, not at the time of that run.
+soon="$(python3 -c 'import datetime as d; print((d.datetime.now(d.UTC) + d.timedelta(seconds=8)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+reload_rows() { # expires_at of the one answer
+  rep_row abuseipdb 13 malicious "$1" |
+    curl -fsS -X POST "$es_url/_bulk?refresh=true" -H 'Content-Type: application/x-ndjson' --data-binary @- | grep -q '"errors":false' ||
+    fail "reputation row did not load"
+  while read -r p; do
+    curl -fsS -X POST "$es_url/_enrich/policy/$p/_execute?wait_for_completion=true" >/dev/null || fail "enrich policy $p did not execute"
+  done <"$tmp/policies"
+}
+event13() { curl -fsS "$es_url/honeypot-v2-reptest/_search?q=source.ip:%22203.0.113.13%22" |
+  python3 -c 'import json,sys; s=json.load(sys.stdin)["hits"]["hits"][0]["_source"]; print(json.dumps([s["threat"]["enrichments"], s["apiary"]["reputation"]], sort_keys=True))'; }
+reload_rows "$soon"
+curl -fsS -X POST "$es_url/honeypot-v2-reptest/_doc?refresh=true" -H 'Content-Type: application/json' \
+  -d '{"@timestamp": "2026-12-04T10:00:00Z", "honeypot": {"sensor": "cowrie", "src_ip": "203.0.113.13"}}' >/dev/null || fail "event 13 was not stored"
+first="$(event13)"
+grep -q '"level": "malicious"' <<<"$first" && ! grep -q outdated <<<"$first" || fail "event 13 was not tagged as current: $first"
+sleep 10
+curl -fsS -X POST "$es_url/honeypot-v2-reptest/_update_by_query?refresh=true&conflicts=proceed" -H 'Content-Type: application/json' \
+  -d '{"query": {"term": {"source.ip": "203.0.113.13"}}, "script": {"source": "ctx._source.source.as = [\"type\": \"scanner\"]"}}' |
+  grep -q '"updated":1' || fail "event 13 was not updated"
+again="$(event13)"
+[[ "$again" == "$first" ]] || fail "a later update changed the tags of a stored event: $again (were $first)"
+pass "a later update of a stored event keeps its answers as they were judged"
 echo
 echo "all correlation pipeline tests passed"

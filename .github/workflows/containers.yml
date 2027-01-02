@@ -873,13 +873,8 @@ jobs:
         if: steps.apply.outputs.moved != '[]'
         run: |
           set -euo pipefail
-          branch="bump/images-$GITHUB_RUN_ID"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898296+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
           { echo "chore(images): pin the nightly build's package updates"; echo; cat "$RUNNER_TEMP/body.md"; } >"$RUNNER_TEMP/message.txt"
-          git commit -qa --cleanup=verbatim -F "$RUNNER_TEMP/message.txt"
-          git push -q origin "$branch"
+          scripts/push-bump.sh "bump/images-$GITHUB_RUN_ID" "$RUNNER_TEMP/message.txt"
       - name: Log out of the registries
         if: always()
         run: scripts/registry-login.sh logout docker.io ghcr.io

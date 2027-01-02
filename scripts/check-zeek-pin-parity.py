@@ -82,7 +82,7 @@ def split_commands(line: str) -> list[str]:
     return out
 
 
-def parse_file(path: Path) -> tuple[list[str], dict[str, str]]:
+def parse_file(path: Path, name: str) -> tuple[list[str], dict[str, str]]:
     """Return (from_images, {canonical source: pinned sha})."""
     text = path.read_text(encoding="utf-8")
     froms: list[str] = []
@@ -103,7 +103,7 @@ def parse_file(path: Path) -> tuple[list[str], dict[str, str]]:
                 token = rest[i]
                 if token == "--version":  # noqa: S105 - a CLI flag, not a secret
                     if version is not None or i + 1 >= len(rest):
-                        raise SystemExit(f"{path.name}: malformed --version in: {command}")
+                        raise SystemExit(f"{name}: malformed --version in: {command}")
                     version = rest[i + 1]
                     i += 2
                 elif token.startswith("--"):
@@ -112,43 +112,47 @@ def parse_file(path: Path) -> tuple[list[str], dict[str, str]]:
                     sources.append(token)
                     i += 1
             if not sources:
-                raise SystemExit(f"{path.name}: zkg install with no source: {command}")
+                raise SystemExit(f"{name}: zkg install with no source: {command}")
             if version is None or not COMMIT_RE.match(version):
                 raise SystemExit(
-                    f"{path.name}: zkg install is missing a commit-sha pin "
+                    f"{name}: zkg install is missing a commit-sha pin "
                     f"(--version <40-hex sha>): {command}"
                 )
             for source in sources:
                 key = INDEX_TO_URL.get(source, source)
                 if key in pins and pins[key] != version:
-                    raise SystemExit(f"{path.name}: {source} pinned to two different shas")
+                    raise SystemExit(f"{name}: {source} pinned to two different shas")
                 pins[key] = version
     return froms, pins
 
 
 def main() -> int:
+    # Both files have the same name, so every message and key uses the path (#5542).
+    if len({path.resolve() for path in FILES}) != 2:
+        print("zeek build pin parity FAILED: two different files are needed", file=sys.stderr)
+        return 1
+    first, second = FILES
+    a, b = (path.relative_to(ROOT).as_posix() for path in FILES)
+    parsed = {name: parse_file(path, name) for name, path in ((a, first), (b, second))}
     failures: list[str] = []
-    parsed = {path: parse_file(path) for path in FILES}
 
-    for path, (froms, _) in parsed.items():
+    for name, (froms, _) in parsed.items():
         if len(froms) != 1:
-            failures.append(f"{path.name}: expected exactly one FROM line, found {len(froms)}")
+            failures.append(f"{name}: expected exactly one FROM line, found {len(froms)}")
         elif not DIGEST_RE.search(froms[0]):
             failures.append(
-                f"{path.name}: FROM is not digest-pinned (expected ...@sha256:<64 hex>): {froms[0]}"
+                f"{name}: FROM is not digest-pinned (expected ...@sha256:<64 hex>): {froms[0]}"
             )
 
     from_values = {
-        path.name: (froms[0] if len(froms) == 1 else None) for path, (froms, _) in parsed.items()
+        name: (froms[0] if len(froms) == 1 else None) for name, (froms, _) in parsed.items()
     }
-    if len(set(from_values.values())) > 1:
+    if from_values[a] != from_values[b]:
         failures.append(
             f"FROM lines differ across files (lab/prod must share one base digest): {from_values}"
         )
 
-    pins = {path.name: data for path, (_, data) in parsed.items()}
-    names = [path.name for path in FILES]
-    a, b = names[0], names[1]
+    pins = {name: data for name, (_, data) in parsed.items()}
     if set(pins[a]) != set(pins[b]):
         only_a = sorted(set(pins[a]) - set(pins[b]))
         only_b = sorted(set(pins[b]) - set(pins[a]))

@@ -710,16 +710,20 @@ nothing that runs until that pin moves, so every nightly build compares:
 1. Each build row lists the packages of the image it just built and of every
    digest of it the repository pins (`scripts/container-image-repin.py compare`:
    distribution packages, libraries, Go modules, the runtime version of the base
-   image).
-2. The job `repin` moves the pins of all images whose packages differ, in one
-   commit on the branch `bump/images-<run id>`, and gives each new digest the
-   tag `nightly-<run id>`.
+   image) and how it starts (entry point, command, user, environment, ports,
+   working directory, volumes, stop signal, health check).
+2. The job `repin` moves the pins of all images whose packages or start settings
+   differ, in one commit on the branch `bump/images-<run id>`, and gives each new
+   digest the tag `nightly-<run id>`. A repeated attempt of the run pushes nothing
+   when the branch has the same files already, and otherwise adds a commit to it
+   (`scripts/push-bump.sh`).
 3. The backup host opens one pull request for it (timer `apiary-watch@digest-bumps`).
    It closes the one of the day before.
 
 The text lists the packages per image, the fixable CRITICAL/HIGH findings before
 and after, and the commits an image also brings because its source changed since
-it was pinned. Merging it is a person's decision, and so is each deploy
+it was pinned. It also names every image that starts differently, with the names
+of the settings. Merging it is a person's decision, and so is each deploy
 (`stackctl`, one stack at a time, verified). For a decoy, compare its answers with
 the running one before the deploy.
 
@@ -727,6 +731,13 @@ A pin stays, and the text says why, when the pinned image is newer, was not buil
 from an earlier commit of main, has fewer fixable CRITICAL/HIGH findings than the
 new build, or is on the list `HOLD` in the script (backend, Elasticsearch decoys,
 the emulator VM's image).
+
+A pin of a module repository in `modules/lock.json` moves only when somebody
+raises it, so a check that reads a module sees a change there late. The sensors'
+log rotation is the one half whose other half is here (the pruner), and
+`sensor-retention.yml` therefore runs
+`check-json-sink-retention-parity.py --follow apiary-sensors` against their
+newest main every day.
 
 The repositories split from APIARY build all their images without a cache every
 Sunday and push the new pins themselves (`reuse-images.yml` in `apiary-build`).
@@ -1944,7 +1955,7 @@ Three things about it are easy to get wrong:
   into a timeout, so the workflow gates the config on
   `needs.scope.outputs.build_on_own == 'true'`.
 
-The image is pinned (`registry:3.1.4` by digest), not the floating
+The image is pinned (`base-registry:3.1.4`, the upstream registry rebuilt, by digest), not the floating
 `registry:3` tag.
 
 **Empty blob answers (#4497).** On 2026-12-11 both mirrors, running registry

@@ -71,6 +71,15 @@ Suricata, and dead-letter data views plus the **XORE Honeypot — enriched
 investigation** dashboard. Panels cover recent attacks, OT personas,
 commands/credentials, payloads, enriched IDS alerts, and ingest failures.
 
+The job (`arcane/home/honeypot-init/analysis/honeypot-kibana-setup.py`) waits up to 5 minutes for Kibana,
+then reads each data view, saved search and dashboard and writes only what is
+missing or differs, so a second run writes nothing. It follows every dashboard
+panel to its data view afterwards. Any other answer than success ends it with
+`FAILED at <step>` and exit 1, which also fails the deploy of `honeypot-init`.
+It sets the default data view only when none is set or the set one is gone. A
+change to one of the nine `hp-*` searches or two dashboards in Kibana is put
+back at the next run; save a copy under another name to keep it.
+
 - **Dashboard** → `https://honeypot.<domain>`, served since 2026-10-30 by
   [Xore-Inc/apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard)
   (since #3592 group 6 the swarm stack `dashboard`, `swarm/stacks/dashboard`,
@@ -611,6 +620,23 @@ blocklist CIDR matches every address inside it) feed the ingest pipeline
 payload SHA-256, JA3 or TLS certificate is listed carries ECS `threat.enrichments`
 (`indicator.*`, `matched.{field,atomic}`, `feed.{name,version,kind,verdict,score}`, MISP/OTX
 `indicator.pulse`) and the roll-up `apiary.reputation.{level,sources,count}`.
+A lookup answer past its `expires_at` when the event is stored is never taken for a
+current one (#5521, policy `apiary-reputation-v2`). A warning stays on the event,
+marked and dated: `feed.state: outdated`, `feed.outdated_verdict` (no `feed.verdict`)
+and `feed.expires_at`, and in the roll-up `apiary.reputation.outdated.{level,sources,count}`.
+`apiary.reputation.{level,sources,count}` beside it hold current answers only (so a
+count of `level: malicious` takes no outdated one), and no `benign` level is written
+over an outdated warning. An outdated "clean" answer is left out. "Past" is judged when the
+event is first tagged (`apiary.reputation.judged_at`), so a later update of a stored event
+does not age its answers. The reputation
+pages differ here: their level counts an outdated warning and says it is outdated.
+
+A list is replaced only by a whole and believable answer. A MISP refresh in which one
+event of the manifest could not be read publishes nothing (the version in use stays
+and ages; what was read is cached for the next run). A maintained list
+(`spamhaus-drop`, `spamhaus-asndrop`, `tor-exit`) that suddenly loses more than a
+third is refused until the same entries are missing again 12 hours later. A web
+address longer than 2048 bytes is left out and counted (`url_too_long`), never cut.
 
 *Lookup services* (AbuseIPDB, OTX, CrowdSec CTI, GreyNoise Community, VirusTotal public,
 Hybrid Analysis, MalShare, Pulsedive, URLScan, Shodan InternetDB). Each turns on when its
@@ -639,9 +665,11 @@ Rules the code enforces (`Xore-Inc/apiary-analysis:feeds/tests/test_upstream_rep
   (a captured payload hash outranks a scanner), a budget per provider below its free limit
   (AbuseIPDB 500/day, VirusTotal 480/day and one call per 15.5 s, GreyNoise 40/week, CrowdSec
   100/month at most 4 a day (the free key is 120 a month, #4468), Pulsedive 40/day, URLScan 150/day, ...), pacing, exponential backoff on 429/5xx/timeouts
-  (Retry-After honoured; an exhausted day stops the provider until the next UTC day), and no retry
+  (Retry-After honoured, seconds or a date, counted from the answer; an exhausted day stops the
+  provider until the next UTC day), and no retry
   of a rejected key until its file changes; a provider whose budget is spent shows `unchanged`
-  with "quota used up ... lookups resume <date>" instead of `failed` (the freshness alarm only
+  with "quota used up ... lookups resume <date>" (or, when the provider refused with allowance
+  left, without a date) instead of `failed` (the freshness alarm only
   fires on a lookup service that fails with budget left);
 * a key is read from its file and placed in one request header (or, for MalShare and Pulsedive,
   which accept nothing else, the query string of one HTTPS request, never followed through a
@@ -721,7 +749,14 @@ stalled connection or CDN 5xx must not cost the day: the feed downloads
 `upstream-knowledge-sync.py`) retry a transport error or a 429/5xx up to 3
 times within the run (120 s per attempt, 30 s then 60 s pause; a 4xx such as a
 refused key is not retried). Each retry is a `attempt N/3 failed (...)` line in
-the unit's journal (#4632 spamhaus-drop timeout, #4571 urlhaus 502). A source
+the unit's journal (#4632 spamhaus-drop timeout, #4571 urlhaus 502).
+
+The URLhaus export is over 60 MB and the server often closes the connection before
+its end (#5466). The download is then continued from the last byte, only when the
+server confirms the same version (strong `ETag`, `If-Range`); else it starts again,
+at most three times and at least 5 minutes apart, within 45 minutes. An export that
+is not complete is not used. The journal has one line per request with the bytes
+and seconds. A source
 that is still stale after that is a real upstream or egress problem: check its
 `last_error`, then fetch it alone, e.g.
 `sudo python3 -I /usr/local/libexec/apiary-feeds/upstream-reputation-feeds.py fetch --root /var/lib/apiary/knowledge --sources spamhaus-drop`.

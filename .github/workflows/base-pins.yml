@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   pins:
-    uses: Xore-Inc/apiary-build/.github/workflows/reuse-base-pins.yml@8dc0a68aa6bf8793d8c237ed249ea12de4bddaa7
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-base-pins.yml@4e655eee2e715e2a49bc3671de578f64510b79e4
     permissions:
       contents: write
     with:

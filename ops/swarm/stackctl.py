@@ -18,11 +18,21 @@ stays the single deploy path; nothing here runs `docker stack deploy`.
                              deploy and ensure also put back the generic
                              resource reservations Arcane drops (#4988);
                              ensure does so even when the sync already matches
-  status STACK               services, replicas, update state; exit 1 when a
-                             generic resource reservation is missing
-  rollback STACK [-s SVC]    swarm rollback to each service's previous spec.
-                             Git still holds the bad commit: revert it and deploy,
-                             or the next sync re-applies it.
+                             Every deploy leaves a record in the swarm: which
+                             commit was wanted and which runs, the stack file's
+                             hash, configs, images, who and when
+  status STACK               services, replicas, update state; the version that
+                             runs beside the approved and the newest one; exit 1
+                             when a generic resource reservation is missing
+  history STACK              the stack's records
+  rollback STACK [--to N]    the whole stack back to the recorded version before
+                             this one: same stack file, configs and images, checked
+                             afterwards. Changes nothing when something it needs is
+                             gone. --dry-run says where it would go
+  rollback STACK -s SVC      one service (or with --previous-spec each) back to the
+                             single earlier version the swarm keeps of it.
+                             After a rollback Git still holds the bad commit: revert
+                             it and deploy, or the next sync re-applies it
   pause STACK...             scale the stacks to 0 (#3135). Default deny: every
                              service needs apiary.pause=safe|unit. The sync's
                              autoSync is the gate (a sync redeploys the file's
@@ -49,10 +59,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import getpass
 import hashlib
 import json
 import os
+import pwd
 import re
 import shlex
 import socket
@@ -67,7 +79,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import module_pins  # noqa: E402  # beside this file
+import deploy_records  # noqa: E402  # beside this file
+import module_pins  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STACKS_DIR = "swarm/stacks"
@@ -147,23 +160,19 @@ class Arcane:
         return json.loads(raw) if raw else {}
 
     def paged(self, path: str) -> list[dict]:
-        out: list[dict] = []
-        start = 0
-        while True:
-            sep = "&" if "?" in path else "?"
-            page = self.call("GET", f"{path}{sep}limit=100&start={start}&includeTotal=true")
-            rows = page.get("data") or []
-            out += rows
-            pagination = page.get("pagination") or {}
-            total = pagination.get("totalItems")
-            start += len(rows)
-            # Arcane v3 sends hasNextPage; totalItems is -1 on some lists
-            # unless includeTotal=true is passed (sent above).
-            if "hasNextPage" in pagination:
-                if not rows or not pagination["hasNextPage"]:
-                    return out
-            elif not rows or total is None or total < 0 or start >= total:
-                return out
+        """A whole list, in one answer (limit=-1; the default is 20 rows).
+
+        Reading page after page could miss an entry when another one comes or goes in between,
+        and a config or record that isn't seen counts as gone.
+        """
+        sep = "&" if "?" in path else "?"
+        page = self.call("GET", f"{path}{sep}limit=-1&includeTotal=true")
+        rows, pagination = page.get("data") or [], page.get("pagination") or {}
+        if pagination.get("hasNextPage") or (pagination.get("totalItems") or 0) > len(rows):
+            raise Abort(
+                f"{path}: Arcane answered with {len(rows)} entries, which is not all of them"
+            )
+        return rows
 
     # -- gitops --------------------------------------------------------------
     def syncs(self) -> list[dict]:
@@ -226,9 +235,13 @@ def checkout(repository: str) -> Path:
 
 def sync_checkout(api: Arcane, sync: dict) -> Path:
     """The git directory behind the repository an existing sync deploys from."""
+    return checkout(sync_repository(api, sync))
+
+
+def sync_repository(api: Arcane, sync: dict) -> str:
     for row in api.repositories():
         if row.get("id") == sync.get("repositoryId"):
-            return checkout(row["name"])
+            return row["name"]
     raise Abort(f"sync {sync.get('name')}: Arcane has no git repository {sync.get('repositoryId')}")
 
 
@@ -241,7 +254,7 @@ def stack_homes(
     unless `wanted` names the repository to move it to.
     """
     ids = {r.get("id"): r.get("name") for r in repositories}
-    offers: dict[str, dict[str, str]] = {n: {HOME: p} for n, p in repo_stacks().items()}
+    offers: dict[str, dict[str, str]] = {n: {HOME: p} for n, p in repo_stacks(REPO_ROOT).items()}
     for stack, (repo, path) in module_pins.stacks(REPO_ROOT).items():
         offers.setdefault(stack, {})[repo] = path
     if missing := [n for n in names if n not in offers]:
@@ -267,6 +280,50 @@ def stack_homes(
             repo = current if current in offer else next(iter(offer))
         homes.setdefault(repo, {})[stack] = offer[repo]
     return homes
+
+
+def approved_commit(repository: str) -> str | None:
+    """What this checkout approves: itself, and for a module the commit in modules/lock.json."""
+    if repository == HOME:
+        try:
+            return (
+                module_pins.git(REPO_ROOT, "read its commit", "rev-parse", "HEAD").decode().strip()
+            )
+        except module_pins.GitError:
+            return None
+    return (module_pins.lock(REPO_ROOT).get(repository) or {}).get("commit")
+
+
+def follows(branch: str | None) -> str:
+    """newest: the head of main. approved: the mark of one commit. Anything else by its name."""
+    if module_pins.MARK.fullmatch(branch or ""):
+        return "approved"
+    return "newest" if branch == "main" else f"branch {branch}"
+
+
+def choose_branch(stack: str, repository: str, syncs: list[dict], follow: str | None) -> str:
+    """The branch a stack's sync has to follow (#5399).
+
+    An installation takes either the newest version of every part or exactly the approved ones.
+    A stack keeps what its sync does; a new one does what the other syncs here do. Where there
+    are none the installation is new, and a new one takes the approved versions.
+    """
+    swarm = [s for s in syncs if s.get("targetType") == "swarm_stack"]
+    if not follow:
+        own = {follows(s.get("branch")) for s in swarm if s.get("projectName") == stack}
+        kinds = own & {"newest", "approved"} or {follows(s.get("branch")) for s in swarm}
+        kinds &= {"newest", "approved"}
+        if len(kinds) > 1:
+            raise Abort(
+                f"{stack}: some syncs here follow the newest version and some an approved one; "
+                "say which with --follow newest or --follow approved"
+            )
+        follow = next(iter(kinds), "approved")
+    if follow == "newest":
+        return "main"
+    if not (commit := approved_commit(repository)):
+        raise Abort(f"{stack}: modules/lock.json names no approved commit of {repository}")
+    return module_pins.mark(commit)
 
 
 @dataclass
@@ -354,27 +411,41 @@ def resolve_repository(api: Arcane, name: str) -> str:
 VERSIONED_NAME = re.compile(r"^([a-z0-9][a-z0-9_.-]*)_v([0-9]+)$")
 
 
-def git(*args: str, root: Path = REPO_ROOT) -> str:
-    return subprocess.run(
-        ["git", "-C", str(root), *args], check=True, capture_output=True, text=True
-    ).stdout
-
-
 def fetch_ref(branch: str, root: Path = REPO_ROOT) -> str:
-    """Fetch the branch the sync tracks; return the commit Arcane will clone."""
-    git("fetch", "-q", "origin", branch, root=root)
-    return git("rev-parse", "FETCH_HEAD", root=root).strip()
+    """The commit Arcane will clone for a sync that follows this branch.
+
+    A mark (docs/MODULES.md) is named after its commit. One that is at any other commit
+    was moved, and nothing may be deployed from it.
+    """
+    commit = module_pins.branch_head(root, branch)
+    approved = module_pins.MARK.fullmatch(branch)
+    if commit is None:
+        raise Abort(
+            f"the origin has no branch {branch}"
+            + (
+                ": only a release has these marks (docs/MODULES.md). Install from a release, "
+                "or say --follow newest"
+                if approved
+                else ""
+            )
+        )
+    if approved and approved[1] != commit:
+        raise Abort(f"the mark {branch} was moved to {commit[:12]}; nothing is deployed from it")
+    return commit
 
 
 def show(commit: str, path: str, root: Path = REPO_ROOT) -> bytes:
-    return subprocess.run(
-        ["git", "-C", str(root), "show", f"{commit}:{path}"], check=True, capture_output=True
-    ).stdout
+    return module_pins.git(root, f"read {path} at {commit[:12]}", "show", f"{commit}:{path}")
 
 
-def has_file(commit: str, path: str, root: Path = REPO_ROOT) -> bool:
-    command = ["git", "-C", str(root), "cat-file", "-e", f"{commit}:{path}"]
-    return subprocess.run(command, capture_output=True).returncode == 0
+def source_moved(commit: str, path: str, root: Path = REPO_ROOT) -> bool:
+    """The commit or the path is not in this repository. Only an answer from git counts: a
+    repository that can't be read raises."""
+    if not module_pins.has_commit(root, commit):
+        module_pins.git(root, "read the repository", "rev-parse", "--git-dir")
+        return True
+    step = f"look for {path} at {commit[:12]}"
+    return not module_pins.git(root, step, "ls-tree", "--full-tree", commit, "--", path)
 
 
 def reader_of(root: Path) -> Callable[[str, str], bytes]:
@@ -417,10 +488,18 @@ def stack_configs(
 
 
 def config_list(api: Arcane) -> list[dict]:
-    # Paged: the list answers 20 rows by default, so an unpaged call missed
+    # paged(): the list answers 20 rows by default, so a plain call missed
     # every config past the 20th and push_configs tried to create one that
     # already existed (409 on vps-suricata_threshold_config_v1, #4921).
     return api.paged("/agents/{env}/swarm/configs")
+
+
+def config_sha256(config: dict) -> str | None:
+    """Of the bytes the swarm holds; the label only where the answer has no bytes."""
+    spec = config.get("spec") or {}
+    if data := spec.get("Data"):
+        return hashlib.sha256(base64.b64decode(data)).hexdigest()
+    return (spec.get("Labels") or {}).get("apiary.config.sha256")
 
 
 def push_configs(
@@ -436,7 +515,7 @@ def push_configs(
     for c in wanted:
         have = existing.get(c["name"])
         if have:
-            label = ((have.get("spec") or {}).get("Labels") or {}).get("apiary.config.sha256")
+            label = config_sha256(have)
             if label != c["sha256"]:
                 raise Abort(
                     f"config {c['name']} exists with different content (sha256 {str(label)[:12]} != "
@@ -499,7 +578,10 @@ def prune_plan(configs: list[dict], stack: str, keep: int, in_use: set[str]) -> 
 def snapshot(api: Arcane, stack: str) -> dict[str, dict]:
     out = {}
     for s in api.stack_services(stack):
-        detail = api.service(s["id"])
+        try:
+            detail = api.service(s["id"])
+        except NotFound:  # removed between the two questions
+            continue
         out[s["id"]] = {
             "name": s.get("name"),
             "replicas": s.get("replicas"),
@@ -507,6 +589,7 @@ def snapshot(api: Arcane, stack: str) -> dict[str, dict]:
             "mode": s.get("mode"),
             "version": ((detail.get("version") or {}).get("Index")),
             "update": detail.get("updateStatus") or {},
+            "spec": detail.get("spec") or {},
         }
     return out
 
@@ -520,8 +603,13 @@ def wait_rollout(
     grace: float = 20,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    required: dict[str, str | None] | None = None,
 ) -> int:
     """Wait until every service settled. Returns EXIT_OK / EXIT_ROLLED_BACK / EXIT_FAIL.
+
+    `required` is {service name: its id, or None for any}: each of them needs a result of its own.
+    Without it only the services that the swarm lists are judged, which cannot tell that one
+    is gone.
 
     A service whose spec version did not change is settled once its replicas
     run. A changed one is settled when swarm reports a terminal UpdateStatus
@@ -564,6 +652,9 @@ def wait_rollout(
                 verdicts[cur["name"]] = "ok"
             else:
                 verdicts[cur["name"]] = f"updating:{state or 'pending'}"
+        for name, sid in (required or {}).items():
+            if not any(c["name"] == name and sid in (None, i) for i, c in now.items()):
+                verdicts[name] = "missing"
         line = ", ".join(f"{k}={v}" for k, v in sorted(verdicts.items()))
         if line != last:
             log(f"{stack}: {line}")
@@ -575,7 +666,7 @@ def wait_rollout(
                 return EXIT_FAIL
             return EXIT_ROLLED_BACK if "rolled_back" in verdicts.values() else EXIT_OK
         if clock() - t0 > timeout:
-            log(f"{stack}: timed out after {timeout}s")
+            log(f"{stack}: timed out after {timeout}s: {line or 'no service at all'}")
             return EXIT_FAIL
         sleep(poll)
 
@@ -673,7 +764,23 @@ def repair_reservations(
     return rc
 
 
-def ensure_reservations(api: Arcane, sync: dict, args, root: Path = REPO_ROOT) -> int:
+def deployed_source(
+    api: Arcane, sync: dict, root: Path | None = None, configs: list[dict] | None = None
+) -> tuple[str, str, Path]:
+    """(commit, stack file, repository) of what runs: the sync's last deploy, or what the last
+    rollback since then put back. The sync's own row doesn't change with a rollback."""
+    records = deploy_records.of_stack(
+        config_list(api) if configs is None else configs, sync["projectName"]
+    )
+    last = records[-1] if records else {}
+    if last.get("action") == "rollback" and last.get("restorable") and last["sync"] == at(sync):
+        return last["observed"], last["path"], checkout(last["repository"])
+    return sync["lastSyncCommit"], sync["composePath"], root or sync_checkout(api, sync)
+
+
+def ensure_reservations(
+    api: Arcane, sync: dict, args, root: Path = REPO_ROOT, configs: list[dict] | None = None
+) -> int:
     """The check for a stack whose sync already matches the repo.
 
     A sync run from the Arcane UI drops the reservation again without touching
@@ -684,11 +791,11 @@ def ensure_reservations(api: Arcane, sync: dict, args, root: Path = REPO_ROOT) -
     if not sync.get("lastSyncCommit"):
         return EXIT_OK
     stack = sync["projectName"]
-    commit = sync["lastSyncCommit"]
+    commit, path, root = deployed_source(api, sync, root, configs)
     try:
-        wanted = stack_reservations(stack, sync["composePath"], commit, reader_of(root))
-    except subprocess.CalledProcessError:
-        if has_file(commit, sync["composePath"], root):
+        wanted = stack_reservations(stack, path, commit, reader_of(root))
+    except module_pins.GitError:
+        if not source_moved(commit, path, root):
             raise
         # The source moved (#5388): report only, a repair would restart tasks.
         return report_reservations(api, stack)
@@ -707,8 +814,322 @@ def run_sync(api: Arcane, sync_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# which version runs: one record per deployment (#5112, deploy_records.py)
+# ---------------------------------------------------------------------------
+
+
+def account() -> str:
+    """Who runs this, from the system and not from the environment."""
+    name = pwd.getpwuid(os.getuid()).pw_name
+    by = os.environ.get("SUDO_USER")
+    return f"{name}{f' (sudo by {by})' if by else ''}@{socket.gethostname()}"
+
+
+def at(sync: dict | None) -> dict:
+    return {k: (sync or {}).get(k) for k in ("lastSyncCommit", "lastSyncAt")}
+
+
+def running_services(snap: dict[str, dict]) -> dict[str, dict]:
+    """What runs, from a snapshot, in the form of a record. `env` stays in memory."""
+    return {
+        s["name"]: {
+            **deploy_records.running_service(s["spec"]),
+            "spec_sha256": deploy_records.fingerprint(s["spec"]),
+        }
+        for s in snap.values()
+    }
+
+
+def asked_for(
+    stack: str, repository: str, path: str, commit: str, root: Path, held: dict[str, str | None]
+) -> tuple[dict, dict[str, dict]]:
+    """(the fields of a record, {service: what it has to be}) from a stack file at a commit.
+
+    `held` is {config: sha256} of what the swarm has, for the configs that git doesn't hold.
+    """
+    import yaml  # as in stack_configs
+
+    text = show(commit, path, root)
+    doc = yaml.safe_load(text) or {}
+    services = deploy_records.wanted_services(doc, stack)
+    names = {n for s in services.values() for n in s["configs"]}
+    own = {c["name"]: c["sha256"] for c in stack_configs(path, commit, reader_of(root))}
+    fields = {
+        "repository": repository,
+        "path": path,
+        "manifest_sha256": deploy_records.sha256(text),
+        "configs": {n: held.get(n) for n in sorted(names - set(own))} | own,
+        "secrets": sorted({n for s in services.values() for n in s["secrets"]}),
+    }
+    return fields, services
+
+
+def held_configs(configs: list[dict]) -> dict[str, str | None]:
+    return {str((c.get("spec") or {}).get("Name")): config_sha256(c) for c in configs}
+
+
+def runs(record: dict, running: dict[str, dict]) -> bool:
+    """Is what runs the version of this record? Environment values are compared with git."""
+    if deploy_records.without_env(running) != deploy_records.without_env(record["services"]):
+        return False
+    try:
+        root = checkout(record["repository"])
+        module_pins.fetch_commit(root, record["observed"])
+        source = (record["stack"], record["repository"], record["path"], record["observed"], root)
+        return not deploy_records.differences(asked_for(*source, {})[1], running)
+    except module_pins.GitError as exc:
+        log(f"record {record['number']}: environment values not compared, {exc}")
+        return True
+
+
+class Deployment:
+    """One run that changes a stack, and the record of it."""
+
+    def __init__(self, api: Arcane, action: str, stack: str, branch: str | None):
+        self.api, self.stack = api, stack
+        self.commit: str | None = None
+        self.services: dict[str, dict] = {}
+        self.record: dict = {
+            "stack": stack,
+            "action": action,
+            "account": account(),
+            "platform": approved_commit(HOME),
+            "branch": branch,
+            "follows": follows(branch),
+            "restorable": False,
+        }
+
+    def ask_for(self, repository: str, path: str, commit: str, root: Path) -> None:
+        held = held_configs(config_list(self.api))
+        fields, self.services = asked_for(self.stack, repository, path, commit, root, held)
+        self.commit = commit
+        self.record |= {**fields, "approved": approved_commit(repository), "wanted": commit}
+
+    def is_again(self, known: dict, sync: dict | None) -> None:
+        """What runs is the version of an earlier record."""
+        same = (
+            "repository",
+            "path",
+            "manifest_sha256",
+            "configs",
+            "secrets",
+            "services",
+            "observed",
+        )
+        self.record |= {k: known[k] for k in same}
+        self.record |= {
+            "approved": approved_commit(known["repository"]),
+            "restores": known["number"],
+            "sync": at(sync),
+            "result": "ok",
+            "restorable": True,
+        }
+
+    def chosen(self) -> str:
+        kind = {"newest": ", the newest", "approved": ", the approved one"}
+        return (
+            f"{self.record['repository']} {str(self.commit)[:12]} "
+            f"({self.record['branch']}{kind.get(self.record['follows'], '')})"
+        )
+
+    @contextlib.contextmanager
+    def recorded(self):
+        """From the first change on, a run that ends early leaves a record too."""
+        try:
+            yield
+        except BaseException as exc:
+            with contextlib.suppress(Exception):
+                log_state(self.api, self.stack)
+            self.record["why"] = f"the run ended early ({type(exc).__name__})"
+            self.record["result"] = "interrupted"
+            with contextlib.suppress(Exception):
+                self.save()
+            raise
+
+    def store(self, rc: int, sync: dict | None, waited: bool = True) -> int:
+        """Compare what runs with what was asked for, keep the record, return the exit code."""
+        snap = snapshot(self.api, self.stack)
+        running = running_services(snap)
+        # A rollback leaves the sync's own row as it is.
+        back = self.record["action"] == "rollback"
+        observed = self.commit if back else at(sync)["lastSyncCommit"]
+        problems = []
+        if self.commit and observed != self.commit:
+            problems.append(f"commit {str(observed)[:12]} was deployed, not {self.commit[:12]}")
+        elif self.services and waited and rc == EXIT_OK:
+            problems += deploy_records.differences(self.services, running)
+        for line in problems:
+            log(f"{self.stack}: {line}")
+        if problems:
+            rc = EXIT_FAIL
+        result = {EXIT_OK: "ok", EXIT_ROLLED_BACK: "rolled_back"}.get(rc, "failed")
+        self.record |= {
+            "observed": None if back and rc != EXIT_OK else observed,
+            "sync": at(sync),
+            "services": deploy_records.without_env(running),
+            "result": result if waited else "not waited for",
+            "restorable": bool(self.services) and waited and rc == EXIT_OK,
+        }
+        if problems:
+            self.record["why"] = "; ".join(problems)[:600]
+        if rc != EXIT_OK and waited:
+            log_state(self.api, self.stack, snap)
+        try:
+            self.save()
+        except Abort as exc:
+            log(
+                f"{self.stack}: the deployment is as shown above, but its record was NOT kept: {exc}"
+            )
+            return rc or EXIT_FAIL
+        return rc
+
+    def save(self) -> None:
+        self.record["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        for attempt in range(3):
+            records = records_of(self.api, self.stack)
+            self.record["number"] = number = records[-1]["number"] + 1 if records else 1
+            body = {"spec": deploy_records.config_spec(self.record)}
+            try:
+                self.api.call("POST", "/agents/{env}/swarm/configs", body)
+                break
+            except Abort:  # somebody else's run may have taken the number
+                taken = {r["number"] for r in records_of(self.api, self.stack)}
+                if attempt == 2 or number not in taken:
+                    raise
+        log(f"{self.stack}: record {number}: {self.record['action']} {self.record['result']}")
+        for old in deploy_records.outdated([*records, self.record]):
+            try:
+                self.api.call("DELETE", f"/agents/{{env}}/swarm/configs/{old['id']}")
+                log(f"{self.stack}: removed the old record {old['number']}")
+            except Abort as exc:
+                log(f"{self.stack}: kept the old record {old['number']}: {exc}")
+
+
+def records_of(api: Arcane, stack: str) -> list[dict]:
+    return deploy_records.of_stack(config_list(api), stack)
+
+
+def log_state(api: Arcane, stack: str, snap: dict[str, dict] | None = None) -> None:
+    log(f"{stack}: state now:")
+    for s in sorted((snap or snapshot(api, stack)).values(), key=lambda s: s["name"]):
+        service = deploy_records.running_service(s["spec"])
+        state = s["update"].get("State") or "-"
+        log(
+            f"  {s['name']}: {s['running']}/{s['replicas']} running, update={state}, "
+            f"image {service['image']}, configs {', '.join(service['configs']) or '-'}"
+        )
+
+
+def record_found(api: Arcane, sync: dict, repository: str, root: Path, before: dict) -> None:
+    """Before a deploy: what runs now gets a record if it has none, so that there is a way back.
+
+    That is so for everything deployed by an older stackctl or from Arcane's own pages.
+    """
+    if not before:
+        return
+    stack, running = sync["projectName"], running_services(before)
+    good = [r for r in records_of(api, stack) if r["restorable"]]
+    if known := next((r for r in reversed(good) if runs(r, running)), None):
+        if known is not good[-1]:  # an older one runs again: that is what to come back to
+            again = Deployment(api, "found", stack, sync.get("branch"))
+            again.is_again(known, sync)
+            again.save()
+        return
+    commit = sync.get("lastSyncCommit")
+    run = Deployment(api, "found", stack, sync.get("branch"))
+    problems = [
+        f"{s['name']} is not up"
+        for s in before.values()
+        if s["mode"] == "replicated" and s["running"] != s["replicas"]
+    ]
+    try:
+        if not commit:
+            problems.append("Arcane names no commit")
+        elif source_moved(commit, sync["composePath"], root):
+            problems.append(f"{sync['composePath']} is not in {repository} at {commit[:12]}")
+        else:
+            run.ask_for(repository, sync["composePath"], commit, root)
+            problems += deploy_records.differences(run.services, running)
+    except (Abort, module_pins.GitError) as exc:
+        problems.append(str(exc))
+    if problems:
+        log(
+            f"{stack}: what runs now cannot be recorded as a version to come back to: "
+            f"{'; '.join(problems)}. Until the next good deploy the only way back is the earlier "
+            "version the swarm keeps of each service"
+        )
+        return
+    run.record |= {
+        "observed": commit,
+        "sync": at(sync),
+        "services": deploy_records.without_env(running),
+        "result": "ok",
+        "restorable": True,
+    }
+    run.save()
+
+
+def relation(root: Path, one: str, other: str, path: str) -> str:
+    """How a stack at commit `one` stands to the same stack at commit `other`."""
+    if one == other:
+        return "running has the same commit"
+    try:
+        for commit in (one, other):
+            module_pins.fetch_commit(root, commit)
+        folder = str(Path(path).parent)
+        changed = module_pins.git(root, "compare", "diff", "--name-only", one, other, "--", folder)
+    except module_pins.GitError as exc:
+        return f"cannot be compared with what runs: {exc}"
+    if not changed:
+        return "running has another commit with the same stack files"
+
+    def before(a: str, b: str) -> bool:
+        command = ["git", "-C", str(root), "merge-base", "--is-ancestor", a, b]
+        return subprocess.run(command, capture_output=True).returncode == 0
+
+    if before(one, other):
+        return "running has OLDER stack files"
+    return (
+        "running has newer stack files" if before(other, one) else "running has OTHER stack files"
+    )
+
+
+def report_versions(api: Arcane, stack: str, snap: dict[str, dict]) -> None:
+    """Running, chosen, approved and newest version of a stack, one line each."""
+    if not (sync := find_sync(api, stack)):
+        log(f"{stack}: no sync in Arcane, so no version to compare with")
+        return
+    repository = sync_repository(api, sync)
+    root, path, branch = checkout(repository), sync["composePath"], sync.get("branch")
+    records = records_of(api, stack)
+    last, running = deploy_records.last_good(records), None
+    if last and runs(last, running_services(snap)):
+        running = last["observed"]
+        by = f"record {last['number']}, {last['action']} by {last['account']} at {last['at']}"
+        print(f"{'running':9} {running[:12]}  {by}")
+    else:
+        running = sync.get("lastSyncCommit")
+        print(f"{'running':9} {str(running)[:12]}  by Arcane's last sync; no record describes it")
+    print(f"{'chosen':9} {follows(branch)} ({branch})")
+    try:
+        newest = module_pins.branch_head(root, "main")
+    except module_pins.GitError as exc:  # no reason to hide the rest
+        log(f"{stack}: {exc}")
+        newest = None
+    for name, commit in (("approved", approved_commit(repository)), ("newest", newest)):
+        if not commit or not running:
+            print(f"{name:9} not known")
+            continue
+        print(f"{name:9} {commit[:12]}  {relation(root, running, commit, path)}")
+
+
+# ---------------------------------------------------------------------------
 # commands
 # ---------------------------------------------------------------------------
+
+
+def ssh_run(host: str, script: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["ssh", host, script], capture_output=True, text=True, timeout=60)
 
 
 def cmd_list(api: Arcane, args) -> int:
@@ -747,14 +1168,22 @@ def ensure_from(
     repo_id = resolve_repository(api, repository)
     root = checkout(repository)
     rc = EXIT_OK
-    plans = plan_syncs(stacks, syncs, repo_id, args.branch)
-    if any(plan.action == "ok" for plan in plans):
-        fetch_ref(args.branch, root)  # the deployed commits may be newer than this checkout
+    groups: dict[str, dict[str, str]] = {}
+    for stack, path in stacks.items():
+        branch = args.branch or choose_branch(stack, repository, syncs, args.follow)
+        groups.setdefault(branch, {})[stack] = path
+    plans = [
+        p for branch, group in groups.items() for p in plan_syncs(group, syncs, repo_id, branch)
+    ]
+    # Before any change: the branch is there, and a mark is at the commit it is named after.
+    # It also brings the deployed commits, which may be newer than this checkout.
+    commits = {branch: fetch_ref(branch, root) for branch in groups}
+    records = config_list(api) if any(plan.action == "ok" for plan in plans) else []
     for plan in plans:
         if plan.action == "ok":
             log(f"{plan.stack}: sync {plan.sync_id} already matches")
             sync = find_sync(api, plan.stack, syncs) or {}
-            rc = max(rc, ensure_reservations(api, sync, args, root))
+            rc = max(rc, ensure_reservations(api, sync, args, root, records))
             continue
         if args.dry_run:
             log(f"{plan.stack}: would {plan.action} {json.dumps(plan.body, sort_keys=True)}")
@@ -765,30 +1194,37 @@ def ensure_from(
                 f"{plan.stack}: sync {plan.sync_id} updated {sorted(plan.body)}; run `deploy {plan.stack}` to apply"
             )
             continue
-        commit = fetch_ref(args.branch, root)
-        for line in push_configs(api, plan.stack, stacks[plan.stack], commit, reader_of(root)):
-            log(f"{plan.stack}: config {line}")
-        log(f"{plan.stack}: creating sync (Arcane deploys it immediately)")
+        branch = plan.body["branch"]
+        rc = max(rc, create_sync(api, args, repository, plan, commits[branch]))
+    return rc
+
+
+def create_sync(api: Arcane, args, repository: str, plan: SyncPlan, commit: str) -> int:
+    """A new sync; Arcane deploys it at once."""
+    stack, path, root = plan.stack, plan.body["composePath"], checkout(repository)
+    run = Deployment(api, "ensure", stack, plan.body["branch"])
+    run.ask_for(repository, path, commit, root)
+    for line in push_configs(api, stack, path, commit, reader_of(root)):
+        log(f"{stack}: config {line}")
+    log(f"{stack}: creating sync for {run.chosen()} (Arcane deploys it immediately)")
+    with run.recorded():
         created = api.call("POST", "/agents/{env}/gitops/syncs", plan.body).get("data") or {}
-        log(f"{plan.stack}: sync {created.get('id')} status={created.get('lastSyncStatus')}")
+        log(f"{stack}: sync {created.get('id')} status={created.get('lastSyncStatus')}")
         if created.get("lastSyncStatus") == "failed":
-            log(f"{plan.stack}: initial deploy failed: {created.get('lastSyncError')}")
-            rc = EXIT_FAIL
-            continue
-        deployed = (find_sync(api, plan.stack) or {}).get("lastSyncCommit")
+            log(f"{stack}: initial deploy failed: {created.get('lastSyncError')}")
+            return run.store(EXIT_FAIL, created)
+        sync = find_sync(api, stack) or {}
+        deployed = sync.get("lastSyncCommit")
         if deployed != commit:
             log(
-                f"{plan.stack}: Arcane deployed {str(deployed)[:8]}, configs came from {commit[:8]}; retry ensure/deploy"
+                f"{stack}: Arcane deployed {str(deployed)[:8]}, configs came from {commit[:8]}; "
+                "retry ensure/deploy"
             )
-            rc = EXIT_FAIL
-        waited = wait_rollout(api, plan.stack, {}, timeout=args.timeout)
-        if waited == EXIT_OK:
-            wanted = stack_reservations(
-                plan.stack, stacks[plan.stack], deployed or commit, reader_of(root)
-            )
-            waited = repair_reservations(api, plan.stack, wanted, args.timeout)
-        rc = max(rc, waited)
-    return rc
+        rc = wait_rollout(api, stack, {}, timeout=args.timeout)
+        if rc == EXIT_OK:
+            wanted = stack_reservations(stack, path, deployed or commit, reader_of(root))
+            rc = repair_reservations(api, stack, wanted, args.timeout)
+        return run.store(rc, sync)
 
 
 def cmd_deploy(api: Arcane, args) -> int:
@@ -799,35 +1235,43 @@ def cmd_deploy(api: Arcane, args) -> int:
         raise Abort(
             f"{args.stack} is recorded as paused; a deploy would restore its replicas. `resume` first."
         )
-    root = sync_checkout(api, sync)
+    repository = sync_repository(api, sync)
+    root, path = checkout(repository), sync["composePath"]
     commit = fetch_ref(sync["branch"], root)
-    for line in push_configs(api, args.stack, sync["composePath"], commit, reader_of(root)):
+    run = Deployment(api, "deploy", args.stack, sync["branch"])
+    run.ask_for(repository, path, commit, root)
+    log(f"{args.stack}: deploying {run.chosen()}")
+    for line in push_configs(api, args.stack, path, commit, reader_of(root)):
         log(f"config {line}")
     before = snapshot(api, args.stack)
-    run_sync(api, sync["id"])
-    deployed = (find_sync(api, args.stack) or {}).get("lastSyncCommit") or ""
-    mismatch = deployed != commit
-    if mismatch:
-        log(
-            f"Arcane deployed {deployed[:8]}, configs were prepared from {commit[:8]} "
-            "(a push landed in between). Run deploy again."
-        )
-    wanted = stack_reservations(args.stack, sync["composePath"], commit, reader_of(root))
-    if args.no_wait:
-        if any(wanted.values()):
+    record_found(api, sync, repository, root, before)
+    wanted = stack_reservations(args.stack, path, commit, reader_of(root))
+    with run.recorded():
+        run_sync(api, sync["id"])
+        after = find_sync(api, args.stack) or {}
+        deployed = after.get("lastSyncCommit") or ""
+        mismatch = deployed != commit
+        if mismatch:
             log(
-                f"{args.stack}: generic resource reservations NOT checked; `status` shows them (#4988)"
+                f"Arcane deployed {deployed[:8]}, configs were prepared from {commit[:8]} "
+                "(a push landed in between). Run deploy again."
             )
-        return EXIT_FAIL if mismatch else EXIT_OK
-    rc = wait_rollout(api, args.stack, before, timeout=args.timeout)
-    if rc == EXIT_OK and not mismatch:
-        rc = repair_reservations(api, args.stack, wanted, args.timeout)
-    if rc == EXIT_ROLLED_BACK:
-        log(
-            f"{args.stack}: swarm ROLLED BACK the update (failure_action: rollback). "
-            "The previous spec is running; fix or revert the commit before the next deploy."
-        )
-    return EXIT_FAIL if mismatch else rc
+        if args.no_wait:
+            if any(wanted.values()):
+                log(
+                    f"{args.stack}: generic resource reservations NOT checked; "
+                    "`status` shows them (#4988)"
+                )
+            return run.store(EXIT_FAIL if mismatch else EXIT_OK, after, waited=False)
+        rc = wait_rollout(api, args.stack, before, timeout=args.timeout)
+        if rc == EXIT_OK and not mismatch:
+            rc = repair_reservations(api, args.stack, wanted, args.timeout)
+        if rc == EXIT_ROLLED_BACK:
+            log(
+                f"{args.stack}: swarm ROLLED BACK the update (failure_action: rollback). "
+                "The previous spec is running; fix or revert the commit before the next deploy."
+            )
+        return run.store(rc, after)
 
 
 def cmd_status(api: Arcane, args) -> int:
@@ -841,6 +1285,7 @@ def cmd_status(api: Arcane, args) -> int:
             f"{s['name']:40} {s['mode']:10} {s['running']}/{s['replicas']} v{s['version']} "
             f"update={u.get('State') or '-'} {u.get('Message') or ''}"
         )
+    report_versions(api, args.stack, snap)
     return report_reservations(api, args.stack)
 
 
@@ -849,44 +1294,297 @@ def report_reservations(api: Arcane, stack: str) -> int:
     sync = find_sync(api, stack) or {}
     if not sync.get("lastSyncCommit"):
         return EXIT_OK
-    root = sync_checkout(api, sync)
-    head = fetch_ref(sync["branch"], root)  # the deployed commit may be newer than this checkout
-    commit = sync["lastSyncCommit"]
+    commit, path, root = deployed_source(api, sync)
     try:
-        wanted = stack_reservations(stack, sync["composePath"], commit, reader_of(root))
-    except subprocess.CalledProcessError:
-        if has_file(commit, sync["composePath"], root):
-            raise
+        wanted = stack_reservations(stack, path, commit, reader_of(root))
+    except module_pins.GitError:
+        head = fetch_ref(sync["branch"], root)  # the commit may be newer than this checkout
+        if not source_moved(commit, path, root):
+            wanted = stack_reservations(stack, path, commit, reader_of(root))
+            return show_drift(reservation_drift(api, stack, wanted))
         log(
-            f"{stack}: source moved, not deployed from there yet (no {sync['composePath']} at "
+            f"{stack}: source moved, not deployed from there yet (no {path} at "
             f"commit {commit[:8]}); the running services are compared with its branch head"
         )
-        wanted = stack_reservations(stack, sync["composePath"], head, reader_of(root))
-    drift = reservation_drift(api, stack, wanted)
+        wanted = stack_reservations(stack, path, head, reader_of(root))
+    return show_drift(reservation_drift(api, stack, wanted))
+
+
+def show_drift(drift: list[tuple[dict, dict, dict[str, int]]]) -> int:
     for row, detail, want in drift:
         have = spec_reservations(detail.get("spec") or {})
         log(f"{row['name']}: reserves {have or 'nothing'}, the stack file says {want} (#4988)")
     return EXIT_FAIL if drift else EXIT_OK
 
 
-def cmd_rollback(api: Arcane, args) -> int:
+def cmd_history(api: Arcane, args) -> int:
+    records = records_of(api, args.stack)
+    if not records:
+        log(f"{args.stack}: no deployment is recorded yet")
+    for r in records:
+        if r.get("unreadable"):
+            print(f"{r['number']:4} cannot be read: {r['unreadable']}")
+            continue
+        use = "way back" if r["restorable"] else r.get("why") or "no way back"
+        print(
+            f"{r['number']:4} {r.get('at')} {r.get('action')!s:8} {r.get('result')!s:11} "
+            f"{r.get('repository') or '-'} {str(r.get('observed') or '-')[:12]} "
+            f"{r.get('account')}  {use}"
+        )
+    return EXIT_OK
+
+
+def cmd_rollback(api: Arcane, args, runner: Callable = ssh_run) -> int:
+    """The whole stack goes back to a recorded version; single services to the swarm's own."""
+    if args.stack in {e["stack"] for e in read_inventory()}:
+        raise Abort(f"{args.stack} is recorded as paused; `resume` first")
     before = snapshot(api, args.stack)
-    targets = [sid for sid, s in before.items() if not args.service or s["name"] in args.service]
-    if not targets:
-        raise Abort("no matching service")
-    for sid in targets:
-        api.call("POST", f"/agents/{{env}}/swarm/services/{sid}?action=rollback")
-        log(f"rollback requested: {before[sid]['name']}")
-    rc = wait_rollout(api, args.stack, before, timeout=args.timeout)
+    if not before:
+        raise Abort(f"{args.stack} has no services in the swarm; nothing was changed")
+    if args.service or args.previous_spec:
+        if args.to is not None:
+            raise Abort("--to names a version of the whole stack; leave out -s and --previous-spec")
+        return rollback_services(api, args, before, runner)
+    records = records_of(api, args.stack)
+    if not records and args.to is None:
+        log(
+            f"{args.stack}: no deployment is recorded yet, so each service goes back to the "
+            "earlier version the swarm keeps of it"
+        )
+        return rollback_services(api, args, before, runner)
+    return rollback_stack(api, args, before, records)
+
+
+def rollback_target(stack: str, records: list[dict], to: int | None, running: dict) -> dict:
+    if to is None:
+        try:
+            return deploy_records.way_back(records, lambda r: runs(r, running))
+        except deploy_records.NoWayBack as exc:
+            raise Abort(
+                f"{stack}: {exc}. Nothing was changed. `history {stack}` lists the records; "
+                "--previous-spec goes back to the earlier version the swarm keeps of each service"
+            ) from exc
+    target = next((r for r in records if r["number"] == to), None)
+    if not target:
+        raise Abort(f"{stack} has no record {to}; nothing was changed")
+    if not target["restorable"]:
+        reason = target.get("unreadable") or target.get("why") or target.get("result")
+        raise Abort(f"{stack}: record {to} is no way back: {reason}. Nothing was changed")
+    return target
+
+
+def rollback_stack(api: Arcane, args, before: dict, records: list[dict]) -> int:
+    stack, running = args.stack, running_services(before)
+    target = rollback_target(stack, records, args.to, running)
+    number, commit, path = target["number"], target["observed"], target["path"]
+    root = checkout(target["repository"])
+    module_pins.fetch_commit(root, commit)
+    sync = find_sync(api, stack)
+    run = Deployment(api, "rollback", stack, (sync or {}).get("branch"))
+    run.ask_for(target["repository"], path, commit, root)
+    run.record["restores"] = number
+
+    # Everything the old version needs is there, or nothing is touched.
+    held = held_configs(config_list(api))
+    in_git = {c["name"] for c in stack_configs(path, commit, reader_of(root))}
+    problems = []
+    if run.record["manifest_sha256"] != target["manifest_sha256"]:
+        problems.append(f"{path} at {commit[:12]} is not the stack file that was recorded")
+    for name, digest in target["configs"].items():
+        if name not in held and name not in in_git:
+            problems.append(f"the config {name} is gone, and git doesn't hold it")
+        elif held.get(name, digest) != digest:
+            problems.append(f"the config {name} has other content than was recorded")
+    for name, want in run.services.items():
+        if want["image"] != (target["services"].get(name) or {}).get("image"):
+            problems.append(
+                f"{name} ran {(target['services'].get(name) or {}).get('image')}, but the stack file "
+                f"says only {want['image']}, which can be another build by now"
+            )
+    secrets = {str((s.get("spec") or {}).get("Name")) for s in list_swarm_entries(api)}
+    problems += [f"the secret {n} is gone" for n in target["secrets"] if n not in secrets]
+    if problems:
+        raise Abort(
+            f"{stack}: no way back to record {number}: {'; '.join(problems)}. Nothing was changed"
+        )
+
+    log(
+        f"{stack}: going back to record {number}: {target['repository']} {commit[:12]}, "
+        f"{target['action']} by {target['account']} at {target['at']}"
+    )
+    for name, service in sorted(target["services"].items()):
+        have = (running.get(name) or {}).get("image")
+        same = " (as now)" if have == service["image"] else f", now {have or 'missing'}"
+        log(f"  {name}: {service['image']}{same}")
+    log_extra = sorted(set(running) - set(target["services"]))
+    if log_extra:
+        log(f"  not in that version and removed: {', '.join(log_extra)}")
+    if args.dry_run:
+        return EXIT_OK
+
+    for line in push_configs(api, stack, path, commit, reader_of(root)):
+        log(f"config {line}")
+    with run.recorded():
+        apply_manifest(api, stack, path, commit, root)
+        required = dict.fromkeys(run.services)
+        rc = wait_rollout(api, stack, before, timeout=args.timeout, required=required)
+        if rc == EXIT_OK:
+            wanted = stack_reservations(stack, path, commit, reader_of(root))
+            rc = repair_reservations(api, stack, wanted, args.timeout)
+        if rc == EXIT_ROLLED_BACK:
+            log(f"{stack}: the swarm took this rollback back; the version before it runs again")
+        rc = run.store(rc, sync)
+    if rc == EXIT_OK:
+        now = run.record["services"]
+        if other := [n for n, s in now.items() if s != target["services"].get(n)]:
+            log(
+                f"{stack}: images, configs, secrets and stack file are those of record {number}, but "
+                f"Arcane wrote other details for {', '.join(other)} than it did then"
+            )
+        log(f"{stack}: back at record {number}")
+    log("Git still holds the version that was left. Revert it on main, then `deploy`.")
+    if (sync or {}).get("autoSync"):
+        log(f"{stack}: autoSync is ON, so Arcane brings that version again by itself")
+    return rc
+
+
+def apply_manifest(api: Arcane, stack: str, path: str, commit: str, root: Path) -> None:
+    """Hand Arcane the stack file of a commit, with the request its own sync makes.
+
+    Not the route that edits the stored source (PATCH .../source): it keeps the running image
+    when only the digest differs, and reports success.
+    """
+    folder = f"{Path(path).parent}/"
+    step = f"list {folder} at {commit[:12]}"
+    names = module_pins.git(root, step, "ls-tree", "-r", "-z", "--name-only", commit, "--", folder)
+    files = [n for n in names.decode().split("\0") if n and n != path]
+    try:
+        source = api.call("GET", f"/agents/{{env}}/swarm/stacks/{stack}/source").get("data") or {}
+    except NotFound:
+        source = {}
+    env = source.get("envContent") or ""
+    if env:
+        log(f"{stack}: Arcane keeps an environment file for it; it is used as it is now")
+    body = {
+        "name": stack,
+        "composeContent": show(commit, path, root).decode(),
+        "envContent": env,
+        "files": [
+            {
+                "relativePath": name.removeprefix(folder),
+                "content": base64.b64encode(show(commit, name, root)).decode(),
+            }
+            for name in files
+        ],
+        "prune": True,
+        "withRegistryAuth": True,
+    }
+    try:
+        api.call("POST", "/agents/{env}/swarm/stacks", body)
+    except Abort as exc:
+        if env:  # an answer can repeat what was sent
+            raise Abort("Arcane refused the stack file; its answer is not shown") from None
+        raise exc
+
+
+def previous_spec(service: dict, sid: str, runner: Callable) -> tuple[dict, dict | None]:
+    """(spec, earlier spec) from Docker: Arcane's answer leaves the earlier one out."""
+    form = '{"now":{{json .Spec}},"before":{{json .PreviousSpec}}}'
+    command = f"sudo -n docker service inspect --format {shlex.quote(form)} {shlex.quote(sid)}"
+    answer = runner("homeserver", command)
+    if answer.returncode:
+        raise Abort(
+            f"cannot see the earlier version of {service['name']}, nothing was changed: "
+            f"{answer.stderr.strip()[:200]}"
+        )
+    try:
+        doc = json.loads(answer.stdout)
+        return doc["now"], doc["before"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise Abort(f"cannot read the earlier version of {service['name']}: {exc}") from exc
+
+
+def rollback_services(api: Arcane, args, before: dict, runner: Callable) -> int:
+    """Each service back to the one earlier version the swarm keeps of it."""
+    stack = args.stack
+    ids = {s["name"]: sid for sid, s in before.items()}
+    names = list(dict.fromkeys(args.service or sorted(ids)))  # one named twice goes back once
+    if missing := [n for n in names if n not in ids]:
+        raise Abort(
+            f"{stack} has no service {', '.join(missing)}; nothing was changed. "
+            f"It has: {', '.join(sorted(ids))}"
+        )
+    there = {str(c.get("id")) for c in config_list(api)}
+    there |= {str(s.get("id")) for s in list_swarm_entries(api)}
+    targets: dict[str, dict] = {}
+    problems = []
+    for name in names:
+        now, earlier = previous_spec(before[ids[name]], ids[name], runner)
+        if not earlier:
+            problems.append(f"the swarm keeps no earlier version of {name}")
+            continue
+        if deploy_records.compared_spec(now) == deploy_records.compared_spec(earlier):
+            if args.service:
+                problems.append(f"the earlier version the swarm keeps of {name} is the same as now")
+            else:
+                log(f"{name}: the earlier version is the same as now; left alone")
+            continue
+        if deploy_records.replicas(earlier) == 0 and deploy_records.replicas(now):
+            problems.append(f"the earlier version of {name} has 0 replicas: it was paused or off")
+        container = (earlier.get("TaskTemplate") or {}).get("ContainerSpec") or {}
+        for kind in ("Config", "Secret"):
+            problems += [
+                f"{name} needs the {kind.lower()} {r[f'{kind}Name']}, which is gone"
+                for r in container.get(f"{kind}s") or []
+                if r[f"{kind}ID"] not in there
+            ]
+        targets[name] = earlier
+    if not targets and not problems:
+        problems.append("the swarm keeps no other version of any service; an older one needs --to")
+    if problems:
+        raise Abort(f"{stack}: {'; '.join(problems)}. Nothing was changed")
+    for name, earlier in targets.items():
+        one = deploy_records.running_service(before[ids[name]]["spec"])
+        two = deploy_records.running_service(earlier)
+        log(f"{name}: {one['image']} -> {two['image']}")
+        log(f"  configs {', '.join(one['configs']) or '-'} -> {', '.join(two['configs']) or '-'}")
+    if args.dry_run:
+        return EXIT_OK
+
+    sync = find_sync(api, stack)
+    run = Deployment(api, "rollback", stack, (sync or {}).get("branch"))
+    run.record["why"] = f"only the swarm's earlier version of {', '.join(targets)}"
+    with run.recorded():
+        for name in targets:
+            api.call("POST", f"/agents/{{env}}/swarm/services/{ids[name]}?action=rollback")
+            log(f"rollback requested: {name}")
+        required = {name: ids[name] for name in targets}
+        rc = wait_rollout(api, stack, before, timeout=args.timeout, required=required)
+        # A manual rollback is a ServiceUpdate to PreviousSpec, so swarm reports it as
+        # rollback_completed; for this command that is success.
+        rc = EXIT_OK if rc in (EXIT_OK, EXIT_ROLLED_BACK) else rc
+        now = {
+            s["name"]: deploy_records.running_service(s["spec"])
+            for s in snapshot(api, stack).values()
+        }
+        wanted = {n: deploy_records.running_service(e) for n, e in targets.items()}
+        found = deploy_records.differences(wanted, {n: s for n, s in now.items() if n in wanted})
+        for line in found:
+            log(f"{stack}: {line}")
+        good = [r for r in records_of(api, stack) if r["restorable"]]
+        running = running_services(snapshot(api, stack))
+        known = next((r for r in reversed(good) if runs(r, running)), None)
+        if known and rc == EXIT_OK and not found:
+            del run.record["why"]
+            run.is_again(known, sync)
+            run.save()
+        else:
+            rc = run.store(EXIT_FAIL if found else rc, sync)
     log("Git still holds the rolled-back change. Revert it on main, then `deploy`.")
-    if report_reservations(api, args.stack) != EXIT_OK:
-        # The previous spec was the one before the repair: same version, no
-        # reservation.
-        log(f"{args.stack}: the rollback only undid the reservation. Revert on main and `deploy`.")
+    if report_reservations(api, stack) != EXIT_OK:
+        log(f"{stack}: the earlier version lacks a reservation. Revert on main and `deploy`.")
         return EXIT_FAIL
-    # A manual rollback is a ServiceUpdate to PreviousSpec, so swarm reports it
-    # as rollback_completed; for this command that is success.
-    return EXIT_OK if rc in (EXIT_OK, EXIT_ROLLED_BACK) else rc
+    return rc
 
 
 # -- pause / resume (#3135) ----------------------------------------------------
@@ -912,10 +1610,6 @@ def append_record(line: str) -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     with (STATE_DIR / "record.log").open("a") as fh:
         fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {line}\n")
-
-
-def ssh_run(host: str, script: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["ssh", host, script], capture_output=True, text=True, timeout=60)
 
 
 def cold_run_active(runner: Callable = ssh_run) -> str | None:
@@ -1360,7 +2054,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("list")
     p = sub.add_parser("ensure")
     p.add_argument("stacks", nargs="*")
-    p.add_argument("--branch", default="main")
+    p.add_argument("--branch", help="follow this branch, for a try-out")
+    p.add_argument(
+        "--follow",
+        choices=["newest", "approved"],
+        help="main of the repository, or the commit this checkout approves; without it a stack "
+        "keeps what its sync follows, and a new one does as the other syncs here",
+    )
     p.add_argument(
         "--repository",
         help="move the syncs to this repository; without it a stack stays where its sync is",
@@ -1373,9 +2073,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeout", type=int, default=900)
     p = sub.add_parser("status")
     p.add_argument("stack")
+    p = sub.add_parser("history")
+    p.add_argument("stack")
     p = sub.add_parser("rollback")
     p.add_argument("stack")
-    p.add_argument("-s", "--service", action="append")
+    p.add_argument(
+        "-s", "--service", action="append", help="only this service, to the swarm's earlier version"
+    )
+    p.add_argument("--to", type=int, metavar="N", help="to the version of record N (`history`)")
+    p.add_argument(
+        "--previous-spec",
+        action="store_true",
+        help="every service to the one earlier version the swarm keeps of it",
+    )
+    p.add_argument("--dry-run", action="store_true")
     p.add_argument("--timeout", type=int, default=600)
     p = sub.add_parser("pause")
     p.add_argument("stacks", nargs="+")
@@ -1399,11 +2110,13 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+READ_ONLY = {"list", "status", "history", "pause-status"}
 COMMANDS = {
     "list": cmd_list,
     "ensure": cmd_ensure,
     "deploy": cmd_deploy,
     "status": cmd_status,
+    "history": cmd_history,
     "rollback": cmd_rollback,
     "pause": cmd_pause,
     "resume": cmd_resume,
@@ -1415,8 +2128,39 @@ COMMANDS = {
 }
 
 
+def audited(args) -> str | None:
+    """`action=... target=... account=...` of a command that changes something, else None."""
+    if args.cmd in READ_ONLY or getattr(args, "dry_run", False):
+        return None
+    if args.cmd == "secret" and args.action == "ls":
+        return None
+    action = f"secret-{args.action}" if args.cmd == "secret" else args.cmd
+    names = getattr(args, "stacks", None) or [
+        getattr(args, "stack", None) or args.__dict__.get("name")
+    ]
+    return f"action={action} target={','.join(filter(None, names)) or 'all'} account={account()}"
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    entry = audited(args)
+    result = "interrupted"
+    if entry:
+        try:
+            append_record(f"{entry} result=started")
+        except OSError as exc:
+            log(f"ABORT: cannot log this action, so nothing was done: {exc}")
+            return EXIT_FAIL
+    try:
+        rc = run_command(args)
+        result = {EXIT_OK: "ok", EXIT_ROLLED_BACK: "rolled_back"}.get(rc, "failed")
+        return rc
+    finally:
+        if entry:
+            append_record(f"{entry} result={result}")
+
+
+def run_command(args) -> int:
     tunnel = None
     try:
         if not KEY_FILE.is_file():
@@ -1426,7 +2170,7 @@ def main(argv: list[str] | None = None) -> int:
         if not url:
             url, tunnel = open_tunnel()
         return COMMANDS[args.cmd](Arcane(url, key, args.env), args)
-    except Abort as exc:
+    except (Abort, module_pins.GitError) as exc:
         log(f"ABORT: {exc}")
         return EXIT_FAIL
     finally:

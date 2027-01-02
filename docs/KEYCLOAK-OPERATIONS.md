@@ -140,7 +140,7 @@ Create the `public-domain` file (`swarm/stacks/keycloak/README.md`), then start 
 stack from the workstation:
 
 ```bash
-ops/swarm/stackctl.py ensure keycloak
+ops/swarm/stackctl.py ensure keycloak   # Arcane without any sync: add --follow newest
 ```
 
 Wait for both services to become healthy. A first start performs Keycloak's
