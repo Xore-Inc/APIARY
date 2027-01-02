@@ -539,7 +539,7 @@ services:
 configs:
   filebeat_config:
     external: true
-    name: elk_filebeat_config_v13
+    name: elk_filebeat_config_v14
     x-apiary-file: ./configs/filebeat.yml
   pcap_sync_script:
     external: true

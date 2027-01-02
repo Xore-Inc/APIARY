@@ -79,6 +79,10 @@ SSH_ADMIN_PORT="2222"
 # .github/workflows/deploy.yml's own DOMAIN secret uses).
 DOMAIN="<DOMAIN>"                        # e.g. honeypot.example.com
 
+# How many answers without an end one visitor may hold at the same time through the
+# proxy, 2 to 64. Private. Empty: this host makes its own number and keeps it.
+SLOW_ANSWER_VISITOR_CONNECTIONS=""
+
 # --- Secret restore (homeserver USB archive, #4517) -------------------------
 # vps/.env and the Traefik origin certificate pair come out of the newest
 # apiary-essentials-*.tar.gz.gpg on the homeserver's backup USB disk

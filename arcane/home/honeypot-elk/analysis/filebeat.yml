@@ -181,6 +181,24 @@ filebeat.inputs:
       logset: portbridge
     fields_under_root: true
 
+  # How many connections the relay behind the proxy turned away, one record a
+  # minute. A short file: recognised by its first records, not by 1024 bytes.
+  - type: filestream
+    id: portbridge-refused
+    file_identity.fingerprint: ~
+    prospector.scanner.fingerprint.enabled: true
+    prospector.scanner.fingerprint.length: 256
+    paths:
+      - /logs/portbridge/portbridge-refused.json
+    parsers:
+      - ndjson:
+          target: "portbridge"
+          overwrite_keys: true
+          add_error_key: true
+    fields:
+      logset: portbridge
+    fields_under_root: true
+
   # #1742/S5: Zeek. One input for every Zeek log type -- conn, ssl, ssh, http,
   # dns, files, x509, the JA4+ logs and the ICSNPP ones -- because they share a
   # shape (JSON, uid, id.orig_h/id.resp_h) and differ only in which extra

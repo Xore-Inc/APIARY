@@ -154,6 +154,15 @@ portbridge's `via_port` and the ordinary UDP join answers. Lines from a relay
 that didn't log `client_port` yet come out `unmatched`. dionaea's connection
 events and its incident records are both joined this way.
 
+## Connections the relay turned away
+
+A connection above one of the relay's limits is closed before the sensor is
+dialled. Its record has `"event":"refused"` and a `reason`, and no `via_port`, so
+the join never uses it. Behind the proxy the relay cannot name the visitor:
+there `portbridge-refused.json` gets one `"event":"refused_count"` record a minute
+with the reason and the number
+([limits for a slow answer](../swarm/stacks/vps-portbridge/README.md#limits-for-a-slow-answer)).
+
 ## UDP: refresh lines
 
 portbridge binds one socket per UDP client and logs one `connect` line when it

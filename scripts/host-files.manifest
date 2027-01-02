@@ -104,6 +104,7 @@ homeserver	/usr/local/libexec/apiary-feeds/upstream-knowledge-sync.py	Xore-Inc/a
 homeserver	/usr/local/libexec/apiary-feeds/upstream-reputation-feeds.py	Xore-Inc/apiary-analysis:feeds/upstream-reputation-feeds.py
 homeserver	/usr/local/libexec/apiary-feeds/upstream-rule-feeds.py	Xore-Inc/apiary-analysis:feeds/upstream-rule-feeds.py
 homeserver	/usr/local/libexec/apiary-home-swarm-host-guard	ops/firewall/home-swarm-host-guard.sh
+homeserver	/usr/local/libexec/apiary-home-uplink-share	ops/firewall/home-uplink-share.sh
 homeserver	/usr/local/libexec/apiary-home-wg-forward	ops/firewall/home-wg-forward.sh
 homeserver	/usr/local/libexec/apiary-overlay-attach	ops/swarm/overlay-attach.py
 homeserver	/usr/local/libexec/apiary-payload-sha256-rekey.py	scripts/payload-sha256-rekey.py
@@ -127,6 +128,8 @@ homeserver	/usr/local/libexec/apiary-watch/scripts/es-doc-count-watch.py	scripts
 homeserver	/usr/local/libexec/apiary-watch/scripts/lib/watch_outcome.py	scripts/lib/watch_outcome.py
 homeserver	/usr/local/libexec/apiary-watch/scripts/feed-freshness-watch.py	scripts/feed-freshness-watch.py
 homeserver	/usr/local/libexec/apiary-watch/scripts/pcap-flow-watch.py	scripts/pcap-flow-watch.py
+homeserver	/usr/local/libexec/apiary-watch/scripts/own_limits.py	scripts/own_limits.py
+homeserver	/usr/local/libexec/apiary-watch/scripts/sensor-upload-watch.py	scripts/sensor-upload-watch.py
 homeserver	/usr/local/libexec/apiary-watch/swarm/stacks/elk/configs/pcap-recording.ere	swarm/stacks/elk/configs/pcap-recording.ere
 homeserver	/usr/local/libexec/honeypot-cape/cape-inetsim.conf	Xore-Inc/apiary-sandbox:sandbox/cape/cape-inetsim.conf
 homeserver	/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh	Xore-Inc/apiary-sandbox:sandbox/bridge-isolation.sh

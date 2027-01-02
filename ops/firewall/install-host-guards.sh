@@ -4,6 +4,7 @@
 #
 #   homeserver  home-wg-forward (the hub's port list, #3587) and
 #               home-swarm-host-guard (host-mode and loopback-only swarm ports)
+#               and home-uplink-share (what endless answers may send together)
 #   precision   precision-swarm-host-guard
 #
 # Idempotent. Every file that changes is backed up next to the installed one.
@@ -20,7 +21,7 @@ set -euo pipefail
 
 host=${1:-}
 case $host in
-  homeserver) units=(home-wg-forward home-swarm-host-guard) ;;
+  homeserver) units=(home-wg-forward home-swarm-host-guard home-uplink-share) ;;
   precision) units=(precision-swarm-host-guard) ;;
   *)
     echo "usage: install-host-guards.sh homeserver|precision" >&2; exit 2
@@ -47,7 +48,9 @@ put() { # put MODE SOURCE TARGET
 put 0755 "$here/home-swarm-host-guard.sh" "$libexec/apiary-home-swarm-host-guard"
 if [[ $host == homeserver ]]; then
   put 0755 "$here/home-wg-forward.sh" "$libexec/apiary-home-wg-forward"
+  put 0755 "$here/home-uplink-share.sh" "$libexec/apiary-home-uplink-share"
   put 0644 "$here/hosts/homeserver-wg-ports.txt" "$etc/homeserver-wg-ports.txt"
+  put 0644 "$here/hosts/homeserver-uplink-share.txt" "$etc/homeserver-uplink-share.txt"
   put 0644 "$here/hosts/homeserver-swarm-loopback-ports.txt" "$etc/homeserver-swarm-loopback-ports.txt"
   put 0644 "$here/hosts/homeserver-swarm-task-hosts.txt" "$etc/homeserver-swarm-task-hosts.txt"
 fi

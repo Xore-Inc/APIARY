@@ -58,6 +58,11 @@
 // portbridge-manual-blackhole-refresh.sh — see blackhole.go's own doc
 // comment for why this is two files, not one.
 //
+// TCP_SLOW_PORTS names TCP ports whose service answers without an end: the
+// answer is handed on slowly and the connections are bounded (slow.go), by the
+// amounts in the private file TCP_SLOW_LIMITS_FILE (limits.go). CONN_LOG_REFUSED
+// names a file that gets one record a minute with how many were turned away.
+//
 // `portbridge -healthcheck` (health.go, #3595) exits 0 only when this
 // container's PID 1 holds a listening socket for every RULES port.
 //
@@ -250,7 +255,34 @@ func getenvInt64(k string, def int64) int64 {
 // so cannot report which of our addresses a datagram was sent to; PUBLIC_IP
 // fills that gap when configured. Only used to build the Community ID.
 func (c *connLogger) log(r rule, src net.Addr, dst net.Addr, via net.Addr) {
-	c.logEvent("connect", true, r, src, dst, via)
+	c.logEvent("connect", true, r, src, dst, via, "")
+}
+
+// logRefused records a connection a limit turned away (slow.go): same record,
+// event "refused", with the limit as the reason. It has no via_port, because the
+// service was never dialled.
+func (c *connLogger) logRefused(r rule, src net.Addr, dst net.Addr, reason string) {
+	c.logEvent("refused", true, r, src, dst, nil, reason)
+}
+
+// logRefusedCount records how many connections a limit turned away since the last
+// record. For a relay that cannot name the visitor, because a proxy is in front.
+func (c *connLogger) logRefusedCount(r rule, reason string, count int64) {
+	if c == nil || count == 0 {
+		return
+	}
+	lport, _ := strconv.Atoi(r.listenPort)
+	line, _ := json.Marshal(map[string]any{
+		"time":   time.Now().UTC().Format(time.RFC3339),
+		"sensor": "portbridge",
+		"event":  "refused_count",
+		"proto":  r.proto,
+		"port":   lport,
+		"target": r.target,
+		"reason": reason,
+		"count":  count,
+	})
+	c.write(line)
 }
 
 // logRefresh records that a UDP session is still carrying datagrams from src
@@ -258,10 +290,10 @@ func (c *connLogger) log(r rule, src net.Addr, dst net.Addr, via net.Addr) {
 // guess belongs to the session's "connect" line, and a lookup per refresh
 // would only add latency to the forwarding path.
 func (c *connLogger) logRefresh(r rule, src net.Addr, dst net.Addr, via net.Addr) {
-	c.logEvent("refresh", false, r, src, dst, via)
+	c.logEvent("refresh", false, r, src, dst, via, "")
 }
 
-func (c *connLogger) logEvent(event string, withOS bool, r rule, src net.Addr, dst net.Addr, via net.Addr) {
+func (c *connLogger) logEvent(event string, withOS bool, r rule, src net.Addr, dst net.Addr, via net.Addr, reason string) {
 	if c == nil || c.f == nil {
 		return
 	}
@@ -276,6 +308,9 @@ func (c *connLogger) logEvent(event string, withOS bool, r rule, src net.Addr, d
 		"src_ip":   host,
 		"src_port": port,
 		"target":   r.target,
+	}
+	if reason != "" {
+		rec["reason"] = reason
 	}
 	// #241: p0f sniffs the same public interface ahead of everything else on
 	// the VPS, so host here is already the real attacker IP p0f fingerprinted
@@ -315,6 +350,10 @@ func (c *connLogger) logEvent(event string, withOS bool, r rule, src net.Addr, d
 		}
 	}
 	line, _ := json.Marshal(rec)
+	c.write(line)
+}
+
+func (c *connLogger) write(line []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.max > 0 && c.size >= c.max {
@@ -349,7 +388,9 @@ func main() {
 	}
 	cl := newConnLogger(os.Getenv("CONN_LOG"))
 	ul := newConnLogger(os.Getenv("CONN_LOG_UDP"))
+	refused := newConnLogger(os.Getenv("CONN_LOG_REFUSED"))
 	bh := newBlackhole(os.Getenv("BLACKHOLE_LIST"), os.Getenv("BLACKHOLE_MANUAL_LIST"))
+	warnUnknownSlowPorts(rules)
 
 	var wg sync.WaitGroup
 	for _, r := range rules {
@@ -358,7 +399,7 @@ func main() {
 			defer wg.Done()
 			switch r.proto {
 			case "tcp":
-				serveTCP(listenIP, r, cl, bh)
+				serveTCP(listenIP, r, cl, refused, bh)
 			case "udp":
 				if r.proxy {
 					fmt.Fprintf(os.Stderr, "portbridge: PROXY protocol not supported for udp rule :%s — ignoring pp flag\n", r.listenPort)
@@ -373,14 +414,22 @@ func main() {
 	wg.Wait()
 }
 
-func serveTCP(ip string, r rule, cl *connLogger, bh *blackhole) {
+func serveTCP(ip string, r rule, cl, refused *connLogger, bh *blackhole) {
 	addr := net.JoinHostPort(ip, r.listenPort)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "portbridge: listen tcp %s: %v\n", addr, err)
 		return
 	}
-	fmt.Fprintf(os.Stderr, "portbridge: tcp %s -> %s (proxy=%v)\n", addr, r.target, r.proxy)
+	slow := newSlowPort(r.listenPort)
+	fmt.Fprintf(os.Stderr, "portbridge: tcp %s -> %s (proxy=%v, slow=%v)\n", addr, r.target, r.proxy, slow != nil)
+	if slow != nil {
+		go func() {
+			for range time.Tick(slowReportEvery) {
+				slow.report(r, refused)
+			}
+		}()
+	}
 	acceptLoop(ln, addr, func(c net.Conn) {
 		// #268: the TCP handshake already completed by the time Accept returns
 		// (Suricata, sniffing the interface independently, already saw it) —
@@ -392,7 +441,7 @@ func serveTCP(ip string, r rule, cl *connLogger, bh *blackhole) {
 			c.Close()
 			return
 		}
-		go pipeTCP(c, r, cl)
+		go pipeTCP(c, r, cl, slow)
 	}, acceptOptions{backoffMin: defaultAcceptBackoffMin, backoffMax: defaultAcceptBackoffMax})
 }
 
@@ -492,9 +541,20 @@ func udpMaxSessions() int {
 	return defaultUDPMaxSessions
 }
 
-func pipeTCP(client net.Conn, r rule, cl *connLogger) {
+func pipeTCP(client net.Conn, r rule, cl *connLogger, slow *slowPort) {
 	defer client.Close()
-	up, err := net.DialTimeout("tcp", r.target, 10*time.Second)
+	answer := func(dst, src net.Conn) { io.Copy(dst, src) }
+	if slow != nil {
+		visitor, reason := slow.admit(visitorKey(client.RemoteAddr()))
+		if reason != "" {
+			slow.refuse(reason)
+			cl.logRefused(r, client.RemoteAddr(), client.LocalAddr(), reason)
+			return
+		}
+		defer slow.leave(visitor)
+		answer = func(dst, src net.Conn) { slow.copyAnswer(dst, src, visitor) }
+	}
+	up, err := slow.dialUpstream(r.target)
 	if err != nil {
 		return
 	}
@@ -511,7 +571,7 @@ func pipeTCP(client net.Conn, r rule, cl *connLogger) {
 			}
 		}
 	}
-	relayTCP(client, up, halfCloseDrain)
+	relayTCP(client, up, halfCloseDrain, answer)
 }
 
 // halfCloseDrain is how long the upstream may still answer once the client has
@@ -521,12 +581,13 @@ const halfCloseDrain = 30 * time.Second
 // relayTCP copies both ways until the upstream is done. A client that only
 // finishes sending still gets the reply: the end of its stream is passed on and
 // the upstream has drain left to answer. An error from the client ends the
-// connection at once. The caller closes both connections.
-func relayTCP(client, up net.Conn, drain time.Duration) {
+// connection at once. answer copies what the upstream sends. The caller closes
+// both connections.
+func relayTCP(client, up net.Conn, drain time.Duration, answer func(client, up net.Conn)) {
 	sent := make(chan error, 1)
 	received := make(chan struct{})
 	go func() { _, err := io.Copy(up, client); sent <- err }()
-	go func() { io.Copy(client, up); close(received) }()
+	go func() { answer(client, up); close(received) }()
 	select {
 	case <-received:
 		return
