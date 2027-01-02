@@ -652,7 +652,8 @@ Rules the code enforces (`Xore-Inc/apiary-analysis:feeds/tests/test_upstream_rep
   (Retry-After honoured, seconds or a date, counted from the answer; an exhausted day stops the
   provider until the next UTC day), and no retry
   of a rejected key until its file changes; a provider whose budget is spent shows `unchanged`
-  with "quota used up ... lookups resume <date>" instead of `failed` (the freshness alarm only
+  with "quota used up ... lookups resume <date>" (or, when the provider refused with allowance
+  left, without a date) instead of `failed` (the freshness alarm only
   fires on a lookup service that fails with budget left);
 * a key is read from its file and placed in one request header (or, for MalShare and Pulsedive,
   which accept nothing else, the query string of one HTTPS request, never followed through a
