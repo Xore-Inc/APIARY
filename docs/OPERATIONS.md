@@ -71,6 +71,15 @@ Suricata, and dead-letter data views plus the **XORE Honeypot — enriched
 investigation** dashboard. Panels cover recent attacks, OT personas,
 commands/credentials, payloads, enriched IDS alerts, and ingest failures.
 
+The job (`arcane/home/honeypot-init/analysis/honeypot-kibana-setup.py`) waits up to 5 minutes for Kibana,
+then reads each data view, saved search and dashboard and writes only what is
+missing or differs, so a second run writes nothing. It follows every dashboard
+panel to its data view afterwards. Any other answer than success ends it with
+`FAILED at <step>` and exit 1, which also fails the deploy of `honeypot-init`.
+It sets the default data view only when none is set or the set one is gone. A
+change to one of the nine `hp-*` searches or two dashboards in Kibana is put
+back at the next run; save a copy under another name to keep it.
+
 - **Dashboard** → `https://honeypot.<domain>`, served since 2026-10-30 by
   [Xore-Inc/apiary-dashboard](https://github.com/Xore-Inc/apiary-dashboard)
   (since #3592 group 6 the swarm stack `dashboard`, `swarm/stacks/dashboard`,

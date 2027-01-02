@@ -28,7 +28,7 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[1]
 
 ES_SETUP = "arcane/home/honeypot-init/analysis/elasticsearch-setup.sh"
-KIBANA_SETUP = "arcane/home/honeypot-init/analysis/honeypot-kibana-setup.sh"
+KIBANA_SETUP = "arcane/home/honeypot-init/analysis/honeypot-kibana-setup.py"
 
 DRAFT = ("scripts-and-compose", "python-checks")
 QUICK = (*DRAFT, "repository-tests")

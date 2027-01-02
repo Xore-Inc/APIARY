@@ -906,6 +906,11 @@ jobs:
         run: |
           uv pip install -q pyyaml
           python3 tests/elasticsearch/test_kibana_reader.py
+      - name: the Kibana set-up job, on a real Kibana (#5639)
+        if: ${{ !cancelled() }}
+        run: |
+          uv pip install -q pyyaml
+          python3 tests/elasticsearch/test_kibana_setup.py
       - name: "session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)"
         if: ${{ !cancelled() }}
         run: tests/elasticsearch/test_correlation_pipeline.sh

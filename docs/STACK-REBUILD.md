@@ -169,12 +169,17 @@ Then:
 ```bash
 # from the workstation
 ops/swarm/stackctl.py deploy elasticsearch
-# once it is healthy, on the homeserver:
+# once it is healthy:
+ops/swarm/stackctl.py deploy kibana
+# then on the homeserver:
 cd /var/dockge/stacks/honeypot-init && docker compose up -d
 # elasticsearch-setup / arkime-init / honeypot-kibana-setup / log-init /
-# persona-apply / snare-clone should all Exit(0); honeypot-kibana-setup waits
-# for Kibana (`ops/swarm/stackctl.py deploy kibana`)
+# persona-apply / snare-clone should all Exit(0)
 ```
+
+`honeypot-kibana-setup` waits 5 minutes for Kibana and then ends with
+`FAILED at wait for Kibana`. Once Kibana is up, run `docker compose up -d`
+again.
 
 A clean run ends with the sentinel `init-complete` (#4072), and a failing job
 fails the deploy. Judge by `docker ps -a` and the markers.
