@@ -9,7 +9,7 @@ One issue per problem, label `ops-alarm`:
 - `routes`       public routes that do not answer as expected, 3 rounds in a row
 - `host:<name>`  a host whose failure list cannot be read, 5 rounds in a row
 - `unit:<host>/<unit>`   3 failures in a row, or still failed after 30 minutes
-- `timer:<host>/<timer>` a watched timer that is stopped, 3 rounds in a row
+- `timer:<host>/<timer>` a watched timer that is stopped or has no next run, 3 rounds in a row
 
 An open alarm gets a comment when its content changes (at most every 30
 minutes), otherwise once a day, and is closed with a comment when the problem is gone. The issues are public:
@@ -163,8 +163,8 @@ def evaluate(state: dict, routes: dict[str, str], hosts: dict[str, dict | None],
             seen_timers.add(key)
             if streak(state, key, True, ROUTE_ROUNDS):
                 alarms[key] = {
-                    "title": f"alarm: {timer} is stopped on {host}",
-                    "lines": [f"- `{timer}` on {host} is installed but not running"],
+                    "title": f"alarm: {timer} does not run on {host}",
+                    "lines": [f"- `{timer}` on {host} is stopped or has no next run"],
                     "sig": [timer],
                 }
     for key in [k for k in state["streaks"] if k.startswith("timer:") and k not in seen_timers]:

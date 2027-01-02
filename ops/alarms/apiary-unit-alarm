@@ -90,12 +90,13 @@ def listing() -> dict:
             path.unlink()
         else:
             records.append(entry)
-    # A stopped timer never fails, it is only silent.
+    # A stopped timer never fails, it is only silent. The same goes for one that
+    # runs with no next run left (sub-state elapsed).
     timers_down = []
     watched = watched_units()
     for timer in watched.values():
-        state = show(timer, "LoadState", "ActiveState")
-        if state.get("LoadState") == "loaded" and state.get("ActiveState") != "active":
+        state = show(timer, "LoadState", "ActiveState", "SubState")
+        if state.get("LoadState") == "loaded" and (state.get("ActiveState") != "active" or state.get("SubState") == "elapsed"):
             timers_down.append(timer)
     return {"units": len(watched), "records": records, "timers_down": timers_down}
 

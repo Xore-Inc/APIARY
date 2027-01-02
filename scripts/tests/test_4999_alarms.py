@@ -163,6 +163,22 @@ class RecorderTest(unittest.TestCase):
                 state.update(ActiveState="inactive")
                 self.assertEqual(recorder.listing()["records"], [])
 
+    def test_a_timer_without_a_next_run_counts_as_down(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "units.txt").write_text("a.service\nb.service\nc.service\n")
+            states = {"a.timer": ("active", "elapsed"), "b.timer": ("active", "waiting"), "c.timer": ("active", "running")}
+
+            def show(unit, *props):
+                active, sub = states[unit]
+                return {"LoadState": "loaded", "ActiveState": active, "SubState": sub}
+
+            with (
+                mock.patch.object(recorder, "STATE", Path(tmp)),
+                mock.patch.object(recorder, "UNITS", Path(tmp) / "units.txt"),
+                mock.patch.object(recorder, "show", show),
+            ):
+                self.assertEqual(recorder.listing()["timers_down"], ["a.timer"])
+
     def test_keeps_a_units_note_only_when_it_is_plain_words(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state = {"ActiveState": "failed", "Result": "exit-code", "ExecMainStatus": "2"}
