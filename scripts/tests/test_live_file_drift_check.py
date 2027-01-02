@@ -297,6 +297,11 @@ class LiveSideTest(unittest.TestCase):
         broken = {"c3": b"three", "c2": None}
         self.assertEqual(self.side(b"one", broken), "could not be determined")
 
+    def test_a_slow_history_never_stops_the_run(self) -> None:
+        late = ldc.subprocess.TimeoutExpired("gh", 60)
+        with mock.patch.object(ldc, "history", side_effect=late):
+            self.assertEqual(ldc.live_side(watch(), "0" * 64), "could not be determined")
+
     def test_the_report_carries_it(self) -> None:
         result = ldc.Result(watch(), "drift", live_side="an earlier version (`c2`)")
         self.assertIn("an earlier version (`c2`) |", ldc.render([result], 24, "host"))

@@ -414,6 +414,20 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.collect()["findings"], [])
         self.assertEqual(self.saved()["a"]["uuid"], "uuid-a")
 
+    def test_a_report_of_an_older_collect_step_is_still_posted(self):
+        # The installed helper is updated after the workflow's report step.
+        finding = {"index": "a", "family": "a", "docs_before": 9, "docs_after": 1, "reason": "r"}
+        old = {
+            "checked_at": "2027-01-01T01:00:00Z",
+            "previous_at": "2027-01-01T00:00:00Z",
+            "indices": 1,
+            "documents": 1,
+            "findings": [finding],
+            "retention": [],
+        }
+        self.assertEqual(self.report(old), 0)
+        self.assertEqual(len(self.hub.posts), 1)
+
     def test_many_findings_are_posted_in_parts(self):
         self.cluster = FakeCluster(**{f"i{n:04d}": 5 for n in range(400)})
         self.cycle()

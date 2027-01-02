@@ -65,7 +65,7 @@ def test_only_our_own_tracking_issue_is_reused():
 def test_every_copy_of_the_trusted_logins_agrees():
     scripts = REPO_ROOT / "scripts"
     wanted = 'TRUSTED_LOGINS = frozenset({"xore", "xore-agent", "github-actions"})'
-    for name in ("main-health-watch", "elastic-release-watch", "live-file-drift-check"):
+    for name in ("main-health-watch", "elastic-release-watch", "lib/watch_outcome"):
         assert wanted in (scripts / f"{name}.py").read_text(encoding="utf-8"), name
     wrapper = (REPO_ROOT / "ops/alarms/bin/gh").read_text(encoding="utf-8")
     assert '["xore", "xore-agent", "github-actions"]' in wrapper

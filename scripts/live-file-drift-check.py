@@ -440,6 +440,14 @@ def history(repo: str, path: str, ref: str) -> list[str]:
 
 
 def live_side(watch: Watch, live_sha: str) -> str:
+    """`_live_side`, but a call that hangs only loses this hint, not the report."""
+    try:
+        return _live_side(watch, live_sha)
+    except subprocess.TimeoutExpired:
+        return "could not be determined"
+
+
+def _live_side(watch: Watch, live_sha: str) -> str:
     """Which version on the branch the live file is: an earlier one (install it),
     one newer than a module's pin (move the pin) or none (changed on the host)."""
     commits = history(watch.repo, watch.repo_path, "main" if watch.pinned_in else watch.branch)
