@@ -34,11 +34,13 @@ not a regex: a regex over compose (anchors, multi-line values) would rot
 the same way the coverage gap it closes did.
 
 Swarm stack files (`swarm/stacks/<name>/stack.yml`) are read since #3956
-removed the Compose copies, which had been the only consumers of many derived
-bases this script knew. Counted there: the derived `base-*` images and
-STACK_UPSTREAM, the upstream images the copies had covered. The other upstream
-images in the stacks follow with #5121. Images this repository builds itself
-are scanned by the workflow that builds them.
+removed the Compose copies, and since #5121 every image they name is counted,
+without a list of names: this repository's stacks and the stacks of the module
+repositories at the commit modules/lock.json pins. Two kinds are not measured
+here, because the workflow that builds them scans them: the images built from
+source (`ghcr.io/xore-inc/honeypot-*`) and those in SCANNED_ELSEWHERE. A
+`honeypot-*` image that no `container-images.yml` or `images.yml` row builds is
+covered by neither, and fails the listing and the gate with its name.
 
 One directory is excluded from the compose walk: `**/honeyfs/**`. That is
 cowrie's fake filesystem, served to attackers as bait -- its
@@ -67,6 +69,7 @@ through the same parser, so the set difference is exact.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -217,12 +220,92 @@ def compose_pulled_images(text: str) -> set[str]:
     return images
 
 
-# Upstream images in stack files that are measured; see the module docstring.
-STACK_UPSTREAM = ("busybox:", "willfarrell/autoheal")
+# Our images built from source: scanned by the workflow that builds them, provided a
+# row of an images file builds them.
+BUILT_PREFIX = "ghcr.io/xore-inc/honeypot-"
+# Images of ours that the gate's token cannot read, and the workflow that scans each.
+SCANNED_ELSEWHERE = {
+    "ghcr.io/xore-inc/apiary-website": "Xore-Inc/apiary-website .github/workflows/ci.yml",
+}
+LOCK = "modules/lock.json"
+
+
+def repository_of(ref: str) -> str:
+    """The reference without its tag and digest."""
+    name = ref.split("@", 1)[0]
+    head, _, last = name.rpartition("/")
+    last = last.split(":", 1)[0]
+    return f"{head}/{last}" if head else last
+
+
+def pinned_modules(rev: str | None) -> list[tuple[str, str, dict]]:
+    """(repository, pinned commit, its platform.json) of every module with stacks, at rev."""
+    lock = read_tracked(LOCK, rev)
+    if lock is None:
+        return []
+    modules = []
+    for repo, pin in sorted(json.loads(lock).items()):
+        if "sha256" not in pin:
+            continue
+        text = read_tracked(f"modules/{repo}.json", rev)
+        if text is None:
+            raise SystemExit(f"{LOCK} pins {repo}, but modules/{repo}.json is missing")
+        modules.append((repo, pin["commit"], json.loads(text)))
+    return modules
+
+
+def module_show(repo: str, commit: str, path: str) -> str:
+    """A file of a module repository at its pinned commit. A failure stops the listing:
+    an image that was not read is not a measured one."""
+    sys.path.insert(0, str(REPO_ROOT / "ops/swarm"))
+    import module_pins
+
+    return module_pins.show(repo, commit, path).decode()
+
+
+def stack_references(rev: str | None = None) -> dict[str, set[str]]:
+    """Every image a stack pulls -> the stacks that name it."""
+    paths = tracked_files("HEAD" if rev is None else rev)
+    stacks = {
+        Path(rel).parent.name: read_tracked(rel, rev) or "" for rel in tracked_stack_files(paths)
+    }
+    for repo, commit, platform in pinned_modules(rev):
+        for row in platform["stacks"]:
+            # A stack file of this repository wins, as for stackctl.
+            if row["name"] not in stacks:
+                stacks[row["name"]] = module_show(repo, commit, row["path"])
+    references: dict[str, set[str]] = {}
+    for name, text in stacks.items():
+        for ref in compose_pulled_images(text):
+            references.setdefault(ref, set()).add(name)
+    return references
+
+
+def built_repositories(rev: str | None = None) -> set[str]:
+    """The `ghcr.io/xore-inc/honeypot-<name>` that a row of an images file builds."""
+    texts = [read_tracked(".github/container-images.yml", rev) or ""]
+    texts += [
+        module_show(repo, commit, ".github/images.yml") for repo, commit, _ in pinned_modules(rev)
+    ]
+    return {
+        f"{BUILT_PREFIX}{row['image']}"
+        for text in texts
+        for row in (yaml.safe_load(text) or {}).get("images") or []
+    }
+
+
+def uncovered(rev: str | None = None) -> dict[str, set[str]]:
+    """Images a stack pulls that nothing scans: reference -> stacks."""
+    built = built_repositories(rev)
+    return {
+        ref: names
+        for ref, names in stack_references(rev).items()
+        if ref.startswith(BUILT_PREFIX) and repository_of(ref) not in built
+    }
 
 
 def collect_images(rev: str | None = None) -> set[str]:
-    """Every base image the tree pulls: the working tree (rev None) or rev's."""
+    """Every image to measure: the working tree (rev None) or rev's."""
     paths = tracked_files("HEAD" if rev is None else rev)
     all_images: set[str] = set()
     for rel in tracked_dockerfiles(paths):
@@ -231,10 +314,11 @@ def collect_images(rev: str | None = None) -> set[str]:
     for rel in tracked_compose_files(paths):
         if (text := read_tracked(rel, rev)) is not None:
             all_images |= compose_pulled_images(text)
-    for rel in tracked_stack_files(paths):
-        if (text := read_tracked(rel, rev)) is not None:
-            counted = ("ghcr.io/xore-inc/base-", *STACK_UPSTREAM)
-            all_images |= {r for r in compose_pulled_images(text) if r.startswith(counted)}
+    all_images |= {
+        ref
+        for ref in stack_references(rev)
+        if not ref.startswith(BUILT_PREFIX) and repository_of(ref) not in SCANNED_ELSEWHERE
+    }
     return all_images
 
 
@@ -251,6 +335,12 @@ def main(argv: list[str] | None = None) -> int:
     all_images = collect_images()
     for image in sorted(all_images & UNSCANNABLE.keys()):
         print(f"not scannable: {image} -- {UNSCANNABLE[image]}", file=sys.stderr)
+
+    missing = uncovered()
+    for ref, names in sorted(missing.items()):
+        print(f"no list covers {ref} (stack {', '.join(sorted(names))})", file=sys.stderr)
+    if missing:
+        return 1
 
     selected = all_images - UNSCANNABLE.keys()
     if args.new_since:

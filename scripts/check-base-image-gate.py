@@ -299,6 +299,22 @@ def run_full(lister, scanner: Scanner) -> list[dict]:
     return entries
 
 
+def uncovered_entries(lister) -> list[dict]:
+    """#5121: an image a stack pulls that is neither measured here nor built from a row
+    of an images file fails by name, in both modes."""
+    return [
+        {
+            "mode": "uncovered",
+            "new": describe(unmeasured(ref, "no list covers it")),
+            "old": None,
+            "pass": False,
+            "message": f"no list covers this image (stack {', '.join(sorted(names))}): it is "
+            "neither measured here nor built by a row that scans it",
+        }
+        for ref, names in sorted(lister.uncovered().items())
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--mode", choices=("pr", "full"), required=True)
@@ -322,6 +338,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
         else:
             entries = run_full(lister, scanner)
+        entries += uncovered_entries(lister)
 
     failures = [e for e in entries if not e["pass"]]
     for entry in entries:

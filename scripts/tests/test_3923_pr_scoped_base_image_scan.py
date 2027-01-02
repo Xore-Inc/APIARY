@@ -103,6 +103,8 @@ def test_a_swarm_stack_counts_as_a_consumer(repo):
     images = {"a": base, "b": own, "c": "busybox:1.38.0"}
     services = "".join(f"  {name}:\n    image: {ref}\n" for name, ref in images.items())
     write(repo, "swarm/stacks/svc/stack.yml", f"services:\n{services}")
+    # #5121: our own image is not listed because the row that builds it scans it.
+    write(repo, ".github/container-images.yml", "images:\n  - image: svc\n    context: svc\n")
     commit(repo, "stack")
     assert listing(repo) == sorted([ALPINE_OLD, DEBIAN, base, "busybox:1.38.0"])
 
