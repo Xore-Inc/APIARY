@@ -71,7 +71,7 @@ Suricata, and dead-letter data views plus the **XORE Honeypot — enriched
 investigation** dashboard. Panels cover recent attacks, OT personas,
 commands/credentials, payloads, enriched IDS alerts, and ingest failures.
 
-The job (`analysis/honeypot-kibana-setup.py`) waits up to 5 minutes for Kibana,
+The job (`arcane/home/honeypot-init/analysis/honeypot-kibana-setup.py`) waits up to 5 minutes for Kibana,
 then reads each data view, saved search and dashboard and writes only what is
 missing or differs, so a second run writes nothing. It follows every dashboard
 panel to its data view afterwards. Any other answer than success ends it with
