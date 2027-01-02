@@ -190,7 +190,7 @@ does not raise the main-red alarm; it shows as a red scheduled run.
 ## Base-image CVE gate (#3501, #3964)
 
 `.github/workflows/image-security-scan.yml` runs
-`scripts/check-base-image-gate.py` over the base images the repository pulls.
+`scripts/check-base-image-gate.py` over the images the repository pulls.
 The gate is a **no-regression gate with no exemption list**. There is no
 exemption table, no ignore file and no skip list. A finding that upstream has
 not fixed is tracked on #3923, not written off in the repository. A fix the
@@ -200,6 +200,21 @@ required by the same gate.
 It runs `trivy image --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed
 --format json` (trivy 0.76.2, pinned in `scripts/install-trivy.sh`) and counts
 only **fixable** CRITICAL/HIGH rows. Findings are compared by CVE ID.
+
+### What is measured (#5121)
+
+`scripts/list-docker-base-images.py` reads every Dockerfile and Containerfile,
+every Compose file and every Swarm stack file, including the stacks of the module
+repositories at the commit `modules/lock.json` pins. Every image a stack names is
+measured, without a list of names, except:
+
+| image | who scans it |
+|---|---|
+| `ghcr.io/xore-inc/honeypot-*` built by a row of `.github/container-images.yml` or of a module repository's own image list | the workflow that builds it |
+| `ghcr.io/xore-inc/apiary-website` (private, the gate's token cannot read it) | `Xore-Inc/apiary-website`, its CI |
+
+A `honeypot-*` image that a stack pulls and no row builds is covered by neither.
+It fails the gate with its name, on a pull request and on `main`.
 
 ### Two scopes, one gate (#3923, #3964)
 
@@ -2363,10 +2378,20 @@ container on the `apiary-es` overlay. It runs as the ES user `apiary-doc-count-w
 (`monitor` + `view_index_metadata` on those families, `read_ilm`; it cannot read
 a document), keeps the last counts in `/var/lib/apiary-doc-count-watch/state.json`
 and prints only the JSON report. The job then runs `report` with the GitHub token.
-A run that cannot read Elasticsearch is red and leaves the state alone. If the
+Only a complete read becomes the new baseline: every index ILM explain lists has
+a count, none is red, no shard failed, and an index is the same one only with the
+same uuid. An incomplete run is red, names what is missing and keeps the last
+complete counts. A finding is stored before the baseline moves and is repeated in
+every report for 30 days; `report` posts the ones that no `doc-count-alarm`
+issue of our own accounts (open or closed) names yet, so a report GitHub did not
+accept goes out with the next run.
+A run that cannot read Elasticsearch is red, leaves the baseline alone and still
+sends what is waiting. If the
 summary says the helper is not granted, re-run the installer with `--helpers-only`.
-After a change to `es-doc-count-watch.py`, re-run it too: the helper runs the
-installed copy, not the checkout.
+After a change to `es-doc-count-watch.py` or `lib/watch_outcome.py`, re-run it
+too: the helper runs the installed copies, not the checkout. Update the timer's
+copy (`ops/alarms/install-watches.sh homeserver`) first: an older `report` would
+post the repeated findings again on every run.
 
 What to do on an alarm: look in LOG.md for a planned job at that time, in
 `.tasks` for a delete-by-query, in `ilm-history-*` for a delete step, and in

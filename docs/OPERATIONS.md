@@ -627,8 +627,21 @@ and `feed.expires_at`, and in the roll-up `apiary.reputation.outdated.{level,sou
 `apiary.reputation.{level,sources,count}` beside it hold current answers only (so a
 count of `level: malicious` takes no outdated one), and no `benign` level is written
 over an outdated warning. An outdated "clean" answer is left out. "Past" is judged when the
-event is first tagged (`apiary.reputation.judged_at`), so a later update of a stored event
-does not age its answers. The reputation
+event is tagged (`apiary.reputation.judged_at`), and an expiry that cannot be read counts as
+past.
+
+An event keeps what was known when it was stored (#5655). A later run of the default pipeline
+over a stored event (a worker's `_update_by_query`, an `_update`, a backfill through
+`geoip-honeypot`) leaves its reputation tags as they are and adds none, also for an address
+that was written after it was stored. To judge stored events again by today's lists and
+answers, name the pipeline in the call, which also keeps the default pipeline out of that run:
+
+```
+POST <index>/_update_by_query?pipeline=apiary-reputation-enrich
+{"query": {"term": {"source.ip": "203.0.113.9"}}}
+```
+
+The reputation
 pages differ here: their level counts an outdated warning and says it is outdated.
 
 A list is replaced only by a whole and believable answer. A MISP refresh in which one
@@ -778,9 +791,18 @@ that cannot read is not a healthy one. A stack whose directory has no compose
 file at all (retired stacks keep only an `.env`) is listed, not alarmed. Swarm
 stacks have no file on disk and are not compared.
 
+For a drifted file the report also says which version the live one is, from the
+last 20 commits that touched it: an earlier version (install it), one newer than
+a module's pin (move the pin in `modules/lock.json`), or none of them (changed on
+the host).
+
 Drift opens one issue labelled `live-file-drift-alarm` (and `ops`), appends a
-comment only when the set of drifted files changes, and closes it when nothing
-drifts. `apiary-live-file-drift-check.timer` runs it every six hours on the
+comment when the state differs from the newest report of its own (so a state that
+comes back is reported again), and closes it when nothing drifts. Only a
+complete run closes it: a run that could not read the list of stacks or of host
+files, or that was narrowed with `--vps-only`, `--no-host-files` or an ignore
+list, names what it did not check and leaves the issue open. A list that cannot
+be read opens the issue by itself. `apiary-live-file-drift-check.timer` runs it every six hours on the
 backup host (ssh to both hosts, the Arcane key at
 `~/.config/apiary/arcane-api-key`, a logged-in `gh`):
 
@@ -809,7 +831,13 @@ live change through a PR. Live behind repo: VPS, back the file up with a
 timestamp and copy it in, then `docker compose up -d` (it recreates only what
 changed); homeserver, sync the project in Arcane and redeploy it. Known,
 accepted differences go in `LIVE_DRIFT_IGNORE` in
-`/etc/default/apiary-live-file-drift-check`.
+`/etc/default/apiary-live-file-drift-check`; while that list matches a watched
+file, the alarm issue is not closed by itself.
+
+The watches share one rule (`scripts/lib/watch_outcome.py`): a run is right,
+wrong or incomplete, and only a complete and right run gives the all-clear. A
+stored time the sensor check cannot read (no text, or no offset) is reported for
+that sensor or page and fails the run.
 
 ## Alarms for routes, services and hosts (#4987, #4999)
 
@@ -821,6 +849,31 @@ Host basics (security updates, file integrity, malware scan, password rules):
 [`ops/host-baseline/README.md`](../ops/host-baseline/README.md). SSH and bans:
 [`ops/ssh/README.md`](../ops/ssh/README.md). When something looks wrong:
 [`INCIDENT-PLAN.md`](INCIDENT-PLAN.md).
+
+## Sensors send too much
+
+Every five minutes `apiary-watch@sensor-upload` adds up what the sensors'
+containers have sent. Above a set amount in several runs in a row it opens a
+`sensor-upload-alarm` issue, which closes itself. Both values are private, in
+`/etc/apiary/sensor-upload.conf` on the homeserver (root:xore 0640):
+`SENSOR_UPLOAD_MAX_MBIT` (5 to 40, above the ceiling) and `SENSOR_UPLOAD_RUNS` (2 to
+6). The ceiling's own rate is `UPLINK_SHARE_KBIT` (500 to 10000) in
+`/etc/apiary/uplink-share.conf` (root 0600), applied with
+`sudo systemctl reload home-uplink-share`. A missing value is named in the unit's
+journal and replaced by one this host makes up and keeps. To see which sensor it is, and whether the ceiling for
+endless answers is in place, on the homeserver:
+
+```bash
+journalctl -u apiary-watch@sensor-upload.service -n 20
+sudo /usr/local/libexec/apiary-home-uplink-share status   # class 1:10 with its rate, one filter per port
+```
+
+- The class is missing: `sudo systemctl restart home-uplink-share.service`.
+- The sensor is in `homeserver-uplink-share.txt` and the class is there: the limit
+  does not match its traffic; compare the filter's port with the published one.
+- Another sensor: give it a limit of its own, or a row in that list, and install it
+  with `sudo ops/firewall/install-host-guards.sh homeserver`. Until then
+  `scripts/honeypot-pause.sh` stops it.
 
 ## Disk space monitoring
 

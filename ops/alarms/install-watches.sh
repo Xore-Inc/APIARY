@@ -23,11 +23,14 @@ mapfile -t rows < <(awk -v role="$role" '{sub(/#.*/, "")} $1 == role {print $2, 
 
 # compose-drift-watch.py finds the manifest and Arcane's compose file next to
 # itself, so the copy keeps the repository's layout.
-install -d -m 0755 "$root" "$root/bin" "$root/scripts" "$root/arcane/manifests"
+install -d -m 0755 "$root" "$root/bin" "$root/scripts" "$root/scripts/lib" "$root/arcane/manifests"
+install -m 0644 "$repo/scripts/lib/watch_outcome.py" "$root/scripts/lib/"
 install -m 0755 "$here/apiary-watch" "$root/apiary-watch"
 install -m 0755 "$here/bin/gh" "$root/bin/gh"
-install -m 0644 "$repo"/scripts/{container-memory,disk-usage,compose-drift,es-doc-count,feed-freshness,pcap-flow,ci-queue,main-health,host-updates}-watch.py "$root/scripts/"
-install -m 0644 "$repo/scripts/nightly-image-build.py" "$root/scripts/"
+install -m 0644 "$repo"/scripts/{container-memory,disk-usage,compose-drift,es-doc-count,feed-freshness,pcap-flow,sensor-upload,ci-queue,main-health,host-updates}-watch.py "$root/scripts/"
+install -m 0644 "$repo"/scripts/{nightly-image-build,own_limits}.py "$root/scripts/"
+# pcap-flow-watch.py reads it: the copier's rule for what a recording is.
+install -D -m 0644 "$repo/swarm/stacks/elk/configs/pcap-recording.ere" "$root/swarm/stacks/elk/configs/pcap-recording.ere"
 # From apiary-build, at the commit modules/lock.json pins.
 PYTHONPATH="$repo/ops/swarm" python3 - "$repo" >"$root/scripts/bump-pr.sh" <<'PY'
 import module_pins, pathlib, sys

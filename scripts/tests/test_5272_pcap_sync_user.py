@@ -29,29 +29,33 @@ def test_the_folder_owner_is_the_one_log_init_sets():
 
 
 def heartbeat_after_the_second_pass(tmp_path: Path, dst: Path) -> float:
-    """The stack's loop with its folders moved under tmp_path, run for two passes."""
-    for name in ("src", "markers", "tmp"):
+    """The stack's copier with its folders moved under tmp_path, run for three passes.
+
+    The first pass only notes the recordings, the next two copy."""
+    for name in ("src", "tmp"):
         (tmp_path / name).mkdir()
-    (tmp_path / "markers/log-init.done").touch()
     now = time.time()
     for index, name in enumerate(("log.pcap.1", "log.pcap.2")):
         (tmp_path / "src" / name).write_bytes(b"x" * 100)
         # Recent times: the loop deletes what is older than its retention.
         os.utime(tmp_path / "src" / name, (now - 100 + index, now - 100 + index))
-    script = PCAP_SYNC["command"][-1].replace("$$", "$")
-    # /tmp first: tmp_path itself lies under /tmp on Linux.
-    script = script.replace("/tmp/", f"{tmp_path}/tmp/")
-    for old, new in (
-        ("/markers/", f"{tmp_path}/markers/"),
-        ("/src", f"{tmp_path}/src/"),
-        ("/dst", str(dst)),
-    ):
-        script = script.replace(old, new)
     beat = f"{tmp_path}/tmp/.pcap-sync-heartbeat"
     # After the first pass the heartbeat is set back; the second pass ends the run.
-    pause = f"sleep() {{ passes=$((passes + 1)); [ $passes -lt 2 ] || exit 0; touch -d @1000 {beat}; }}\n"
+    pause = f"sleep() {{ passes=$((passes + 1)); [ $passes -lt 3 ] || exit 0; touch -d @1000 {beat}; }}\n"
+    env = dict(
+        os.environ,
+        PCAP_SYNC_SRC=f"{tmp_path}/src",
+        PCAP_SYNC_DST=str(dst),
+        PCAP_SYNC_TMP=f"{tmp_path}/tmp",
+        PCAP_SYNC_RULE=str(ROOT / "swarm/stacks/elk/configs/pcap-recording.ere"),
+    )
+    script = f". {ROOT / 'swarm/stacks/elk/configs/pcap-sync.sh'}"
     subprocess.run(
-        ["sh", "-c", "passes=0\n" + pause + script], check=True, timeout=60, capture_output=True
+        ["sh", "-c", "passes=0\n" + pause + script],
+        env=env,
+        check=True,
+        timeout=60,
+        capture_output=True,
     )
     return os.stat(beat).st_mtime
 

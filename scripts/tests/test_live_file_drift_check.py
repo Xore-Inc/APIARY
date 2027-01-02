@@ -255,6 +255,58 @@ class ClassifyTest(unittest.TestCase):
         )
 
 
+class LiveSideTest(unittest.TestCase):
+    """#5657: which side of a difference is behind."""
+
+    PIN, HEAD = "a" * 40, "b" * 40
+
+    def side(self, live: bytes, history: dict, pinned: bool = False, expected: str = "c3") -> str:
+        """`history`: commit -> content on the branch, newest first."""
+
+        def github_file(repo, path, ref):
+            return history.get(ref)
+
+        target = watch(
+            repo="o/n", branch=self.PIN if pinned else "main", pinned_in="o/r" if pinned else ""
+        )
+        with (
+            mock.patch.object(ldc, "github_file", side_effect=github_file),
+            mock.patch.object(ldc, "history", return_value=list(history)),
+            mock.patch.object(ldc, "last_commit", return_value=(expected, NOW)),
+        ):
+            return ldc.live_side(target, ldc.sha256(live))
+
+    HISTORY = {"c3": b"three", "c2": b"two", "c1": b"one"}
+
+    def test_an_earlier_version_on_the_branch(self) -> None:
+        self.assertEqual(self.side(b"two", self.HISTORY), "an earlier version (`c2`)")
+
+    def test_newer_than_the_pin(self) -> None:
+        got = self.side(b"three", self.HISTORY, pinned=True, expected="c2")
+        self.assertEqual(got, "newer than the pin (`c3`)")
+
+    def test_older_than_the_pin(self) -> None:
+        got = self.side(b"one", self.HISTORY, pinned=True, expected="c2")
+        self.assertEqual(got, "an earlier version (`c1`)")
+
+    def test_no_version_of_the_branch(self) -> None:
+        self.assertEqual(self.side(b"edited", self.HISTORY), "none of the last 3 versions")
+
+    def test_a_history_that_cannot_be_read_says_so(self) -> None:
+        self.assertEqual(self.side(b"two", {}), "could not be determined")
+        broken = {"c3": b"three", "c2": None}
+        self.assertEqual(self.side(b"one", broken), "could not be determined")
+
+    def test_a_slow_history_never_stops_the_run(self) -> None:
+        late = ldc.subprocess.TimeoutExpired("gh", 60)
+        with mock.patch.object(ldc, "history", side_effect=late):
+            self.assertEqual(ldc.live_side(watch(), "0" * 64), "could not be determined")
+
+    def test_the_report_carries_it(self) -> None:
+        result = ldc.Result(watch(), "drift", live_side="an earlier version (`c2`)")
+        self.assertIn("an earlier version (`c2`) |", ldc.render([result], 24, "host"))
+
+
 class ReportTest(unittest.TestCase):
     def results(self):
         drift = ldc.classify(
@@ -292,33 +344,216 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(ldc.drift_set([pending]), ldc.drift_set([]))
 
 
-class PublishTest(unittest.TestCase):
-    def publish(self, issue: dict) -> list[str]:
-        results = [ldc.Result(watch(), "drift")]
-        calls = []
+class FakeGitHub:
+    """One alarm issue, as the check sees it through `gh`."""
 
-        def gh(*args: str) -> str:
-            calls.append(" ".join(args[:2]))
-            return json.dumps([issue]) if args[1] == "list" else ""
+    def __init__(self, issue: dict | None = None):
+        self.issue = issue
+        self.comments: list[dict] = list((issue or {}).pop("comments", []))
+        self.calls: list[str] = []
+        self.fail_writes = False
+        self.tick = 0
 
+    def say(self, login: str, body: str) -> None:
+        self.tick += 1
+        self.comments.append(
+            {
+                "author": {"login": login},
+                "body": body,
+                "createdAt": f"2026-12-02T{self.tick // 60:02d}:{self.tick % 60:02d}:00Z",
+            }
+        )
+
+    def __call__(self, *args: str) -> str:
+        if args[0] == "api":
+            return "".join(json.dumps(c) + "\n" for c in self.comments)
+        verb = args[1]
+        if verb == "list":
+            return json.dumps([self.issue] if self.issue else [])
+        if self.fail_writes:
+            raise SystemExit(2)
+        self.calls.append(verb)
+        if verb == "create":
+            body = Path(args[args.index("--body-file") + 1]).read_text()
+            self.issue = {
+                "number": 9,
+                "author": {"login": "Xore"},
+                "body": body,
+                "createdAt": "2026-12-01T00:00:00Z",
+            }
+        elif verb == "comment":
+            self.say("Xore", Path(args[args.index("--body-file") + 1]).read_text())
+        elif verb == "close":
+            self.issue, self.comments = None, []
+        return ""
+
+    def run(self, results, failed=(), skipped=()) -> list[str]:
+        before = len(self.calls)
+        body = ldc.render(results, 24, "host", [*failed, *skipped])
         with (
-            mock.patch.object(ldc, "gh", gh),
+            mock.patch.object(ldc, "gh", self),
             mock.patch.object(ldc, "run"),
             mock.patch("builtins.print"),
         ):
-            ldc.publish("o/r", results, "body", "host")
-        return calls[1:]
+            ldc.publish("o/r", results, body, "host", list(failed), list(skipped))
+        return self.calls[before:]
 
+
+def state(name: str, kind: str = "drift") -> list:
+    return [ldc.Result(watch(), kind, live_sha=name * 64)]
+
+
+LIST_MISSING = "the list of host files could not be read"
+
+
+class PublishTest(unittest.TestCase):
     def test_an_outsiders_comment_cannot_silence_the_alarm(self) -> None:
-        marker = ldc.MARKER + ldc.drift_set([ldc.Result(watch(), "drift")])
+        marker = f"<!-- {ldc.MARKER}{ldc.drift_set(state('a'))} -->"
         for login, commented in (("someone", True), ("Xore", False), ("github-actions", False)):
-            comment = {"author": {"login": login}, "body": marker}
-            issue = {"number": 9, "author": {"login": "Xore"}, "body": "", "comments": [comment]}
-            self.assertEqual("issue comment" in self.publish(issue), commented, login)
+            hub = FakeGitHub({"number": 9, "author": {"login": "Xore"}, "body": ""})
+            hub.say(login, marker)
+            self.assertEqual("comment" in hub.run(state("a")), commented, login)
 
     def test_an_outsiders_issue_is_not_the_alarm_issue(self) -> None:
-        issue = {"number": 9, "author": {"login": "someone"}, "body": "", "comments": []}
-        self.assertEqual(self.publish(issue), ["issue create"])
+        hub = FakeGitHub({"number": 9, "author": {"login": "someone"}, "body": ""})
+        self.assertEqual(hub.run(state("a")), ["create"])
+
+    def test_the_same_state_twice_is_reported_once(self) -> None:
+        hub = FakeGitHub()
+        self.assertEqual(hub.run(state("a")), ["create"])
+        self.assertEqual(hub.run(state("a")), [])
+
+    def test_a_state_that_comes_back_is_reported_again(self) -> None:
+        hub = FakeGitHub()
+        hub.run(state("a"))
+        self.assertEqual(hub.run(state("b")), ["comment"])
+        self.assertEqual(hub.run(state("a")), ["comment"])
+        self.assertEqual(hub.run(state("a")), [])
+
+    def test_newest_means_by_time_not_by_place_in_the_answer(self) -> None:
+        hub = FakeGitHub()
+        hub.run(state("a"))
+        hub.run(state("b"))
+        hub.run(state("a"))
+        hub.comments.reverse()
+        self.assertEqual(hub.run(state("a")), [])
+
+    def test_a_comment_without_a_report_or_by_somebody_else_changes_nothing(self) -> None:
+        hub = FakeGitHub()
+        hub.run(state("a"))
+        hub.say("Xore", "handled by hand")
+        hub.say("someone", f"<!-- {ldc.MARKER}{ldc.drift_set(state('b'))} -->")
+        self.assertEqual(hub.run(state("a")), [])
+
+    def test_a_report_that_was_not_accepted_is_sent_again(self) -> None:
+        hub = FakeGitHub()
+        hub.run(state("a"))
+        hub.fail_writes = True
+        with self.assertRaises(SystemExit):
+            hub.run(state("b"))
+        hub.fail_writes = False
+        self.assertEqual(hub.run(state("b")), ["comment"])
+
+    def test_an_alarm_stays_open_while_something_is_unchecked(self) -> None:
+        for failed, skipped in (([LIST_MISSING], []), ([], ["--vps-only"])):
+            hub = FakeGitHub()
+            hub.run(state("a"))
+            self.assertEqual(hub.run(state("a", "same"), failed, skipped), ["comment"])
+            self.assertIn(
+                (failed + skipped)[0], hub.comments[-1]["body"], "the report names the gap"
+            )
+            self.assertEqual(hub.run(state("a", "same"), failed, skipped), [])
+            self.assertIsNotNone(hub.issue)
+
+    def test_a_complete_clean_run_closes_once(self) -> None:
+        hub = FakeGitHub()
+        hub.run(state("a"))
+        self.assertEqual(hub.run(state("a", "same")), ["close"])
+        self.assertEqual(hub.run(state("a", "same")), [])
+
+    def test_a_source_that_cannot_be_read_is_an_alarm_of_its_own(self) -> None:
+        hub = FakeGitHub()
+        self.assertEqual(hub.run(state("a", "same"), [LIST_MISSING]), ["create"])
+        self.assertEqual(hub.run(state("a", "same"), [LIST_MISSING]), [])
+
+    def test_a_narrowed_run_with_nothing_wrong_opens_nothing(self) -> None:
+        hub = FakeGitHub()
+        self.assertEqual(hub.run(state("a", "same"), skipped=["--no-host-files"]), [])
+
+    def test_the_same_drift_with_a_gap_is_a_new_state(self) -> None:
+        hub = FakeGitHub()
+        hub.run(state("a"))
+        self.assertEqual(hub.run(state("a"), [LIST_MISSING]), ["comment"])
+        self.assertEqual(hub.run(state("a")), ["comment"])
+
+
+class WholeRunTest(unittest.TestCase):
+    """main() against one alarm issue."""
+
+    def main(self, hub: FakeGitHub, kind: str, sha: str = "a", syncs=None) -> None:
+        with (
+            mock.patch.object(ldc, "fetch_syncs", side_effect=syncs, return_value=[]),
+            mock.patch.object(ldc, "host_file_watches", return_value=[]),
+            mock.patch.object(ldc, "sweep", return_value=state(sha, kind)),
+            mock.patch.object(ldc, "gh", hub),
+            mock.patch.object(ldc, "run"),
+            mock.patch("builtins.print"),
+        ):
+            ldc.main([])
+
+    def test_a_missing_list_does_not_close_the_alarm(self) -> None:
+        hub = FakeGitHub()
+        self.main(hub, "drift")
+        self.main(hub, "same", syncs=RuntimeError("no key"))
+        self.assertIsNotNone(hub.issue)
+        self.main(hub, "same")
+        self.assertIsNone(hub.issue)
+
+    def test_a_returning_drift_is_reported(self) -> None:
+        hub = FakeGitHub()
+        for sha in ("a", "b", "a"):
+            self.main(hub, "drift", sha)
+        self.assertEqual(hub.calls, ["create", "comment", "comment"])
+
+
+class CoverageTest(unittest.TestCase):
+    """Every way of not looking reaches publish()."""
+
+    def gaps(self, *argv: str, syncs=None, host=None, watches=None) -> tuple[list, list]:
+        with (
+            mock.patch.object(ldc, "fetch_syncs", side_effect=syncs, return_value=[]),
+            mock.patch.object(
+                ldc, "host_file_watches", side_effect=host, return_value=watches or []
+            ),
+            mock.patch.object(
+                ldc, "sweep", return_value=[ldc.Result(watch(), "same", live_sha="a" * 64)]
+            ),
+            mock.patch.object(ldc, "publish") as publish,
+            mock.patch("builtins.print"),
+        ):
+            ldc.main(list(argv))
+        return publish.call_args.args[4], publish.call_args.args[5]
+
+    def test_a_full_run_has_no_gap(self) -> None:
+        self.assertEqual(self.gaps(), ([], []))
+
+    def test_each_unreadable_list_is_a_failure(self) -> None:
+        for kw in ({"syncs": RuntimeError("no key")}, {"host": RuntimeError("no file")}):
+            failed, skipped = self.gaps(**kw)
+            self.assertEqual((len(failed), skipped), (1, []), kw)
+
+    def test_each_narrowing_option_is_skipped_coverage(self) -> None:
+        for argv in (
+            ["--vps-only"],
+            ["--no-host-files"],
+            ["--ignore", "docker-compose.yml"],
+        ):
+            other = watch(name="other", live_path="/other")
+            failed, skipped = self.gaps(*argv, watches=[other])
+            self.assertEqual((failed, len(skipped)), ([], 1), argv)
+
+    def test_an_ignored_name_that_matches_nothing_narrows_nothing(self) -> None:
+        self.assertEqual(self.gaps("--ignore", "no-such-file"), ([], []))
 
 
 class MainTest(unittest.TestCase):

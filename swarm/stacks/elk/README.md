@@ -11,6 +11,8 @@ volume (swarm jobs re-run forever on this cluster, #4910).
 - Configs (`configs/`, `elk_*_vN`) are copies of the files in
   `arcane/home/honeypot-elk`
   (`scripts/tests/test_4806_elk_stack.py`); bump `N` when one changes.
+  `pcap-sync.sh` and `pcap-recording.ere` exist only here (the copier, and its
+  rule for what a recording is, which the host watches read too).
 - Secrets: one ES user per service, as in Compose, plus
   `arkime_password_secret_v1` shared with the init stack's arkime-init.
 - evebox (19636) and arkime-viewer (19080) publish host-mode ports. They are

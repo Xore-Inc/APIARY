@@ -312,6 +312,7 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_PORT: ${{ secrets.VPS_PORT }}
           DOMAIN: ${{ secrets.DOMAIN }}
+          SLOW_ANSWER_VISITOR_CONNECTIONS: ${{ secrets.SLOW_ANSWER_VISITOR_CONNECTIONS }}
         run: |
           # traefik/dynamic.yml is excluded from the bulk rsync above and
           # deployed here instead, deliberately differently. Traefik's file
@@ -345,6 +346,7 @@ jobs:
             exit 1
           fi
           # Both placeholder forms, plain and regex-escaped (#4613).
+          # An empty SLOW_ANSWER_VISITOR_CONNECTIONS is named and gets a safe value.
           if ! python3 scripts/render-traefik-dynamic.py "$DOMAIN" vps/traefik/dynamic.yml /tmp/dynamic.yml.deployable; then
             echo "::error::rendering dynamic.yml failed or left placeholder domains"
             exit 1

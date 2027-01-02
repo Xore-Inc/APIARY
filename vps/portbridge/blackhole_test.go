@@ -168,7 +168,7 @@ func TestServeTCPDropsBlackholedSourceBeforeUpstream(t *testing.T) {
 	port := freeTCPPort(t)
 	addr := "127.0.0.1:" + strconv.Itoa(port)
 	r := rule{proto: "tcp", listenPort: strconv.Itoa(port), target: honeypot.Addr().String()}
-	go serveTCP("127.0.0.1", r, nil, bh)
+	go serveTCP("127.0.0.1", r, nil, nil, bh)
 
 	// serveTCP binds asynchronously (same reasoning as the existing UDP test's
 	// own comment on serveUDP): retry the dial until the listener is up.

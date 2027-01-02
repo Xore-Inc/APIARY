@@ -241,8 +241,8 @@ want = {"apiary.reputation.outdated.level": "keyword", "threat.enrichments.feed.
 sys.exit(0 if types == want else f"FAIL: field types {types}")' || fail "the new fields are not mapped by the template"
 pass "the template maps the new fields"
 
-# A worker that updates a stored event runs it through the pipeline again. An
-# answer is judged at the time the event was tagged, not at the time of that run.
+# A worker's update runs a stored event through the default pipeline again. What
+# the event was told stays, also when the answer has run out meanwhile.
 soon="$(python3 -c 'import datetime as d; print((d.datetime.now(d.UTC) + d.timedelta(seconds=8)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
 reload_rows() { # expires_at of the one answer
   rep_row abuseipdb 13 malicious "$1" |
@@ -266,5 +266,114 @@ curl -fsS -X POST "$es_url/honeypot-v2-reptest/_update_by_query?refresh=true&con
 again="$(event13)"
 [[ "$again" == "$first" ]] || fail "a later update changed the tags of a stored event: $again (were $first)"
 pass "a later update of a stored event keeps its answers as they were judged"
+# #5655: an event keeps what was known when it was stored. Rows of the lists
+# come and go; a later update must not change what an event carries, a new event
+# gets the lists of today, and only a call that names the re-judging recomputes.
+apply_lists() {
+  while read -r p; do
+    curl -fsS -X POST "$es_url/_enrich/policy/$p/_execute?wait_for_completion=true" >/dev/null || fail "enrich policy $p did not execute"
+  done <"$tmp/policies"
+}
+list_rows() { # ndjson on stdin
+  curl -fsS -X POST "$es_url/_bulk?refresh=true" -H 'Content-Type: application/x-ndjson' --data-binary @- | grep -q '"errors":false' ||
+    fail "reputation rows did not load"
+  apply_lists
+}
+delist() { # last octet
+  curl -fsS -X DELETE "$es_url/apiary-knowledge-reputation-v1/_doc/abuseipdb:203.0.113.$1?refresh=true" >/dev/null || fail "row $1 was not removed"
+  apply_lists
+}
+store() { # name, fields of honeypot, further top-level fields
+  curl -fsS -X POST "$es_url/honeypot-v2-reptest/_doc?refresh=true" -H 'Content-Type: application/json' \
+    -d "{\"@timestamp\": \"2026-12-04T10:00:00Z\", \"honeypot\": {\"sensor\": \"cowrie\", \"session\": \"$1\", $2}${3:+, $3}}" >/dev/null ||
+    fail "event $1 was not stored"
+}
+hit() { # name: "<backing index> <id>"
+  curl -fsS "$es_url/honeypot-v2-reptest/_search" -H 'Content-Type: application/json' -d "{\"query\": {\"term\": {\"session.id\": \"$1\"}}}" |
+    python3 -c 'import json,sys; h=json.load(sys.stdin)["hits"]["hits"][0]; print(h["_index"], h["_id"])'
+}
+tags() { # name: everything the reputation pipeline writes
+  curl -fsS "$es_url/honeypot-v2-reptest/_search" -H 'Content-Type: application/json' -d "{\"query\": {\"term\": {\"session.id\": \"$1\"}}}" |
+    python3 -c '
+import json, sys
+s = json.load(sys.stdin)["hits"]["hits"][0]["_source"]
+print(json.dumps([s.get("threat", {}).get("enrichments"), s.get("apiary", {}).get("reputation")], sort_keys=True))'
+}
+warned() { # name, last octet: tagged as malicious for exactly that address
+  tags "$1" | python3 -c '
+import json, sys
+entries, roll = json.load(sys.stdin)
+ok = roll and roll.get("level") == "malicious" and [e["matched"]["atomic"] for e in entries] == [sys.argv[1]]
+sys.exit(0 if ok else 1)' "203.0.113.$2"
+}
+untagged() { [ "$(tags "$1")" = "[null, null]" ]; }
+update_events() { # name, extra query string
+  curl -fsS -X POST "$es_url/honeypot-v2-reptest/_update_by_query?refresh=true${2:-}" -H 'Content-Type: application/json' \
+    -d "{\"query\": {\"term\": {\"session.id\": \"$1\"}}, \"script\": {\"source\": \"ctx._source.source.as = ['type': 'scanner']\"}}" |
+    grep -q '"updated":1,' || fail "event $1 was not updated"
+}
+
+{
+  rep_row abuseipdb 20 malicious $later
+  rep_row abuseipdb 22 malicious $later
+  rep_row abuseipdb 23 malicious $later
+} | list_rows
+store left '"src_ip": "203.0.113.20"'
+store late '"src_ip": "203.0.113.21"'
+store relay '"src_ip": "198.51.100.1"'
+store both '"src_ip": "203.0.113.23", "cve": "CVE-2021-44228", "canonical_attck_techniques": ["T1190"]'
+warned left 20 && warned both 23 || fail "listed addresses were not tagged"
+untagged late && untagged relay || fail "an unlisted address was tagged"
+before_left="$(tags left)" before_both="$(tags both)"
+
+delist 20
+delist 23
+rep_row abuseipdb 21 malicious $later | list_rows
+for n in left late both; do update_events "$n"; done
+[ "$(tags left)" = "$before_left" ] || fail "an update removed or changed the tags of an address that left the list: $(tags left)"
+[ "$(tags both)" = "$before_both" ] || fail "an update changed the tags beside CVE and ATT&CK ids: $(tags both)"
+untagged late || fail "an update tagged an event with a list entry younger than the event: $(tags late)"
+curl -fsS "$es_url/honeypot-v2-reptest/_search" -H 'Content-Type: application/json' -d '{"query": {"term": {"session.id": "both"}}}' |
+  grep -q '"CVE-2021-44228"' || fail "the CVE id went missing on the update"
+read -r index id <<<"$(hit left)"
+curl -fsS -X POST "$es_url/$index/_update/$id?refresh=true" -H 'Content-Type: application/json' \
+  -d '{"doc": {"source": {"as": {"type": "hosting"}}}}' | grep -q '"result":"updated"' || fail "event left was not updated by id"
+[ "$(tags left)" = "$before_left" ] || fail "an _update by id changed the tags: $(tags left)"
+pass "an update leaves the reputation tags as they were, beside the other ids"
+
+store new-left '"src_ip": "203.0.113.20"'
+store new-late '"src_ip": "203.0.113.21"'
+untagged new-left && warned new-late 21 || fail "a new event did not get the lists of today"
+pass "a new event gets the lists of today"
+
+# Nothing is added to a stored event either: an address that a later write puts
+# there (the attribution loop's _bulk update runs no pipeline) is not judged by
+# the next run of the default pipeline.
+read -r index id <<<"$(hit relay)"
+printf '{"update":{"_index":"%s","_id":"%s"}}\n{"doc":{"source":{"ip":"203.0.113.22"},"network":{"relay_ip":"198.51.100.1"}}}\n' "$index" "$id" |
+  curl -fsS -X POST "$es_url/_bulk?refresh=true" -H 'Content-Type: application/x-ndjson' --data-binary @- | grep -q '"errors":false' ||
+  fail "the relayed event was not updated"
+untagged relay || fail "a _bulk update ran the pipeline: $(tags relay)"
+update_events relay
+untagged relay || fail "an update added tags to a stored event: $(tags relay)"
+pass "an update adds nothing to a stored event"
+
+update_events left "&pipeline=geoip-honeypot"
+[ "$(tags left)" = "$before_left" ] || fail "a backfill through geoip-honeypot changed the tags"
+for n in left late relay; do update_events "$n" "&pipeline=apiary-reputation-enrich"; done
+untagged left && warned late 21 && warned relay 22 || fail "judging again did not recompute: $(tags left) $(tags late)"
+for n in left late both relay; do
+  curl -fsS "$es_url/honeypot-v2-reptest/_search?filter_path=hits.hits._source" -H 'Content-Type: application/json' \
+    -d "{\"query\": {\"term\": {\"session.id\": \"$n\"}}}" >"$tmp/updated.json"
+  grep -q '"_apiary' "$tmp/updated.json" && fail "a working field stayed on the updated event $n: $(cat "$tmp/updated.json")"
+done
+pass "only a call that names apiary-reputation-enrich recomputes"
+
+# An expiry the pipeline cannot read is not a current one.
+rep_row abuseipdb 24 malicious 2099-01-01 | list_rows
+store unreadable '"src_ip": "203.0.113.24"'
+tags unreadable | grep -q '"state": "outdated"' && ! tags unreadable | grep -q '"verdict": "malicious"' ||
+  fail "an answer with an unreadable expiry counted as current: $(tags unreadable)"
+pass "an unreadable expiry counts as past"
 echo
 echo "all correlation pipeline tests passed"

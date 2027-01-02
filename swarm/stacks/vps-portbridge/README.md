@@ -51,6 +51,68 @@ drops the rest before they open a session. Other ports are not limited. Every
 10 seconds in which a rule refused sessions (table full) or dropped datagrams,
 its log gets one line with the counts.
 
+## Limits for a slow answer
+
+A service whose answer has no end would send as fast as its visitor reads, and
+all of it crosses the tunnel. For the TCP ports in `TCP_SLOW_PORTS` portbridge
+hands the answer on slowly and bounds the connections (`vps/portbridge/slow.go`).
+Other ports are relayed as before.
+
+The ports are in the stack file:
+
+| Setting | What it does |
+|---|---|
+| `TCP_SLOW_PORTS` | The listen ports these limits are for. |
+| `TCP_SLOW_BEHIND_PROXY` | `true`: every connection comes from a proxy, so the relay does not tell visitors apart and the proxy counts them. |
+| `TCP_SLOW_LIMITS_FILE` | The private file with the amounts (below). |
+| `TCP_SLOW_OWN_FILE` | Where the relay keeps amounts it made up itself. |
+| `CONN_LOG_REFUSED` | A file that gets one record a minute with the reason and the number of refused connections. |
+
+The amounts are private, because whoever knows them knows how far to go. They are
+lines `NAME=number` in the secret `slow_limits`:
+
+| Name | Range | What it does |
+|---|---|---|
+| `TCP_SLOW_BYTES_PER_SECOND` | 1024 to 16384 | The most one connection gets each second after its opening; each has a pace of its own below that. |
+| `TCP_SLOW_FIRST_BYTES` | 4096 to 131072 | What an address gets at once, as its opening; it refills at the rate above, so coming back does not bring a new one. Behind a proxy each connection has its own. |
+| `TCP_SLOW_VISITOR_CONNECTIONS` | 2 to 64 | Connections one address (IPv6: one /64) may hold at the same time. Not used behind a proxy. |
+| `TCP_SLOW_CONNECTIONS` | 8 to 256 | Connections all addresses together may hold on one port. |
+
+Choose them so that connections times bytes, over all doors, stay under the ceiling
+below. A name that is missing or out of its range is in the relay's log at the start,
+without the value. The relay then takes an amount of its own: drawn once from the
+lower quarter of the range and kept in `TCP_SLOW_OWN_FILE`, so there is always a limit
+and not the same one on every installation. A listed port without a TCP rule is named
+too. The start line of a limited port ends in `slow=true`.
+
+A connection above a limit gets a record in `portbridge.json` with
+`"event":"refused"` and the `reason`: `visitor_connections` or `all_connections`.
+Each minute in which a port refused some, its log gets one line with the counts.
+
+The same image runs as `hellpot` in `vps-edge`, behind Traefik, with a secret of its
+own. Traefik counts visitors there (`slow-answer-visitor` in `vps/traefik/dynamic.yml`;
+the number is `SLOW_ANSWER_VISITOR_CONNECTIONS`, 2 to 64, in the private settings of
+`scripts/install-vps.sh`). Traefik's access log has
+every visit with its address. How many found no place is in
+`portbridge-refused.json`, which goes to `portbridge-v2-*` like the other records.
+
+To set or change the amounts, write them into a private file, then:
+
+```bash
+ops/swarm/stackctl.py secret create vps-portbridge_slow_limits_v1 < /path/to/private/file
+ops/swarm/stackctl.py secret create vps-edge_slow_limits_v1 < /path/to/other/private/file
+```
+
+Both secrets have to exist before the stacks are deployed. Without amounts of your own,
+put one comment line (`# none`) in. A change is the next version of the secret, see
+[`ops/swarm/README.md`](../../../ops/swarm/README.md).
+
+These limits hold a service back through its connection. The ceiling for all such
+services together is on the sending side, before the tunnel:
+`ops/firewall/home-uplink-share.sh` on the homeserver, with its ports
+in `ops/firewall/hosts/homeserver-uplink-share.txt` and a private rate. A new service of this kind
+needs a place in both.
+
 ## Secret
 
 `PUBLIC_IP` names the VPS address (the destination of the UDP Community ID),

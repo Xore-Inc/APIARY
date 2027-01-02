@@ -758,7 +758,8 @@ step_render_traefik_dynamic() {
   # The renderer substitutes the placeholder in both its plain and its
   # regex-escaped form and refuses any leftover (#4613: a sed render left the
   # canarytokens HostRegexp on the placeholder, and the check missed it).
-  python3 "${REPO_DIR}/scripts/render-traefik-dynamic.py" "$DOMAIN" \
+  SLOW_ANSWER_VISITOR_CONNECTIONS="${SLOW_ANSWER_VISITOR_CONNECTIONS:-}" \
+    python3 "${REPO_DIR}/scripts/render-traefik-dynamic.py" "$DOMAIN" \
     "${REPO_DIR}/vps/traefik/dynamic.yml" /tmp/dynamic.yml.deployable || return 1
   cat /tmp/dynamic.yml.deployable >/root/vps/traefik/dynamic.yml
   rm -f /tmp/dynamic.yml.deployable

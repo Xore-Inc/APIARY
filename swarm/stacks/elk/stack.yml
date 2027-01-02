@@ -209,110 +209,13 @@ services:
 
   pcap-sync:
     image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    # The copier and what counts as a recording: configs/pcap-sync.sh.
     command:
       - sh
       - -c
       - |
         until [ -f /markers/log-init.done ]; do sleep 3; done
-        # #3170: seed before the loop so a cold start against a large
-        # backlog never reads as dead before the first pass can finish.
-        touch /tmp/.pcap-sync-heartbeat
-        # #5272: the heartbeat stands still while a copy fails, so a folder
-        # this user cannot write turns the service unhealthy.
-        failed=0
-        beat() { [ "$$before$$failed" != 00 ] || touch /tmp/.pcap-sync-heartbeat; }
-        while true; do
-          before=$$failed
-          failed=0
-          newest=$$(ls -t /src 2>/dev/null | head -1)
-          for f in /src/*.pcap.*; do
-            # #3170: per-file, not per-pass -- a long in-flight pass must
-            # never read as a wedged loop.
-            beat
-            [ -e "$$f" ] || continue
-            n=$$(basename "$$f")
-            [ "$$n" = "$$newest" ] && continue
-            [ -e "/dst/$$n" ] && continue
-            # #2584: a plain single-shot `cp` of a multi-GB rotated pcap
-            # from /src (sshfs-backed on the host, see the #1409 comment
-            # above) can run for minutes. While it does, it monopolizes the
-            # same sshfs channel the healthcheck's own /src reads use below,
-            # so the healthcheck exceeds its timeout and this container gets
-            # SIGKILLed mid-copy -- confirmed the live incident, not
-            # hypothetical. Stage the risky read in the container's own
-            # /tmp (never bind-mounted, so arkime-capture cannot see it) in
-            # short timeout-bounded dd chunks that resume across loop passes
-            # by size -- no single /src read can block longer than the
-            # per-chunk timeout below. Only the final /tmp-to-/dst copy ever
-            # touches the watched final name, and it happens in one shot
-            # once the staged copy is byte-complete, so IN_CLOSE_WRITE still
-            # fires exactly once on a whole file -- chunking straight onto
-            # the final name would instead fire it once per chunk on a
-            # still-partial file, which arkime-capture's --monitor would
-            # try to import.
-            stage="/tmp/sync.$$n"
-            size=$$(stat -c %s "$$f" 2>/dev/null) || continue
-            if [ "$$size" -eq 0 ]; then
-              # #3170: a zero-byte rotated pcap made "have -ge size" true
-              # below with $$stage never created (dd only runs when have
-              # <size, and 0<0 is never true) -- cp then failed to stat a
-              # file that was never staged, every pass forever, since a
-              # failed cp never creates /dst/$$n to mark the file done.
-              # Nothing to stage for an empty file; write it directly.
-              : > "/dst/$$n" || { failed=1; continue; }
-              touch -r "$$f" "/dst/$$n" 2>/dev/null
-              continue
-            fi
-            have=0
-            [ -e "$$stage" ] && have=$$(stat -c %s "$$stage" 2>/dev/null || echo 0)
-            if [ "$$have" -lt "$$size" ]; then
-              timeout 8 dd if="$$f" of="$$stage" bs=1M \
-                skip=$$((have / 1048576)) seek=$$((have / 1048576)) \
-                conv=notrunc 2>/dev/null
-              have=$$(stat -c %s "$$stage" 2>/dev/null || echo 0)
-            fi
-            # #3170: require $$stage to actually exist before trusting the
-            # size compare -- belt-and-suspenders for any other case where
-            # dd exits without producing it; falls through to retry next
-            # pass instead of cp failing against a path never created.
-            if [ -e "$$stage" ] && [ "$$have" -ge "$$size" ]; then
-              if cp -p "$$stage" "/dst/$$n"; then
-                touch -r "$$f" "/dst/$$n" 2>/dev/null
-              else
-                failed=1
-              fi
-              rm -f "$$stage"
-            fi
-          done
-          # Retention: an age ceiling, then a size ceiling that actually
-          # binds. #1737 -- what looked like a 14-day policy was really "the
-          # store has only existed for 14 days": at ~13 GB/day the old
-          # -mtime +50 rule would not have deleted anything until the store
-          # reached roughly 650 GB, against 780 GB free. It was a limit that
-          # had never once fired.
-          #
-          # Age first, because it is what an operator reasons about. Size
-          # second, because it is what the disk enforces: a traffic spike is
-          # exactly when a day-based rule overruns, and exactly when the
-          # packets matter most, so the guard has to be the thing that cannot
-          # be outrun.
-          find /dst -type f -name 'log.pcap.*' -mtime "+$${PCAP_RETENTION_DAYS:-14}" -delete
-          # Oldest-first until under the cap. du -k for busybox portability;
-          # the loop deletes one file per pass rather than a batch so it can
-          # never overshoot into deleting a store it has already trimmed.
-          cap_kb=$$(( $${PCAP_MAX_GB:-200} * 1024 * 1024 ))
-          while [ "$$(du -sk /dst 2>/dev/null | cut -f1)" -gt "$$cap_kb" ]; do
-            oldest=$$(ls -tr /dst 2>/dev/null | head -1)
-            [ -n "$$oldest" ] || break
-            rm -f "/dst/$$oldest" || break
-          done
-          # #3170: proves this loop itself completed a pass, not just that
-          # /src is fresh -- /src freshness alone can't tell a live sync
-          # loop from one wedged mid-pass (e.g. on a stuck du/mount), so a
-          # hang here previously read healthy forever.
-          [ "$$failed" -ne 0 ] || touch /tmp/.pcap-sync-heartbeat
-          sleep 30
-        done
+        exec sh /etc/pcap-sync/pcap-sync.sh
     environment:
       PCAP_RETENTION_DAYS: "14"
       PCAP_MAX_GB: "200"
@@ -325,12 +228,16 @@ services:
         source: /opt/stacks/apiary/logs/arkime-raw
         target: /dst
       - *markers
+    configs:
+      - source: pcap_sync_script
+        target: /etc/pcap-sync/pcap-sync.sh
+        mode: 0444
+      - source: pcap_recording_rule
+        target: /etc/pcap-sync/pcap-recording.ere
+        mode: 0444
     networks: [isolated]
     healthcheck:
-      test:
-        - CMD-SHELL
-        - >
-          newest=$$(ls -t /src 2>/dev/null | head -1); [ -n "$$newest" ] || exit 1; mtime=$$(stat -c %Y "/src/$$newest" 2>/dev/null) || exit 1; now=$$(date +%s); [ $$((now - mtime)) -lt 900 ] || exit 1; hb=$$(stat -c %Y /tmp/.pcap-sync-heartbeat 2>/dev/null) || exit 1; [ $$((now - hb)) -lt 180 ]
+      test: [CMD, sh, /etc/pcap-sync/pcap-sync.sh, health]
       interval: 120s
       timeout: 20s
       retries: 3
@@ -632,8 +539,17 @@ services:
 configs:
   filebeat_config:
     external: true
-    name: elk_filebeat_config_v13
+    name: elk_filebeat_config_v14
     x-apiary-file: ./configs/filebeat.yml
+  pcap_sync_script:
+    external: true
+    name: elk_pcap_sync_script_v1
+    x-apiary-file: ./configs/pcap-sync.sh
+  # Also read by scripts/pcap-flow-watch.py and scripts/pcap-sync-watchdog.sh.
+  pcap_recording_rule:
+    external: true
+    name: elk_pcap_recording_rule_v1
+    x-apiary-file: ./configs/pcap-recording.ere
   importer_script:
     external: true
     name: elk_importer_script_v3

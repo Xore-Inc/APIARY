@@ -9,6 +9,7 @@ real token host for weeks. These tests render the committed file."""
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 SCRIPT = ROOT / "scripts" / "render-traefik-dynamic.py"
 TEMPLATE = ROOT / "vps" / "traefik" / "dynamic.yml"
 spec = importlib.util.spec_from_file_location("render_traefik_dynamic", SCRIPT)
@@ -101,7 +103,9 @@ class RenderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp) / "dynamic.yml"
             subprocess.run(
-                [sys.executable, str(SCRIPT), "example.org", str(TEMPLATE), str(dst)], check=True
+                [sys.executable, str(SCRIPT), "example.org", str(TEMPLATE), str(dst)],
+                env={**os.environ, "SLOW_ANSWER_OWN_FILE": f"{tmp}/own"},
+                check=True,
             )
             self.assertEqual(subprocess.run([*check, str(dst)], capture_output=True).returncode, 0)
 

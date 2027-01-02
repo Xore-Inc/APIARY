@@ -20,7 +20,7 @@ Label `ops-alarm`, one issue per problem:
 | public routes do not answer as expected | 3 rounds in a row (about 6 minutes) |
 | a host's list cannot be read | 5 rounds in a row (about 10 minutes) |
 | a service fails | 3 failures in a row, or 30 minutes without a success |
-| a watched timer is stopped | 3 rounds in a row |
+| a watched timer is stopped or has no next run | 3 rounds in a row |
 
 It closes after two good rounds. The issues are public, so they name a route by
 its label and a host by its role, never a URL, an address or a log line.
