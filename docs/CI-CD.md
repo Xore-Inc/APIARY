@@ -1940,7 +1940,7 @@ Three things about it are easy to get wrong:
   into a timeout, so the workflow gates the config on
   `needs.scope.outputs.build_on_own == 'true'`.
 
-The image is pinned (`registry:3.1.4` by digest), not the floating
+The image is pinned (`base-registry:3.1.4`, the upstream registry rebuilt, by digest), not the floating
 `registry:3` tag.
 
 **Empty blob answers (#4497).** On 2026-12-11 both mirrors, running registry

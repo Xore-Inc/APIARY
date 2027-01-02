@@ -7,7 +7,7 @@
 # server. No decoy network joins either. README.md has the mail settings.
 services:
   alertmanager:
-    image: quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09
+    image: ghcr.io/xore-inc/base-alertmanager:v0.35.1@sha256:81399fcab985f96832385da5a851ae95969774123019c88d8077548a0cc98274
     labels:
       apiary.swarm.migration: alertmanager
     # The image's `nobody`.
