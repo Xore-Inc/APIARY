@@ -175,9 +175,13 @@ rep_row() { # source, last octet, verdict, expires_at or ""
 }
 past=2020-01-02T00:00:00Z later=2099-01-01T00:00:00Z
 {
-  rep_row abuseipdb 9 malicious $past; rep_row greynoise 9 suspicious $later; rep_row internetdb 9 benign ""
-  rep_row otx 10 benign $past; rep_row virustotal 10 malicious $past
-  rep_row greynoise 11 benign $later; rep_row virustotal 11 suspicious $past
+  rep_row abuseipdb 9 malicious $past
+  rep_row greynoise 9 suspicious $later
+  rep_row internetdb 9 benign ""
+  rep_row otx 10 benign $past
+  rep_row virustotal 10 malicious $past
+  rep_row greynoise 11 benign $later
+  rep_row virustotal 11 suspicious $past
   rep_row otx 12 benign $past
 } >"$tmp/reputation.ndjson"
 curl -fsS -X POST "$es_url/_bulk?refresh=true" -H 'Content-Type: application/x-ndjson' --data-binary "@$tmp/reputation.ndjson" | grep -q '"errors":false' ||
