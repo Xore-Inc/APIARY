@@ -313,7 +313,11 @@ update_events() { # name, extra query string
     grep -q '"updated":1,' || fail "event $1 was not updated"
 }
 
-{ rep_row abuseipdb 20 malicious $later; rep_row abuseipdb 22 malicious $later; rep_row abuseipdb 23 malicious $later; } | list_rows
+{
+  rep_row abuseipdb 20 malicious $later
+  rep_row abuseipdb 22 malicious $later
+  rep_row abuseipdb 23 malicious $later
+} | list_rows
 store left '"src_ip": "203.0.113.20"'
 store late '"src_ip": "203.0.113.21"'
 store relay '"src_ip": "198.51.100.1"'
@@ -342,45 +346,22 @@ store new-late '"src_ip": "203.0.113.21"'
 untagged new-left && warned new-late 21 || fail "a new event did not get the lists of today"
 pass "a new event gets the lists of today"
 
-# The visitor behind a relay is written by a later update: its first judgement.
-# The attribution loop writes it in a _bulk update, which runs no pipeline; the
-# next run of the default pipeline judges it.
+# Nothing is added to a stored event either: an address that a later write puts
+# there (the attribution loop's _bulk update runs no pipeline) is not judged by
+# the next run of the default pipeline.
 read -r index id <<<"$(hit relay)"
 printf '{"update":{"_index":"%s","_id":"%s"}}\n{"doc":{"source":{"ip":"203.0.113.22"},"network":{"relay_ip":"198.51.100.1"}}}\n' "$index" "$id" |
   curl -fsS -X POST "$es_url/_bulk?refresh=true" -H 'Content-Type: application/x-ndjson' --data-binary @- | grep -q '"errors":false' ||
   fail "the relayed event was not updated"
 untagged relay || fail "a _bulk update ran the pipeline: $(tags relay)"
 update_events relay
-warned relay 22 || fail "an address written by an update was not judged: $(tags relay)"
-delist 22
-before_relay="$(tags relay)"
-update_events relay
-[ "$(tags relay)" = "$before_relay" ] || fail "the next update changed the relayed event's tags"
-pass "an address that an update writes is judged once, then kept"
-
-# Stored before this rule: it has the schema marker and no list. An update adds
-# nothing and takes nothing, whether it was tagged then or not.
-rep_row abuseipdb 25 malicious $later | list_rows
-old_event='"apiary": {"enrichment": {"schema": 1}}'
-stored="$(curl -sS -X POST "$es_url/honeypot-v2-reptest/_bulk?refresh=true&pipeline=_none" -H 'Content-Type: application/x-ndjson' --data-binary @- <<JSON
-{"create":{}}
-{"@timestamp": "2026-12-04T10:00:00Z", "session": {"id": "old-plain"}, "source": {"ip": "203.0.113.25"}, "honeypot": {"sensor": "cowrie", "src_ip": "203.0.113.25", "session": "old-plain"}, $old_event}
-{"create":{}}
-{"@timestamp": "2026-12-04T10:00:00Z", "session": {"id": "old-tagged"}, "source": {"ip": "203.0.113.26"}, "honeypot": {"sensor": "cowrie", "src_ip": "203.0.113.26", "session": "old-tagged"}, "apiary": {"enrichment": {"schema": 1}, "reputation": {"level": "suspicious", "sources": ["old"], "count": 1}}}
-JSON
-)"
-grep -q '"errors":false' <<<"$stored" || fail "old events were not stored: $stored"
-before_old="$(tags old-tagged)"
-update_events old-plain
-update_events old-tagged
-untagged old-plain || fail "an update tagged an event stored before the rule: $(tags old-plain)"
-[ "$(tags old-tagged)" = "$before_old" ] || fail "an update changed an event tagged before the rule: $(tags old-tagged)"
-pass "an event stored before the rule stays as it is"
+untagged relay || fail "an update added tags to a stored event: $(tags relay)"
+pass "an update adds nothing to a stored event"
 
 update_events left "&pipeline=geoip-honeypot"
 [ "$(tags left)" = "$before_left" ] || fail "a backfill through geoip-honeypot changed the tags"
-for n in left late; do update_events "$n" "&pipeline=apiary-reputation-rejudge"; done
-untagged left && warned late 21 || fail "re-judging did not recompute: $(tags left) $(tags late)"
+for n in left late relay; do update_events "$n" "&pipeline=apiary-reputation-rejudge"; done
+untagged left && warned late 21 && warned relay 22 || fail "re-judging did not recompute: $(tags left) $(tags late)"
 curl -fsS "$es_url/honeypot-v2-reptest/_search" -H 'Content-Type: application/json' -d '{"query": {"term": {"session.id": "left"}}}' |
   grep -q '_apiary' && fail "a working field stayed on a re-judged event"
 pass "only a call that names apiary-reputation-rejudge recomputes"
