@@ -42,12 +42,28 @@ Usage: ELASTICSEARCH_URL=http://elasticsearch:9200 python3 -I scripts/sensor-fre
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import os
 import ssl
 import sys
 import urllib.request
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+
+def _load_watch_outcome():
+    """lib/watch_outcome.py in a checkout, beside this file where it is installed."""
+    here = Path(__file__).resolve().parent
+    places = (here / "lib" / "watch_outcome.py", here / "watch_outcome.py")
+    path = next((p for p in places if p.is_file()), places[0])
+    spec = importlib.util.spec_from_file_location("watch_outcome", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+watch_outcome = _load_watch_outcome()
 
 ES_URL = os.environ.get("ELASTICSEARCH_URL", "http://elasticsearch:9200").rstrip("/")
 MAX_SILENCE_MIN = 120
@@ -149,6 +165,18 @@ def es_search(index: str, body: dict) -> dict:
         return json.load(resp)
 
 
+def read_time(value: object) -> datetime | None:
+    """A stored time is a text with an explicit offset; anything else is not read
+    as a time (a missing zone is never taken for this host's or for UTC)."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.utcoffset() is not None else None
+
+
 def newest_per_sensor() -> dict[str, str]:
     body = {
         "size": 0,
@@ -183,18 +211,23 @@ def page_snapshots() -> dict[str, str]:
     return made
 
 
-def stale_snapshots(made: dict[str, str], now: datetime) -> list[str]:
+def stale_snapshots(
+    made: dict[str, str], now: datetime, gaps: list[str] | None = None
+) -> list[str]:
+    """Findings per page; a page whose time cannot be read is also added to `gaps`."""
     if not made:
         return [f"{SNAPSHOT_INDEX}: holds no page snapshot"]
     out = []
     if "sources" not in made:
         out.append(f"{SOURCE_INDEX}: holds no list of attack sources")
     for page, stamp in sorted(made.items()):
-        try:
-            age = now - datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-        except ValueError:
+        made_at = read_time(stamp)
+        if made_at is None:
             out.append(f"page snapshot {page}: no readable time")
+            if gaps is not None:
+                gaps.append(out[-1])
             continue
+        age = now - made_at
         if age > timedelta(minutes=MAX_SNAPSHOT_AGE_MIN):
             out.append(
                 f"page snapshot {page}: last renewed {stamp} ({int(age.total_seconds() // 60)} min ago); "
@@ -463,18 +496,23 @@ def main() -> int:
     now = datetime.now(UTC)
     limit = timedelta(minutes=MAX_SILENCE_MIN)
     stale: list[str] = []
+    unread: list[str] = []
     for sensor in STEADY_SENSORS:
         stamp = newest.get(sensor)
         if stamp is None:
             stale.append(f"{sensor}: no event in the last 24 h")
             continue
-        seen = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        seen = read_time(stamp)
+        if seen is None:
+            stale.append(f"{sensor}: no readable time")
+            unread.append(stale[-1])
+            continue
         silence = now - seen
         if silence > limit:
             stale.append(
                 f"{sensor}: last event {stamp} ({int(silence.total_seconds() // 60)} min ago)"
             )
-    old_pages = stale_snapshots(snapshots, now)
+    old_pages = stale_snapshots(snapshots, now, unread)
     silent: list[str] = []
     judged = 0
     for index, hours in kinds:
@@ -485,11 +523,11 @@ def main() -> int:
         judged += count
     if stale:
         print(
-            f"sensor-freshness-watch: FAILED: {len(stale)} steady sensor(s) silent for more than {MAX_SILENCE_MIN} min"
+            f"sensor-freshness-watch: FAILED: {len(stale)} steady sensor(s) silent for more than {MAX_SILENCE_MIN} min or unreadable"
         )
     if old_pages:
         print(
-            f"sensor-freshness-watch: FAILED: {len(old_pages)} dashboard page snapshot(s) not renewed for more than {MAX_SNAPSHOT_AGE_MIN} min"
+            f"sensor-freshness-watch: FAILED: {len(old_pages)} dashboard page snapshot(s) not renewed for more than {MAX_SNAPSHOT_AGE_MIN} min or unreadable"
         )
     if silent:
         print(f"sensor-freshness-watch: FAILED: {len(silent)} kind(s) of event have stopped")
@@ -501,7 +539,7 @@ def main() -> int:
     if missed:
         print(f"sensor-freshness-watch: FAILED: {len(missed)} decoy check finding(s)")
     findings = stale + old_pages + silent + writers + missed
-    if findings:
+    if watch_outcome.outcome(findings, unread) != watch_outcome.OK:
         for line in findings:
             print(f"  - {line}")
         return 1

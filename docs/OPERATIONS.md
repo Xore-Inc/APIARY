@@ -778,9 +778,18 @@ that cannot read is not a healthy one. A stack whose directory has no compose
 file at all (retired stacks keep only an `.env`) is listed, not alarmed. Swarm
 stacks have no file on disk and are not compared.
 
+For a drifted file the report also says which version the live one is, from the
+last 20 commits that touched it: an earlier version (install it), one newer than
+a module's pin (move the pin in `modules/lock.json`), or none of them (changed on
+the host).
+
 Drift opens one issue labelled `live-file-drift-alarm` (and `ops`), appends a
-comment only when the set of drifted files changes, and closes it when nothing
-drifts. `apiary-live-file-drift-check.timer` runs it every six hours on the
+comment when the state differs from the newest report of its own (so a state that
+comes back is reported again), and closes it when nothing drifts. Only a
+complete run closes it: a run that could not read the list of stacks or of host
+files, or that was narrowed with `--vps-only`, `--no-host-files` or an ignore
+list, names what it did not check and leaves the issue open. A list that cannot
+be read opens the issue by itself. `apiary-live-file-drift-check.timer` runs it every six hours on the
 backup host (ssh to both hosts, the Arcane key at
 `~/.config/apiary/arcane-api-key`, a logged-in `gh`):
 
@@ -809,7 +818,13 @@ live change through a PR. Live behind repo: VPS, back the file up with a
 timestamp and copy it in, then `docker compose up -d` (it recreates only what
 changed); homeserver, sync the project in Arcane and redeploy it. Known,
 accepted differences go in `LIVE_DRIFT_IGNORE` in
-`/etc/default/apiary-live-file-drift-check`.
+`/etc/default/apiary-live-file-drift-check`; while that list matches a watched
+file, the alarm issue is not closed by itself.
+
+The watches share one rule (`scripts/lib/watch_outcome.py`): a run is right,
+wrong or incomplete, and only a complete and right run gives the all-clear. A
+stored time the sensor check cannot read (no text, or no offset) is reported for
+that sensor or page and fails the run.
 
 ## Alarms for routes, services and hosts (#4987, #4999)
 

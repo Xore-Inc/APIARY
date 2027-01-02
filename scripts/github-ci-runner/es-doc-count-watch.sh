@@ -26,6 +26,7 @@ install -d -m 0700 -o root -g root "$state"
 # so nothing can be fetched at run time.
 exec docker run --rm --network apiary-es \
   --mount "type=bind,source=$helpers/es-doc-count-watch.py,target=/w/watch.py,readonly" \
+  --mount "type=bind,source=$helpers/watch_outcome.py,target=/w/watch_outcome.py,readonly" \
   --mount "type=bind,source=$curlrc,target=/run/es.curlrc,readonly" \
   --mount "type=bind,source=/etc/apiary/es-ca.crt,target=/run/es-ca.crt,readonly" \
   --mount "type=bind,source=$state,target=/state" \

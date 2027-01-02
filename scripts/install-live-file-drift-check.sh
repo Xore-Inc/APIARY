@@ -32,6 +32,8 @@ home=$(getent passwd "$run_as" | cut -d: -f6)
 [[ -r $home/.config/apiary/arcane-api-key ]] || echo "note: $home/.config/apiary/arcane-api-key is missing; the homeserver stacks cannot be listed until it exists (the VPS file is still checked)" >&2
 
 install -d -m 0755 -o root -g root /usr/local/libexec
+# The check loads watch_outcome.py from beside itself.
+install -m 0644 -o root -g root "$script_dir/lib/watch_outcome.py" /usr/local/libexec/watch_outcome.py
 install -m 0755 -o root -g root "$script_dir/live-file-drift-check.py" "$libexec"
 sha256sum "$script_dir/live-file-drift-check.py" | cut -d' ' -f1 |
   install -m 0644 -o root -g root /dev/stdin "$libexec.src-sha256"
