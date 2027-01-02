@@ -46,12 +46,19 @@ Two supporting rules keep that enumeration from rotting:
   more is reported as stale, so a retired stack takes its ledger entry
   with it.
 
-Usage: python scripts/check-json-sink-retention-parity.py
+Modules are read at the commit modules/lock.json pins, so a sensor change that drops
+rotation, or adds a log mount without a prune line, fails here only when that pin is
+raised. A daily run (sensor-retention.yml) therefore also reads the module's newest main:
+--follow apiary-sensors.
+
+Usage: python scripts/check-json-sink-retention-parity.py [--follow MODULE]...
 """
 
 from __future__ import annotations
 
+import argparse
 import functools
+import json
 import re
 import subprocess
 import sys
@@ -731,7 +738,39 @@ def tree_contains(rel_root: str, needle: str) -> bool:
     return False
 
 
-def main() -> int:
+def follow(repo: str) -> tuple[str, str]:
+    """Read a module at the newest main instead of the pinned commit: its stack list
+    and its files. Returns (pinned commit, commit read)."""
+    pinned_lock, pinned_documents = module_pins.lock, module_pins.documents
+    pinned = pinned_lock(ROOT)[repo]["commit"]
+    if not module_pins.on_main(repo, pinned):  # also fetches main
+        raise SystemExit(f"{repo}: the pinned commit {pinned[:12]} is not on its main")
+    head = subprocess.run(
+        ["git", "-C", str(module_pins.clone(repo)), "rev-parse", "refs/heads/main"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    published = json.loads(module_pins.show(repo, head, "platform.json"))
+
+    def lock(root: Path) -> dict:
+        locked = pinned_lock(root)
+        return locked | {repo: locked[repo] | {"commit": head}}
+
+    def documents(root: Path) -> dict:
+        return pinned_documents(root) | {repo: published}
+
+    module_pins.lock, module_pins.documents = lock, documents
+    module_files.cache_clear()
+    return pinned, head
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="JSON sink retention parity")
+    parser.add_argument("--follow", action="append", default=[], metavar="MODULE")
+    for repo in parser.parse_args(argv or []).follow:
+        pinned, head = follow(repo)
+        print(f"{repo}: reading its main {head[:12]} (the pin is {pinned[:12]})")
     findings: list[str] = []
     maintenance_text = MAINTENANCE.read_text()
     pruned = pruner_find_lines(maintenance_text)
@@ -869,4 +908,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

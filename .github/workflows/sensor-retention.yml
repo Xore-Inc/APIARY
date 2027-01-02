@@ -1,0 +1,35 @@
+name: Sensor log retention
+
+# apiary-build#27: a sensor rotates its JSON log (apiary-sensors) and this repository
+# prunes the old generations. Quality checks both halves at the commit modules/lock.json
+# pins, which sees a change in the sensors only when that pin is raised. This run reads
+# their newest main every day, so a break shows within a day.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/sensor-retention.yml"
+      - "scripts/check-json-sink-retention-parity.py"
+      - "ops/swarm/module_pins.py"
+
+permissions: {}
+
+concurrency:
+  group: sensor-retention-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  retention:
+    name: Rotation and pruning agree with the newest sensors
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+      - run: python3 scripts/check-json-sink-retention-parity.py --follow apiary-sensors

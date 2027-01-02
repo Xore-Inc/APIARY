@@ -7,18 +7,23 @@ as new as its Dockerfile allows, but nothing that runs changes until a pin moves
 containers.yml calls this script in its full (nightly) runs:
 
   compare IMAGE DIGEST --out FILE
-      in the build job of each image: which packages differ between the image
-      just built and every digest of it that the repository pins
+      in the build job of each image: which packages and start settings (user,
+      command, ...) differ between the image just built and every digest of it
+      that the repository pins
 
   apply --in DIR --body FILE
-      once, after the builds: move the pins of the images whose packages differ
-      and write one text for all of them. Prints the moved images as JSON.
+      once, after the builds: move the pins of the images whose packages or start
+      settings differ and write one text for all of them. Prints the moved images as JSON.
 
 The workflow pushes the result as one branch, bump/images-<run id>. The backup
 host opens the pull request (apiary-watch@digest-bumps). Nothing
 is merged or deployed by itself.
 
-A pin does not move when the image has the same packages, when the build is older
+A parent image can change how a container starts (entry point, command, user,
+...) and no package with it, so those settings are compared too. The text names
+the settings that differ, never their values.
+
+A pin does not move when the image has the same packages and settings, when the build is older
 than the pinned one or not a successor of its commit, when it has more fixable
 CRITICAL/HIGH findings than the pinned one, or when it is on HOLD. The text names
 every image that differs and did not move, with the reason.
@@ -41,6 +46,21 @@ DIGEST = r"sha256:[0-9a-f]{64}"
 # Text about old digests, not pins.
 NOT_A_PIN_RE = re.compile(r"^(docs/|scripts/tests/|tests/)|\.md$")
 REVISION = "org.opencontainers.image.revision"
+# What an image says about how it starts. Everything else in its config is compared
+# too, under its own name, except what only describes the build.
+SETTINGS = {
+    "Entrypoint": "entry point",
+    "Cmd": "command",
+    "User": "user",
+    "Env": "environment",
+    "ExposedPorts": "ports",
+    "WorkingDir": "working directory",
+    "Volumes": "volumes",
+    "StopSignal": "stop signal",
+    "Healthcheck": "health check",
+}
+BUILD_ONLY = {"Labels", "Image", "ArgsEscaped", "Hostname", "Domainname", "AttachStdin"}
+BUILD_ONLY |= {"AttachStdout", "AttachStderr", "Tty", "OpenStdin", "StdinOnce"}
 
 # Images whose pin a person moves, and why. The text names them while their
 # packages are behind, so that they are not forgotten.
@@ -121,7 +141,19 @@ def summarize(doc: dict) -> dict:
         "gated": gated,
         "created": config.get("created") or "",
         "revision": labels.get(REVISION, ""),
+        "settings": {
+            key: value
+            for key, value in (config.get("config") or {}).items()
+            if value and key not in BUILD_ONLY
+        },
     }
+
+
+def changed_settings(old: dict, new: dict) -> list[str]:
+    """The names of the start settings that differ."""
+    return sorted(
+        SETTINGS.get(key, key) for key in old.keys() | new.keys() if old.get(key) != new.get(key)
+    )
 
 
 def changed_packages(old: dict[str, list[str]], new: dict[str, list[str]]) -> list[str]:
@@ -134,9 +166,9 @@ def changed_packages(old: dict[str, list[str]], new: dict[str, list[str]]) -> li
     ]
 
 
-def verdict(old: dict, new: dict, packages: list[str]) -> str:
-    """Why the pin stays although the packages differ; empty when it can move."""
-    if not packages:
+def verdict(old: dict, new: dict, changed: list[str]) -> str:
+    """Why the pin stays although something differs; empty when it can move."""
+    if not changed:
         return ""
     if new["created"][:19] <= old["created"][:19]:
         return "the pinned image is newer than this build"
@@ -157,16 +189,21 @@ def cmd_compare(args: argparse.Namespace) -> int:
         for digest in pins:
             old = scan(f"{REPOSITORY}{args.image}@{digest}")
             packages = changed_packages(old["packages"], new["packages"])
+            settings = changed_settings(old["settings"], new["settings"])
             row["pins"].append(
                 {
                     "digest": digest,
                     "revision": old["revision"],
                     "gated": [old["gated"], new["gated"]],
                     "packages": packages,
-                    "stays": verdict(old, new, packages),
+                    "settings": settings,
+                    "stays": verdict(old, new, packages + settings),
                 }
             )
-            print(f"{args.image} {digest[7:19]}: {len(packages)} package(s) differ")
+            print(
+                f"{args.image} {digest[7:19]}: {len(packages)} package(s) differ, "
+                f"start settings: {', '.join(settings) or 'same'}"
+            )
     else:
         print(f"{args.image}: no pin to compare with")
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -223,13 +260,13 @@ def apply(rows: list[dict], contexts: dict[str, str], root: Path) -> tuple[list[
         files = pin_files(image, root)
         for pin in row["pins"]:
             old = pin["digest"]
-            if not pin["packages"] or old not in files:
+            if not (pin["packages"] or pin["settings"]) or old not in files:
                 continue
             reason = HOLD.get(image) or pin["stays"]
             if not reason and not is_successor(pin["revision"], row["revision"], root):
                 reason = "the pinned image was not built from an earlier commit of main"
             if reason:
-                stays.append((image, reason, pin["packages"]))
+                stays.append((image, reason, pin["packages"], pin["settings"]))
                 continue
             for path in files[old]:
                 text = path.read_text(encoding="utf-8")
@@ -248,6 +285,7 @@ def apply(rows: list[dict], contexts: dict[str, str], root: Path) -> tuple[list[
                     "old": old,
                     "gated": pin["gated"],
                     "packages": pin["packages"],
+                    "settings": pin["settings"],
                     "commits": source_commits(
                         pin["revision"], row["revision"], contexts[image], root
                     ),
@@ -257,9 +295,9 @@ def apply(rows: list[dict], contexts: dict[str, str], root: Path) -> tuple[list[
     return moved, text_of(moved, stays)
 
 
-def text_of(moved: list[dict], stays: list[tuple[str, str, list[str]]]) -> str:
+def text_of(moved: list[dict], stays: list[tuple[str, str, list[str], list[str]]]) -> str:
     lines = [
-        "The nightly build has newer packages than these pinned images.",
+        "The nightly build differs from these pinned images.",
         "",
         "| image | new digest | fixable CRITICAL/HIGH | packages |",
         "|---|---|---|---|",
@@ -269,6 +307,14 @@ def text_of(moved: list[dict], stays: list[tuple[str, str, list[str]]]) -> str:
             f"| `{m['image']}` | `{m['digest'][7:19]}` | {m['gated'][0]} -> {m['gated'][1]} "
             f"| {len(m['packages'])}: {short(m['packages'], 6)} |"
         )
+    starts = [m for m in moved if m["settings"]]
+    if starts:
+        lines += [
+            "",
+            "These start differently from the pinned image. Read this before the deploy:",
+            "",
+            *(f"- `{m['image']}`: {', '.join(m['settings'])}" for m in starts),
+        ]
     code = [m for m in moved if m["commits"]]
     if code:
         lines += [
@@ -281,9 +327,14 @@ def text_of(moved: list[dict], stays: list[tuple[str, str, list[str]]]) -> str:
     if stays:
         lines += [
             "",
-            "Newer packages, pin not moved:",
+            "Newer build, pin not moved:",
             "",
-            *(f"- `{i}`: {reason} ({len(p)} package(s) behind)" for i, reason, p in stays),
+            *(
+                f"- `{i}`: {reason} ({len(p)} package(s) behind"
+                + (f"; starts differently: {', '.join(s)}" if s else "")
+                + ")"
+                for i, reason, p, s in stays
+            ),
         ]
     lines += [
         "",
