@@ -28,6 +28,7 @@ INDEX_REF = "kibanaSavedObjectMeta.searchSourceJSON.index"
 DATA_VIEWS = (
     ("honeypot-events", "honeypot-v2-*", "Honeypot normalized events"),
     ("suricata-events", "suricata-*", "Suricata all protocols"),
+    ("own-service-requests", "own-service-v1-*", "Requests to our own services"),
     ("dead-letter-events", "dead-letter-honeypot*", "Honeypot ingest errors"),
 )
 DEFAULT_VIEW = "honeypot-events"

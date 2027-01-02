@@ -9,6 +9,7 @@
     "zeek_proxy": "zeek-proxy-v1-fixture",
     "portbridge": "portbridge-v2-fixture",
     "traefik": "traefik-v1-fixture",
+    "own_service": "own-service-v1-fixture",
     "dionaea": "dionaea-incidents-v1-fixture",
     "huginn": "huginn-v1-fixture",
     "canary_selftest": "canary-selftest-v1-fixture",
@@ -46,7 +47,7 @@
   "sets": {
     "backend_reads": ["events", "events_backing", "suricata", "zeek", "zeek_conn", "zeek_proxy", "portbridge", "traefik", "dionaea", "huginn", "canary_selftest", "backend_log", "bff_log", "dead_letter", "arkime", "extracted", "llm", "llm_state", "ml", "ml_state", "auth_events", "auth_state", "knowledge", "detections"],
     "backend_owns": ["backend_log", "bff_log", "app_state", "addon_catalog", "payload_bytes", "payload_inventory", "attackers", "page_rollup", "vault_search", "ghidra", "sandbox", "cape", "yara", "ttylog", "gpu_queue", "extracted_status"],
-    "shipped": ["events", "suricata", "zeek", "zeek_conn", "zeek_proxy", "portbridge", "traefik", "dionaea", "huginn", "canary_selftest", "decoy_check", "backend_log", "bff_log", "dead_letter"],
+    "shipped": ["events", "suricata", "zeek", "zeek_conn", "zeek_proxy", "portbridge", "traefik", "own_service", "dionaea", "huginn", "canary_selftest", "decoy_check", "backend_log", "bff_log", "dead_letter"],
     "rewritten": ["events", "events_backing", "suricata", "zeek", "zeek_conn", "zeek_proxy", "portbridge", "traefik", "dionaea", "huginn", "backend_log", "bff_log", "dead_letter", "arkime", "extracted"],
     "captured": ["events", "events_backing", "suricata", "zeek", "zeek_conn", "zeek_proxy", "portbridge", "traefik", "dionaea", "huginn", "dead_letter"]
   },
@@ -67,7 +68,7 @@
     "apiary-filebeat": {"cluster": ["monitor", "read_ilm", "read_pipeline"], "append": ["@shipped"]},
     "apiary-backend": {"cluster": ["monitor"], "read": ["@backend_reads"], "owner": ["@backend_owns"]},
     "apiary-backend-mounted": {"cluster": ["monitor"], "read": ["@backend_reads"], "owner": ["@backend_owns"]},
-    "apiary-worker": {"cluster": ["monitor"], "read": ["@backend_reads"], "owner": ["@backend_owns"], "rewrite": ["@rewritten"]},
+    "apiary-worker": {"cluster": ["monitor"], "read": ["@backend_reads", "own_service"], "owner": ["@backend_owns"], "rewrite": ["@rewritten"]},
     "apiary-worker-importer": {"cluster": ["monitor"], "read": ["@backend_reads"], "owner": ["@backend_owns"]},
     "apiary-payload-inventory": {"cluster": ["monitor"], "read": ["@backend_reads"], "owner": ["@backend_owns"]},
     "apiary-llm-worker": {"cluster": ["monitor"], "read": ["events", "ml"], "owner": ["llm", "llm_state", "gpu_queue"]},
@@ -87,10 +88,10 @@
     "apiary-payload-store": {"cluster": ["monitor"], "read": ["payload_inventory", "payload_bytes", "yara"]},
     "apiary-rules-publish": {"search": ["events", "suricata"]},
     "apiary-operator-backup": {"cluster": ["monitor"], "read": ["app_state", "addon_catalog", "payload_bytes", "payload_inventory", "backend_log", "bff_log", "extracted_status"]},
-    "apiary-kibana-viewer": {"read": ["@captured"]},
+    "apiary-kibana-viewer": {"read": ["@captured", "own_service"]},
     "apiary-kibana-setup": {},
     "apiary-llm-bench": {"cluster": ["monitor"], "read": ["llm", "llm_state", "cape", "sandbox", "events", "events_backing", "ttylog"]},
-    "apiary-doc-count-watch": {"cluster": ["read_ilm"], "count": ["events", "events_backing", "suricata", "zeek", "zeek_conn", "zeek_proxy", "portbridge", "traefik", "dionaea", "huginn", "extracted", "arkime", "dead_letter"]},
+    "apiary-doc-count-watch": {"cluster": ["read_ilm"], "count": ["events", "events_backing", "suricata", "zeek", "zeek_conn", "zeek_proxy", "portbridge", "traefik", "own_service", "dionaea", "huginn", "extracted", "arkime", "dead_letter"]},
     "apiary-knowledge-sync": {"cluster": ["monitor", "manage_enrich"], "upkeep": ["knowledge"], "search": ["events", "events_backing", "suricata", "zeek", "zeek_conn", "zeek_proxy", "huginn", "traefik", "portbridge"]},
     "apiary-sigma-runner": {"cluster": ["monitor"], "search": ["events", "events_backing", "zeek", "zeek_conn", "traefik"], "prune": ["detections"]}
   },

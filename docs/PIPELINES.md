@@ -496,6 +496,36 @@ Suricata's local `stats.log` keeps the full counters.
 
 ---
 
+### Requests to our own services
+
+The dashboard, the sign-in, the tools behind the proxy and our public sites share
+the proxy and the tunnel with the decoys. Requests to the platform's own services
+are kept without content: they say when, from which address, with which method and
+what was answered, and go into `own-service-v1-*`. Nothing that lists, counts or
+charts visitors reads that family, and the API's account has no right to it;
+administrators find it in Kibana ("Requests to our own services").
+
+| Where | What decides | What stays |
+|---|---|---|
+| Proxy log (`filebeat.yml`, input `traefik-access`) | the router: list `OWN` | `service` (dashboard, sign-in, tools): no path, name, referrer or client text. `site` (a public page): also the path, without its query, because an attack path says something about its sender |
+| Sensor behind the proxy (`zeek-proxy/own-services.zeek`) | the published port: list `ports` | one row in `own_service.log` instead of `http.log`; a WebSocket row says only that one was opened; no file is cut out of the traffic |
+
+The name a request was sent to never decides. A decoy answers under our names too,
+and a request it answered is a decoy's and stays complete. A request no router took
+counts as ours, because every decoy has a router. A line that cannot be read goes to
+the administrators' family whole (`own_service: unread`).
+
+The public sensors see these requests only as encrypted connections; their alerts
+and connection records stay as they are. `network.community_id` leads from a request
+in `own-service-v1-proxy-*` to them.
+
+Failed sign-ins do not come from here. They come from Keycloak's own event store:
+the `auth-events-worker` of apiary-analysis reads its admin API and writes
+`auth-failure-events` (who, when, from where).
+
+A new router or published port has to be put in one of the two lists or named as a
+decoy's; `scripts/tests/test_own_service_records.py` fails until it is.
+
 ## 4. Index catalog
 
 Producer → consumer summary (verified during the #1960 review; each derived
