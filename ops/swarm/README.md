@@ -142,9 +142,8 @@ Use `stop-first` for host-published sensor ports so two tasks never contend
 for the port; the update monitor must outlast health detection.
 
 If a rollout fails, inspect `status` and the Arcane sync, then use
-`ops/swarm/stackctl.py rollback <name>` for the previous service spec. Revert
-the bad Git commit and deploy the reverted stack before another sync can
-reapply it. Keep current and previous config versions with
+`ops/swarm/stackctl.py rollback <name>` (below). Revert the bad Git commit and
+deploy the reverted stack before another sync can reapply it. Keep current and previous config versions with
 `ops/swarm/stackctl.py prune <name> --keep 2`; it reads Docker's previous service
 spec through the manager and refuses to prune if that check fails. Remove an
 old secret only after it is no longer a rollback target.
@@ -154,6 +153,42 @@ exited (Arcane's delete answers 500 on a task still in its stop grace period,
 #3884), then deletes the stack, overlays it left behind and stack-owned configs;
 secrets require separate `secret rm NAME` after checking other users.
 
+**Which version runs, and the way back** (#5112). Every `deploy`, first `ensure` and
+`rollback` leaves a record: an immutable swarm config `apiary-deploy.<stack>.<number>` that no
+service uses, readable from every admin machine and through Arcane's config list
+(label `apiary.deploy-record=<stack>`). It holds:
+
+| Field | |
+|---|---|
+| `number`, `at`, `account`, `action`, `result` | who did what and when; `ok`, `failed`, `rolled_back`, `interrupted`, `not waited for` |
+| `repository`, `path`, `branch`, `follows` | where the stack file is from; `follows` is `newest`, `approved` or a branch |
+| `approved`, `wanted`, `observed` | the commit this repository approves, the one that was to be deployed, the one Arcane deployed |
+| `platform` | the commit of this repository that `stackctl` ran from |
+| `manifest_sha256`, `configs` | hash of the stack file and of each config |
+| `services`, `secrets` | per service its image with digest, config and secret names, and a hash of its definition; secrets by name only |
+| `restorable`, `why`, `restores` | whether a rollback can use it, why not, and the record it went back to |
+
+No value of an environment variable or a secret is in it, and no hash of one. A record is only
+`restorable` after every service was compared with the stack file. Before a deploy, `stackctl`
+also records what runs already when no record describes it. The ten newest records of a stack
+stay, and always the last three versions to go back to.
+
+- `status <name>` shows the version that runs beside the approved and the newest one.
+- `history <name>` lists the records.
+- `rollback <name>` puts the whole stack back to the good version before the one that runs: it
+  hands Arcane the recorded stack file, creates configs that were pruned again from git, and
+  compares images, configs, secrets and environment afterwards. If a config, a secret or the
+  file is not what was recorded, it names it and changes nothing. `--to N` picks a record,
+  `--dry-run` shows the choice. A second `rollback` goes further back, never forward.
+- `rollback <name> -s <service>` (or `--previous-spec` for each service) uses the one earlier
+  version the swarm keeps of a service. That is gone after a second deploy, a restart from the
+  services page or a repaired reservation; then it is refused. A stack without any record
+  goes back this way too, and says so.
+
+Who ran what, with the result, is also in `~/.local/state/apiary/swarm-pause/record.log` on the admin
+machine. `ops/swarm/test-stackctl-swarm.py` tries all of this on a throwaway swarm with a real
+Arcane; run it before a change to `stackctl.py` is merged.
+
 **Arcane behaviour these commands work around** (#3626; read in the source of
 v3.4.2 on 2026-12-22, live version v3.4.1; check again with a new major version):
 
@@ -162,6 +197,11 @@ v3.4.2 on 2026-12-22, live version v3.4.1; check again with a new major version)
 - A deploy removes the stack's managed configs and secrets that the new version
   no longer names, so a rollback would miss them. Ours are `external: true`,
   created by `stackctl` and removed only by `prune` and `remove`.
+- A sync follows a branch and nothing else: a tag, a full ref or a commit fails
+  (tried with v3.4.1). Hence the marks in [MODULES.md](../../docs/MODULES.md).
+- Editing a stack's stored source (`PATCH .../swarm/stacks/<name>/source`) keeps the running
+  image when only the digest changed, and reports success. `rollback` uses
+  `POST .../swarm/stacks`, the request a sync makes itself.
 - A sync that is already running finishes even when its record is deleted or
   `autoSync` is switched off. `pause` and `remove` watch for that.
 

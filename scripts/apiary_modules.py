@@ -4,6 +4,8 @@
   check                     the pins match, nothing clashes, the shared files are current
   render                    write the shared files from the pinned modules
   update REPO [--ref REF]   pin REPO's platform.json at REF (default: main), then render
+  marks [--push]            the branches a new installation follows, one per approved commit:
+                            say which are missing, or set them (never moves one)
 
 Each module repository publishes platform.json: its stacks, ports, subnets, images, Filebeat
 entries and sensors. modules/<repo>.json is a copy, modules/lock.json its commit and hash.
@@ -107,6 +109,17 @@ def set_region(text: str, region: str, body: list[str]) -> str:
     )
 
 
+def hosts_of(where: str, nodes: dict[str, list[str]]) -> set[str]:
+    """The hosts of a port's `node` (apiary-build's platform_file.py): a name, or rules with "=",
+    which modules/nodes.json has to know. Guessing would leave a port out of the guard's list."""
+    found: list[set[str]] = []
+    for part in where.split(" & "):
+        if not part or ("=" in part and not nodes.get(part)):
+            raise Problem(f"modules/nodes.json does not say which hosts {part!r} means")
+        found.append(set(nodes[part]) if "=" in part else {part})
+    return set.intersection(*found)
+
+
 def guard_rows(
     docs: dict[str, dict], nodes: dict[str, list[str]], loopback: bool = False
 ) -> list[str]:
@@ -118,7 +131,7 @@ def guard_rows(
                 f"{p['proto']} {p['port']}"
                 for p in doc["ports"]
                 if p["stack"] == stack["name"]
-                and "supermicro" in nodes.get(p["node"], [p["node"]])
+                and "supermicro" in hosts_of(p["node"], nodes)
                 and (f"{p['proto']} {p['port']}" in doc.get("loopback_only", [])) == loopback
             ]
             out += [f"# {stack['name']}", *rows] if rows else []
@@ -309,13 +322,9 @@ def write(root: Path, files: dict[str, str]) -> None:
 def update(root: Path, repo: str, ref: str) -> None:
     old = module_pins.documents(root)
     clone = module_pins.clone(repo)
-    subprocess.run(["git", "-C", str(clone), "fetch", "-q", "origin", ref], check=True)
-    commit = subprocess.run(
-        ["git", "-C", str(clone), "rev-parse", "FETCH_HEAD^{commit}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    module_pins.git(clone, f"fetch {ref}", "fetch", "-q", "origin", ref)
+    head = module_pins.git(clone, f"read {ref}", "rev-parse", "FETCH_HEAD^{commit}")
+    commit = head.decode().strip()
     lock = module_pins.lock(root)
     lock[repo] = {"commit": commit}
     if repo != "apiary-build":
@@ -330,6 +339,36 @@ def update(root: Path, repo: str, ref: str) -> None:
         subprocess.run([sys.executable, str(pages)], check=True)
 
 
+def marks(root: Path, push: bool) -> list[str]:
+    """One branch per commit this checkout approves: its own, and each module's with stacks.
+
+    Only a merged commit gets one, and one that exists is never moved.
+    """
+    out = []
+    own = module_pins.git(root, "read its commit", "rev-parse", "HEAD").decode().strip()
+    pins = {r: p["commit"] for r, p in module_pins.lock(root).items() if "sha256" in p}
+    for repo, commit in [("APIARY", own), *pins.items()]:
+        clone = root if repo == "APIARY" else module_pins.clone(repo)
+        name, main_head = module_pins.mark(commit), module_pins.branch_head(clone, "main")
+        merged = ["git", "-C", str(clone), "merge-base", "--is-ancestor", commit, str(main_head)]
+        if subprocess.run(merged, capture_output=True).returncode:
+            out.append(f"{repo}: {commit[:12]} is not on main, so it gets no mark")
+            continue
+        head = module_pins.branch_head(clone, name)
+        if head not in (None, commit):
+            out.append(f"{repo}: {name} was moved to {head[:12]}")
+        elif head:
+            print(f"{repo}: {name} is set")
+        elif push:
+            module_pins.git(
+                clone, f"set {name}", "push", "-q", "origin", f"{commit}:refs/heads/{name}"
+            )
+            print(f"{repo}: {name} set now")
+        else:
+            out.append(f"{repo}: {name} is missing")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -338,6 +377,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("update")
     p.add_argument("repo")
     p.add_argument("--ref", default="main")
+    p = sub.add_parser("marks")
+    p.add_argument("--push", action="store_true")
     args = parser.parse_args(argv)
     os.chdir(ROOT)  # platform_file.py lists the files of the current folder
     try:
@@ -345,10 +386,10 @@ def main(argv: list[str] | None = None) -> int:
             update(ROOT, args.repo, args.ref)
         elif args.command == "render":
             write(ROOT, render(ROOT))
-        elif found := check(ROOT):
+        elif found := marks(ROOT, args.push) if args.command == "marks" else check(ROOT):
             print("\n".join(f"::error::{line}" for line in found))
             return 1
-    except Problem as exc:
+    except (Problem, module_pins.GitError) as exc:
         print(f"::error::{exc}")
         return 1
     return 0

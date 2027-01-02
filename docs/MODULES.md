@@ -11,7 +11,7 @@ each with its code, images, stack files, tests and issues:
 | [apiary-backend](https://github.com/Xore-Inc/apiary-backend) | backend API and workers |
 | [apiary-sandbox](https://github.com/Xore-Inc/apiary-sandbox) | malware sandboxes |
 
-A change to a module needs a pull request there and one Arcane sync. APIARY is involved only when
+A change to a module needs a pull request there and one deploy of the stack. APIARY is involved only when
 the module needs something new from the platform: a port, a subnet, a Filebeat entry or a sensor
 in the catalog.
 
@@ -41,7 +41,8 @@ scripts/apiary_modules.py check                    # what CI runs
 `check` refuses an edited copy, a commit that is not on the module's main or does not hold
 the file, and any port, subnet or
 stack name that two repositories use. `modules/nodes.json` says which hosts a placement label
-means, because the same port is fine on two hosts.
+means, because the same port is fine on two hosts. A label it does not know counts as "could be
+any host".
 
 After the merge, deploy only what changed: the guard list, portbridge, the VPS firewall or
 Filebeat. A change of digests alone needs no new pin.
@@ -50,6 +51,39 @@ Filebeat. A change of digests alone needs no new pin.
 `step_module_checkout` of `scripts/install-homeserver.sh` makes that checkout, as root, and
 nothing else writes there. `persona-apply` refuses to start when it is not at the pinned commit,
 so after a new pin make the checkout again before you deploy `honeypot-init`.
+
+## Newest or approved
+
+An installation takes its stacks in one of two ways (#5399). Everything else that is pinned
+(ports, guards, host files, personas) comes from the pinned commit in both.
+
+| | The sync follows | A module changes | Updated by |
+|---|---|---|---|
+| **newest** | `main` of the module | the next `deploy` takes it | `stackctl deploy <stack>` |
+| **approved** | the mark of the commit in `modules/lock.json` | nothing happens here | a newer APIARY commit, then `stackctl ensure` and `deploy` |
+
+`stackctl ensure` keeps what a stack's sync follows already, and gives a new stack what the
+other syncs follow. Where there are none yet, the installation is new and gets the approved
+versions, so that the same APIARY commit installs the same stacks a week later. `--follow
+newest` or `--follow approved` says it explicitly. Stacks of this repository follow the same
+rule: `main`, or the mark of the commit that is checked out.
+
+A mark is a branch `approved/<full commit>`, because Arcane can follow nothing but a branch. It
+carries the commit in its name and never moves; `stackctl` refuses one that points anywhere else,
+before it changes anything.
+
+```sh
+scripts/apiary_modules.py marks           # which ones this checkout needs and which are missing
+scripts/apiary_modules.py marks --push    # set them; needs write access to the repositories
+```
+
+Set them once for every APIARY commit that others install, so for each release, not for every new
+pin. A mark stays as long as an installation may follow it, which costs one ref per
+repository and release. A ruleset on `approved/**` in each repository has to forbid updates and
+deletions, and tools that clean up branches have to leave it out.
+
+`stackctl status <stack>` shows the version that runs beside the approved and the newest one,
+and says whether its stack files are the same, older or newer.
 
 ## A change to Filebeat or the ingest pipelines
 
