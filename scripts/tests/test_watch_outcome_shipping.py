@@ -22,6 +22,11 @@ SHIPPED_BY = {
         "sensor-freshness-watch.service",
     ),
     "live-file-drift-check.py": ("install-live-file-drift-check.sh",),
+    "es-doc-count-watch.py": (
+        "github-ci-runner/es-doc-count-watch.sh",
+        "github-ci-runner/install-deploy-runner.sh",
+        "../ops/alarms/install-watches.sh",
+    ),
 }
 
 

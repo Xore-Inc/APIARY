@@ -255,6 +255,53 @@ class ClassifyTest(unittest.TestCase):
         )
 
 
+class LiveSideTest(unittest.TestCase):
+    """#5657: which side of a difference is behind."""
+
+    PIN, HEAD = "a" * 40, "b" * 40
+
+    def side(self, live: bytes, history: dict, pinned: bool = False, expected: str = "c3") -> str:
+        """`history`: commit -> content on the branch, newest first."""
+
+        def github_file(repo, path, ref):
+            return history.get(ref)
+
+        target = watch(
+            repo="o/n", branch=self.PIN if pinned else "main", pinned_in="o/r" if pinned else ""
+        )
+        with (
+            mock.patch.object(ldc, "github_file", side_effect=github_file),
+            mock.patch.object(ldc, "history", return_value=list(history)),
+            mock.patch.object(ldc, "last_commit", return_value=(expected, NOW)),
+        ):
+            return ldc.live_side(target, ldc.sha256(live))
+
+    HISTORY = {"c3": b"three", "c2": b"two", "c1": b"one"}
+
+    def test_an_earlier_version_on_the_branch(self) -> None:
+        self.assertEqual(self.side(b"two", self.HISTORY), "an earlier version (`c2`)")
+
+    def test_newer_than_the_pin(self) -> None:
+        got = self.side(b"three", self.HISTORY, pinned=True, expected="c2")
+        self.assertEqual(got, "newer than the pin (`c3`)")
+
+    def test_older_than_the_pin(self) -> None:
+        got = self.side(b"one", self.HISTORY, pinned=True, expected="c2")
+        self.assertEqual(got, "an earlier version (`c1`)")
+
+    def test_no_version_of_the_branch(self) -> None:
+        self.assertEqual(self.side(b"edited", self.HISTORY), "none of the last 3 versions")
+
+    def test_a_history_that_cannot_be_read_says_so(self) -> None:
+        self.assertEqual(self.side(b"two", {}), "could not be determined")
+        broken = {"c3": b"three", "c2": None}
+        self.assertEqual(self.side(b"one", broken), "could not be determined")
+
+    def test_the_report_carries_it(self) -> None:
+        result = ldc.Result(watch(), "drift", live_side="an earlier version (`c2`)")
+        self.assertIn("an earlier version (`c2`) |", ldc.render([result], 24, "host"))
+
+
 class ReportTest(unittest.TestCase):
     def results(self):
         drift = ldc.classify(

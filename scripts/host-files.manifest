@@ -123,6 +123,7 @@ homeserver	/usr/local/libexec/apiary-watch/scripts/compose-drift-watch.py	script
 homeserver	/usr/local/libexec/apiary-watch/scripts/container-memory-watch.py	scripts/container-memory-watch.py
 homeserver	/usr/local/libexec/apiary-watch/scripts/disk-usage-watch.py	scripts/disk-usage-watch.py
 homeserver	/usr/local/libexec/apiary-watch/scripts/es-doc-count-watch.py	scripts/es-doc-count-watch.py
+homeserver	/usr/local/libexec/apiary-watch/scripts/lib/watch_outcome.py	scripts/lib/watch_outcome.py
 homeserver	/usr/local/libexec/apiary-watch/scripts/feed-freshness-watch.py	scripts/feed-freshness-watch.py
 homeserver	/usr/local/libexec/apiary-watch/scripts/pcap-flow-watch.py	scripts/pcap-flow-watch.py
 homeserver	/usr/local/libexec/honeypot-cape/cape-inetsim.conf	Xore-Inc/apiary-sandbox:sandbox/cape/cape-inetsim.conf

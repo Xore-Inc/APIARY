@@ -2363,10 +2363,20 @@ container on the `apiary-es` overlay. It runs as the ES user `apiary-doc-count-w
 (`monitor` + `view_index_metadata` on those families, `read_ilm`; it cannot read
 a document), keeps the last counts in `/var/lib/apiary-doc-count-watch/state.json`
 and prints only the JSON report. The job then runs `report` with the GitHub token.
-A run that cannot read Elasticsearch is red and leaves the state alone. If the
+Only a complete read becomes the new baseline: every index ILM explain lists has
+a count, none is red, no shard failed, and an index is the same one only with the
+same uuid. An incomplete run is red, names what is missing and keeps the last
+complete counts. A finding is stored before the baseline moves and is repeated in
+every report for 30 days; `report` posts the ones that no `doc-count-alarm`
+issue of our own accounts (open or closed) names yet, so a report GitHub did not
+accept goes out with the next run.
+A run that cannot read Elasticsearch is red, leaves the baseline alone and still
+sends what is waiting. If the
 summary says the helper is not granted, re-run the installer with `--helpers-only`.
-After a change to `es-doc-count-watch.py`, re-run it too: the helper runs the
-installed copy, not the checkout.
+After a change to `es-doc-count-watch.py` or `lib/watch_outcome.py`, re-run it
+too: the helper runs the installed copies, not the checkout. Update the timer's
+copy (`ops/alarms/install-watches.sh homeserver`) first: an older `report` would
+post the repeated findings again on every run.
 
 What to do on an alarm: look in LOG.md for a planned job at that time, in
 `.tasks` for a delete-by-query, in `ilm-history-*` for a delete step, and in

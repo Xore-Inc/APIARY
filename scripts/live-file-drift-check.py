@@ -98,9 +98,6 @@ ARCANE_KEY_FILE = os.environ.get(
 MARKER = "live-file-drift-set:"
 MARKED = re.compile(re.escape(MARKER) + r"[0-9a-f]{16}")
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
-# The repository is public: anyone can open an issue or comment on one. Only
-# these authors are ever read. Same set as scripts/main-health-watch.py.
-TRUSTED_LOGINS = frozenset({"xore", "xore-agent", "github-actions"})
 
 
 def _load_watch_outcome():
@@ -115,6 +112,7 @@ def _load_watch_outcome():
 
 
 watch_outcome = _load_watch_outcome()
+is_ours = watch_outcome.is_ours
 
 
 @dataclass
@@ -146,13 +144,7 @@ class Result:
     repo_bytes: int = 0
     changed_lines: int = 0
     repo_changed: str = ""
-
-
-def is_ours(item: dict) -> bool:
-    """True for an issue or comment written by one of TRUSTED_LOGINS. gh spells
-    the bot `github-actions`, `app/github-actions` or `github-actions[bot]`."""
-    login = (item.get("author") or {}).get("login") or ""
-    return login.lower().removeprefix("app/").removesuffix("[bot]") in TRUSTED_LOGINS
+    live_side: str = ""  # of a drifted file: which version the live one is
 
 
 def fail(message: str) -> None:
@@ -434,6 +426,39 @@ def changed_line_count(a: str, b: str) -> int:
     )
 
 
+# --- which side is behind --------------------------------------------------
+
+# Versions of a drifted file looked at, newest first.
+HISTORY = 20
+
+
+def history(repo: str, path: str, ref: str) -> list[str]:
+    """The commits that touched the path, newest first; empty if they cannot be read."""
+    query = f"path={path}&sha={ref}&per_page={HISTORY}"
+    done = run(["gh", "api", f"repos/{repo}/commits?{query}", "--jq", ".[].sha"], timeout=60)
+    return done.stdout.split() if done.returncode == 0 else []
+
+
+def live_side(watch: Watch, live_sha: str) -> str:
+    """Which version on the branch the live file is: an earlier one (install it),
+    one newer than a module's pin (move the pin) or none (changed on the host)."""
+    commits = history(watch.repo, watch.repo_path, "main" if watch.pinned_in else watch.branch)
+    unread = not commits
+    for place, commit in enumerate(commits):
+        data = github_file(watch.repo, watch.repo_path, commit)
+        if data is None:
+            unread = True
+        elif sha256(data) == live_sha:
+            if watch.pinned_in:
+                expected = last_commit(watch.repo, watch.repo_path, watch.branch)
+                if expected is None:
+                    return f"another version (`{commit[:9]}`)"
+                if expected[0] not in commits or place < commits.index(expected[0]):
+                    return f"newer than the pin (`{commit[:9]}`)"
+            return f"an earlier version (`{commit[:9]}`)"
+    return "could not be determined" if unread else f"none of the last {len(commits)} versions"
+
+
 # --- classification --------------------------------------------------------
 
 
@@ -508,6 +533,8 @@ def sweep(watches: list[Watch], grace_hours: float, now: datetime) -> list[Resul
                     result.changed_lines = changed_line_count(
                         repo_bytes.decode("utf-8", "replace"), text
                     )
+            if result.state == "drift":
+                result.live_side = live_side(watch, result.live_sha)
             results.append(result)
     return results
 
@@ -541,7 +568,7 @@ def render(
         "File contents are never printed here; hashes are the first 12 hex digits of sha256.",
     ]
 
-    def table(title: str, rows: list[Result]) -> None:
+    def table(title: str, rows: list[Result], side: bool = False) -> None:
         if not rows:
             return
         lines.extend(
@@ -549,20 +576,22 @@ def render(
                 "",
                 f"### {title}",
                 "",
-                "| host | file | repo path | live (bytes, sha) | repo (bytes, sha) | differing lines | repo last changed |",
-                "|---|---|---|---|---|---|---|",
+                "| host | file | repo path | live (bytes, sha) | repo (bytes, sha) | differing lines | repo last changed |"
+                + (" the live file is |" if side else ""),
+                "|---|---|---|---|---|---|---|" + ("---|" if side else ""),
             ]
         )
         for r in rows:
             lines.append(
                 f"| {r.watch.host} | `{r.watch.name}` | `{r.watch.repo}:{r.watch.repo_path}` | "
                 f"{r.live_bytes} `{r.live_sha[:12]}` | {r.repo_bytes} `{r.repo_sha[:12]}` | {r.changed_lines} | {r.repo_changed or '?'} |"
+                + (f" {r.live_side or '?'} |" if side else "")
             )
 
     if gaps:
         lines.extend(["", "### Not checked (no all-clear from this run)", ""])
         lines.extend(f"- {gap}" for gap in gaps)
-    table("Drifted", drifted)
+    table("Drifted", drifted, side=True)
     if broken:
         lines.extend(["", "### Unreadable (a check that cannot read is not a healthy check)", ""])
         lines.extend(f"- {r.watch.host} `{r.watch.name}`: {r.detail}" for r in broken)
@@ -593,20 +622,11 @@ def gh(*args: str) -> str:
 
 def last_reported(repo: str, issue: dict) -> str | None:
     """The marker of the newest report of our own, in the issue body or a comment."""
-    lines = gh(
-        "api",
-        "--paginate",
-        f"repos/{repo}/issues/{issue['number']}/comments?per_page=100",
-        "--jq",
-        ".[] | {body, createdAt: .created_at, author: {login: .user.login}} | @json",
-    ).splitlines()
-    entries = [issue] + [json.loads(line) for line in lines if line.strip()]
-    marked = [
-        (entry.get("createdAt") or "", found[-1])
-        for entry in entries
-        if is_ours(entry) and (found := MARKED.findall(entry.get("body") or ""))
-    ]
-    return sorted(marked, key=lambda m: m[0])[-1][1] if marked else None
+    for text in reversed(watch_outcome.own_texts(gh, repo, issue)):
+        found = MARKED.findall(text)
+        if found:
+            return found[-1]
+    return None
 
 
 def publish(

@@ -778,6 +778,11 @@ that cannot read is not a healthy one. A stack whose directory has no compose
 file at all (retired stacks keep only an `.env`) is listed, not alarmed. Swarm
 stacks have no file on disk and are not compared.
 
+For a drifted file the report also says which version the live one is, from the
+last 20 commits that touched it: an earlier version (install it), one newer than
+a module's pin (move the pin in `modules/lock.json`), or none of them (changed on
+the host).
+
 Drift opens one issue labelled `live-file-drift-alarm` (and `ops`), appends a
 comment when the state differs from the newest report of its own (so a state that
 comes back is reported again), and closes it when nothing drifts. Only a
