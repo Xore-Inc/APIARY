@@ -611,9 +611,14 @@ blocklist CIDR matches every address inside it) feed the ingest pipeline
 payload SHA-256, JA3 or TLS certificate is listed carries ECS `threat.enrichments`
 (`indicator.*`, `matched.{field,atomic}`, `feed.{name,version,kind,verdict,score}`, MISP/OTX
 `indicator.pulse`) and the roll-up `apiary.reputation.{level,sources,count}`.
-A lookup answer that is past its `expires_at` when the event is stored is left out,
-whatever it says (#5521, policy `apiary-reputation-v2`); the reputation pages still
-show it, as outdated.
+A lookup answer past its `expires_at` when the event is stored is never taken for a
+current one (#5521, policy `apiary-reputation-v2`). A warning stays on the event,
+marked and dated: `feed.state: outdated`, `feed.outdated_verdict` (no `feed.verdict`)
+and `feed.expires_at`, and in the roll-up `apiary.reputation.outdated.{level,sources,count}`.
+`apiary.reputation.{level,sources,count}` beside it hold current answers only (so a
+count of `level: malicious` takes no outdated one), and no `benign` level is written
+over an outdated warning. An outdated "clean" answer is left out. The reputation
+pages differ here: their level counts an outdated warning and says it is outdated.
 
 A list is replaced only by a whole and believable answer. A MISP refresh in which one
 event of the manifest could not be read publishes nothing (the version in use stays
