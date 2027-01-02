@@ -164,9 +164,13 @@ service uses, readable from every admin machine and through Arcane's config list
 | `repository`, `path`, `branch`, `follows` | where the stack file is from; `follows` is `newest`, `approved` or a branch |
 | `approved`, `wanted`, `observed` | the commit this repository approves, the one that was to be deployed, the one Arcane deployed |
 | `platform` | the commit of this repository that `stackctl` ran from |
+| `sync`, `schema` | Arcane's sync as it was after the run; version of this format, and another one is refused |
 | `manifest_sha256`, `configs` | hash of the stack file and of each config |
 | `services`, `secrets` | per service its image with digest, config and secret names, and a hash of its definition; secrets by name only |
 | `restorable`, `why`, `restores` | whether a rollback can use it, why not, and the record it went back to |
+
+A `deploy` exits 1 when a service, image, config, secret or environment variable is not what the
+stack file says, also if every service is healthy.
 
 No value of an environment variable or a secret is in it, and no hash of one. A record is only
 `restorable` after every service was compared with the stack file. Before a deploy, `stackctl`

@@ -33,6 +33,7 @@ ARCANE = (
     "ghcr.io/getarcaneapp/manager:v3.4.1"
     "@sha256:8904b5ec1cb0d4721a9d6043ee21fad418434219649f995c055006b6c41448a5"
 )
+REGISTRY = "registry:3@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586"
 BUSYBOX = "busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
 
 
@@ -88,7 +89,7 @@ class Rig:
             "mkdir -p /srv/git && nohup git daemon --base-path=/srv/git --export-all --enable=receive-pack --reuseaddr /srv/git >/dev/null 2>&1 &"
         )
         self.inside(
-            "docker run -d --restart always -p 127.0.0.1:5000:5000 --name registry registry:3 >/dev/null"
+            f"docker run -d --restart always -p 127.0.0.1:5000:5000 --name registry {REGISTRY} >/dev/null"
         )
         env = {
             "ARCANE_APP_URL": f"http://{self.ip}:3552",
@@ -298,6 +299,10 @@ def story(rig: Rig) -> None:
     check(same_but_ids(s.specs(), before), "Docker's own definitions equal the first ones")
     check(first[:12] in s.ctl(0, "status", "probe"), "status names the commit that runs")
 
+    # Arcane answers with 20 entries unless asked for all; a real swarm has far more configs.
+    rig.inside(
+        "for i in $(seq 230); do echo $i | docker config create filler_$i - >/dev/null; done"
+    )
     print("\n== the same image with another config, whose old version was deleted since")
     s.commit(web(build1, 3, relay=True), "three")
     s.ctl(0, "deploy", "probe")
@@ -371,8 +376,11 @@ def story(rig: Rig) -> None:
 
     print("\n== git's own message")
     s.git("remote", "set-url", "origin", f"git://user:hidden@{rig.ip}/gone.git")
+    now = s.served()
     said = s.ctl(1, "deploy", "probe")
     check("ABORT: APIARY: cannot ask for branch main" in said and "hidden" not in said, "one line")
+    s.ctl(0, "rollback", "probe", "--to", "1")
+    check(s.served() == "fivebuild1" != now, "a rollback needs no origin")
     log = (rig.tmp / "state/record.log").read_text()
     print("".join(f"    {line}\n" for line in log.splitlines()[-4:]), end="")
     check("action=deploy target=probe account=" in log, "every action is logged with its account")

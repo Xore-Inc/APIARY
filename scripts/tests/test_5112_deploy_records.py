@@ -323,6 +323,28 @@ class RecordTest(Case):
         self.assertFalse([t for t in stored if "do-not-keep-me" in t])
         self.assertTrue([t for t in stored if '"schema":1' in t])
 
+    def test_a_value_that_differs_is_named_but_not_shown(self):
+        self.deploy(stack(A))
+        self.home.commit(stack(B, env="wanted-value"))
+
+        real = self.swarm.deploy
+
+        def deploy(name, text):
+            real(name, text)
+            for service in self.swarm.services.values():
+                service["spec"]["Labels"] = {"note": "running-value"}
+                container = service["spec"]["TaskTemplate"]["ContainerSpec"]
+                container["Env"] = ["MODE=running-value"]
+                container["Args"] = ["--key=running-value"]
+
+        with mock.patch.object(self.swarm, "deploy", deploy):
+            self.assertEqual(self.run_ctl("deploy", "probe"), 1)
+        last = self.records()[-1]
+        self.assertIn("MODE", last["why"])
+        for text in (json.dumps(last), " ".join(self.said), self.out.getvalue()):
+            self.assertNotIn("running-value", text)
+            self.assertNotIn("wanted-value", text)
+
     def test_a_push_between_preparation_and_sync_is_never_a_good_version(self):
         self.deploy(stack(A))
         self.home.commit(stack(B))
@@ -502,6 +524,13 @@ class RollbackTest(Case):
         self.assertEqual(self.run_ctl("rollback", "probe", "--timeout", "30"), 1)
         self.assertIn("probe_web=missing", " ".join(self.said))
         self.assertFalse(self.records()[-1]["restorable"])
+
+    def test_it_needs_no_origin(self):
+        self.deploy(stack(A))
+        self.deploy(stack(B))
+        self.home.git("remote", "set-url", "origin", "/nowhere/x.git")
+        self.assertEqual(self.run_ctl("rollback", "probe"), 0, self.said)
+        self.assertEqual(self.swarm.image(), A)
 
     def test_dry_run_changes_nothing(self):
         self.deploy(stack(A))
@@ -729,6 +758,25 @@ class FollowTest(Case):
         with self.assertRaisesRegex(stackctl.Abort, "--follow"):
             stackctl.choose_branch("another", "apiary", syncs, None)
         self.assertEqual(stackctl.choose_branch("probe", "apiary", syncs, None), "main")
+
+
+class WholeListTest(unittest.TestCase):
+    def test_a_list_is_read_whole_or_not_used(self):
+        api, rows = stackctl.Arcane.__new__(stackctl.Arcane), [{"id": str(i)} for i in range(250)]
+        paths, limit = [], None
+
+        def call(_method, path, *_):
+            paths.append(path)
+            page = rows[:limit]
+            more = len(page) < len(rows)
+            return {"data": page, "pagination": {"totalItems": len(rows), "hasNextPage": more}}
+
+        api.call = call
+        self.assertEqual(api.paged("/x"), rows)
+        self.assertEqual(paths, ["/x?limit=-1&includeTotal=true"], "one request, so no gap")
+        limit = 100
+        with self.assertRaisesRegex(stackctl.Abort, "not all of them"):
+            api.paged("/x")
 
 
 class GitMessageTest(Case):

@@ -122,7 +122,9 @@ class Rendering(unittest.TestCase):
         nodes = {**NODES, "role=manager": ["supermicro", "precision"]}
         both = {**port("a", 5), "node": "role=manager & sensor=true"}
         self.assertEqual(am.guard_rows({"m": module(both)}, nodes), ["# a", "tcp 5"])
-        for where in ("zone=x", "sensor=true & zone=x", ""):
+        anywhere = {"m": module({**both, "node": ""})}
+        self.assertEqual(am.guard_rows(anywhere, nodes), ["# a", "tcp 5"])
+        for where in ("zone=x", "sensor=true & zone=x"):
             with self.assertRaisesRegex(am.Problem, "does not say which hosts"):
                 am.guard_rows({"m": module({**both, "node": where})}, nodes)
 

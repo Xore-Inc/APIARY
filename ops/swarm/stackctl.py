@@ -160,23 +160,19 @@ class Arcane:
         return json.loads(raw) if raw else {}
 
     def paged(self, path: str) -> list[dict]:
-        out: list[dict] = []
-        start = 0
-        while True:
-            sep = "&" if "?" in path else "?"
-            page = self.call("GET", f"{path}{sep}limit=100&start={start}&includeTotal=true")
-            rows = page.get("data") or []
-            out += rows
-            pagination = page.get("pagination") or {}
-            total = pagination.get("totalItems")
-            start += len(rows)
-            # Arcane v3 sends hasNextPage; totalItems is -1 on some lists
-            # unless includeTotal=true is passed (sent above).
-            if "hasNextPage" in pagination:
-                if not rows or not pagination["hasNextPage"]:
-                    return out
-            elif not rows or total is None or total < 0 or start >= total:
-                return out
+        """A whole list, in one answer (limit=-1; the default is 20 rows).
+
+        Reading page after page could miss an entry when another one comes or goes in between,
+        and a config or record that isn't seen counts as gone.
+        """
+        sep = "&" if "?" in path else "?"
+        page = self.call("GET", f"{path}{sep}limit=-1&includeTotal=true")
+        rows, pagination = page.get("data") or [], page.get("pagination") or {}
+        if pagination.get("hasNextPage") or (pagination.get("totalItems") or 0) > len(rows):
+            raise Abort(
+                f"{path}: Arcane answered with {len(rows)} entries, which is not all of them"
+            )
+        return rows
 
     # -- gitops --------------------------------------------------------------
     def syncs(self) -> list[dict]:
@@ -492,7 +488,7 @@ def stack_configs(
 
 
 def config_list(api: Arcane) -> list[dict]:
-    # Paged: the list answers 20 rows by default, so an unpaged call missed
+    # paged(): the list answers 20 rows by default, so a plain call missed
     # every config past the 20th and push_configs tried to create one that
     # already existed (409 on vps-suricata_threshold_config_v1, #4921).
     return api.paged("/agents/{env}/swarm/configs")

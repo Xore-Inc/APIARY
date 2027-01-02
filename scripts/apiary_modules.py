@@ -112,10 +112,13 @@ def set_region(text: str, region: str, body: list[str]) -> str:
 
 def hosts_of(where: str, nodes: dict[str, list[str]]) -> set[str]:
     """The hosts of a port's `node` (apiary-build's platform_file.py): a name, or rules with "=",
-    which modules/nodes.json has to know. Guessing would leave a port out of the guard's list."""
+    which modules/nodes.json has to know. Guessing would leave a port out of the guard's list.
+    Empty means a port that can be open on any host."""
+    if not where:
+        return {host for hosts in nodes.values() for host in hosts}
     found: list[set[str]] = []
     for part in where.split(" & "):
-        if not part or ("=" in part and not nodes.get(part)):
+        if "=" in part and not nodes.get(part):
             raise Problem(f"modules/nodes.json does not say which hosts {part!r} means")
         found.append(set(nodes[part]) if "=" in part else {part})
     return set.intersection(*found)
