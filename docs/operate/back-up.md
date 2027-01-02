@@ -44,6 +44,7 @@ Do this before you replace a disk, reinstall a host or change accounts. To see w
 | `homeserver/etc-apiary-rules-publish/` | Catalogue and deny list of the rules publisher, without its token |
 | `homeserver/keycloak/` | All accounts, as a database dump |
 | `homeserver/es-operator-state/` | What people entered in the dashboard, see below |
+| `homeserver/sensor-settings/` | Private settings of the sensors |
 | `homeserver/volumes/` | Dashboard state, Arcane, EveBox, canarytokens |
 | `homeserver/wireguard/`, `vps/wireguard/` | The keys of the tunnel |
 | `homeserver/technitium/`, `homeserver/technitium-stack/` | Settings and zones of the DNS server, and its Compose file |
@@ -53,7 +54,7 @@ Do this before you replace a disk, reinstall a host or change accounts. To see w
 
 `MANIFEST.txt` in the archive says whether it is complete, and which Swarm secrets it lacks. Those belong to jobs that weren't running.
 
-If something important is missing, the archive is still written, but the run fails and names it. That covers the installer's answers, the settings, `/etc/apiary`, the Swarm secrets, the tunnel keys, the accounts, the dashboard entries and the runbooks of the other repositories.
+If something important is missing, the archive is still written, but the run fails and names it. That covers the installer's answers, the settings, `/etc/apiary`, the Swarm secrets, the tunnel keys, the accounts, the dashboard entries, the sensors' settings, the volumes, the list of owners and the runbooks of the other repositories.
 
 ### What people entered in the dashboard
 

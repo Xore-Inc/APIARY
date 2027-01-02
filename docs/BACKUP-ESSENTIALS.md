@@ -24,7 +24,8 @@ example is #3708).
 | `homeserver/secrets/` | secret files kept beside a stack rather than in its `.env` |
 | `homeserver/wireguard/` | `wg0.conf` including the private key |
 | `homeserver/etc-apiary/` | everything in `/etc/apiary` except old `.bak` copies: service identities, Elasticsearch users and CA, feed keys, sandbox keys, firewall lists (since 2026-12-22, #5105). To put it back, set the owners from `owners.txt` first (next row), then `tar -C homeserver/etc-apiary -cf - . \| tar -C /etc/apiary -xpf -`, as root |
-| `homeserver/owners.txt`, `vps/owners.txt` | mode, owner and path of every file, because the archive itself doesn't keep owners. As root: `. repo/scripts/lib/backup-collect.sh; restore_owners homeserver` |
+| `homeserver/owners.txt`, `vps/owners.txt` | mode, owner and path of every file, because the archive itself doesn't keep owners. As root: `. repo/scripts/lib/backup-collect.sh; restore_owners homeserver`. It fails when an entry is missing or can't be set |
+| `homeserver/sensor-settings/` | private settings of the sensors: the folders below `/opt/stacks/apiary/state` that a service of a `sensor-*` stack mounts read-only, also one at 0 replicas (#5355). `sensor-settings.names` is the list of them |
 | `homeserver/etc-apiary-rules-publish/` | `/etc/apiary-rules-publish` without its token: the rules publisher's catalogue and deny list, which exist only there (#5329) |
 | `homeserver/backend-tls/` | the backend's certificate authority and certificates, for `/etc/apiary/backend-tls` and `backend-tls-ca` |
 | `homeserver/swarm-secrets/`, `vps/swarm-secrets/` | the values of the Swarm secrets, one file each, named like the secret. `MANIFEST.txt` lists those no running service used, which aren't in it |
@@ -124,7 +125,10 @@ into `homeserver/es-operator-state/` (and, from the on-host copy,
 Each export writes its own `MANIFEST.txt` beside the documents, one row per
 ledger index with the document count and size, and `absent`/`failed` for
 anything it did not capture — so a truncated or unreachable cluster is visible
-in the archive rather than looking like a clean run. Sizes are kilobytes per
+in the archive rather than looking like a clean run. Every page has to be a
+complete answer (no timeout, every shard, the exact number of documents);
+otherwise that index is `failed`, leaves no documents file, and the others go
+on (#5624). Sizes are kilobytes per
 index, except the acknowledged alerts (56 MiB, 7 MB compressed, on 25 December);
 `ES_MAX_INDEX_BYTES` (170 MiB of uncompressed documents by default) caps any single index, and an
 index that hits the cap is truncated *between documents* and flagged
@@ -167,6 +171,7 @@ of the script from main:
 ```bash
 sudo python3 -I es-operator-state-backup.py --list
 sudo python3 -I es-operator-state-backup.py --dest /tmp/es-state
+sudo python3 -I es-operator-state-backup.py --verify /tmp/es-state   # whole? needs no cluster
 ```
 
 ## Where it goes
@@ -255,8 +260,11 @@ re-run with `CONFIRM_NEW_PASSPHRASE=1` to accept minting a fresh one.
 [`scripts/backup-restore-test.sh`](../scripts/backup-restore-test.sh) every
 quarter; a failure opens an alarm. On the homeserver it decrypts the newest
 archive into a private folder in memory, checks every part (checksum, required
-folders, keys, certificates, volume archives, operator documents), loads the
-identity database into a throwaway server without a network, and removes both.
+folders, keys, certificates, volume archives, the sensors' settings, owners and
+modes after setting them back), reads the operator documents the way a restore
+does, and loads the identity database into a throwaway server without a network.
+It removes both at the end, only what it made itself, and fails when one of them
+stays or can't be checked.
 Nothing leaves the server; the output is counts and names of checks. Run it by
 hand after a change to the backup:
 
@@ -284,6 +292,16 @@ and what was missing.
 | WireGuard keys | `homeserver/wireguard/` | the homeserver's peer record on the VPS is valid only with this key |
 | host keys and identities | `homeserver/etc-apiary/` | made on the host, exist nowhere else |
 | Swarm secrets | `homeserver/swarm-secrets/` | Docker never gives a secret's value back |
+| sensors' private settings | every folder in `homeserver/sensor-settings.names` | exist on that host only; without them a sensor keeps its ports closed |
+| volumes | every archive in `homeserver/volumes.names`, whole | Arcane's definitions, canarytokens, dashboard state |
+| owner lists | `homeserver/owners.txt`, `vps/owners.txt` | every collected file is on them, or a restore gets its owner wrong |
+
+The operator-state export is read the way a restore reads it, not just looked
+for. The two lists of names come from the host: an empty or missing one is a
+failure too, never "nothing to do". Sensor settings that the last archive had
+and no stack uses any more are a warning, because an add-on can be removed on
+purpose; the backup host keeps that list in
+`~/.local/state/apiary/sensor-settings.names`.
 
 The checks run on the collected tree, not on the remote side's own messages, so
 a collector that logs and carries on cannot produce a "successful" archive
@@ -480,6 +498,11 @@ repository — `install-homeserver.conf.example` carries only placeholders.
    (`honeypot-arcane_arcane-data`) **before** the first Arcane start. Volumes
    made this way carry no Compose labels, so Compose later warns `already
    exists but was not created by Docker Compose`; that is harmless.
+   **Sensor settings**, before any sensor starts, as root and after
+   `restore_owners homeserver`:
+   ```bash
+   cp -a homeserver/sensor-settings/* /opt/stacks/apiary/state/
+   ```
 6. **Technitium DNS.** `homeserver/technitium/*` back into the stack's
    `config/`, and `homeserver/technitium-stack/*` into the stack's folder. Query logs and stats DBs are not in the archive by design —
    they rebuild themselves as the server runs. Re-apply the admin password
@@ -495,8 +518,11 @@ repository — `install-homeserver.conf.example` carries only placeholders.
      --restore homeserver/es-operator-state
    ```
    It creates each index from its exported mapping, bulk-indexes the
-   documents, and refreshes. It refuses a bulk body it cannot parse rather
-   than half-restoring an index, and it leaves an existing index alone
+   documents, and refreshes. It compares the answer with every document it
+   sent, and names the first one that isn't confirmed. It refuses a bulk body it
+   cannot parse, or that doesn't have the number of documents the manifest says,
+   rather than half-restoring an index. An index whose export was cut off or
+   failed makes it exit 1. And it leaves an existing index alone
    apart from the documents named in the file — so running it against a live
    cluster is safe, but there is no reason to. Rehearse it with
    `--into 'check-{index}'` first, which writes scratch indices you can count
