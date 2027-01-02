@@ -22,7 +22,10 @@ rule=${PCAP_SYNC_RULE:-/etc/pcap-sync/pcap-recording.ere}
 heartbeat=$work/.pcap-sync-heartbeat
 
 # An empty rule file would match every name.
-[ -s "$rule" ] || { echo "pcap-sync: no rule file $rule" >&2; exit 1; }
+if [ ! -s "$rule" ]; then
+  echo "pcap-sync: no rule file $rule" >&2
+  exit 1
+fi
 
 # The recordings in folder $1, oldest first by the time in the name
 # (seconds, then microseconds). Status 1: the folder cannot be read.
