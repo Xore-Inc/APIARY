@@ -166,7 +166,11 @@ class RecorderTest(unittest.TestCase):
     def test_a_timer_without_a_next_run_counts_as_down(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "units.txt").write_text("a.service\nb.service\nc.service\n")
-            states = {"a.timer": ("active", "elapsed"), "b.timer": ("active", "waiting"), "c.timer": ("active", "running")}
+            states = {
+                "a.timer": ("active", "elapsed"),
+                "b.timer": ("active", "waiting"),
+                "c.timer": ("active", "running"),
+            }
 
             def show(unit, *props):
                 active, sub = states[unit]
