@@ -51,9 +51,18 @@ and the Arcane API key (only needed to list the syncs) is read from
 `ARCANE_API_KEY_FILE` and handed to curl on stdin through ssh, never on a
 command line.
 
+Only a complete run closes the alarm
+----------------------------------
+A run that did not look at everything (a list that could not be read,
+`--vps-only`, `--no-host-files`, `--ignore`) names the gap and leaves the alarm
+open (scripts/lib/watch_outcome.py). A state is reported unless it is the one
+the newest report of our own already says, so one that comes back is reported
+again.
+
 Exit status: 0 nothing drifted, 1 drift (or a watched file that could not be
 read: a broken check is never reported as a healthy one), 2 the check could not
-see everything it should (the Arcane list failed) or could not run at all. With `--dry-run` nothing is written to GitHub.
+see everything it should (a list could not be read) or could not run at all.
+With `--dry-run` nothing is written to GitHub.
 
 Run by `apiary-live-file-drift-check.timer` on the backup host
 (`scripts/install-live-file-drift-check.sh`), which has ssh to both hosts and a
@@ -65,6 +74,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -86,10 +96,25 @@ ARCANE_KEY_FILE = os.environ.get(
     "ARCANE_API_KEY_FILE", str(Path.home() / ".config/apiary/arcane-api-key")
 )
 MARKER = "live-file-drift-set:"
+MARKED = re.compile(re.escape(MARKER) + r"[0-9a-f]{16}")
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
 # The repository is public: anyone can open an issue or comment on one. Only
 # these authors are ever read. Same set as scripts/main-health-watch.py.
 TRUSTED_LOGINS = frozenset({"xore", "xore-agent", "github-actions"})
+
+
+def _load_watch_outcome():
+    """lib/watch_outcome.py in a checkout, beside this file where it is installed."""
+    here = Path(__file__).resolve().parent
+    places = (here / "lib" / "watch_outcome.py", here / "watch_outcome.py")
+    path = next((p for p in places if p.is_file()), places[0])
+    spec = importlib.util.spec_from_file_location("watch_outcome", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+watch_outcome = _load_watch_outcome()
 
 
 @dataclass
@@ -490,16 +515,18 @@ def sweep(watches: list[Watch], grace_hours: float, now: datetime) -> list[Resul
 # --- the report ------------------------------------------------------------
 
 
-def drift_set(results: list[Result]) -> str:
+def drift_set(results: list[Result], gaps: list[str] | tuple[str, ...] = ()) -> str:
     keys = sorted(
         f"{r.watch.host}/{r.watch.name}:{r.state}:{r.live_sha[:12]}:{r.repo_sha[:12]}"
         for r in results
         if r.state in ("drift", "unreadable")
-    )
+    ) + sorted(f"not checked:{gap}" for gap in gaps)
     return hashlib.sha1("\n".join(keys).encode(), usedforsecurity=False).hexdigest()[:16]
 
 
-def render(results: list[Result], grace_hours: float, host: str) -> str:
+def render(
+    results: list[Result], grace_hours: float, host: str, gaps: list[str] | tuple[str, ...] = ()
+) -> str:
     drifted = [r for r in results if r.state == "drift"]
     broken = [r for r in results if r.state == "unreadable"]
     pending = [r for r in results if r.state == "pending"]
@@ -532,6 +559,9 @@ def render(results: list[Result], grace_hours: float, host: str) -> str:
                 f"{r.live_bytes} `{r.live_sha[:12]}` | {r.repo_bytes} `{r.repo_sha[:12]}` | {r.changed_lines} | {r.repo_changed or '?'} |"
             )
 
+    if gaps:
+        lines.extend(["", "### Not checked (no all-clear from this run)", ""])
+        lines.extend(f"- {gap}" for gap in gaps)
     table("Drifted", drifted)
     if broken:
         lines.extend(["", "### Unreadable (a check that cannot read is not a healthy check)", ""])
@@ -546,9 +576,9 @@ def render(results: list[Result], grace_hours: float, host: str) -> str:
             "To clear: decide per file which side is right. Repo behind live: port the live change through a PR. Live behind repo: "
             "a merge installs nothing on a host, so deploy it, with a timestamped backup. An installed script or unit: run, from an "
             "up-to-date checkout (a module's file: a checkout of the commit in `modules/lock.json`), the installer that names it (`git grep -l <file name> -- '*install*.sh'`), then start its unit once. "
-            "A stack file: Arcane git sync. The VPS file: copy it. The next run closes this issue when nothing drifts.",
+            "A stack file: Arcane git sync. The VPS file: copy it. The next complete run closes this issue when nothing drifts.",
             "",
-            f"<!-- {MARKER}{drift_set(results)} -->",
+            f"<!-- {MARKER}{drift_set(results, gaps)} -->",
         ]
     )
     return "\n".join(lines)
@@ -561,7 +591,33 @@ def gh(*args: str) -> str:
     return done.stdout
 
 
-def publish(repo: str, results: list[Result], body: str, host: str) -> None:
+def last_reported(repo: str, issue: dict) -> str | None:
+    """The marker of the newest report of our own, in the issue body or a comment."""
+    lines = gh(
+        "api",
+        "--paginate",
+        f"repos/{repo}/issues/{issue['number']}/comments?per_page=100",
+        "--jq",
+        ".[] | {body, createdAt: .created_at, author: {login: .user.login}} | @json",
+    ).splitlines()
+    entries = [issue] + [json.loads(line) for line in lines if line.strip()]
+    marked = [
+        (entry.get("createdAt") or "", found[-1])
+        for entry in entries
+        if is_ours(entry) and (found := MARKED.findall(entry.get("body") or ""))
+    ]
+    return sorted(marked, key=lambda m: m[0])[-1][1] if marked else None
+
+
+def publish(
+    repo: str,
+    results: list[Result],
+    body: str,
+    host: str,
+    failed: list[str] | tuple[str, ...] = (),
+    skipped: list[str] | tuple[str, ...] = (),
+) -> None:
+    """`failed`: sources that could not be read. `skipped`: left out on request."""
     run(
         [
             "gh",
@@ -586,12 +642,13 @@ def publish(repo: str, results: list[Result], body: str, host: str) -> None:
         "--label",
         LABEL,
         "--json",
-        "number,author,body,comments",
+        "number,author,body,createdAt",
     ).strip()
     issues = [issue for issue in json.loads(existing or "[]") if is_ours(issue)]
-    marker_now = f"{MARKER}{drift_set(results)}"
+    gaps = [*failed, *skipped]
+    marker_now = f"{MARKER}{drift_set(results, gaps)}"
     problems = [r for r in results if r.state in ("drift", "unreadable")]
-    if not problems:
+    if watch_outcome.outcome(problems, gaps) == watch_outcome.OK:
         for issue in issues:
             gh(
                 "issue",
@@ -607,18 +664,22 @@ def publish(repo: str, results: list[Result], body: str, host: str) -> None:
         return
     if issues:
         issue = issues[0]
-        texts = [issue.get("body", "")] + [
-            c.get("body", "") for c in issue.get("comments", []) if is_ours(c)
-        ]
-        if marker_now in "\n".join(texts):
-            print(f"issue #{issue['number']} already reports exactly this drift")
+        if last_reported(repo, issue) == marker_now:
+            print(f"issue #{issue['number']} already reports exactly this state")
             return
         with open_body(body) as path:
             gh("issue", "comment", str(issue["number"]), "-R", repo, "--body-file", path)
         print(f"appended to live-file-drift-alarm issue #{issue['number']}")
         return
+    if not problems and not failed:
+        print("nothing wrong in what was checked; no alarm open, none opened for a narrowed run")
+        return
     names = ", ".join(sorted({r.watch.name for r in problems}))
-    title = f"ops: live compose drift from the repo ({len(problems)} file(s): {names})"[:240]
+    title = (
+        f"ops: live compose drift from the repo ({len(problems)} file(s): {names})"[:240]
+        if problems
+        else "ops: live compose drift check could not check everything"
+    )
     with open_body(body) as path:
         gh(
             "issue",
@@ -677,7 +738,12 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     watches = static_watches(args.repo)
-    blind = False
+    failed: list[str] = []
+    skipped: list[str] = []
+    if args.vps_only:
+        skipped.append("homeserver stacks and installed host files (--vps-only)")
+    elif args.no_host_files:
+        skipped.append("installed host files (--no-host-files)")
     if not args.vps_only:
         try:
             watches += watches_from_syncs(fetch_syncs(), args.repo)
@@ -685,21 +751,24 @@ def main(argv: list[str] | None = None) -> int:
             # Still check the VPS; a run that could not see the homeserver
             # stacks says so and exits non-zero rather than reading as healthy.
             print(f"homeserver stacks not checked: {error}", file=sys.stderr)
-            blind = True
+            failed.append("homeserver stacks: their list could not be read")
     if not args.vps_only and not args.no_host_files:
         try:
             watches += host_file_watches(args.repo)
         except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
             print(f"host files not checked: {error}", file=sys.stderr)
-            blind = True
+            failed.append("installed host files: their list could not be read")
     ignored = {n.strip() for n in args.ignore.split(",") if n.strip()}
+    left_out = sorted({w.name for w in watches if w.name in ignored})
+    if left_out:
+        skipped.append(f"on the ignore list: {', '.join(left_out)}")
     watches = [w for w in watches if w.name not in ignored]
     if not watches:
         fail("nothing to watch")
 
     host = os.uname().nodename
     results = sweep(watches, args.grace_hours, datetime.now(UTC))
-    body = render(results, args.grace_hours, host)
+    body = render(results, args.grace_hours, host, [*failed, *skipped])
     drifted = [r for r in results if r.state in ("drift", "unreadable")]
     for r in results:
         if r.state != "same":
@@ -714,10 +783,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print("\n" + body)
     else:
-        publish(args.repo, results, body, host)
+        publish(args.repo, results, body, host, failed, skipped)
     if drifted:
         return 1
-    return 2 if blind else 0
+    return 2 if failed else 0
 
 
 if __name__ == "__main__":
