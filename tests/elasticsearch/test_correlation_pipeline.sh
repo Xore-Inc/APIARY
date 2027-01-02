@@ -165,5 +165,43 @@ check(get(cowrie, "apiary.enrichment.attack_version") == "test" and get(suri, "a
 check(all(get(d, "apiary.enrichment.schema") == 1 for d in docs), "every record carries the pipeline schema marker")
 check(all("_apiary_tmp" not in d for d in docs), "no working fields are left behind")
 PY
+# #5521: a lookup answer past its expiry is not put on a new event, whatever it
+# says. A feed row and an answer without an expiry are unchanged.
+cat >"$tmp/reputation.ndjson" <<'JSON'
+{"index":{"_index":"apiary-knowledge-reputation-v1","_id":"abuseipdb:203.0.113.9"}}
+{"source":"abuseipdb","indicator":"203.0.113.9","indicator_type":"ip","found":true,"verdict":"malicious","looked_up_at":"2020-01-01T00:00:00Z","expires_at":"2020-01-02T00:00:00Z"}
+{"index":{"_index":"apiary-knowledge-reputation-v1","_id":"greynoise:203.0.113.9"}}
+{"source":"greynoise","indicator":"203.0.113.9","indicator_type":"ip","found":true,"verdict":"suspicious","looked_up_at":"2020-01-01T00:00:00Z","expires_at":"2099-01-01T00:00:00Z"}
+{"index":{"_index":"apiary-knowledge-reputation-v1","_id":"internetdb:203.0.113.9"}}
+{"source":"internetdb","indicator":"203.0.113.9","indicator_type":"ip","found":true,"verdict":"benign","looked_up_at":"2020-01-01T00:00:00Z"}
+{"index":{"_index":"apiary-knowledge-reputation-v1","_id":"otx:203.0.113.10"}}
+{"source":"otx","indicator":"203.0.113.10","indicator_type":"ip","found":true,"verdict":"benign","looked_up_at":"2020-01-01T00:00:00Z","expires_at":"2020-01-02T00:00:00Z"}
+{"index":{"_index":"apiary-knowledge-reputation-v1","_id":"virustotal:203.0.113.10"}}
+{"source":"virustotal","indicator":"203.0.113.10","indicator_type":"ip","found":true,"verdict":"malicious","looked_up_at":"2020-01-01T00:00:00Z","expires_at":"2020-01-02T00:00:00Z"}
+JSON
+curl -fsS -X POST "$es_url/_bulk?refresh=true" -H 'Content-Type: application/x-ndjson' --data-binary "@$tmp/reputation.ndjson" | grep -q '"errors":false' ||
+  fail "reputation rows did not load"
+curl -fsS "$es_url/_ingest/pipeline/apiary-reputation-enrich" |
+  python3 -c 'import json,sys; print("\n".join(sorted({p["enrich"]["policy_name"] for p in json.load(sys.stdin)["apiary-reputation-enrich"]["processors"] if "enrich" in p})))' >"$tmp/policies"
+while read -r p; do
+  curl -fsS -X POST "$es_url/_enrich/policy/$p/_execute?wait_for_completion=true" >/dev/null || fail "enrich policy $p did not execute"
+done <"$tmp/policies"
+curl -fsS -X POST "$es_url/_ingest/pipeline/apiary-reputation-enrich/_simulate" -H 'Content-Type: application/json' \
+  -d '{"docs": [{"_source": {"source": {"ip": "203.0.113.9"}}}, {"_source": {"source": {"ip": "203.0.113.10"}}}]}' >"$tmp/rep.json" ||
+  fail "reputation simulate failed"
+python3 - "$tmp/rep.json" <<'PY' || exit 1
+import json, sys
+docs = [d["doc"]["_source"] for d in json.load(open(sys.argv[1]))["docs"]]
+def check(ok, label, detail=""):
+    if not ok:
+        print(f"FAIL: {label} {detail}", file=sys.stderr); sys.exit(1)
+    print(f"ok - {label}")
+mixed, old = docs
+names = sorted(e["feed"]["name"] for e in mixed.get("threat", {}).get("enrichments", []))
+check(names == ["greynoise", "internetdb"], "only answers that are not past their expiry are tagged", str(names))
+check(mixed["apiary"]["reputation"] == {"level": "suspicious", "sources": ["greynoise", "internetdb"], "count": 2}, "an expired answer gives no level", str(mixed.get("apiary")))
+check("threat" not in old and "reputation" not in old.get("apiary", {}), "an event with only expired answers gets no tag", json.dumps(old))
+check(all("_apiary_rep" not in d for d in docs), "no working fields are left behind")
+PY
 echo
 echo "all correlation pipeline tests passed"

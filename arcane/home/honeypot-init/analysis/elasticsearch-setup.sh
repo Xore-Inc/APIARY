@@ -369,11 +369,13 @@ for rep_policy in "apiary-ioc-ip-v1:range:network" "apiary-ioc-sha256-v1:match:s
   fi
   curl -fsS -X POST "$es_url/_enrich/policy/$rep_name/_execute?wait_for_completion=true" >/dev/null
 done
-if ! curl -fs "$es_url/_enrich/policy/apiary-reputation-v1" | grep -q '"apiary-reputation-v1"'; then
-  curl -fsS -X PUT "$es_url/_enrich/policy/apiary-reputation-v1" -H 'Content-Type: application/json' \
-    --data-binary '{"match": {"indices": "apiary-knowledge-reputation-v1", "match_field": "indicator", "enrich_fields": ["source", "indicator_type", "found", "verdict", "score", "summary", "tags", "malware", "pulse_ids", "pulse_names", "source_version", "looked_up_at", "reference"], "query": {"term": {"found": true}}}}' >/dev/null
+# v2 (#5521) carries expires_at: the snapshot ages between two executions, so
+# the pipeline compares it at ingest. v1 stays where it exists, unused.
+if ! curl -fs "$es_url/_enrich/policy/apiary-reputation-v2" | grep -q '"apiary-reputation-v2"'; then
+  curl -fsS -X PUT "$es_url/_enrich/policy/apiary-reputation-v2" -H 'Content-Type: application/json' \
+    --data-binary '{"match": {"indices": "apiary-knowledge-reputation-v1", "match_field": "indicator", "enrich_fields": ["source", "indicator_type", "found", "verdict", "score", "summary", "tags", "malware", "pulse_ids", "pulse_names", "source_version", "looked_up_at", "expires_at", "reference"], "query": {"term": {"found": true}}}}' >/dev/null
 fi
-curl -fsS -X POST "$es_url/_enrich/policy/apiary-reputation-v1/_execute?wait_for_completion=true" >/dev/null
+curl -fsS -X POST "$es_url/_enrich/policy/apiary-reputation-v2/_execute?wait_for_completion=true" >/dev/null
 
 # 3. The correlation fields every telemetry family carries, as one component
 # template the event templates below compose. session.id is the cross-family
@@ -570,6 +572,8 @@ curl -fsS -X PUT "$es_url/_ingest/pipeline/apiary-threat-enrich" \
 # (__ES_HOME_NET_JSON__ and the public address) is never tagged. The pipeline
 # is called by geoip-honeypot with ignore_failure: an enrichment problem never
 # costs an event. Re-running it recomputes the fields from the current tables.
+# A lookup answer past its expiry at ingest is left out, whatever it says
+# (#5521); the reputation pages still show it from the current tables.
 # Placeholders are substituted like geoip-honeypot's.
 reputation_pipeline_body="$(cat <<'JSON'
 {
@@ -581,6 +585,14 @@ reputation_pipeline_body="$(cat <<'JSON'
         "tag": "reputation-candidates",
         "params": {"home_net": __ES_HOME_NET_JSON__, "public_ip": "__ES_PUBLIC_IP__"},
         "source": "List ranges_of(def p) { List out = new ArrayList(); for (def e : p.home_net) { if (e.toString().contains('/')) { try { out.add(new CIDR(e.toString())); } catch (Exception x) {} } } return out; } boolean is_ours(String ip, def p, List ranges) { if (ip == null || ip == '') return false; if (ip.toLowerCase().startsWith('::ffff:') && ip.contains('.')) ip = ip.substring(7); if (ip == p.public_ip || p.home_net.contains(ip)) return true; for (CIDR range : ranges) { try { if (range.contains(ip)) return true; } catch (Exception x) {} } return false; } Map t = new HashMap(); String ip = null; def s = ctx.source; if (s instanceof Map && s.ip != null) { ip = s.ip.toString(); } if (ip == null && ctx.honeypot instanceof Map && ctx.honeypot.src_ip != null) { ip = ctx.honeypot.src_ip.toString(); } if (is_ours(ip, params, ranges_of(params))) { ip = null; } if (ip != null) { t.put('ip', ip); } def f = ctx.file; if (f instanceof Map && f.hash instanceof Map && f.hash.sha256 != null) { def h = f.hash.sha256; if (h instanceof List) { h = h.size() > 0 ? h.get(0) : null; } if (h != null) { t.put('sha256', h.toString().toLowerCase()); } } def sur = ctx.suricata; if (sur instanceof Map && sur.eve instanceof Map && sur.eve.tls instanceof Map) { def tl = sur.eve.tls; if (tl.ja3 instanceof Map && tl.ja3.hash != null) { t.put('ja3', tl.ja3.hash.toString().toLowerCase()); } if (tl.fingerprint != null) { t.put('cert', tl.fingerprint.toString().toLowerCase().replace(':', '')); } } if (!t.isEmpty()) { ctx._apiary_rep = t; }"
+      }
+    },
+    {
+      "set": {
+        "tag": "reputation-now",
+        "field": "_apiary_rep.now",
+        "value": "{{{_ingest.timestamp}}}",
+        "if": "ctx._apiary_rep != null"
       }
     },
     {
@@ -598,7 +610,7 @@ reputation_pipeline_body="$(cat <<'JSON'
     {
       "enrich": {
         "tag": "ip-lookups",
-        "policy_name": "apiary-reputation-v1",
+        "policy_name": "apiary-reputation-v2",
         "field": "_apiary_rep.ip",
         "target_field": "_apiary_rep.ip_rep",
         "max_matches": 16,
@@ -622,7 +634,7 @@ reputation_pipeline_body="$(cat <<'JSON'
     {
       "enrich": {
         "tag": "sha256-lookups",
-        "policy_name": "apiary-reputation-v1",
+        "policy_name": "apiary-reputation-v2",
         "field": "_apiary_rep.sha256",
         "target_field": "_apiary_rep.sha_rep",
         "max_matches": 16,
@@ -659,7 +671,7 @@ reputation_pipeline_body="$(cat <<'JSON'
       "script": {
         "lang": "painless",
         "tag": "reputation-finalize",
-        "source": "List asList(def v) { if (v == null) { return new ArrayList(); } if (v instanceof List) { return v; } List l = new ArrayList(); l.add(v); return l; } int rank(String v) { if (v == 'malicious') { return 3; } if (v == 'suspicious') { return 2; } if (v == 'benign') { return 1; } return 0; } void put(Map m, String k, def v) { if (v != null) { m.put(k, v); } } def t = ctx._apiary_rep; List out = new ArrayList(); int best = 0; TreeSet srcs = new TreeSet(); if (t != null) { List plan = new ArrayList(); plan.add(['ip_ioc', 'ip', 'source.ip', 'feed', 'ip']); plan.add(['ip_rep', 'ip', 'source.ip', 'lookup', 'ip']); plan.add(['sha_ioc', 'sha256', 'file.hash.sha256', 'feed', 'file']); plan.add(['sha_rep', 'sha256', 'file.hash.sha256', 'lookup', 'file']); plan.add(['ja3_ioc', 'ja3', 'suricata.eve.tls.ja3.hash', 'feed', 'ja3-fingerprint']); plan.add(['cert_ioc', 'cert', 'suricata.eve.tls.fingerprint', 'feed', 'x509-certificate']); for (def p : plan) { def hits = asList(t.get(p.get(0))); def atomic = t.get(p.get(1)); String kind = p.get(3); if (atomic == null) { continue; } for (def h : hits) { if (h == null) { continue; } String verdict = h.verdict == null ? 'malicious' : h.verdict.toString(); if (verdict == 'unknown') { continue; } String src = h.source == null ? 'unknown' : h.source.toString(); def ver = kind == 'feed' ? h.ioc_version : h.source_version; Map ind = new HashMap(); ind.put('type', p.get(4)); ind.put('name', atomic); ind.put('provider', src); if (p.get(4) == 'ip') { ind.put('type', atomic.contains(':') ? 'ipv6-addr' : 'ipv4-addr'); ind.put('ip', atomic); } put(ind, 'reference', h.reference); put(ind, 'description', kind == 'feed' ? h.threat : h.summary); if (h.confidence != null) { ind.put('confidence', h.confidence.toString()); } put(ind, 'first_seen', h.first_seen); put(ind, 'last_seen', h.last_seen); List mal = asList(h.malware); if (!mal.isEmpty()) { ind.put('malware', mal); } List pulses = new ArrayList(); if (h.pulse_id != null) { Map pu = new HashMap(); pu.put('id', h.pulse_id); put(pu, 'name', h.pulse_name); pulses.add(pu); } List pids = asList(h.pulse_ids); List pn = asList(h.pulse_names); for (int i = 0; i < pids.size(); i++) { Map pu = new HashMap(); pu.put('id', pids.get(i)); if (i < pn.size()) { pu.put('name', pn.get(i)); } pulses.add(pu); } if (!pulses.isEmpty()) { ind.put('pulse', pulses); } Map mt = new HashMap(); mt.put('atomic', atomic); mt.put('field', p.get(2)); String mi = 'apiary-knowledge-reputation-v1'; if (kind == 'feed') { mi = 'apiary-knowledge-ioc-v1'; } mt.put('index', mi); mt.put('type', 'indicator_match_rule'); Map fd = new HashMap(); fd.put('name', src); put(fd, 'version', ver); fd.put('kind', kind); fd.put('verdict', verdict); put(fd, 'score', h.score); put(fd, 'looked_up_at', h.looked_up_at); Map it = new HashMap(); it.put('indicator', ind); it.put('matched', mt); it.put('feed', fd); out.add(it); srcs.add(src); int rv = rank(verdict); if (rv > best) { best = rv; } } } } if (!out.isEmpty()) { if (ctx.threat == null) { ctx.threat = new HashMap(); } ctx.threat.enrichments = out; if (ctx.apiary == null) { ctx.apiary = new HashMap(); } Map r = new HashMap(); r.put('level', best >= 3 ? 'malicious' : best == 2 ? 'suspicious' : 'benign'); r.put('sources', new ArrayList(srcs)); r.put('count', out.size()); ctx.apiary.reputation = r; } else { if (ctx.threat instanceof Map) { ctx.threat.remove('enrichments'); } if (ctx.apiary instanceof Map) { ctx.apiary.remove('reputation'); } } ctx.remove('_apiary_rep');"
+        "source": "List asList(def v) { if (v == null) { return new ArrayList(); } if (v instanceof List) { return v; } List l = new ArrayList(); l.add(v); return l; } int rank(String v) { if (v == 'malicious') { return 3; } if (v == 'suspicious') { return 2; } if (v == 'benign') { return 1; } return 0; } void put(Map m, String k, def v) { if (v != null) { m.put(k, v); } } def t = ctx._apiary_rep; List out = new ArrayList(); int best = 0; TreeSet srcs = new TreeSet(); if (t != null) { List plan = new ArrayList(); plan.add(['ip_ioc', 'ip', 'source.ip', 'feed', 'ip']); plan.add(['ip_rep', 'ip', 'source.ip', 'lookup', 'ip']); plan.add(['sha_ioc', 'sha256', 'file.hash.sha256', 'feed', 'file']); plan.add(['sha_rep', 'sha256', 'file.hash.sha256', 'lookup', 'file']); plan.add(['ja3_ioc', 'ja3', 'suricata.eve.tls.ja3.hash', 'feed', 'ja3-fingerprint']); plan.add(['cert_ioc', 'cert', 'suricata.eve.tls.fingerprint', 'feed', 'x509-certificate']); for (def p : plan) { def hits = asList(t.get(p.get(0))); def atomic = t.get(p.get(1)); String kind = p.get(3); if (atomic == null) { continue; } for (def h : hits) { if (h == null) { continue; } String verdict = h.verdict == null ? 'malicious' : h.verdict.toString(); if (verdict == 'unknown') { continue; } if (kind == 'lookup' && h.expires_at != null && !ZonedDateTime.parse(h.expires_at.toString()).isAfter(ZonedDateTime.parse(t.now.toString()))) { continue; } String src = h.source == null ? 'unknown' : h.source.toString(); def ver = kind == 'feed' ? h.ioc_version : h.source_version; Map ind = new HashMap(); ind.put('type', p.get(4)); ind.put('name', atomic); ind.put('provider', src); if (p.get(4) == 'ip') { ind.put('type', atomic.contains(':') ? 'ipv6-addr' : 'ipv4-addr'); ind.put('ip', atomic); } put(ind, 'reference', h.reference); put(ind, 'description', kind == 'feed' ? h.threat : h.summary); if (h.confidence != null) { ind.put('confidence', h.confidence.toString()); } put(ind, 'first_seen', h.first_seen); put(ind, 'last_seen', h.last_seen); List mal = asList(h.malware); if (!mal.isEmpty()) { ind.put('malware', mal); } List pulses = new ArrayList(); if (h.pulse_id != null) { Map pu = new HashMap(); pu.put('id', h.pulse_id); put(pu, 'name', h.pulse_name); pulses.add(pu); } List pids = asList(h.pulse_ids); List pn = asList(h.pulse_names); for (int i = 0; i < pids.size(); i++) { Map pu = new HashMap(); pu.put('id', pids.get(i)); if (i < pn.size()) { pu.put('name', pn.get(i)); } pulses.add(pu); } if (!pulses.isEmpty()) { ind.put('pulse', pulses); } Map mt = new HashMap(); mt.put('atomic', atomic); mt.put('field', p.get(2)); String mi = 'apiary-knowledge-reputation-v1'; if (kind == 'feed') { mi = 'apiary-knowledge-ioc-v1'; } mt.put('index', mi); mt.put('type', 'indicator_match_rule'); Map fd = new HashMap(); fd.put('name', src); put(fd, 'version', ver); fd.put('kind', kind); fd.put('verdict', verdict); put(fd, 'score', h.score); put(fd, 'looked_up_at', h.looked_up_at); Map it = new HashMap(); it.put('indicator', ind); it.put('matched', mt); it.put('feed', fd); out.add(it); srcs.add(src); int rv = rank(verdict); if (rv > best) { best = rv; } } } } if (!out.isEmpty()) { if (ctx.threat == null) { ctx.threat = new HashMap(); } ctx.threat.enrichments = out; if (ctx.apiary == null) { ctx.apiary = new HashMap(); } Map r = new HashMap(); r.put('level', best >= 3 ? 'malicious' : best == 2 ? 'suspicious' : 'benign'); r.put('sources', new ArrayList(srcs)); r.put('count', out.size()); ctx.apiary.reputation = r; } else { if (ctx.threat instanceof Map) { ctx.threat.remove('enrichments'); } if (ctx.apiary instanceof Map) { ctx.apiary.remove('reputation'); } } ctx.remove('_apiary_rep');"
       }
     }
   ]
