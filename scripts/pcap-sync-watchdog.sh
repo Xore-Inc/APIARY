@@ -15,9 +15,9 @@
 #
 # pcap-sync is the swarm service elk_pcap-sync (#4806). Swarm itself replaces a
 # stopped or unhealthy task, so the watchdog only forces a new task for the
-# wedged case. There must never be a second copier: Arkime then imports every
-# pcap twice (each `cp` to the final name fires IN_CLOSE_WRITE again), as on
-# 2026-12-20 (#4918).
+# wedged case. There must never be a second copier: on 2026-12-20 two of them
+# made Arkime import every pcap twice (#4918), and each would now remove the
+# other's half-written .part files.
 #
 # It never recreates anything else (that is Arcane's / stackctl's job).
 set -uo pipefail

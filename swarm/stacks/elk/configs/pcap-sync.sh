@@ -116,8 +116,9 @@ copy() { # copy the recording $1, once it is finished
 pass() {
   # Left over from a pass that broke off; there is only one copier.
   rm -f "$dst"/.part.*
-  # Renamed but not announced, e.g. the container stopped in between. A second
-  # announcement is harmless: arkime-capture --skip imports a name once.
+  # Renamed but not announced, e.g. the container stopped in between. Closing an
+  # imported, unchanged recording once more did not import it again on v6.9.3
+  # with --skip (at once, later and after a restart of capture).
   for m in "$dst"/.pending.*; do
     [ -e "$m" ] || continue
     n=log.pcap.${m##*/.pending.}

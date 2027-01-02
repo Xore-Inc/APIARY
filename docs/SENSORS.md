@@ -290,7 +290,7 @@ file seconds after it lands. The copier is
   v6.9.3: a rename or hard link into the folder is not noticed until capture
   restarts). So after the rename the copier opens the final name for appending
   and closes it without writing. A `.pending.<time>` marker covers a stop in
-  between; announcing twice imports once. Neither helper name may contain
+  between; a second such close of the unchanged file did not import it again. Neither helper name may contain
   `log.pcap.`, which Arkime would import.
 
 pcap-sync runs as the swarm service `elk_pcap-sync` (#4806); Swarm replaces a

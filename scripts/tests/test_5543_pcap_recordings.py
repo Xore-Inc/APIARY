@@ -276,22 +276,27 @@ def test_the_healthcheck_of_the_stack_runs_the_copier():
 
 
 @pytest.mark.parametrize("name", RECORDINGS + OTHERS)
-def test_copier_watch_and_watchdog_agree_on_what_a_recording_is(name, tmp_path, copier):
-    wanted = name in RECORDINGS
-
+def test_the_copier_takes_recordings_only(name, copier):
     put(copier.src / name)
     put(copier.src / "log.pcap.1800000000")
     copier.run()
-    assert (name in names(copier.dst)) is wanted
+    assert (name in names(copier.dst)) is (name in RECORDINGS)
 
+
+@pytest.mark.parametrize("name", RECORDINGS + OTHERS)
+def test_the_flow_watch_counts_recordings_only(name, tmp_path):
+    put(tmp_path / name)
+    read = flow.newest_recording(str(tmp_path), flow.re.compile(RULE.read_text().strip()))[0]
+    assert read == ("ok" if name in RECORDINGS else "empty")
+
+
+@pytest.mark.parametrize("name", RECORDINGS + OTHERS)
+def test_the_watchdog_counts_recordings_only(name, tmp_path):
     only = tmp_path / "only"
     only.mkdir()
     put(only / name)
-    seen = flow.newest_recording(str(only), flow.re.compile(RULE.read_text().strip()))
-    assert (seen[0] == "ok") is wanted
-
     out = watchdog(tmp_path, src=only, dst=only)[1]
-    assert ("no recording" not in out) is wanted
+    assert ("no recording" not in out) is (name in RECORDINGS)
 
 
 # The watch over arkime-raw.
