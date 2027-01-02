@@ -73,6 +73,7 @@ LEDGER: dict[str, dict[str, str]] = {
     "ci-queue-stall": {"kind": "creates", "why": "scripts/ci-queue-watch.py"},
     "host-updates": {"kind": "creates", "why": "scripts/host-updates-watch.py"},
     "disk-usage-alarm": {"kind": "creates", "why": "scripts/disk-usage-watch.py"},
+    "sensor-upload-alarm": {"kind": "creates", "why": "scripts/sensor-upload-watch.py"},
     "backup-staleness-alarm": {"kind": "creates", "why": "scripts/backup-staleness-watch.py"},
     "compose-drift-alarm": {"kind": "creates", "why": "scripts/compose-drift-watch.py"},
     "main-red-alarm": {"kind": "creates", "why": "scripts/main-health-watch.py"},

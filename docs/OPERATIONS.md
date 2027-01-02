@@ -822,6 +822,31 @@ Host basics (security updates, file integrity, malware scan, password rules):
 [`ops/ssh/README.md`](../ops/ssh/README.md). When something looks wrong:
 [`INCIDENT-PLAN.md`](INCIDENT-PLAN.md).
 
+## Sensors send too much
+
+Every five minutes `apiary-watch@sensor-upload` adds up what the sensors'
+containers have sent. Above a set amount in several runs in a row it opens a
+`sensor-upload-alarm` issue, which closes itself. Both values are private, in
+`/etc/apiary/sensor-upload.conf` on the homeserver (root:xore 0640):
+`SENSOR_UPLOAD_MAX_MBIT` (5 to 40, above the ceiling) and `SENSOR_UPLOAD_RUNS` (2 to
+6). The ceiling's own rate is `UPLINK_SHARE_KBIT` (500 to 10000) in
+`/etc/apiary/uplink-share.conf` (root 0600), applied with
+`sudo systemctl reload home-uplink-share`. A missing value is named in the unit's
+journal and replaced by one this host makes up and keeps. To see which sensor it is, and whether the ceiling for
+endless answers is in place, on the homeserver:
+
+```bash
+journalctl -u apiary-watch@sensor-upload.service -n 20
+sudo /usr/local/libexec/apiary-home-uplink-share status   # class 1:10 with its rate, one filter per port
+```
+
+- The class is missing: `sudo systemctl restart home-uplink-share.service`.
+- The sensor is in `homeserver-uplink-share.txt` and the class is there: the limit
+  does not match its traffic; compare the filter's port with the published one.
+- Another sensor: give it a limit of its own, or a row in that list, and install it
+  with `sudo ops/firewall/install-host-guards.sh homeserver`. Until then
+  `scripts/honeypot-pause.sh` stops it.
+
 ## Disk space monitoring
 
 `hp-disk-space-monitor` (`arcane/home/honeypot-utilities/analysis/disk-space-check.sh`)

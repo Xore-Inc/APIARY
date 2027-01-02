@@ -21,7 +21,6 @@ BRIDGES = {
     "socat-hp-http": ("http", "proxy", 8081, 19081),
     "socat-hp-snare": ("snare", "proxy", 8082, 19082),
     "socat-hp-canarytokens": ("canarytokens", "proxy", 8083, 19427),
-    "socat-hp-hellpot": ("hellpot", "proxy", 8084, 8090),
     "socat-hp-galah": ("galah", "proxy", 8085, 8890),
     # Traefik reaches this one as tasks.dashboard, so it has no alias (#3869).
     "dashboard": ("dashboard", "dashboard", 8092, 19092),
@@ -71,6 +70,13 @@ class VpsEdgeStackTest(unittest.TestCase):
             self.assertIn(f"00000000:{listen:04X} ", check)
             self.assertIn("/proc/net/tcp", check)
             self.assertNotIn("TCP4:", check)
+
+    def test_the_relay_with_limits_keeps_name_and_ports(self) -> None:
+        svc = ES["hellpot"]
+        self.assertEqual(env(svc)["RULES"], "tcp:8084:10.8.0.2:8090")
+        self.assertEqual(svc["networks"]["proxy"]["aliases"], ["socat-hp-hellpot"])
+        # Reads the listening sockets, never connects (a fake honeypot hit).
+        self.assertEqual(svc["healthcheck"]["test"], ["CMD", "/portbridge", "-healthcheck"])
 
     def test_keycloak_relay_keeps_name_way_out_and_limits(self) -> None:
         svc = ES["keycloak"]

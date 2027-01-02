@@ -5,7 +5,8 @@ gateway, as a stack pinned to the edge node (`node.labels.edge == true`):
 
 | service | was (Compose) | network, alias | forwards to |
 |---|---|---|---|
-| `http`, `snare`, `canarytokens`, `hellpot`, `galah` | `socat-hp-<name>` | `vps-edge_proxy`, `socat-hp-<name>` | `10.8.0.2`, the same ports as before |
+| `http`, `snare`, `canarytokens`, `galah` | `socat-hp-<name>` | `vps-edge_proxy`, `socat-hp-<name>` | `10.8.0.2`, the same ports as before |
+| `hellpot` | `socat-hp-hellpot` | `vps-edge_proxy`, `socat-hp-hellpot` | `10.8.0.2:8090`, through portbridge with the [limits for a slow answer](../vps-portbridge/README.md#limits-for-a-slow-answer) |
 | `keycloak` | `socat-hp-keycloak` | `vps-edge_proxy`, `socat-hp-keycloak` | `10.8.0.2:18080`, as an HTTP relay (below) |
 | `dashboard` | the dashboard bridge | `vps-edge_dashboard`, `tasks.dashboard` | `10.8.0.2:19092` |
 | `canarytokens-dns` | `socat-hp-canarytokens-dns` | host network, UDP6 `:53` | `10.8.0.2:19354` |
