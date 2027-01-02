@@ -190,7 +190,7 @@ does not raise the main-red alarm; it shows as a red scheduled run.
 ## Base-image CVE gate (#3501, #3964)
 
 `.github/workflows/image-security-scan.yml` runs
-`scripts/check-base-image-gate.py` over the base images the repository pulls.
+`scripts/check-base-image-gate.py` over the images the repository pulls.
 The gate is a **no-regression gate with no exemption list**. There is no
 exemption table, no ignore file and no skip list. A finding that upstream has
 not fixed is tracked on #3923, not written off in the repository. A fix the
@@ -200,6 +200,21 @@ required by the same gate.
 It runs `trivy image --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed
 --format json` (trivy 0.76.2, pinned in `scripts/install-trivy.sh`) and counts
 only **fixable** CRITICAL/HIGH rows. Findings are compared by CVE ID.
+
+### What is measured (#5121)
+
+`scripts/list-docker-base-images.py` reads every Dockerfile and Containerfile,
+every Compose file and every Swarm stack file, including the stacks of the module
+repositories at the commit `modules/lock.json` pins. Every image a stack names is
+measured, without a list of names, except:
+
+| image | who scans it |
+|---|---|
+| `ghcr.io/xore-inc/honeypot-*` built by a row of `.github/container-images.yml` or of a module's `.github/images.yml` | the workflow that builds it |
+| `ghcr.io/xore-inc/apiary-website` (private, the gate's token cannot read it) | `Xore-Inc/apiary-website`, its CI |
+
+A `honeypot-*` image that a stack pulls and no row builds is covered by neither.
+It fails the gate with its name, on a pull request and on `main`.
 
 ### Two scopes, one gate (#3923, #3964)
 
