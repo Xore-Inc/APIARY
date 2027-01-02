@@ -744,6 +744,13 @@ for log in mqtt_connect mqtt_publish mqtt_subscribe; do
 done
 pass "Zeek's MQTT logs carry the flow and session keys of their connection (dashboard#574)"
 
+# #4656: port 11211 does not speak HTTP; what Suricata took for a url and a
+# file name there is not stored. Records of other ports and the sensor's own
+# event keep everything.
+python3 "$(dirname "$0")/port_11211_text.py" "$es_url" ||
+  fail "the text of requests to port 11211 is not handled as it should be"
+pass "no request text of port 11211 in Suricata's records, everything else stays (#4656)"
+
 # #3478: the decoy check's own requests are kept in a family of their own; the
 # records it must and must not take are in decoy_check_rule.py.
 python3 "$(dirname "$0")/decoy_check_rule.py" "$es_url" ||

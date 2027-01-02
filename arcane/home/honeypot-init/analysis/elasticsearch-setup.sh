@@ -803,6 +803,14 @@ geoip_pipeline_body="$(cat <<'JSON'
       }
     },
     {
+      "script": {
+        "lang": "painless",
+        "description": "#4656: port 11211 does not speak HTTP. Suricata reads a request there as HTTP/0.9 all the same, and what was asked for becomes url and filename. As with the messages on port 514, that text does not belong in the open records, so it is dropped here and the rest of the record stays. destination.port is our side's port whichever way the record ran (first script above), so a client that sends FROM 11211 to another port changes nothing.",
+        "if": "ctx.suricata != null && ctx.suricata.eve instanceof Map && ctx.destination != null && ctx.destination.port != null && ctx.destination.port.toString() == '11211'",
+        "source": "def s = ctx.suricata.eve; if (s.http instanceof Map) { s.http.remove('url'); } if (s.fileinfo instanceof Map) { s.fileinfo.remove('filename'); } if (s.files instanceof List) { for (def f : s.files) { if (f instanceof Map) { f.remove('filename'); } } }"
+      }
+    },
+    {
       "remove": {
         "description": "#4273: a Suricata document's geo/ASN objects describe exactly the addresses in source.ip / destination.ip after the first script processor's direction swap, so anything already on the document (a re-run over documents indexed by the old pipeline, which keyed these on the raw suricata.eve.src_ip / dest_ip and so kept the fleet address's geo on a swapped flow) is dropped first. A geoip lookup that finds nothing (a private or dropped fleet address) writes nothing and would otherwise leave the stale object in place.",
         "field": ["source.geo", "source.as", "destination.geo"],
