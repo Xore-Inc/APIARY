@@ -18,6 +18,10 @@ towards decoys. Then every document of every index is read:
 `--configs DIR` takes the configuration from another checkout (the state before
 a change must fail). `ZEEK_IMAGE` names another Zeek, e.g. the one of vps/zeek.
 
+Elasticsearch is asked at a port published on 127.0.0.1, never at the container's
+own address: a runner whose docker has a network of its own cannot reach that.
+Filebeat is on an internal network only and has no way out.
+
 Exit: 0 all as expected, 1 a difference, 2 something unmeasured. Needs docker.
 """
 
@@ -29,6 +33,7 @@ import collections
 import json
 import os
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -42,7 +47,17 @@ NAME = f"own-service-test-{os.getpid()}"
 OUR_NAME = "panel.platform.example"
 VISITOR, TUNNEL, HOME = "203.0.113.9", "10.8.0.1", "10.8.0.2"
 DASHBOARD, SIGN_IN, KIBANA, EVEBOX = 19092, 18080, 19601, 19636
+LIMIT = 15 * 60  # the whole test, in seconds
+ANSWER = 5  # one connection or answer of Elasticsearch
 DECOYS = {"web": 19081, "proxied": 8090, "portal": 19082, "token": 19427, "search": 19200}
+
+
+class GaveUp(Exception):
+    """The limit is over or the job is being stopped."""
+
+
+def give_up(number: int, _frame: object) -> None:
+    raise GaveUp(f"over after {LIMIT} s" if number == signal.SIGALRM else "told to stop")
 
 
 def docker(*args: str, check: bool = True) -> str:
@@ -204,6 +219,9 @@ def access_log() -> tuple[list[dict], list[dict], list[dict]]:
         )
     )
     visits += [access_line(None, f"decoymark{e}", entryPointName=e) for e in ("web", "websecure")]
+    # The one value of a line that is kept of every request: it says which came.
+    for number, line in enumerate(own + public + visits):
+        line["Duration"] = 1200 + number
     return own, public, visits
 
 
@@ -219,12 +237,12 @@ class Elastic:
         request = urllib.request.Request(
             self.base + path, data, {"Content-Type": "application/json"}
         )
-        with urllib.request.urlopen(request, timeout=60) as answer:
+        with urllib.request.urlopen(request, timeout=ANSWER) as answer:
             return json.load(answer)
 
     def everything(self) -> list[dict]:
         urllib.request.urlopen(
-            urllib.request.Request(self.base + "/_refresh", method="POST"), timeout=60
+            urllib.request.Request(self.base + "/_refresh", method="POST"), timeout=ANSWER
         ).close()
         query = {"size": 5000, "query": {"match_all": {}}}
         return self.ask("/_all/_search?expand_wildcards=all&ignore_unavailable=true", query)[
@@ -249,7 +267,7 @@ def zeek(configs: Path, work: Path, name: str, pcap: Path) -> Path:
     ]
     base = os.environ.get("ZEEK_IMAGE") or image("vps/zeek/Containerfile", r"(?m)^FROM (\S+)")
     docker(
-        "run", "--rm", "--network", "none", "--entrypoint", "sh", *args,
+        "run", "--rm", "--name", f"{NAME}-zeek", "--network", "none", "--entrypoint", "sh", *args,
         "--mount", f"type=bind,src={pcap},dst=/in.pcap,readonly", "--mount", f"type=bind,src={logs},dst=/out",
         "-w", "/out", base, "-ec",
         # The plain image has no packages installed; the sensor's image has.
@@ -310,26 +328,29 @@ def run(configs: Path, work: Path) -> int:
 
     docker("network", "create", "--internal", NAME)
     docker(
-        "run", "-d", "--name", f"{NAME}-es", "--network", NAME, "--network-alias", "es",
+        "create", "--name", f"{NAME}-es", "-p", "127.0.0.1::9200",
         "-e", "discovery.type=single-node", "-e", "xpack.security.enabled=false", "-e", "path.repo=/snapshots",
         "-e", "cluster.routing.allocation.disk.threshold_enabled=false", "-e", "ES_JAVA_OPTS=-Xms768m -Xmx768m",
         "--tmpfs", "/snapshots", image("tests/elasticsearch/test_correlation_pipeline.sh", r'ES_IMAGE="([^"]+)"'),
     )  # fmt: skip
-    address = docker(
-        "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", f"{NAME}-es"
-    )
-    es = Elastic(f"http://{address}:9200")
+    docker("network", "connect", "--alias", "es", NAME, f"{NAME}-es")
+    docker("start", f"{NAME}-es")
+    port = docker("port", f"{NAME}-es", "9200/tcp").splitlines()[0].rpartition(":")[2]
+    es = Elastic(f"http://127.0.0.1:{port}")
     for _ in range(60):
         try:
             es.ask("/_cluster/health?wait_for_status=yellow&timeout=3s")
             break
         except OSError:
             time.sleep(3)
+    else:
+        raise RuntimeError("Elasticsearch does not answer")
+    (work / ".curlrc").write_text(f"connect-timeout = {ANSWER}\n")
     setup = subprocess.run(
         ["sh", str(configs / "arcane/home/honeypot-init/analysis/elasticsearch-setup.sh")],
         env={
             **os.environ, "ELASTICSEARCH_URL": es.base, "ES_HOME_NET": "198.51.100.1", "PUBLIC_IP": "198.51.100.1",
-            "HONEYPOT_RETENTION_DAYS": "21",
+            "HONEYPOT_RETENTION_DAYS": "21", "CURL_HOME": str(work),
         },
         capture_output=True, text=True,
     )  # fmt: skip
@@ -343,16 +364,35 @@ def run(configs: Path, work: Path) -> int:
         "-e", "--strict.perms=false", "-E", "output.elasticsearch.ssl.enabled=false",
     )  # fmt: skip
 
-    wanted = len(lines) + len(records(relay))
+    def not_there(docs: list[dict]) -> list[str]:
+        """The lines of the logs that no document stands for."""
+        by_log = collections.defaultdict(list)
+        for d in docs:
+            by_log[d["_source"]["logset"]].append(d["_source"])
+        numbers = {s.get("traefik", {}).get("Duration") for s in by_log["traefik"]}
+        rows = [s.get("zeek") for s in by_log["zeek-proxy"]]
+        missing = [f"proxy log, {x.get('RouterName', 'no router')} at {x['entryPointName']}" for x in own + sites + visits if x["Duration"] not in numbers]  # fmt: skip
+        if not any("-cut-off" in json.dumps(s) for s in by_log["traefik"]):
+            missing.append("proxy log, the unreadable line")
+        return missing + [f"sensor, {json.dumps(x)[:120]}" for x in expected if x not in rows]
+
+    expected = records(relay)
     docs: list[dict] = []
+    missing = ["everything"]
     for _ in range(40):
         time.sleep(3)
-        docs = [d for d in es.everything() if "logset" in d["_source"]]
-        if len(docs) >= wanted:
+        try:
+            docs = [d for d in es.everything() if "logset" in d["_source"]]
+        except OSError:
+            continue
+        missing = not_there(docs)
+        if not missing:
             break
     if not docs:
-        print(docker("logs", f"{NAME}-fb", check=False)[-2000:])
         raise RuntimeError("no document arrived")
+    check(not missing, "every line of the logs has arrived", missing)
+    if missing:
+        last_lines()
 
     def family(d: dict) -> str:
         return re.sub(r"-\d{4}\.\d{2}.*$", "", d["_index"])
@@ -407,6 +447,12 @@ def run(configs: Path, work: Path) -> int:
     return 1 if failures else 0
 
 
+def last_lines() -> None:
+    for name in (f"{NAME}-es", f"{NAME}-fb"):
+        print(f"--- last lines of {name}")
+        print(docker("logs", "--tail", "15", name, check=False)[-4000:])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--configs", type=Path, default=ROOT)
@@ -416,14 +462,21 @@ def main() -> int:
     except (OSError, RuntimeError) as error:
         print(f"unmeasured: no docker: {error}")
         return 2
+    for number in (signal.SIGALRM, signal.SIGTERM):
+        signal.signal(number, give_up)
+    signal.alarm(LIMIT)
     with tempfile.TemporaryDirectory() as work:
         try:
             return run(configs, Path(work))
-        except (RuntimeError, OSError) as error:
+        except (GaveUp, RuntimeError, OSError) as error:
+            signal.alarm(0)
             print(f"unmeasured: {error}")
+            last_lines()
             return 2
         finally:
-            for name in (f"{NAME}-fb", f"{NAME}-es"):
+            signal.alarm(0)
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            for name in (f"{NAME}-zeek", f"{NAME}-fb", f"{NAME}-es"):
                 docker("rm", "-fv", name, check=False)
             docker("network", "rm", NAME, check=False)
 
