@@ -40,7 +40,7 @@ func relayed(t *testing.T, drain time.Duration) (client, upstream *net.TCPConn, 
 	back, upstream := tcpPair(t)
 	done = make(chan struct{})
 	go func() {
-		relayTCP(front, back, drain)
+		relayTCP(front, back, drain, func(dst, src net.Conn) { io.Copy(dst, src) })
 		front.Close()
 		back.Close()
 		close(done)

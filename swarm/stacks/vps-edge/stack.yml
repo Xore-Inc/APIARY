@@ -101,15 +101,31 @@ services:
       <<: *socat-health
       test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F93 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
 
+  # Not a socat: an answer without an end, so the relay with the limits for it
+  # (../vps-portbridge/README.md, "Limits for a slow answer"). Every connection
+  # comes from Traefik here, so the share of one visitor is Traefik's:
+  # `slow-answer-visitor` in vps/traefik/dynamic.yml. Traefik hands an answer on in
+  # pieces of 32 KB, so the opening is a little more than one of them, and the
+  # rate higher with fewer places, or the visitor would see nothing for too long.
   hellpot:
-    <<: *socat
-    command: ["TCP4-LISTEN:8084,fork,reuseaddr", "TCP4:10.8.0.2:8090"]
+    image: ghcr.io/xore-inc/honeypot-vps-portbridge@sha256:cca9079202566da98183a696572877b204b5c0b17edceaafe4cc2296bca1c154
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    deploy: *deploy
+    environment:
+      RULES: tcp:8084:10.8.0.2:8090
+      TCP_SLOW_PORTS: "8084"
+      TCP_SLOW_BYTES_PER_SECOND: "8192"
+      TCP_SLOW_FIRST_BYTES: "36864"
+      TCP_SLOW_VISITOR_CONNECTIONS: "0"
+      TCP_SLOW_CONNECTIONS: "16"
     networks:
       proxy:
         aliases: [socat-hp-hellpot]
     healthcheck:
       <<: *socat-health
-      test: ["CMD", "sh", "-c", "grep -qE '^ *[0-9]+: 00000000:1F94 [0-9A-F]{8}:[0-9A-F]{4} 0A ' /proc/net/tcp"]
+      test: ["CMD", "/portbridge", "-healthcheck"]
 
   galah:
     <<: *socat

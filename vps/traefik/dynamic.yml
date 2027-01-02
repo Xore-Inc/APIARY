@@ -166,15 +166,15 @@ http:
     # for the full story. Middlewares match every other honeypot-facing
     # router (honeypot-http/-snare/-canarytokens) now: plain
     # `[security-headers]`, no `rate-limit` -- that middleware belongs to
-    # this file's personal/dev routes, not a decoy meant to absorb
-    # unlimited scanner traffic.
+    # this file's personal/dev routes. This answer has no end, so what is
+    # bounded is how many of them one visitor holds at the same time.
     honeypot-hellpot-root:
       rule: "Host(`www.honeypot.example`) || Host(`honeypot.example`) || Host(`static.honeypot.example`)"
       entryPoints: [websecure]
       service: honeypot-hellpot
       tls:
         options: modern
-      middlewares: [security-headers]
+      middlewares: [security-headers, slow-answer-plain, slow-answer-visitor]
 
     # #5167: the project's front page (stack `website`). An exact host, so it
     # wins over the decoys' catch-all; every other name goes where it went.
@@ -794,6 +794,26 @@ http:
         regex: "^https://dashboard.honeypot.example(/.*)?$"
         replacement: "https://honeypot.honeypot.example${1}"
         permanent: true
+
+    # Connections one visitor may hold at the same time to an answer without an
+    # end; the next one gets 429. The visitor is the last address a trusted
+    # proxy added (entrypoint `websecure`, trustedIPs), never one he wrote
+    # himself; visitors without one share a single count. All visitors together
+    # and the speed: the relay behind it (swarm/stacks/vps-edge, `hellpot`).
+    slow-answer-visitor:
+      inFlightReq:
+        amount: 8
+        sourceCriterion:
+          ipStrategy:
+            depth: 1
+            ipv6Subnet: 64
+
+    # The 429 above without the proxy's own text. Outside of it in the route.
+    slow-answer-plain:
+      errors:
+        status: ["429"]
+        service: noop@internal
+        query: /
 
     rate-limit-auth:
       rateLimit:

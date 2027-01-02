@@ -97,6 +97,16 @@ services:
       - UDP_REFRESH_LOG_SECONDS=30
       # One share of these UDP ports for each source address (APIARY#5498).
       - UDP_SOURCE_LIMIT_PORTS=5683
+      # Limits for a slow answer (README.md). Ports whose answer has no end:
+      - TCP_SLOW_PORTS=8080
+      # Most bytes a second one connection gets of it, after its opening.
+      - TCP_SLOW_BYTES_PER_SECOND=4096
+      # Bytes an address gets at once before that.
+      - TCP_SLOW_FIRST_BYTES=16384
+      # Connections one address may hold at the same time.
+      - TCP_SLOW_VISITOR_CONNECTIONS=8
+      # Connections all addresses together may hold on one of these ports.
+      - TCP_SLOW_CONNECTIONS=64
       - LOG_MAX_BYTES=8388608
       - P0F_API_SOCK=/run/p0f/p0f.sock
       - PUBLIC_IP_FILE=/run/secrets/public_ip

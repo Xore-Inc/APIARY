@@ -16,7 +16,7 @@ cd "$root"
 
 # Watches that repeat the same finding on every run.
 case ${1:-} in
-  container-memory | disk-usage | compose-drift | ci-queue) export APIARY_WATCH_COMMENT_HOURS=6 ;;
+  container-memory | disk-usage | sensor-upload | compose-drift | ci-queue) export APIARY_WATCH_COMMENT_HOURS=6 ;;
 esac
 
 # The feed and PCAP checks exit 1 when they found something and have reported it
@@ -36,6 +36,12 @@ case ${1:-} in
       --stack dashboard-sessions --task-window-hours 6 --warn-percent 90
     ;;
   disk-usage) exec python3 scripts/disk-usage-watch.py --path /var --warn-percent 90 ;;
+  sensor-upload)
+    # All sensors together, in Mbit/s, and for how many runs (watches.txt: every 5
+    # minutes) in a row. Above what home-uplink-share.sh lets through, so this means
+    # that the ceiling is gone or that a sensor outside its list sends a lot.
+    exec python3 scripts/sensor-upload-watch.py --max-mbit 6 --runs 2
+    ;;
   compose-drift)
     # The script's default directory belongs to the deployment runner's account,
     # so this run could not remember since when a healthcheck has been failing.

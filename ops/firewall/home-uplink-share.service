@@ -1,0 +1,22 @@
+[Unit]
+Description=Ceiling for endless answers sent into the tunnel
+# The queue goes with the interface: stop with it, start again when it is back.
+BindsTo=sys-subsystem-net-devices-wg0.device
+After=sys-subsystem-net-devices-wg0.device
+# A failed apply is retried five times, 10 s apart; then the unit fails and
+# the unit alarm (ops/alarms) records it.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+OnFailure=apiary-unit-alarm@%n.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=10
+ExecStart=/usr/local/libexec/apiary-home-uplink-share apply /etc/apiary/homeserver-uplink-share.txt
+ExecReload=/usr/local/libexec/apiary-home-uplink-share apply /etc/apiary/homeserver-uplink-share.txt
+ExecStop=/usr/local/libexec/apiary-home-uplink-share rollback
+
+[Install]
+WantedBy=sys-subsystem-net-devices-wg0.device

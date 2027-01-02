@@ -51,6 +51,46 @@ drops the rest before they open a session. Other ports are not limited. Every
 10 seconds in which a rule refused sessions (table full) or dropped datagrams,
 its log gets one line with the counts.
 
+## Limits for a slow answer
+
+A service whose answer has no end would send as fast as its visitor reads, and
+all of it crosses the tunnel. For the TCP ports in `TCP_SLOW_PORTS` portbridge
+hands the answer on slowly and bounds the connections (`vps/portbridge/slow.go`).
+Other ports are relayed as before.
+
+| Setting | Here | What it does |
+|---|---|---|
+| `TCP_SLOW_PORTS` | 8080 | The listen ports these limits are for. |
+| `TCP_SLOW_BYTES_PER_SECOND` | 4096 | The most one connection gets each second after its opening; each has a pace of its own between half of this and all of it. |
+| `TCP_SLOW_FIRST_BYTES` | 16384 | What an address gets at once, as its opening; it refills at the rate above, so coming back does not bring a new one. |
+| `TCP_SLOW_VISITOR_CONNECTIONS` | 8 | Connections one address (IPv6: one /64) may hold at the same time. With `0` addresses are not told apart, and each connection has an opening of its own. |
+| `TCP_SLOW_CONNECTIONS` | 64 | Connections all addresses together may hold on one port. |
+
+`0` turns a limit off, for the opening it means none. A value that is no number is
+named in the log and the default (the values above) stays. A listed port without a
+TCP rule is named too.
+
+A connection above a limit gets a line in `portbridge.json` with
+`"event":"refused"` and the `reason`: `visitor_connections` or `all_connections`.
+Every 10 seconds in which a port refused some, its log gets one line with the
+counts. The start line of a limited port ends in `slow=true`. A visitor who takes nothing
+for a minute loses his place.
+
+The same image runs as `hellpot` in `vps-edge`, behind Traefik, with values of its
+own (the reason is beside them in that stack file). There every
+connection comes from Traefik, so its share of one visitor is off and Traefik
+counts visitors (`slow-answer-visitor` in `vps/traefik/dynamic.yml`).
+Traefik's access log has every visit with its address: a 429 on that route is a
+visitor above his share. A 502 is either all places taken, then the relay's log
+(`docker service logs vps-edge_hellpot`) says so within 10 seconds, or the service
+is down.
+
+These limits hold a service back through its connection. The ceiling for all such
+services together is on the sending side, before the tunnel:
+`ops/firewall/home-uplink-share.sh` on the homeserver, with its rate and its ports
+in `ops/firewall/hosts/homeserver-uplink-share.txt`. A new service of this kind
+needs a place in both.
+
 ## Secret
 
 `PUBLIC_IP` names the VPS address (the destination of the UDP Community ID),
