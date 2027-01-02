@@ -8,7 +8,8 @@ set one no longer exists, so an administrator's own choice stays.
 
 Environment: KIBANA_URL, KIBANA_USERNAME, KIBANA_PASSWORD, and the limits in
 seconds KIBANA_WAIT_SECONDS (until Kibana is available) and
-KIBANA_REQUEST_SECONDS (one request).
+KIBANA_REQUEST_SECONDS (one request). compose.yml passes neither limit, so the
+installation has the defaults; the tests shorten them.
 """
 
 import base64

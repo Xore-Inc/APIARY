@@ -2,7 +2,7 @@
 """The Kibana set-up job on the Kibana and Elasticsearch of the stack files.
 
 An empty start, a second run, saved searches that lost their data view, a
-default view that is gone, a request Kibana answers with 400 and a Kibana that
+default view that is gone or unset, a data view that differs, a request Kibana answers with 400 and a Kibana that
 does not come up (#5639, #5393, #5581). scripts/tests/test_5639_kibana_setup.py
 refuses every single step against a stand-in.
 
@@ -141,6 +141,28 @@ def main() -> int:
         check(default() == "gone", "a deleted view stays named as default", default())
         code, out, err = job(work)
         check(code == 0 and default() == "honeypot-events", "gone default: replaced", out + err)
+
+        # No default view at all: the job sets it. (On an empty start Kibana
+        # has already named the first view the job made.)
+        kibana.ask("POST", "/api/data_views/default", {"data_view_id": None, "force": True})
+        check(not default(), "the default view can be unset", default())
+        code, out, err = job(work)
+        check(
+            code == 0 and "default data view: updated" in out and default() == "honeypot-events",
+            "no default: set",
+            out + err,
+        )
+
+        # A data view that differs is updated under its id.
+        path = "/api/data_views/data_view/honeypot-events"
+        kibana.ask("POST", path, {"data_view": {"name": "renamed"}})
+        code, out, err = job(work)
+        held = kibana.ask("GET", path)[1]["data_view"]
+        check(
+            code == 0 and "done, 1 written" in out and held["name"] == "Honeypot normalized events",
+            "changed data view: updated",
+            out + err,
+        )
 
         # Kibana answers 400: another view already has the name of ours.
         kibana.ask("DELETE", "/api/data_views/data_view/suricata-events")
