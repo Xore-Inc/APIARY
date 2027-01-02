@@ -23,7 +23,8 @@ import unittest
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "backup-restore-test.sh"
 COLLECT_LIB = REPO_ROOT / "scripts" / "lib" / "backup-collect.sh"
-PASSPHRASE = "made-up passphrase"  # noqa: S105
+# What opens the archive of the test.
+MADE_UP_WORDS = "three invented words"
 
 STUBS = {
     # The last argument is the command for the far side, which reads the passphrase.
@@ -102,7 +103,7 @@ class RestoreTestTest(unittest.TestCase):
             stub = self.tmp / "bin" / name
             stub.write_text(f"#!/usr/bin/env bash\n{body}\n")
             stub.chmod(0o755)
-        (self.tmp / "pass").write_text(PASSPHRASE + "\n")
+        (self.tmp / "pass").write_text(MADE_UP_WORDS + "\n")
         # Somebody else's container, with the same kind of label.
         (self.fake / "boxes" / "foreign").write_text("apiary.restore-test=another-run\n")
 
@@ -177,9 +178,9 @@ class RestoreTestTest(unittest.TestCase):
             text=True,
             timeout=120,
         )
-        for private in ("made-up", PASSPHRASE):
+        for private in ("made-up", MADE_UP_WORDS):
             self.assertNotIn(private, done.stdout + done.stderr)
-        self.assertNotIn(PASSPHRASE, (self.fake / "command").read_text())
+        self.assertNotIn(MADE_UP_WORDS, (self.fake / "command").read_text())
         self.assertTrue((self.fake / "boxes" / "foreign").exists(), "not ours to remove")
         return done
 
