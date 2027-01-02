@@ -679,7 +679,7 @@ class FollowTest(Case):
         self.assertEqual(self.swarm.image("modstack_web"), B)
 
     def test_without_a_mark_or_with_a_moved_one_nothing_happens(self):
-        with self.assertRaisesRegex(stackctl.Abort, "nobody has set the mark"):
+        with self.assertRaisesRegex(stackctl.Abort, "only a release has these marks"):
             self.run_ctl("ensure", "modstack")
         self.module.mark(self.approved, at=self.newest)
         with self.assertRaisesRegex(stackctl.Abort, "was moved"):
@@ -776,6 +776,10 @@ class GitMessageTest(Case):
         self.assertNotIn("\x1b", text)
         self.assertIn("https://example.com/x.git", text)
         self.assertEqual(module_pins.plain(b"", 128), "git ended with 128 and said nothing")
+        for address in ("user:secret@host (port 9418)", "git://a:se/cret@host/x", "secret@host:x"):
+            text = module_pins.plain(f"fatal: unable to look up {address}", 128)
+            self.assertNotIn("cret", text)
+            self.assertIn("host", text)
 
     def test_every_change_is_logged_with_its_account(self):
         self.deploy(stack(A))

@@ -60,11 +60,11 @@ An installation takes its stacks in one of two ways (#5399). Everything else tha
 | | The sync follows | A module changes | Updated by |
 |---|---|---|---|
 | **newest** | `main` of the module | the next `deploy` takes it | `stackctl deploy <stack>` |
-| **approved** | the mark of the commit in `modules/lock.json` | nothing happens here | a newer APIARY commit, then `stackctl ensure` and `deploy` |
+| **approved** | the mark of the commit in `modules/lock.json` | nothing happens here | a newer APIARY release, then `stackctl ensure` and `deploy` |
 
 `stackctl ensure` keeps what a stack's sync follows already, and gives a new stack what the
 other syncs follow. Where there are none yet, the installation is new and gets the approved
-versions, so that the same APIARY commit installs the same stacks a week later. `--follow
+versions, so that the same APIARY release installs the same stacks a week later. `--follow
 newest` or `--follow approved` says it explicitly. Stacks of this repository follow the same
 rule: `main`, or the mark of the commit that is checked out.
 
@@ -74,13 +74,15 @@ before it changes anything.
 
 ```sh
 scripts/apiary_modules.py marks           # which ones this checkout needs and which are missing
-scripts/apiary_modules.py marks --push    # set them; needs write access to the repositories
+scripts/apiary_modules.py marks --push    # one step of a release, from the released commit
 ```
 
-Set them once for every APIARY commit that others install, so for each release, not for every new
-pin. A mark stays as long as an installation may follow it, which costs one ref per
-repository and release. A ruleset on `approved/**` in each repository has to forbid updates and
-deletions, and tools that clean up branches have to leave it out.
+**Marks are set only as one step of a release**: one per repository and release, never for each
+new pin or approved commit. A new installation therefore starts from a released commit; from any
+other one, `stackctl ensure` stops and says that the mark is missing. A mark stays as long as an
+installation may follow it. Whoever or whatever cleans up branches leaves `approved/**` out;
+nothing in this repository or in apiary-build deletes them today. The ruleset that forbids moving
+and deleting them is a setting of each repository and is made with the first release that has marks.
 
 `stackctl status <stack>` shows the version that runs beside the approved and the newest one,
 and says whether its stack files are the same, older or newer.

@@ -427,7 +427,8 @@ def fetch_ref(branch: str, root: Path = REPO_ROOT) -> str:
         raise Abort(
             f"the origin has no branch {branch}"
             + (
-                ": nobody has set the mark for this approved commit yet (docs/MODULES.md)"
+                ": only a release has these marks (docs/MODULES.md). Install from a release, "
+                "or say --follow newest"
                 if approved
                 else ""
             )
@@ -1075,24 +1076,26 @@ def record_found(api: Arcane, sync: dict, repository: str, root: Path, before: d
 def relation(root: Path, one: str, other: str, path: str) -> str:
     """How a stack at commit `one` stands to the same stack at commit `other`."""
     if one == other:
-        return "the same commit"
+        return "running has the same commit"
     try:
         for commit in (one, other):
             module_pins.fetch_commit(root, commit)
         folder = str(Path(path).parent)
         changed = module_pins.git(root, "compare", "diff", "--name-only", one, other, "--", folder)
     except module_pins.GitError as exc:
-        return f"not known: {exc}"
+        return f"cannot be compared with what runs: {exc}"
     if not changed:
-        return "another commit with the same stack files"
+        return "running has another commit with the same stack files"
 
     def before(a: str, b: str) -> bool:
         command = ["git", "-C", str(root), "merge-base", "--is-ancestor", a, b]
         return subprocess.run(command, capture_output=True).returncode == 0
 
     if before(one, other):
-        return "OLDER stack files"
-    return "newer stack files" if before(other, one) else "DIFFERENT stack files, another line"
+        return "running has OLDER stack files"
+    return (
+        "running has newer stack files" if before(other, one) else "running has OTHER stack files"
+    )
 
 
 def report_versions(api: Arcane, stack: str, snap: dict[str, dict]) -> None:
@@ -1121,7 +1124,7 @@ def report_versions(api: Arcane, stack: str, snap: dict[str, dict]) -> None:
         if not commit or not running:
             print(f"{name:9} not known")
             continue
-        print(f"{name:9} {commit[:12]}  running has {relation(root, running, commit, path)}")
+        print(f"{name:9} {commit[:12]}  {relation(root, running, commit, path)}")
 
 
 # ---------------------------------------------------------------------------

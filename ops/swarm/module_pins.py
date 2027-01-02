@@ -35,7 +35,8 @@ def plain(stderr: bytes | str, code: int) -> str:
     lines = [ln.strip() for ln in text.splitlines()]
     text = "; ".join(ln for ln in lines if ln and not ln.startswith("hint:"))
     text = "".join(c if c.isprintable() else " " for c in text)
-    text = re.sub(r"(\w+://)[^/\s'\"]*@", r"\1", text)
+    text = re.sub(r"(\w+://)[^\s'\"]*@", r"\1", text)
+    text = re.sub(r"[^\s'\"]+@(?=[\w\[])", "", text)  # git also repeats a login without the scheme
     text = re.sub(r"(\w+://[^\s'\"?]+)\?[^\s'\"]*", r"\1", text)
     text = re.sub(r"(?i)\b(authorization:|bearer|basic|token|password[=:])\s*\S+", r"\1 ***", text)
     text = re.sub(r"\b(gh[a-z]_|github_pat_|arc_)\w+", "***", text)

@@ -4,8 +4,9 @@
   check                     the pins match, nothing clashes, the shared files are current
   render                    write the shared files from the pinned modules
   update REPO [--ref REF]   pin REPO's platform.json at REF (default: main), then render
-  marks [--push]            the branches a new installation follows, one per approved commit:
-                            say which are missing, or set them (never moves one)
+  marks [--push]            the branches a new installation follows, one per repository and
+                            release: say which are missing. --push sets them (never moves one);
+                            only as one step of a release, never for each approved commit
 
 Each module repository publishes platform.json: its stacks, ports, subnets, images, Filebeat
 entries and sensors. modules/<repo>.json is a copy, modules/lock.json its commit and hash.
@@ -378,7 +379,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("repo")
     p.add_argument("--ref", default="main")
     p = sub.add_parser("marks")
-    p.add_argument("--push", action="store_true")
+    p.add_argument(
+        "--push",
+        action="store_true",
+        help="set the missing ones; only as one step of a release, from the released commit",
+    )
     args = parser.parse_args(argv)
     os.chdir(ROOT)  # platform_file.py lists the files of the current folder
     try:
